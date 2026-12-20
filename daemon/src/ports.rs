@@ -735,6 +735,18 @@ pub struct Ended {
 pub trait LiveStatus: Send + Sync {
     /// `(run, state)`. An id not registered yet (created, not yet spawned) answers `(1, Running)`.
     fn status(&self, id: TerminalId) -> (u32, TabState);
+    /// What an agent's tab shows while its run is watched (status, queue, model): none, built from its record.
+    fn agent(&self, _id: TerminalId) -> Option<agentloft_protocol::TabAgent> {
+        None
+    }
+    /// Why an agent's tab has no live run, as core last found (a resume that failed, a start that did not happen).
+    fn agent_note(&self, _id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        None
+    }
+    /// Whether an agent's tab offers "Start a new session" first: its resumed run ended at once.
+    fn fresh_offer(&self, _id: TerminalId) -> bool {
+        false
+    }
     /// The terminal left the main area: every guest watching it stops at once. Called under the emit mutex, never
     /// under the model lock.
     fn cut_guests(&self, id: TerminalId);

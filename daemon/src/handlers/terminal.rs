@@ -55,7 +55,11 @@ fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerEr
 }
 
 fn is_agent(open: &Open) -> bool {
-    matches!(open.launch, crate::ports::Launch::Agent { .. })
+    is_agent_launch(&open.launch)
+}
+
+fn is_agent_launch(launch: &crate::ports::Launch) -> bool {
+    matches!(launch, crate::ports::Launch::Agent { .. })
 }
 
 /// An agent's tab, through its adapter: whose work it is comes from the caller and what caused the call.
@@ -166,9 +170,22 @@ pub fn register(r: &mut Router<State>) {
         state.close(p.terminal)?;
         Ok(Empty {})
     });
-    r.add::<TerminalRestart>(|state: &State, caller, p| {
-        state.restart(p.terminal, state.appearance(caller.connection))?;
-        state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
+    // An agent's tab starts again through its adapter (its session resumed, or a new one when `fresh`).
+    r.add_either::<TerminalRestart>(OPEN_WAIT, |state: &State, caller, p| {
+        let agent = state.model.terminal_records().iter().any(|r| r.id == p.terminal && is_agent_launch(&r.launch));
+        let colours = state.appearance(caller.connection);
+        if agent {
+            return Soon::Later(Box::new(move |state, _| {
+                let state = state.clone();
+                async move {
+                    crate::agents::start::run_again(&state, p.terminal, p.fresh, colours).await?;
+                    state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))
+                }
+                .boxed()
+            }));
+        }
+        let restarted = state.restart(p.terminal, colours).map_err(HandlerError::from);
+        Soon::Now(restarted.and_then(|_| state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))))
     });
     r.add::<TerminalRename>(|state: &State, _, p| {
         // The store keeps the person's title; the program's stays beside it, in memory.

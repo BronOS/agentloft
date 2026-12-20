@@ -107,6 +107,16 @@ fn decl(isolated: bool) -> AgentDecl {
 
 /// A store with one project, the adapter on in it (with an isolated mode or not), and backends as `hosts`.
 fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> Rig {
+    rig_with(isolated, hosts, knobs, Default::default())
+}
+
+/// [`rig`] whose programs run as `script` says.
+fn rig_with(
+    isolated: bool,
+    hosts: Backends,
+    knobs: crate::plugins::knobs::Knobs,
+    script: crate::terminal::fake::FakeScript,
+) -> Rig {
     let d = Arc::new(SqlDomains::memory(Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))))).unwrap());
     let folder = tempfile::tempdir().unwrap();
     let p = d.add(folder.path().canonicalize().unwrap()).unwrap().id;
@@ -117,6 +127,8 @@ fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> 
     manifest.contributes.agent = Some(decl(isolated));
     manifest.capabilities.run = vec!["/bin/sh".into()];
     record.manifest = Arc::new(manifest);
+    // The domain keeps the same records the registry reads (as the daemon's do).
+    crate::plugins::ports::PluginRecords::set_plugin(d.as_ref(), Arc::new(record.clone()));
     registry.add(record);
     let hosts = Arc::new(hosts);
     let mut plugins = crate::plugins::Hub::fake();
@@ -146,7 +158,7 @@ fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> 
         layouts: d.clone(),
         plugins,
     };
-    let backend = crate::terminal::fake::FakeBackend::new(Default::default());
+    let backend = crate::terminal::fake::FakeBackend::new(script);
     let log = backend.log.clone();
     let spawner = Spawner {
         backend: Some(Arc::new(backend)),
@@ -557,4 +569,194 @@ fn an_agent_shows_what_its_last_check_found() {
     assert_eq!((info.label.as_str(), info.isolated, info.version.as_deref()), ("Stand-in", true, Some("2")));
     let failed = detect::info(&adapter, None, false, Some("no answer in time"));
     assert_eq!((failed.state, failed.note.as_deref()), (S::Failed, Some("no answer in time")));
+}
+
+fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, leader: Option<Leader>) -> AgentRow {
+    AgentRow {
+        adapter: Some(adapter_id()),
+        agent: AgentId(AGENT.into()),
+        model: Some("opus".into()),
+        effort: None,
+        isolated: !unbound(&origin),
+        origin,
+        session: session.and_then(SessionId::parse),
+        run,
+        leader,
+    }
+}
+
+/// A tab an earlier daemon left: its record as it kept it.
+fn kept_tab(r: &Rig, row: AgentRow) -> TerminalId {
+    let launch = Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
+    match r.d.create_agent_terminal(NewTerminal::tab(&r.p, launch, None, &Identity::LocalShell), row) {
+        Ok(crate::ports::Created::New(t)) => t.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn why(r: &Rig, id: TerminalId) -> (agentloft_protocol::TabState, Option<agentloft_protocol::AgentNote>) {
+    let tab = r.state.tab(id).expect("its tab");
+    (tab.state, tab.agent.and_then(|a| a.why))
+}
+
+/// Where a kept agent tab stands at a daemon start: only the owner's work with a session and its adapter on resumes.
+#[test]
+fn a_restored_agent_resumes_only_the_owner_s_work_with_a_session() {
+    use agentloft_protocol::{AgentNote as N, TabState as S};
+    let row = |origin, session| kept_row(origin, session, 1, None);
+    assert_eq!(restored(Some(&row(AgentOrigin::Owner, Some("s"))), true), (S::Resuming, N::Resuming));
+    assert_eq!(restored(Some(&row(AgentOrigin::Agent(TerminalId(2)), Some("s"))), true), (S::Resuming, N::Resuming));
+    assert_eq!(restored(Some(&row(AgentOrigin::Owner, None)), true), (S::Stopped, N::NoSession));
+    assert_eq!(restored(Some(&row(guest(), Some("s"))), true), (S::Stopped, N::GuestStarted));
+    assert_eq!(restored(Some(&row(AgentOrigin::Unknown, Some("s"))), true), (S::Stopped, N::GuestStarted));
+    assert_eq!(restored(Some(&row(AgentOrigin::Owner, Some("s"))), false), (S::Stopped, N::NoAdapter));
+    assert_eq!(restored(None, true), (S::Stopped, N::NoAdapter));
+}
+
+/// After a restart the owner's agent resumes its session (never told a model), and its run number goes on.
+#[tokio::test]
+async fn run_numbers_continue_after_a_restart() {
+    let r = rig(false, Backends::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 4, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 5"]})));
+    let report = r.state.restore().await;
+    assert_eq!(report.resuming, 1);
+    assert_eq!(why(&r, id), (agentloft_protocol::TabState::Resuming, Some(agentloft_protocol::AgentNote::Resuming)));
+    tokio::time::timeout(Duration::from_secs(10), after_listen(r.state.clone())).await.unwrap();
+    assert_eq!(r.hosts.kinds(), ["agent.resume"]);
+    let CallPayload::AgentResume(input) = r.hosts.inner.calls.lock().unwrap()[0].what.clone() else { panic!() };
+    assert_eq!((input.session_id.as_str(), input.launch.model, input.launch.terminal), ("s-1", None, id));
+    let tab = r.state.tab(id).unwrap();
+    assert_eq!((tab.run, tab.state), (5, agentloft_protocol::TabState::Running));
+    assert_eq!(r.d.agent_row(id).unwrap().run, 5, "kept for the next restart");
+    assert_eq!(r.d.agent_row(id).unwrap().session, SessionId::parse("s-1"), "the session stays");
+}
+
+/// A tab with no session to resume, or a guest's work, waits stopped and says why; nothing is asked of the adapter.
+#[tokio::test]
+async fn no_session_is_stopped_and_a_guest_started_tab_waits() {
+    use agentloft_protocol::{AgentNote as N, TabState as S};
+    let r = rig(true, Backends::default(), Default::default());
+    let none = kept_tab(&r, kept_row(AgentOrigin::Owner, None, 1, None));
+    let theirs = kept_tab(&r, kept_row(guest(), Some("s-2"), 1, None));
+    r.state.restore().await;
+    tokio::time::timeout(Duration::from_secs(10), after_listen(r.state.clone())).await.unwrap();
+    assert!(r.hosts.kinds().is_empty(), "{:?}", r.hosts.kinds());
+    assert_eq!(why(&r, none), (S::Stopped, Some(N::NoSession)));
+    assert_eq!(why(&r, theirs), (S::Stopped, Some(N::GuestStarted)));
+    assert!(r.log.spawns().is_empty());
+}
+
+/// A resume the adapter refuses leaves the tab stopped with `resumeFailed`; "Start a new session" (`fresh`) then
+/// launches anew.
+#[tokio::test]
+async fn a_failed_resume_is_stopped_and_fresh_starts_anew() {
+    use agentloft_protocol::{AgentNote as N, TabState as S};
+    let r = rig(false, Backends::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Err(WireError::new(agentloft_protocol::ErrorCode::Refused, "gone")));
+    r.state.restore().await;
+    after_listen(r.state.clone()).await;
+    assert_eq!(why(&r, id), (S::Stopped, Some(N::ResumeFailed)));
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
+    let run = run_again(&r.state, id, true, None).await.expect("a new session");
+    assert_eq!(run, 2);
+    assert_eq!(r.hosts.kinds(), ["agent.resume", "agent.launch"]);
+    assert_eq!(r.d.agent_row(id).unwrap().session, SessionId::parse("s-2"));
+    assert_eq!(r.state.tab(id).unwrap().state, S::Running);
+}
+
+/// A process of its own session, as an agent an earlier daemon started (that daemon was killed, not stopped).
+fn earlier_run(script: &str) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", script]);
+    // SAFETY: setsid only makes the child the leader of a new session, as a pty's program is.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().unwrap()
+}
+
+fn alive(child: &mut std::process::Child) -> bool {
+    child.try_wait().unwrap().is_none()
+}
+
+/// An earlier run still alive at a resume is ended first, by its kept pid and start time (a real process); a process
+/// that has that pid but started at another time is someone else's and is left alone.
+#[tokio::test]
+async fn a_live_earlier_run_is_killed() {
+    let r = rig(false, Backends::default(), quick_kill());
+    let mut child = earlier_run("trap '' HUP; sleep 60");
+    let pid = child.id();
+    let started_at = process_start(pid).expect("its start");
+    let mut stranger = earlier_run("sleep 60");
+    let wrong = Leader { pid: stranger.id(), started_at: process_start(stranger.id()).unwrap() - 1 };
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, Some(Leader { pid, started_at })));
+    let other = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-9"), 1, Some(wrong)));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
+    r.state.restore().await;
+    tokio::time::timeout(Duration::from_secs(20), after_listen(r.state.clone())).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(&mut child) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(&mut child), "the earlier run was ended, its HUP trap past");
+    assert!(alive(&mut stranger), "another process with that pid is never touched");
+    assert_eq!(r.state.tab(id).unwrap().state, agentloft_protocol::TabState::Running);
+    assert_eq!(r.state.tab(other).unwrap().state, agentloft_protocol::TabState::Running);
+    let _ = stranger.kill();
+    let _ = stranger.wait();
+}
+
+fn quick_kill() -> crate::plugins::knobs::Knobs {
+    crate::plugins::knobs::Knobs { kill_wait_ms: Some(300), ..Default::default() }
+}
+
+/// An earlier run that will not go is never run beside: the tab stays stopped, says the start failed, and the adapter
+/// is not asked. (That a real process that ignores its hangup is ended is `a_live_earlier_run_is_killed`.)
+#[tokio::test]
+async fn the_earlier_run_that_will_not_stop_stays_stopped() {
+    let r = rig(false, Backends::default(), quick_kill());
+    let leader = Leader { pid: 4242, started_at: 1 };
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, Some(leader)));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
+    r.state.restore().await;
+    let refused = run_again_with(&r.state, id, false, None, |_, _| false).await;
+    assert!(matches!(refused, Err(Refused::Unavailable(_))), "{refused:?}");
+    assert_eq!(why(&r, id), (agentloft_protocol::TabState::Stopped, Some(agentloft_protocol::AgentNote::StartFailed)));
+    assert!(r.hosts.kinds().is_empty(), "the adapter is not asked while the earlier run lives");
+    assert!(r.log.spawns().is_empty());
+}
+
+async fn until_exited(r: &Rig, id: TerminalId) -> agentloft_protocol::TabInfo {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let tab = r.state.tab(id).unwrap();
+        if matches!(tab.state, agentloft_protocol::TabState::Exited { .. }) || Instant::now() > deadline {
+            return tab;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A resumed agent that ends within moments offers "Start a new session" first; a new session that ends does not.
+#[tokio::test]
+async fn a_resume_that_ends_at_once_offers_a_new_session() {
+    let script = crate::terminal::fake::FakeScript { exit: Some(Some(1)), ..Default::default() };
+    let r = rig_with(false, Backends::default(), Default::default(), script);
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
+    r.state.restore().await;
+    after_listen(r.state.clone()).await;
+    let tab = until_exited(&r, id).await;
+    assert!(matches!(tab.state, agentloft_protocol::TabState::Exited { .. }), "{:?}", tab.state);
+    assert!(tab.agent.unwrap().fresh_offer, "a new session is offered first");
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
+    run_again(&r.state, id, true, None).await.expect("a new session");
+    let tab = until_exited(&r, id).await;
+    assert!(!tab.agent.unwrap().fresh_offer, "only a resume offers it");
 }

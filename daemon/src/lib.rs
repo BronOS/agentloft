@@ -316,8 +316,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     // The stored tabs come back before anyone can connect: shells fresh, commands stopped, missing folders marked.
     let restored = state.restore().await;
     eprintln!(
-        "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder",
-        restored.started, restored.stopped, restored.missing
+        "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder, {} agents to resume",
+        restored.started, restored.stopped, restored.missing, restored.resuming
     );
 
     let credentials = Arc::new(
@@ -349,6 +349,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
     servers.spawn(server::serve_socket(socket, daemon.clone()));
     tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
+    tokio::spawn(agents::start::after_listen(state.clone()));
     println!("listening 127.0.0.1:{}", loopback.port);
 
     let ending = tokio::select! {

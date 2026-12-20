@@ -131,6 +131,8 @@ pub struct State {
     pub gate: Arc<crate::agents::Gate>,
     /// The adapters' checks running now, and the last that failed.
     pub detect: crate::agents::detect::Checks,
+    /// The agents' resumed runs, for the offer of a new session.
+    pub resumes: Arc<crate::agents::start::Resumes>,
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running, and a
     /// run that ends keeps its tab (the daemon's exit is not the program's).
@@ -294,8 +296,10 @@ struct Dormant {
     project: ProjectId,
     /// The run its last process had (1 when none ran since the daemon started).
     run: u32,
-    /// `Stopped` or `FolderMissing`.
+    /// `Stopped`, `FolderMissing` or (an agent's) `Resuming`.
     state: TabState,
+    /// Why an agent's tab has no process, when core knows.
+    note: Option<agentloft_protocol::AgentNote>,
 }
 
 type DormantMap = Arc<Mutex<HashMap<TerminalId, Dormant>>>;
@@ -304,6 +308,8 @@ type DormantMap = Arc<Mutex<HashMap<TerminalId, Dormant>>>;
 struct LiveRegistry {
     terminals: Terminals,
     dormant: DormantMap,
+    agents: Arc<crate::agents::Agents>,
+    resumes: Arc<crate::agents::start::Resumes>,
 }
 
 impl LiveStatus for LiveRegistry {
@@ -320,6 +326,18 @@ impl LiveStatus for LiveRegistry {
             // Created and not registered yet: an open in progress.
             None => (1, TabState::Running),
         }
+    }
+
+    fn agent(&self, id: TerminalId) -> Option<agentloft_protocol::TabAgent> {
+        self.agents.view(id)
+    }
+
+    fn agent_note(&self, id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        self.dormant.lock().expect("dormant lock").get(&id).and_then(|d| d.note)
+    }
+
+    fn fresh_offer(&self, id: TerminalId) -> bool {
+        self.resumes.fresh(id)
     }
 
     fn cut_guests(&self, id: TerminalId) {
@@ -363,6 +381,7 @@ impl State {
             agents: Arc::default(),
             gate: Arc::default(),
             detect: Default::default(),
+            resumes: Arc::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
             connections: Mutex::default(),
@@ -410,6 +429,21 @@ impl State {
         let _frames = self.frames.lock().expect("frames lock");
         let mut setters = self.setters.lock().expect("setters lock");
         setters.entry(id).or_default().opener.get_or_insert_with(|| Setter { connection, outbox: outbox.clone() });
+    }
+
+    /// The tabs restored as resuming, with their project and run, for the resumes once the daemon serves.
+    pub(crate) fn resuming_tabs(&self) -> Vec<(TerminalId, ProjectId, u32)> {
+        let dormant = self.dormant.lock().expect("dormant lock");
+        dormant
+            .iter()
+            .filter(|(_, d)| d.state == TabState::Resuming)
+            .map(|(id, d)| (*id, d.project.clone(), d.run))
+            .collect()
+    }
+
+    /// The run a tab has now: its live run's, else its dormant one's.
+    pub(crate) fn run_of(&self, id: TerminalId) -> Option<u32> {
+        self.terminal(id).map(|l| l.run).or_else(|| self.dormant.lock().expect("dormant lock").get(&id).map(|d| d.run))
     }
 
     /// The daemon is stopping: nothing opens or starts any more.
@@ -579,7 +613,12 @@ impl State {
 
     /// What the running terminals are doing, for the model.
     pub fn live_status(&self) -> Arc<dyn LiveStatus> {
-        Arc::new(LiveRegistry { terminals: self.terminals.clone(), dormant: self.dormant.clone() })
+        Arc::new(LiveRegistry {
+            terminals: self.terminals.clone(),
+            dormant: self.dormant.clone(),
+            agents: self.agents.clone(),
+            resumes: self.resumes.clone(),
+        })
     }
 
     /// Starts `launch` in the project's folder as a new tab, registers it, and announces it. Must run inside the
@@ -749,12 +788,16 @@ impl State {
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
+        let (agents, resumes) = (self.agents.clone(), self.resumes.clone());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
             let id = live.id;
             // This run's token, whether or not a newer run holds the tab by now: that one has its own.
             tokens.forget(id, live.run);
+            // An agent's run ended: its status, and a resume that ended at once offers a new session.
+            agents.ended(id, live.run);
+            resumes.exited(id, live.run);
             // A close had begun: its end tells the clients (`finish_close`), once.
             if live.is_closing() {
                 return;
@@ -963,7 +1006,20 @@ impl State {
 
     /// Marks tab `id` as having no process.
     pub(crate) fn set_dormant(&self, id: TerminalId, project: &ProjectId, run: u32, state: TabState) {
-        self.dormant.lock().expect("dormant lock").insert(id, Dormant { project: project.clone(), run, state });
+        self.set_dormant_why(id, project, run, state, None);
+    }
+
+    /// [`State::set_dormant`] for an agent's tab, with why it has no process.
+    pub(crate) fn set_dormant_why(
+        &self,
+        id: TerminalId,
+        project: &ProjectId,
+        run: u32,
+        state: TabState,
+        note: Option<agentloft_protocol::AgentNote>,
+    ) {
+        let dormant = Dormant { project: project.clone(), run, state, note };
+        self.dormant.lock().expect("dormant lock").insert(id, dormant);
     }
 
     pub fn terminal(&self, id: TerminalId) -> Option<Arc<Live>> {

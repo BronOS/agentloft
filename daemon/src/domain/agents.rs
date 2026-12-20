@@ -97,6 +97,47 @@ pub(super) fn load_detected(
     Ok(out)
 }
 
+/// An agent tab's record, its adapter's `agent` entry (none: the adapter is gone) and its model's label, read under
+/// the model's lock for [`with_agent`].
+pub(super) type Parts = HashMap<TerminalId, (AgentRow, Option<agentloft_protocol::AgentDecl>, Option<String>)>;
+
+pub(super) fn parts<'a>(m: &super::Mem, records: impl IntoIterator<Item = &'a crate::ports::TerminalRecord>) -> Parts {
+    records
+        .into_iter()
+        .filter_map(|r| {
+            let row = m.agents.get(&r.id)?.clone();
+            let adapter = row.adapter.as_ref();
+            let decl = adapter.and_then(|a| m.plugins.get(a)).and_then(|p| p.manifest.contributes.agent.clone());
+            let label = adapter.and_then(|a| m.detected.get(a)).and_then(|(d, _)| {
+                d.models.iter().find(|x| Some(&x.id) == row.model.as_ref()).map(|x| x.label.clone())
+            });
+            Some((r.id, (row, decl, label)))
+        })
+        .collect()
+}
+
+/// The tab's agent: its live view while one watches its run, else built from its record.
+pub(super) fn with_agent(
+    mut info: agentloft_protocol::TabInfo,
+    parts: &Parts,
+    live: Option<&dyn crate::ports::LiveStatus>,
+) -> agentloft_protocol::TabInfo {
+    if info.kind != agentloft_protocol::TabKind::Agent {
+        return info;
+    }
+    let id = info.terminal;
+    if let Some(view) = live.and_then(|l| l.agent(id)) {
+        info.agent = Some(view);
+    } else if let Some((row, decl, label)) = parts.get(&id) {
+        let note = live.and_then(|l| l.agent_note(id));
+        info.agent = Some(crate::agents::start::at_rest(row, decl.as_ref(), label.clone(), &info.state, note));
+    }
+    if let Some(agent) = info.agent.as_mut() {
+        agent.fresh_offer |= live.is_some_and(|l| l.fresh_offer(id));
+    }
+    info
+}
+
 /// Writes tab `id`'s row whole, inside the caller's transaction.
 pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRow) -> rusqlite::Result<()> {
     tx.execute(

@@ -117,6 +117,53 @@ pub fn adapter_for(state: &State, agent: &AgentId, project: &ProjectId) -> Resul
         .ok_or_else(|| Refused::NoAdapter(agent.clone()))
 }
 
+/// A tab's agent when nothing watches its run: from its record, its adapter's manifest (none: the adapter is gone)
+/// and the model's label in the adapter's last `detect`. `why`, when it has no live run: core's `note` if it has one,
+/// else what the record says (a guest's work waits for the owner, no session to resume).
+pub fn at_rest(
+    row: &AgentRow,
+    decl: Option<&AgentDecl>,
+    model_label: Option<String>,
+    state: &agentloft_protocol::TabState,
+    note: Option<agentloft_protocol::AgentNote>,
+) -> agentloft_protocol::TabAgent {
+    use agentloft_protocol::{AgentNote, AgentStatus, TabState};
+    let mut view = crate::agents::unclaimed(&row.agent);
+    let Some(decl) = decl.filter(|_| row.adapter.is_some()) else {
+        view.isolated = row.isolated;
+        return view;
+    };
+    let (status, why) = match state {
+        TabState::Resuming => (AgentStatus::Starting, Some(AgentNote::Resuming)),
+        TabState::Running => (AgentStatus::Unknown, None),
+        TabState::FolderMissing => (AgentStatus::Unknown, note),
+        TabState::Stopped => {
+            let derived = if !unbound(&row.origin) {
+                Some(AgentNote::GuestStarted)
+            } else if row.session.is_none() {
+                Some(AgentNote::NoSession)
+            } else {
+                None
+            };
+            (AgentStatus::Exited, note.or(derived))
+        }
+        _ => (AgentStatus::Exited, note),
+    };
+    agentloft_protocol::TabAgent {
+        agent: row.agent.clone(),
+        label: decl.label.clone(),
+        mark: decl.mark.clone(),
+        model: model_label.or_else(|| row.model.clone()),
+        status,
+        isolated: row.isolated,
+        adapter: row.adapter.clone(),
+        effort: row.effort.clone(),
+        why,
+        queued: 0,
+        fresh_offer: false,
+    }
+}
+
 /// Whose work a start is, for the agent's whole life. An agent's work, or a plugin's acting for an agent, copies that
 /// agent's origin when it is narrow (a guest's, or not known), so a guest's work never becomes the owner's.
 pub fn origin_of(state: &State, who: &Identity, cause: Option<&CallFrom>) -> Result<AgentOrigin, Refused> {
@@ -430,9 +477,15 @@ pub async fn start_run(
         row.session = Some(s);
     }
     state.records.put_agent(id, row.clone()).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
+    state.resumes.forget(id);
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;
+    if resume.is_some() {
+        // Before its exit is watched, so a run that ends at once is seen.
+        let window = state.plugins.knobs.resume_exit_ms.map_or(FRESH_WINDOW, |ms| Duration::from_millis(ms.into()));
+        state.resumes.resumed(id, run, window);
+    }
     row.leader = leader_of(&live);
     state.register(live).map_err(Refused::Unavailable)?;
     if let Err(e) = state.records.put_agent(id, row.clone()) {
@@ -442,6 +495,185 @@ pub async fn start_run(
         state.agents.started(id, run, &claim);
     }
     Ok(())
+}
+
+/// The runs that resumed a session, and whether one ended within moments of its start: then "Start a new session"
+/// is offered first (the session may be what fails).
+#[derive(Default)]
+pub struct Resumes {
+    inner: std::sync::Mutex<std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>>,
+}
+
+impl Resumes {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>> {
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Run `run` of `id` resumed a session; an exit within `window` offers a new one.
+    pub fn resumed(&self, id: TerminalId, run: u32, window: Duration) {
+        self.lock().insert(id, (run, std::time::Instant::now() + window, false));
+    }
+
+    /// Run `run` of `id` ended.
+    pub fn exited(&self, id: TerminalId, run: u32) {
+        if let Some((r, until, fresh)) = self.lock().get_mut(&id)
+            && *r == run
+        {
+            *fresh = std::time::Instant::now() <= *until;
+        }
+    }
+
+    /// Whether `id`'s last run was a resume that ended at once.
+    pub fn fresh(&self, id: TerminalId) -> bool {
+        self.lock().get(&id).is_some_and(|(_, _, fresh)| *fresh)
+    }
+
+    /// A new run of `id` starts, or the tab closes.
+    pub fn forget(&self, id: TerminalId) {
+        self.lock().remove(&id);
+    }
+}
+
+/// Where an agent's tab stands when the daemon starts: resuming when its adapter is on in its project, it has a
+/// session and the work is the owner's (or a plugin's or an agent's acting for the owner); else stopped, and why. A
+/// guest's work, or work whose origin is not known, never resumes on its own.
+pub fn restored(
+    row: Option<&AgentRow>,
+    adapter_on: bool,
+) -> (agentloft_protocol::TabState, agentloft_protocol::AgentNote) {
+    use agentloft_protocol::{AgentNote, TabState};
+    match row {
+        Some(row) if row.adapter.is_some() && adapter_on => {
+            if !unbound(&row.origin) {
+                (TabState::Stopped, AgentNote::GuestStarted)
+            } else if row.session.is_none() {
+                (TabState::Stopped, AgentNote::NoSession)
+            } else {
+                (TabState::Resuming, AgentNote::Resuming)
+            }
+        }
+        _ => (TabState::Stopped, AgentNote::NoAdapter),
+    }
+}
+
+/// Whether `row`'s adapter is installed and on in `project`.
+pub fn adapter_on(state: &State, row: &AgentRow, project: &ProjectId) -> bool {
+    row.adapter.as_ref().and_then(|a| adapter_of(state, a)).is_some_and(|a| a.record.on.contains(project))
+}
+
+/// Starts agent tab `id` again: its session resumed (`fresh`: a new session; none kept: a new one too), after any
+/// earlier run of it still alive has ended. A guest's work starts again only while that guest's access stands, and
+/// stays isolated. On a refusal the tab is left stopped with why.
+pub async fn run_again(
+    state: &Arc<State>,
+    id: TerminalId,
+    fresh: bool,
+    colours: Option<crate::terminal::queries::Colours>,
+) -> Result<u32, Refused> {
+    run_again_with(state, id, fresh, colours, end_earlier_run).await
+}
+
+/// [`run_again`], ending an earlier run with `end` (tests: one that will not stop).
+pub async fn run_again_with(
+    state: &Arc<State>,
+    id: TerminalId,
+    fresh: bool,
+    colours: Option<crate::terminal::queries::Colours>,
+    end: fn(Option<Leader>, Duration) -> bool,
+) -> Result<u32, Refused> {
+    let result = run_again_inner(state, id, fresh, colours, end).await;
+    if let Err((refused, note)) = &result {
+        if let (Some(record), None) =
+            (state.model.terminal_records().into_iter().find(|r| r.id == id), state.terminal(id))
+        {
+            let run = state.run_of(id).unwrap_or(1);
+            state.set_dormant_why(id, &record.project, run, agentloft_protocol::TabState::Stopped, Some(*note));
+            state.records.changed(id);
+        }
+        eprintln!("agents: terminal {} did not start again: {}", id.0, refused.words());
+    }
+    result.map_err(|(r, _)| r)
+}
+
+async fn run_again_inner(
+    state: &Arc<State>,
+    id: TerminalId,
+    fresh: bool,
+    colours: Option<crate::terminal::queries::Colours>,
+    end: fn(Option<Leader>, Duration) -> bool,
+) -> Result<u32, (Refused, agentloft_protocol::AgentNote)> {
+    use agentloft_protocol::AgentNote;
+    let gone = |why: &str| (Refused::Unavailable(why.into()), AgentNote::StartFailed);
+    let record =
+        state.model.terminal_records().into_iter().find(|r| r.id == id).ok_or_else(|| gone("terminal closed"))?;
+    let old = state.terminal(id);
+    if old.as_ref().is_some_and(|l| l.is_closing() || l.exited().is_none()) {
+        return Err(gone("the tab is still running"));
+    }
+    let dir = state.dir_of(&record).filter(|d| d.is_dir()).ok_or_else(|| gone("the tab's folder is gone"))?;
+    let row = state.records.agent_row(id).ok_or((Refused::NoAdapter(AgentId(String::new())), AgentNote::NoAdapter))?;
+    let adapter = row
+        .adapter
+        .as_ref()
+        .and_then(|a| adapter_of(state, a))
+        .filter(|a| a.record.on.contains(&record.project))
+        .ok_or_else(|| (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter))?;
+    if let AgentOrigin::Guest { guest, .. } = &row.origin
+        && state.model.grant(&Identity::Guest { id: guest.clone() }).is_none()
+    {
+        let why = "the guest whose work this is no longer has access";
+        return Err((Refused::Unavailable(why.into()), AgentNote::GuestStarted));
+    }
+    let leader = row.leader;
+    let wait = state.plugins.knobs.kill_wait_ms.map_or(KILL_WAIT, |ms| Duration::from_millis(ms.into()));
+    let ended = tokio::task::spawn_blocking(move || end(leader, wait)).await.unwrap_or(false);
+    if !ended {
+        return Err((
+            Refused::Unavailable("the earlier run of this agent did not stop".into()),
+            AgentNote::StartFailed,
+        ));
+    }
+    let resume = if fresh { None } else { row.session.clone() };
+    let note = if resume.is_some() { AgentNote::ResumeFailed } else { AgentNote::StartFailed };
+    admit(state, &adapter, row.isolated, &dir).await.map_err(|r| (r, note))?;
+    if state.is_shutting_down() {
+        return Err((Refused::Unavailable(crate::state::SHUTTING_DOWN.into()), note));
+    }
+    let next = state.run_of(id).unwrap_or(row.run).max(row.run).wrapping_add(1).max(1);
+    let size = old.as_ref().map_or(crate::state::RESTORED_SIZE, |l| l.terminal.size());
+    let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
+    let mut row = row;
+    if fresh {
+        row.session = None;
+    }
+    state.records.clear_program_title(id);
+    start_run(state, &adapter, id, &record.project, &dir, row, resume.as_ref(), (size, colours), next)
+        .await
+        .map_err(|r| (r, note))?;
+    if let Some(old) = &old {
+        old.close();
+        old.drop_viewers();
+    }
+    state.records.changed(id);
+    Ok(next)
+}
+
+/// Once the daemon serves: every tab restored as resuming starts again, a few at a time.
+pub async fn after_listen(state: Arc<State>) {
+    let gate = Arc::new(tokio::sync::Semaphore::new(crate::state::RESTORE_AT_ONCE));
+    let mut resumes = Vec::new();
+    for (id, _, _) in state.resuming_tabs() {
+        let (state, gate) = (state.clone(), gate.clone());
+        resumes.push(tokio::spawn(async move {
+            let _turn = gate.acquire_owned().await.expect("the gate stays open");
+            let _ = run_again(&state, id, false, None).await;
+        }));
+    }
+    for r in resumes {
+        let _ = r.await;
+    }
 }
 
 #[cfg(test)]
