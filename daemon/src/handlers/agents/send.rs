@@ -137,7 +137,7 @@ fn placement_backend(s: &State, placement: PlacementId) -> Option<(HostKey, Opti
     Some((HostKey { plugin, project: key_project }, project))
 }
 
-/// Sets the gate's ports once, from the daemon's state.
+/// Sets the gate's ports once, from the daemon's state: at start, and again (a no-op then) before a send.
 pub fn wire(s: &State) {
     s.gate.wire(|| Arc::new(ports(s)));
 }

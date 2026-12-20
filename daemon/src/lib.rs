@@ -329,6 +329,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     );
     // After the restore: wiring sweeps the homes of tabs that are no longer kept.
     state.wire_agents();
+    // The gate's ports before any agent reports: a report before the first send still reaches the terminal's line.
+    crate::handlers::agents::send::wire(&state);
 
     let mut credentials =
         auth::Credentials::new(local, domains.clone(), agents, links.tickets.clone()).with_clock(clock.clone());
