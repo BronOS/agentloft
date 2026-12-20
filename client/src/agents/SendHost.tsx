@@ -5,7 +5,7 @@
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { PluginErrorCode, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
@@ -51,6 +51,13 @@ interface Asking {
   settle: ((a: SendAnswer) => void) | null
 }
 
+/** Calls `onChange` when a view's frame is shown or hidden, added or taken away. */
+function watchFrames(onChange: () => void): () => void {
+  const mo = new MutationObserver(onChange)
+  mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })
+  return () => mo.disconnect()
+}
+
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
@@ -77,6 +84,9 @@ export function SendHost({
     now.current = asking
   })
   const [opens] = useState(() => new Opens())
+  // The popover stays with the view that asked: while that view's frame is hidden (another tab is shown), so is it.
+  const askedBy = asking?.placement ?? null
+  const away = useSyncExternalStore(watchFrames, () => askedBy !== null && document.querySelector<HTMLElement>(`.vframe[data-placement="${askedBy}"]`)?.hidden === true)
   /** Outcomes that came before their send's answer, by send id. */
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
@@ -207,6 +217,7 @@ export function SendHost({
             if (a?.send) void session.call('agents.cancel', { send: a.send }).catch((e: unknown) => toast(why(e), { error: true }))
           }}
           place={place}
+          away={away}
         />
       ) : null}
     </SendToAgent.Provider>

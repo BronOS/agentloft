@@ -82,6 +82,19 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
 })
 
+test('the popover stays with the page that asked: hidden while another tab is shown, back with its tab', async ({ page }) => {
+  const frame = await sendPage(page)
+  await frame.getByRole('button', { name: 'Send to agent' }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  await page.getByRole('tab').filter({ hasNotText: 'Send page' }).first().click()
+  await expect(pop).toBeHidden()
+  await page.getByRole('tab', { name: /Send page/ }).click()
+  await expect(pop).toBeVisible()
+  await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
+  await expect(frame.getByLabel('Result')).toHaveText('rejected cancelled')
+})
+
 test('with no text from the page, the popover asks the daemon for its backend’s text', async ({ page }) => {
   const frame = await sendPage(page)
   await frame.getByRole('button', { name: "Send the backend's text" }).click()
