@@ -9,7 +9,7 @@ use crate::agents::AgentOrigin;
 use crate::agents::start::tests::{ADAPTER, kept_row, kept_tab, rig};
 use crate::handlers::plugin::files::tests::rig_full;
 use crate::plugins::ports::HostKey;
-use crate::ports::Projects;
+use crate::ports::{At, NewTerminal, Projects, Records as _};
 
 fn guest_cause(project: &ProjectId) -> CallFrom {
     CallFrom {
@@ -42,6 +42,28 @@ fn a_plugin_sees_agents_only_where_it_is_on() {
     assert!(guest.is_empty(), "a guest's act reaches only that guest's project");
     let projected = super::summaries(&r.state, &everywhere, true);
     assert_eq!((projected[0].effort.as_ref(), projected[0].queued, projected[0].isolated), (None, 0, false));
+}
+
+/// A guest's act lists only what a guest is shown: an agent in the main area, never one in the overlay stack or a
+/// panel (those are the owner's alone). A guest who sees only some tabs never causes a call: a guest's act comes from
+/// a view, and a guest may use a view only when it sees every tab of the project.
+#[test]
+fn a_guest_s_act_lists_only_the_agents_of_the_main_area() {
+    let r = rig(false, Default::default(), Default::default());
+    let main = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    let row = kept_row(AgentOrigin::Owner, Some("s-2"), 1, None);
+    let launch = crate::ports::Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
+    let mut overlay = NewTerminal::tab(&r.p, launch, None, &Identity::LocalShell);
+    overlay.at = At::Overlay { size: None, opener: agentloft_protocol::Opener::Shell };
+    let overlay = match r.d.create_agent_terminal(overlay, row) {
+        Ok(crate::ports::Created::New(t)) => t.id,
+        other => panic!("{other:?}"),
+    };
+    let projects = [r.p.clone()].into_iter().collect();
+    let owner: Vec<_> = super::summaries(&r.state, &projects, false).iter().map(|a| a.terminal).collect();
+    assert_eq!(owner, [main, overlay], "the owner's own list has both");
+    let guest: Vec<_> = super::summaries(&r.state, &projects, true).iter().map(|a| a.terminal).collect();
+    assert_eq!(guest, [main], "a guest's act: the main area only");
 }
 
 /// A guest's act opens no agent; a project the plugin is not on in is refused before anything is asked.
