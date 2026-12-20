@@ -210,6 +210,7 @@ Deno.test("models and efforts from debug models", () => {
   ]);
   eq(modelsOf("not json"), []);
   eq(effortsOf().map((e) => e.id), ["minimal", "low", "medium", "high", "xhigh"]);
+  eq(effortsOf().map((e) => e.label), ["Minimal", "Low", "Medium", "High", "Extra high"]);
 });
 
 // Recorded from the real Codex by the by-hand check: every hook payload of its sessions, with the status each event

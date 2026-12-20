@@ -227,6 +227,7 @@ Deno.test("version_gate_reads_every_flag_from_help", () => {
 
 Deno.test("efforts from --help", () => {
   eq(effortsOf(HELP).map((e) => e.id), ["low", "medium", "high", "xhigh", "max"]);
+  eq(effortsOf(HELP).map((e) => e.label), ["Low", "Medium", "High", "Extra high", "Max"]);
   eq(effortsOf(HELP)[0], { id: "low", label: "Low" });
   eq(effortsOf('  --effort <level>  Effort level (choices: "low", "high")').map((e) => e.id), ["low", "high"]);
   eq(effortsOf("  --model <m>  x"), []);

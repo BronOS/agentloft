@@ -165,7 +165,10 @@ export function effortsOf(help: string): AgentChoice[] {
   const list = text.match(/choices:\s*([^)\n]*)/i)?.[1] ?? text.match(/\(([^)]*)\)/)?.[1];
   if (!list) return [];
   const ids = [...list.matchAll(/[a-z][a-z0-9-]*/g)].map((x) => x[0]);
-  return [...new Set(ids)].map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) }));
+  return [...new Set(ids)].map((id) => ({
+    id,
+    label: id === "xhigh" ? "Extra high" : id[0].toUpperCase() + id.slice(1),
+  }));
 }
 
 /** The store key of one CLI's --help facts: its path and its --version, so an update is read again. */
