@@ -65,6 +65,13 @@ pub struct Caps {
     pub commands: Vec<String>,
     /// Whether it has any view (a page).
     pub views: bool,
+    /// Its skill folders, sorted: instructions every agent in a project it is on reads.
+    pub skills: Vec<String>,
+    /// It is an agent adapter: the programs it runs are agents it starts, with arguments and settings it chooses.
+    pub adapter: bool,
+    /// The person's files its agents' home links (the agent reads and changes the person's own) and copies (read).
+    pub linked: Vec<String>,
+    pub copied: Vec<String>,
 }
 
 const SETTING: &str = "$setting:";
@@ -111,10 +118,10 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
         ProtocolRight::TerminalsOpen => {
             ("warn", vec![t("Open terminals in your projects; what runs in them runs as you")])
         }
-        // Reserved for later steps: a manifest asking for one is refused today, but the words exist.
-        ProtocolRight::AgentsRead => ("term", vec![t("See your agents and what they are doing")]),
+        ProtocolRight::AgentsRead => ("term", vec![t("See your agents, what they are doing and their latest replies")]),
         ProtocolRight::AgentsOpen => ("warn", vec![t("Start agents in your projects")]),
-        ProtocolRight::AgentsSend => ("warn", vec![t("Send text to your agents")]),
+        ProtocolRight::AgentsSend => ("warn", vec![t("Type instructions into your agents")]),
+        // Reserved for a later step: a manifest asking for it is refused today, but the words exist.
         ProtocolRight::Rooms => ("link", vec![t("Join your agents' rooms")]),
     }
 }
@@ -125,15 +132,37 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
     // What runs as the person.
     let named: Vec<&str> = caps.run.iter().map(String::as_str).filter(|r| !setting(r)).collect();
     if !named.is_empty() {
-        let mut text = vec![t("Run ")];
+        let (start, end, more) = if caps.adapter {
+            ("Starts ", " as you, with settings it chooses", "A program it starts can do anything you can.")
+        } else {
+            ("Run ", " as you, outside the sandbox", "A program it runs can do anything you can.")
+        };
+        let mut text = vec![t(start)];
         text.extend(list(&named));
-        text.push(t(" as you, outside the sandbox"));
+        text.push(t(end));
+        out.push(line(format!("run:{}", named.join(",")), Tone::Run, "warn", text, Some(more)));
+    }
+    if caps.adapter && !(caps.linked.is_empty() && caps.copied.is_empty()) {
+        let mut text = vec![t("Reads your ")];
+        let parts: Vec<(&str, &str)> = caps
+            .linked
+            .iter()
+            .map(|p| (p.as_str(), " (linked)"))
+            .chain(caps.copied.iter().map(|p| (p.as_str(), " (copied)")))
+            .collect();
+        for (i, (path, how)) in parts.iter().enumerate() {
+            if i > 0 {
+                text.push(t(if i == parts.len() - 1 { " and " } else { ", " }));
+            }
+            text.push(c(path));
+            text.push(t(how));
+        }
         out.push(line(
-            format!("run:{}", named.join(",")),
-            Tone::Run,
-            "warn",
+            format!("home:{}|{}", caps.linked.join(","), caps.copied.join(",")),
+            Tone::Read,
+            "files",
             text,
-            Some("A program it runs can do anything you can."),
+            None,
         ));
     }
     if caps.protocol.contains(&ProtocolRight::TerminalsOpen) {
@@ -145,12 +174,26 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             Some("A program in a terminal can do anything you can."),
         ));
     }
+    if !caps.skills.is_empty() {
+        out.push(line(
+            format!("skills:{}", caps.skills.join(",")),
+            Tone::Run,
+            "warn",
+            vec![t("Adds instructions your agents follow")],
+            Some("Your agents run as you and do what these instructions say."),
+        ));
+    }
     if caps.run.iter().any(|r| setting(r)) {
+        let text = if caps.adapter {
+            "Starts programs you choose in its settings, as you, with settings it chooses"
+        } else {
+            "Run programs you choose in its settings, as you, outside the sandbox"
+        };
         out.push(line(
             "run:$setting".into(),
             Tone::Run,
             "warn",
-            vec![t("Run programs you choose in its settings, as you, outside the sandbox")],
+            vec![t(text)],
             Some("You approve each program when you save it."),
         ));
     }
@@ -272,6 +315,7 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
 pub fn caps(m: &Manifest) -> Caps {
     let c = &m.capabilities;
     let services = m.contributes.services.as_ref();
+    let home = m.contributes.agent.as_ref().and_then(|a| a.home.as_ref());
     // Each name once, in the order first seen (a set, not a scan of the list for each name).
     let mut seen = BTreeSet::new();
     let uses: Vec<String> = services
@@ -294,6 +338,10 @@ pub fn caps(m: &Manifest) -> Caps {
         uses,
         commands: m.contributes.commands.iter().map(|c| c.name.clone()).collect(),
         views: !m.contributes.views.is_empty(),
+        skills: m.contributes.skills.iter().map(|s| s.dir.clone()).collect::<BTreeSet<_>>().into_iter().collect(),
+        adapter: m.contributes.agent.is_some(),
+        linked: home.map(|h| h.link.clone()).unwrap_or_default(),
+        copied: home.map(|h| h.copy.clone()).unwrap_or_default(),
     }
 }
 
@@ -432,9 +480,26 @@ fn named_run(key: &str) -> bool {
     key.starts_with("run:") && key != "run:$setting"
 }
 
-/// The line for these programs only, if any.
-fn run_line(programs: Vec<String>) -> Option<Line> {
-    lines(&Caps { run: programs, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
+/// Whether a line's key names the skill folders (one line for them all).
+fn skills_line(key: &str) -> bool {
+    key.starts_with("skills:")
+}
+
+/// Whether a line's key names the person's files an adapter's home reads (one line for them all).
+fn home_line(key: &str) -> bool {
+    key.starts_with("home:")
+}
+
+/// Whether `new`'s home reads a file `old`'s did not, or now links one it only copied (a link reaches the person's own
+/// file, a copy only reads it).
+fn home_widens(old: &Caps, new: &Caps) -> bool {
+    let before: Vec<String> = old.copied.iter().chain(&old.linked).cloned().collect();
+    !added(&new.linked, &old.linked).is_empty() || !added(&new.copied, &before).is_empty()
+}
+
+/// The line for these programs only, if any, in the words of what runs them.
+fn run_line(programs: Vec<String>, adapter: bool) -> Option<Line> {
+    lines(&Caps { run: programs, adapter, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
 }
 
 /// What `new` may do that `old` could not: each line marked new, in the one order. Empty means the update is the
@@ -445,7 +510,13 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
     let mut out = Vec::new();
     for l in lines(new) {
         let fresh = if named_run(&l.key) {
-            run_line(added(&new.run, &old.run))
+            // A plugin that becomes an adapter starts its programs with settings it chooses: all of them are new words.
+            if new.adapter && !old.adapter { Some(l) } else { run_line(added(&new.run, &old.run), new.adapter) }
+        } else if home_line(&l.key) {
+            home_widens(old, new).then_some(l)
+        } else if skills_line(&l.key) {
+            // A skill folder not there before is new instructions for every agent; one fewer is not.
+            (!added(&new.skills, &old.skills).is_empty()).then_some(l)
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
         } else if l.key == "net:$setting" || l.key == "run:$setting" {
@@ -472,7 +543,20 @@ pub fn kept_lines(old: &Caps, new: &Caps) -> Vec<Line> {
         .into_iter()
         .filter_map(|l| {
             if named_run(&l.key) {
-                return run_line(both(&new.run, &old.run));
+                return if new.adapter && !old.adapter {
+                    None
+                } else {
+                    run_line(both(&new.run, &old.run), new.adapter)
+                };
+            }
+            if home_line(&l.key) {
+                return (!home_widens(old, new)).then(|| lines(new).into_iter().find(|l| home_line(&l.key))).flatten();
+            }
+            if skills_line(&l.key) {
+                // Kept when the update adds no folder (a new one makes the line new instead).
+                return (!new.skills.is_empty() && added(&new.skills, &old.skills).is_empty())
+                    .then(|| lines(new).into_iter().find(|l| skills_line(&l.key)))
+                    .flatten();
             }
             (l.key != "none" && now.contains(&l.key)).then_some(l)
         })
@@ -487,11 +571,11 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
-    fn r(v: &[&str]) -> Vec<ProtocolRight> {
+    pub(super) fn r(v: &[&str]) -> Vec<ProtocolRight> {
         v.iter().map(|x| serde_json::from_value(serde_json::json!(x)).unwrap()).collect()
     }
 
-    fn render(lines: &[Line]) -> Vec<String> {
+    pub(super) fn render(lines: &[Line]) -> Vec<String> {
         lines
             .iter()
             .map(|l| {
@@ -529,6 +613,10 @@ mod tests {
             uses: s(&["editor"]),
             commands: s(&["review"]),
             views: true,
+            skills: s(&["skills/review"]),
+            adapter: false,
+            linked: vec![],
+            copied: vec![],
         }
     }
 
@@ -540,6 +628,7 @@ mod tests {
             [
                 "Run Run `git` as you, outside the sandbox",
                 "Run Open terminals in your projects; what runs in them runs as you",
+                "Run Adds instructions your agents follow",
                 "Run Run programs you choose in its settings, as you, outside the sandbox",
                 "Run May change `.git/` in your project: what it holds may run as you",
                 "Write Read and change files in this project",
@@ -721,6 +810,7 @@ mod tests {
 
 #[cfg(test)]
 mod scope_tests {
+    use super::tests::{r, render};
     use super::*;
 
     fn at(scope: &str) -> Manifest {
@@ -749,6 +839,107 @@ mod scope_tests {
             "capabilities": caps
         }))
         .unwrap()
+    }
+
+    fn with_skills(dirs: &[&str]) -> Manifest {
+        let mut m = with(serde_json::json!({}));
+        m.contributes.skills = dirs.iter().map(|d| agentloft_protocol::SkillDecl { dir: d.to_string() }).collect();
+        m
+    }
+
+    /// A skill is instructions every agent follows: its line says so, a folder added by an update asks again (each
+    /// folder in any order), and one fewer or the same does not.
+    #[test]
+    fn a_new_skill_widens() {
+        let one = with_skills(&["skills/review"]);
+        let two = with_skills(&["skills/test", "skills/review"]);
+        assert_eq!(render(&lines(&caps(&one))), ["Run Adds instructions your agents follow"], "the words for a skill");
+        assert_eq!(render(&widening_lines(&caps(&one), &caps(&two))), ["Run new Adds instructions your agents follow"]);
+        assert!(widening(&one, &two).iter().all(|p| p.new == Some(true)), "marked new");
+        assert!(!widening(&with_skills(&[]), &one).is_empty(), "a first skill");
+        assert!(widening(&two, &one).is_empty(), "one fewer");
+        assert!(widening(&two, &with_skills(&["skills/review", "skills/test"])).is_empty(), "the same, reordered");
+        assert_eq!(render(&kept_lines(&caps(&two), &caps(&one))), ["Run Adds instructions your agents follow"]);
+        assert!(kept_lines(&caps(&one), &caps(&two)).is_empty(), "the new line replaces it");
+    }
+
+    /// The agent rights' words, as the approval shows them.
+    #[test]
+    fn agent_rights_have_their_words() {
+        let caps = Caps { protocol: r(&["agents.read", "agents.open", "agents.send"]), ..Caps::default() };
+        assert_eq!(
+            render(&lines(&caps)),
+            [
+                "Other See your agents, what they are doing and their latest replies",
+                "Other Start agents in your projects",
+                "Other Type instructions into your agents",
+            ]
+        );
+    }
+
+    fn adapter(run: &[&str], link: &[&str], copy: &[&str]) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "api": 2, "id": "dev.a.cli", "name": "Cli", "version": "1.0.0", "sdk": "^1.0", "scope": "app",
+            "main": "main.ts",
+            "capabilities": { "run": run },
+            "contributes": { "agent": { "id": "cli", "label": "Cli", "mark": "C",
+                "home": { "env": "CLI_HOME", "link": link, "copy": copy } } }
+        }))
+        .unwrap()
+    }
+
+    /// An adapter starts its programs with arguments and settings it chooses, and its home reads the person's files:
+    /// a linked one is the person's own, a copied one is read.
+    #[test]
+    fn an_adapter_s_words_name_its_programs_and_home() {
+        let m = adapter(&["cli"], &["~/.cli/auth.json"], &["~/.cli/config.toml", "~/.cli/rules.md"]);
+        assert_eq!(
+            render(&lines(&caps(&m))),
+            [
+                "Run Starts `cli` as you, with settings it chooses",
+                "Read Reads your `~/.cli/auth.json` (linked), `~/.cli/config.toml` (copied) and `~/.cli/rules.md` (copied)",
+            ]
+        );
+        assert_eq!(
+            render(&lines(&caps(&adapter(&["cli"], &[], &[])))),
+            ["Run Starts `cli` as you, with settings it chooses"]
+        );
+        // A program the person picks in its settings: still started by the adapter, with settings it chooses.
+        assert_eq!(
+            render(&lines(&caps(&adapter(&["$setting:agent"], &[], &[])))),
+            ["Run Starts programs you choose in its settings, as you, with settings it chooses"]
+        );
+    }
+
+    /// An update that reads a new file, or links one it only copied, asks again; one that reads fewer does not. A
+    /// plugin that becomes an adapter asks again for its programs.
+    #[test]
+    fn a_wider_home_widens() {
+        let one = adapter(&["cli"], &["~/a"], &["~/b"]);
+        let fresh = |old: &Manifest, new: &Manifest| render(&widening_lines(&caps(old), &caps(new)));
+        assert_eq!(
+            fresh(&one, &adapter(&["cli"], &["~/a"], &["~/b", "~/c"])),
+            ["Read new Reads your `~/a` (linked), `~/b` (copied) and `~/c` (copied)"]
+        );
+        assert_eq!(
+            fresh(&one, &adapter(&["cli"], &["~/a", "~/b"], &[])),
+            ["Read new Reads your `~/a` (linked) and `~/b` (linked)"],
+            "a copy now linked"
+        );
+        assert!(fresh(&one, &adapter(&["cli"], &[], &["~/a", "~/b"])).is_empty(), "a link now only copied");
+        assert!(fresh(&one, &adapter(&["cli"], &["~/a"], &[])).is_empty(), "one fewer");
+        assert_eq!(
+            render(&kept_lines(&caps(&one), &caps(&adapter(&["cli"], &["~/a"], &[])))),
+            ["Run Starts `cli` as you, with settings it chooses", "Read Reads your `~/a` (linked)"]
+        );
+        let mut plain = adapter(&["cli"], &[], &[]);
+        plain.contributes.agent = None;
+        assert_eq!(render(&lines(&caps(&plain))), ["Run Run `cli` as you, outside the sandbox"]);
+        assert_eq!(
+            fresh(&plain, &adapter(&["cli"], &[], &[])),
+            ["Run new Starts `cli` as you, with settings it chooses"]
+        );
+        assert!(kept_lines(&caps(&plain), &caps(&adapter(&["cli"], &[], &[]))).is_empty(), "the new line replaces it");
     }
 
     /// One more setting a host or a program comes from is one more grant (a value saved there earlier joins Deno's

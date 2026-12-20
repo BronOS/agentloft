@@ -296,3 +296,91 @@ async fn a_backends_secret_is_kept_only_sealed() {
         assert!(!String::from_utf8_lossy(bytes).contains(value), "the backend's secret in {place}");
     }
 }
+
+/// Waits until `file` exists.
+async fn appears(file: &std::path::Path, what: &str) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !file.exists() {
+        assert!(std::time::Instant::now() < deadline, "{what}: no {}", file.display());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// An adapter's secret setting reaches its agent's environment, at the first start and again after the daemon restarts
+/// and resumes it, and is otherwise kept only sealed: no stderr line, no other file of the data folder (the agent's
+/// home among them), the plugin's log, or a frame to the owner.
+#[tokio::test]
+#[ignore = "the agent's start (its launch, its record and its resume after a restart) is not built on this branch: \
+            until it is, the tab opens no agent and the secret never reaches its environment"]
+async fn an_agent_s_secret_reaches_only_its_environment() {
+    let folder = Folder::new("nosecret-agent");
+    let project_dir = folder.0.join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
+    std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
+    std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
+    let mut d = plugins::start(&folder.0, json!({}));
+    let mut owner = plugins::owner(&d).await;
+    let project = owner.call("project.add", json!({"folder": project_dir})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let adapter = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/test.agent");
+    let approved = plugins::link_and_approve(&d, &adapter, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let program =
+        owner.call("plugin.settings.grant", json!({"plugin": "test.agent", "key": "agent", "value": stand_in()})).await;
+    assert!(program.get("result").is_some(), "{program}");
+    let value = "AGENT-NOSECRET-7c1";
+    let set = owner.call("plugin.settings.set", json!({"plugin": "test.agent", "key": "secret", "value": value})).await;
+    assert!(set.get("result").is_some(), "{set}");
+    let state = folder.0.join("stand-in-state");
+    let stand_in_state = json!({"state": state}).to_string();
+    let told = plugins::run_command(&d, &project, "qa-agent", &["set", "standIn", &stand_in_state]).await;
+    assert!(told.get("result").is_some(), "{told}");
+
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
+    let opened = owner.call("terminal.open", open).await;
+    let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    // A turn that leaves a mark when the variable is set, never printing it.
+    let check = |mark: &std::path::Path| format!("run test -n \"$TEST_AGENT_SECRET\" && touch '{}'\r", mark.display());
+    let first = folder.0.join("had-secret-1");
+    owner.call("terminal.input", json!({"terminal": terminal, "data": check(&first)})).await;
+    appears(&first, "the agent's first start has the secret").await;
+    let mut stderr = d.stderr.lock().unwrap().clone();
+    owner.drain(Duration::from_millis(200)).await;
+    let mut frames = owner.seen.join("\n");
+    drop(owner);
+    d.stop();
+    drop(d);
+
+    // The daemon starts again and resumes the agent, from its record and the sealed store.
+    let d = plugins::start(&folder.0, json!({}));
+    let mut owner = plugins::owner(&d).await;
+    let second = folder.0.join("had-secret-2");
+    let deadline = std::time::Instant::now() + WAIT;
+    while !second.exists() {
+        assert!(std::time::Instant::now() < deadline, "the resumed agent has the secret");
+        owner.call("terminal.input", json!({"terminal": terminal, "data": check(&second)})).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    owner.drain(Duration::from_millis(200)).await;
+    let log = plugins::plugin_log(&d, "test.agent").await.join("\n");
+    frames.push_str(&owner.seen.join("\n"));
+    drop(owner);
+    let mut d = d;
+    d.stop();
+    stderr.push_str(&d.stderr.lock().unwrap());
+
+    let mut places: Vec<(String, Vec<u8>)> = vec![("stderr".into(), stderr.into_bytes())];
+    let mut files = Vec::new();
+    files_under(&d.data, &mut files);
+    assert!(files.iter().any(|f| f.ends_with("plugins/secrets.sealed")), "{files:?}");
+    assert!(files.iter().any(|f| f.components().any(|c| c.as_os_str() == "agents")), "the agent's home: {files:?}");
+    for f in files.iter().filter(|f| !f.ends_with("plugins/secrets.sealed")) {
+        places.push((f.display().to_string(), std::fs::read(f).unwrap()));
+    }
+    places.push(("the plugin's log".into(), log.into_bytes()));
+    places.push(("the owner's frames".into(), frames.into_bytes()));
+    for (place, bytes) in &places {
+        assert!(!String::from_utf8_lossy(bytes).contains(value), "the agent's secret in {place}");
+    }
+}

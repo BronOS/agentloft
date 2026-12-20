@@ -134,13 +134,21 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "access.revokeInvite" => json!({"invite": "i1"}),
         "access.removeGuest" => json!({"guest": "g1"}),
         "access.removeDevice" => json!({"device": "d1"}),
+        "agents.check" => json!({}),
+        "agents.sendText" => json!({"placement": 1}),
+        "agents.send" => json!({"terminal": t, "text": "x"}),
+        "agents.cancel" => json!({"send": "s1"}),
+        "agents.clear" | "agents.queue" => json!({"terminal": t}),
+        // Its terminal is never named: it comes from the agent's own credential.
+        "agent.hook" => json!({"event": "Stop"}),
         other => agentloft_protocol::plugin::examples::example_params(other)
             .unwrap_or_else(|| panic!("no params for {other}: add them here")),
     }
 }
 
-/// Over the whole method list: everything but liveness and the plugin commands is refused, its own project's and
-/// terminal's included where the method is not one of its rights.
+/// Over the whole method list: everything but liveness, the plugin commands and its own status hook is refused, its own
+/// project's and terminal's included where the method is not one of its rights. The agent methods too: it sends to no
+/// agent, reads no queue and changes no agent's settings.
 #[tokio::test]
 async fn every_other_method_refuses_an_agent() {
     let w = world().await;
@@ -149,7 +157,9 @@ async fn every_other_method_refuses_an_agent() {
         let answer = ag.call(m.name, aimed_elsewhere(&w, m.name)).await;
         if matches!(
             m.capability,
-            agentloft_protocol::Capability::Connected | agentloft_protocol::Capability::CommandRun
+            agentloft_protocol::Capability::Connected
+                | agentloft_protocol::Capability::CommandRun
+                | agentloft_protocol::Capability::AgentHook
         ) {
             // The grant lets it through; a command that does not exist is still refused as a missing target.
             let missing_target = answer["error"]["reason"] == "notFound";

@@ -4,20 +4,21 @@
 //! plugin; stdin, stdout and stderr 1 MiB each, refused above it, never cut. `command.abort` (Ctrl+C) gives a run up:
 //! the backend hears `abort`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use agentloft_protocol::{
     CallFrom, CallPayload, CommandAbort, CommandCaller, CommandInfo, CommandList, CommandListResult, CommandRun,
-    CommandRunParams, CommandRunResult, Empty, ErrorCode, FromPrincipal, PluginScope, ProjectId, WireError,
+    CommandRunParams, CommandRunResult, Empty, ErrorCode, FromPrincipal, GuestAccess, PluginId, PluginScope, ProjectId,
+    WireError,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::FutureExt;
 use tokio::sync::oneshot;
 
-use crate::access::Identity;
+use crate::access::{AgentOrigin, Grant, Identity};
 use crate::plugins::fetch::Slots;
 use crate::plugins::ports::HostKey;
 use crate::router::{Call, ConnectionId, HandlerError, Limit, Router};
@@ -51,12 +52,15 @@ pub fn register(r: &mut Router<State>) {
         }
         Ok(Empty {})
     });
-    r.add::<CommandList>(|s, _, _| {
+    // An agent acting for a guest lists only the commands of plugins that guest may see.
+    r.add::<CommandList>(|s, c, _| {
+        let only = acting_for(s, &c.identity).map_err(HandlerError)?.map(|g| g.plugins);
         let mut commands: Vec<CommandInfo> = s
             .plugins
             .work
             .records()
             .iter()
+            .filter(|r| only.as_ref().is_none_or(|seen| seen.contains(&r.id)))
             .flat_map(|r| {
                 r.manifest.contributes.commands.iter().map(|c| CommandInfo {
                     name: c.name.clone(),
@@ -92,6 +96,7 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
         return Err(bad_params("cwd is an absolute folder"));
     }
     let (principal, kind, project) = caller(s, &call.identity, &p)?;
+    let guest = for_a_guest(s, &call.identity, &plugin)?;
     if !decl.callers.is_empty() && !decl.callers.contains(&kind) {
         return Err(refused("this command is not for this caller"));
     }
@@ -126,7 +131,7 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
         project: (record.manifest.scope == PluginScope::Project).then(|| project.clone()),
     };
     let client = matches!(call.identity, Identity::Owner { .. }).then_some(call.connection.0);
-    let from = CallFrom { principal, client, project: Some(project), chain: Vec::new(), guest: None };
+    let from = CallFrom { principal, client, project: Some(project), chain: Vec::new(), guest };
     let what = CallPayload::Command { run: p.run, name: p.name, argv: p.argv, stdin: p.stdin, cwd: p.cwd };
     let deadline = std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
     let answer = tokio::select! {
@@ -187,6 +192,42 @@ fn caller(
         Identity::Guest { .. } | Identity::Plugin { .. } => {
             Err(refused("only a person, an agent or a plugin's program runs a command"))
         }
+    }
+}
+
+/// The guest an agent acts for, when a guest's work started it: what that guest may reach now (read at each call,
+/// never kept), or refused once the guest is gone. Any other caller acts for itself (`None`).
+fn acting_for(s: &State, who: &Identity) -> Result<Option<ForAGuest>, WireError> {
+    let Identity::Agent { .. } = who else { return Ok(None) };
+    match s.model.grant(who) {
+        Some(Grant::Agent { origin: AgentOrigin::Guest { guest, access }, project, .. }) => {
+            match s.model.grant(&Identity::Guest { id: guest }) {
+                Some(Grant::Guest { project: theirs, plugins, .. }) if theirs == project => {
+                    Ok(Some(ForAGuest { access, plugins }))
+                }
+                _ => Err(refused("the guest this agent acts for is gone").because("revoked")),
+            }
+        }
+        // The grant already refuses an agent of no known origin; this never lets one through either.
+        Some(Grant::Agent { origin: AgentOrigin::Unknown, .. }) | None => {
+            Err(refused("this agent's origin is not known"))
+        }
+        Some(_) => Ok(None),
+    }
+}
+
+/// A guest an agent acts for: how it was let in, and the plugins in its closure.
+struct ForAGuest {
+    access: GuestAccess,
+    plugins: BTreeSet<PluginId>,
+}
+
+/// An agent a guest's work started runs only a plugin in that guest's closure, and the backend is told the guest.
+fn for_a_guest(s: &State, who: &Identity, plugin: &PluginId) -> Result<Option<GuestAccess>, WireError> {
+    match acting_for(s, who)? {
+        None => Ok(None),
+        Some(g) if g.plugins.contains(plugin) => Ok(Some(g.access)),
+        Some(_) => Err(refused("this agent acts for a guest, who may not use this plugin").because("notVisible")),
     }
 }
 

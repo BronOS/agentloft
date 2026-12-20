@@ -13,7 +13,7 @@ use agentloft_protocol::{
     AccessChanged, ActionChanged, AgentsChanged, AgentsOutcome, CallFrom, CallId, Capability, ChildId, ClientEffect,
     DeviceId, Event, FrameEvent, FromPrincipal, GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData,
     NoticeShow, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged,
-    ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, SettingsChanged, StateSnapshot, TabInfo, Target,
+    ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target,
     TerminalChanged, TerminalId, TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
@@ -81,7 +81,9 @@ pub enum Grant {
     /// area to a guest of every tab.
     Guest { project: ProjectId, scope: Scope, plugins: BTreeSet<PluginId>, views: BTreeSet<PlacementId> },
     /// An agent in one terminal. Never `access.*`. An isolated agent, or one whose origin is a guest's work or not
-    /// known, gets no overlay, frame or plugin command: it fails closed.
+    /// known, gets no overlay or frame. A guest's work runs plugin commands only as that guest (its closure, its
+    /// cause, refused once it is revoked: the command handler checks); any other isolated agent, and one of unknown
+    /// origin, runs none: it has no guest to act for (fail closed).
     Agent { terminal: TerminalId, project: ProjectId, isolated: bool, origin: AgentOrigin },
     /// A plugin, from its stored record and approved grants.
     Plugin(PluginGrant),
@@ -476,7 +478,10 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         // A plugin's command: an owner, an unbound agent, the plugin's backend or a program it started. A guest never.
         Capability::CommandRun => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Plugin(_), R::None) => true,
-            (Grant::Agent { isolated, origin, .. }, R::None) => agent_unbound(*isolated, origin),
+            // A guest's work as that guest: the handler narrows it to the guest's closure and cause, live.
+            (Grant::Agent { isolated, origin, .. }, R::None) => {
+                agent_unbound(*isolated, origin) || matches!(origin, AgentOrigin::Guest { .. })
+            }
             (Grant::Guest { .. }, _) => false,
             (_, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
         },
@@ -585,10 +590,53 @@ pub trait Visible: Event {
 }
 
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
-/// host path").
+/// host path"). Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    // No agent until a guest's part of it is projected field by field: its session and notes are the owner's.
-    TabInfo { argv: None, title: tab.guest_title.clone(), frame: None, agent: None, ..tab.clone() }
+    let TabInfo { terminal, project, title: _, kind, argv: _, run, state, frame: _, agent, guest_title } = tab;
+    TabInfo {
+        terminal: *terminal,
+        project: project.clone(),
+        title: guest_title.clone(),
+        kind: *kind,
+        argv: None,
+        run: *run,
+        state: state.clone(),
+        frame: None,
+        agent: agent.as_ref().map(guest_agent),
+        guest_title: guest_title.clone(),
+    }
+}
+
+/// An agent as a guest sees it: which agent, its mark, its model's label and its status. Never its adapter, effort,
+/// notes, queue or whether it is isolated: those are the owner's words. Every field is named, so a new one reaches a
+/// guest only by a decision made here.
+fn guest_agent(a: &TabAgent) -> TabAgent {
+    let TabAgent {
+        agent,
+        label,
+        mark,
+        model,
+        status,
+        isolated: _,
+        adapter: _,
+        effort: _,
+        why: _,
+        queued: _,
+        fresh_offer: _,
+    } = a;
+    TabAgent {
+        agent: agent.clone(),
+        label: label.clone(),
+        mark: mark.clone(),
+        model: model.clone(),
+        status: *status,
+        isolated: false,
+        adapter: None,
+        effort: None,
+        why: None,
+        queued: 0,
+        fresh_offer: false,
+    }
 }
 
 impl Visible for ProjectChanged {
@@ -707,10 +755,45 @@ macro_rules! owner_only {
 
 owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged, AgentsChanged, AgentsOutcome);
 
-/// A view as a guest sees it: who opened it is not said.
 /// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).
+/// Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_view(view: &ViewInfo) -> ViewInfo {
-    ViewInfo { opener: None, overlay_type: None, ..view.clone() }
+    let ViewInfo {
+        placement,
+        project,
+        plugin,
+        plugin_name,
+        plugin_icon,
+        view: name,
+        place,
+        title,
+        badge,
+        meta,
+        backend,
+        dirty,
+        hosts,
+        overlay_type: _,
+        opener: _,
+        keys,
+    } = view;
+    ViewInfo {
+        placement: *placement,
+        project: project.clone(),
+        plugin: plugin.clone(),
+        plugin_name: plugin_name.clone(),
+        plugin_icon: *plugin_icon,
+        view: name.clone(),
+        place: *place,
+        title: title.clone(),
+        badge: badge.clone(),
+        meta: meta.clone(),
+        backend: *backend,
+        dirty: *dirty,
+        hosts: hosts.clone(),
+        overlay_type: None,
+        opener: None,
+        keys: keys.clone(),
+    }
 }
 
 /// Whether a guest may see a view's placement in a list (the snapshot): one of its project's main-area tabs, of a

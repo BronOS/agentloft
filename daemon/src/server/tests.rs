@@ -215,7 +215,10 @@ async fn the_socket_names_the_shell_and_agents_and_answers_anyone_else_before_cl
     let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
     let agents = Arc::new(crate::auth::AgentTokens::default());
     let local = crate::auth::Secret::mint().unwrap();
-    let credentials = Credentials::new(local.hash(), model.clone(), agents.clone(), Arc::default());
+    // The daemon runs in this test's own process, which is also the client: a pid nothing has stands for the daemon,
+    // so the client reads as what it is, a process the daemon did not start.
+    let credentials = Credentials::new(local.hash(), model.clone(), agents.clone(), Arc::default())
+        .with_procs(Arc::new(crate::auth::peer::SystemProcs), -1);
     let agent = agents.mint(agentloft_protocol::TerminalId(7), 1).unwrap();
     let state = Scripted::new(u32::MAX);
     let d = Arc::new(Daemon { credentials: Arc::new(credentials), ..Arc::into_inner(daemon(state)).unwrap() });

@@ -7,6 +7,12 @@ pub mod approvals;
 pub mod end;
 pub mod front_door;
 pub mod pairing;
+pub mod peer;
+// Parsed on every system (its tests run everywhere); read only on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod peer_linux;
+#[cfg(target_os = "macos")]
+mod peer_macos;
 pub mod socket;
 pub mod tickets;
 pub mod token_file;
@@ -149,8 +155,19 @@ pub struct AgentTokens(Mutex<Runs>);
 struct Runs {
     /// Each token's holder (an agent's tab, or a plugin's program) and run.
     by_hash: HashMap<[u8; 32], (Identity, u32)>,
-    /// The connections a live run's token signed in.
+    /// The connections a live run's token signed in, or a token-less process inside that run (the peer rule).
     signed_in: HashMap<(Identity, u32), Vec<Outbox>>,
+    /// Where a live run's program is: its pid (its session's id) and its pty's device. A token-less `aloft` inside
+    /// one of these is that terminal's agent.
+    placed: HashMap<(Identity, u32), (i32, Option<u64>)>,
+}
+
+/// What ties a connection to the run it acts for: the run token it signed in with, or, for a token-less process
+/// the daemon found inside a terminal, that run itself. Its connection closes when the run ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunKey {
+    Token(String),
+    Run(Identity, u32),
 }
 
 impl AgentTokens {
@@ -179,6 +196,7 @@ impl AgentTokens {
         let ended = {
             let mut runs = self.lock();
             runs.by_hash.retain(|_, (w, _)| *w != who);
+            runs.placed.retain(|(w, _), _| *w != who);
             runs.by_hash.insert(secret.hash(), (who.clone(), run));
             let earlier: Vec<_> = runs.signed_in.keys().filter(|(w, _)| *w == who).cloned().collect();
             earlier.iter().filter_map(|k| runs.signed_in.remove(k)).flatten().collect()
@@ -192,6 +210,7 @@ impl AgentTokens {
         let ended = {
             let mut runs = self.lock();
             runs.by_hash.retain(|_, (w, r)| !(w == who && *r == run));
+            runs.placed.remove(&(who.clone(), run));
             runs.signed_in.remove(&(who.clone(), run)).unwrap_or_default()
         };
         end_runs(ended);
@@ -206,6 +225,40 @@ impl AgentTokens {
         joined.retain(|o| !o.is_closed());
         joined.push(outbox.clone());
         true
+    }
+
+    /// Where a token-less peer runs, against the live runs placed now (see [`peer::place`]).
+    pub fn place(&self, peer: &peer::Peer, procs: &dyn peer::Procs, daemon: i32) -> peer::Place {
+        let live: Vec<peer::Placed> = self
+            .lock()
+            .placed
+            .iter()
+            .map(|((who, run), (session, tty))| peer::Placed {
+                who: who.clone(),
+                run: *run,
+                session: *session,
+                tty: *tty,
+            })
+            .collect();
+        peer::place(peer, &live, daemon, procs)
+    }
+
+    /// Records a connection with the run it acts for (see [`RunKey`]), to be closed when that run ends. `false` when
+    /// the run ended already: the caller closes the connection.
+    pub fn join_key(&self, key: &RunKey, outbox: &Outbox) -> bool {
+        match key {
+            RunKey::Token(token) => self.join(token, outbox),
+            RunKey::Run(who, run) => {
+                let mut runs = self.lock();
+                if !runs.by_hash.values().any(|(w, r)| w == who && r == run) {
+                    return false;
+                }
+                let joined = runs.signed_in.entry((who.clone(), *run)).or_default();
+                joined.retain(|o| !o.is_closed());
+                joined.push(outbox.clone());
+                true
+            }
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Runs> {
@@ -230,6 +283,20 @@ impl crate::ports::AgentTokens for AgentTokens {
     fn forget(&self, terminal: TerminalId, run: u32) {
         self.forget_for(&Identity::Agent { terminal }, run);
     }
+
+    /// Records where run `run` of a terminal's program is: its pid (the leader of its own session) and its pty
+    /// (`tty`, read for its device). Called once the program has started; a run whose token is gone (it ended
+    /// meanwhile) is not recorded.
+    fn placed(&self, terminal: TerminalId, run: u32, session_pid: u32, tty: Option<std::path::PathBuf>) {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(session) = i32::try_from(session_pid) else { return };
+        let device = tty.and_then(|t| std::fs::metadata(t).ok()).map(|m| m.rdev());
+        let who = Identity::Agent { terminal };
+        let mut runs = self.lock();
+        if runs.by_hash.values().any(|(w, r)| *w == who && *r == run) {
+            runs.placed.insert((who, run), (session, device));
+        }
+    }
 }
 
 /// How a connection signed in: with a lasting credential, or with a desktop window's one-time ticket.
@@ -239,11 +306,13 @@ pub enum SignInBy {
     Ticket,
 }
 
-/// Who a `hello` signed in as, and how.
+/// Who a `hello` signed in as, and how. `run` is set for a token-less process found inside a terminal: the run it
+/// acts for (a token names its own run).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedIn {
     pub who: Identity,
     pub by: SignInBy,
+    pub run: Option<u32>,
 }
 
 /// Who a `hello`'s credential names, by listener. Fail closed: anything not matched below is nobody.
@@ -251,15 +320,21 @@ pub struct SignedIn {
 /// - **TCP:** the token file's token is the trusted device `local`; a paired browser's credential is its device; a
 ///   redeemed invite's credential is its guest; last, a desktop window's ticket is the trusted device `local`, once.
 ///   An empty token or an agent's token names no one here.
-/// - **Socket:** no token is the local shell (the peer's uid was checked at accept); a terminal's token is that
-///   terminal's agent. Anything else, the token file's token included, names no one, and an unknown agent token
-///   never falls back to the local shell. A ticket never signs in here: it is for a window's page, over TCP.
+/// - **Socket:** a terminal's token is that terminal's agent. No token is decided by where the connecting process
+///   runs (`peer`, read at accept; see [`peer::place`]): inside a terminal the daemon started, that terminal's agent;
+///   started by the daemon outside any live run, unreadable, or no peer at all, no one; anything else, the local
+///   shell. Anything else, the token file's token included, names no one, and an unknown agent token never falls
+///   back to the local shell. A ticket never signs in here: it is for a window's page, over TCP.
 pub struct Credentials {
     local: [u8; 32],
     access: Arc<dyn AccessStore>,
     pub agents: Arc<AgentTokens>,
     tickets: Arc<tickets::Tickets>,
     clock: Arc<dyn Clock>,
+    /// How a token-less peer's process is read, and the daemon's own pid (an ancestor that is the daemon means a
+    /// process it started).
+    procs: Arc<dyn peer::Procs>,
+    daemon_pid: i32,
     /// Fixed tokens, for tests: hash → identity, TCP only.
     seeded: HashMap<[u8; 32], Identity>,
 }
@@ -272,7 +347,24 @@ impl Credentials {
         agents: Arc<AgentTokens>,
         tickets: Arc<tickets::Tickets>,
     ) -> Credentials {
-        Credentials { local, access, agents, tickets, clock: Arc::new(SystemClock), seeded: HashMap::new() }
+        Credentials {
+            local,
+            access,
+            agents,
+            tickets,
+            clock: Arc::new(SystemClock),
+            procs: Arc::new(peer::SystemProcs),
+            daemon_pid: std::process::id() as i32,
+            seeded: HashMap::new(),
+        }
+    }
+
+    /// The process table a token-less peer is read from, and the pid that counts as the daemon (tests set their own).
+    #[cfg(test)]
+    pub fn with_procs(mut self, procs: Arc<dyn peer::Procs>, daemon_pid: i32) -> Credentials {
+        self.procs = procs;
+        self.daemon_pid = daemon_pid;
+        self
     }
 
     /// The clock a ticket's expiry is read against (tests set their own).
@@ -288,8 +380,8 @@ impl Credentials {
         self
     }
 
-    pub fn authenticate(&self, token: &str, transport: Transport) -> Option<SignedIn> {
-        let credential = |who| Some(SignedIn { who, by: SignInBy::Credential });
+    pub fn authenticate(&self, token: &str, transport: Transport, peer: Option<&peer::Peer>) -> Option<SignedIn> {
+        let credential = |who| Some(SignedIn { who, by: SignInBy::Credential, run: None });
         match transport {
             Transport::Tcp => {
                 if token.is_empty() {
@@ -309,13 +401,19 @@ impl Credentials {
                     return credential(Identity::Guest { id: g.id });
                 }
                 // Last, so no other sign-in ever uses a ticket up.
-                self.tickets
-                    .redeem(token, self.clock.now().0)
-                    .then(|| SignedIn { who: Identity::Owner { device: DeviceId::local() }, by: SignInBy::Ticket })
+                self.tickets.redeem(token, self.clock.now().0).then(|| SignedIn {
+                    who: Identity::Owner { device: DeviceId::local() },
+                    by: SignInBy::Ticket,
+                    run: None,
+                })
             }
             Transport::Socket => {
                 if token.is_empty() {
-                    return credential(Identity::LocalShell);
+                    return match self.agents.place(peer?, self.procs.as_ref(), self.daemon_pid) {
+                        peer::Place::Outside => credential(Identity::LocalShell),
+                        peer::Place::Run(who, run) => Some(SignedIn { who, by: SignInBy::Credential, run: Some(run) }),
+                        peer::Place::Nobody => None,
+                    };
                 }
                 self.agents.who(&hash(token)).and_then(credential)
             }
@@ -424,5 +522,22 @@ mod agent_runs {
         let _third = tokens.mint(TerminalId(3), 3).unwrap();
         assert!(on_second.is_closed(), "the next run closed it");
         assert!(!tokens.join(&second, &outbox()));
+    }
+
+    /// A token-less process found inside a run joins that run by the run itself: the run's end closes it, and a run
+    /// that ended before the join is refused.
+    #[test]
+    fn a_tokenless_agent_s_connections_end_with_its_run() {
+        let (state, _) = crate::state::fake_state(&["p1"], crate::terminal::fake::FakeScript::default());
+        let who = Identity::Agent { terminal: TerminalId(3) };
+        let outbox = || Outbox::new(who.clone(), state.clone(), Limits::default());
+        let tokens = AgentTokens::default();
+        tokens.mint(TerminalId(3), 1).unwrap();
+        let joined = outbox();
+        assert!(tokens.join_key(&RunKey::Run(who.clone(), 1), &joined));
+        assert!(!tokens.join_key(&RunKey::Run(who.clone(), 2), &outbox()), "a run that never started");
+        tokens.forget(TerminalId(3), 1);
+        assert!(joined.is_closed(), "the run's end closed it");
+        assert!(!tokens.join_key(&RunKey::Run(who.clone(), 1), &outbox()), "too late");
     }
 }
