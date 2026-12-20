@@ -152,6 +152,9 @@ pub struct Settings {
     pub plugin_index: String,
     /// The person's own keys for plugins' palette actions.
     pub plugin_keys: Vec<crate::plugin::PluginKey>,
+    /// The agents whose offer in the New tab menu the person dismissed, by agent id.
+    #[serde(default)]
+    pub new_tab_dismissed: Vec<String>,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -172,6 +175,8 @@ pub enum SettingChange {
     WhenAppQuits(WhenAppQuits),
     PluginIndex(String),
     PluginKeys(Vec<crate::plugin::PluginKey>),
+    /// Replaces the whole list.
+    NewTabDismissed(Vec<String>),
 }
 
 pub struct SettingsSet;

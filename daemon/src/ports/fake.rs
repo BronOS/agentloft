@@ -776,6 +776,7 @@ impl SettingsStore for MemModel {
                     crate::domain::settings::plugin_keys_ok(&v)?;
                     s.plugin_keys = v;
                 }
+                SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
