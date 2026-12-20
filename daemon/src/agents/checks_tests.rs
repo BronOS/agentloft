@@ -101,6 +101,54 @@ fn launch_refuses_a_dangerous_flag() {
     assert!(check(argv(&["claude", "-p", "never --dangerously-skip-permissions"]), env(&[]), &w.grant()).is_ok());
 }
 
+/// The same off switches in the other spellings the CLIs accept: a hidden alias, an option whose value turns
+/// approvals or the sandbox off (next to it, after `=`, or joined to a short option), and the same settings given as
+/// config overrides, quoted or not, under a profile too.
+#[test]
+fn launch_refuses_every_spelling_of_an_off_switch() {
+    let w = World::new();
+    let refused = |args: &[&str]| {
+        let mut all = vec!["claude"];
+        all.extend_from_slice(args);
+        check(argv(&all), env(&[]), &w.grant())
+    };
+    for args in [
+        &["--yolo"][..],
+        &["--allow-dangerously-skip-permissions"],
+        &["--permission-mode", "bypassPermissions"],
+        &["--permission-mode=bypassPermissions"],
+        &["--sandbox", "danger-full-access"],
+        &["--sandbox=danger-full-access"],
+        &["-s", "danger-full-access"],
+        &["-sdanger-full-access"],
+        &["--ask-for-approval", "never"],
+        &["-a", "never"],
+        &["-c", "sandbox_mode=danger-full-access"],
+        &["-c", "sandbox_mode=\"danger-full-access\""],
+        &["--config", " sandbox_mode = 'danger-full-access' "],
+        &["--config=sandbox_mode=danger-full-access"],
+        &["-csandbox_mode=danger-full-access"],
+        &["-c", "profiles.work.sandbox_mode=danger-full-access"],
+        &["-c", "approval_policy=never"],
+        &["-c", "approval_policy=\"never\""],
+    ] {
+        assert!(matches!(refused(args), Err(Refusal::Dangerous(_))), "{args:?}: {:?}", refused(args));
+    }
+    // Other values of the same options, and the words as another option's value, are fine.
+    for args in [
+        &["--permission-mode", "acceptEdits"][..],
+        &["--sandbox", "workspace-write"],
+        &["-s", "read-only"],
+        &["-a", "on-request"],
+        &["-c", "sandbox_mode=workspace-write"],
+        &["-c", "approval_policy=untrusted"],
+        &["-c", "model=never"],
+        &["-p", "danger-full-access"],
+    ] {
+        assert!(refused(args).is_ok(), "{args:?}: {:?}", refused(args));
+    }
+}
+
 #[test]
 fn launch_refuses_arguments_over_their_caps() {
     let w = World::new();
