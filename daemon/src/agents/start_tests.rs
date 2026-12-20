@@ -102,14 +102,17 @@ pub(crate) struct Rig {
     fanout: Arc<RecordingFanout>,
 }
 
-fn decl(isolated: bool) -> AgentDecl {
-    serde_json::from_value(serde_json::json!({ "id": AGENT, "label": "Stand-in", "mark": "S", "isolated": isolated }))
-        .unwrap()
+fn decl(isolated: bool, home: Option<serde_json::Value>) -> AgentDecl {
+    let mut d = serde_json::json!({ "id": AGENT, "label": "Stand-in", "mark": "S", "isolated": isolated });
+    if let Some(home) = home {
+        d["home"] = home;
+    }
+    serde_json::from_value(d).unwrap()
 }
 
 /// A store with one project, the adapter on in it (with an isolated mode or not), and backends as `hosts`.
 pub(crate) fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> Rig {
-    rig_with(isolated, hosts, knobs, Default::default())
+    rig_with(isolated, hosts, knobs, Default::default(), None)
 }
 
 /// [`rig`] whose programs run as `script` says.
@@ -118,6 +121,7 @@ fn rig_with(
     hosts: Backends,
     knobs: crate::plugins::knobs::Knobs,
     script: crate::terminal::fake::FakeScript,
+    home: Option<serde_json::Value>,
 ) -> Rig {
     let d = Arc::new(SqlDomains::memory(Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))))).unwrap());
     let folder = tempfile::tempdir().unwrap();
@@ -126,7 +130,7 @@ fn rig_with(
     let registry = Arc::new(ManyRecords::new(data.path().to_path_buf()));
     let mut record = test_record(ADAPTER, PluginScope::App, &[&p.0], Default::default());
     let mut manifest = (*record.manifest).clone();
-    manifest.contributes.agent = Some(decl(isolated));
+    manifest.contributes.agent = Some(decl(isolated, home));
     manifest.capabilities.run = vec!["/bin/sh".into()];
     record.manifest = Arc::new(manifest);
     // The domain keeps the same records the registry reads (as the daemon's do).
@@ -312,6 +316,8 @@ fn a_guest_origin_never_launders_into_owner() {
         session: None,
         run: 1,
         leader: None,
+        label: None,
+        mark: None,
     };
     let tab = |origin| {
         let launch = Launch::Agent { agent: AgentId(AGENT.into()), model: None, effort: None };
@@ -359,6 +365,8 @@ fn resume_input_has_no_model() {
         session: SessionId::parse("s-1"),
         run: 2,
         leader: None,
+        label: None,
+        mark: None,
     };
     let (p, dir) = (ProjectId("p".into()), std::path::Path::new("/w"));
     let session = SessionId::parse("s-1").unwrap();
@@ -601,7 +609,7 @@ async fn an_adapter_that_is_off_is_never_asked() {
     let registry = Arc::new(ManyRecords::new(r._data.path().to_path_buf()));
     let mut record = test_record(ADAPTER, PluginScope::App, &[], Default::default());
     let mut manifest = (*record.manifest).clone();
-    manifest.contributes.agent = Some(decl(false));
+    manifest.contributes.agent = Some(decl(false, None));
     record.manifest = Arc::new(manifest);
     registry.add(record);
     let mut state = Arc::try_unwrap(r.state).ok().expect("one state");
@@ -615,7 +623,7 @@ async fn an_adapter_that_is_off_is_never_asked() {
 fn an_agent_shows_what_its_last_check_found() {
     let adapter = Adapter {
         record: Arc::new(test_record(ADAPTER, PluginScope::App, &["p"], Default::default())),
-        decl: decl(true),
+        decl: decl(true, None),
     };
     let found = |installed, signed_in| Detected {
         installed,
@@ -662,6 +670,8 @@ pub(crate) fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, lea
         session: session.and_then(SessionId::parse),
         run,
         leader,
+        label: None,
+        mark: None,
     }
 }
 
@@ -827,7 +837,7 @@ async fn until_exited(r: &Rig, id: TerminalId) -> agentloft_protocol::TabInfo {
 #[tokio::test]
 async fn a_resume_that_ends_at_once_offers_a_new_session() {
     let script = crate::terminal::fake::FakeScript { exit: Some(Some(1)), ..Default::default() };
-    let r = rig_with(false, Backends::default(), Default::default(), script);
+    let r = rig_with(false, Backends::default(), Default::default(), script, None);
     let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
     r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
     r.state.restore().await;
@@ -839,4 +849,41 @@ async fn a_resume_that_ends_at_once_offers_a_new_session() {
     run_again(&r.state, id, true, None).await.expect("a new session");
     let tab = until_exited(&r, id).await;
     assert!(!tab.agent.unwrap().fresh_offer, "only a resume offers it");
+}
+
+/// The home's folder the adapter is told (it keys what it writes there by that path) is byte for byte the one the
+/// agent's environment names.
+#[tokio::test]
+async fn the_home_the_adapter_is_told_is_the_one_the_agent_gets() {
+    let home = serde_json::json!({"env": "QA_HOME"});
+    let r = rig_with(false, Backends::default(), Default::default(), Default::default(), Some(home));
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let CallPayload::AgentLaunch(input) = r.hosts.inner.calls.lock().unwrap()[0].what.clone() else { panic!() };
+    let told = input.home.expect("a home is declared");
+    let spawned = r.log.spawns();
+    let given: Vec<&str> = spawned[0].env.iter().filter(|(n, _)| n == "QA_HOME").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(given, [told.as_str()]);
+    let path = crate::agents::home::path(r._data.path(), &adapter_id(), id);
+    assert_eq!(told, path.to_string_lossy(), "the home's own path, as core makes it");
+}
+
+/// A tab keeps its agent's name and mark as its adapter declared them: with that adapter gone it still shows them,
+/// not the agent's id.
+#[tokio::test]
+async fn a_tab_whose_adapter_is_gone_keeps_its_agent_s_name() {
+    let r = rig(false, Backends::default(), Default::default());
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let row = r.d.agent_row(id).unwrap();
+    assert_eq!((row.label.as_deref(), row.mark.as_deref()), (Some("Stand-in"), Some("S")));
+
+    let mut gone = kept_row(AgentOrigin::Owner, Some("s-2"), 1, None);
+    gone.adapter = Some(PluginId("uninstalled.adapter".into()));
+    (gone.label, gone.mark) = (Some("Claude Code".into()), Some("C".into()));
+    let id = kept_tab(&r, gone);
+    r.state.restore().await;
+    let agent = r.state.tab(id).unwrap().agent.unwrap();
+    assert_eq!((agent.label.as_str(), agent.mark.as_str()), ("Claude Code", "C"));
+    assert_eq!(agent.why, Some(agentloft_protocol::AgentNote::NoAdapter));
 }

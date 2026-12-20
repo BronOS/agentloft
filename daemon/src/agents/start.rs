@@ -131,6 +131,8 @@ pub fn at_rest(
     let mut view = crate::agents::unclaimed(&row.agent);
     let Some(decl) = decl.filter(|_| row.adapter.is_some()) else {
         view.isolated = row.isolated;
+        view.label = row.label.clone().unwrap_or(view.label);
+        view.mark = row.mark.clone().unwrap_or(view.mark);
         return view;
     };
     let (status, why) = match state {
@@ -419,6 +421,8 @@ pub async fn open_as(
         session: None,
         run: 1,
         leader: None,
+        label: None,
+        mark: None,
     };
     let launch = crate::ports::Launch::Agent { agent, model: row.model.clone(), effort: row.effort.clone() };
     let title = title.or_else(|| Some(adapter.decl.label.clone()));
@@ -476,6 +480,8 @@ pub async fn start_run(
     row.adapter = Some(adapter.id().clone());
     row.run = run;
     row.leader = None;
+    // As its adapter declares the agent now: what the tab shows while that adapter is gone.
+    (row.label, row.mark) = (Some(adapter.decl.label.clone()), Some(adapter.decl.mark.clone()));
     let prepared = prepare(state, adapter, id, project, dir, &row, resume).await?;
     if let Some(s) = prepared.session {
         row.session = Some(s);
