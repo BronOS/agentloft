@@ -168,6 +168,9 @@ pub mod skills {
 
 /// An adapter's home for one terminal, rebuilt before each start.
 pub mod home {
+    // A copied `.toml` and an adapter's file of the same name merge as TOML, keeping the person's comments.
+    use toml_edit as _;
+
     use super::*;
 
     /// The home built for an adapter's agent in one terminal.

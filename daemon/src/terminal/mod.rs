@@ -72,6 +72,14 @@ pub trait PtyProcess: Send {
     fn killer(&mut self) -> Killer;
     /// What blocks until the program exits: its exit code, or `None` when a signal ended it. Taken once.
     fn waiter(&mut self) -> Waiter;
+    /// The program's process id, which leads its session. A process with no real program has none.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+    /// The path of the pty's program side (`/dev/pts/3`, `/dev/ttys004`), the program's controlling terminal.
+    fn tty_name(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Kills a program's processes; callable from any thread, any number of times. `leader_gone`: the program itself
@@ -110,6 +118,10 @@ pub trait Grid: Send {
     /// The last title the program set (OSC 0 or 2) since the last call. A grid that reads no titles has none.
     fn take_title(&mut self) -> Option<String> {
         None
+    }
+    /// Whether the program asked for bracketed paste (`ESC[?2004h`). A grid that keeps no modes says no.
+    fn bracketed_paste(&self) -> bool {
+        false
     }
 }
 
@@ -229,6 +241,9 @@ pub struct Terminal {
     exit: watch::Sender<Option<Option<i32>>>,
     /// The program's latest title (OSC 0 or 2).
     title: watch::Sender<Option<String>>,
+    /// Its program's process id and pty, from the spawn.
+    pid: Option<u32>,
+    tty: Option<PathBuf>,
 }
 
 impl Terminal {
@@ -254,6 +269,7 @@ impl Terminal {
         let writer = process.writer();
         let kill = process.killer();
         let waiter = process.waiter();
+        let (pid, tty) = (process.pid(), process.tty_name());
         let terminal = Arc::new(Terminal {
             state: parking_lot::Mutex::new(State { grid, chunk: 0, subscribers: Vec::new(), ended: false, colours }),
             process: Mutex::new(process),
@@ -263,6 +279,8 @@ impl Terminal {
             input: Arc::new(InputQueue::default()),
             exit: watch::channel(None).0,
             title: watch::channel(None).0,
+            pid,
+            tty,
         });
         let input = terminal.input.clone();
         thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
@@ -273,6 +291,21 @@ impl Terminal {
         let feeding = terminal.clone();
         thread::Builder::new().name("pty-output".into()).spawn(move || feeding.output_loop(queued, waiter))?;
         Ok(terminal)
+    }
+
+    /// The program's process id: it leads the session of everything the program started.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
+    /// The path of the program's controlling terminal.
+    pub fn tty_name(&self) -> Option<PathBuf> {
+        self.tty.clone()
+    }
+
+    /// Whether the program has bracketed paste on now.
+    pub fn bracketed_paste(&self) -> bool {
+        self.state.lock().grid.bracketed_paste()
     }
 
     /// The current snapshot (within [`snapshot::BUDGET`]) and a subscription to everything after it.
