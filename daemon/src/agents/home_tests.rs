@@ -200,6 +200,76 @@ fn a_toml_append_never_breaks_the_copy() {
     );
 }
 
+/// A copied TOML's table keys under the copied file's folder (as given or by its real path) are re-rooted to the
+/// home: the hooks the person trusted stay trusted, the others stay as they were, and nothing else changes.
+#[test]
+fn a_copied_toml_keeps_the_person_s_hook_trust() {
+    let w = World::new();
+    let given = w.person().join(".tool");
+    let real = given.canonicalize().unwrap();
+    let mine = format!(
+        "# mine\n[[hooks.stop]]\ncommand = \"trusted\"\n[[hooks.stop]]\ncommand = \"untrusted\"\n\n\
+         [hooks.state.\"{g}/config.toml:stop:0:0\"]\ntrusted_hash = \"sha256:aa\"\n\n\
+         [hooks.state.\"{r}/hooks.json:pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:bb\"\nenabled = false\n\n\
+         [hooks.state.\"/elsewhere/.tool/config.toml:stop:0:0\"]\ntrusted_hash = \"sha256:cc\"\n\n\
+         [hooks.state.\"{g}box/config.toml:stop:0:0\"]\ntrusted_hash = \"sha256:dd\"\n",
+        g = given.display(),
+        r = real.display()
+    );
+    w.mine(".tool/config.toml", &mine);
+    let d = decl(&[], &["~/.tool/config.toml"]);
+    let state = |text: &str| -> Vec<(String, String)> {
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        let mut out: Vec<(String, String)> = doc["hooks"]["state"]
+            .as_table_like()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string(),
+                    v.as_table_like().unwrap().iter().map(|(f, x)| format!("{f}={}", x.to_string().trim())).collect(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    };
+
+    let built = w.build(1, &d, false, &[]).unwrap();
+    let home = built.path.display().to_string();
+    let text = fs::read_to_string(built.path.join("config.toml")).unwrap();
+    let mut want = vec![
+        (format!("{home}/config.toml:stop:0:0"), "trusted_hash=\"sha256:aa\"".to_string()),
+        (format!("{home}/hooks.json:pre_tool_use:0:0"), "trusted_hash=\"sha256:bb\"enabled=false".to_string()),
+        ("/elsewhere/.tool/config.toml:stop:0:0".to_string(), "trusted_hash=\"sha256:cc\"".to_string()),
+        (format!("{}box/config.toml:stop:0:0", given.display()), "trusted_hash=\"sha256:dd\"".to_string()),
+    ];
+    want.sort();
+    assert_eq!(state(&text), want, "{text}");
+    assert!(!text.contains(":stop:1:0"), "the untrusted hook stays untrusted: {text}");
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    assert_eq!(doc["hooks"]["stop"].as_array_of_tables().unwrap().len(), 2, "{text}");
+    assert!(text.contains("# mine"), "{text}");
+
+    // The adapter's TOML is merged after: on a key the person's re-rooted one also has, the adapter's value wins.
+    let ours = format!("[hooks.state.\"{home}/hooks.json:pre_tool_use:0:0\"]\ntrusted_hash = \"sha256:ours\"\n");
+    let built = w.build(1, &d, false, &[file("config.toml", &ours)]).unwrap();
+    let text = fs::read_to_string(built.path.join("config.toml")).unwrap();
+    let doc: toml_edit::DocumentMut = text.parse().unwrap();
+    let key = format!("{home}/hooks.json:pre_tool_use:0:0");
+    assert_eq!(doc["hooks"]["state"][key.as_str()]["trusted_hash"].as_str(), Some("sha256:ours"), "{text}");
+    assert_eq!(
+        doc["hooks"]["state"][format!("{home}/config.toml:stop:0:0").as_str()]["trusted_hash"].as_str(),
+        Some("sha256:aa")
+    );
+
+    assert_eq!(
+        fs::read_to_string(w.person().join(".tool/config.toml")).unwrap(),
+        mine,
+        "the person's file is never written"
+    );
+}
+
 #[test]
 fn a_broken_copy_refuses_with_words() {
     let w = World::new();
