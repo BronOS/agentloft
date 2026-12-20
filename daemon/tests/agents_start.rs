@@ -222,11 +222,40 @@ async fn a_refused_resume_on_run_again_says_so() {
     owner.call("terminal.input", json!({"terminal": terminal, "data": "exit 5\r"})).await;
     let exited = tab_when(&d, terminal, |t| t["state"]["kind"] == "exited").await;
     assert_eq!(exited["state"]["code"], 5, "{exited}");
+    assert_eq!(tab_of(&d, terminal).await["agent"]["freshOffer"], true, "its run had a session");
     assert_eq!(qa(&d, &project, &["set", "resume", "\"fail\""]).await["ok"], true);
     let again = owner.call("terminal.restart", json!({"terminal": terminal})).await;
     assert!(again.get("error").is_some(), "the resume fails: {again}");
     let tab = tab_of(&d, terminal).await;
     assert_eq!((tab["state"]["code"].clone(), tab["agent"]["why"].clone()), (json!(5), json!("resumeFailed")), "{tab}");
+    d.stop();
+}
+
+/// A program in any terminal finds the daemon's own `aloft` by its bare name: `<data>/bin` holds only a link to the
+/// `aloft` beside the daemon, and leads the terminal's PATH.
+#[tokio::test]
+async fn a_terminal_finds_the_daemon_s_aloft_first() {
+    let (folder, mut d, project) = with_adapter("agents-bin").await;
+    let mut owner = plugins::owner(&d).await;
+    let script = "command -v aloft > where.txt; readlink \"$(command -v aloft)\" > target.txt";
+    let launch = json!({"kind": "command", "argv": ["/bin/sh", "-c", script]});
+    let opened =
+        owner.call("terminal.open", json!({"project": project, "launch": launch, "cols": 80, "rows": 24})).await;
+    assert!(opened["result"]["terminal"].is_u64(), "{opened}");
+    let read = |name: &str| std::fs::read_to_string(folder.0.join("project").join(name)).unwrap_or_default();
+    // It exits 0 and its tab closes (the default): its files say what it found.
+    let deadline = Instant::now() + WAIT;
+    while read("target.txt").is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let bin = d.data.canonicalize().unwrap().join("bin");
+    let found = std::path::PathBuf::from(read("where.txt").trim());
+    let found_in = found.parent().and_then(|p| p.canonicalize().ok());
+    assert_eq!((found_in, found.file_name()), (Some(bin.clone()), Some("aloft".as_ref())), "{found:?}");
+    let beside = std::path::Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("aloft");
+    assert_eq!(read("target.txt").trim(), beside.to_string_lossy());
+    let held: Vec<_> = std::fs::read_dir(&bin).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(held, ["aloft"]);
     d.stop();
 }
 

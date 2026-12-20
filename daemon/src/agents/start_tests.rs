@@ -856,7 +856,7 @@ async fn until_exited(r: &Rig, id: TerminalId) -> agentloft_protocol::TabInfo {
     }
 }
 
-/// A resumed agent that ends within moments offers "Start a new session" first; a new session that ends does not.
+/// A resumed agent that ends within moments offers "Start a new session"; a new session that ends offers it too.
 #[tokio::test]
 async fn a_resume_that_ends_at_once_offers_a_new_session() {
     let script = crate::terminal::fake::FakeScript { exit: Some(Some(1)), ..Default::default() };
@@ -871,7 +871,56 @@ async fn a_resume_that_ends_at_once_offers_a_new_session() {
     r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
     run_again(&r.state, id, true, None).await.expect("a new session");
     let tab = until_exited(&r, id).await;
-    assert!(!tab.agent.unwrap().fresh_offer, "only a resume offers it");
+    assert!(tab.agent.unwrap().fresh_offer, "any ended run with a session offers it");
+}
+
+/// An agent whose run had a session offers a new session beside Run again after any exit, a clean one too; a run
+/// with no session has nothing to resume, so offers none.
+#[tokio::test]
+async fn any_exit_with_a_session_offers_a_new_session() {
+    for (session, offered) in [(Some("s-1"), true), (None, false)] {
+        let script = crate::terminal::fake::FakeScript { exit: Some(Some(0)), ..Default::default() };
+        let r = rig_with(false, Backends::default(), Default::default(), script, None);
+        let never = agentloft_protocol::SettingChange::CloseOnExit(agentloft_protocol::CloseOnExit::Never);
+        crate::ports::SettingsStore::set(&*r.d, never).expect("kept open");
+        let mut reply = serde_json::json!({"argv": ["/bin/sh"]});
+        if let Some(s) = session {
+            reply["sessionId"] = s.into();
+        }
+        r.hosts.inner.reply("agent.launch", Ok(reply));
+        let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+        let tab = until_exited(&r, id).await;
+        assert!(matches!(tab.state, agentloft_protocol::TabState::Exited { code: Some(0), .. }), "{:?}", tab.state);
+        assert_eq!(tab.agent.unwrap().fresh_offer, offered, "session {session:?}");
+    }
+}
+
+/// Every terminal core starts, a shell or an agent, finds the daemon's own `aloft` first: `<data>/bin` leads its
+/// PATH, before the login PATH an adapter gives an agent.
+#[tokio::test]
+async fn every_terminal_has_the_daemon_s_bin_first_on_its_path() {
+    let r = rig_with(false, Backends::default(), Default::default(), Default::default(), None);
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let shell = r.state.spawn_program(
+        TerminalId(99),
+        &r.p,
+        None,
+        Vec::new(),
+        r.folder.path().to_path_buf(),
+        ((80, 24), Default::default()),
+        1,
+    );
+    shell.expect("a shell");
+    let bin = crate::agents::bin::dir(&r.data).to_string_lossy().into_owned();
+    for spec in r.log.spawns() {
+        let path: Vec<&str> = spec.env.iter().filter(|(n, _)| n == "PATH").map(|(_, v)| v.as_str()).collect();
+        assert_eq!(path.len(), 1, "{path:?}");
+        let mut dirs = path[0].split(':');
+        assert_eq!(dirs.next(), Some(bin.as_str()), "{path:?}");
+        assert!(dirs.all(|d| d != bin), "once: {path:?}");
+    }
+    assert_eq!(r.log.spawns().len(), 2);
 }
 
 /// The home's folder the adapter is told (it keys what it writes there by that path) is byte for byte the one the

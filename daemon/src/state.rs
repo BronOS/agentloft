@@ -725,6 +725,12 @@ impl State {
             env.retain(|(n, _)| n != &name);
             env.push((name, value));
         }
+        // The daemon's own `aloft` before any other, for shells and agents alike.
+        if let Ok(data) = self.plugins.work.data_dir() {
+            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.clone());
+            env.retain(|(n, _)| n != "PATH");
+            env.push(("PATH".into(), crate::agents::bin::first_on(path.as_deref(), &crate::agents::bin::dir(data))));
+        }
         env.retain(|(n, _)| n != "AGENTLOFT_TOKEN");
         let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {

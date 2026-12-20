@@ -11,6 +11,7 @@ use agentloft_protocol::{AgentId, AgentNote, AgentStatus, PluginId, SendId, Sess
 pub use crate::access::AgentOrigin;
 use crate::router::ConnectionId;
 
+pub mod bin;
 pub mod home;
 pub mod hook;
 pub mod reply;
