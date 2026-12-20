@@ -26,7 +26,8 @@ export function knownStatus(status: unknown): AgentStatus {
 }
 
 const listed = (a: AgentInfo): AgentInfo => ({ ...a, status: knownStatus(a.status) });
-const agentList = (s: unknown) => (Array.isArray(s) ? (s as AgentInfo[]) : []).map(listed);
+const agentList = (s: unknown) =>
+  (Array.isArray(s) ? (s as AgentInfo[]) : ((s as { agents?: AgentInfo[] } | null)?.agents ?? [])).map(listed);
 
 /** Where outcomes go when no handle waits: each view's handler (set by ctx.views), then the plugin's own. */
 export interface OutcomeRoutes {

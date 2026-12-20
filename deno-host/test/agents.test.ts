@@ -5,6 +5,27 @@ import { assertEquals } from "./assert.ts";
 import { Rpc } from "../src/rpc.ts";
 import type { Link } from "../src/link.ts";
 import { HOOK_MS, install, type PluginDefinition } from "../src/lifecycle.ts";
+import { encode, type Frame, FrameReader } from "../src/link.ts";
+import { start } from "../src/main.ts";
+import { createContext } from "../src/ctx/index.ts";
+import type { HostInfo } from "../src/ctx/host.ts";
+import type { SendOutcome } from "../../sdk/src/plugin/ctx.ts";
+import type { TerminalId } from "../../sdk/src/plugin/from.ts";
+
+/** Each test fails within 10 s, so a red one never hangs the run. */
+function test(name: string, fn: () => Promise<void>): void {
+  Deno.test(name, async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(name + ": no result in 10 s")), 10_000);
+    });
+    try {
+      await Promise.race([fn(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
 
 type Sent = { type: string; id: number; method: string; params: Record<string, unknown> };
 
@@ -48,7 +69,7 @@ function adapterHost(agent: unknown) {
 
 const HOOK = { event: "Stop", payload: {}, terminal: 7, project: "p1" };
 
-Deno.test("on_hook_answers_carry_no_text", async () => {
+test("on_hook_answers_carry_no_text", async () => {
   const w = adapterHost({
     onHook: () => ({
       status: "waiting",
@@ -63,7 +84,7 @@ Deno.test("on_hook_answers_carry_no_text", async () => {
   assertEquals(r.result, { status: "waiting", sessionId: "abc-1", title: "t".repeat(200) });
 });
 
-Deno.test("a hook answer keeps only an adapter's status and a session id of the right shape", async () => {
+test("a hook answer keeps only an adapter's status and a session id of the right shape", async () => {
   for (
     const [answer, kept] of [
       [{ status: "starting" }, {}],
@@ -82,7 +103,7 @@ Deno.test("a hook answer keeps only an adapter's status and a session id of the 
   }
 });
 
-Deno.test("an adapter that throws in onHook answers nothing, and core goes on", async () => {
+test("an adapter that throws in onHook answers nothing, and core goes on", async () => {
   const w = adapterHost({
     onHook: () => {
       throw new Error("broken");
@@ -92,7 +113,7 @@ Deno.test("an adapter that throws in onHook answers nothing, and core goes on", 
   assertEquals(r, { call: 1, result: {} });
 });
 
-Deno.test("an adapter slower than the hook's budget answers nothing at the budget", async () => {
+test("an adapter slower than the hook's budget answers nothing at the budget", async () => {
   const w = adapterHost({ onHook: () => new Promise((r) => setTimeout(() => r({ status: "busy" }), 3_000)) });
   const t0 = Date.now();
   const id = w.call("agent.hook", HOOK, 2_000);
@@ -105,14 +126,14 @@ Deno.test("an adapter slower than the hook's budget answers nothing at the budge
   assertEquals(w.sent.filter((s) => s.method === "host.reply").length, 1);
 });
 
-Deno.test("a hook call with a shorter deadline is answered before it", async () => {
+test("a hook call with a shorter deadline is answered before it", async () => {
   const w = adapterHost({ onHook: () => new Promise(() => {}) });
   const t0 = Date.now();
   const r = await w.reply(w.call("agent.hook", HOOK, 300));
   assertEquals([r.result, Date.now() - t0 < 1_000], [{}, true]);
 });
 
-Deno.test("a missing adapter function is unavailable, a missing trusted is false", async () => {
+test("a missing adapter function is unavailable, a missing trusted is false", async () => {
   const w = adapterHost({ detect: () => ({ installed: true, models: [], efforts: [] }) });
   for (const kind of ["agent.launch", "agent.resume", "agent.reply"]) {
     const r = await w.reply(w.call(kind, {}));
@@ -124,14 +145,14 @@ Deno.test("a missing adapter function is unavailable, a missing trusted is false
   assertEquals((await none.reply(none.call("agent.hook", HOOK))).error?.code, "unavailable");
 });
 
-Deno.test("trusted is true only for true, and false when it throws", async () => {
+test("trusted is true only for true, and false when it throws", async () => {
   for (const [fn, want] of [[() => true, true], [() => "yes", false], [() => Promise.reject(new Error("x")), false]]) {
     const w = adapterHost({ trusted: fn });
     assertEquals((await w.reply(w.call("agent.trusted", { folder: "/w" }))).result, want);
   }
 });
 
-Deno.test("the adapter gets the daemon's input as it came", async () => {
+test("the adapter gets the daemon's input as it came", async () => {
   const seen: unknown[] = [];
   const w = adapterHost({
     detect: () => ({ installed: true, version: "1.2", models: [{ id: "default", label: "Default" }], efforts: [] }),
@@ -150,7 +171,7 @@ Deno.test("the adapter gets the daemon's input as it came", async () => {
   assertEquals(d, { installed: true, version: "1.2", models: [{ id: "default", label: "Default" }], efforts: [] });
 });
 
-Deno.test("an adapter with no reply answers no reply", async () => {
+test("an adapter with no reply answers no reply", async () => {
   // The runtime core sends a handler's null as {}: the daemon reads both as no reply.
   for (const none of [() => undefined, () => null]) {
     const w = adapterHost({ latestReply: none });
@@ -159,11 +180,6 @@ Deno.test("an adapter with no reply answers no reply", async () => {
 });
 
 // ctx.agents and the outcome of a send ---------------------------------------------------------------------------
-
-import { createContext } from "../src/ctx/index.ts";
-import type { HostInfo } from "../src/ctx/host.ts";
-import type { SendOutcome } from "../../sdk/src/plugin/ctx.ts";
-import type { TerminalId } from "../../sdk/src/plugin/from.ts";
 
 const INFO = { plugin: { id: "dev.example.notes", version: "1.0.0", dataDir: "/d" } } as unknown as HostInfo;
 
@@ -201,7 +217,7 @@ const agent = (terminal: number, status: string) => ({
   isolated: false,
 });
 
-Deno.test("a_status_the_reader_does_not_know_reads_as_unknown", async () => {
+test("a_status_the_reader_does_not_know_reads_as_unknown", async () => {
   const h = ctxHost();
   const listed = h.ctx.agents.list();
   await h.respond("host.agents.list", { agents: [agent(1, "sleeping"), agent(2, "busy"), agent(3, "needsYou")] });
@@ -213,11 +229,12 @@ Deno.test("a_status_the_reader_does_not_know_reads_as_unknown", async () => {
   await watching;
   h.signal(5, { snapshot: [agent(1, "dozing"), agent(2, "waiting")] });
   h.signal(5, { snapshot: [agent(1, "exited")] });
+  h.signal(5, { snapshot: { agents: [agent(2, "napping")] } });
   await new Promise((r) => setTimeout(r, 20));
-  assertEquals(seen, [["unknown", "waiting"], ["exited"]]);
+  assertEquals(seen, [["unknown", "waiting"], ["exited"], ["unknown"]]);
 });
 
-Deno.test("ctx.agents calls the daemon with the plugin's words", async () => {
+test("ctx.agents calls the daemon with the plugin's words", async () => {
   const h = ctxHost();
   const kinds = h.ctx.agents.kinds();
   assertEquals(await h.respond("host.agents.kinds", { agents: [] }), {});
@@ -247,7 +264,7 @@ Deno.test("ctx.agents calls the daemon with the plugin's words", async () => {
   await cancelling;
 });
 
-Deno.test("a live handle settles with its outcome, and the handler is not called for it", async () => {
+test("a live handle settles with its outcome, and the handler is not called for it", async () => {
   const h = ctxHost();
   const told: SendOutcome[] = [];
   h.ctx.agents.onSendOutcome((o) => told.push(o));
@@ -260,7 +277,7 @@ Deno.test("a live handle settles with its outcome, and the handler is not called
   assertEquals(told, []);
 });
 
-Deno.test("an outcome that comes before the send's answer still settles its handle", async () => {
+test("an outcome that comes before the send's answer still settles its handle", async () => {
   const h = ctxHost();
   const told: SendOutcome[] = [];
   h.ctx.agents.onSendOutcome((o) => told.push(o));
@@ -275,7 +292,7 @@ Deno.test("an outcome that comes before the send's answer still settles its hand
   assertEquals(told, []);
 });
 
-Deno.test("outcome_without_a_handle_reaches_on_send_outcome", async () => {
+test("outcome_without_a_handle_reaches_on_send_outcome", async () => {
   const h = ctxHost();
   const told: SendOutcome[] = [];
   h.ctx.agents.onSendOutcome((o) => told.push(o));
@@ -284,7 +301,7 @@ Deno.test("outcome_without_a_handle_reaches_on_send_outcome", async () => {
   assertEquals(told, [{ id: "old", terminal: 3, outcome: "delivered" }]);
 });
 
-Deno.test("outcome_with_a_view_reaches_that_view", async () => {
+test("outcome_with_a_view_reaches_that_view", async () => {
   const h = ctxHost();
   const byView: SendOutcome[] = [];
   const byAgents: SendOutcome[] = [];
@@ -299,7 +316,7 @@ Deno.test("outcome_with_a_view_reaches_that_view", async () => {
   assertEquals([byView, byAgents], [[one], [two]]);
 });
 
-Deno.test("an outcome nobody waits for is answered, and a second handler is refused", async () => {
+test("an outcome nobody waits for is answered, and a second handler is refused", async () => {
   const h = ctxHost();
   assertEquals((await h.reply(h.call("sendOutcome", { id: "x", terminal: 1, outcome: "delivered" }))).result, {});
   const reg = h.ctx.agents.onSendOutcome(() => {});
@@ -314,7 +331,7 @@ Deno.test("an outcome nobody waits for is answered, and a second handler is refu
   h.ctx.agents.onSendOutcome(() => {}).dispose();
 });
 
-Deno.test("a send refuses what is not text before it reaches the daemon", async () => {
+test("a send refuses what is not text before it reaches the daemon", async () => {
   const h = ctxHost();
   let code = "";
   try {
@@ -325,11 +342,77 @@ Deno.test("a send refuses what is not text before it reaches the daemon", async 
   assertEquals([code, h.sent.some((s) => s.method === "host.agents.send")], ["badParams", false]);
 });
 
-Deno.test("on_send_text_gets_the_send_id", async () => {
+test("on_send_text_gets_the_send_id", async () => {
   const h = ctxHost();
   const seen: string[] = [];
   h.ctx.views.onSendText("panel", (r) => (seen.push(r.id), "the text"));
   await h.reply(h.call("view.connect", { instance: 11, placement: 12, view: "panel", host: "tab" }));
   const r = await h.reply(h.call("sendText", { id: "send-41", placement: 12 }));
   assertEquals([r.result, seen], [{ text: "the text" }, ["send-41"]]);
+});
+
+// the real host ----------------------------------------------------------------------------------------------------
+
+test("an adapter plugin answers through the real host", async () => {
+  const heard = ((globalThis as Record<string, unknown>).agentFixture = []) as unknown[];
+  const toHost = new TransformStream<Uint8Array, Uint8Array>();
+  const fromHost = new TransformStream<Uint8Array, Uint8Array>();
+  const daemon = toHost.writable.getWriter();
+  const frames = new FrameReader(fromHost.readable);
+  const exits: number[] = [];
+  const done = start({
+    readable: toHost.readable,
+    writable: fromHost.writable,
+    main: new URL("./fixtures/agent.ts", import.meta.url).href,
+    createContext,
+    exit: (code) => void exits.push(code),
+  });
+  const send = (msg: unknown) => daemon.write(encode({ kind: "json", text: JSON.stringify(msg) }));
+  const next = async (): Promise<Record<string, unknown>> => {
+    for (;;) {
+      const f: Frame | null = await frames.next();
+      if (!f) throw new Error("the host's output ended");
+      if (f.kind === "json") return JSON.parse(f.text);
+    }
+  };
+  const ask = async (call: number, kind: string, payload: unknown = {}) => {
+    await send({
+      type: "event",
+      topic: "plugin.call",
+      seq: call,
+      data: { call, kind, from: { principal: { kind: "owner" } }, deadline: 5_000, payload },
+    });
+    for (;;) {
+      const m = await next();
+      const p = m.params as { call?: number } | undefined;
+      if (m.method === "host.reply" && p?.call === call) return m.params;
+    }
+  };
+  const ready = await next();
+  await send({
+    type: "response",
+    id: ready.id,
+    result: { plugin: { id: "dev.example.agent", version: "1.0.0", dataDir: "/d" } },
+  });
+  assertEquals(await ask(1, "agent.detect"), {
+    call: 1,
+    result: {
+      installed: true,
+      version: "1.0",
+      signedIn: true,
+      models: [{ id: "default", label: "Default" }],
+      efforts: [],
+    },
+  });
+  assertEquals(await ask(2, "agent.hook", HOOK), { call: 2, result: { status: "busy", title: "x".repeat(200) } });
+  assertEquals(await ask(3, "agent.trusted", { folder: "/w" }), { call: 3, result: true });
+  assertEquals(await ask(4, "agent.reply", { sessionId: "s1", terminal: 7 }), {
+    call: 4,
+    error: { code: "unavailable", message: "this plugin's agent adapter has no latestReply", reason: "noHandler" },
+  });
+  assertEquals(await ask(5, "sendOutcome", { id: "old", terminal: 3, outcome: "delivered" }), { call: 5, result: {} });
+  assertEquals(heard, [{ id: "old", terminal: 3, outcome: "delivered" }]);
+  await daemon.close();
+  await done;
+  assertEquals(exits, [0]);
 });
