@@ -1011,6 +1011,11 @@ export interface Detected {
     readonly efforts: readonly AgentChoice[];
     /** Shown beside the agent: what to do when it is not ready. */
     readonly note?: string;
+    /**
+     * Installed but cannot be used, in your words, with what to do about it ("2.1 has no --plugin-dir: run claude
+     * update"). The agent shows as failed with these words.
+     */
+    readonly unusable?: string;
 }
 /** What `launch` turns into a command line: the person's choice and what agentloft prepared. */
 export interface LaunchInput {
