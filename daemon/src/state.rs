@@ -399,9 +399,19 @@ impl State {
 
     /// The opener of terminal `id` hears its program's end, whoever sets its buttons.
     pub fn hear_opened(&self, id: TerminalId, caller: &Caller) {
+        self.hear_opened_from(id, caller.connection, &caller.outbox);
+    }
+
+    /// [`State::hear_opened`] for a deferred call's connection.
+    pub fn hear_opened_from(&self, id: TerminalId, connection: ConnectionId, outbox: &crate::outbox::Outbox) {
         let _frames = self.frames.lock().expect("frames lock");
         let mut setters = self.setters.lock().expect("setters lock");
-        setters.entry(id).or_default().opener.get_or_insert_with(|| Setter::of(caller));
+        setters.entry(id).or_default().opener.get_or_insert_with(|| Setter { connection, outbox: outbox.clone() });
+    }
+
+    /// The daemon is stopping: nothing opens or starts any more.
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// A press of button `button` on terminal `id`'s frame, for its setter only: refused for a button the frame does
@@ -441,17 +451,16 @@ impl State {
     }
 
     pub fn open_at(&self, caller: &Caller, open: Open) -> Result<(TerminalId, bool), HandlerError> {
+        self.open_by(caller.identity.clone(), open)
+    }
+
+    /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
+    pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
         let Open { project, launch, title, frame_title, at, entry, size, colours, cwd } = open;
-        let (launch, agent, title) = match launch {
-            Launch::Agent { agent, model, effort } => {
-                use crate::handlers::agents::table;
-                let argv = table::argv(&agent.0, model.as_deref(), effort.as_deref())
-                    .map_err(|e| HandlerError::failed(format!("{}: {e:?} not in its list; edit the entry", agent.0)))?;
-                let label = table::list().into_iter().find(|a| a.id == agent).map(|a| a.label);
-                (Launch::Command { argv }, Some(agent), title.or(label))
-            }
-            other => (other, None, title),
-        };
+        if let Launch::Agent { agent, .. } = &launch {
+            return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
+        }
+        let agent = None;
         let folder = self.model.project(&project).ok_or("no such project")?.folder;
         let dir = cwd.clone().unwrap_or(folder);
         if !dir.is_dir() {
@@ -463,7 +472,6 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let by = caller.identity.clone();
         let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
@@ -644,26 +652,64 @@ impl State {
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
-        let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         // Never through a shell: a command's argv reaches the program as given.
         let argv = match launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
-            // Resolved to its command before the record was made.
-            Launch::Agent { .. } => return Err("an agent's launch was not resolved to its command".into()),
+            // An agent's command line comes from its adapter at each start (`crate::agents::start`).
+            Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
+        self.spawn_program(id, project, argv, Vec::new(), dir, ((cols, rows), colours), run)
+    }
+
+    /// Starts `argv` (none: the shell) for tab `id` as run `run`, with `extra` added to its environment (an
+    /// agent's, from its adapter: to the pty only, never stored or logged) and its agent token last, so nothing an
+    /// adapter says replaces it. Not registered yet.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_program(
+        &self,
+        id: TerminalId,
+        project: &ProjectId,
+        argv: Option<Vec<String>>,
+        extra: Vec<(String, String)>,
+        dir: PathBuf,
+        ((cols, rows), colours): ((u16, u16), Colours),
+        run: u32,
+    ) -> Result<Arc<Live>, String> {
+        let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         let mut env = (self.spawner.env)();
+        for (name, value) in extra {
+            env.retain(|(n, _)| n != &name);
+            env.push((name, value));
+        }
+        env.retain(|(n, _)| n != "AGENTLOFT_TOKEN");
         let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }
         let spec = SpawnSpec { argv, cwd: dir, cols, rows, env };
         match Terminal::spawn_coloured(backend.as_ref(), (self.spawner.grid)(cols, rows), spec, colours) {
-            Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
+            Ok(terminal) => {
+                // Which process and tty this run is, so `aloft` without a token inside it is known as its agent.
+                if let Some(pid) = terminal.pid() {
+                    self.agent_tokens.placed(id, run, pid, terminal.tty_name());
+                }
+                Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run)))
+            }
             Err(e) => {
                 self.agent_tokens.forget(id, run);
                 Err(format!("cannot start: {e}"))
             }
+        }
+    }
+
+    /// A terminal started without a screen takes its first owner's (`take_sizeless`).
+    pub(crate) fn mark_sizeless(&self, id: TerminalId, sizeless: bool) {
+        let mut set = self.sizeless.lock().expect("sizeless lock");
+        if sizeless {
+            set.insert(id);
+        } else {
+            set.remove(&id);
         }
     }
 

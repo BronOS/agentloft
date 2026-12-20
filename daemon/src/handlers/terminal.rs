@@ -12,7 +12,11 @@ use agentloft_protocol::{
 use crate::access::Identity;
 use crate::handlers::overlay::{launch_ok, opener};
 use crate::ports::At;
-use crate::router::{HandlerError, Router};
+use std::sync::Arc;
+
+use futures_util::FutureExt;
+
+use crate::router::{Call, HandlerError, Limit, Router, Soon};
 use crate::state::{Open, State};
 use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
@@ -23,6 +27,8 @@ pub const MAX_SIDE: u16 = 1000;
 pub const MAX_INPUT: usize = 64 * 1024;
 /// How long a close waits for the program before telling the viewers it is gone.
 pub const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// How long an agent's open may take, its adapter's own 10 s within it.
+const OPEN_WAIT: Limit = Limit::taking(crate::agents::start::START_CALL.as_secs());
 
 pub(crate) fn size(cols: u16, rows: u16) -> Result<(u16, u16), HandlerError> {
     let ok = |n: u16| (1..=MAX_SIDE).contains(&n);
@@ -48,70 +54,113 @@ fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerEr
         .ok_or_else(|| HandlerError::failed(if state.is_dormant(id) { "not running" } else { "terminal closed" }))
 }
 
+fn is_agent(open: &Open) -> bool {
+    matches!(open.launch, crate::ports::Launch::Agent { .. })
+}
+
+/// An agent's tab, through its adapter: whose work it is comes from the caller and what caused the call.
+async fn open_agent(state: Arc<State>, call: &Call, open: Open) -> Result<(TerminalId, bool), HandlerError> {
+    Ok(crate::agents::start::open(state, &call.identity, call.cause.as_ref(), open).await?)
+}
+
 pub fn register(r: &mut Router<State>) {
-    r.add::<TerminalOpen>(|state: &State, caller, p| {
-        let size = size(p.cols, p.rows)?;
-        launch_ok(&p.launch)?;
-        let open = Open {
-            project: p.project,
-            launch: p.launch,
-            title: p.title,
-            frame_title: None,
-            at: At::Main(p.place.unwrap_or(MoveTo::Tab { before: None })),
-            entry: None,
-            size: Some(size),
-            colours: state.appearance(caller.connection).unwrap_or_default(),
-            cwd: None,
+    // An agent's open waits for its adapter (a cold start included); any other answers at once.
+    r.add_either::<TerminalOpen>(OPEN_WAIT, |state: &State, caller, p| {
+        let opened = || -> Result<Open, HandlerError> {
+            let size = size(p.cols, p.rows)?;
+            launch_ok(&p.launch)?;
+            let open = Open {
+                project: p.project,
+                launch: p.launch,
+                title: p.title,
+                frame_title: None,
+                at: At::Main(p.place.unwrap_or(MoveTo::Tab { before: None })),
+                entry: None,
+                size: Some(size),
+                colours: state.appearance(caller.connection).unwrap_or_default(),
+                cwd: None,
+            };
+            Ok(open)
         };
-        let (terminal, _) = state.open_at(caller, open)?;
-        Ok(TerminalOpenResult { terminal })
-    });
-    r.add::<TerminalOpenEntry>(|state: &State, caller, p| {
-        let size = size(p.cols, p.rows)?;
-        let settings = state.settings().ok_or_else(|| HandlerError::failed("no settings"))?;
-        let entry = settings
-            .new_tab_menu
-            .into_iter()
-            .find(|e| e.id == p.entry.0)
-            .filter(|e| match &e.scope {
-                MenuScope::All => true,
-                MenuScope::Project(only) => only == &p.project,
-            })
-            .ok_or_else(|| HandlerError::failed("no such entry in this project's menu"))?;
-        launch_ok(&entry.launch)?;
-        // A tab or a split opens anew each time; a panel or an overlay entry runs once.
-        let (at, once) = match entry.place {
-            EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
-            EntryPlace::Split => {
-                let to = match p.anchor {
-                    Some(pane) => MoveTo::Beside { pane: pane.into(), side: Side::Right },
-                    None => MoveTo::Tab { before: None },
-                };
-                (At::Main(to), false)
-            }
-            EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
-            EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
-            EntryPlace::Left => (At::Main(MoveTo::Dock { zone: Zone::Left, before: None }), true),
-            EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
+        let open = match opened() {
+            Ok(open) => open,
+            Err(e) => return Soon::Now(Err(e)),
         };
-        let overlay = entry.place == EntryPlace::Overlay;
-        // Its label is its title, wherever it opens, and an overlay's frame says it too.
-        let open = Open {
-            project: p.project,
-            launch: entry.launch,
-            title: Some(entry.label.clone()),
-            frame_title: overlay.then(|| entry.label.clone()),
-            at,
-            entry: once.then(|| EntryId(entry.id.clone())),
-            size: Some(size),
-            colours: state.appearance(caller.connection).unwrap_or_default(),
-            cwd: None,
-        };
-        let (terminal, existing) = state.open_at(caller, open)?;
-        if overlay && !existing {
-            state.hear_opened(terminal, caller);
+        if is_agent(&open) {
+            return Soon::Later(Box::new(move |state, call| {
+                let state = state.clone();
+                async move { Ok(TerminalOpenResult { terminal: open_agent(state, &call, open).await?.0 }) }.boxed()
+            }));
         }
-        Ok(TerminalOpenEntryResult { terminal, existing })
+        Soon::Now(state.open_at(caller, open).map(|(terminal, _)| TerminalOpenResult { terminal }))
+    });
+    r.add_either::<TerminalOpenEntry>(OPEN_WAIT, |state: &State, caller, p| {
+        let opened = || -> Result<(Open, bool), HandlerError> {
+            let size = size(p.cols, p.rows)?;
+            let settings = state.settings().ok_or_else(|| HandlerError::failed("no settings"))?;
+            let entry = settings
+                .new_tab_menu
+                .into_iter()
+                .find(|e| e.id == p.entry.0)
+                .filter(|e| match &e.scope {
+                    MenuScope::All => true,
+                    MenuScope::Project(only) => only == &p.project,
+                })
+                .ok_or_else(|| HandlerError::failed("no such entry in this project's menu"))?;
+            launch_ok(&entry.launch)?;
+            // A tab or a split opens anew each time; a panel or an overlay entry runs once.
+            let (at, once) = match entry.place {
+                EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),
+                EntryPlace::Split => {
+                    let to = match p.anchor {
+                        Some(pane) => MoveTo::Beside { pane: pane.into(), side: Side::Right },
+                        None => MoveTo::Tab { before: None },
+                    };
+                    (At::Main(to), false)
+                }
+                EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
+                EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
+                EntryPlace::Left => (At::Main(MoveTo::Dock { zone: Zone::Left, before: None }), true),
+                EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
+            };
+            let overlay = entry.place == EntryPlace::Overlay;
+            // Its label is its title, wherever it opens, and an overlay's frame says it too.
+            let open = Open {
+                project: p.project,
+                launch: entry.launch,
+                title: Some(entry.label.clone()),
+                frame_title: overlay.then(|| entry.label.clone()),
+                at,
+                entry: once.then(|| EntryId(entry.id.clone())),
+                size: Some(size),
+                colours: state.appearance(caller.connection).unwrap_or_default(),
+                cwd: None,
+            };
+            Ok((open, overlay))
+        };
+        let (open, overlay) = match opened() {
+            Ok(opened) => opened,
+            Err(e) => return Soon::Now(Err(e)),
+        };
+        if is_agent(&open) {
+            return Soon::Later(Box::new(move |state, call| {
+                let state = state.clone();
+                async move {
+                    let (terminal, existing) = open_agent(state.clone(), &call, open).await?;
+                    if overlay && !existing {
+                        state.hear_opened_from(terminal, call.connection, &call.outbox);
+                    }
+                    Ok(TerminalOpenEntryResult { terminal, existing })
+                }
+                .boxed()
+            }));
+        }
+        Soon::Now(state.open_at(caller, open).map(|(terminal, existing)| {
+            if overlay && !existing {
+                state.hear_opened(terminal, caller);
+            }
+            TerminalOpenEntryResult { terminal, existing }
+        }))
     });
     r.add::<TerminalClose>(|state: &State, _, p| {
         state.close(p.terminal)?;

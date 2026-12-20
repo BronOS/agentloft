@@ -102,6 +102,8 @@ pub use gate::{AgentLine, BadSend, Gate, GatePorts, Keys, Line, Sent, Then};
 
 /// What an adapter's launch may run.
 pub mod checks;
+pub mod detect;
+pub mod start;
 
 #[cfg(test)]
 mod tests {

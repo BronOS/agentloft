@@ -204,6 +204,8 @@ pub(crate) struct Mem {
     next_placement: u64,
     /// Agent tabs' rows, by terminal (`agents`).
     agents: HashMap<TerminalId, crate::ports::AgentRow>,
+    /// Each adapter's last `detect` answer and when it came (`agent_detect`).
+    detected: HashMap<agentloft_protocol::PluginId, (agentloft_protocol::Detected, i64)>,
 }
 
 impl Mem {
@@ -494,6 +496,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
         .unwrap_or(u64::from(u32::MAX) + 1);
     let mut m = Mem {
         agents: agents::load(c)?,
+        detected: agents::load_detected(c)?,
         projects: Vec::new(),
         retired: BTreeSet::new(),
         terminals: Vec::new(),

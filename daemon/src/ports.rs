@@ -580,6 +580,19 @@ pub trait Records: Send + Sync {
     fn put_agent(&self, _id: TerminalId, _row: AgentRow) -> Result<(), DomainError> {
         Err(DomainError::Invalid("agents are not kept here".into()))
     }
+    /// An adapter's last `detect` answer and when it came (milliseconds since the Unix epoch); none until one is kept.
+    fn detected(&self, _adapter: &PluginId) -> Option<(agentloft_protocol::Detected, i64)> {
+        None
+    }
+    /// Keeps an adapter's `detect` answer.
+    fn set_detected(
+        &self,
+        _adapter: &PluginId,
+        _detected: &agentloft_protocol::Detected,
+        _at: i64,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
 }
 
 /// The projects' layouts. Each change commits, updates memory, then emits `layout.changed`, under the emit mutex.

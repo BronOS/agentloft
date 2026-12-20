@@ -150,6 +150,19 @@ impl Records for SqlDomains {
         self.put_agent_row(id, row)
     }
 
+    fn detected(&self, adapter: &agentloft_protocol::PluginId) -> Option<(agentloft_protocol::Detected, i64)> {
+        self.detected_of(adapter)
+    }
+
+    fn set_detected(
+        &self,
+        adapter: &agentloft_protocol::PluginId,
+        detected: &agentloft_protocol::Detected,
+        at: i64,
+    ) -> Result<(), DomainError> {
+        self.put_detected(adapter, detected, at)
+    }
+
     fn set_frame(&self, id: TerminalId, change: FrameChange) -> Result<(), DomainError> {
         let _emit = self.emitting();
         let mut frame = {

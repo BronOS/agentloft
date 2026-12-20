@@ -78,6 +78,25 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
     Ok(out)
 }
 
+/// Each adapter's last `detect` answer; one that no longer reads is left out (detected again at the next refresh).
+pub(super) fn load_detected(
+    c: &rusqlite::Connection,
+) -> rusqlite::Result<HashMap<PluginId, (agentloft_protocol::Detected, i64)>> {
+    let mut stmt = c.prepare("SELECT adapter, detected_json, checked_at FROM agent_detect")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (adapter, json, at) = row?;
+        match serde_json::from_str(&json) {
+            Ok(d) => {
+                out.insert(PluginId(adapter), (d, at));
+            }
+            Err(e) => eprintln!("store: the agents {adapter} detected no longer read ({e}); left out"),
+        }
+    }
+    Ok(out)
+}
+
 /// Writes tab `id`'s row whole, inside the caller's transaction.
 pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRow) -> rusqlite::Result<()> {
     tx.execute(
@@ -106,6 +125,32 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
 }
 
 impl SqlDomains {
+    pub(crate) fn detected_of(&self, adapter: &PluginId) -> Option<(agentloft_protocol::Detected, i64)> {
+        self.read().detected.get(adapter).cloned()
+    }
+
+    /// Keeps an adapter's `detect` answer: committed, then memory.
+    pub(crate) fn put_detected(
+        &self,
+        adapter: &PluginId,
+        detected: &agentloft_protocol::Detected,
+        at: i64,
+    ) -> Result<(), DomainError> {
+        let json = serde_json::to_string(detected).map_err(|e| DomainError::Invalid(e.to_string()))?;
+        let _emit = self.emitting();
+        self.store.transact(|tx| {
+            tx.execute(
+                "INSERT INTO agent_detect (adapter, detected_json, checked_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (adapter) DO UPDATE SET detected_json = excluded.detected_json,
+                     checked_at = excluded.checked_at",
+                params![adapter.0, json, at],
+            )?;
+            Ok::<_, DomainError>(())
+        })?;
+        self.write().detected.insert(adapter.clone(), (detected.clone(), at));
+        Ok(())
+    }
+
     /// Tab `id`'s agent row, if it is an agent's.
     pub(crate) fn agent_row_of(&self, id: TerminalId) -> Option<AgentRow> {
         self.read().agents.get(&id).cloned()
