@@ -333,7 +333,8 @@ impl LiveStatus for LiveRegistry {
     }
 
     fn agent_note(&self, id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
-        self.dormant.lock().expect("dormant lock").get(&id).and_then(|d| d.note)
+        let dormant = self.dormant.lock().expect("dormant lock").get(&id).and_then(|d| d.note);
+        dormant.or_else(|| self.resumes.note(id))
     }
 
     fn fresh_offer(&self, id: TerminalId) -> bool {

@@ -909,3 +909,23 @@ async fn an_agent_s_model_shows_by_its_label() {
     r.state.restore().await;
     assert_eq!(r.state.tab(id).unwrap().agent.unwrap().model.as_deref(), Some("retired-model"));
 }
+
+/// Run again on an agent whose run ended, and the adapter refuses the resume: the tab keeps its ended run and says the
+/// session did not resume, so "Start a new session" is offered; that fresh start then runs.
+#[tokio::test]
+async fn a_failed_run_again_says_the_session_did_not_resume() {
+    let script = crate::terminal::fake::FakeScript { exit: Some(Some(5)), ..Default::default() };
+    let r = rig_with(false, Backends::default(), Default::default(), script, None);
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let tab = until_exited(&r, id).await;
+    assert!(matches!(tab.state, agentloft_protocol::TabState::Exited { .. }), "{:?}", tab.state);
+    r.hosts.inner.reply("agent.resume", Err(WireError::new(agentloft_protocol::ErrorCode::Refused, "gone")));
+    run_again(&r.state, id, false, None).await.expect_err("the resume fails");
+    let agent = r.state.tab(id).unwrap().agent.unwrap();
+    assert_eq!(agent.why, Some(agentloft_protocol::AgentNote::ResumeFailed), "{agent:?}");
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
+    run_again(&r.state, id, true, None).await.expect("a new session");
+    let agent = r.state.tab(id).unwrap().agent.unwrap();
+    assert_eq!(agent.why, None, "a run that started says nothing of the failed one");
+}
