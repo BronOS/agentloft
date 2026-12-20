@@ -1418,6 +1418,12 @@
           "readonly": true,
           "type": "boolean"
         },
+        "unusable": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
         "version": {
           "kind": "property",
           "optional": true,

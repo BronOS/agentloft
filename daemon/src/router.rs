@@ -553,7 +553,7 @@ mod tests {
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),
             "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
-            "agents.check" => json!({}),
+            "agents.check" | "plugin.bundled" => json!({}),
             "agents.sendText" => json!({"placement": 1}),
             "agents.send" => json!({"terminal": 1, "text": "x"}),
             "agents.cancel" => json!({"send": "s1"}),

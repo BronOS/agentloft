@@ -313,7 +313,11 @@ copy?: Array<string>,
  */
 skills?: string, };
 
-export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, };
+export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, 
+/**
+ * Installed but cannot be used, in the adapter's words (an update it needs): the agent shows as failed with them.
+ */
+unusable?: string, };
 
 export type LaunchInput = { project: ProjectId, 
 /**

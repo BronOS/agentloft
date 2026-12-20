@@ -47,6 +47,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `agent.hook` | `agent.hook` | `aloft hook <event>`: an agent's CLI reports a hook; only that terminal's agent, for its own terminal. |
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 | `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
+| `plugin.bundled` | `plugin.read` | The plugins that come with agentloft and are not approved yet. |
 | `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
 | `plugin.stage` | `plugin.install` | Fetch and check a plugin from git or the index, ready for approval; installs nothing. |
 | `plugin.staged` | `plugin.read` | Read a stage back (the desktop words its own dialog from it). |

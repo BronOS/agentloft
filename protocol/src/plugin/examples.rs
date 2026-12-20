@@ -9,6 +9,7 @@ pub fn example_params(method: &str) -> Option<Value> {
     let store = json!({"scope": "app"});
     Some(match method {
         "plugin.list"
+        | "plugin.bundled"
         | "plugin.index.list"
         | "command.list"
         | "host.projects.list"

@@ -903,7 +903,11 @@ copy?: Array<string>,
  */
 skills?: string, };
 
-export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, };
+export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, 
+/**
+ * Installed but cannot be used, in the adapter's words (an update it needs): the agent shows as failed with them.
+ */
+unusable?: string, };
 
 export type LaunchInput = { project: ProjectId, 
 /**
@@ -1584,6 +1588,12 @@ project?: ProjectId, };
 
 export type PluginListResult = { plugins: Array<PluginInfo>, secrets: SecretsInfo, };
 
+export type PluginBundledParams = Record<symbol, never>;
+
+export type PluginBundledResult = { plugins: Array<BundledPlugin>, };
+
+export type BundledPlugin = { id: PluginId, name: string, version: string, };
+
 export type PluginLinkParams = { 
 /**
  * An absolute folder on this machine.
@@ -2140,6 +2150,8 @@ export type Methods = {
   "daemon.stop": { params: Empty; result: Empty };
   /** The installed plugins, and the secret store's state. Requires `plugin.read`. */
   "plugin.list": { params: PluginListParams; result: PluginListResult };
+  /** The plugins that come with agentloft and are not approved yet. Requires `plugin.read`. */
+  "plugin.bundled": { params: PluginBundledParams; result: PluginBundledResult };
   /** Stage a plugin from a folder on this machine (the trusted device and the local shell only). Requires `plugin.link`. */
   "plugin.link": { params: PluginLinkParams; result: Staged };
   /** Fetch and check a plugin from git or the index, ready for approval; installs nothing. Requires `plugin.install`. */

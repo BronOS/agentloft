@@ -365,6 +365,31 @@ method!(PluginList, "plugin.list", "The installed plugins, and the secret store'
     Target::None
 });
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct PluginBundledParams {}
+
+/// A plugin that comes with agentloft and is not approved yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BundledPlugin {
+    pub id: PluginId,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PluginBundledResult {
+    pub plugins: Vec<BundledPlugin>,
+}
+
+method!(
+    PluginBundled,
+    "plugin.bundled",
+    "The plugins that come with agentloft and are not approved yet.",
+    PluginRead,
+    PluginBundledParams => PluginBundledResult,
+    |_p| Target::None
+);
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginLinkParams {
     /// An absolute folder on this machine.
