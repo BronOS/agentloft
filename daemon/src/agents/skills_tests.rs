@@ -133,3 +133,83 @@ fn skills_never_swapped_under_a_run() {
     sweep_all(w.data());
     assert!(!second.exists());
 }
+
+/// Every file under `dir`: its path, its kind, its bytes or link target, its mode and its modified time.
+fn tree(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let meta = fs::symlink_metadata(&at).unwrap();
+        let rel = at.strip_prefix(dir).unwrap().display().to_string();
+        let what = if meta.file_type().is_symlink() {
+            format!("link {:?}", fs::read_link(&at).unwrap())
+        } else if meta.is_dir() {
+            for e in fs::read_dir(&at).unwrap() {
+                stack.push(e.unwrap().path());
+            }
+            "dir".to_string()
+        } else {
+            format!("file {:?}", fs::read(&at).unwrap())
+        };
+        out.push(format!("{rel} {what} {:o} {:?}", meta.permissions().mode(), meta.modified().unwrap()));
+    }
+    out.sort();
+    out
+}
+
+/// Building an agent's skills and home, again and again, isolated or not, writes nothing in the person's home or the
+/// project: not `~/.claude`, `~/.codex`, `.claude/` or `.codex/`.
+#[test]
+fn agent_homes_untouched() {
+    use agentloft_protocol::{HomeDecl, HomeFile, TerminalId};
+    let w = World::new();
+    w.reg.add(with_skills("p.tools", &["skills/good"]));
+    w.file("p.tools", "skills/good/SKILL.md", b"# Good\n");
+    let person = w.data().join("person");
+    let project = w.data().join("project");
+    for (rel, text) in [
+        ("person/.claude/settings.json", "{}"),
+        ("person/.claude/.credentials.json", "{\"t\": 1}"),
+        ("person/.claude/skills/mine/SKILL.md", "# Mine"),
+        ("person/.codex/config.toml", "# mine\nmodel = \"o\"\n[hooks]\nmine = 1\n"),
+        ("person/.codex/auth.json", "{\"t\": 2}"),
+        ("project/.claude/settings.json", "{}"),
+        ("project/.codex/config.toml", "a = 1\n"),
+        ("project/src/main.rs", "fn main() {}"),
+    ] {
+        let path = w.data().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let before = (tree(&person), tree(&project));
+    let decl = HomeDecl {
+        env: "CODEX_HOME".into(),
+        link: vec!["~/.codex/auth.json".into(), "~/.claude/.credentials.json".into()],
+        copy: vec!["~/.codex/config.toml".into(), "~/.claude/settings.json".into()],
+        skills: Some("skills".into()),
+    };
+    let files = [
+        HomeFile { name: "config.toml".into(), text: "[hooks]\nstop = [\"aloft\", \"hook\", \"Stop\"]\n".into() },
+        HomeFile { name: "hooks/hook.json".into(), text: "{}".into() },
+    ];
+    for isolated in [false, true, false] {
+        let skills = w.build(isolated);
+        let built = crate::agents::home::build(
+            w.data(),
+            &PluginId("a.one".into()),
+            TerminalId(1),
+            &decl,
+            isolated,
+            &person,
+            &files,
+            skills.as_deref(),
+        )
+        .unwrap();
+        // The CLI writes in its home, through the links too: never back into the person's files by a copy.
+        fs::write(built.path.join("config.toml"), "changed by the CLI").unwrap();
+        if !isolated {
+            fs::write(built.path.join("settings.json"), "changed by the CLI").unwrap();
+        }
+    }
+    assert_eq!((tree(&person), tree(&project)), before);
+}
