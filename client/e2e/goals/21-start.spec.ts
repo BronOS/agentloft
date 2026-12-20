@@ -184,11 +184,11 @@ for (const { plugin, agent, label } of BUNDLED) {
   test(`${label}, through its bundled adapter, starts from the + menu and from Agent and model…`, async ({ page }) => {
     await page.goto(`${daemon.url}/p/${project}`)
     const before = standInSessions(daemon).length
-    // The menu's own entry, titled by the CLI's name.
-    const row = (await newTabMenu(page)).getByRole('menuitem', { name: new RegExp(label, 'i') })
+    // The menu's own entry, titled by the adapter's label.
+    const row = (await newTabMenu(page)).getByRole('menuitem', { name: new RegExp(`^${label}`) })
     await expect(row).toHaveCount(1)
     await row.click()
-    await expect(page.getByRole('tab', { name: new RegExp(label, 'i') }).last().getByRole('img', { name: 'waiting' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: new RegExp(`${label}$`) }).last().getByRole('img', { name: 'waiting' })).toBeVisible()
     const session = await nthSession(before + 1)
     const argv = standInFile(daemon, session, 'argv.json') as string[]
     if (agent === 'claude') {

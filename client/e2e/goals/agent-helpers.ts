@@ -107,15 +107,21 @@ export async function installAgentPlugins(
   await trusted.call('plugin.settings.grant', { plugin: AGENT, key: 'agent', value: STAND_IN })
   const project = projects[0]
   if (project) await setAdapter(trusted, project, 'standIn', { state: daemon.standInState, flags: opts.flags ?? [] })
+  // Until its adapter has listed the models, an agent started with one is refused (the model is not in its list).
+  const listed = async () => {
+    const qa = (await trusted.call('agents.list', {})).agents.find((a) => a.id === QA)
+    return `${qa?.state ?? 'missing'} ${qa?.models?.length ?? 0} models`
+  }
+  await expect.poll(listed, { message: 'the test agent is ready with its models', timeout: 20_000 }).toMatch(/^ready [1-9]/)
   return { agent, sender }
 }
 
 // ── The bundled adapters ──
 
-/** The adapters agentloft ships, each driving the stand-in as that CLI: the test PATH's `claude` and `codex` are
- * wrappers that run it (`fixture.ts`). */
+/** The adapters agentloft ships, by the label each gives its agent (the default + menu entry's title too), each
+ * driving the stand-in as that CLI: the test PATH's `claude` and `codex` are wrappers that run it (`fixture.ts`). */
 export const BUNDLED = [
-  { plugin: 'agentloft.claude' as PluginId, agent: 'claude', label: 'Claude' },
+  { plugin: 'agentloft.claude' as PluginId, agent: 'claude', label: 'Claude Code' },
   { plugin: 'agentloft.codex' as PluginId, agent: 'codex', label: 'Codex' },
 ] as const
 /** The daemon's `bundledRoots` knob: the repo's bundled plugins. */

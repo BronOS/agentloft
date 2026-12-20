@@ -156,7 +156,7 @@ test('an agent’s overlay waits for a click', async ({ page }) => {
   const behind = page.getByRole('main').locator('.xterm')
   await behind.click()
   // The agent, as one of its tools, opens a program in an overlay that asks something and waits for a line.
-  const agent = await openAgent(owner, project, 'claude', 'claude')
+  const agent = await openAgent(owner, project, 'claude', 'Claude Code')
   await untilStatus(owner, agent, 'waiting')
   await typeLine(owner, agent, `run aloft overlay --title Question -- sh -c 'echo asked; read x; echo "got:$x"; exec cat'`)
   await expect(overlay(page)).toBeVisible()

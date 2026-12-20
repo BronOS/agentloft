@@ -110,14 +110,14 @@ test('a left panel entry’s key shows its program there, with the keys', async 
 
 test('the + menu names an agent entry’s agent and model, and says where each entry opens and its key', async ({ page }) => {
   await menu(
-    { id: 'cc', label: 'Claude Code', launch: { kind: 'agent', agent: 'claude' }, scope: 'all', place: 'tab' },
+    { id: 'cc', label: 'Reviewer', launch: { kind: 'agent', agent: 'claude' }, scope: 'all', place: 'tab' },
     entry('docked', 'bottom', 'KeyO', 'docked-here'),
   )
   await open(page)
   await page.getByRole('button', { name: 'New tab' }).click()
   const plus = page.getByRole('menu', { name: 'New tab' })
   // Asked once connected: the window may draw the settings it knew before the connection is up.
-  const agent = plus.getByRole('menuitem', { name: /^Claude Code/ })
+  const agent = plus.getByRole('menuitem', { name: /^Reviewer/ })
   // Its agent, by the label its adapter gives it.
   const { agents } = await (await daemon.owner()).call('agents.list', {})
   await expect(agent.locator('.al-hint')).toHaveText(agents.find((a) => a.id === 'claude')!.label)

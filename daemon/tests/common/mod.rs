@@ -23,7 +23,39 @@ pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 pub fn stand_in() -> PathBuf {
     let path = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("stand-in-agent");
     assert!(path.is_file(), "{} is missing: run `cargo build -p stand-in-agent`", path.display());
+    // Cargo builds it only when asked: a binary older than its sources answers as the old stand-in did.
+    let built = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap();
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testkit/stand-in-agent");
+    let newest = newest_file(&sources);
+    assert!(
+        newest.as_ref().is_none_or(|(_, at)| *at <= built),
+        "{} is older than {}: run `cargo build -p stand-in-agent`",
+        path.display(),
+        newest.map(|(p, _)| p.display().to_string()).unwrap_or_default(),
+    );
     path
+}
+
+/// The most recently changed file under `dir` (its `target` folder, if any, left out), and when.
+fn newest_file(dir: &Path) -> Option<(PathBuf, std::time::SystemTime)> {
+    let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        let found = if p.is_dir() {
+            if e.file_name() == "target" {
+                continue;
+            }
+            newest_file(&p)
+        } else {
+            e.metadata().and_then(|m| m.modified()).ok().map(|at| (p, at))
+        };
+        if let Some(f) = found
+            && newest.as_ref().is_none_or(|n| f.1 > n.1)
+        {
+            newest = Some(f);
+        }
+    }
+    newest
 }
 
 /// Writes `<dir>/shims/claude` and `<dir>/shims/codex` (and `aloft`): wrapper scripts (never links, which a lookup by real path would
