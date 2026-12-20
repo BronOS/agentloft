@@ -16,6 +16,40 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
+/// The folders a test daemon's PATH ends with, after its shims: the system's own, where no agent CLI is installed.
+pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// The stand-in agent, built beside the daemon (`testkit/stand-in-agent`). Fails, never skips, when it is not built.
+pub fn stand_in() -> PathBuf {
+    let path = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("stand-in-agent");
+    assert!(path.is_file(), "{} is missing: run `cargo build -p stand-in-agent`", path.display());
+    path
+}
+
+/// Writes `<dir>/shims/claude` and `<dir>/shims/codex`: wrapper scripts (never links, which a lookup by real path would
+/// name `stand-in-agent`) that run the stand-in as that CLI, keeping its sessions in `<dir>/stand-in`. Answers the
+/// folder. A test daemon's PATH starts with it, so `claude` and `codex` are never the real ones.
+pub fn shims(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let shims = dir.join("shims");
+    let state = dir.join("stand-in");
+    std::fs::create_dir_all(&shims).unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("stand-in-agent");
+    for name in ["claude", "codex"] {
+        let script =
+            format!("#!/bin/sh\nexec '{}' --as {name} --state '{}' \"$@\"\n", program.display(), state.display());
+        let file = shims.join(name);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    shims
+}
+
+/// The PATH a test daemon and its `aloft` get: the shims, then [`SYSTEM_PATH`].
+pub fn test_path(dir: &Path) -> String {
+    format!("{}:{SYSTEM_PATH}", shims(dir).display())
+}
+
 /// A folder under /tmp (short enough for the socket path), removed on drop.
 pub struct Folder(pub PathBuf);
 
@@ -71,6 +105,9 @@ impl Daemon {
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
             .args(args)
+            // Never the runner's PATH, where the real `claude` and `codex` may be: the shims and the system's folders.
+            // A test's own PATH (a fake program) comes after and wins.
+            .env("PATH", test_path(dir))
             .envs(envs.iter().copied())
             .env("AGENTLOFT_DATA_DIR", &data)
             .env("HOME", dir)
