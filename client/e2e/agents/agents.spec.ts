@@ -1,6 +1,7 @@
 // The agent screens against a real daemon: a page's "Send to agent" opens core's popover beside the view without
-// taking the keys, and closing it tells the page; the + menu and Settings › Agents list the daemon's agents; the
-// popover and the Agents page pass the accessibility checks in light and in dark.
+// taking the keys, and closing it tells the page; the + menu and Settings › Agents list the daemon's agents (QA's
+// test adapter, agent `qa`, "QA stand-in", mark Q); the popover and the Agents page pass the accessibility checks in
+// light and in dark.
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Client } from '@agentloft/sdk/client.ts'
@@ -12,7 +13,7 @@ import type { Page } from '@playwright/test'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from '../goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from '../goals/layout-helpers.ts'
-import { linkAndApprove, pluginDaemon, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
+import { copyPlugin, linkAndApprove, pluginDaemon, signInTrusted, viewFrame } from '../goals/plugin-helpers.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -30,6 +31,11 @@ test.beforeAll(async () => {
   const dir = join(daemon.home, 'plugins', 'send-page')
   cpSync(join(HERE, 'send-page'), dir, { recursive: true })
   await linkAndApprove(daemon, dir, [project])
+  // The agents come from their adapters: QA's test adapter offers `qa`, and the New tab menu starts it.
+  await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), [project])
+  // The default menu's agent entries name agents no adapter offers here: the `qa` entry takes their place.
+  const menu = (await owner.call('state.sync', {})).settings!.newTabMenu.filter((e) => e.launch.kind !== 'agent')
+  await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, { id: 'qa', label: 'qa', launch: { kind: 'agent', agent: 'qa' }, scope: 'all', place: 'tab' }] })
 })
 test.afterAll(() => daemon?.stop())
 test.beforeEach(async ({ context, page }) => {
@@ -69,8 +75,8 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   await expect(pop).toBeVisible()
   await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('hello from the page')
   await expect(pop).toContainText('No agent in harbor to send it to')
-  // The New tab menu's first agent entry (the default menu's `claude`).
-  await expect(pop.getByRole('button', { name: 'Start claude' })).toBeVisible()
+  // The New tab menu's first agent entry.
+  await expect(pop.getByRole('button', { name: 'Start qa' })).toBeVisible()
   // Shown without taking the focus: a key meant for the window or a terminal cannot reach Send.
   expect(await page.evaluate(() => !!document.activeElement?.closest('.sendpop'))).toBe(false)
   await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
@@ -92,9 +98,9 @@ test('with no text from the page, the popover asks the daemon for its backend’
 test('the + menu lists the daemon’s agents with their marks', async ({ page }) => {
   await page.getByRole('button', { name: 'New tab' }).click()
   const menu = page.getByRole('menu', { name: 'New tab' })
-  const row = menu.getByRole('menuitem', { name: 'claude Claude', exact: true })
+  const row = menu.getByRole('menuitem', { name: /^qa/ })
   await expect(row).toBeVisible()
-  await expect(row.locator('.al-am')).toHaveText('C')
+  await expect(row.locator('.al-am')).toHaveText('Q')
   await page.keyboard.press('Escape')
 })
 
@@ -103,14 +109,14 @@ test('Agent and model… opens the start dialog with the daemon’s agents', asy
   await page.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: 'Agent and model…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Start an agent' })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('combobox', { name: 'Agent' }).locator('option')).toHaveText(['Claude', 'Codex'])
+  await expect(dialog.getByRole('combobox', { name: 'Agent' }).locator('option')).toHaveText(['QA stand-in'])
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
 })
 
 test('Settings › Agents lists each agent with its plugin', async ({ page }) => {
   await page.goto(`${daemon.url}/settings/agents`)
-  for (const name of ['Claude', 'Codex']) await expect(page.getByRole('article', { name })).toBeVisible()
+  await expect(page.getByRole('article', { name: 'QA stand-in' })).toBeVisible()
 })
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -124,7 +130,7 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await axe(page, '.sendpop')).toEqual([])
     await page.getByRole('dialog', { name: 'Send to an agent' }).getByRole('button', { name: 'Cancel: send nothing' }).click()
     await page.goto(`${daemon.url}/settings/agents`)
-    await expect(page.getByRole('article', { name: 'Claude' })).toBeVisible()
+    await expect(page.getByRole('article', { name: 'QA stand-in' })).toBeVisible()
     expect(await axe(page, 'main')).toEqual([])
   })
 }
