@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sender panel</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Sender panel</h1>
+      <label>Text <input id="text" value="hello from the panel" /></label>
+      <label>To <input id="to" inputmode="numeric" value="" /></label>
+      <button type="button" id="send">Send to agent</button>
+      <button type="button" id="send-backend">Send the backend's text</button>
+      <output aria-label="Result" id="result">none</output>
+    </main>
+  </body>
+</html>

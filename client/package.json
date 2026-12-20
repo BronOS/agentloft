@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src theme test e2e",
     "test": "vite build --logLevel warn && vitest run",
-    "e2e": "vite build --logLevel warn && cargo build -q -p agentloft-daemon -p aloft && playwright test"
+    "e2e": "vite build --logLevel warn && cargo build -q -p agentloft-daemon -p aloft -p stand-in-agent && playwright test"
   },
   "dependencies": {
     "@agentloft/sdk": "workspace:*",

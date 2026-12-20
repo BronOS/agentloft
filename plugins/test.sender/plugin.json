@@ -1,0 +1,22 @@
+{
+  "api": 2,
+  "id": "test.sender",
+  "name": "Test sender",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.ts",
+  "description": "Sends text to agents from its command and its panel's Send to agent, and carries a skill. For agentloft's own tests.",
+  "capabilities": {
+    "protocol": ["agents.read", "agents.send"]
+  },
+  "contributes": {
+    "views": [
+      { "id": "panel", "page": "view/index.html", "title": "Sender panel", "hosts": ["zone", "tab", "overlay"], "zone": "right" }
+    ],
+    "commands": [
+      { "name": "qa-send", "summary": "Send text to an agent, or list what came of it", "usage": "qa-send <terminal> <text> [wait=<ms>] | qa-send outcomes | qa-send text <text>", "stdin": false }
+    ],
+    "skills": [{ "dir": "skills/qa-probe" }]
+  }
+}
