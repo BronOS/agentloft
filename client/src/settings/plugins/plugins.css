@@ -51,7 +51,7 @@
 .perms.compact li { padding: 4px 6px; }
 
 .src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
-.src code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); }
+.src code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); min-width: 0; overflow-wrap: anywhere; } /* a long folder wraps in its row */
 
 .logbox { margin: 0; padding: 10px 12px; max-height: 180px; overflow: auto; font: 11.5px/1.55 var(--al-font-mono); color: var(--al-term-fg); background: var(--al-term-bg); border-bottom: 1px solid var(--al-border); white-space: pre-wrap; }
 .card-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }

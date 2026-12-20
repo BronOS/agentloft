@@ -28,7 +28,8 @@ test.beforeAll(async () => {
   const p = await freshProject(daemon, owner, 'harbor', 1)
   project = p.project
   t1 = p.tabs[0]!
-  const dir = join(daemon.home, 'plugins', 'send-page')
+  // A long folder name with no hyphen in it: a path the browser cannot break anywhere but at its end.
+  const dir = join(daemon.home, 'plugins', 'aplaceforpluginswhosenameisfarlongerthanitsrow', 'sendpage')
   cpSync(join(HERE, 'send-page'), dir, { recursive: true })
   await linkAndApprove(daemon, dir, [project])
   // The agents come from their adapters: QA's test adapter offers `qa`. The New tab menu stays the default one, with
@@ -162,4 +163,15 @@ test('an agent whose entry the person removes in Settings › New tab menu stays
   const plus = page.getByRole('menu', { name: 'New tab' })
   await expect(plus.getByRole('menuitem', { name: 'Agent and model…' })).toBeVisible()
   await expect(plus.getByRole('menuitem', { name: /QA stand-in/ })).toHaveCount(0)
+})
+
+test('on the Plugins list, a long linked folder wraps in its row and never runs under the switch', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 700 })
+  await page.goto(`${daemon.url}/settings/plugins`)
+  const row = page.locator('.pl-row').filter({ hasText: 'Send page' })
+  const path = row.locator('.src code')
+  await expect(path).toContainText('sendpage')
+  const p = (await path.boundingBox())!
+  const sw = (await row.locator('.here').boundingBox())!
+  expect(p.x + p.width).toBeLessThanOrEqual(sw.x)
 })
