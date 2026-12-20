@@ -213,14 +213,22 @@ Deno.test("models and efforts from debug models", () => {
 });
 
 // Recorded from the real Codex by the by-hand check: every hook payload of its sessions, with the status each event
-// means. The first recording has SessionStart, UserPromptSubmit, Stop and SessionEnd; a later one adds the rest.
+// means: a new session (a tool, turns, the skills turn, Esc), its resume, and an isolated one. A Stop's reply is the
+// latest reply, with Codex's own turn id.
 Deno.test("recorded_hook_payloads_map_to_their_statuses", () => {
   for (const r of hookPayloads as { event: string; payload: Record<string, unknown>; status?: string }[]) {
     const got = statusOf(r.event, r.payload);
     eq(got.status, r.status, r.event);
     if (r.event === "SessionStart") eq(got.sessionId, r.payload.session_id, "SessionStart's session");
+    if (r.event === "Stop") {
+      const reply = replyOf(r.event, r.payload, "t", "fallback");
+      eq([reply?.markdown, reply?.turnId], [r.payload.last_assistant_message, r.payload.turn_id], "Stop's reply");
+    }
   }
-  eq(hookPayloads.some((r) => r.event === "Stop"), true);
+  const events = new Set(hookPayloads.map((r) => r.event));
+  for (const e of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Interrupt"]) {
+    eq(events.has(e), true, e + " recorded");
+  }
 });
 
 // Recorded from the real Codex by the by-hand check: a hooks.json in a home, and what hooks/list reported for each of
