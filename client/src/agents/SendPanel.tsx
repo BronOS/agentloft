@@ -111,15 +111,15 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   const [picked, setPicked] = useState<number | null>(null)
   const chosen = ordered.find((x) => x.terminal === picked && canTake(x.status)) ?? ordered.find((x) => canTake(x.status)) ?? null
   // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears.
-  const shown = p.text !== null
-  const [armed, setArmed] = useState(false)
+  // Armed for one text: a new text starts its own second.
+  const [armedFor, setArmedFor] = useState<string | null>(null)
   useEffect(() => {
-    setArmed(false)
-    if (!shown) return
-    const timer = setTimeout(() => setArmed(true), ARM_MS)
+    if (p.text === null) return
+    const text = p.text
+    const timer = setTimeout(() => setArmedFor(text), ARM_MS)
     return () => clearTimeout(timer)
-  }, [shown])
-  const ready = armed && shown && chosen !== null
+  }, [p.text])
+  const ready = p.text !== null && armedFor === p.text && chosen !== null
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
