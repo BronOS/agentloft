@@ -678,4 +678,4 @@ pub async fn after_listen(state: Arc<State>) {
 
 #[cfg(test)]
 #[path = "start_tests.rs"]
-mod tests;
+pub(crate) mod tests;

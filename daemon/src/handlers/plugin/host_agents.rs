@@ -1,14 +1,174 @@
-//! `host.agents.{kinds,list,watch,open}`: a plugin's backend sees agents and starts one.
+//! `host.agents.{kinds,list,watch,open}`: a plugin's backend sees the agents it may start and those running where it
+//! is on, and starts one as the person would from the + menu. It never sees a session id or what an agent shows; a
+//! call a guest's act caused sees only that guest's project, and only what a guest sees of an agent.
 
-use agentloft_protocol::{HostAgentsKinds, HostAgentsList, HostAgentsOpen, HostAgentsWatch};
+use std::collections::BTreeSet;
 
-use super::stub;
-use crate::router::Router;
+use agentloft_protocol::{
+    AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList, HostAgentsListResult,
+    HostAgentsOpen, HostAgentsWatch, HostTerminalsOpenResult, LayoutItem, ListSignal, MoveTo, Opener, ProjectId,
+    SubResult, TabKind, TerminalPlace, WireError, reason,
+};
+use futures_util::FutureExt;
+
+use super::files::host_of;
+use crate::access::{Grant, Identity};
+use crate::plugins::ports::HostKey;
+use crate::ports::{At, Launch};
+use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
 
-pub fn register(r: &mut Router<State>) {
-    stub::<HostAgentsKinds>(r);
-    stub::<HostAgentsList>(r);
-    stub::<HostAgentsWatch>(r);
-    stub::<HostAgentsOpen>(r);
+/// The projects a backend's call reaches: the one it named, else its own (a project backend) or every one it is on
+/// in (an app backend); a guest's act reaches only that guest's project.
+fn reach(
+    s: &State,
+    who: &Identity,
+    key: &HostKey,
+    asked: Option<ProjectId>,
+    cause: Option<&CallFrom>,
+) -> BTreeSet<ProjectId> {
+    let on: BTreeSet<ProjectId> = match s.model.grant(who) {
+        Some(Grant::Plugin(p)) => p.on.iter().cloned().collect(),
+        _ => BTreeSet::new(),
+    };
+    let mut reached: BTreeSet<ProjectId> = match asked.or_else(|| key.project.clone()) {
+        Some(p) => on.into_iter().filter(|o| o == &p).collect(),
+        None => on,
+    };
+    if let Some(from) = cause.filter(|c| c.is_guest()) {
+        reached.retain(|p| from.project.as_ref() == Some(p));
+    }
+    reached
 }
+
+/// The agents running in `projects`, in tab order; as a guest sees them when `guest`.
+fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
+    let tabs = s.model.snapshot(s.live_status().as_ref(), &mut || 0).tabs;
+    tabs.into_iter()
+        .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project))
+        .filter_map(|t| {
+            let a = t.agent?;
+            Some(AgentSummary {
+                terminal: t.terminal,
+                project: t.project,
+                agent: a.agent,
+                label: a.label,
+                mark: a.mark,
+                model: a.model,
+                effort: if guest { None } else { a.effort },
+                status: a.status,
+                queued: if guest { 0 } else { a.queued },
+                isolated: !guest && a.isolated,
+            })
+        })
+        .collect()
+}
+
+fn refused(why: &str) -> HandlerError {
+    HandlerError(WireError::new(ErrorCode::Refused, why))
+}
+
+pub fn register(r: &mut Router<State>) {
+    r.add::<HostAgentsKinds>(|s, caller, _| {
+        host_of(&caller.identity).map_err(HandlerError)?;
+        Ok(AgentsListResult { agents: crate::agents::detect::list(s) })
+    });
+    r.add::<HostAgentsList>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let cause = caller.cause();
+        let projects = reach(s, &caller.identity, &key, p.project, cause.as_ref());
+        let guest = cause.is_some_and(|c| c.is_guest());
+        Ok(HostAgentsListResult { agents: summaries(s, &projects, guest) })
+    });
+    // The list first, then again after each change to it.
+    r.add_later::<HostAgentsWatch>(Limit::DEFAULT, |s, call, p| {
+        let s = s.clone();
+        async move {
+            let key = host_of(&call.identity).map_err(HandlerError)?;
+            let projects = reach(&s, &call.identity, &key, p.project, call.cause.as_ref());
+            let guest = call.cause.as_ref().is_some_and(|c| c.is_guest());
+            let subs = s.plugins.hosts.subs(&key).ok_or_else(|| {
+                HandlerError(
+                    WireError::new(ErrorCode::Unavailable, "the backend is not running").because(reason::BACKEND_DOWN),
+                )
+            })?;
+            let mut rx = s.model.terminal_changes();
+            let first = summaries(&s, &projects, guest);
+            let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
+            let (hosts, k, state) = (s.plugins.hosts.clone(), key.clone(), s.clone());
+            let task = tokio::spawn(async move {
+                let Ok(sub) = started.await else { return };
+                let signal = |a: &Vec<AgentSummary>| {
+                    serde_json::to_value(ListSignal::Snapshot(serde_json::to_value(a).unwrap_or_default()))
+                        .unwrap_or_default()
+                };
+                hosts.signal(&k, sub, signal(&first));
+                let mut last = first;
+                while rx.changed().await.is_ok() {
+                    let now = summaries(&state, &projects, guest);
+                    if now != last {
+                        hosts.signal(&k, sub, signal(&now));
+                        last = now;
+                    }
+                }
+            });
+            let abort = task.abort_handle();
+            let Some(sub) = subs.add(move || abort.abort()) else {
+                task.abort();
+                return Err(HandlerError(crate::plugins::ports::subs_full()));
+            };
+            call.after_response(move || {
+                let _ = start.send(sub);
+            });
+            Ok(SubResult { sub })
+        }
+        .boxed()
+    });
+    // Waits for the adapter (a cold start included); the whole start within its own limit.
+    r.add_later::<HostAgentsOpen>(Limit::taking(crate::agents::start::START_CALL.as_secs()), |s, call, p| {
+        let s = s.clone();
+        async move {
+            let key = host_of(&call.identity).map_err(HandlerError)?;
+            let project = p
+                .project
+                .clone()
+                .or_else(|| key.project.clone())
+                .ok_or_else(|| HandlerError(WireError::new(ErrorCode::BadParams, "name a project")))?;
+            if !reach(&s, &call.identity, &key, Some(project.clone()), call.cause.as_ref()).contains(&project) {
+                return Err(refused("the plugin is not on in that project"));
+            }
+            let at = match p.place.unwrap_or(TerminalPlace::Tab) {
+                TerminalPlace::Tab => At::Main(MoveTo::Tab { before: None }),
+                TerminalPlace::Beside { terminal } => {
+                    At::Main(MoveTo::Beside { pane: terminal.into(), side: agentloft_protocol::Side::Right })
+                }
+                TerminalPlace::Into { terminal } => {
+                    At::Main(MoveTo::Into { target: LayoutItem::Terminal { terminal }, before: None })
+                }
+                TerminalPlace::Overlay { size } => {
+                    At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } }
+                }
+            };
+            let open = crate::state::Open {
+                project,
+                launch: Launch::Agent { agent: p.agent, model: p.model, effort: p.effort },
+                title: None,
+                frame_title: None,
+                at,
+                entry: None,
+                size: None,
+                colours: Default::default(),
+                cwd: None,
+            };
+            let (terminal, _) =
+                crate::agents::start::open(s.clone(), &call.identity, call.cause.as_ref(), open).await?;
+            let sub = super::host_terminals::outcome(&s, &key, terminal)?;
+            Ok(HostTerminalsOpenResult { terminal, sub })
+        }
+        .boxed()
+    });
+}
+
+#[cfg(test)]
+#[path = "host_agents_tests.rs"]
+mod tests;

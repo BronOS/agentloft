@@ -22,14 +22,14 @@ use crate::ports::fake::{FixedClock, NotBuilt, RecordingFanout};
 use crate::ports::{Launch, Model as _, NewTerminal, Projects, Records, Time};
 use crate::state::{Open, Ports, Spawner, State};
 
-const ADAPTER: &str = "test.agent";
-const AGENT: &str = "stand";
+pub(crate) const ADAPTER: &str = "test.agent";
+pub(crate) const AGENT: &str = "stand";
 /// More calls than any one start makes: a start that loops fails at once.
 const CALL_CAP: u32 = 20;
 
 /// Scripted backends that leave the kinds named in `silent` unanswered for ever, and count every call.
 #[derive(Default)]
-struct Backends {
+pub(crate) struct Backends {
     inner: RecordingHosts,
     silent: Vec<&'static str>,
     count: AtomicU32,
@@ -89,11 +89,11 @@ impl Hosts for Backends {
     }
 }
 
-struct Rig {
-    d: Arc<SqlDomains>,
-    state: Arc<State>,
+pub(crate) struct Rig {
+    pub d: Arc<SqlDomains>,
+    pub state: Arc<State>,
     hosts: Arc<Backends>,
-    p: ProjectId,
+    pub p: ProjectId,
     folder: tempfile::TempDir,
     _data: tempfile::TempDir,
     log: Arc<crate::terminal::fake::FakeLog>,
@@ -106,7 +106,7 @@ fn decl(isolated: bool) -> AgentDecl {
 }
 
 /// A store with one project, the adapter on in it (with an isolated mode or not), and backends as `hosts`.
-fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> Rig {
+pub(crate) fn rig(isolated: bool, hosts: Backends, knobs: crate::plugins::knobs::Knobs) -> Rig {
     rig_with(isolated, hosts, knobs, Default::default())
 }
 
@@ -585,7 +585,7 @@ fn an_agent_shows_what_its_last_check_found() {
     assert_eq!((failed.state, failed.note.as_deref()), (S::Failed, Some("no answer in time")));
 }
 
-fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, leader: Option<Leader>) -> AgentRow {
+pub(crate) fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, leader: Option<Leader>) -> AgentRow {
     AgentRow {
         adapter: Some(adapter_id()),
         agent: AgentId(AGENT.into()),
@@ -600,7 +600,7 @@ fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, leader: Option
 }
 
 /// A tab an earlier daemon left: its record as it kept it.
-fn kept_tab(r: &Rig, row: AgentRow) -> TerminalId {
+pub(crate) fn kept_tab(r: &Rig, row: AgentRow) -> TerminalId {
     let launch = Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
     match r.d.create_agent_terminal(NewTerminal::tab(&r.p, launch, None, &Identity::LocalShell), row) {
         Ok(crate::ports::Created::New(t)) => t.id,
