@@ -585,10 +585,22 @@ pub trait Visible: Event {
 }
 
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
-/// host path").
+/// host path"). Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    // No agent until a guest's part of it is projected field by field: its session and notes are the owner's.
-    TabInfo { argv: None, title: tab.guest_title.clone(), frame: None, agent: None, ..tab.clone() }
+    let TabInfo { terminal, project, title: _, kind, argv: _, run, state, frame: _, agent: _, guest_title } = tab;
+    TabInfo {
+        terminal: *terminal,
+        project: project.clone(),
+        title: guest_title.clone(),
+        kind: *kind,
+        argv: None,
+        run: *run,
+        state: state.clone(),
+        frame: None,
+        // No agent until a guest's part of it is projected field by field: its session and notes are the owner's.
+        agent: None,
+        guest_title: guest_title.clone(),
+    }
 }
 
 impl Visible for ProjectChanged {
@@ -707,10 +719,45 @@ macro_rules! owner_only {
 
 owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged, AgentsChanged, AgentsOutcome);
 
-/// A view as a guest sees it: who opened it is not said.
 /// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).
+/// Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_view(view: &ViewInfo) -> ViewInfo {
-    ViewInfo { opener: None, overlay_type: None, ..view.clone() }
+    let ViewInfo {
+        placement,
+        project,
+        plugin,
+        plugin_name,
+        plugin_icon,
+        view: name,
+        place,
+        title,
+        badge,
+        meta,
+        backend,
+        dirty,
+        hosts,
+        overlay_type: _,
+        opener: _,
+        keys,
+    } = view;
+    ViewInfo {
+        placement: *placement,
+        project: project.clone(),
+        plugin: plugin.clone(),
+        plugin_name: plugin_name.clone(),
+        plugin_icon: *plugin_icon,
+        view: name.clone(),
+        place: *place,
+        title: title.clone(),
+        badge: badge.clone(),
+        meta: meta.clone(),
+        backend: *backend,
+        dirty: *dirty,
+        hosts: hosts.clone(),
+        overlay_type: None,
+        opener: None,
+        keys: keys.clone(),
+    }
 }
 
 /// Whether a guest may see a view's placement in a list (the snapshot): one of its project's main-area tabs, of a
