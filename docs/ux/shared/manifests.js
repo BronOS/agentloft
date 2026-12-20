@@ -24,7 +24,12 @@
     deploys: { version: '1.2.0', views: ['tab', 'slot'], capabilities: { run: ['kubectl'], net: ['api.example-ci.dev'], protocol: ['notify'], commands: ['deploys'] } },
     annotate: { version: '0.5.1', views: ['overlay'], capabilities: { protocol: ['notify'] } },
     fjord: { version: '1.0.0', views: [], capabilities: {} },
-    'old-tool': { version: '0.2.0', views: [], capabilities: { files: [['~/Sync', 'write']] } }
+    'old-tool': { version: '0.2.0', views: [], capabilities: { files: [['~/Sync', 'write']] } },
+    // Step 3.4: agent adapters (D19). The words come from the manifest's agent entry: the program it starts, with
+    // settings it chooses, and the files of the home core builds for it (agent.home: link and copy).
+    'agentloft.claude': { version: '2.4.1', views: [], agent: { program: 'claude' }, capabilities: {} },
+    'agentloft.codex': { version: '1.12.0', views: [], agent: { program: 'codex', home: { env: 'CODEX_HOME', link: ['~/.codex/auth.json'], copy: ['~/.codex/config.toml'] } }, capabilities: {} },
+    'example.kite': { version: '0.3.0', views: [], agent: { program: 'kite' }, capabilities: {} }
   }
 
   const code = (s) => ({ code: s })
@@ -44,6 +49,12 @@
   function words(m) {
     const c = m.capabilities || {}
     const out = []
+    // D19: an adapter starts its program as the person, with argv and settings it chooses; then the home's files.
+    if (m.agent) {
+      out.push({ key: `agent:${m.agent.program}`, tone: 'run', icon: 'warn', text: ['Starts ', code(m.agent.program), ' as you, with settings it chooses'], more: 'A program it starts can do anything you can.' })
+      const hm = m.agent.home
+      if (hm) out.push({ key: 'agent:home', tone: 'read', icon: 'files', text: ['Reads your ', ...[...(hm.link || []).map((x) => [code(x), ' (linked)']), ...(hm.copy || []).map((x) => [code(x), ' (copied)'])].flatMap((x, i, all) => [i ? (i === all.length - 1 ? ' and ' : ', ') : '', ...x])] })
+    }
     const run = (c.run || []).filter((x) => !SET(x))
     const runSet = (c.run || []).filter(SET)
     if (run.length) out.push({ key: `run:${run.join(',')}`, tone: 'run', icon: 'warn', text: ['Run ', ...list(run), ' as you, outside the sandbox'], more: 'A program it runs can do anything you can.' })

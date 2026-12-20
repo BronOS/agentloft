@@ -159,6 +159,18 @@
   .idx button { margin-left: 8px; }
   .idx code { font: 11.5px var(--al-font-mono); color: var(--al-fg-muted); }
   .pending { display: flex; gap: 6px; align-items: center; }
+  /* ── Step 3.4: Settings › Agents, one row per adapter ── */
+  .ag-card .ag-row + .ag-row { border-top: 1px solid var(--al-border); }
+  .ag-row.focus { outline: none; background: var(--al-accent-soft); }
+  .ag-row .dev-row { flex-wrap: wrap; }
+  .ag-row .dev-row .t b { display: inline-flex; align-items: center; }
+  .ag-fix { padding: 0 14px 14px 58px; }
+  .ag-on { display: inline-flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+  .al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+  .al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
+  .ag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .ag-list li { display: flex; align-items: center; gap: 8px; }
+  .ag-list small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 </style>
 </head>
 <body>
@@ -180,7 +192,10 @@ const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, notice, toas
 const PROJ = M.projects.find((p) => p.id === (params.get('project') || 'harbor'))
 // Step 3.3's plugin screens: their own strip of links.
 const P33 = [['Installed', '#plugins'], ['From a folder', '?open=folder#plugins'], ['From git', '?open=git#plugins'], ['Install approval', '?open=approve#plugin/issues'], ['Widening update', '?open=widen#plugins'], ['Tag moved', '#plugins'], ['Stopped plugin', '#p/notes'], ['Setting that widens', '?open=grant#p/editor'], ['Host from settings', '?open=granthost#p/mail'], ['Plugin page', '#p/mail'], ['Uninstall', '?open=uninstall#p/mail'], ['Discover', '#plugins/discover'], ['Palette keys', '#keyboard/plugins']]
+const P34 = [['Agents', 'settings.html?a34=1#agents'], ['Not installed, not signed in', 'settings.html?claude=missing&codex=signin#agents/claude'], ['Off here', 'settings.html?codex=off#agents/codex'], ['Turn off', 'settings.html?open=agentoff&agent=codex#agents'], ['Not approved yet', 'settings.html?codex=approve#agents/codex'], ['A third agent', 'settings.html?kite=new#agents/kite'],
+  ['Entry: agent', 'settings.html?open=agent#newtab'], ['Entry: not installed', 'settings.html?open=agent&agent=codex&codex=missing#newtab'], ['Entry: third agent', 'settings.html?open=agent&agent=kite&kite=new#newtab'], ['+ menu', 'main.html?open=plus&a34=1']]
 if (params.has('p33') || ['folder', 'git', 'approve', 'widen', 'grant', 'granthost', 'uninstall'].includes(params.get('open'))) document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Plugins (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 settings', 'settings.html?reset=1#general'], ...P33.map(([l, u]) => [l, `settings.html${u.startsWith('?') ? u.replace('#', '&p33=1#') : '?p33=1' + u}`])].map(([l, u]) => h('a', { href: u, onclick: () => setTimeout(() => location.reload(), 0) }, l))) }))
+else if (['a34', 'claude', 'codex', 'kite'].some((k) => params.has(k)) || ['agentoff', 'agentapprove'].includes(params.get('open')) || (params.get('open') === 'agent' && params.has('agent'))) document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Agents (3.4)', note: '', extra: h('span', { class: 'rv-links' }, P34.map(([l, u]) => h('a', { href: u, 'aria-current': u === `settings.html${location.search}${location.hash}` ? 'page' : null, onclick: u.startsWith('settings.html') ? () => setTimeout(() => location.reload(), 0) : null }, l))) }))
 else document.getElementById('review').replaceWith(reviewStrip({ base: '..', page: 'Settings and plugins', note: 'Try: Keyboard › a scheme; New tab menu › Edit, then record a shortcut.', extra: h('span', { class: 'rv-links' }, [['Keyboard', 'settings.html?reset=1#keyboard'], ['Keyboard on Linux', 'settings.html?os=linux&reset=1#keyboard'], ['Entry dialog', 'settings.html?open=entry#newtab'], ['Agent entry', 'settings.html?open=agent&effort=high#newtab'], ['Overlay size', 'settings.html#appearance'], ['Shortcut conflict', 'settings.html?open=entry&rec=M%2BJ#newtab'], ['Plain Ctrl warning', 'settings.html?open=entry&rec=C%2BR#newtab'], ['Main window', 'main.html'], ['Plugins (3.3) ›', 'settings.html?p33=1&reset=1#plugins']].map(([l, u]) => h('a', { href: u }, l))) }))
 document.querySelector('.search').prepend(icon('search'))
 const back = document.getElementById('back')
@@ -192,8 +207,7 @@ if (params.get('reset')) { sessionStorage.removeItem('al-settings'); sessionStor
 const S = JSON.parse(sessionStorage.getItem('al-settings') || 'null') || {
   on: Object.fromEntries(M.plugins.filter((p) => p.installed).map((p) => [p.id, p.on])),
   installed: M.plugins.filter((p) => p.installed).map((p) => p.id),
-  mailAccount: { all: 'personal@example.com', harbor: 'work@example.org' },
-  orKey: false
+  mailAccount: { all: 'personal@example.com', harbor: 'work@example.org' }
 }
 const save = () => sessionStorage.setItem('al-settings', JSON.stringify(S))
 const P = (id) => M.plugins.find((p) => p.id === id)
@@ -202,6 +216,11 @@ S.schemes ??= { mac: 'cmd', other: 'ctrl' }
 S.grants ??= { languageServer: 'typescript-language-server', folder: '~/notes' }
 S.grants.imapHost ??= 'imap.example.org'; S.grants.smtpHost ??= 'smtp.example.org'
 S.keys ??= { quick: 'C+`', lazygit: 'A+M+G', pnpm: 'M+J' }
+// Step 3.4: the bundled plugins are always installed, and an adapter's on/off here follows the URL's state (?codex=off).
+for (const p of M.plugins.filter((x) => x.bundled || x.id === 'example.kite')) if (!S.installed.includes(p.id)) { S.installed.push(p.id); S.on[p.id] = [...p.on] }
+if (!M.plugins.some((x) => x.id === 'example.kite')) S.installed = S.installed.filter((id) => id !== 'example.kite')
+for (const a of M.adapters.filter((x) => x.state !== 'absent')) { const on = new Set(S.on[a.plugin] || []); a.state === 'off' ? on.delete(PROJ.id) : on.add(PROJ.id); S.on[a.plugin] = [...on] }
+const ADAPTER_OF = (pluginId) => M.adapters.find((a) => a.plugin === pluginId && a.state !== 'absent')
 
 // ── Keys (Step 3.2). Chords are written as M (⌘), C (Ctrl), A (Alt/⌥), S (Shift) and the key, joined by +.
 // A scheme is a whole table, not "replace ⌘ with Ctrl" (design §8). In a browser, a key the browser keeps gets Alt
@@ -276,7 +295,7 @@ function drawNav(current) {
   const ul = document.getElementById('navList'); ul.replaceChildren()
   ul.append(h('li', { class: 'nav-cap' }, 'agentloft'))
   for (const [id, label, ic] of APP_PAGES) {
-    const upd = id === 'plugins' ? h('span', { class: 'al-badge' }, '1') : id === 'agents' ? h('span', { class: 'tail', title: 'OpenRouter needs a key' }, h('span', { class: 'al-st', 'data-st': 'needs-you' })) : null
+    const upd = id === 'plugins' ? h('span', { class: 'al-badge' }, '1') : id === 'agents' && HELD().length ? h('span', { class: 'tail', title: HELD().map((a) => `${a.name}: ${AG_WORDS[a.state].chip.toLowerCase()}`).join('; ') }, h('span', { class: 'al-st', 'data-st': 'needs-you' })) : null
     ul.append(h('li', {}, h('a', { href: `#${id}`, 'aria-current': current === id || current.startsWith(id + '/') ? 'page' : null }, icon(ic), label, upd ? h('span', { style: { marginLeft: 'auto' } }, upd) : null)))
   }
   ul.append(h('li', { class: 'nav-sep', role: 'separator' }), h('li', { class: 'nav-cap' }, 'Plugin settings'))
@@ -284,6 +303,50 @@ function drawNav(current) {
     const p = P(id)
     ul.append(h('li', {}, h('a', { href: `#p/${id}`, 'aria-current': current.split('/').slice(0, 2).join('/') === `p/${id}` ? 'page' : null }, icon(p.icon), p.name, p.failing && !S.restarted?.[id] ? h('span', { class: 'tail', title: `${p.name} stopped` }, h('span', { class: 'al-st', 'data-st': 'exited' })) : isOn(id) ? null : h('span', { class: 'off', title: `Off in ${PROJ.name}` }, 'off here'))))
   }
+}
+
+// ── Step 3.4: agents. States come from the URL (shared/data.js: ?claude=missing&codex=signin, ?kite=new). ──
+const AGENTS = () => M.adapters.filter((a) => a.state !== 'absent')
+const HELD = () => AGENTS().filter((a) => ['missing', 'signin'].includes(a.state))
+const signedIn = (a) => `${a.program} ${a.cli} · signed in · ${a.models.length} models`
+const AG_WORDS = {
+  ready: { chip: 'Ready', tone: 'ok', note: signedIn },
+  new: { chip: 'Ready', tone: 'ok', note: signedIn },
+  missing: { chip: 'Not installed', tone: 'warn', note: (a) => `${a.program}: not found on your PATH · checked 12:04` },
+  signin: { chip: 'Not signed in', tone: 'warn', note: (a) => `${a.program} ${a.cli} · not signed in` },
+  off: { chip: `Off in ${PROJ.name}`, tone: 'off', note: (a) => `${a.program} ${a.cli} · signed in · on in ${M.projects.length - 1} other projects` },
+  approve: { chip: 'Not approved yet', tone: 'info', note: (a) => `${a.program} ${a.cli} · signed in · asks at its first start` }
+}
+function checkAgain(a, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…' }
+  setTimeout(() => {
+    if (a.state === 'missing' && params.get('fixed')) a.state = 'ready'
+    toast(a.state === 'missing' ? `${a.name}: still not installed` : a.state === 'signin' ? `${a.name}: still not signed in` : `${a.name}: ${a.program} ${a.cli}, ${a.models.length} models`)
+    route()
+  }, 700)
+}
+/** D15: turning an adapter off here names the agents it leaves running; their queued texts drop. */
+const offDlg = dialog({ id: 'agoff', title: '', wide: 480, body: [], foot: [] })
+function openTurnOff(a) {
+  const tabs = M.tabs.flatMap((t) => t.members || [t]).filter((t) => t.kind === a.id && t.status !== 'exited')
+  offDlg.querySelector('h1').textContent = `Turn ${a.name} off in ${PROJ.name}?`
+  offDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('p', { style: { margin: 0 } }, tabs.length ? `${tabs.length} ${a.name} agents run here. They keep running, but agentloft no longer sees what they are doing and sends them nothing.` : `No ${a.name} agent runs here.`),
+    tabs.length ? h('ul', { class: 'ag-list' }, tabs.map((t) => h('li', {}, status(t.status), h('b', {}, t.title), h('small', {}, t.model)))) : null,
+    tabs.length && a.id === 'codex' ? notice({ tone: 'warn', title: '1 text waiting for “api docs” is dropped', text: 'Mail sent it; Mail is told it was not delivered.' }) : null,
+    h('p', { class: 'al-help', style: { margin: 0 } }, `Its entries stay in the + menu, saying “off here”. Other projects are not changed.`))
+  offDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => offDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { offDlg.close(); a.state = 'off'; toggleOn(a.plugin, false); toast(`${a.name} is off in ${PROJ.name}. Its ${tabs.length} agents keep running.`); route() } }, 'Turn off'))
+  offDlg.showModal()
+}
+const agApproveDlg = dialog({ id: 'agapprove', title: '', wide: 480, body: [], foot: [] })
+function openAgentApprove(a) {
+  agApproveDlg.querySelector('h1').textContent = `Approve ${a.name}?`
+  agApproveDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('div', { class: 'detail-head', style: { alignItems: 'center' } }, h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, M.agents[a.id].glyph), h('div', { class: 't' }, h('b', {}, `${a.name} plugin ${a.version}`), h('div', { class: 'src' }, 'Bundled with agentloft'))),
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'It asks to'), ALPerm.wordList(ALPerm.words(ALPerm.MANIFESTS[a.plugin]))),
+    h('p', { class: 'al-help', style: { margin: 0 } }, `Approved once, it is on in every project. It uses ${a.name}’s own settings and sign-in.`))
+  agApproveDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => agApproveDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { agApproveDlg.close(); a.state = 'ready'; toast(`${a.name} approved: on in every project`); route() } }, 'Approve'))
+  agApproveDlg.showModal()
 }
 
 // ── Pages ──
@@ -355,7 +418,7 @@ const PAGES = {
   },
   newtab() {
     const rows = M.plusMenu.filter((e) => e.kind).map((e) => { const k = ENTRY_KEYS().find((x) => x.label === e.label)?.key
-      return h('div', { class: 'nt-row' }, h('span', { class: 'grip', title: 'Drag to reorder' }, icon('grip')), agentMark(e.kind), h('span', {}, e.label, h('small', { class: 'm', style: { display: 'block' } }, e.hint)), h('span', { class: 'm' }, M.PLACES[e.place || 'tab']), h('span', { class: 'm' }, k ? keysEl(k) : e.scope === 'project' ? `${PROJ.name} only` : 'All projects'), h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) })
+      return h('div', { class: 'nt-row' }, h('span', { class: 'grip', title: 'Drag to reorder' }, icon('grip')), agentMark(e.kind), h('span', {}, e.label, e.fresh ? h('span', { class: 'al-chip ag-new' }, 'New') : null, h('small', { class: 'm', style: { display: 'block' } }, { missing: 'not installed', signin: 'not signed in', off: 'off here' }[M.adapters.find((a) => a.id === e.kind)?.state] || e.hint)), h('span', { class: 'm' }, M.PLACES[e.place || 'tab']), h('span', { class: 'm' }, k ? keysEl(k) : e.scope === 'project' ? `${PROJ.name} only` : 'All projects'), h('button', { class: 'al-small al-ghost', onclick: () => openEntry(e) }, 'Edit')) })
     return [head('New tab menu', 'What the + button offers, in this order, and where each one opens.', [h('button', { class: 'al-primary', onclick: () => openEntry(null) }, icon('plus'), 'Add entry')]),
       h('div', { class: 'al-set-card' }, rows),
       h('div', { style: { height: '20px' } }),
@@ -363,21 +426,37 @@ const PAGES = {
         row({ id: 'def', label: 'New tab (⌘T) starts', control: sel('def', ['Claude Code · Opus 5.5', 'Codex · gpt-6.2-sol', 'Shell'], 'Claude Code · Opus 5.5') }),
         row({ id: 'sw', label: 'Switch to a tab I open', help: 'Tabs that agents or plugins open never take your keyboard.', control: sw('sw', true) }))]
   },
-  agents() {
-    const ad = M.adapters.map((a) => {
-      const chip = a.state === 'ready' ? h('span', { class: 'al-chip', 'data-tone': 'ok' }, h('span', { class: 'al-st', 'data-st': 'waiting' }), 'Ready') : a.state === 'down' ? h('span', { class: 'al-chip' }, h('span', { class: 'al-st', 'data-st': 'unknown' }), 'Not running') : h('span', { class: 'al-chip', 'data-tone': 'warn' }, h('span', { class: 'al-st', 'data-st': 'needs-you' }), 'Needs a key')
-      let extra = null
-      if (a.id === 'openrouter' && !S.orKey) extra = h('div', { style: { padding: '0 14px 14px' } }, notice({ tone: 'warn', title: 'OpenRouter needs an API key', text: 'Until then it is in the + menu but cannot start. Paste the key from openrouter.ai/keys.', actions: [{ label: 'Add key…', primary: true, onclick: () => keyDlg.showModal() }] }))
-      if (a.id === 'openrouter' && S.orKey) chip.replaceWith(h('span', { class: 'al-chip', 'data-tone': 'ok' }, 'Ready'))
-      if (a.id === 'lms') extra = h('div', { style: { padding: '0 14px 14px' } }, notice({ tone: 'off', title: 'LM Studio is not running', text: 'Nothing answers on localhost:1234, so its models are not listed.', actions: [{ label: 'Check again' }, { label: 'Remove from the + menu', ghost: true }] }))
-      return h('div', {}, h('div', { class: 'dev-row', 'data-find': a.name }, h('span', { class: 'picon sm' }, icon(a.id === 'local' || a.id === 'lms' ? 'cpu' : 'term')), h('div', { class: 't' }, h('b', {}, a.name), h('small', {}, a.note)), a.models.length ? h('span', { class: 'me' }, h('select', { id: `m-${a.id}`, 'aria-label': `${a.name}: model` }, ['Default', ...a.models].map((m) => h('option', {}, m))), a.efforts ? h('select', { id: `e-${a.id}`, 'aria-label': `${a.name}: effort` }, ['Default', ...a.efforts].map((m) => h('option', {}, m))) : null) : null, a.state === 'ready' || (a.id === 'openrouter' && S.orKey) ? chip : chip), extra)
+  agents(focus) {
+    // One row per adapter: what its detect() said, Check again, and on or off in this project. No provider rows and
+    // no key field (D6): each agent uses its own settings and sign-in.
+    const ad = AGENTS().map((a) => {
+      const w = AG_WORDS[a.state]
+      const chip = h('span', { class: 'al-chip', 'data-tone': w.tone }, w.tone === 'ok' ? h('span', { class: 'al-st', 'data-st': 'waiting' }) : w.tone === 'warn' ? icon('warn') : w.tone === 'off' ? icon('power') : icon('info'), w.chip)
+      const check = h('button', { class: 'al-small', onclick: () => checkAgain(a, check) }, 'Check again')
+      const on = sw(`on-${a.id}`, a.state !== 'off', (ev) => { if (!ev.target.checked) { ev.target.checked = true; openTurnOff(a) } else { a.state = 'ready'; toggleOn(a.plugin, true); toast(`${a.name} is on in ${PROJ.name}`); route() } }, `${a.name}: on in ${PROJ.name}`)
+      const fix = {
+        missing: () => notice({ tone: 'warn', title: `${a.name} is not installed on this computer`, text: [`Nothing named `, h('code', {}, a.program), ` on your PATH. Install it the way ${a.name} says, then Check again. Its entries stay in the + menu, saying “not installed”.`], actions: [{ label: 'Check again', primary: true, onclick: () => checkAgain(a) }] }),
+        signin: () => notice({ tone: 'warn', title: `${a.name} is not signed in`, text: `Start it, and it asks you to sign in in its own tab, as it would in a terminal. agentloft keeps no key for it.`, actions: [{ label: `Start ${a.name} to sign in`, primary: true, onclick: () => (location.href = `main.html${location.search}${location.search ? '&' : '?'}signin=${a.id}`) }, { label: 'Check again', onclick: () => checkAgain(a) }] }),
+        off: () => notice({ tone: 'off', title: `The ${a.name} plugin is off in ${PROJ.name}`, text: `Its agent cannot start here, and tabs it started keep running with no status.`, actions: [{ label: `Turn ${a.name} on here`, primary: true, onclick: () => { a.state = 'ready'; toggleOn(a.plugin, true); route() } }] }),
+        approve: () => notice({ tone: 'info', title: `${a.name} is bundled and not approved yet`, text: `It is in the + menu already. The first time you start it, you see what its plugin may do and approve it once.`, actions: [{ label: 'Review and approve…', onclick: () => openAgentApprove(a) }] })
+      }[a.state]
+      const plug = a.bundled ? `${a.name} plugin ${a.version}, bundled with agentloft` : `${a.name} plugin ${a.version} by ${a.by}, from the index`
+      return h('div', { class: `ag-row${focus === a.id ? ' focus' : ''}`, id: `ag-${a.id}`, tabindex: focus === a.id ? '-1' : null },
+        h('div', { class: 'dev-row', 'data-find': a.name },
+          h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, M.agents[a.id].glyph),
+          h('div', { class: 't' }, h('b', {}, a.name, a.state === 'new' ? h('span', { class: 'al-chip ag-new' }, 'New') : null), h('small', {}, w.note(a)), h('small', {}, plug, ' · ', h('a', { href: `#p/${a.plugin}` }, 'Plugin page'))),
+          chip, check, h('label', { class: 'ag-on' }, on, h('span', {}, 'On here'))),
+        fix ? h('div', { class: 'ag-fix' }, fix()) : null)
     })
-    return [head('Agents', 'Agents come from plugins (adapters). Add one from Plugins › Discover.', [h('a', { class: 'al-btn', href: '#plugins/discover?cat=Agents' }, 'Get more agents')]),
-      h('div', { class: 'al-set-card' }, ad.map((x, i) => i ? [h('div', { style: { borderTop: '1px solid var(--al-border)' } }), x] : x)),
+    if (focus) requestAnimationFrame(() => document.getElementById(`ag-${focus}`)?.focus())
+    return [head('Agents', 'Each agent comes from a plugin, its adapter. It runs with its own settings and sign-in: the model you pick in an entry, everything else from there.', [h('a', { class: 'al-btn', href: '#plugins/discover?cat=Agents' }, 'Get more agents')]),
+      h('div', { class: 'al-set-card ag-card' }, ad),
+      h('p', { class: 'al-help', style: { margin: '8px 2px 0' } }, 'agentloft checks each agent when it starts, when you save its plugin’s settings and when you press Check again.'),
       h('div', { style: { height: '20px' } }),
       group('Trust', 'An agent started by a guest runs in its isolated mode, and only in a folder the agent itself trusts.',
-        row({ id: 'tr', label: 'harbor-api is trusted by Claude Code and Codex', help: 'Read from each agent’s own settings at every start.', control: h('span', { class: 'al-chip', 'data-tone': 'ok' }, icon('shield'), 'Trusted') }))]
+        row({ id: 'tr', label: 'harbor-api is trusted by Claude Code and Codex', help: 'Read from each agent’s own settings at every start. An isolated Claude Code ignores your settings and uses only its own sign-in.', control: h('span', { class: 'al-chip', 'data-tone': 'ok' }, icon('shield'), 'Trusted') }))]
   },
+
   sharing() {
     return [head('Devices and guests', 'Who can reach this agentloft. Only this Mac (the trusted device) can add access; any of your devices can remove it.'),
       group('Your devices', '',
@@ -398,9 +477,9 @@ const PAGES = {
     if (tab === 'installed') {
       const list = S.installed.flatMap((id) => {
         const p = P(id)
-        const row = h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name), h('small', {}, `${p.blurb}`), sourceLine(p)),
+        const row = h('div', { class: 'pl-row', 'data-find': p.name }, pIcon(p, true), h('div', { class: 't' }, h('b', {}, p.name, p.bundled ? h('span', { class: 'al-chip ag-new', title: 'Comes with agentloft: it can be turned off, not removed' }, 'Bundled') : null), h('small', {}, `${p.blurb}`), sourceLine(p)),
           stopped(p) ? h('span', { class: 'al-chip', title: 'It crashed 3 times in 5 minutes' }, status('exited'), 'Stopped')
-            : h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
+            : h('label', { class: 'here' }, h('span', {}, `On in ${PROJ.name}`), sw(`on-${id}`, isOn(id), (e) => { const a = ADAPTER_OF(id); if (a && !e.target.checked) { e.target.checked = true; openTurnOff(a); return } if (a) a.state = 'ready'; toggleOn(id, e.target.checked); route() }, `${p.name} on in ${PROJ.name}`)),
           h('a', { class: 'al-btn al-small al-ghost', href: `#p/${id}` }, 'Settings', icon('chevr')))
         // A failing plugin and a moved tag say so on their row: what, why, the way out.
         const note = stopped(p) ? stoppedNotice(p)
@@ -509,7 +588,11 @@ function pluginPage(path) {
       group('Editing', '', row({ id: 'tabs', label: 'Indent with tabs', control: sw('tabs', false) }))],
     notes: () => [group('Where notes live', '', grantRow({ id: 'nf', label: 'Notes folder', help: 'Field notes reads and changes files here, and nowhere else.', key: 'folder', kind: 'folder', p }))],
     reviewer: () => [group('Reviews', '', row({ id: 'rvb', label: 'Base branch', scope: h('div', { class: 'scope' }, 'All projects', h('button', { class: 'al-ghost' }, `Set for ${PROJ.name} only`)), control: sel('rvb', ['main', 'develop'], 'main') }))]
-  }[id] || (() => [])
+  }[id] || (() => {
+    // Step 3.4: an adapter's page points at its agent; what the agent detected lives in Settings › Agents.
+    const a = ADAPTER_OF(id)
+    return a ? [group('Its agent', '', row({ id: 'agent', label: a.name, help: AG_WORDS[a.state].note(a), control: h('a', { class: 'al-btn al-small', href: `#agents/${a.id}` }, 'Settings › Agents') }))] : []
+  })
   // A settings view under the rows (design §11): the plugin's own page, in core's card, named by core.
   const settingsView = id === 'mail' ? h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Rules'), h('p', {}, 'Drawn by Mail.'))),
     h('div', { class: 'al-set-card' }, (() => { const f = h('iframe', { class: 'sv', src: '../shared/view.html?v=rules', title: 'Rules, a view from Mail', 'data-plugin-view': '' }); f.addEventListener('load', () => ALTheme.post(f)); return f })())) : null
@@ -524,7 +607,7 @@ function pluginPage(path) {
   const log = h('section', { class: 'al-set-group', id: 'sec-log' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, 'Log'), h('p', {}, 'What it wrote, and when agentloft started and stopped it.'))),
     h('div', { class: 'al-set-card', style: { overflow: 'hidden' } }, h('pre', { class: 'logbox', tabindex: '0', 'aria-label': `${p.name} log` }, logLines.map(([c, t]) => [h('span', { class: c }, t), '\n'])),
       h('div', { class: 'card-foot' }, h('span', { class: 'grow' }, src.kind === 'linked' ? 'Linked: Restart reads the folder again.' : 'The last 1 MB is kept.'), h('button', { class: 'al-small', onclick: () => toast('The log opens in your editor') }, 'Open the full log'), h('button', { class: 'al-small', onclick: () => { S.restarted = { ...(S.restarted || {}), [id]: true }; save(); toast(`${p.name} restarted`); route() } }, icon('refresh'), 'Restart'))))
-  return [head(p.name, [`${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, sourceLine(p) ? h('div', { style: { marginTop: '3px' } }, sourceLine(p)) : null], [h('button', { class: 'al-ghost', onclick: () => openUninstall(p) }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
+  return [head(p.name, [`${p.by} · ${p.version} · ${p.globalOnly ? 'the same in every project' : 'can differ per project'}`, sourceLine(p) ? h('div', { style: { marginTop: '3px' } }, sourceLine(p)) : null], [p.bundled ? h('span', { class: 'al-chip', title: 'It comes with agentloft: turn it off instead' }, 'Bundled: cannot be removed') : h('button', { class: 'al-ghost', onclick: () => openUninstall(p) }, 'Uninstall…')], h('span', { class: 'picon' }, icon(p.icon))),
     stopped(p) ? h('div', { style: { marginBottom: '18px' } }, stoppedNotice(p)) : null,
     on || p.globalOnly ? null : h('div', { style: { marginBottom: '18px' } }, notice({ tone: 'off', title: `${p.name} is off in ${PROJ.name}`, text: `Installed and on in ${(S.on[id] || []).map((x) => M.projects.find((y) => y.id === x).name).join(', ') || 'no project'}. Its settings below still apply where it is on.`, actions: [{ label: `Turn on in ${PROJ.name}`, primary: true, onclick: () => { toggleOn(id, true); route() } }] })),
     onCard, body(), settingsView, perms, log]
@@ -583,6 +666,7 @@ function doInstall() {
 const srcOf = (p) => S.src?.[p.id] || p.source || { kind: 'index' }
 function sourceLine(p) {
   const src = srcOf(p)
+  if (p.bundled) return h('span', { class: 'src' }, icon('download'), 'Bundled with agentloft ', p.version)
   if (src.kind === 'git') return h('span', { class: 'src' }, icon('git'), h('code', {}, src.url.replace('https://', '')), h('code', {}, src.tag), h('code', {}, src.commit))
   if (src.kind === 'linked') return h('span', { class: 'src' }, icon('folder'), 'Linked: ', h('code', {}, src.path), h('span', { class: 'al-chip', title: 'Runs code from this folder as you; edits run at the next restart' }, 'linked'))
   return null
@@ -690,7 +774,6 @@ const idxDlg = dialog({ id: 'idx', title: 'Plugin index', wide: 480, body: [h('d
   foot: [h('button', { onclick: () => idxDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.index = document.getElementById('idxu').value.replace('https://', ''); save(); idxDlg.close(); route() } }, 'Use this index')] })
 
 const stopDlg = dialog({ id: 'stop', title: 'Stop agentloft and all sessions?', body: [h('p', { style: { margin: 0 } }, '4 agents are working: auth refactor, webhook retries, api docs, sensor ingest. They stop now. Shells close. Nothing resumes until you start agentloft again.')], foot: [h('button', { class: 'al-danger', onclick: () => stopDlg.close() }, 'Stop everything'), h('button', { autofocus: true, onclick: () => stopDlg.close() }, 'Keep running')] })
-const keyDlg = dialog({ id: 'orkey', title: 'OpenRouter API key', body: [h('div', { class: 'al-field' }, h('label', { for: 'ork' }, 'Key'), h('input', { id: 'ork', type: 'password', placeholder: 'sk-or-…', autofocus: true }), h('span', { class: 'al-help' }, 'Kept in the secret store. agentloft checks it once by listing your models.'))], foot: [h('button', { onclick: () => keyDlg.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { S.orKey = true; save(); keyDlg.close(); toast('Key works: 312 models available'); route() } }, 'Save and check')] })
 // ── The entry dialog: what it runs, where it opens, and its own shortcut. Hiding never ends a program; ✕ does (D23). ──
 const PLACE_PIC = {
   // A small picture of the window: the rail and tab list on the left, the work area, and the part this place takes.
@@ -742,23 +825,27 @@ function openEntry(e) {
   // What it runs: an agent with its model and effort (D19, "Default" first in both: pass nothing), a shell, or a command.
   const what = h('div', { style: { display: 'grid', gap: '14px' } })
   const agentOf = () => M.adapters.find((a) => a.id === st.agent)
-  st.agent = { claude: 'claude', codex: 'codex', openrouter: 'openrouter', local: 'local' }[e?.kind] || 'claude'
+  st.agent = AGENTS().some((a) => a.id === e?.kind) ? e.kind : 'claude'
   function drawWhat() {
     const nameF = h('div', { class: 'al-field' }, h('label', { for: 'ntl' }, 'Name in the menu'), h('input', { id: 'ntl', value: e?.label ?? (st.kind === 'Agent' ? 'Claude, quick' : st.kind === 'Shell' ? 'Shell' : 'lazygit') }))
     if (st.kind === 'Agent') {
       const a = agentOf()
-      const fill = () => { st.agent = nta.value; const x = agentOf()
-        md.replaceChildren(...['Default', ...x.models].map((m) => h('option', {}, m)))
-        ef.replaceChildren(...['Default', ...(x.efforts || [])].map((m) => h('option', {}, m))); ef.disabled = !x.efforts
-        efHelp.textContent = x.efforts ? `Default: ${x.name}’s own (${x.def}).` : `${x.name} has no effort setting.` }
-      const md = h('select', { id: 'ntm' }); const ef = h('select', { id: 'nte', 'aria-describedby': 'nteHelp' }); const efHelp = h('span', { class: 'al-help', id: 'nteHelp' })
-      const nta = h('select', { id: 'nta', onchange: () => fill() }, M.adapters.filter((x) => x.models.length).map((x) => h('option', { value: x.id, selected: x.id === a.id }, x.name)))
+      // Agent, model, effort: no provider (D6). "Default" passes nothing, so the agent's own settings decide. An agent
+      // that is not installed or off here can still be saved; its models are not known until it is detected.
+      const fill = () => { st.agent = nta.value; const x = agentOf(); const known = !['missing', 'off'].includes(x.state)
+        md.replaceChildren(...['Default', ...(known ? x.models : [])].map((m) => h('option', {}, m))); md.disabled = !known
+        ef.replaceChildren(...['Default', ...(known && x.efforts ? x.efforts : [])].map((m) => h('option', {}, m))); ef.disabled = !known || !x.efforts
+        efHelp.textContent = !known ? '' : `“Default” leaves it to ${x.name}’s own settings (${x.def} today), and so do its account and endpoint.${x.efforts ? '' : ` ${x.name} has no effort setting.`}`
+        agWhy.replaceChildren(...(x.state === 'missing' ? [notice({ tone: 'warn', title: `${x.name} is not installed on this computer`, text: 'You can save the entry: it says “not installed” in the + menu until you install it. Its models show once it is found.', actions: [{ label: 'Open Settings › Agents', onclick: () => { entryDlg.close(); location.hash = `agents/${x.id}` } }] })]
+          : x.state === 'off' ? [notice({ tone: 'off', title: `The ${x.name} plugin is off in ${PROJ.name}`, text: 'You can save the entry: it says “off here” in the + menu.', actions: [{ label: `Turn ${x.name} on here`, onclick: () => { x.state = 'ready'; drawWhat() } }] })] : [])) }
+      const md = h('select', { id: 'ntm' }); const ef = h('select', { id: 'nte', 'aria-describedby': 'nteHelp' }); const efHelp = h('span', { class: 'al-help', id: 'nteHelp' }); const agWhy = h('div', {})
+      const nta = h('select', { id: 'nta', onchange: () => fill() }, AGENTS().map((x) => h('option', { value: x.id, selected: x.id === a.id }, x.name + ({ missing: ' (not installed)', signin: ' (not signed in)', off: ' (off here)' }[x.state] || ''))))
       what.replaceChildren(h('div', { class: 'mde' },
         h('div', { class: 'al-field' }, h('label', { for: 'nta' }, 'Agent'), nta),
         h('div', { class: 'al-field' }, h('label', { for: 'ntm' }, 'Model'), md),
-        h('div', { class: 'al-field' }, h('label', { for: 'nte' }, 'Effort'), ef)), efHelp, nameF)
+        h('div', { class: 'al-field' }, h('label', { for: 'nte' }, 'Effort'), ef)), efHelp, agWhy, nameF)
       fill()
-      if (e?.hint && agentOf().models.includes(e.hint)) md.value = e.hint
+      if (!md.disabled && e?.hint && agentOf().models.includes(e.hint)) md.value = e.hint
       if (params.get('effort')) ef.value = params.get('effort')
     } else if (st.kind === 'Shell') what.replaceChildren(nameF, h('span', { class: 'al-help', style: { marginTop: '-8px' } }, 'Runs your login shell (zsh) in the project’s folder.'))
     else what.replaceChildren(h('div', { class: 'two' }, nameF, h('div', { class: 'al-field' }, h('label', { for: 'ntc' }, 'Command'), h('input', { id: 'ntc', value: e?.label ?? 'lazygit', style: { fontFamily: 'var(--al-font-mono)' } }))))
@@ -838,7 +925,9 @@ document.getElementById('q').addEventListener('keydown', (e) => { if (e.key === 
 addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'f') { e.preventDefault(); document.getElementById('q').focus() } })
 route()
 if (params.get('open') === 'entry') openEntry(M.plusMenu.find((e) => e.id === 'lazygit'))
-if (params.get('open') === 'agent') openEntry(M.plusMenu.find((e) => e.kind === 'claude'))
+if (params.get('open') === 'agent') openEntry(M.plusMenu.find((e) => e.kind === (params.get('agent') || 'claude')))
+if (params.get('open') === 'agentoff') openTurnOff(M.adapters.find((a) => a.id === (params.get('agent') || 'codex')))
+if (params.get('open') === 'agentapprove') openAgentApprove(M.adapters.find((a) => a.id === (params.get('agent') || 'codex')))
 if (params.get('open') === 'folder') openFolder()
 if (params.get('open') === 'git') openGit()
 if (params.get('open') === 'approve') openInstall(P('issues'))

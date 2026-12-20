@@ -341,6 +341,75 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
   .split .sep { display: none; }
   dialog.ovl { --pct: 100 !important; border-radius: 0; }
 }
+/* Step 3.4. An agent's notice sits above the terminal's text, never over it. */
+.tstrip { flex: none; margin: 8px 8px 0; padding: 8px 10px; }
+.tstrip .al-notice-text b { font-weight: 600; }
+.tstrip .q { display: block; font-family: var(--al-font-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tstrip-row { flex: none; padding: 6px 10px 0; }
+.al-chip.iso { height: 18px; padding: 0 7px; gap: 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.al-chip.iso svg { width: 11px; height: 11px; }
+.tab svg.al-i[aria-label='isolated'] { flex: none; width: 12px; height: 12px; color: var(--al-fg-subtle); }
+/* Send to agent: core's popover beside the asking view. It takes no focus; Send is armed after a second. */
+.sendpop { width: min(390px, calc(100vw - 16px)); margin: 0; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow), 0 2px 6px var(--al-shadow); }
+.sendpop:popover-open { display: flex; flex-direction: column; }
+.sp-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 8px 0 14px; }
+.sp-h { flex: 1; min-width: 0; }
+.sp-head h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; }
+.sp-head p { margin: 2px 0 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-text { margin: 10px 14px 0; padding: 8px 10px; max-height: 7.6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--al-text-s); line-height: 1.5; background: var(--al-surface-1); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.sp-meta { margin: 4px 14px 0; font-size: 11.5px; color: var(--al-fg-subtle); }
+.sp-to { margin: 12px 0 0; padding: 0 6px; border: 0; min-width: 0; }
+.sp-to legend { padding: 0 8px 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-list { max-height: 228px; overflow: auto; display: grid; gap: 1px; }
+.sp-row { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 32px; padding: 0 8px; border-radius: var(--al-radius-s); font-size: var(--al-text-s); cursor: pointer; }
+.sp-row input { margin: 0; accent-color: var(--al-accent); }
+.sp-row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-row .m { color: var(--al-fg-subtle); }
+.sp-row .w { font-size: 11.5px; color: var(--al-fg-subtle); white-space: nowrap; }
+.sp-row:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.sp-row:has(input:checked) { background: var(--al-accent-soft); }
+.sp-row:has(input:disabled) { cursor: default; color: var(--al-fg-subtle); }
+.sp-row:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.sp-out { margin: 12px 14px 0; display: grid; gap: 4px; }
+.sp-out b { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.sp-out b svg.al-i { width: 15px; height: 15px; }
+.sp-out .ok { display: inline-flex; color: var(--al-status-waiting); }
+.sp-out .bad { display: inline-flex; color: var(--al-status-needs-you); }
+.sp-out p { margin: 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--al-border); }
+.sp-send { position: relative; overflow: hidden; max-width: 100%; }
+.sp-send.arming { opacity: .62; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .sp-send.arming::after { content: ''; position: absolute; inset: 0; background: rgb(255 255 255 / .24); transform-origin: left; animation: sp-arm 1s linear forwards; }
+}
+@keyframes sp-arm { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  /* Step 3.4: the + menu's agent states, the first-start approval, Agent and model…. A held row keeps its place and
+     its focus; its mark dims and its hint says why, with an icon, not only a colour. */
+  .al-mi.ag-held .al-am { opacity: 0.55; }
+  .al-mi.ag-held .al-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--al-fg-muted); }
+  .al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
+  .al-mi.ag-held[data-state='off'] .al-hint svg { color: var(--al-fg-subtle); }
+  .al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
+  .al-am.more { background: none; border: 1px dashed var(--al-border-strong); }
+  .al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+  .ag-head { display: flex; align-items: center; gap: 10px; }
+  .ag-head > div { display: grid; gap: 2px; }
+  .ag-head small { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+  /* The plain-words list, as in Settings › Plugins (shared/manifests.js). */
+  .perms { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .perms li { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border-radius: var(--al-radius-s); }
+  .perms li > svg.al-i { margin-top: 1px; color: var(--al-fg-subtle); }
+  .perms .pw { display: grid; gap: 1px; min-width: 0; }
+  .perms small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+  .perms code { font: 500 12px var(--al-font-mono); padding: 0 3px; border-radius: 3px; background: var(--al-surface-3); }
+  .perms li[data-tone='run'] { background: color-mix(in srgb, var(--al-status-needs-you) 10%, transparent); }
+  .perms li[data-tone='run'] > svg.al-i { color: var(--al-status-needs-you); }
+  .perms li[data-tone='run'] .pt { font-weight: 600; }
+  .perms li[data-tone='run'] small { color: var(--al-fg-muted); }
+  .start-form { display: grid; gap: 12px; }
+  .start-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .start-form .chk { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-m); }
+  .start-form .al-help { margin-top: -6px; }
 </style>
 </head>
 <body>
@@ -371,6 +440,7 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
 </div>
 <script src="../shared/data.js"></script>
 <script src="../shared/kit.js"></script>
+<script src="../shared/manifests.js"></script>
 <script>
 const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, toast, reviewStrip, params, M } = UI
 const win = document.getElementById('win')
@@ -387,9 +457,16 @@ const P33 = [['Views', 'main.html?sel=v1'], ['Loading', 'main.html?sel=v1&vstate
   ['In a split', 'main.html?sel=s1'], ['Dirty close', 'main.html?sel=s1&open=dirty'], ['In a group', 'main.html?sel=g1&show=v3'], ['In the right panel', 'main.html?dock=v1'], ['Overlay', 'main.html?open=review'], ['Typed overlay', 'main.html?open=file'],
   ['Palette', 'main.html?open=palette'], ['⌘. list', 'main.html?open=acts'], ['Link notice', 'main.html?sel=v1&ask=link'], ['Copy notice', 'main.html?sel=g1&show=v3&ask=copy']]
 const IS33 = [...params.keys()].some((k) => ['sel', 'vstate', 'ask', 'p33', 'dock'].includes(k)) || ['review', 'file', 'palette', 'acts', 'dirty'].includes(params.get('open'))
-document.getElementById('review').replaceWith(IS33
+// Step 3.4's agent screens: the Send to agent popover, the notices beside an agent's terminal, the latest reply.
+const P34 = [['Send: pick', 'main.html?send=pick'], ['Waiting', 'main.html?send=wait'], ['Delivered', 'main.html?send=delivered'], ['Dropped', 'main.html?send=dropped'], ['Refused', 'main.html?send=refused'], ['No agent', 'main.html?send=none'],
+  ['Plugin stopped', 'main.html?note=unknown'], ['Plugin off', 'main.html?note=off'], ['No status yet', 'main.html?note=nostatus'], ['Queued', 'main.html?note=queued'], ['Resuming', 'main.html?note=resuming'], ['Did not resume', 'main.html?note=resumefail'], ['Isolated', 'main.html?note=isolated'], ['Latest reply', 'main.html?open=reply'], ['Newer reply', 'main.html?open=reply&newer=1'],
+  ['+ menu', 'main.html?open=plus&a34=1'], ['Not installed, not signed in', 'main.html?open=plus&claude=missing&codex=signin'], ['Off here', 'main.html?open=plus&codex=off'], ['A third agent', 'main.html?open=plus&kite=new'], ['First start', 'main.html?open=approve&codex=approve'], ['Agent and model…', 'main.html?open=start'], ['Settings › Agents', 'settings.html?reset=1#agents']]
+const IS34 = ['send', 'note', 'a34', 'claude', 'codex', 'kite', 'signin'].some((k) => params.has(k)) || ['reply', 'start', 'approve'].includes(params.get('open'))
+document.getElementById('review').replaceWith(IS34
+  ? reviewStrip({ page: 'Agents (3.4)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P34].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
+  : IS33
   ? reviewStrip({ page: 'Plugin views (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P33].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
-  : reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: h('span', { class: 'rv-links' }, [...flows.children, h('a', { href: 'main.html?p33=1' }, 'Plugin views ›')]) }))
+  : reviewStrip({ page: 'Main window', note: 'Right-click a tab.', extra: h('span', { class: 'rv-links' }, [...flows.children, h('a', { href: 'main.html?p33=1' }, 'Plugin views ›'), h('a', { href: 'main.html?a34=1' }, 'Agents (3.4) ›')]) }))
 
 // ── State. Shared (the daemon's layout): TABS, DOCK. Per window, never shared: ST. ──
 // The overlay size: Settings › Appearance (one percent for width and height), 90 until set (D16).
@@ -541,10 +618,10 @@ function tabEl(t) {
   // "!" on ▾: a member this view does not show needs permission (a split's, while it is not the tab on show).
   const hidden = k === 'group' ? t.members.filter((m) => m.id !== cur.id).flatMap(leaves) : k === 'split' && !sel ? leaves(t) : []
   const alerts = hidden.filter((x) => x.status === 'needs-you')
-  const desc = k === 'tab' ? [t.title, t.model].filter(Boolean).join(' · ') : `${k === 'group' ? 'Tab group' : 'Split'} “${nameOf(t)}”, ${n} ${k === 'group' ? 'tabs' : 'panes'}, ${k === 'group' ? 'shows' : 'focused:'} ${nameOf(cur)}.${alerts.length ? ` ${alerts.map((x) => x.title).join(', ')} need${alerts.length > 1 ? '' : 's'} you.` : ''}`
+  const desc = k === 'tab' ? [t.title, t.model, t.isolated ? 'isolated: started from a guest’s work' : null].filter(Boolean).join(' · ') : `${k === 'group' ? 'Tab group' : 'Split'} “${nameOf(t)}”, ${n} ${k === 'group' ? 'tabs' : 'panes'}, ${k === 'group' ? 'shows' : 'focused:'} ${nameOf(cur)}.${alerts.length ? ` ${alerts.map((x) => x.title).join(', ')} need${alerts.length > 1 ? '' : 's'} you.` : ''}`
   const b = h('button', { class: `tab${t.fresh ? ' fresh' : ''}`, role: 'tab', id: `tab-${t.id}`, 'aria-selected': String(sel), tabindex: sel ? '0' : '-1', 'aria-controls': 'centre', title: `${desc} Right-click for more.`, 'aria-description': k === 'tab' ? null : desc, onclick: () => select(t.id) },
     k === 'group' ? icon('stack', 'tab group') : k === 'split' ? icon('split', 'split') : null,
-    k === 'split' ? null : cur.kind === 'view' ? viewMark(cur) : status(k === 'group' ? worst(cur) : t.status), h('span', { class: 'lbl' }, label), t.kind === 'view' && t.badge ? h('span', { class: 'al-badge al-quiet', 'aria-label': `${t.badge} new` }, t.badge) : null)
+    k === 'split' ? null : cur.kind === 'view' ? viewMark(cur) : status(k === 'group' ? worst(cur) : t.status), h('span', { class: 'lbl' }, label), k === 'tab' && t.isolated ? icon('shield', 'isolated') : null, t.kind === 'view' && t.badge ? h('span', { class: 'al-badge al-quiet', 'aria-label': `${t.badge} new` }, t.badge) : null)
   if (t.kind === 'view') b.title = `${t.title}: a view from ${PLUG[t.plugin].name}. Right-click for more.`
   const caret = k === 'tab' ? null : h('button', { class: 'caret', tabindex: '-1', 'aria-label': `${n} ${k === 'group' ? 'tabs in the group' : 'panes in the split'}: list them`, title: `The ${k === 'group' ? 'group' : 'split'}’s ${n} tabs`, 'aria-haspopup': 'menu', onclick: (e) => { e.stopPropagation(); if (!sel) select(t.id); openList(tabOf(t.id)) } },
     icon('chev'), String(n), alerts.length ? h('span', { class: 'alert', 'aria-hidden': 'true' }, '!') : null)
@@ -813,6 +890,7 @@ function closeMember(id) {
 // ── Terminal text ──
 const pre = (lines) => { const p = h('pre', { class: 'al-term', tabindex: '0' }); for (const [c, x] of lines) p.append(c ? h('span', { class: c }, x) : x, '\n'); return p }
 function linesFor(t) {
+  if (t.lines) return t.lines
   const A = M.agents[t.kind]
   if (t.status === 'starting') return [['dim', `Starting ${A.label}${t.model ? ` (${t.model})` : ''}…`]]
   if (t.status === 'needs-you') return [['dim', `╭─ ${A.label} ─ ${t.title} ─────────────────────────────╮`], ['', ''], ['user', '> rebuild the docs bundle and check the links'], ['', ''], ['', '● Bash(rm -rf dist/docs && pnpm docs:build)'], ['dim', '  ╭──────────────────────────────────────────────────╮'], ['', '  │ Do you want to run this command?                 │'], ['prompt', '  │ ❯ 1. Yes                                         │'], ['', '  │   2. No, and tell Claude what to do differently  │'], ['dim', '  ╰──────────────────────────────────────────────────╯']]
@@ -901,6 +979,7 @@ addEventListener('message', (e) => {
   if (m.type === 'al-escape' && OVS[v.id]) endOverlay(v.id, 'Esc')
   if (m.type === 'al-key' && m.key === 'palette') openPalette()
   if (m.type === 'al-key' && m.key === 'actions') openActs()
+  if (m.type === 'al-send') askSend(v, String(m.text || ''))
   if (m.type === 'al-slot-click') { openPanel('right'); ST.right = 'mail'; ST.rightSel = null; drawRight() }
 })
 
@@ -908,13 +987,13 @@ function paneEl(t, tab) {
   if (t.kind === 'view') return viewPane(t, tab)
   const inSplit = isSplit(tab); const focus = inSplit && focusedLeaf(tab).id === t.id
   const agent = !['shell', 'command'].includes(t.kind)
-  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title} (⌘. lists them)` }, h('button', { class: 'pbtn', title: 'Review the diff · added by Reviewer', onclick: () => openOverlay('review') }, icon('eye'), 'Review'), h('button', { class: 'pbtn', title: 'Latest reply · added by Reply notes', onclick: () => openReply(t) }, icon('note'), 'Latest reply')) : null
+  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title} (⌘. lists them)` }, h('button', { class: 'pbtn', title: 'Review the diff · added by Reviewer', onclick: () => openOverlay('review') }, icon('eye'), 'Review'), h('button', { class: 'pbtn', title: 'Latest reply · added by Latest reply', onclick: () => openReply(t) }, icon('note'), 'Latest reply')) : null
   // In a split, each pane has a frame header (D18). A lone tab needs none: the tab is its title.
-  const fh = inSplit ? h('div', { class: 'fh' }, status(t.status), agentMark(t.kind), h('span', { class: 't' }, t.title), t.model ? h('span', { class: 'meta' }, t.model) : null, h('span', { class: 'sp' }),
+  const fh = inSplit ? h('div', { class: 'fh' }, status(t.status), agentMark(t.kind), h('span', { class: 't' }, t.title), t.model ? h('span', { class: 'meta' }, t.model) : null, isoChip(t), h('span', { class: 'sp' }),
     ...(t.buttons || []).map((b) => h('button', { class: 'ob al-small', title: 'Added by the command that opened it', onclick: () => toast(`${b}: sent to ${t.title}`) }, b)),
     h('button', { class: 'fx', 'aria-label': `Close ${t.title} (ends it)`, title: 'Close: ends the program. Right-click for more.', onclick: (e) => { e.stopPropagation(); endLeaf(t) } }, icon('close'))) : null
   if (fh && !GUEST) fh.addEventListener('contextmenu', (e) => { e.preventDefault(); ST.focus[tab.id] = t.id; drawCentre(); paneMenu(t, { x: e.clientX, y: e.clientY }) })
-  const p = h('div', { class: `pane${focus ? ' focus' : ''}`, id: `pane-${t.id}`, 'data-id': t.id, onclick: () => { if (inSplit && ST.focus[tab.id] !== t.id) { ST.focus[tab.id] = t.id; for (const x of document.querySelectorAll('.split .pane')) x.classList.toggle('focus', x.dataset.id === t.id) } } }, fh, pre(linesFor(t)), pb)
+  const p = h('div', { class: `pane${focus ? ' focus' : ''}`, id: `pane-${t.id}`, 'data-id': t.id, onclick: () => { if (inSplit && ST.focus[tab.id] !== t.id) { ST.focus[tab.id] = t.id; for (const x of document.querySelectorAll('.split .pane')) x.classList.toggle('focus', x.dataset.id === t.id) } } }, fh, !fh && t.isolated ? h('div', { class: 'tstrip-row' }, isoChip(t)) : null, agentNote(t), pre(linesFor(t)), pb)
   p.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.metaKey) { p.classList.add('typing'); clearTimeout(p._t); p._t = setTimeout(() => p.classList.remove('typing'), 1500) } })
   return p
 }
@@ -1096,17 +1175,27 @@ if (!GUEST) wireMenu(document.getElementById('projBtn'), projMenu)
 const openFolder = dialog({ id: 'open-dlg', title: 'Open a project', wide: 460, body: [h('div', { class: 'al-field' }, h('label', { for: 'of' }, 'Folder on This Mac'), h('input', { id: 'of', value: '~/code/', autofocus: true }))], foot: [h('button', { onclick: () => openFolder.close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => openFolder.close() }, 'Open')] })
 
 // ── + : the New tab menu. Each entry opens where it says (a tab, a split, a panel, an overlay). ──
+// Step 3.4: an agent entry shows its adapter's state. A row that cannot start as it is stays in its place, says why
+// in its hint, and choosing it opens the way out (Settings › Agents at that row, or the first-start approval).
+const ADAPTER = Object.fromEntries(M.adapters.map((a) => [a.id, a]))
+const SHORT = { missing: 'not installed', signin: 'not signed in', off: 'off here', approve: '' }
 const plusMenu = makeMenu('plus-menu', 'New tab', M.plusMenu.map((e) => {
   if (e.section) return h('div', { class: 'al-menu-cap' }, e.section)
   if (e.sep) return h('hr')
   if (e.edit) return mi({ onclick: () => (location.href = 'settings.html#newtab') }, icon('pen'), h('span', { class: 'al-lbl' }, e.label))
-  if (e.more) return null
-  return mi({ onclick: () => openEntry(e) }, agentMark(e.kind), h('span', { class: 'al-lbl' }, e.label), h('span', { class: 'al-hint' }, e.place && e.place !== 'tab' ? M.PLACES[e.place].replace('Split beside', 'split').toLowerCase() : e.hint), e.key ? h('span', { class: 'al-key' }, e.key) : null)
+  if (e.more) return mi({ onclick: () => openStart() }, h('span', { class: 'al-am more', 'aria-hidden': 'true' }, '…'), h('span', { class: 'al-lbl' }, e.label))
+  const a = ADAPTER[e.kind]; const why = a && SHORT[a.state]
+  return mi({ class: `al-mi${why ? ' ag-held' : ''}`, 'data-state': a?.state, onclick: () => openEntry(e) }, agentMark(e.kind), h('span', { class: 'al-lbl' }, e.label), e.fresh ? h('span', { class: 'al-chip ag-new' }, 'New') : null,
+    h('span', { class: 'al-hint' }, why ? [icon(a.state === 'off' ? 'power' : 'warn'), why] : (e.place && e.place !== 'tab' ? M.PLACES[e.place].replace('Split beside', 'split').toLowerCase() : e.hint)), e.key ? h('span', { class: 'al-key' }, e.key) : null)
 }).filter(Boolean))
 document.body.append(plusMenu)
 document.getElementById('plusBtn').append(icon('plus'))
 wireMenu(document.getElementById('plusBtn'), plusMenu)
 function openEntry(e) {
+  const a = ADAPTER[e.kind]
+  if (a && ['missing', 'off'].includes(a.state)) { location.href = `settings.html${location.search}#agents/${a.id}`; return }
+  if (a?.state === 'approve') return openApprove(a, e.hint)
+  if (a?.state === 'signin') return startSignin(a)
   if (e.place === 'overlay') return openOverlay(OVS[e.id] ? e.id : 'quick')
   if (e.place === 'split') return splitNew('right')
   if (e.place === 'bottom' || e.place === 'right') {
@@ -1245,12 +1334,13 @@ document.getElementById('bottomBtn').append(icon('panelB')); document.getElement
 document.getElementById('bottomBtn').onclick = () => panel('bottom')
 document.getElementById('rightBtn').onclick = () => panel('right')
 
-// ── The latest reply (Step 3.3, a plugin) ──
-const ov = h('dialog', { class: 'ov', id: 'reply-ov', 'aria-labelledby': 'ov-t', closedby: 'any' },
-  h('div', { class: 'ov-bar' }, h('h1', { id: 'ov-t' }, icon('note'), 'Latest reply'), h('span', { class: 'meta', id: 'ovMeta' }), h('span', { style: { flex: 1 } }), h('button', { class: 'al-ghost al-icon', 'aria-label': 'Close (Esc)', onclick: () => ov.close() }, icon('close'))),
-  h('div', { class: 'reply' }, h('p', {}, 'Done. Retries now back off and stop after the fifth failure.'), h('p', {}, '12 of 13 tests pass. Which do you want: serialize per endpoint, or drop the ordering promise?')))
-document.body.append(ov)
-function openReply(t) { document.getElementById('ovMeta').textContent = `${t.title} · ${M.agents[t.kind].label}`; ov.showModal() }
+// ── The latest reply (Step 3.4): the bundled Latest reply plugin's view, in the overlay stack like any view. The
+// plugin asks the adapter that claims the terminal (ADR 0018) and hides its button where there is no reply. ──
+function openReply(t) {
+  OVS.reply = { ...V('reply', 'reply', 'reply', t.title, { meta: `${M.agents[t.kind].label}${t.model ? ` · ${t.model}` : ''} · 12:05` }), src: `../shared/view.html?v=reply${params.get('newer') ? '&newer=1' : ''}` }
+  ovEls.reply?.remove(); delete ovEls.reply
+  openOverlay('reply')
+}
 
 // ── All tabs, in every project (⇧⌘A, and the count after + when the row overflows) ──
 const fInput = h('input', { type: 'search', placeholder: 'Search tabs in every project', 'aria-label': 'Search tabs', role: 'combobox', 'aria-controls': 'fList', 'aria-expanded': 'true' })
@@ -1350,7 +1440,7 @@ function openActs() {
   const agent = !['shell', 'command'].includes(leaf.kind)
   const rows = agent
     ? [mi({ onclick: () => openOverlay('review') }, icon('eye'), h('span', { class: 'al-lbl' }, 'Review'), h('span', { class: 'al-hint' }, 'Reviewer')),
-       mi({ onclick: () => openReply(leaf) }, icon('note'), h('span', { class: 'al-lbl' }, 'Latest reply'), h('span', { class: 'al-hint' }, 'Reply notes')),
+       mi({ onclick: () => openReply(leaf) }, icon('note'), h('span', { class: 'al-lbl' }, 'Latest reply'), h('span', { class: 'al-hint' }, 'Latest reply')),
        mi({ onclick: () => toast('Speak: reading the latest reply aloud') }, icon('mic'), h('span', { class: 'al-lbl' }, 'Read it aloud'), h('span', { class: 'al-hint' }, 'Speak'))]
     : [mi({ disabled: true }, h('span', { class: 'al-lbl' }, 'No plugin adds a button to this terminal'))]
   actsMenu.replaceChildren(h('div', { class: 'al-menu-cap' }, `Buttons on ${leaf.title}`), ...rows)
@@ -1401,6 +1491,181 @@ addEventListener('keydown', (e) => {
   else if (cmd && k === 'Comma') { e.preventDefault(); location.href = 'settings.html' }
 })
 
+// ── Step 3.4: agents. The notices beside an agent's terminal, the isolated mark, and core's Send to agent popover. ──
+// Statuses come from the daemon (TabInfo.agent); these notices are core's words for the states that need one.
+const A34 = { note: params.get('note'), send: params.get('send') }
+const MAIL_TEXT = 'Deploy window moved to Thursday\n\nFrom ops-team, 09:12:\nThe deploy window for harbor-api moved from Wednesday 14:00 to Thursday 10:00. Please hold merges to main after Wednesday noon, and say in #deploys if that blocks you.'
+const leafById = (id) => Object.values(TABS).flat().flatMap(leaves).find((x) => x.id === id)
+/** The isolated mark: on the pane header in a split, above the text in a lone tab, and a shield on the tab. */
+function isoChip(t) {
+  if (!t.isolated) return null
+  return h('span', { class: 'al-chip iso', title: `It started from work Sam (a guest) began, so it runs in ${M.agents[t.kind].label}’s isolated mode, without your skills. It stays isolated, also after a restart.` }, icon('shield'), 'isolated')
+}
+/** A notice above the terminal's text (never over it): what, why, and the way out. The owner's only. */
+function agentNote(t) {
+  if (!t.note || GUEST) return null
+  const A = M.agents[t.kind]?.label || 'The agent'
+  const strip = (o) => { const el = UI.notice(o); el.classList.add('tstrip'); return el }
+  const redraw = () => { render(); document.getElementById(`pane-${t.id}`)?.focus?.() }
+  if (t.note === 'unknown') return strip({ tone: 'warn', title: `${A}’s plugin stopped`, text: `It crashed 3 times in 5 minutes. Until it runs, agentloft cannot tell what ${t.title} is doing and sends it nothing. The agent itself keeps running.`,
+    actions: [{ label: 'Restart plugin', primary: true, onclick: () => { t.note = 'restarting'; redraw(); setTimeout(() => { t.note = null; t.status = 'waiting'; render(); toast(`${A}’s plugin is running again`) }, 1600) } }, { label: 'Show log', ghost: true, onclick: () => (location.href = 'settings.html#agents') }] })
+  if (t.note === 'restarting') return strip({ tone: 'info', ic: 'refresh', title: `${A}’s plugin is restarting`, text: 'The status comes back when it is up. Nothing is sent until then.' })
+  if (t.note === 'off') return strip({ tone: 'off', title: `The ${A} plugin is off in ${proj().name}`, text: `${t.title} keeps running, but agentloft cannot tell what it is doing and sends it nothing.`,
+    actions: [{ label: `Turn ${A} on here`, primary: true, onclick: () => { t.note = null; t.status = 'waiting'; render(); toast(`${A} is on in ${proj().name}`) } }] })
+  if (t.note === 'nostatus') return strip({ tone: 'info', title: `No status from ${A} yet`, text: 'It started 30 seconds ago and has not said whether it is working. Texts for it wait until it does.',
+    actions: [{ label: `Check ${A}’s setup`, onclick: () => (location.href = 'settings.html#agents') }] })
+  if (t.note === 'queued') return strip({ tone: 'info', ic: 'send', title: `2 texts wait for ${t.title}`, text: [h('span', { class: 'q' }, 'From Mail: “Deploy window moved to Thursday…”'), h('span', { class: 'q' }, 'From Team: “dev-2 asks whether the retry cap…”'), 'They go in one at a time, each when it waits for you.'],
+    actions: [{ label: 'Don’t send them', onclick: () => { t.note = null; render(); toast('Dropped 2 texts. Mail and Team were told.') } }] })
+  if (t.note === 'resuming') return strip({ tone: 'info', ic: 'refresh', title: 'Resuming the session from before the restart', text: `${A} picks up where it left off.`,
+    actions: [{ label: 'Start a new session', ghost: true, onclick: () => { t.note = null; t.status = 'starting'; render(); toast(`${t.title}: a new session`) } }] })
+  if (t.note === 'resumefail') return strip({ tone: 'error', title: 'The session did not resume', text: `${A} exited 2 seconds after resuming (code 1). Its last output is below.`,
+    actions: [{ label: 'Start a new session', primary: true, onclick: () => { t.note = null; t.status = 'starting'; render() } }, { label: 'Resume again', onclick: () => { t.note = 'resuming'; t.status = 'starting'; render() } }] })
+  return null
+}
+// The demo states (?note=…), on "webhook retries" in the webhooks split; isolated also on a lone tab.
+if (A34.note) {
+  const t = leafById('t6')
+  const st = { unknown: 'unknown', off: 'unknown', nostatus: 'unknown', queued: 'busy', resuming: 'starting', resumefail: 'exited' }
+  if (A34.note === 'isolated') { t.isolated = true; leafById('t14').isolated = true }
+  else { t.note = A34.note; t.status = st[A34.note] || t.status }
+}
+
+// ── Send to agent (foundations §3): a view asks, core's popover answers. The page never sends by itself: it learns
+// that the person sent (or not); the backend hears the outcome once (delivered, dropped, refused). Send is armed
+// after a second, the popover takes no focus, Enter and Space never send by a repeat, 5 asks a minute per view.
+// Never in a guest's window (a guest's cause cannot send). ──
+const sendPop = h('div', { id: 'sendPop', class: 'sendpop', popover: 'manual', role: 'dialog', 'aria-labelledby': 'sendPopT', 'aria-describedby': 'sendPopD' })
+document.body.append(sendPop)
+const SEND = { asks: [], last: 't6' }
+const REASONS = { closed: (t) => `${t} closed before it was waiting.`, cleared: () => 'You chose Don’t send.', typed: (t) => `You typed in ${t} in the meantime, so the text was not put into your typing.` }
+const agentLeaves = () => list().flatMap(leaves).filter((x) => !['shell', 'command', 'view'].includes(x.kind))
+const canTake = (t) => !['exited', 'unknown'].includes(t.status)
+const WAITWORD = { waiting: 'waiting: goes in now', busy: 'working: it waits', 'needs-you': 'needs you: it waits', starting: 'starting: it waits', exited: 'exited', unknown: 'its plugin is not running' }
+function askSend(v, text, start = 'pick') {
+  if (GUEST) return
+  const now = Date.now(); SEND.asks = SEND.asks.filter((x) => now - x < 60000)
+  if (SEND.asks.length >= 5) { toast(`${PLUG[v.plugin].name} asked 5 times this minute. Its next ask can come in a minute.`); return }
+  SEND.asks.push(now)
+  const p = PLUG[v.plugin]
+  const targets = start === 'none' ? [] : agentLeaves().sort((a, b) => (canTake(b) - canTake(a)) || (b.id === SEND.last) - (a.id === SEND.last))
+  let to = targets.find((x) => x.id === SEND.last && canTake(x)) || targets.find(canTake)
+  const close = (how) => { sendPop.hidePopover(); if (how) say(how) }
+  const head = (sub) => h('div', { class: 'sp-head' }, h('div', { class: 'sp-h' }, h('h2', { id: 'sendPopT' }, 'Send to an agent'), h('p', { id: 'sendPopD' }, sub)),
+    h('button', { class: 'al-ghost al-icon', 'aria-label': 'Cancel: send nothing', title: 'Send nothing (Esc)', onclick: () => close(`Not sent. ${p.name} was told.`) }, icon('close')))
+  const textEl = () => [h('div', { class: 'sp-text', tabindex: '0', role: 'region', 'aria-label': `The text from ${p.name}` }, text), h('div', { class: 'sp-meta' }, `From ${p.name} · ${text.length} characters, sent as typed text`)]
+  function pick() {
+    if (!targets.length) {
+      sendPop.replaceChildren(head(`${p.name} asks to send a text.`), ...textEl(),
+        h('div', { class: 'sp-out' }, h('b', {}, `No agent in ${proj().name} to send it to`), h('p', {}, `Start one, then send from ${p.name} again.`)),
+        h('div', { class: 'sp-foot' }, h('button', { onclick: () => close() }, 'Cancel'), h('button', { class: 'al-primary', onclick: () => { close(); addTab('claude', 'new claude', 'Opus 5.5') } }, 'Start Claude Code')))
+      return
+    }
+    const send = h('button', { class: 'al-primary sp-send arming', 'aria-disabled': 'true', title: 'Ready in a second' }, icon('send'), 'Send')
+    const rows = targets.map((t) => h('label', { class: 'sp-row' },
+      h('input', { type: 'radio', name: 'sp-to', value: t.id, checked: t === to, disabled: !canTake(t), onchange: () => { to = t; send.lastChild.textContent = `Send to ${t.title}` } }),
+      status(t.status), agentMark(t.kind), h('span', { class: 't' }, t.title, t.model ? h('span', { class: 'm' }, ` ${t.model}`) : null), h('span', { class: 'w' }, WAITWORD[t.status])))
+    send.lastChild.textContent = `Send to ${to.title}`
+    // Armed after a second; a key held down or pressed before the popover opened never sends.
+    setTimeout(() => { send.classList.remove('arming'); send.removeAttribute('aria-disabled'); send.title = '' }, 1000)
+    send.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.repeat || send.hasAttribute('aria-disabled'))) e.preventDefault() })
+    send.addEventListener('click', (e) => { if (send.hasAttribute('aria-disabled')) { e.preventDefault(); return } SEND.last = to.id; go(text.trimStart().match(/^[/!#&]/) ? 'refused' : to.status === 'waiting' ? 'delivered' : 'wait') })
+    sendPop.replaceChildren(head(`${p.name} asks to send this text. Nothing goes until you press Send.`), ...textEl(),
+      h('fieldset', { class: 'sp-to' }, h('legend', {}, `To an agent in ${proj().name}`), h('div', { class: 'sp-list' }, rows)),
+      h('div', { class: 'sp-foot' }, h('button', { onclick: () => close(`Not sent. ${p.name} was told.`) }, 'Cancel'), send))
+  }
+  function outcome(kind, reason) {
+    const T = to.title
+    const parts = {
+      wait: [status(to.status), `Waiting: ${T} is ${to.status === 'needs-you' ? 'waiting for an answer from you' : 'working'}`, `The text goes in when ${T} waits for you, never into its typing. You can close this: ${p.name} hears what happens.`],
+      delivered: [h('span', { class: 'ok' }, icon('check')), `Delivered to ${T} at 12:07`, `${p.name} was told.`],
+      dropped: [icon('close'), 'Dropped: not sent', `${(REASONS[reason] || REASONS.cleared)(T)} ${p.name} was told.`],
+      refused: [h('span', { class: 'bad' }, icon('warn')), `Refused: the text starts with “${text.trimStart()[0]}”`, `${T} would run it as a command, so agentloft does not send it. ${p.name} was told.`]
+    }[kind]
+    const foot = kind === 'wait'
+      ? [h('button', { onclick: () => { clearTimeout(SEND.timer); outcome('dropped', 'cleared') } }, 'Don’t send'), h('button', { class: 'al-primary', onclick: () => close() }, 'Close')]
+      : [h('button', { class: 'al-primary', onclick: () => close() }, 'Close')]
+    sendPop.replaceChildren(head(`From ${p.name}, to ${T}.`), ...textEl(),
+      h('div', { class: 'sp-out', role: 'status' }, h('b', {}, parts[0], parts[1]), h('p', {}, parts[2])), h('div', { class: 'sp-foot' }, foot))
+    say(`${parts[1]}.`)
+    if (kind === 'wait' && start === 'pick') SEND.timer = setTimeout(() => sendPop.matches(':popover-open') && outcome('delivered'), 4000)
+  }
+  function go(kind) { if (kind === 'pick') pick(); else outcome(kind, kind === 'dropped' ? 'cleared' : null) }
+  const frame = document.querySelector(`iframe[data-vid="${v.id}"]`)?.closest('.pane') || document.getElementById('right')
+  if (sendPop.matches(':popover-open')) sendPop.hidePopover()
+  if (start !== 'pick' && start !== 'none' && to && start === 'wait') to = targets.find((x) => x.status === 'busy') || to
+  go(start === 'none' ? 'pick' : start)
+  try { sendPop.showPopover({ source: frame }) } catch { sendPop.showPopover() }
+  // Beside the asking view: to its left when the view is narrow (a panel), else over its top.
+  const r = frame.getBoundingClientRect(); const m = sendPop.getBoundingClientRect()
+  const left = r.width < m.width + 24 ? Math.max(8, r.left - m.width - 8) : r.left + 12
+  Object.assign(sendPop.style, { position: 'fixed', inset: 'auto', left: `${left}px`, top: `${Math.max(8, Math.min(r.top + 36, innerHeight - m.height - 8))}px` })
+  // The popover takes no focus: the person reaches it with Tab (it follows the view) or the pointer.
+  say(`${p.name} asks to send a text to an agent. Press Tab to review it.`)
+}
+sendPop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); sendPop.hidePopover(); say('Not sent.') } })
+
+// ── Starting an agent (Step 3.4). The + menu's agents come from the adapters (agents.list); no provider anywhere (D6):
+// which account and endpoint an agent uses is its own config. ──
+/** A bundled adapter is approved the first time it is used (design §1): the same plain words as any plugin. */
+const approveDlg = dialog({ id: 'approve-dlg', title: '', wide: 480, body: [], foot: [] })
+function openApprove(a, model) {
+  approveDlg.querySelector('h1').textContent = `Start ${a.name} for the first time?`
+  approveDlg.querySelector('.al-dialog-body').replaceChildren(
+    h('div', { class: 'ag-head' }, h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, M.agents[a.id].glyph), h('div', {}, h('b', {}, `${a.name} plugin ${a.version}`), h('small', {}, a.bundled ? 'Bundled with agentloft' : `by ${a.by}`))),
+    h('div', { class: 'al-field' }, h('span', { class: 'al-label' }, 'It asks to'), ALPerm.wordList(ALPerm.words(ALPerm.MANIFESTS[a.plugin]))),
+    h('p', { class: 'al-help', style: { margin: 0 } }, `You approve it once; then ${a.name} is on in every project. It uses ${a.name}’s own settings and sign-in: agentloft keeps no key for it.`))
+  const ok = h('button', { class: 'al-primary', onclick: () => { approveDlg.close(); a.state = 'ready'; redrawPlus(); addTab(a.id, `new ${M.agents[a.id].short.toLowerCase()}`, model || a.def); toast(`${a.name} approved: on in every project`) } }, `Approve and start ${a.name}`)
+  approveDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { autofocus: true, onclick: () => approveDlg.close() }, 'Cancel'), ok)
+  approveDlg.showModal()
+}
+/** Not signed in: the agent starts anyway and asks in its own tab, as it would in a terminal. */
+function startSignin(a) {
+  const t = L(`n${++ST.newN}`, a.id, `new ${M.agents[a.id].short.toLowerCase()}`, 'starting', { model: null, fresh: true })
+  t.lines = [['dim', `  ${a.name} ${a.cli}`], ['', ''], ['', `  You are not signed in to ${a.name}.`], ['', ''], ['prompt', '  ❯ 1. Sign in with your account (opens your browser)'], ['', '    2. Use an API key'], ['', ''], ['dim', '  Press Enter to continue']]
+  TABS[ST.proj].push(t); select(t.id)
+  setTimeout(() => { t.status = 'needs-you'; t.fresh = false; render() }, 1200)
+  requestAnimationFrame(() => document.querySelector('.pane .al-term')?.focus())
+}
+/** "Agent and model…": one start with any agent, model and effort, without editing the menu. */
+const startDlg = dialog({ id: 'start-dlg', title: 'Start an agent', wide: 460, body: [], foot: [] })
+function openStart() {
+  const usable = M.adapters.filter((a) => a.state !== 'absent')
+  const agentSel = h('select', { id: 'sa', onchange: () => fill() }, usable.map((a) => h('option', { value: a.id }, a.name + (SHORT[a.state] ? ` (${SHORT[a.state]})` : ''))))
+  const model = h('select', { id: 'sm' }); const effort = h('select', { id: 'se', 'aria-describedby': 'seHelp' })
+  const help = h('span', { class: 'al-help', id: 'seHelp' }); const why = h('div', {})
+  const ok = h('button', { class: 'al-primary', type: 'submit' })
+  function fill() {
+    const a = ADAPTER[agentSel.value]; const known = !['missing', 'off'].includes(a.state)
+    model.replaceChildren(...['Default', ...(known ? a.models : [])].map((m) => h('option', {}, m)))
+    effort.replaceChildren(...['Default', ...(known && a.efforts ? a.efforts : [])].map((m) => h('option', {}, m)))
+    model.disabled = !known; effort.disabled = !known || !a.efforts
+    help.textContent = !known ? '' : a.efforts ? `Default is what ${a.name}’s own settings say. Its account and endpoint come from there too.` : `${a.name} has no effort setting. Its account and endpoint come from its own settings.`
+    why.replaceChildren(...(a.state === 'missing' ? [UI.notice({ tone: 'warn', title: `${a.name} is not installed on this computer`, text: `Nothing named “${a.program}” on your PATH.`, actions: [{ label: 'Open Settings › Agents', onclick: () => (location.href = `settings.html${location.search}#agents/${a.id}`) }] })]
+      : a.state === 'off' ? [UI.notice({ tone: 'off', title: `The ${a.name} plugin is off in ${proj().name}`, text: 'Its agent cannot start here.', actions: [{ label: `Turn ${a.name} on here`, onclick: () => { a.state = 'ready'; redrawPlus(); fill() } }] })]
+      : a.state === 'signin' ? [h('span', { class: 'al-help' }, `${a.name} is not signed in: it asks you in its tab.`)] : []))
+    ok.textContent = a.state === 'approve' ? 'Start (asks first)…' : 'Start'
+    ok.disabled = !known
+  }
+  const form = h('form', { method: 'dialog', class: 'start-form', onsubmit: (ev) => { ev.preventDefault(); const a = ADAPTER[agentSel.value]; startDlg.close()
+    if (keep.checked) toast(`Added “${a.name}${model.value !== 'Default' ? ` · ${model.value}` : ''}” to the New tab menu`)
+    if (a.state === 'approve') return openApprove(a, model.value === 'Default' ? null : model.value)
+    if (a.state === 'signin') return startSignin(a)
+    addTab(a.id, `new ${M.agents[a.id].short.toLowerCase()}`, model.value === 'Default' ? a.def : model.value) } })
+  const keep = h('input', { type: 'checkbox', id: 'sk' })
+  form.append(
+    h('div', { class: 'al-field' }, h('label', { for: 'sa' }, 'Agent'), agentSel), why,
+    h('div', { class: 'two' }, h('div', { class: 'al-field' }, h('label', { for: 'sm' }, 'Model'), model), h('div', { class: 'al-field' }, h('label', { for: 'se' }, 'Effort'), effort)), help,
+    h('label', { class: 'chk' }, keep, 'Also add it to the New tab menu'))
+  startDlg.querySelector('.al-dialog-body').replaceChildren(form)
+  startDlg.querySelector('.al-dialog-foot').replaceChildren(h('button', { type: 'button', onclick: () => startDlg.close() }, 'Cancel'), Object.assign(ok, { onclick: () => form.requestSubmit() }))
+  fill(); startDlg.showModal()
+}
+function redrawPlus() {
+  for (const it of plusMenu.querySelectorAll('.al-mi[data-state]')) { const a = ADAPTER[it.querySelector('.al-am')?.dataset.kind]; if (!a) continue; it.dataset.state = a.state; it.classList.toggle('ag-held', !!SHORT[a.state]); if (!SHORT[a.state]) it.querySelector('.al-hint').textContent = M.plusMenu.find((e) => e.kind === a.id)?.hint ?? '' }
+}
+// D15: an adapter turned off here leaves its agents running, with no status.
+for (const a of M.adapters) if (a.state === 'off') for (const t of TABS[ST.proj].flatMap(leaves)) if (t.kind === a.id && t.status !== 'exited') { t.status = 'unknown'; t.note = 'off' }
+
 // ── Start ──
 if (GUEST) { ST.sel = 's1'; document.title = 'harbor-api (guest) — agentloft'; document.getElementById('projBtn').disabled = true }
 if (params.get('hidden') === 'many') { ST.stack = ['quick', 'ask']; win.dataset.bottom = 'closed' }
@@ -1428,6 +1693,12 @@ if (open === 'file') { ST.stack = ['quick']; openOverlay('file') }
 if (open === 'palette') openPalette()
 if (open === 'acts') { ST.sel = 't1'; render(); requestAnimationFrame(openActs) }
 if (open === 'dirty') requestAnimationFrame(() => endLeaf(viewById('v2')))
+// Step 3.4 starts
+if (A34.send) { openPanel('right'); ST.right = 'mail'; render(); setTimeout(() => askSend(RIGHT_VIEWS[0], A34.send === 'refused' ? '/deploy hold main until Thursday' : MAIL_TEXT, A34.send), 300) }
+if (open === 'reply') openReply(leafById('t6'))
+if (open === 'start') openStart()
+if (params.get('signin') && ADAPTER[params.get('signin')]) startSignin(ADAPTER[params.get('signin')])
+if (open === 'approve') openApprove(ADAPTER.codex.state === 'approve' ? ADAPTER.codex : ADAPTER.claude)
 </script>
 </body>
 </html>

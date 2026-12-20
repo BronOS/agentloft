@@ -11,8 +11,8 @@ window.MOCK = (() => {
   const agents = {
     claude: { label: 'Claude Code', short: 'Claude', glyph: 'C' },
     codex: { label: 'Codex', short: 'Codex', glyph: 'X' },
-    openrouter: { label: 'OpenRouter', short: 'OpenRouter', glyph: 'R' },
-    local: { label: 'Local model', short: 'Local', glyph: 'L' },
+    // A third adapter plugin, installed from the index (Step 3.4; shown with ?kite=…). Its mark is the manifest's.
+    kite: { label: 'Kite', short: 'Kite', glyph: 'K' },
     shell: { label: 'Shell', short: 'Shell', glyph: '$' },
     command: { label: 'Command', short: 'Cmd', glyph: '▸' }
   }
@@ -41,16 +41,16 @@ window.MOCK = (() => {
     },
     t('t8', 'command', 'pnpm dev', 'busy'),
     t('t9', 'command', 'lazygit', 'waiting'),
-    t('t10', 'local', 'scratch', 'waiting', { model: 'qwen3-coder 30B' }),
+    t('t10', 'claude', 'scratch', 'waiting', { model: 'Haiku 5.5' }),
     t('t11', 'claude', 'migrations', 'needs-you', { model: 'Opus 5.5' }),
-    t('t12', 'openrouter', 'api docs', 'busy', { model: 'kimi-k3' }),
+    t('t12', 'codex', 'api docs', 'busy', { model: 'gpt-6.2-sol' }),
     t('t13', 'shell', 'logs', 'waiting'),
     t('t14', 'claude', 'flaky test hunt', 'waiting', { model: 'Sonnet 5.5' }),
     t('t15', 'codex', 'openapi types', 'exited', { model: 'gpt-6.2-sol' }),
     t('t16', 'shell', 'psql', 'waiting'),
     t('t17', 'claude', 'release notes', 'starting', { model: 'Haiku 5.5' }),
     t('t18', 'command', 'pi', 'waiting'),
-    t('t19', 'local', 'triage bot', 'unknown', { model: 'LM Studio · mistral' }),
+    t('t19', 'codex', 'triage bot', 'unknown', { model: 'gpt-6.2-sol' }),
     t('t20', 'claude', 'error budget', 'waiting', { model: 'Opus 5.5' })
   ]
 
@@ -60,7 +60,7 @@ window.MOCK = (() => {
       t('l2', 'command', 'vite', 'busy'),
       t('l3', 'codex', 'a11y pass', 'needs-you', { model: 'gpt-6.2-sol' }),
       t('l4', 'shell', 'zsh', 'waiting'),
-      t('l5', 'local', 'copy ideas', 'waiting', { model: 'llama 4 scout' }),
+      t('l5', 'codex', 'copy ideas', 'waiting', { model: 'gpt-6.2-sol' }),
       t('l6', 'shell', 'storybook', 'busy')
     ],
     tide: [
@@ -81,9 +81,7 @@ window.MOCK = (() => {
     { section: 'Agents' },
     { kind: 'claude', label: 'Claude Code', hint: 'Opus 5.5', key: '⌘T', place: 'tab' },
     { kind: 'codex', label: 'Codex', hint: 'gpt-6.2-sol', place: 'tab' },
-    { kind: 'openrouter', label: 'OpenRouter', hint: 'kimi-k3', place: 'tab' },
-    { kind: 'local', label: 'Local model', hint: 'qwen3-coder 30B', place: 'tab' },
-    { more: true, label: 'Agent and model…', key: '⇧⌘T' },
+    { more: true, label: 'Agent and model…' }, // no key of its own: ⇧⌘T opens this menu (Settings › Keyboard)
     { section: 'Terminal' },
     { kind: 'shell', label: 'Shell', hint: 'zsh', place: 'tab' },
     { kind: 'shell', id: 'quick', label: 'Quick terminal', hint: 'zsh', place: 'overlay', keep: true, key: '⌃`', scope: 'app' },
@@ -188,8 +186,15 @@ window.MOCK = (() => {
       blurb: 'Your inbox in a panel; send a message to an agent.', caps: ['Connect to the mail servers of the accounts you add', 'Keep account passwords in agentloft’s secret store', 'Show notifications'], settings: true },
     { id: 'team', name: 'Team', by: 'agentloft', version: '2.0.1', scope: 'project', icon: 'room', installed: true, on: ['harbor', 'lumen'],
       blurb: 'Rooms where agents and you talk; a lead and members.', caps: ['Send text to agents through the send gate', 'Run rooms'], settings: true },
-    { id: 'reply', name: 'Reply notes', by: 'agentloft', version: '1.0.4', scope: 'app', icon: 'bubble', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
-      blurb: 'A button over the terminal: the agent’s latest reply, to select, note and send back.', caps: ['Read the latest reply of agents in this project', 'Send text to agents through the send gate'], settings: true },
+    // Step 3.4: the bundled plugins. They are listed like any plugin, marked Bundled: they can be turned off, not removed.
+    // The two adapters (one agent each, see adapters below) and Latest reply (agentloft.reply), built on the public API
+    // only: Read and Copy; notes come in a later version.
+    { id: 'agentloft.claude', name: 'Claude Code', by: 'agentloft', version: '2.4.1', scope: 'app', icon: 'term', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'The Claude Code agent: starts it, shows its status, resumes its sessions.', caps: [] },
+    { id: 'agentloft.codex', name: 'Codex', by: 'agentloft', version: '1.12.0', scope: 'app', icon: 'term', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'The Codex agent: starts it in a home of its own, shows its status, resumes its sessions.', caps: [] },
+    { id: 'reply', name: 'Latest reply', by: 'agentloft', version: '1.0.0', scope: 'app', icon: 'note', installed: true, bundled: true, on: ['harbor', 'lumen', 'tide', 'field'],
+      blurb: 'A button on an agent’s terminal: its latest reply, to read and copy.', caps: ['Read the latest reply of agents in this project'], settings: true },
     { id: 'speak', name: 'Speak', by: 'example-labs', version: '0.4.0', scope: 'app', icon: 'mic', installed: true, on: ['harbor', 'lumen', 'tide', 'field'],
       blurb: 'Reads replies aloud.', caps: ['Connect to the voice service you choose', 'Play audio'], settings: true },
     { id: 'picks', name: 'Quick picks', by: 'example-labs', version: '3.1.0', scope: 'app', icon: 'bolt', installed: true, on: ['harbor', 'lumen', 'tide', 'field'], globalOnly: true,
@@ -216,14 +221,31 @@ window.MOCK = (() => {
       blurb: 'Syncs notes to a folder.', caps: ['Write to ~/Sync'] }
   ]
 
-  // Agents come from adapter plugins (ADR 0005).
+  // Agents come from adapter plugins (ADR 0005), one agent each. What the adapter's detect() says: installed, version,
+  // signed in, models, efforts. No providers (D6): which account and endpoint a model runs on is the harness's own
+  // config. Claude and Codex are bundled; Kite stands for any third adapter plugin from the index.
   const adapters = [
-    { id: 'claude', name: 'Claude Code', state: 'ready', note: 'v3.4 · signed in', models: ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], def: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-    { id: 'codex', name: 'Codex', state: 'ready', note: 'v1.12 · signed in', models: ['gpt-6.2-sol', 'gpt-6.2-astra'], def: 'gpt-6.2-sol', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
-    { id: 'openrouter', name: 'OpenRouter', state: 'needs-key', note: 'No API key yet', models: ['kimi-k3', 'deepseek-v4', 'qwen3-max', 'glm-5', 'mistral-large-3'], def: 'kimi-k3' },
-    { id: 'local', name: 'Ollama (local)', state: 'ready', note: 'localhost:11434 · 3 models', models: ['qwen3-coder 30B', 'llama 4 scout', 'gpt-oss 20B'], def: 'qwen3-coder 30B' },
-    { id: 'lms', name: 'LM Studio (local)', state: 'down', note: 'Not running on localhost:1234', models: [], def: '' }
+    { id: 'claude', name: 'Claude Code', program: 'claude', plugin: 'agentloft.claude', by: 'agentloft', bundled: true, version: '2.4.1', cli: '2.1.4', models: ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], def: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'codex', name: 'Codex', program: 'codex', plugin: 'agentloft.codex', by: 'agentloft', bundled: true, version: '1.12.0', cli: '0.98.0', models: ['gpt-6.2-sol', 'gpt-6.2-astra'], def: 'gpt-6.2-sol', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
+    { id: 'kite', name: 'Kite', program: 'kite', plugin: 'example.kite', by: 'example-labs', version: '0.3.0', cli: '1.3.0', models: ['kite-2', 'kite-2 mini'], def: 'kite-2', efforts: null, third: true }
   ]
+  // Each adapter's state, picked by URL for the mock-ups: ?claude=missing&codex=signin, and ?kite=… to have Kite.
+  //   ready: can start. missing: its program is not installed. signin: installed, not signed in (it signs in in its
+  //   own tab). off: its plugin is off in this project. approve: bundled and never approved (asked at first start).
+  //   new (Kite only): installed a moment ago, so its entry is new in the + menu.
+  const q = new URLSearchParams(location.search)
+  const agentState = (id) => {
+    const v = q.get(id)
+    if (id === 'kite') return v == null ? 'absent' : ['missing', 'signin', 'off'].includes(v) ? v : v === 'new' ? 'new' : 'ready'
+    return ['missing', 'signin', 'off', 'approve'].includes(v) ? v : 'ready'
+  }
+  for (const a of adapters) a.state = agentState(a.id)
+  if (adapters[2].state !== 'absent') {
+    plugins.push({ id: 'example.kite', name: 'Kite', by: 'example-labs', version: '0.3.0', scope: 'app', icon: 'term', installed: true, on: ['harbor', 'lumen', 'tide', 'field'], cat: 'Agents',
+      blurb: 'The Kite agent in agentloft: starts it and shows its status.', caps: [] })
+    const i = plusMenu.findIndex((e) => e.more)
+    plusMenu.splice(i, 0, { kind: 'kite', label: 'Kite', hint: 'kite-2', place: 'tab', fresh: adapters[2].state === 'new' })
+  }
 
   const devices = [
     { name: 'This Mac', kind: 'Desktop app', trusted: true, seen: 'now', current: true },
