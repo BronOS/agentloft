@@ -124,7 +124,7 @@ function codexSignedOutClaudeMissing(): () => void {
   rmSync(claude)
   const lines = codexText.split('\n')
   const exec = lines.findIndex((l) => l.startsWith('exec '))
-  lines.splice(exec, 0, 'if [ "$1 $2" = "login status" ]; then echo "Not logged in" >&2; exit 1; fi')
+  lines.splice(exec, 0, 'if [ "$1 $2" = "login status" ]; then echo "Not logged in"; exit 1; fi')
   writeFileSync(codex, lines.join('\n'))
   return () => {
     writeFileSync(claude, claudeText, { mode: 0o755 })
@@ -267,7 +267,7 @@ test('the Send to agent popover: pick, waits, delivered, dropped, refused, no ag
   await untilStatus(owner, tabs['webhook retries']!, 'waiting')
 })
 
-test('tab notices: queued, plugin stopped, no status yet, resuming, did not resume', async ({ context, page }) => {
+test('tab notices: queued, plugin stopped, no status yet, resuming, did not resume', async ({ browser, context, page }) => {
   await signInTrusted(context, page, d)
   // Queued: two texts wait for a working agent.
   await typeLine(owner, tabs['webhook retries']!, 'sleep 60000')
@@ -333,11 +333,16 @@ test('tab notices: queued, plugin stopped, no status yet, resuming, did not resu
 
   // Resuming: right after a restart.
   await mock(page, 'note-resuming', 'main.html?note=resuming')
+  await page.goto(`${d.url}/p/${project}/t/${tabs['scratch']}`)
   await d.restart()
   owner = await d.trusted()
-  // The window's sign-in outlives the restart.
-  await page.goto(`${d.url}/p/${project}/t/${tabs['scratch']}`)
-  await page.screenshot({ path: join(OUT!, 'note-resuming-built.png') })
+  // The daemon wrote a fresh local token at its start: a new window signs in with it.
+  const after = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  const fresh = await after.newPage()
+  await signInTrusted(after, fresh, d)
+  await fresh.goto(`${d.url}/p/${project}/t/${tabs['scratch']}`)
+  await fresh.screenshot({ path: join(OUT!, 'note-resuming-built.png') })
+  await after.close()
 })
 
 test('the latest reply, and a newer one waiting', async ({ context, page }) => {
