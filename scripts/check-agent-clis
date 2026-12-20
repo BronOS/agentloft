@@ -1,0 +1,1422 @@
+#!/usr/bin/env python3
+"""Checks, by hand, the facts agentloft's Claude and Codex adapters rest on, against the real CLIs.
+
+    scripts/check-agent-clis [--only claude|codex] [--claude-model M] [--codex-model SLUG] [--out DIR] [--yes]
+
+Run it by hand, on the Mac and on Linux, in an ordinary terminal: never in tests, CI or a terminal of an agentloft
+daemon. It starts each CLI in a pseudo-terminal, in a throwaway project folder under /tmp, with a logger hook (not
+aloft) that records every hook payload, and drives a few tiny turns (a cheap model, a few cents). It writes:
+
+    <out>/report.md       one line per check: PASS, FAIL, INFO or SKIP, with what it saw
+    <out>/facts.json      the same, plus the raw facts (flags, hook keys, hashes)
+    <out>/fixtures/       the recorded hook payloads, --help, --version and model list texts
+    <out>/screens/        each session's raw terminal output (private: may show your account; never commit)
+
+Run it in a terminal of your own: its questions read /dev/tty.
+
+What it touches outside <out>:
+  - Claude runs with your real HOME, only additive flags, and --setting-sources project (your own hooks and
+    settings stay out). It leaves, in your real HOME: a trust entry for the throwaway folder in ~/.claude.json,
+    the sessions' transcripts under ~/.claude/projects/<the throwaway folder's name>, and their prompts in
+    ~/.claude/history.jsonl.
+  - Codex runs only in throwaway CODEX_HOME folders. Their config.toml is a byte-for-byte copy of
+    ~/.codex/config.toml plus agentloft's tables, which trust only its own hooks.json, never yours. The first
+    commands (--help, debug models, the app-server schema, the hook list) run without your sign-in. Before the
+    first step that signs in, through a link to your ~/.codex/auth.json, it asks you: a token refresh through the
+    link may sign your own codex out (then run codex login). At the end the links are removed.
+  - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
+    and reported as a FAIL.
+
+--claude-bin and --codex-bin point at another program (a stand-in), to test this script itself.
+"""
+
+import argparse
+import base64
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import select
+import shlex
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+import uuid
+import warnings
+
+# The driver forks right after starting its reader threads; the child only execs, so the warning does not apply.
+warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*fork.*")
+
+MARKER = "agentloft-check-token-marker"
+CLAUDE_EVENTS = [
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
+    "Notification", "SubagentStart", "SubagentStop", "Stop", "StopFailure", "Interrupt", "SessionEnd", "Elicitation",
+    "PreCompact",
+]
+CODEX_EVENTS = [
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "SubagentStart",
+    "SubagentStop", "Stop", "Interrupt", "SessionEnd",
+]
+CLAUDE_FLAGS = ["--session-id", "--settings", "--plugin-dir", "--model", "--effort", "--resume", "--restricted",
+                "--strict-mcp-config", "--tools", "--setting-sources", "--permission-mode"]
+CODEX_FLAGS = ["--no-daemon", "--model", "--config", "--sandbox", "--ask-for-approval", "--profile"]
+HOOK_TIMEOUT = 5
+SKILLS = ["test.check.dotted-zebra", "plain-giraffe"]
+ESC = b"\x1b"
+
+# ---------------------------------------------------------------------------------------------------------------
+# The two helper programs the CLIs run: the logger hook and the tool probe. Both record the same facts about where
+# they run (the token, the controlling terminal, the process ancestry), and neither prints anything a CLI reads.
+
+FACTS_PY = r'''
+import json, os, subprocess, sys, time
+
+def ps(pid, field):
+    try:
+        return subprocess.run(["ps", "-o", field + "=", "-p", str(pid)], capture_output=True, text=True,
+                              timeout=3).stdout.strip()
+    except Exception as e:
+        return "error: %s" % e
+
+def facts():
+    chain, pid = [], os.getpid()
+    for _ in range(40):
+        if pid in (0, 1):
+            break
+        chain.append({"pid": pid, "comm": os.path.basename(ps(pid, "comm"))})
+        try:
+            pid = int(ps(pid, "ppid") or "0")
+        except ValueError:
+            break
+    return {
+        "token": os.environ.get("AGENTLOFT_TOKEN") == "%MARKER%",
+        "tokenSet": "AGENTLOFT_TOKEN" in os.environ,
+        "scrub": os.environ.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"),
+        "pid": os.getpid(),
+        "sid": os.getsid(0),
+        "pgid": os.getpgid(0),
+        "tty": ps(os.getpid(), "tty"),
+        "ancestry": chain,
+        "at": time.time_ns(),
+    }
+
+def put(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+'''.replace("%MARKER%", MARKER)
+
+HOOKLOG_PY = r'''
+# Logger hook: <out dir> <event>. Keeps the payload as it came and the facts beside it; prints nothing; exits 0.
+import os, sys, time
+%FACTS%
+try:
+    out, event = sys.argv[1], sys.argv[2]
+    data = b"" if os.isatty(0) else sys.stdin.buffer.read(4 * 1024 * 1024)
+    stamp = "%020d-%s" % (time.time_ns(), event)
+    put(os.path.join(out, stamp + ".meta.json"), json.dumps(facts(), indent=1).encode())
+    put(os.path.join(out, stamp + ".json"), data)
+except Exception:
+    pass
+sys.exit(0)
+'''
+
+TOOLPROBE_PY = r'''
+# Tool probe: <out file> <socket>. Records the facts and whether a unix socket outside the project is reachable.
+import os, socket, sys
+%FACTS%
+f = facts()
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3)
+    s.connect(sys.argv[2])
+    s.sendall(b"probe\n")
+    s.close()
+    f["socket"] = "connected"
+except Exception as e:
+    f["socket"] = "refused: %s" % e
+try:
+    os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+    put(sys.argv[1], json.dumps(f, indent=1).encode())
+    print("PROBE-OK")
+except Exception as e:
+    print("PROBE-WRITE-FAILED %s" % e)
+'''
+
+# ---------------------------------------------------------------------------------------------------------------
+# Results
+
+
+class Report:
+    def __init__(self, out):
+        self.out = out
+        self.steps = []
+        self.facts = {}
+
+    def step(self, name, status, detail=""):
+        detail = redact(str(detail))
+        self.steps.append({"name": name, "status": status, "detail": detail})
+        print("  %-5s %s%s" % (status, name, (": " + detail) if detail else ""), flush=True)
+        self.save()
+
+    def fact(self, key, value):
+        self.facts[key] = value
+        self.save()
+
+    def save(self):
+        lines = ["# check-agent-clis report", "", "Started %s on %s." % (STARTED, sys.platform), "",
+                 "screens/ (each session's raw terminal output) is private: it may show your account, your",
+                 "own hooks and paths. It is never shared or committed; send report.md, facts.json and fixtures/.",
+                 ""]
+        lines += ["- **%s** %s%s" % (s["status"], s["name"], (": " + s["detail"]) if s["detail"] else "")
+                  for s in self.steps]
+        write(os.path.join(self.out, "report.md"), "\n".join(lines) + "\n")
+        write(os.path.join(self.out, "facts.json"),
+              redact(json.dumps({"steps": self.steps, "facts": self.facts}, indent=1, default=str)))
+
+
+def redact(text):
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "<email>", text)
+    return text.replace(os.path.expanduser("~"), "~")
+
+
+def write(path, text, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = text.encode() if isinstance(text, str) else text
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, mode)
+
+
+def run(argv, env=None, timeout=30, cwd=None):
+    """(exit code, or None on a timeout; the output with stderr merged)."""
+    try:
+        p = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired as e:
+        return None, (e.output or b"").decode("utf-8", "replace")
+    except OSError as e:
+        return None, "could not run: %s" % e
+
+
+def ask(question):
+    try:
+        with open("/dev/tty") as tty:
+            sys.stdout.write(question + " [y/N] ")
+            sys.stdout.flush()
+            return tty.readline().strip().lower() in ("y", "yes")
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The pseudo-terminal driver
+
+ANSI = re.compile(
+    rb"\x1b\[[0-9;?<>=!]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[@-Z\\-_]")
+QUERIES = [
+    (re.compile(rb"\x1b\[6n"), b"\x1b[1;1R"),
+    (re.compile(rb"\x1b\[0?c"), b"\x1b[?62;22c"),
+    (re.compile(rb"\x1b\[>0?c"), b"\x1b[>1;10;0c"),
+    (re.compile(rb"\x1b\]10;\?(?:\x07|\x1b\\)"), b"\x1b]10;rgb:dddd/dddd/dddd\x1b\\"),
+    (re.compile(rb"\x1b\]11;\?(?:\x07|\x1b\\)"), b"\x1b]11;rgb:1111/1111/1111\x1b\\"),
+    (re.compile(rb"\x1b\[\?u"), b"\x1b[?0u"),
+]
+PASTE_ON, PASTE_OFF = b"\x1b[?2004h", b"\x1b[?2004l"
+
+
+# What a permission prompt was refused for: reported at the end as a FAIL.
+REFUSED = []
+# The tools whose dialog a step drives itself: their prompt is left alone.
+DIALOG_TOOLS = ("AskUserQuestion", "ExitPlanMode")
+PROBE = {"path": None}
+SHELL_SIGNS = re.compile(r"[;&|\x60$<>()\n\\]")
+
+
+def permission_verdict(payload):
+    """allow: the script's own probe command, alone; leave: a dialog tool a step answers; refuse: anything else."""
+    if payload.get("tool_name") in DIALOG_TOOLS:
+        return "leave"
+    tool_input = payload.get("tool_input")
+    command = None
+    if isinstance(tool_input, dict):
+        command = tool_input.get("command", tool_input.get("cmd"))
+    if isinstance(command, list) and all(isinstance(a, str) for a in command):
+        # ["bash", "-lc", "<line>"] or the program's own argv.
+        command = command[-1] if len(command) == 3 and command[1] in ("-c", "-lc") else " ".join(command)
+    probe = PROBE["path"]
+    if not (probe and isinstance(command, str)):
+        return "refuse"
+    line = command.strip()
+    if line.startswith(probe + " ") and not SHELL_SIGNS.search(line):
+        return "allow"
+    return "refuse"
+
+
+class Session:
+    """One CLI in a pseudo-terminal: its output logged, its terminal queries answered, its hook events read from
+    the logger's folder. tick() answers dialogs: the folder trust question once; a permission prompt for the
+    script's own probe command with the highlighted (first) choice, any other with Esc (refused and reported)."""
+
+    def __init__(self, name, argv, env, cwd, events, screens, rows=40, cols=120):
+        self.name = name
+        self.events = events
+        os.makedirs(events, exist_ok=True)
+        self.raw = bytearray()
+        self.lock = threading.Lock()
+        self.tail = b""
+        self.paste_mode = False
+        self.last_output = time.time()
+        self.trust_answered = False
+        self.answered = set()
+        self.closed = False
+        self.log = open(os.path.join(screens, name + ".log"), "wb")
+        master, slave = os.openpty()
+        self.tty = os.ttyname(slave)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                for fd in (0, 1, 2):
+                    os.dup2(slave, fd)
+                os.close(master)
+                if slave > 2:
+                    os.close(slave)
+                os.chdir(cwd)
+                os.execve(argv[0], argv, env)
+            except Exception as e:
+                os.write(2, ("exec failed: %s\n" % e).encode())
+            os._exit(127)
+        os.close(slave)
+        self.pid = pid
+        self.master = master
+        self.status = None
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        while not self.closed:
+            try:
+                r, _, _ = select.select([self.master], [], [], 0.2)
+            except (OSError, ValueError):
+                return
+            if not r:
+                continue
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.log.write(chunk)
+            self.log.flush()
+            with self.lock:
+                self.raw += chunk
+                self.last_output = time.time()
+                buf = self.tail + chunk
+                for pattern, reply in QUERIES:
+                    for m in pattern.finditer(buf):
+                        if m.end() > len(self.tail):
+                            self.write(reply)
+                on, off = buf.rfind(PASTE_ON), buf.rfind(PASTE_OFF)
+                if on >= 0 or off >= 0:
+                    self.paste_mode = on > off
+                self.tail = buf[-64:]
+
+    def write(self, data):
+        try:
+            os.write(self.master, data)
+        except OSError:
+            pass
+
+    def type_keys(self, text):
+        for ch in text:
+            self.write(ch.encode())
+            time.sleep(0.04)
+
+    def paste(self, text, enter=True):
+        """One write: the bracketed paste, then CR (the way agentloft's send gate delivers)."""
+        self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~" + (b"\r" if enter else b""))
+
+    def size(self):
+        with self.lock:
+            return len(self.raw)
+
+    def text(self, since=0):
+        with self.lock:
+            data = bytes(self.raw[since:])
+        return ANSI.sub(b"", data).decode("utf-8", "replace")
+
+    def alive(self):
+        if self.status is None:
+            try:
+                pid, st = os.waitpid(self.pid, os.WNOHANG)
+                if pid:
+                    self.status = st
+            except ChildProcessError:
+                self.status = 0
+        return self.status is None
+
+    def exit_code(self):
+        if self.status is None:
+            return None
+        if os.WIFEXITED(self.status):
+            return os.WEXITSTATUS(self.status)
+        return -os.WTERMSIG(self.status) if os.WIFSIGNALED(self.status) else self.status
+
+    # hook events --------------------------------------------------------------------------------------------
+    def event_list(self, after=0):
+        out = []
+        for f in sorted(os.listdir(self.events)):
+            if not f.endswith(".json") or f.endswith(".meta.json"):
+                continue
+            stamp, _, event = f[:-5].partition("-")
+            if stamp.isdigit() and int(stamp) > after:
+                out.append((int(stamp), event, os.path.join(self.events, f)))
+        return out
+
+    @staticmethod
+    def load(path):
+        try:
+            with open(path, "rb") as f:
+                payload = json.loads(f.read() or b"null")
+        except ValueError:
+            payload = None
+        try:
+            with open(path[:-5] + ".meta.json") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        return payload if isinstance(payload, dict) else {}, meta
+
+    def find(self, event, after, pred=None):
+        for stamp, name, path in self.event_list(after):
+            if name == event:
+                payload, meta = self.load(path)
+                if pred is None or pred(payload):
+                    return {"at": stamp, "payload": payload, "meta": meta}
+        return None
+
+    def wait_event(self, event, after, timeout, pred=None):
+        return self.wait(lambda: self.find(event, after, pred), timeout)
+
+    def wait(self, cond, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.tick()
+            v = cond()
+            if v:
+                return v
+            if not self.alive():
+                return cond()
+            time.sleep(0.2)
+        return None
+
+    def settle(self, quiet=1.5, most=15):
+        end = time.time() + most
+        while time.time() < end and self.alive():
+            self.tick()
+            with self.lock:
+                idle = time.time() - self.last_output
+            if idle >= quiet:
+                return True
+            time.sleep(0.2)
+        return False
+
+    def tick(self):
+        if not self.trust_answered and re.search(r"(?i)do you trust|trust (the files|this folder|the contents)",
+                                                 self.text(max(0, self.size() - 8000))):
+            self.trust_answered = True
+            time.sleep(0.5)
+            self.write(b"\r")
+        for stamp, name, path in self.event_list():
+            if name == "PermissionRequest" and stamp not in self.answered:
+                self.answered.add(stamp)
+                payload, _ = self.load(path)
+                verdict = permission_verdict(payload)
+                if verdict == "leave":
+                    continue
+                time.sleep(0.8)
+                if verdict == "allow":
+                    self.write(b"\r")
+                else:
+                    self.write(b"\x1b")
+                    REFUSED.append("%s: %s %s" % (self.name, payload.get("tool_name"),
+                                                  json.dumps(payload.get("tool_input"))[:120]))
+
+    def close(self, keys=None, wait=8):
+        if self.closed:
+            return self.exit_code()
+        if keys and self.alive():
+            for k in keys:
+                if isinstance(k, (int, float)):
+                    time.sleep(k)
+                else:
+                    self.write(k)
+            self.wait(lambda: not self.alive(), wait)
+            if not self.alive():
+                self._end()
+                return self.exit_code()
+        if not keys:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                if not self.alive():
+                    break
+                try:
+                    os.killpg(self.pid, sig)
+                except OSError:
+                    pass
+                end = time.time() + 3
+                while time.time() < end and self.alive():
+                    time.sleep(0.1)
+            self._end()
+        return self.exit_code()
+
+    def _end(self):
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        self.closed = True
+        self.reader.join(1)
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+        self.log.close()
+
+
+def turn(s, prompt, word, rep, label, timeout=120):
+    """Pastes a prompt and waits for its turn: whether one write of paste plus CR submitted it, or a second CR."""
+    s.settle()
+    mark = time.time_ns()
+    s.paste(prompt)
+    ups = s.wait_event("UserPromptSubmit", mark, 10)
+    second = False
+    if ups is None and s.alive():
+        second = True
+        s.write(b"\r")
+        ups = s.wait_event("UserPromptSubmit", mark, 10)
+    stop = s.wait_event("Stop", mark, timeout)
+    reply = (stop or {}).get("payload", {}).get("last_assistant_message") or ""
+    events = [e for _, e, _ in s.event_list(mark)]
+    rep.fact(label, {"submitted": ups is not None, "secondEnter": second, "stop": stop is not None,
+                     "reply": reply[:300], "events": events})
+    return {"mark": mark, "ups": ups, "second": second, "stop": stop, "reply": reply, "events": events,
+            "ok": stop is not None and word in reply}
+
+
+def peer_status(facts, s):
+    """Whether a program a CLI ran sits in the CLI's terminal (what the daemon's peer rule reads)."""
+    if not facts:
+        return "FAIL", "no facts recorded"
+    tty = s.tty.replace("/dev/", "")
+    ftty = facts.get("tty", "")
+    in_tty = ftty == tty
+    in_tree = any(p.get("pid") == s.pid for p in facts.get("ancestry", []))
+    detail = "tty %s (the pty is %s), %s the CLI's process tree, session %s" % (
+        ftty or "none", tty, "inside" if in_tree else "outside", facts.get("sid"))
+    if in_tty:
+        return "PASS", detail
+    if in_tree:
+        return "INFO", "only by ancestry: " + detail
+    return "FAIL", detail
+
+
+def has_flag(help_text, flag):
+    return re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text) is not None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Shared setup
+
+
+class Kit:
+    def __init__(self, out):
+        self.out = out
+        self.work = os.path.realpath(os.path.join(out, "work"))
+        self.bin = os.path.join(self.work, "bin")
+        self.proj = os.path.join(self.work, "proj")
+        self.screens = os.path.join(out, "screens")
+        self.fixtures = os.path.join(out, "fixtures")
+        for d in (self.bin, self.proj, self.screens, self.fixtures):
+            os.makedirs(d, exist_ok=True)
+        self.hooklog = os.path.join(self.bin, "hooklog")
+        self.toolprobe = os.path.join(self.bin, "toolprobe")
+        PROBE["path"] = self.toolprobe
+        shebang = "#!%s\n" % sys.executable
+        write(self.hooklog, shebang + HOOKLOG_PY.replace("%FACTS%", FACTS_PY), 0o755)
+        write(self.toolprobe, shebang + TOOLPROBE_PY.replace("%FACTS%", FACTS_PY), 0o755)
+        write(os.path.join(self.proj, "README.md"), "A throwaway folder for agentloft's CLI check.\n")
+        run(["git", "init", "-q", self.proj])
+        # A unix socket outside the project, like the daemon's: does a tool command reach it?
+        self.sock_path = os.path.join(self.work, "s.sock")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.sock_path)
+        self.sock.listen(8)
+        threading.Thread(target=self._accept, daemon=True).start()
+        self.base_env = {k: os.environ[k] for k in ("HOME", "USER", "PATH", "SHELL", "LANG", "TMPDIR")
+                         if k in os.environ}
+        self.base_env["TERM"] = "xterm-256color"
+        self.base_env["AGENTLOFT_TOKEN"] = MARKER
+
+    def _accept(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+                c.close()
+            except OSError:
+                return
+
+    def hook_command(self, events_dir, event):
+        return " ".join(shlex.quote(a) for a in (self.hooklog, events_dir, event))
+
+    def skills(self, root):
+        for name in SKILLS:
+            animal = name.rsplit("-", 1)[-1]
+            write(os.path.join(root, name, "SKILL.md"),
+                  "---\nname: %s\ndescription: A check skill named for the %s. Use it when asked about %ss.\n---\n"
+                  "Answer with the word %s-OK.\n" % (name, animal, animal, animal.upper()))
+
+    def probe_prompt(self, label):
+        out = os.path.join(self.proj, "probe-out", label + ".json")
+        return "%s %s %s" % (self.toolprobe, out, self.sock_path), out
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_fixture(kit, cli, name, text):
+    write(os.path.join(kit.fixtures, cli, name), text)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Claude
+
+
+def claude_checks(kit, rep, args):
+    print("\nClaude Code", flush=True)
+    exe = args.claude_bin or shutil.which("claude")
+    if not exe:
+        rep.step("claude_installed", "SKIP", "claude is not on PATH")
+        return
+    code, version = run([exe, "--version"])
+    save_fixture(kit, "claude", "version.txt", version)
+    rep.step("claude_installed", "INFO", "%s: %s" % (exe, version.strip()))
+    code, help_text = run([exe, "--help"])
+    save_fixture(kit, "claude", "help.txt", help_text)
+    missing = [f for f in CLAUDE_FLAGS if not has_flag(help_text, f)]
+    rep.fact("claude.flags", {f: has_flag(help_text, f) for f in CLAUDE_FLAGS + ["--safe-mode", "--bare"]})
+    rep.step("claude_flags_in_help", "FAIL" if missing else "PASS",
+             ("missing: " + ", ".join(missing)) if missing else "all %d flags" % len(CLAUDE_FLAGS))
+    effort = re.search(r"--effort[^\n]*\n?[^\n]*", help_text)
+    rep.fact("claude.effortHelp", effort.group(0) if effort else None)
+
+    code, out = run([exe, "auth", "status"], env=dict(kit.base_env), timeout=20)
+    shape = None
+    try:
+        shape = sorted(json.loads(out).keys())
+    except (ValueError, AttributeError):
+        pass
+    rep.fact("claude.authStatus", {"exit": code, "jsonKeys": shape,
+                                   "firstLine": redact(out.strip().split("\n")[0][:160])})
+    exists = code is not None and not re.search(r"(?i)unknown (command|option)|did you mean", out)
+    rep.step("claude_auth_status", "INFO",
+             "exists, exit %s, %s" % (code, ("JSON keys " + ", ".join(shape)) if shape else "not JSON")
+             if exists else "not found (exit %s): %s" % (code, redact(out.strip()[:120])))
+
+    plugin_dir = os.path.join(kit.work, "claude-skills", "h0", "agentloft")
+    kit.skills(os.path.join(plugin_dir, "skills"))
+    common = ["--setting-sources", "project", "--permission-mode", "default"]
+
+    def settings(events_dir):
+        hooks = {e: [{"hooks": [{"type": "command", "command": kit.hook_command(events_dir, e),
+                                 "timeout": HOOK_TIMEOUT}]}] for e in CLAUDE_EVENTS}
+        return json.dumps({"hooks": hooks})
+
+    env = dict(kit.base_env, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0")
+
+    # 1. A normal session: hooks, the session id, paste plus CR, a permission prompt, the tool's env and peer.
+    sid = str(uuid.uuid4())
+    ev = os.path.join(kit.fixtures, "claude", "main")
+    argv = [exe, "--session-id", sid, "--settings", settings(ev), "--plugin-dir", plugin_dir,
+            "--model", args.claude_model] + common
+    rep.fact("claude.argv.main", [a if not a.startswith("{") else "<settings json>" for a in argv])
+    s = Session("claude-main", argv, env, kit.proj, ev, kit.screens)
+    try:
+        start = s.wait_event("SessionStart", 0, 60)
+        rep.step("claude_session_start_fires", "PASS" if start else "FAIL",
+                 "" if start else "no SessionStart in 60 s; screen: " + s.text()[-300:])
+        if not start:
+            return
+        got = start["payload"].get("session_id")
+        rep.step("claude_session_id_from_flag", "PASS" if got == sid else "FAIL", "SessionStart says %s" % got)
+        s.settle()
+        rep.step("claude_bracketed_paste_on", "PASS" if s.paste_mode else "FAIL",
+                 "the prompt %s bracketed paste" % ("turned on" if s.paste_mode else "did not turn on"))
+
+        cmd, probe = kit.probe_prompt("claude-tool")
+        t = turn(s, "Run this exact shell command with the Bash tool: %s\nThen reply with exactly: DONE-ONE" % cmd,
+                 "DONE-ONE", rep, "claude.turn.tool")
+        rep.step("claude_paste_and_cr_submits", "PASS" if t["ups"] and not t["second"] else
+                 ("INFO" if t["ups"] else "FAIL"),
+                 "submitted by one write" if t["ups"] and not t["second"] else
+                 ("needed a second CR" if t["ups"] else "no UserPromptSubmit"))
+        perm = s.find("PermissionRequest", t["mark"])
+        rep.step("claude_permission_request_fires", "PASS" if perm else "INFO",
+                 "PermissionRequest for %s" % perm["payload"].get("tool_name") if perm else
+                 "none (the command may not have needed approval); events: %s" % t["events"])
+        rep.step("claude_stop_has_last_assistant_message", "PASS" if t["ok"] else "FAIL",
+                 "reply %r" % t["reply"][:80])
+        facts = read_json(probe)
+        rep.step("claude_token_reaches_tool", "PASS" if facts and facts.get("token") else "FAIL",
+                 ("tool env %s the token" % ("has" if facts.get("token") else "lacks")) if facts else
+                 "the tool probe did not run")
+        st, d = peer_status(facts, s)
+        rep.step("claude_tool_peer_in_its_terminal", st, d)
+        rep.fact("claude.toolFacts", facts)
+        if t["stop"]:
+            meta = t["stop"]["meta"]
+            rep.step("claude_token_reaches_hook", "PASS" if meta.get("token") else "FAIL",
+                     "scrub=%s" % meta.get("scrub"))
+            st, d = peer_status(meta, s)
+            rep.step("claude_hook_peer_in_its_terminal", st, d)
+
+        # 2. A paste sent the moment Stop arrives.
+        mark = time.time_ns()
+        s.paste("Reply with exactly: DONE-TWO")
+        ups = s.wait_event("UserPromptSubmit", mark, 10)
+        stop = s.wait_event("Stop", mark, 90)
+        reply = (stop or {}).get("payload", {}).get("last_assistant_message") or ""
+        rep.step("claude_paste_right_after_stop", "PASS" if ups and "DONE-TWO" in reply else "FAIL",
+                 "submitted %s, reply %r" % (bool(ups), reply[:60]))
+
+        # 3. Skills from --plugin-dir with no plugin.json, one name with dots.
+        t = turn(s, "List the names of every skill available to you, exactly as they are named. "
+                    "Reply with only the names, comma-separated.", "", rep, "claude.turn.skills")
+        rep.step("claude_plugin_dir_without_manifest", "PASS" if "giraffe" in t["reply"] else "FAIL",
+                 "reply %r" % t["reply"][:200])
+        rep.step("claude_skill_name_with_dots", "PASS" if "zebra" in t["reply"] else "FAIL",
+                 "test.check.dotted-zebra %s" % ("listed" if "zebra" in t["reply"] else "not listed"))
+
+        # 4. A dialog tool, then Esc on it.
+        s.settle()
+        mark = time.time_ns()
+        s.paste("Use the AskUserQuestion tool to ask me exactly one question, 'Continue?', with the options "
+                "'yes' and 'no'. Do nothing else.")
+        pre = s.wait_event("PreToolUse", mark, 90, lambda p: p.get("tool_name") == "AskUserQuestion")
+        rep.step("claude_dialog_tool_pre_tool_use", "PASS" if pre else "FAIL",
+                 "PreToolUse(AskUserQuestion) %s" % ("fired" if pre else "never came; events %s" %
+                                                     [e for _, e, _ in s.event_list(mark)]))
+        if pre:
+            s.settle(1.0, 5)
+            esc = time.time_ns()
+            s.write(ESC)
+            s.wait(lambda: s.find("Interrupt", esc) or s.find("Stop", esc), 8)
+            time.sleep(1)
+            rep.step("claude_esc_on_a_dialog", "INFO", "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
+
+        # 5. Esc in a running turn.
+        s.settle()
+        mark = time.time_ns()
+        s.paste("Write the whole numbers from 1 to 800, one per line, and nothing else.")
+        s.wait_event("UserPromptSubmit", mark, 10)
+        time.sleep(3)
+        esc = time.time_ns()
+        s.write(ESC)
+        intr = s.wait_event("Interrupt", esc, 10)
+        time.sleep(1)
+        rep.step("interrupt_on_esc_reports.claude", "PASS" if intr else "FAIL",
+                 "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
+        s.settle()
+        s.type_keys("/exit")
+        s.close([0.5, b"\r"], 10)
+        rep.step("claude_session_end", "INFO", "SessionEnd %s; exit code %s" % (
+            "fired" if s.find("SessionEnd", 0) else "did not fire", s.exit_code()))
+    finally:
+        s.close()
+
+    # 6. Resume: the same id, no model, the same settings.
+    ev = os.path.join(kit.fixtures, "claude", "resume")
+    argv = [exe, "--resume", sid, "--settings", settings(ev), "--plugin-dir", plugin_dir] + common
+    s = Session("claude-resume", argv, env, kit.proj, ev, kit.screens)
+    try:
+        start = s.wait_event("SessionStart", 0, 60)
+        got = (start or {}).get("payload", {})
+        rep.step("claude_resume_same_session", "PASS" if got.get("session_id") == sid else "FAIL",
+                 "SessionStart session %s, source %s" % (got.get("session_id"), got.get("source")))
+        if start:
+            t = turn(s, "Reply with exactly: DONE-THREE", "DONE-THREE", rep, "claude.turn.resume")
+            rep.step("claude_resume_turn", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:60])
+        s.settle()
+        s.type_keys("/exit")
+        s.close([0.5, b"\r"], 10)
+    finally:
+        s.close()
+
+    # 7. Resume of an id that does not exist.
+    ev = os.path.join(kit.fixtures, "claude", "resume-gone")
+    s = Session("claude-resume-gone", [exe, "--resume", str(uuid.uuid4()), "--settings", settings(ev)] + common, env,
+                kit.proj, ev, kit.screens)
+    try:
+        s.wait(lambda: not s.alive(), 25)
+        rep.step("claude_resume_gone", "INFO", "%s; exit %s; says %r" % (
+            "exited" if not s.alive() else "still running after 25 s", s.exit_code(),
+            re.sub(r"\s+", " ", s.text())[-160:]))
+    finally:
+        s.close([b"\x03", 0.5, b"\x03"], 5)
+        s.close()
+
+    # 8. Isolated: --restricted keeps the hooks passed with --settings.
+    ev = os.path.join(kit.fixtures, "claude", "isolated")
+    argv = [exe, "--session-id", str(uuid.uuid4()), "--restricted", "--strict-mcp-config", "--tools",
+            "Read,Grep,Glob", "--settings", settings(ev), "--model", args.claude_model, "--permission-mode", "default"]
+    s = Session("claude-isolated", argv, env, kit.proj, ev, kit.screens)
+    try:
+        start = s.wait_event("SessionStart", 0, 60)
+        rep.step("claude_restricted_keeps_settings_hooks", "PASS" if start else "FAIL",
+                 "SessionStart %s" % ("fired" if start else "never came; screen: " + s.text()[-200:]))
+        if start:
+            t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "claude.turn.isolated")
+            rep.step("claude_restricted_turn", "PASS" if t["ok"] else "FAIL",
+                     "events %s, reply %r" % (t["events"], t["reply"][:60]))
+            if t["stop"]:
+                rep.step("claude_restricted_token_reaches_hook",
+                         "PASS" if t["stop"]["meta"].get("token") else "FAIL", "")
+        s.settle()
+        s.type_keys("/exit")
+        s.close([0.5, b"\r"], 10)
+    finally:
+        s.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Codex
+
+
+class AppServer:
+    """codex app-server over stdio, newline-delimited JSON-RPC: initialize, then requests."""
+
+    def __init__(self, argv, env, log):
+        self.p = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+        self.log = log
+        self.next = 1
+
+    def _send(self, msg):
+        self.log.append({"sent": msg})
+        try:
+            self.p.stdin.write((json.dumps(msg) + "\n").encode())
+            self.p.stdin.flush()
+            return True
+        except OSError:
+            return False
+
+    def request(self, method, params, timeout=20):
+        rid = self.next
+        self.next += 1
+        if not self._send({"id": rid, "method": method, "params": params}):
+            return {"error": {"message": "app-server is gone"}}
+        end = time.time() + timeout
+        while time.time() < end:
+            r, _, _ = select.select([self.p.stdout], [], [], 0.5)
+            if not r:
+                if self.p.poll() is not None:
+                    return {"error": {"message": "app-server exited %s" % self.p.returncode}}
+                continue
+            line = self.p.stdout.readline()
+            if not line:
+                return {"error": {"message": "app-server closed its output"}}
+            try:
+                m = json.loads(line)
+            except ValueError:
+                self.log.append({"unparsed": line.decode("utf-8", "replace")[:500]})
+                continue
+            self.log.append({"got": m})
+            if m.get("id") == rid and ("result" in m or "error" in m):
+                return m
+        return {"error": {"message": "no answer in %d s" % timeout}}
+
+    def notify(self, method):
+        self._send({"method": method})
+
+    def close(self):
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.p.wait(5)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+
+
+def hook_entries(obj, out=None):
+    """Every object in an answer that carries a current hash, wherever the answer nests it."""
+    out = [] if out is None else out
+    if isinstance(obj, dict):
+        if "currentHash" in obj or "current_hash" in obj:
+            out.append(obj)
+        for v in obj.values():
+            hook_entries(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            hook_entries(v, out)
+    return out
+
+
+def entry_key(e):
+    for k in ("key", "stateKey", "state_key", "id"):
+        if isinstance(e.get(k), str):
+            return e[k]
+    return None
+
+
+def entry_hash(e):
+    return e.get("currentHash") or e.get("current_hash")
+
+
+def entry_trust(e):
+    return e.get("trustStatus") or e.get("trust_status")
+
+
+def event_of(e):
+    for k in ("eventName", "event_name", "event", "hookEventName"):
+        if isinstance(e.get(k), str):
+            return e[k]
+    m = re.search(r":([A-Za-z_]+):\d+:\d+$", entry_key(e) or "")
+    return m.group(1) if m else None
+
+
+def hooks_list(exe, home, proj, kit, label, pre=()):
+    """Asks a stdio app-server for the hooks it sees with this home: (entries, error)."""
+    log = []
+    srv = AppServer([exe] + list(pre) + ["app-server"], dict(kit.base_env, CODEX_HOME=home), log)
+    try:
+        init = srv.request("initialize", {"clientInfo": {"name": "agentloft_check", "title": "agentloft check",
+                                                         "version": "0.0.0"}})
+        if "error" in init:
+            return None, "initialize: %s" % init["error"]
+        srv.notify("initialized")
+        answer, tried = None, []
+        for params in ({}, {"cwd": proj}, {"cwds": [proj]}):
+            answer = srv.request("hooks/list", params)
+            tried.append(params)
+            if "result" in answer:
+                break
+        if "result" not in answer:
+            return None, "hooks/list: %s (tried %s)" % (answer.get("error"), tried)
+        return hook_entries(answer["result"]), None
+    finally:
+        srv.close()
+        write(os.path.join(kit.screens, "app-server", label + ".json"), json.dumps(log, indent=1))
+        write(os.path.join(kit.fixtures, "codex", "app-server", label + ".json"),
+              json.dumps(theirs_scrubbed(log, home), indent=1))
+
+
+def codex_hooks_json(kit, events_dir):
+    hooks = {e: [{"hooks": [{"type": "command", "command": kit.hook_command(events_dir, e),
+                             "timeout": HOOK_TIMEOUT}]}] for e in CODEX_EVENTS}
+    return json.dumps({"hooks": hooks}, indent=2) + "\n"
+
+
+def toml_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def ours(e, home):
+    """Whether a hook entry is one of this home's hooks.json: by its key, which names that file however Codex
+    spells the path (/tmp or /private/tmp). The person's own hooks (their config.toml's inline ones) never match."""
+    key = entry_key(e) or ""
+    return ("/codex-homes/%s/hooks.json:" % os.path.basename(home)) in key
+
+
+def theirs_scrubbed(obj, home):
+    """The answer with every hook entry that is not this home's cut to its trust: their commands stay private."""
+    if isinstance(obj, dict):
+        if ("currentHash" in obj or "current_hash" in obj) and not ours(obj, home):
+            return {"theirs": True, "trustStatus": entry_trust(obj)}
+        return {k: theirs_scrubbed(v, home) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [theirs_scrubbed(v, home) for v in obj]
+    return obj
+
+
+def fragment(entries, home):
+    """The tables agentloft merges into the copied config.toml: one trusted hash per hook of this home."""
+    lines = []
+    for e in entries:
+        k = entry_key(e)
+        if k and ours(e, home):
+            lines += ["", "[hooks.state.%s]" % toml_str(k), "trusted_hash = %s" % toml_str(entry_hash(e))]
+    return "\n".join(lines) + "\n"
+
+
+def hash_candidates(hooks_bytes, entry, event):
+    """Ways the hash might come from the content alone; the one that matches tells the adapter how."""
+    cands = {"file": hooks_bytes}
+    try:
+        doc = json.loads(hooks_bytes)
+        group = doc["hooks"][event][0]
+        handler = group["hooks"][0]
+        for name, obj in (("handler", handler), ("group", group)):
+            cands[name + ".compact"] = json.dumps(obj, separators=(",", ":")).encode()
+            cands[name + ".sorted"] = json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
+            cands[name + ".spaced"] = json.dumps(obj).encode()
+        cands["command"] = handler["command"].encode()
+    except (KeyError, IndexError, TypeError, ValueError):
+        pass
+    want = (entry_hash(entry) or "").lower()
+    hits = []
+    for name, data in cands.items():
+        for algo in ("sha256", "sha1", "sha512", "blake2b"):
+            h = hashlib.new(algo, data)
+            forms = {h.hexdigest(), "%s:%s" % (algo, h.hexdigest()), base64.b64encode(h.digest()).decode().lower(),
+                     base64.urlsafe_b64encode(h.digest()).decode().rstrip("=").lower()}
+            if want and want in forms:
+                hits.append("%s(%s)" % (algo, name))
+    return hits
+
+
+def auth_refresh_fact(path):
+    """Only the time of the last refresh and the file's change time: never a token."""
+    try:
+        st = os.stat(path)
+        with open(path) as f:
+            data = json.load(f)
+        return "%s/%d" % (data.get("last_refresh"), int(st.st_mtime))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+QUIT_OTHERS = ("Quit every other Codex first (the codex CLI, the Codex app or IDE extension, the ChatGPT app's\n"
+               "Codex): two sign-in refreshes at once can sign you out.")
+
+
+def codex_checks(kit, rep, args):
+    print("\nCodex", flush=True)
+    exe = args.codex_bin or shutil.which("codex")
+    if not exe:
+        rep.step("codex_installed", "SKIP", "codex is not on PATH")
+        return
+    print(QUIT_OTHERS, flush=True)
+    user_config = os.path.expanduser("~/.codex/config.toml")
+    user_auth = os.path.expanduser("~/.codex/auth.json")
+    person = b""
+    if os.path.exists(user_config):
+        with open(user_config, "rb") as f:
+            person = f.read()
+
+    def make_home(name, copy=True, link=True):
+        home = os.path.join(kit.work, "codex-homes", name)
+        os.makedirs(home, exist_ok=True)
+        if copy and person:
+            write(os.path.join(home, "config.toml"), person)
+        if link and os.path.exists(user_auth):
+            os.symlink(user_auth, os.path.join(home, "auth.json"))
+        kit.skills(os.path.join(home, "skills"))
+        return home
+
+    # Until the person says yes to the sign-in question, nothing runs with ~/.codex: a home with no auth.json.
+    env0 = dict(kit.base_env, CODEX_HOME=make_home("bare", link=False))
+    code, version = run([exe, "--version"], env=env0)
+    save_fixture(kit, "codex", "version.txt", version)
+    rep.step("codex_installed", "INFO", "%s: %s" % (exe, version.strip()))
+    code, help_text = run([exe, "--help"], env=env0)
+    save_fixture(kit, "codex", "help.txt", help_text)
+    code, resume_help = run([exe, "resume", "--help"], env=env0)
+    save_fixture(kit, "codex", "resume-help.txt", resume_help)
+    flags = {f: has_flag(help_text, f) for f in CODEX_FLAGS + ["--dangerously-bypass-hook-trust",
+                                                               "--dangerously-bypass-approvals-and-sandbox"]}
+    rep.fact("codex.flags", flags)
+    rep.fact("codex.resumeFlags", {f: has_flag(resume_help, f) for f in CODEX_FLAGS})
+    missing = [f for f in CODEX_FLAGS if not flags[f]]
+    rep.step("codex_flags_in_help", "FAIL" if missing else "PASS",
+             ("missing: " + ", ".join(missing)) if missing else "all %d flags" % len(CODEX_FLAGS))
+    resume_no_daemon = has_flag(resume_help, "--no-daemon")
+    rep.step("codex_resume_takes_no_daemon", "PASS" if resume_no_daemon else "INFO",
+             "codex resume --help %s --no-daemon" % ("lists" if resume_no_daemon else "does not list"))
+    approvals = re.search(r"--ask-for-approval[\s\S]{0,600}", help_text)
+    atext = approvals.group(0) if approvals else ""
+    rep.fact("codex.approvalHelp", atext)
+    rep.step("codex_on_request_and_never", "PASS" if "on-request" in atext else "FAIL",
+             "on-request %s, never %s, untrusted %s" % tuple(
+                 ("listed" if w in atext else "absent") for w in ("on-request", "never", "untrusted")))
+
+    code, models = run([exe, "debug", "models"], env=env0)
+    save_fixture(kit, "codex", "debug-models.txt", models)
+    slugs = []
+    try:
+        data = json.loads(models)
+        items = data if isinstance(data, list) else data.get("models", [])
+        slugs = [m.get("slug") for m in items if isinstance(m, dict) and m.get("slug")]
+    except (ValueError, AttributeError):
+        pass
+    rep.step("codex_debug_models", "PASS" if slugs else "INFO",
+             ("%d models without a sign-in: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else
+             "exit %s, not JSON without a sign-in; asked again once signed in" % code)
+
+    schema_dir = os.path.join(kit.work, "codex-schema")
+    code, _ = run([exe, "app-server", "generate-json-schema", "--out", schema_dir], env=env0, timeout=60)
+    kept = 0
+    for root, _, files in os.walk(schema_dir):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                with open(p, encoding="utf-8") as fh:
+                    text = fh.read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if re.search(r"(?i)hook|initialize", f + text[:4000]) and len(text) < 400000:
+                save_fixture(kit, "codex", os.path.join("schema", os.path.relpath(p, schema_dir)), text)
+                kept += 1
+    rep.step("codex_app_server_schema", "INFO", "exit %s, kept %d files about hooks" % (code, kept))
+
+
+    def add_config(home, text):
+        path = os.path.join(home, "config.toml")
+        old = b""
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                old = f.read()
+        write(path, old + (b"\n" if old and not old.endswith(b"\n") else b"") + text.encode())
+
+    def trust_project():
+        return "\n[projects.%s]\ntrust_level = \"trusted\"\n" % toml_str(kit.proj)
+
+    # 1. Hook trust: the keys, the hashes, and the hash against the content, with two per-terminal homes.
+    hooks_text = codex_hooks_json(kit, os.path.join(kit.fixtures, "codex", "trust-probe"))
+    save_fixture(kit, "codex", "trust-probe-hooks.json", hooks_text)
+    homes, lists, failed = {}, {}, None
+    for name in ("terminal-a", "terminal-b"):
+        h = make_home(name, link=False)
+        write(os.path.join(h, "hooks.json"), hooks_text)
+        homes[name] = h
+        entries, err = hooks_list(exe, h, kit.proj, kit, "hooks-list-" + name)
+        lists[name] = entries
+        failed = failed or err
+    if failed:
+        rep.step("codex_hooks_list", "FAIL", failed)
+    else:
+        ha_home, hb_home = homes["terminal-a"], homes["terminal-b"]
+        mine = [e for e in lists["terminal-a"] if ours(e, ha_home)]
+        # Only counts and ours: the person's own hooks (their commands) stay out of the facts.
+        rep.fact("codex.hookEntries.a", {"entries": len(lists["terminal-a"]), "ours": [
+            {"key": entry_key(e), "event": event_of(e), "trust": entry_trust(e), "hash": entry_hash(e)} for e in mine]})
+        rep.step("codex_hooks_list", "PASS" if mine else "FAIL", "%d entries, %d ours; trust before: %s" % (
+            len(lists["terminal-a"]), len(mine), sorted({str(entry_trust(e)) for e in mine})))
+        keys = [entry_key(e) for e in mine]
+        rep.fact("codex.hookKeys", keys)
+        rep.step("codex_hook_key_path_form", "INFO", "keys look like %r (the home is %s)" % (keys[:1], ha_home))
+        hits = {str(event_of(e)): hash_candidates(hooks_text.encode(), e, event_of(e)) for e in mine}
+        found = sorted({h for v in hits.values() for h in v})
+        rep.fact("codex.hashCandidates", hits)
+        rep.step("codex_hash_from_content", "PASS" if mine and all(hits.values()) else "FAIL",
+                 ("matches " + ", ".join(found)) if found else
+                 "no candidate matched; the hashes and hooks.json are under fixtures/codex for a closer look")
+        ha = {event_of(e): entry_hash(e) for e in mine}
+        hb = {event_of(e): entry_hash(e) for e in lists["terminal-b"] if ours(e, hb_home)}
+        same = bool(ha) and ha == hb
+        rep.step("codex_hash_same_across_homes", "PASS" if same else "FAIL",
+                 "one hooks.json in two homes gives %s hashes" % ("the same" if same else "different"))
+        for name, h in homes.items():
+            add_config(h, fragment(lists[name], h))
+        after, err = hooks_list(exe, ha_home, kit.proj, kit, "hooks-list-a-trusted")
+        mine_after = [e for e in (after or []) if ours(e, ha_home)]
+        trusted = sorted({str(entry_trust(e)) for e in mine_after})
+        ok = bool(mine_after) and trusted == ["trusted"]
+        rep.step("codex_hooks_state_trusts_per_terminal_home", "PASS" if ok else "FAIL",
+                 err or "trust after the merged tables: %s" % trusted)
+        others = [e for e in (after or []) if not ours(e, ha_home)]
+        rep.step("codex_person_hooks_stay_untrusted",
+                 "PASS" if all(str(entry_trust(e)).lower() != "trusted" for e in others) else "FAIL",
+                 "%d of your own hooks seen: %s" % (len(others), sorted({str(entry_trust(e)) for e in others})))
+        # The profile-file alternative: the tables in <home>/agentloft.config.toml, chosen with -p.
+        hc = make_home("profile", link=False)
+        write(os.path.join(hc, "hooks.json"), hooks_text)
+        first, _ = hooks_list(exe, hc, kit.proj, kit, "hooks-list-profile-before")
+        write(os.path.join(hc, "agentloft.config.toml"), fragment(first or [], hc))
+        results = []
+        for pre in (["-p", "agentloft"], ["--profile", "agentloft"]):
+            entries, err = hooks_list(exe, hc, kit.proj, kit, "hooks-list-profile" + pre[0], pre=pre)
+            mine_p = [e for e in (entries or []) if ours(e, hc)]
+            results.append("%s: %s" % (" ".join(pre), err or sorted({str(entry_trust(e)) for e in mine_p})))
+        rep.step("codex_profile_file_alternative", "INFO", "; ".join(results))
+
+    # 2. Everything after this signs in through the linked auth.json.
+    if not os.path.exists(user_auth):
+        rep.step("codex_live_sessions", "SKIP", "no ~/.codex/auth.json: sign in to codex first")
+        return
+    refresh_before = auth_refresh_fact(user_auth)
+    if not args.yes_auth and not ask(
+            "\nThe next Codex steps sign in through a link to your ~/.codex/auth.json. If Codex refreshes its token\n"
+            "through that link, your own codex may be signed out, and you would run 'codex login' again.\n"
+            + QUIT_OTHERS + "\nGo on with the Codex sessions?"):
+        rep.step("codex_live_sessions", "SKIP", "you chose not to go on")
+        return
+
+    live = make_home("live")
+    env_live = dict(kit.base_env, CODEX_HOME=live)
+    code, _ = run([exe, "login", "status"], env=env_live, timeout=20)
+    rep.step("codex_login_status", "INFO", "exit %s (through the linked auth.json)" % code)
+    if not slugs:
+        code, models = run([exe, "debug", "models"], env=env_live)
+        save_fixture(kit, "codex", "debug-models-signed-in.txt", models)
+        try:
+            data = json.loads(models)
+            items = data if isinstance(data, list) else data.get("models", [])
+            slugs = [m.get("slug") for m in items if isinstance(m, dict) and m.get("slug")]
+        except (ValueError, AttributeError):
+            pass
+        rep.step("codex_debug_models_signed_in", "PASS" if slugs else "FAIL",
+                 ("%d models: %s" % (len(slugs), ", ".join(slugs[:8]))) if slugs else "exit %s, not JSON" % code)
+    model = args.codex_model or next((s for s in slugs if "mini" in s), None)
+    if not model:
+        rep.step("codex_model", "SKIP", "no model with 'mini' in its name; pass --codex-model")
+        return
+    rep.fact("codex.model", model)
+    ev = os.path.join(kit.fixtures, "codex", "main")
+    write(os.path.join(live, "hooks.json"), codex_hooks_json(kit, ev))
+    entries, _ = hooks_list(exe, live, kit.proj, kit, "hooks-list-live")
+    add_config(live, fragment(entries or [], live) + trust_project())
+    env = dict(kit.base_env, CODEX_HOME=live)
+    base = ["-c", "check_for_update_on_startup=false"]
+    argv = [exe, "--no-daemon", "-m", model, "-c", "model_reasoning_effort=low"] + base
+    rep.fact("codex.argv.main", argv)
+    s = Session("codex-main", argv, env, kit.proj, ev, kit.screens)
+    sid = None
+    try:
+        start = s.wait_event("SessionStart", 0, 25)
+        rep.step("codex_session_start_at_launch", "INFO",
+                 "SessionStart %s before the first prompt" % ("fired" if start else "did not fire"))
+        s.settle(2, 20)
+        rep.step("codex_bracketed_paste_on", "PASS" if s.paste_mode else "FAIL",
+                 "the composer %s bracketed paste" % ("turned on" if s.paste_mode else "did not turn on"))
+        cmd, probe = kit.probe_prompt("codex-tool")
+        t = turn(s, "Run this exact shell command: %s\nThen reply with exactly: DONE-ONE" % cmd, "DONE-ONE", rep,
+                 "codex.turn.tool", 180)
+        rep.step("codex_paste_and_cr_submits", "PASS" if t["ups"] and not t["second"] else
+                 ("INFO" if t["ups"] else "FAIL"),
+                 "submitted by one write" if t["ups"] and not t["second"] else
+                 ("needed a second CR" if t["ups"] else "no UserPromptSubmit; screen: " + s.text()[-300:]))
+        if not start:
+            start = s.find("SessionStart", 0)
+            rep.step("codex_session_start_fires", "PASS" if start else "FAIL",
+                     "SessionStart %s" % ("came with the first prompt" if start else "never came"))
+        sid = ((start or t["stop"] or t["ups"] or {}).get("payload") or {}).get("session_id")
+        rep.fact("codex.sessionId", sid)
+        rep.step("codex_stop_has_last_assistant_message", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:80])
+        complaint = re.search(r"(?i)hook[^\n]{0,80}(fail|error|invalid)", s.text())
+        rep.step("codex_silent_hooks_accepted", "FAIL" if complaint else "PASS",
+                 complaint.group(0) if complaint else "no hook error on screen with hooks that print nothing")
+        facts = read_json(probe)
+        rep.fact("codex.toolFacts", facts)
+        rep.step("codex_token_in_tool_env", "INFO", ("the tool env %s the token" % (
+            "has" if facts.get("token") else "lacks")) if facts else "the tool probe did not run or could not write")
+        st, d = peer_status(facts, s)
+        rep.step("codex_tool_peer_is_its_agent", st, d)
+        rep.step("codex_sandbox_reaches_socket", "INFO", facts.get("socket") if facts else "no facts")
+        if t["stop"]:
+            st, d = peer_status(t["stop"]["meta"], s)
+            rep.step("codex_hook_peer_is_its_agent", st, d)
+        mark = time.time_ns()
+        s.paste("Reply with exactly: DONE-TWO")
+        ups = s.wait_event("UserPromptSubmit", mark, 10)
+        stop = s.wait_event("Stop", mark, 120)
+        reply = (stop or {}).get("payload", {}).get("last_assistant_message") or ""
+        rep.step("codex_paste_right_after_stop", "PASS" if ups and "DONE-TWO" in reply else "FAIL",
+                 "submitted %s, reply %r" % (bool(ups), reply[:60]))
+        t = turn(s, "List the names of every skill available to you, exactly as they are named. "
+                    "Reply with only the names, comma-separated.", "", rep, "codex.turn.skills", 120)
+        rep.step("codex_skills_in_home", "PASS" if "giraffe" in t["reply"] else "FAIL", "reply %r" % t["reply"][:200])
+        rep.step("codex_skill_name_with_dots", "PASS" if "zebra" in t["reply"] else "FAIL",
+                 "test.check.dotted-zebra %s" % ("listed" if "zebra" in t["reply"] else "not listed"))
+        s.settle()
+        mark = time.time_ns()
+        s.paste("Write the whole numbers from 1 to 800, one per line, and nothing else.")
+        s.wait_event("UserPromptSubmit", mark, 10)
+        time.sleep(4)
+        esc = time.time_ns()
+        s.write(ESC)
+        intr = s.wait_event("Interrupt", esc, 10)
+        time.sleep(1)
+        rep.step("interrupt_on_esc_reports.codex", "PASS" if intr else "FAIL",
+                 "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
+        s.settle()
+        s.close([b"\x03", 0.6, b"\x03"], 10)
+    finally:
+        s.close()
+
+    # 3. Resume in the same home as core keeps it: its own names made again, what Codex wrote kept.
+    if sid:
+        ev = os.path.join(kit.fixtures, "codex", "resume")
+        write(os.path.join(live, "hooks.json"), codex_hooks_json(kit, ev))
+        write(os.path.join(live, "config.toml"), person)
+        entries, _ = hooks_list(exe, live, kit.proj, kit, "hooks-list-resume")
+        add_config(live, fragment(entries or [], live) + trust_project())
+        if resume_no_daemon:
+            argv = [exe, "resume", sid, "--no-daemon"] + base
+        else:
+            argv = [exe, "--no-daemon", "resume", sid] + base
+        rep.fact("codex.argv.resume", argv)
+        s = Session("codex-resume", argv, env, kit.proj, ev, kit.screens)
+        try:
+            t = turn(s, "Reply with exactly: DONE-THREE", "DONE-THREE", rep, "codex.turn.resume", 120)
+            got = s.find("SessionStart", 0) or t["ups"] or {}
+            got_sid = (got.get("payload") or {}).get("session_id")
+            rep.step("codex_resume_same_session", "PASS" if got_sid == sid else "FAIL",
+                     "session %s, source %s" % (got_sid, (got.get("payload") or {}).get("source")))
+            rep.step("codex_resume_turn", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:60])
+            s.settle()
+            s.close([b"\x03", 0.6, b"\x03"], 10)
+        finally:
+            s.close()
+        argv = [exe, "resume", str(uuid.uuid4())] + (["--no-daemon"] if resume_no_daemon else []) + base
+        s = Session("codex-resume-gone", argv, env, kit.proj, os.path.join(kit.fixtures, "codex", "resume-gone"),
+                    kit.screens)
+        try:
+            s.wait(lambda: not s.alive(), 25)
+            rep.step("codex_resume_gone", "INFO", "%s; exit %s; says %r" % (
+                "exited" if not s.alive() else "still running after 25 s", s.exit_code(),
+                re.sub(r"\s+", " ", s.text())[-160:]))
+        finally:
+            s.close([b"\x03", 0.6, b"\x03"], 5)
+            s.close()
+
+    # 4. Isolated: links only, the tables make config.toml, a read-only sandbox, approvals on request.
+    iso = make_home("isolated", copy=False)
+    ev = os.path.join(kit.fixtures, "codex", "isolated")
+    write(os.path.join(iso, "hooks.json"), codex_hooks_json(kit, ev))
+    entries, _ = hooks_list(exe, iso, kit.proj, kit, "hooks-list-isolated")
+    add_config(iso, fragment(entries or [], iso) + trust_project())
+    argv = [exe, "--no-daemon", "-m", model, "-c", "model_reasoning_effort=low", "-s", "read-only", "-a",
+            "on-request"] + base
+    s = Session("codex-isolated", argv, dict(kit.base_env, CODEX_HOME=iso), kit.proj, ev, kit.screens)
+    try:
+        t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "codex.turn.isolated", 120)
+        rep.step("codex_isolated_hooks_fire", "PASS" if t["ok"] else "FAIL",
+                 "events %s, reply %r" % (t["events"], t["reply"][:60]))
+        s.settle()
+        s.close([b"\x03", 0.6, b"\x03"], 10)
+    finally:
+        s.close()
+
+    # 5. The linked auth.json after all of it.
+    link = os.path.join(live, "auth.json")
+    intact = os.path.islink(link) and os.path.realpath(link) == os.path.realpath(user_auth)
+    after = auth_refresh_fact(user_auth)
+    # The person's own codex, with its own home: is it still signed in?
+    code, _ = run([exe, "login", "status"], env=dict(kit.base_env), timeout=20)
+    refreshed = after != refresh_before
+    if not intact or (refreshed and code != 0):
+        status = "FAIL"
+    elif refreshed:
+        status = "PASS"
+    else:
+        status = "INFO"
+    rep.step("auth_link_survives_refresh", status,
+             "the link is %s; a refresh %s during the run (%s -> %s); your own codex login status exits %s%s" % (
+                 "intact" if intact else "replaced by a file", "happened" if refreshed else "did not happen",
+                 refresh_before, after, code, "" if refreshed else "; inconclusive: nothing was refreshed"))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+
+STARTED = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def unlink_auth_links(kit, rep):
+    """Removes the links to ~/.codex/auth.json. One Codex replaced with a file may hold the newest sign-in: it stays,
+    with how to put it back."""
+    root = os.path.join(kit.work, "codex-homes")
+    removed, replaced = 0, []
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        p = os.path.join(root, name, "auth.json")
+        if os.path.islink(p):
+            os.unlink(p)
+            removed += 1
+        elif os.path.isfile(p):
+            replaced.append(p)
+    if not removed and not replaced:
+        return
+    for p in replaced:
+        print("\nCodex replaced the link %s with a file: it may hold your newest sign-in. If your own codex is\n"
+              "signed out, put it back: cp %s ~/.codex/auth.json (then delete it)." % (p, shlex.quote(p)), flush=True)
+    rep.step("codex_auth_links_removed", "FAIL" if replaced else "PASS",
+             "%d links removed%s" % (removed, ("; left as files (copy one back to ~/.codex/auth.json if your codex "
+                                               "is signed out, then delete it): " + ", ".join(replaced))
+                                     if replaced else ""))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--only", choices=["claude", "codex"])
+    p.add_argument("--claude-model", default="claude-haiku-5-5")
+    p.add_argument("--codex-model")
+    p.add_argument("--out")
+    p.add_argument("--yes", action="store_true", help="skip the first question (never the auth.json one)")
+    p.add_argument("--claude-bin", help=argparse.SUPPRESS)
+    p.add_argument("--codex-bin", help=argparse.SUPPRESS)
+    p.add_argument("--yes-auth", action="store_true", help=argparse.SUPPRESS)
+    args = p.parse_args()
+    # Only when every CLI that runs is a stand-in may the checks below be skipped.
+    running = [c for c in ("claude", "codex") if args.only in (None, c)]
+    all_stand_in = all(getattr(args, c + "_bin") for c in running)
+    for name in ("AGENTLOFT_TOKEN", "AGENTLOFT_DATA_DIR", "CI"):
+        if os.environ.get(name) and not all_stand_in:
+            sys.exit("check-agent-clis: %s is set: run this in an ordinary terminal, never in an agentloft "
+                     "terminal, a test or CI." % name)
+    if args.yes_auth and not all_stand_in:
+        sys.exit("check-agent-clis: --yes-auth is only for a run where every CLI is a stand-in")
+    out = args.out or "/tmp/agent-cli-check-%s" % datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    os.makedirs(out, mode=0o700)
+    out = os.path.realpath(out)
+    print(__doc__.split("\n\n")[0])
+    touches = __doc__[__doc__.index("Run it in a terminal of your own"):__doc__.index("--claude-bin and --codex-bin")]
+    print("\n" + touches.rstrip() + "\n")
+    print("Results go to %s." % out)
+    what = {"claude": "Claude Code", "codex": "Codex"}.get(args.only, "Claude Code and Codex")
+    if not args.yes and not ask("It runs %s with tiny prompts (a few cents). Go on?" % what):
+        sys.exit(1)
+    rep = Report(out)
+    kit = Kit(out)
+    rep.fact("platform", sys.platform)
+    try:
+        if args.only in (None, "claude"):
+            claude_checks(kit, rep, args)
+        if args.only in (None, "codex"):
+            codex_checks(kit, rep, args)
+    except KeyboardInterrupt:
+        rep.step("interrupted", "FAIL", "stopped by Ctrl-C")
+    finally:
+        kit.sock.close()
+        unlink_auth_links(kit, rep)
+    rep.step("permission_prompts_only_for_the_probe", "FAIL" if REFUSED else "PASS",
+             ("refused: " + "; ".join(REFUSED)) if REFUSED else "every prompt answered was the probe's")
+    counts = {}
+    for st in rep.steps:
+        counts[st["status"]] = counts.get(st["status"], 0) + 1
+    print("\n%s. Report: %s/report.md" % (", ".join("%d %s" % (n, k) for k, n in sorted(counts.items())), out))
+    print("Send report.md, facts.json and fixtures/ to whoever asked for the run. screens/ and work/ (copies of your\n"
+          "config) are private: never send or commit them.")
+
+
+if __name__ == "__main__":
+    main()

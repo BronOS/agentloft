@@ -11,6 +11,7 @@ import type { CloseHow, RevealOptions, ViewClosed, ViewHandle, ViewInstance } fr
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
 import type { PlacementInfo, ViewInstanceInfo } from "../../../sdk/src/plugin.gen.ts";
 import { bad, branded, checkMessage, type Host, needFrom, outcome, type Router, toError, watchState } from "./host.ts";
+import type { OutcomeRoutes } from "./agents.ts";
 
 const HOSTS: readonly string[] = ["tab", "zone", "slot", "overlay", "settings"];
 
@@ -20,7 +21,7 @@ type Live = { instance: InstanceId; placement: PlacementId; view: string; from: 
 
 type MessageHandler = (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>;
 
-export function views(host: Host, router: Router): Views {
+export function views(host: Host, router: Router, outcomes: OutcomeRoutes): Views {
   const live = new Map<InstanceId, Live>();
   const placementView = new Map<PlacementId, string>();
   const onMessage = new Map<string, MessageHandler>();
@@ -230,9 +231,12 @@ export function views(host: Host, router: Router): Views {
       onSendText.set(view, handler);
       return host.register(() => onSendText.delete(view));
     },
-    onSendOutcome(_view: string, _handler: (outcome: SendOutcome) => void): Registration {
-      // Agents come in a later version: nothing calls it yet.
-      return host.register(() => {});
+    onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration {
+      if (outcomes.byView.has(view)) throw bad(`the view ${view} has an outcome handler already: dispose it first`);
+      outcomes.byView.set(view, handler);
+      return host.register(() => {
+        if (outcomes.byView.get(view) === handler) outcomes.byView.delete(view);
+      });
     },
   };
 }

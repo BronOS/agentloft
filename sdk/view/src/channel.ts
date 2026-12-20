@@ -89,7 +89,13 @@ type Outgoing =
   | { t: 'dirty'; dirty: boolean }
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
-  | { t: 'act'; id: number; act: { kind: 'open'; url: string } | { kind: 'copy'; text: string } }
+  | { t: 'act'; id: number; act: Act }
+
+/** What the window does for the page: open a link, copy text, or open the "Send to agent" popover. */
+type Act =
+  | { kind: 'open'; url: string }
+  | { kind: 'copy'; text: string }
+  | { kind: 'sendToAgent'; text?: string; to?: number }
 
 class Listeners<T extends unknown[]> {
   #all: ((...args: T) => unknown)[] = []
@@ -346,7 +352,7 @@ export function createView(env: Env): View {
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
 
-  const act = (a: { kind: 'open'; url: string } | { kind: 'copy'; text: string }): Promise<void> => {
+  const act = (a: Act): Promise<void> => {
     const id = nextId++
     return new Promise<void>((resolve, reject) => {
       acts.set(id, { resolve, reject })
@@ -480,8 +486,20 @@ export function createView(env: Env): View {
         return putBlob(env.fetch, init!.blob, data, options)
       },
     },
-    sendToAgent(_options?: SendToAgentOptions) {
-      return Promise.reject(new AgentloftError('unavailable', 'sending to an agent comes in a later version', { reason: 'notBuilt' }))
+    sendToAgent(options?: SendToAgentOptions) {
+      const text = options?.text
+      const to = options?.to
+      if (text !== undefined && typeof text !== 'string') {
+        return Promise.reject(new AgentloftError('badParams', 'sendToAgent: text must be a string'))
+      }
+      if (text !== undefined && new TextEncoder().encode(text).length > MAX_MESSAGE) {
+        return Promise.reject(new AgentloftError('limited', 'sendToAgent: at most 1 MiB of text', { reason: 'tooBig' }))
+      }
+      if (to !== undefined && !(Number.isSafeInteger(to) && to > 0)) {
+        return Promise.reject(new AgentloftError('badParams', "sendToAgent: to is an agent's terminal"))
+      }
+      // The window answers `done` on Send, or `done` with `cancelled` when the person closes the popover.
+      return act({ kind: 'sendToAgent', ...(text === undefined ? {} : { text }), ...(to === undefined ? {} : { to }) })
     },
   }
 

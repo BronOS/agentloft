@@ -3,18 +3,31 @@
 
 import { AgentloftError, type Disposable, type From, type Rpc } from "./rpc.ts";
 
+/** An agent adapter's side (`definePlugin({ agent })`); every function is the plugin's, so each may be missing. */
+export type AgentAdapter = {
+  detect?(): unknown;
+  launch?(input: unknown): unknown;
+  resume?(input: unknown): unknown;
+  onHook?(input: unknown): unknown;
+  trusted?(folder: string): unknown;
+  latestReply?(input: unknown): unknown;
+};
+
 /** What a plugin's `main` default-exports (`definePlugin` returns it). */
 export type PluginDefinition = {
   activate(ctx: unknown): unknown;
   deactivate?(reason: string, signal: AbortSignal): unknown;
   check?(from: From | undefined): { ok: boolean; message?: string } | Promise<{ ok: boolean; message?: string }>;
   setup?(step: string, from: From | undefined): unknown;
+  agent?: AgentAdapter;
 };
 
 /** How long `activate` and `check` may take, and `deactivate` within the stop call's grace. */
 export const ACTIVATE_MS = 10_000;
 export const CHECK_MS = 10_000;
 export const DEACTIVATE_MS = 5_000;
+/** How long an adapter's `onHook` may take before its hook is answered with nothing. */
+export const HOOK_MS = 1_500;
 
 /** Marks a stderr line as the plugin's own log entry (`ctx.log`), told apart from what else reaches stderr: the
  * record separator, which the daemon strips, recording the source as `log`. */
@@ -103,5 +116,76 @@ export function install(rpc: Rpc, def: PluginDefinition, release: () => void | P
     const setup = def.setup;
     if (!setup) throw new AgentloftError("unavailable", "this plugin has no setup steps");
     return (await setup.call(def, String(step), from)) ?? {};
+  });
+  installAgent(rpc, def);
+}
+
+/** A session id as core takes it: no leading `-`, since a CLI may take it as a positional argument. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** The statuses an adapter reports; starting, exited and unknown are core's own. */
+const REPORTED = new Set(["busy", "waiting", "needsYou"]);
+const TITLE_CHARS = 200;
+
+/**
+ * What a hook means, and nothing else: the answer carries no text, so nothing an adapter writes reaches the agent
+ * through a hook. A field of the wrong shape is left out.
+ */
+export function hookAnswer(answer: unknown): { status?: string; sessionId?: string; title?: string } {
+  if (answer === null || typeof answer !== "object") return {};
+  const a = answer as Record<string, unknown>;
+  const out: { status?: string; sessionId?: string; title?: string } = {};
+  if (typeof a.status === "string" && REPORTED.has(a.status)) out.status = a.status;
+  if (typeof a.sessionId === "string" && SESSION_ID.test(a.sessionId)) out.sessionId = a.sessionId;
+  if (typeof a.title === "string") out.title = Array.from(a.title).slice(0, TITLE_CHARS).join("");
+  return out;
+}
+
+/** The daemon's calls to an agent adapter. Without `definePlugin({ agent })`, or without the function a call needs,
+ * the call answers `unavailable`; a missing `trusted` answers false. */
+function installAgent(rpc: Rpc, def: PluginDefinition): void {
+  const adapter = () => def.agent ?? null;
+  const need = <K extends keyof AgentAdapter>(name: K): NonNullable<AgentAdapter[K]> => {
+    const fn = adapter()?.[name];
+    if (typeof fn !== "function") {
+      throw new AgentloftError("unavailable", `this plugin's agent adapter has no ${name}`, { reason: "noHandler" });
+    }
+    return (fn as (...args: unknown[]) => unknown).bind(adapter()) as NonNullable<AgentAdapter[K]>;
+  };
+  rpc.handle("agent.detect", async () => await need("detect")());
+  rpc.handle("agent.launch", async (payload) => await need("launch")(payload));
+  rpc.handle("agent.resume", async (payload) => await need("resume")(payload));
+  rpc.handle("agent.reply", async (payload) => (await need("latestReply")(payload)) ?? null);
+  // An error or a missing function reads as untrusted.
+  rpc.handle("agent.trusted", async (payload) => {
+    const fn = adapter()?.trusted;
+    if (typeof fn !== "function") return false;
+    try {
+      const { folder } = (payload ?? {}) as { folder?: unknown };
+      return (await fn.call(adapter(), String(folder))) === true;
+    } catch (e) {
+      log("warn", "trusted failed; read as untrusted:", e);
+      return false;
+    }
+  });
+  // A hook must never hold the agent up: an adapter that throws, or takes longer than HOOK_MS (or the call's own
+  // deadline), answers nothing, and core goes on.
+  rpc.handle("agent.hook", async (payload, _from, signal) => {
+    const fn = need("onHook");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), HOOK_MS);
+      signal.addEventListener("abort", () => resolve(undefined), { once: true });
+    });
+    try {
+      const work = Promise.resolve().then(() => fn(payload));
+      work.catch(() => {});
+      const answer = await Promise.race([work, late]);
+      return hookAnswer(answer);
+    } catch (e) {
+      log("warn", "onHook failed; the hook is answered with nothing:", e);
+      return {};
+    } finally {
+      clearTimeout(timer);
+    }
   });
 }

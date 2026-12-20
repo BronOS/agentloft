@@ -396,8 +396,6 @@ describe('ctx', () => {
 
   it('reserved_namespaces_are_unavailable', T, async () => {
     const { ctx } = setup()
-    // Agents answer as a reserved namespace until they are built.
-    await rejectsWith(ctx.agents.kinds(), 'unavailable', 'reserved')
     await rejectsWith((ctx.rooms as Record<string, () => Promise<unknown>>)['join']!(), 'unavailable', 'reserved')
   })
 
