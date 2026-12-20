@@ -1,0 +1,583 @@
+//! The agents' status: one precedence for every window and guest, from what core knows of each tab's run and what its
+//! adapter last reported. Core holds an agent's adapter running while the agent runs ([`HoldKind::Agent`]), follows
+//! the adapter's backend ([`Readiness`]), and drops the sends a plugin may no longer make.
+//!
+//! Locks: [`Agents`]'s own lock is a leaf. Nothing outside it (the records, the gate, the backends, the viewers'
+//! callback) is called while it is held: the state is read or changed under it, then it is released, then they are
+//! told.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::Duration;
+
+use agentloft_protocol::{
+    AgentNote, AgentStatus, DropReason, HostState, PluginId, PluginScope, ProjectId, SessionId, TabAgent, TerminalId,
+};
+
+use super::hook::Queue;
+use super::{AgentClaim, Effective, Gate, unclaimed};
+use crate::access::Resolved;
+use crate::plugins::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry};
+use crate::ports::{Model, Records};
+
+/// How an adapter's backend is doing, as its agents' status shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Readiness {
+    /// Running, or not running and free to start on the next hook.
+    #[default]
+    Ready,
+    /// Restarting after a crash, or stopping.
+    Restarting,
+    /// Crashed too often: started again only by the person.
+    Failed,
+    /// Turned off where the agent runs, or removed.
+    Off,
+}
+
+/// What the precedence reads about one tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Its run exited or was stopped, or none started (a tab whose folder is missing starts nothing).
+    pub ended: bool,
+    pub resuming: bool,
+    /// An adapter claims it.
+    pub claimed: bool,
+    pub adapter: Readiness,
+    /// Hooks held while the adapter was away are still being replayed.
+    pub replaying: bool,
+    /// No report within its time after the spawn.
+    pub silent: bool,
+    /// The gate delivered a text and the adapter has not reported since.
+    pub core_busy: bool,
+    /// The adapter's last report.
+    pub report: Option<AgentStatus>,
+}
+
+/// What a tab shows, and whether it is the adapter's own report (which re-arms the gate).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub status: AgentStatus,
+    pub why: Option<AgentNote>,
+    pub adapter_report: bool,
+}
+
+/// The one precedence: the first rule that matches wins.
+pub fn precedence(f: &Facts) -> Shown {
+    let core = |status, why| Shown { status, why, adapter_report: false };
+    if f.ended {
+        return core(AgentStatus::Exited, None);
+    }
+    if f.resuming {
+        return core(AgentStatus::Starting, Some(AgentNote::Resuming));
+    }
+    if !f.claimed {
+        return core(AgentStatus::Unknown, Some(AgentNote::NoAdapter));
+    }
+    match f.adapter {
+        Readiness::Ready => {}
+        Readiness::Restarting => return core(AgentStatus::Unknown, Some(AgentNote::AdapterRestarting)),
+        Readiness::Failed => return core(AgentStatus::Unknown, Some(AgentNote::AdapterFailed)),
+        Readiness::Off => return core(AgentStatus::Unknown, Some(AgentNote::AdapterOff)),
+    }
+    if f.replaying {
+        return core(AgentStatus::Unknown, Some(AgentNote::Replaying));
+    }
+    if f.silent {
+        return core(AgentStatus::Unknown, Some(AgentNote::NoStatusYet));
+    }
+    if f.core_busy {
+        return core(AgentStatus::Busy, None);
+    }
+    match f.report {
+        Some(status) => Shown { status, why: None, adapter_report: true },
+        None => core(AgentStatus::Starting, None),
+    }
+}
+
+/// What the status needs of the gate.
+pub trait GatePort: Send + Sync {
+    fn report(&self, id: TerminalId, run: u32, eff: Effective);
+    fn drop_all(&self, id: TerminalId, why: DropReason);
+    fn drop_sender(&self, plugin: &PluginId, why: DropReason);
+    fn queued(&self, id: TerminalId) -> u16;
+}
+
+impl GatePort for Gate {
+    fn report(&self, id: TerminalId, run: u32, eff: Effective) {
+        Gate::report(self, id, run, eff)
+    }
+    fn drop_all(&self, id: TerminalId, why: DropReason) {
+        Gate::drop_all(self, id, why)
+    }
+    fn drop_sender(&self, plugin: &PluginId, why: DropReason) {
+        Gate::drop_sender(self, plugin, why)
+    }
+    fn queued(&self, id: TerminalId) -> u16 {
+        Gate::queued(self, id)
+    }
+}
+
+/// What the status needs of the tabs' records.
+pub trait Tabs: Send + Sync {
+    /// The agent claim of a tab.
+    fn claim(&self, id: TerminalId) -> Option<AgentClaim>;
+    /// The project a tab is in.
+    fn project(&self, id: TerminalId) -> Option<ProjectId>;
+    fn set_session(&self, id: TerminalId, run: u32, session: SessionId);
+    /// The program's own title.
+    fn set_title(&self, id: TerminalId, title: String);
+}
+
+/// The daemon's tabs: the records and the model.
+pub struct ModelTabs {
+    pub records: Arc<dyn Records>,
+    pub model: Arc<dyn Model>,
+}
+
+impl Tabs for ModelTabs {
+    fn claim(&self, id: TerminalId) -> Option<AgentClaim> {
+        self.records.claim(id)
+    }
+    fn project(&self, id: TerminalId) -> Option<ProjectId> {
+        match self.model.resolve(&agentloft_protocol::Target::Terminal(id)) {
+            Some(Resolved::Terminal { project, .. }) => Some(project),
+            _ => None,
+        }
+    }
+    fn set_session(&self, id: TerminalId, run: u32, session: SessionId) {
+        self.records.set_session(id, run, session)
+    }
+    fn set_title(&self, id: TerminalId, title: String) {
+        self.records.set_program_title(id, title)
+    }
+}
+
+/// Writes a line in an adapter's log.
+pub type Note = Arc<dyn Fn(&PluginId, &str) + Send + Sync>;
+
+/// What [`Agents`] works with, given once the daemon has built it.
+pub struct AgentsWiring {
+    pub tabs: Arc<dyn Tabs>,
+    pub hosts: Arc<dyn Hosts>,
+    pub registry: Arc<dyn Registry>,
+    pub gate: Arc<dyn GatePort>,
+    /// A tab's agent changed: tell its viewers.
+    pub changed: Arc<dyn Fn(TerminalId) + Send + Sync>,
+    /// A line in an adapter's log.
+    pub note: Note,
+    /// How long after its spawn a run with no report shows `unknown`.
+    pub no_status: Duration,
+    /// Core's own limit on one hook's call to the adapter.
+    pub hook_wait: Duration,
+}
+
+pub(super) struct Wired {
+    pub(super) w: AgentsWiring,
+    pub(super) me: Weak<Agents>,
+}
+
+/// One tab's run, as the status knows it.
+pub(super) struct Tab {
+    pub(super) run: u32,
+    pub(super) claim: AgentClaim,
+    pub(super) key: HostKey,
+    pub(super) project: ProjectId,
+    pub(super) report: Option<AgentStatus>,
+    pub(super) core_busy: bool,
+    pub(super) ended: bool,
+    pub(super) timed_out: bool,
+    pub(super) replaying: bool,
+    pub(super) queue: Queue,
+    pub(super) hold: Option<HoldGuard>,
+}
+
+/// Lines logged once (per adapter and value), and at most so many of them.
+#[derive(Default)]
+pub(super) struct Once(HashSet<(PluginId, String)>);
+
+const ONCE_CAP: usize = 256;
+
+impl Once {
+    /// True the first time: the line is to be written.
+    pub(super) fn first(&mut self, plugin: &PluginId, what: &str) -> bool {
+        self.0.len() < ONCE_CAP && self.0.insert((plugin.clone(), what.to_string()))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Inner {
+    pub(super) tabs: HashMap<TerminalId, Tab>,
+    pub(super) ready: HashMap<HostKey, Readiness>,
+    pub(super) resuming: HashSet<TerminalId>,
+    /// The plugins that may send to agents now.
+    senders: Option<HashSet<PluginId>>,
+    pub(super) once: Once,
+}
+
+impl Inner {
+    pub(super) fn readiness(&self, key: &HostKey) -> Readiness {
+        self.ready.get(key).copied().unwrap_or_default()
+    }
+
+    pub(super) fn facts(&self, id: TerminalId) -> Option<Facts> {
+        let tab = self.tabs.get(&id)?;
+        Some(Facts {
+            ended: tab.ended,
+            resuming: self.resuming.contains(&id),
+            claimed: true,
+            adapter: self.readiness(&tab.key),
+            replaying: tab.replaying,
+            silent: tab.timed_out && tab.report.is_none(),
+            core_busy: tab.core_busy,
+            report: tab.report,
+        })
+    }
+}
+
+/// The agents' status, one precedence for every window and guest. Until [`Agents::wire`], it knows no agent.
+#[derive(Default)]
+pub struct Agents {
+    pub(super) wired: OnceLock<Wired>,
+    pub(super) inner: Mutex<Inner>,
+}
+
+/// Which backend serves an adapter's agents in a project.
+pub fn adapter_key(registry: &dyn Registry, adapter: &PluginId, project: &ProjectId) -> HostKey {
+    let per_project = registry.record(adapter).is_some_and(|r| r.scope() == PluginScope::Project);
+    HostKey { plugin: adapter.clone(), project: per_project.then(|| project.clone()) }
+}
+
+/// The adapter's readiness for agents in `project`, from its record and its backend's state.
+pub fn readiness(registry: &dyn Registry, hosts: &dyn Hosts, key: &HostKey, project: &ProjectId) -> Readiness {
+    let Some(record) = registry.record(&key.plugin) else { return Readiness::Off };
+    if !record.on.contains(project) {
+        return Readiness::Off;
+    }
+    let status = hosts.status(&key.plugin).into_iter().find(|s| s.project == key.project);
+    match status {
+        Some(s) if s.state == HostState::Failed => Readiness::Failed,
+        Some(s) if s.state == HostState::Stopping => Readiness::Restarting,
+        // A restart after a crash is under way.
+        Some(s) if s.state == HostState::Starting && s.restarts > 0 => Readiness::Restarting,
+        // Ended with holds kept: a crash, its restart scheduled.
+        Some(s) if s.state == HostState::Absent && s.last_exit.is_some() && !s.holds.is_empty() => {
+            Readiness::Restarting
+        }
+        _ => Readiness::Ready,
+    }
+}
+
+impl Agents {
+    /// Gives the status what it works with, once; later calls change nothing. Starts following the adapters'
+    /// backends and the plugins' records.
+    pub fn wire(self: &Arc<Self>, w: AgentsWiring) {
+        let (hosts, registry) = (w.hosts.clone(), w.registry.clone());
+        if self.wired.set(Wired { w, me: Arc::downgrade(self) }).is_err() {
+            return;
+        }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::spawn(follow(Arc::downgrade(self), hosts, registry));
+        }
+    }
+
+    /// Wired: its methods do what they say.
+    pub fn is_wired(&self) -> bool {
+        self.wired.get().is_some()
+    }
+
+    pub(super) fn w(&self) -> Option<&AgentsWiring> {
+        self.wired.get().map(|w| &w.w)
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn changed(&self, id: TerminalId) {
+        if let Some(w) = self.w() {
+            (w.changed)(id);
+        }
+    }
+
+    /// A tab's agent as the owner sees it; `None` for a tab no adapter claims (and before [`Agents::wire`]).
+    pub fn view(&self, id: TerminalId) -> Option<TabAgent> {
+        let w = self.w()?;
+        let (claim, shown) = {
+            let inner = self.lock();
+            match (inner.tabs.get(&id), inner.facts(id)) {
+                (Some(tab), Some(facts)) => (tab.claim.clone(), precedence(&facts)),
+                _ => {
+                    let resuming = inner.resuming.contains(&id);
+                    drop(inner);
+                    // No run since the daemon started: ended, unless one is resuming.
+                    let claim = w.tabs.claim(id)?;
+                    let facts = Facts { ended: !resuming, resuming, claimed: true, ..Facts::default() };
+                    (claim, precedence(&facts))
+                }
+            }
+        };
+        let decl = w.registry.record(&claim.adapter).and_then(|r| r.manifest.contributes.agent.clone());
+        let base = unclaimed(&claim.agent);
+        Some(TabAgent {
+            agent: claim.agent.clone(),
+            label: decl.as_ref().map_or(base.label, |d| d.label.clone()),
+            mark: decl.as_ref().map_or(base.mark, |d| d.mark.clone()),
+            model: claim.model.clone(),
+            status: shown.status,
+            isolated: claim.isolated,
+            adapter: Some(claim.adapter.clone()),
+            effort: claim.effort.clone(),
+            why: shown.why,
+            queued: w.gate.queued(id),
+            fresh_offer: false,
+        })
+    }
+
+    /// A run started with this claim: the old run is forgotten, the adapter is held running while this one runs, and
+    /// the time for its first report starts.
+    pub fn started(&self, id: TerminalId, run: u32, claim: &AgentClaim) {
+        let Some(wired) = self.wired.get() else { return };
+        let w = &wired.w;
+        let Some(project) = w.tabs.project(id) else { return };
+        let key = adapter_key(&*w.registry, &claim.adapter, &project);
+        let ready = readiness(&*w.registry, &*w.hosts, &key, &project);
+        let hold = w.hosts.hold(&key, HoldKind::Agent(id)).ok();
+        let tab = Tab {
+            run,
+            claim: claim.clone(),
+            key: key.clone(),
+            project,
+            report: None,
+            core_busy: false,
+            ended: false,
+            timed_out: false,
+            replaying: false,
+            queue: Queue::default(),
+            hold,
+        };
+        let old = {
+            let mut inner = self.lock();
+            inner.resuming.remove(&id);
+            inner.ready.insert(key, ready);
+            inner.tabs.insert(id, tab)
+        };
+        drop(old);
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let (me, wait) = (wired.me.clone(), w.no_status);
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Some(me) = me.upgrade() {
+                    me.timed_out(id, run);
+                }
+            });
+        }
+        self.changed(id);
+    }
+
+    fn timed_out(&self, id: TerminalId, run: u32) {
+        let shows = {
+            let mut inner = self.lock();
+            match inner.tabs.get_mut(&id) {
+                Some(tab) if tab.run == run && !tab.ended => {
+                    tab.timed_out = true;
+                    tab.report.is_none()
+                }
+                _ => false,
+            }
+        };
+        if shows {
+            self.changed(id);
+        }
+    }
+
+    /// A run ended: its hooks waiting go, and the adapter is no longer held for it.
+    pub fn ended(&self, id: TerminalId, run: u32) {
+        let hold = {
+            let mut inner = self.lock();
+            inner.resuming.remove(&id);
+            match inner.tabs.get_mut(&id) {
+                Some(tab) if tab.run == run => {
+                    tab.ended = true;
+                    tab.queue.clear();
+                    tab.hold.take()
+                }
+                _ => return,
+            }
+        };
+        drop(hold);
+        self.changed(id);
+    }
+
+    /// The tab closed: nothing of it is kept.
+    pub fn forget(&self, id: TerminalId) {
+        let tab = {
+            let mut inner = self.lock();
+            inner.resuming.remove(&id);
+            inner.tabs.remove(&id)
+        };
+        drop(tab);
+    }
+
+    /// The tab's agent is being resumed: it shows `starting` until its run starts or ends.
+    pub fn resuming(&self, id: TerminalId) {
+        self.lock().resuming.insert(id);
+        self.changed(id);
+    }
+
+    /// The gate delivered a text: core's own `busy` until the adapter reports again.
+    pub fn delivered(&self, id: TerminalId, run: u32) {
+        {
+            let mut inner = self.lock();
+            match inner.tabs.get_mut(&id) {
+                Some(tab) if tab.run == run && !tab.ended => tab.core_busy = true,
+                _ => return,
+            }
+        }
+        self.changed(id);
+    }
+
+    /// Something the tab shows changed (its queue): tell its viewers.
+    pub fn touch(&self, id: TerminalId) {
+        self.changed(id);
+    }
+
+    /// An adapter's backend for these agents is now `ready`. Turned off: its agents' waiting hooks and texts go and
+    /// it is no longer held. Back: hooks held while it was away are replayed, in order, and it is held again.
+    pub fn adapter(&self, key: &HostKey, ready: Readiness) {
+        let Some(wired) = self.wired.get() else { return };
+        let w = &wired.w;
+        let (ids, off, kick, rehold, holds) = {
+            let mut inner = self.lock();
+            let was = inner.ready.insert(key.clone(), ready);
+            let moved = was != Some(ready);
+            let (mut ids, mut off, mut kick, mut rehold, mut holds) = (vec![], vec![], vec![], vec![], vec![]);
+            for (id, tab) in inner.tabs.iter_mut().filter(|(_, t)| &t.key == key && !t.ended) {
+                if moved {
+                    ids.push(*id);
+                }
+                match ready {
+                    Readiness::Off if moved => {
+                        tab.queue.clear();
+                        tab.replaying = false;
+                        holds.extend(tab.hold.take());
+                        off.push(*id);
+                    }
+                    Readiness::Ready => {
+                        if moved && !tab.queue.is_empty() {
+                            tab.replaying = true;
+                            kick.push(*id);
+                        }
+                        if tab.hold.is_none() {
+                            rehold.push((*id, tab.run));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (ids, off, kick, rehold, holds)
+        };
+        drop(holds);
+        for id in &off {
+            w.gate.drop_all(*id, DropReason::AdapterOff);
+        }
+        for (id, run) in rehold {
+            let Ok(guard) = w.hosts.hold(key, HoldKind::Agent(id)) else { continue };
+            let spare = {
+                let mut inner = self.lock();
+                match inner.tabs.get_mut(&id) {
+                    Some(tab) if tab.run == run && !tab.ended && tab.hold.is_none() => tab.hold.replace(guard),
+                    _ => Some(guard),
+                }
+            };
+            drop(spare);
+        }
+        for id in kick {
+            self.kick(id);
+        }
+        for id in ids {
+            self.changed(id);
+        }
+    }
+
+    /// The readiness of every backend that serves an agent now (of one plugin, or all), read again.
+    fn refresh(&self, plugin: Option<&PluginId>) {
+        let Some(w) = self.w() else { return };
+        let keys: HashMap<HostKey, ProjectId> = {
+            let inner = self.lock();
+            inner
+                .tabs
+                .values()
+                .filter(|t| !t.ended && plugin.is_none_or(|p| &t.key.plugin == p))
+                .map(|t| (t.key.clone(), t.project.clone()))
+                .collect()
+        };
+        for (key, project) in keys {
+            let ready = readiness(&*w.registry, &*w.hosts, &key, &project);
+            self.adapter(&key, ready);
+        }
+    }
+
+    /// The plugins that may send to agents now (on somewhere, with the right); one that no longer may loses its
+    /// texts waiting.
+    fn refresh_senders(&self) {
+        let Some(w) = self.w() else { return };
+        let now = may_send(&w.registry.manager().map(|m| m.records()).unwrap_or_default());
+        let gone: Vec<PluginId> = {
+            let mut inner = self.lock();
+            let before = inner.senders.replace(now.clone()).unwrap_or_default();
+            before.difference(&now).cloned().collect()
+        };
+        for plugin in gone {
+            w.gate.drop_sender(&plugin, DropReason::SenderGone);
+        }
+    }
+}
+
+/// The plugins that may send to agents: on somewhere, with the right.
+pub fn may_send(records: &[Arc<crate::plugins::record::PluginRecord>]) -> HashSet<PluginId> {
+    use agentloft_protocol::ProtocolRight;
+    records
+        .iter()
+        .filter(|r| !r.on.is_empty() && r.rights.protocol.contains(&ProtocolRight::AgentsSend))
+        .map(|r| r.id.clone())
+        .collect()
+}
+
+/// Follows the adapters' backends and the plugins' records for as long as the status lives.
+async fn follow(me: Weak<Agents>, hosts: Arc<dyn Hosts>, registry: Arc<dyn Registry>) {
+    use tokio::sync::broadcast::error::RecvError;
+    // Subscribed before the first read, so no change falls between.
+    let mut backends = hosts.changes();
+    let mut records = registry.changes();
+    let mut records_live = true;
+    {
+        let Some(me) = me.upgrade() else { return };
+        me.refresh(None);
+        me.refresh_senders();
+    }
+    loop {
+        tokio::select! {
+            got = backends.recv() => {
+                let Some(me) = me.upgrade() else { return };
+                match got {
+                    Ok(change) => me.refresh(Some(&change.plugin)),
+                    Err(RecvError::Lagged(_)) => me.refresh(None),
+                    Err(RecvError::Closed) => return,
+                }
+            }
+            got = records.changed(), if records_live => {
+                let Some(me) = me.upgrade() else { return };
+                if got.is_err() {
+                    records_live = false;
+                    continue;
+                }
+                me.refresh(None);
+                me.refresh_senders();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod tests;

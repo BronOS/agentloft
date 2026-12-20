@@ -433,6 +433,11 @@ impl Plugins {
         self.rows.lock().expect("rows").get(id).cloned()
     }
 
+    /// The records in force, of every plugin installed.
+    pub fn records(&self) -> Vec<Arc<PluginRecord>> {
+        self.records.plugins()
+    }
+
     /// Every installed plugin (not removed), by id.
     pub fn installed(&self) -> Vec<PluginRow> {
         self.rows.lock().expect("rows").values().filter(|r| r.state != RowState::Removed).cloned().collect()
