@@ -5,6 +5,7 @@
 //! The daemon is a library with a thin `main.rs`, so tests and tools can build it in process.
 
 pub mod access;
+pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod domain;

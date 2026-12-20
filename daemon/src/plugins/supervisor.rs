@@ -870,6 +870,7 @@ fn hold_word(kind: &HoldKind) -> &'static str {
         HoldKind::Timer(_) => "timer",
         HoldKind::Process(_) => "process",
         HoldKind::Asked(_) => "asked",
+        HoldKind::Agent(_) => "agent",
     }
 }
 

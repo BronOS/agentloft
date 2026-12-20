@@ -278,7 +278,10 @@ fn a_dead_ticket_is_404() {
     let w = world();
     let agent = Identity::Agent { terminal: agentloft_protocol::TerminalId(1) };
     let t = w.tickets.mint(&agent, &pid("a"));
-    w.grants.lock().unwrap().insert(agent, Grant::Agent { terminal: agentloft_protocol::TerminalId(1), project: p1() });
+    w.grants
+        .lock()
+        .unwrap()
+        .insert(agent, Grant::agent(agentloft_protocol::TerminalId(1), p1(), false, &Identity::LocalShell));
     assert_eq!(page_of(&w, &t), None, "an agent");
 }
 

@@ -159,6 +159,8 @@ pub enum HoldKind {
     Process(ChildId),
     /// The backend's own `host.hold`.
     Asked(HoldId),
+    /// An adapter's agent running in a terminal.
+    Agent(agentloft_protocol::TerminalId),
 }
 
 /// A hold, released when dropped.

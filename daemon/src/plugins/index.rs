@@ -184,7 +184,7 @@ impl Index {
     pub fn revokes(&self, id: &str, source: &agentloft_protocol::PluginSource) -> Option<&str> {
         use agentloft_protocol::PluginSource as S;
         let commit = match source {
-            S::Linked { .. } => return None,
+            S::Linked { .. } | S::Bundled { .. } => return None,
             S::Index { commit, .. } => commit,
             S::Git { url, commit, .. } => {
                 // The same repository however it is written, as install compares origins.

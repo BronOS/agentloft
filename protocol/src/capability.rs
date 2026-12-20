@@ -84,11 +84,22 @@ pub enum Capability {
     HostTerminalsRead,
     /// A plugin's backend bringing a terminal to the front for an owner's gesture.
     HostTerminalsReveal,
+    /// The person's own sends to an agent through the send gate, and its queue. Owners only: never an agent (it sends
+    /// through a plugin's command), never a guest.
+    AgentsSend,
+    /// `aloft hook`: a terminal's agent reporting on its own terminal. Nobody else, an owner included.
+    AgentHook,
+    /// A plugin's backend seeing agents and their status, and an agent's latest reply.
+    HostAgentsRead,
+    /// A plugin's backend starting an agent; never for a guest's cause.
+    HostAgentsOpen,
+    /// A plugin's backend sending text to an agent through the send gate; never for a guest's cause.
+    HostAgentsSend,
 }
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 37] = [
+    pub const ALL: [Capability; 42] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -126,6 +137,11 @@ impl Capability {
         Capability::HostTerminalsOpen,
         Capability::HostTerminalsRead,
         Capability::HostTerminalsReveal,
+        Capability::AgentsSend,
+        Capability::AgentHook,
+        Capability::HostAgentsRead,
+        Capability::HostAgentsOpen,
+        Capability::HostAgentsSend,
     ];
 
     /// The name used in the generated capability table and in `access.log`.
@@ -168,6 +184,11 @@ impl Capability {
             Capability::HostTerminalsOpen => "host.terminals.open",
             Capability::HostTerminalsRead => "host.terminals.read",
             Capability::HostTerminalsReveal => "host.terminals.reveal",
+            Capability::AgentsSend => "agents.send",
+            Capability::AgentHook => "agent.hook",
+            Capability::HostAgentsRead => "host.agents.read",
+            Capability::HostAgentsOpen => "host.agents.open",
+            Capability::HostAgentsSend => "host.agents.send",
         }
     }
 }

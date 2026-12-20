@@ -193,7 +193,7 @@ impl std::fmt::Debug for Plugins {
 /// Where a source is, in words.
 pub fn describe(s: &PluginSource) -> String {
     match s {
-        PluginSource::Linked { path } => path.clone(),
+        PluginSource::Linked { path } | PluginSource::Bundled { path } => path.clone(),
         PluginSource::Git { url, .. } | PluginSource::Index { url, .. } => url.clone(),
     }
 }
@@ -453,7 +453,7 @@ impl Plugins {
         }
         let before = self.row(&id);
         let commit = match &i.source {
-            PluginSource::Linked { .. } => None,
+            PluginSource::Linked { .. } | PluginSource::Bundled { .. } => None,
             PluginSource::Git { commit, .. } | PluginSource::Index { commit, .. } => Some(commit.clone()),
         };
         if let Some(fetched) = i.package {

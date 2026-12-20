@@ -38,6 +38,13 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `frame.set` | `frame.edit` | Set a frame's title or buttons; the buttons last as long as this connection. |
 | `frame.press` | `terminal.write` | A person pressed a frame's button: told to whoever set it, and nothing else. |
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
+| `agents.check` | `settings.edit` | "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. |
+| `agents.sendText` | `agents.send` | The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. |
+| `agents.send` | `agents.send` | The person's own send to an agent, through the send gate; its outcome follows as `agents.outcome`. |
+| `agents.cancel` | `agents.send` | Take back one queued send ("Don't send"): it is dropped, `cancelled`. |
+| `agents.clear` | `agents.send` | Drop every text queued for an agent (`cleared`). |
+| `agents.queue` | `agents.send` | The texts queued for an agent, oldest first, with their senders. The owner's. |
+| `agent.hook` | `agent.hook` | `aloft hook <event>`: an agent's CLI reports a hook; only that terminal's agent, for its own terminal. |
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 | `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
 | `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
@@ -86,6 +93,13 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.terminals.list` | `host.terminals.read` | The project's terminals: names and states, never content. |
 | `host.terminals.watch` | `host.terminals.read` | Watch the project's terminals (names and states); the first signal is the snapshot. |
 | `host.terminals.reveal` | `host.terminals.reveal` | Bring a terminal to the front in one client, in answer to an owner's gesture there. |
+| `host.agents.kinds` | `host.agents.read` | The agents that can be started, as the + menu lists them. |
+| `host.agents.list` | `host.agents.read` | The agents running in the projects the plugin reaches, with their status. |
+| `host.agents.watch` | `host.agents.read` | Watch the agents running in the projects the plugin reaches; the first signal is the snapshot. |
+| `host.agents.open` | `host.agents.open` | Start an agent in a project, as the person would from the + menu. |
+| `host.agents.send` | `host.agents.send` | Send text to an agent through the send gate; the outcome comes back as a `sendOutcome` call. |
+| `host.agents.cancel` | `host.agents.send` | Take back one of the plugin's queued sends: it is dropped, `cancelled`. |
+| `host.agents.latestReply` | `host.agents.read` | An agent's latest reply, from its adapter. |
 | `host.links.open` | `links.open` | Open an http(s) address in the person's browser, on one client. |
 | `host.ready` | `plugin.self` | The backend's first call: who it is and where. |
 | `host.reply` | `plugin.self` | Answer a call the daemon made (`plugin.call`). |
@@ -148,6 +162,8 @@ A connection receives an event only if its principal holds the capability on the
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
+| `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
+| `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
 | `view.changed` | `view.use` | A placement was opened or changed (never its params). |
 | `view.removed` | `view.use` | A placement was closed. |

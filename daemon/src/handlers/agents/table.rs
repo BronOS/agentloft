@@ -4,7 +4,7 @@
 //! high, xhigh, max). Codex: models and their efforts from `codex debug models` (the models it lists),
 //! flags from `codex --help` (`-m`, `-c`).
 
-use agentloft_protocol::{AgentId, AgentInfo, AgentModel, Choice};
+use agentloft_protocol::{AgentId, AgentInfo, AgentModel, AgentState, Choice, PluginId};
 
 /// What was not in the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,13 +86,31 @@ pub fn list() -> Vec<AgentInfo> {
     vec![
         AgentInfo {
             id: AgentId("claude".into()),
+            plugin: PluginId("agentloft.claude".into()),
             label: "Claude".into(),
+            mark: "C".into(),
+            state: AgentState::Ready,
+            version: None,
+            note: None,
+            checked_at: None,
+            refuses: Vec::new(),
+            isolated: false,
+            replies: false,
             efforts: choices(CLAUDE_EFFORTS),
             models: models(&claude_models, CLAUDE_EFFORTS),
         },
         AgentInfo {
             id: AgentId("codex".into()),
+            plugin: PluginId("agentloft.codex".into()),
             label: "Codex".into(),
+            mark: "X".into(),
+            state: AgentState::Ready,
+            version: None,
+            note: None,
+            checked_at: None,
+            refuses: Vec::new(),
+            isolated: false,
+            replies: false,
             efforts: choices(CODEX_UP_TO_MAX),
             models: models(CODEX_MODELS, CODEX_UP_TO_MAX),
         },

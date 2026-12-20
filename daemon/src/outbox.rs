@@ -976,9 +976,9 @@ mod tests {
                 let p1 = ProjectId("p1".into());
                 Some(match who {
                     Identity::Agent { terminal } if terminal.0 == 9 => {
-                        Grant::Agent { terminal: *terminal, project: ProjectId("p2".into()) }
+                        Grant::agent(*terminal, ProjectId("p2".into()), false, &Identity::LocalShell)
                     }
-                    Identity::Agent { terminal } => Grant::Agent { terminal: *terminal, project: p1 },
+                    Identity::Agent { terminal } => Grant::agent(*terminal, p1, false, &Identity::LocalShell),
                     Identity::Guest { .. } => Grant::Guest {
                         project: p1,
                         scope: Scope::All,

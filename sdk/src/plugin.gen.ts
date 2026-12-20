@@ -21,9 +21,67 @@ export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<stri
 
 export type Zone = "left" | "right" | "bottom";
 
+export type AgentsListResult = { agents: Array<AgentInfo>, };
+
 export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
 
 export type AgentId = string;
+
+export type Choice = { id: string, label: string, };
+
+export type AgentModel = { id: string, label: string, efforts?: Array<Choice>, };
+
+export type AgentState = "ready" | "notInstalled" | "notSignedIn" | "notApproved" | "failed" | "checking";
+
+export type AgentInfo = { id: AgentId, 
+/**
+ * Its adapter plugin.
+ */
+plugin: PluginId, label: string, 
+/**
+ * One grapheme.
+ */
+mark: string, state: AgentState, version?: string, 
+/**
+ * The adapter's own words about its state.
+ */
+note?: string, 
+/**
+ * When `detect` last answered, RFC 3339.
+ */
+checkedAt?: string, 
+/**
+ * The prefixes it refuses beside core's `/ ! # &`.
+ */
+refuses: Array<string>, 
+/**
+ * It has an isolated mode.
+ */
+isolated: boolean, 
+/**
+ * It answers the latest reply.
+ */
+replies: boolean, 
+/**
+ * Every list starts with "Default" (id `default`), which passes nothing to the agent.
+ */
+models: Array<AgentModel>, efforts: Array<Choice>, };
+
+export type AgentStatus = "starting" | "busy" | "waiting" | "needsYou" | "exited" | "unknown";
+
+export type SessionId = string;
+
+export type SendId = string;
+
+export type SendOutcomeKind = "delivered" | "dropped" | "refused";
+
+export type SendRefusal = "notAnAgent" | "prefix" | "control" | "limited";
+
+export type DropReason = "closed" | "cleared" | "cancelled" | "adapterOff" | "senderGone";
+
+export type SendReason = SendRefusal | DropReason;
+
+export type AgentsSendResult = { send: SendId, };
 
 export type PluginId = string;
 
@@ -255,6 +313,122 @@ copy?: Array<string>,
  */
 skills?: string, };
 
+export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, };
+
+export type LaunchInput = { project: ProjectId, 
+/**
+ * The folder the agent runs in.
+ */
+folder: string, terminal: TerminalId, 
+/**
+ * From `detect`'s list; absent: the agent's own. Never on a resume.
+ */
+model?: string, effort?: string, isolated: boolean, 
+/**
+ * The skill folder core built; absent when isolated or when no plugin on here has skills.
+ */
+skills?: string, 
+/**
+ * The home core is about to build for this terminal; absent without `contributes.agent.home`.
+ */
+home?: string, 
+/**
+ * The command line of `aloft hook`, to which the CLI's hooks append the event name.
+ */
+hook: Array<string>, };
+
+export type ResumeInput = { sessionId: SessionId, project: ProjectId, 
+/**
+ * The folder the agent runs in.
+ */
+folder: string, terminal: TerminalId, 
+/**
+ * From `detect`'s list; absent: the agent's own. Never on a resume.
+ */
+model?: string, effort?: string, isolated: boolean, 
+/**
+ * The skill folder core built; absent when isolated or when no plugin on here has skills.
+ */
+skills?: string, 
+/**
+ * The home core is about to build for this terminal; absent without `contributes.agent.home`.
+ */
+home?: string, 
+/**
+ * The command line of `aloft hook`, to which the CLI's hooks append the event name.
+ */
+hook: Array<string>, };
+
+export type HomeFile = { 
+/**
+ * Relative, at most 3 parts, no `..`.
+ */
+name: string, text: string, };
+
+export type AdapterLaunch = { 
+/**
+ * The program (a name in the adapter's `run` list), then its arguments.
+ */
+argv: Array<string>, env?: { [key in string]: string }, 
+/**
+ * The session this launch starts, when the adapter chooses it (checked by core).
+ */
+sessionId?: string, title?: string, homeFiles?: Array<HomeFile>, };
+
+export type HookInput = { event: string, payload?: JsonValue, 
+/**
+ * The payload was too large and left out.
+ */
+cut?: boolean, terminal: TerminalId, sessionId?: SessionId, project: ProjectId, };
+
+export type HookAnswer = { 
+/**
+ * `busy`, `waiting` or `needsYou`; any other word is ignored.
+ */
+status?: string, 
+/**
+ * Checked by core; a bad one is ignored.
+ */
+sessionId?: string, title?: string, };
+
+export type ReplyInput = { sessionId: SessionId, terminal: TerminalId, };
+
+export type LatestReply = { markdown: string, 
+/**
+ * RFC 3339.
+ */
+at: string, turnId: string, };
+
+export type SendOutcomeData = { id: SendId, terminal: TerminalId, outcome: SendOutcomeKind, reason?: SendReason, 
+/**
+ * The view placement whose "Send to agent" this was.
+ */
+placement?: PlacementId, 
+/**
+ * That placement's view, so a backend started by the outcome can route it.
+ */
+view?: string, };
+
+export type AgentSummary = { terminal: TerminalId, project: ProjectId, agent: AgentId, label: string, mark: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
+
+export type HostAgentsListParams = { project?: ProjectId, };
+
+export type HostAgentsListResult = { agents: Array<AgentSummary>, };
+
+export type HostAgentsOpenParams = { project?: ProjectId, agent: AgentId, model?: string, effort?: string, place?: TerminalPlace, };
+
+export type HostAgentsSendParams = { terminal: TerminalId, text: string, };
+
+export type HostAgentsCancelParams = { send: SendId, };
+
+export type HostAgentsLatestReplyParams = { terminal: TerminalId, };
+
+export type HostAgentsLatestReplyResult = { 
+/**
+ * Absent: no reply yet, no session, or the adapter keeps none.
+ */
+reply: LatestReply | null, };
+
 export type SettingsDecl = { fields: Array<Field>, };
 
 export type FieldType = "string" | "integer" | "number" | "boolean" | "choice" | "secret" | "folder" | "program" | "argv" | "host" | "list";
@@ -360,7 +534,7 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { placement: PlacementId, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
 
 export type PluginCallData = { 
 /**
@@ -386,7 +560,7 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { placement: PlacementId, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
 
 export type ListSignal = { "snapshot": JsonValue };
 
@@ -832,6 +1006,20 @@ export type HostMethods = {
   "host.terminals.watch": { params: HostTerminalsListParams; result: SubResult };
   /** Bring a terminal to the front in one client, in answer to an owner's gesture there. */
   "host.terminals.reveal": { params: HostTerminalsRevealParams; result: Empty };
+  /** The agents that can be started, as the + menu lists them. */
+  "host.agents.kinds": { params: Empty; result: AgentsListResult };
+  /** The agents running in the projects the plugin reaches, with their status. */
+  "host.agents.list": { params: HostAgentsListParams; result: HostAgentsListResult };
+  /** Watch the agents running in the projects the plugin reaches; the first signal is the snapshot. */
+  "host.agents.watch": { params: HostAgentsListParams; result: SubResult };
+  /** Start an agent in a project, as the person would from the + menu. */
+  "host.agents.open": { params: HostAgentsOpenParams; result: HostTerminalsOpenResult };
+  /** Send text to an agent through the send gate; the outcome comes back as a `sendOutcome` call. */
+  "host.agents.send": { params: HostAgentsSendParams; result: AgentsSendResult };
+  /** Take back one of the plugin's queued sends: it is dropped, `cancelled`. */
+  "host.agents.cancel": { params: HostAgentsCancelParams; result: Empty };
+  /** An agent's latest reply, from its adapter. */
+  "host.agents.latestReply": { params: HostAgentsLatestReplyParams; result: HostAgentsLatestReplyResult };
   /** Open an http(s) address in the person's browser, on one client. */
   "host.links.open": { params: HostLinksOpenParams; result: Empty };
   /** The backend's first call: who it is and where. */

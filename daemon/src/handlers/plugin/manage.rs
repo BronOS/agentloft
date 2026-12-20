@@ -335,6 +335,8 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
     let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
+        // Bundled plugins are staged from the folder shipped beside the daemon, not fetched.
+        StageSource::Bundled { .. } => return Err(super::not_built::<PluginStage>().0),
         StageSource::Index { id } => {
             let cache = index(s, &m, false).await?;
             let entry = cache.index.entries.iter().find(|e| e.id == id.0).cloned();
@@ -367,6 +369,9 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
                 }
                 PluginSource::Git { .. } => {
                     return Err(WireError::new(ErrorCode::BadParams, "stage the git plugin's new tag to update it"));
+                }
+                PluginSource::Bundled { .. } => {
+                    return Err(WireError::new(ErrorCode::Refused, "a bundled plugin updates with agentloft"));
                 }
                 PluginSource::Index { id, .. } => {
                     let cache = index(s, &m, false).await?;

@@ -57,6 +57,8 @@ pub enum PluginSource {
     Git { url: String, tag: String, commit: String },
     /// An entry of the plugin index, fetched from its repository.
     Index { id: String, url: String, tag: String, commit: String },
+    /// Shipped with agentloft, read from its bundled folder.
+    Bundled { path: String },
 }
 
 /// What a stage names of the plugin.
@@ -388,6 +390,8 @@ pub enum StageSource {
     Index { id: PluginId },
     /// The installed plugin's update (its index entry's newer version, or a linked folder's edited manifest).
     Update { plugin: PluginId },
+    /// A plugin shipped with agentloft, approved the first time it is used.
+    Bundled { id: PluginId },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
