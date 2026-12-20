@@ -300,6 +300,10 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
 - An isolated Claude runs with `--restricted`, which ignores the person's settings: if they reach models only through
   their settings (a gateway), an isolated Claude cannot.
 - The bundled adapters answer `trusted` with `false`, so every isolated start is refused with them.
+- In Codex's default sandbox (`workspace-write`) a command Codex runs cannot connect to agentloft's local socket, and
+  Codex drops variables named `*TOKEN*` from the commands it runs. So a Codex agent's `aloft` (a plugin's command, a
+  send to another agent) works only outside the sandbox: with approvals `on-request` Codex asks to run it there, the
+  person approves, and the daemon knows the agent by the process that called (ADR 0034).
 
 ## Versions
 
