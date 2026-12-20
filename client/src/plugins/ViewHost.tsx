@@ -8,7 +8,7 @@ import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
-import { resolvedScheme } from '../look.ts'
+import { palette, resolvedScheme } from '../look.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -125,15 +125,11 @@ export function ViewHost({ placement, header = true, closable = true, focused = 
   )
 }
 
-/** The design system's colour tokens as the page is given them, and the terminal's font. */
-function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' }, mono: { family: string; size: number }): PageTheme {
-  const cs = getComputedStyle(document.documentElement)
-  const colors: Record<string, string> = {}
-  for (let i = 0; i < cs.length; i++) {
-    const n = cs.item(i)
-    if (n.startsWith('--al-')) colors[n] = cs.getPropertyValue(n).trim()
-  }
-  return { name: look.theme, scheme: resolvedScheme(look.scheme), colors, mono }
+/** The design system's colour tokens as the page is given them, and the terminal's font. The colours are the theme's
+ * own for the scheme shown, under their plain names (the page adds `--al-`): the window's computed `--al-*` values
+ * are `light-dark(…)` text, which a page in a frame cannot resolve (WebKit gives a frame no scheme). */
+export function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' }, mono: { family: string; size: number }): PageTheme {
+  return { name: look.theme, scheme: resolvedScheme(look.scheme), colors: { ...palette(look) }, mono }
 }
 
 /** The daemon asks this window about closing a view its page marked not saved: close it anyway, or go back to it. */
