@@ -219,6 +219,7 @@ pub mod checks;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentloft_protocol::AdapterLaunch;
 
     /// Until each part is built, its seam reports nothing done: no claim, no status, every send refused.
     #[test]

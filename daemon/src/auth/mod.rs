@@ -227,19 +227,6 @@ impl AgentTokens {
         true
     }
 
-    /// Records where run `run` of a terminal's program is: its pid (the leader of its own session) and its pty
-    /// (`tty`, read for its device). Called once the program has started; a run whose token is gone (it ended
-    /// meanwhile) is not recorded.
-    pub fn placed(&self, terminal: TerminalId, run: u32, session: i32, tty: Option<&std::path::Path>) {
-        use std::os::unix::fs::MetadataExt;
-        let device = tty.and_then(|t| std::fs::metadata(t).ok()).map(|m| m.rdev());
-        let who = Identity::Agent { terminal };
-        let mut runs = self.lock();
-        if runs.by_hash.values().any(|(w, r)| *w == who && *r == run) {
-            runs.placed.insert((who, run), (session, device));
-        }
-    }
-
     /// Where a token-less peer runs, against the live runs placed now (see [`peer::place`]).
     pub fn place(&self, peer: &peer::Peer, procs: &dyn peer::Procs, daemon: i32) -> peer::Place {
         let live: Vec<peer::Placed> = self
@@ -295,6 +282,20 @@ impl crate::ports::AgentTokens for AgentTokens {
 
     fn forget(&self, terminal: TerminalId, run: u32) {
         self.forget_for(&Identity::Agent { terminal }, run);
+    }
+
+    /// Records where run `run` of a terminal's program is: its pid (the leader of its own session) and its pty
+    /// (`tty`, read for its device). Called once the program has started; a run whose token is gone (it ended
+    /// meanwhile) is not recorded.
+    fn placed(&self, terminal: TerminalId, run: u32, session_pid: u32, tty: Option<std::path::PathBuf>) {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(session) = i32::try_from(session_pid) else { return };
+        let device = tty.and_then(|t| std::fs::metadata(t).ok()).map(|m| m.rdev());
+        let who = Identity::Agent { terminal };
+        let mut runs = self.lock();
+        if runs.by_hash.values().any(|(w, r)| *w == who && *r == run) {
+            runs.placed.insert((who, run), (session, device));
+        }
     }
 }
 

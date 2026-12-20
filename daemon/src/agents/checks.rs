@@ -9,7 +9,13 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use agentloft_protocol::{AdapterLaunch, HomeFile, ProjectId, SessionId};
+
+use crate::handlers::plugin::processes::{fenced, setting_programs};
+use crate::plugins::ports::HostKey;
 use crate::plugins::procs::env::{EnvRefusal, absolute, check_names, entries, which};
+use crate::plugins::record::PluginRecord;
+use crate::state::State;
 
 /// At most this many arguments, and this many bytes of them in all.
 pub const MAX_ARGS: usize = 256;
@@ -35,11 +41,30 @@ pub struct RunGrant {
     pub home_env: Option<String>,
 }
 
-/// A launch that passed: the program's real path first, then the adapter's arguments; the adapter's variables.
+impl RunGrant {
+    /// What `record`'s adapter may start for an agent in `project`: the same run list, setting grants, PATH and
+    /// fenced folders its own programs get (an adapter is an app plugin; its settings in `project`, else the app's).
+    pub async fn of(s: &State, record: &PluginRecord, project: &ProjectId, home_env: Option<String>) -> RunGrant {
+        let key = HostKey { plugin: record.id.clone(), project: None };
+        RunGrant {
+            run: record.manifest.capabilities.run.clone(),
+            granted: setting_programs(s, &key, Some(project)),
+            path: s.plugins.work.base_env().await.path.clone(),
+            fenced: fenced(s, record),
+            home_env,
+        }
+    }
+}
+
+/// A launch that passed: the program's real path first, then the adapter's arguments; the adapter's variables; and
+/// the rest of its answer, carried on as it came (the session id parsed again).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedLaunch {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub session: Option<SessionId>,
+    pub title: Option<String>,
+    pub home_files: Vec<HomeFile>,
 }
 
 /// Why a launch was refused.
@@ -61,6 +86,8 @@ pub enum Refusal {
     EnvTooBig,
     /// The variable core sets to the adapter's home.
     HomeEnv(String),
+    /// A session id not of the shape a session id has (it reaches the agent's arguments on resume).
+    SessionId,
 }
 
 impl std::fmt::Display for Refusal {
@@ -76,8 +103,28 @@ impl std::fmt::Display for Refusal {
             Refusal::Env(e) => write!(f, "{e}"),
             Refusal::EnvTooBig => write!(f, "the variables are over {MAX_ENV_BYTES} bytes in all"),
             Refusal::HomeEnv(n) => write!(f, "{n} is set by agentloft to the adapter's home"),
+            Refusal::SessionId => write!(f, "the session id is not one"),
         }
     }
+}
+
+/// Checks what an adapter answered `launch` or `resume` with against what it may start.
+pub fn launch(reply: AdapterLaunch, run: &RunGrant) -> Result<CheckedLaunch, Refusal> {
+    let AdapterLaunch { argv, env, session_id, title, home_files } = reply;
+    let session = match session_id {
+        Some(s) => Some(SessionId::parse(&s).ok_or(Refusal::SessionId)?),
+        None => None,
+    };
+    let mut checked = check(argv, env.unwrap_or_default(), run)?;
+    checked.session = session;
+    checked.title = title;
+    checked.home_files = home_files.unwrap_or_default();
+    Ok(checked)
+}
+
+/// The session id core resumes an agent with, checked again before it reaches `resume`'s arguments.
+pub fn resume_session(stored: &str) -> Result<SessionId, Refusal> {
+    SessionId::parse(stored).ok_or(Refusal::SessionId)
 }
 
 /// Checks an adapter's `argv` and `env` against what it may start.
@@ -100,7 +147,7 @@ pub fn check(argv: Vec<String>, env: BTreeMap<String, String>, run: &RunGrant) -
     let real = resolve(program, run)?;
     let mut argv = argv;
     argv[0] = real.to_string_lossy().into_owned();
-    Ok(CheckedLaunch { argv, env })
+    Ok(CheckedLaunch { argv, env, session: None, title: None, home_files: Vec::new() })
 }
 
 /// The dangerous flag an argument is, alone or with a value (`--flag=…`).
