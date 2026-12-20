@@ -174,8 +174,7 @@ impl Agents {
         let (log, adapter) = {
             let mut inner = self.lock();
             let Some(tab) = inner.tabs.get(&id) else { return };
-            let key = tab.key.clone();
-            if inner.readiness(&key) == super::Readiness::Off {
+            if inner.readiness(&tab.key, &tab.project) == super::Readiness::Off {
                 return;
             }
             let Some(tab) = inner.tabs.get_mut(&id) else { return };
@@ -219,7 +218,7 @@ impl Agents {
             let next = {
                 let mut inner = self.lock();
                 let Some(tab) = inner.tabs.get(&id).filter(|t| t.run == run) else { return };
-                let ready = inner.readiness(&tab.key) == super::Readiness::Ready;
+                let ready = inner.readiness(&tab.key, &tab.project) == super::Readiness::Ready;
                 let Some(tab) = inner.tabs.get_mut(&id) else { return };
                 match tab.queue.items.front() {
                     Some(q) if ready && !tab.ended => {
@@ -262,7 +261,7 @@ impl Agents {
                 // The backend may have crashed under the call: its state is read again now, so its retry waits for
                 // its restart rather than starting it out of turn.
                 let ready = super::readiness(&*w.registry, &*w.hosts, &key, &project);
-                self.adapter(&key, ready);
+                self.adapter(&key, &project, ready);
             }
         }
     }

@@ -56,14 +56,16 @@ pub struct FakeTabs {
     pub titles: Mutex<Vec<(TerminalId, String)>>,
     /// The tabs kept, besides those with a claim.
     pub kept: Mutex<Vec<TerminalId>>,
+    /// A tab's project, when not `p1`.
+    pub projects: Mutex<HashMap<TerminalId, ProjectId>>,
 }
 
 impl Tabs for FakeTabs {
     fn claim(&self, id: TerminalId) -> Option<AgentClaim> {
         self.claims.lock().unwrap().get(&id).cloned()
     }
-    fn project(&self, _: TerminalId) -> Option<ProjectId> {
-        Some(ProjectId("p1".into()))
+    fn project(&self, id: TerminalId) -> Option<ProjectId> {
+        Some(self.projects.lock().unwrap().get(&id).cloned().unwrap_or_else(|| ProjectId("p1".into())))
     }
     fn set_session(&self, id: TerminalId, run: u32, session: SessionId) {
         self.sessions.lock().unwrap().push((id, run, session));

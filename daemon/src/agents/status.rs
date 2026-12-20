@@ -214,7 +214,8 @@ impl Once {
 #[derive(Default)]
 pub(super) struct Inner {
     pub(super) tabs: HashMap<TerminalId, Tab>,
-    pub(super) ready: HashMap<HostKey, Readiness>,
+    /// By backend and project: an app adapter's one backend serves projects it may be on in or off.
+    pub(super) ready: HashMap<(HostKey, ProjectId), Readiness>,
     pub(super) resuming: HashSet<TerminalId>,
     /// The plugins that may send to agents now.
     senders: Option<HashSet<PluginId>>,
@@ -222,8 +223,8 @@ pub(super) struct Inner {
 }
 
 impl Inner {
-    pub(super) fn readiness(&self, key: &HostKey) -> Readiness {
-        self.ready.get(key).copied().unwrap_or_default()
+    pub(super) fn readiness(&self, key: &HostKey, project: &ProjectId) -> Readiness {
+        self.ready.get(&(key.clone(), project.clone())).copied().unwrap_or_default()
     }
 
     pub(super) fn facts(&self, id: TerminalId) -> Option<Facts> {
@@ -232,7 +233,7 @@ impl Inner {
             ended: tab.ended,
             resuming: self.resuming.contains(&id),
             claimed: true,
-            adapter: self.readiness(&tab.key),
+            adapter: self.readiness(&tab.key, &tab.project),
             replaying: tab.replaying,
             silent: tab.timed_out && tab.report.is_none(),
             core_busy: tab.core_busy,
@@ -388,7 +389,7 @@ impl Agents {
             run,
             claim: claim.clone(),
             key: key.clone(),
-            project,
+            project: project.clone(),
             report: None,
             core_busy: false,
             ended: false,
@@ -400,7 +401,7 @@ impl Agents {
         let old = {
             let mut inner = self.lock();
             inner.resuming.remove(&id);
-            inner.ready.insert(key, ready);
+            inner.ready.insert((key, project), ready);
             inner.tabs.insert(id, tab)
         };
         drop(old);
@@ -532,17 +533,18 @@ impl Agents {
         self.changed(id);
     }
 
-    /// An adapter's backend for these agents is now `ready`. Turned off: its agents' waiting hooks and texts go and
-    /// it is no longer held. Back: hooks held while it was away are replayed, in order, and it is held again.
-    pub fn adapter(&self, key: &HostKey, ready: Readiness) {
+    /// An adapter's backend for its agents in `project` is now `ready`. Turned off: their waiting hooks and texts go
+    /// and it is no longer held for them. Back: hooks held while it was away are replayed, in order, and it is held
+    /// again. Agents of the same backend in another project are not touched.
+    pub fn adapter(&self, key: &HostKey, project: &ProjectId, ready: Readiness) {
         let Some(wired) = self.wired.get() else { return };
         let w = &wired.w;
         let (ids, off, kick, rehold, holds) = {
             let mut inner = self.lock();
-            let was = inner.ready.insert(key.clone(), ready);
+            let was = inner.ready.insert((key.clone(), project.clone()), ready);
             let moved = was != Some(ready);
             let (mut ids, mut off, mut kick, mut rehold, mut holds) = (vec![], vec![], vec![], vec![], vec![]);
-            for (id, tab) in inner.tabs.iter_mut().filter(|(_, t)| &t.key == key && !t.ended) {
+            for (id, tab) in inner.tabs.iter_mut().filter(|(_, t)| &t.key == key && &t.project == project && !t.ended) {
                 if moved {
                     ids.push(*id);
                 }
@@ -593,7 +595,7 @@ impl Agents {
     /// The readiness of every backend that serves an agent now (of one plugin, or all), read again.
     fn refresh(&self, plugin: Option<&PluginId>) {
         let Some(w) = self.w() else { return };
-        let keys: HashMap<HostKey, ProjectId> = {
+        let keys: HashSet<(HostKey, ProjectId)> = {
             let inner = self.lock();
             inner
                 .tabs
@@ -604,7 +606,7 @@ impl Agents {
         };
         for (key, project) in keys {
             let ready = readiness(&*w.registry, &*w.hosts, &key, &project);
-            self.adapter(&key, ready);
+            self.adapter(&key, &project, ready);
         }
     }
 

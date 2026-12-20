@@ -197,6 +197,35 @@ async fn a_turned_off_adapter_drops_its_hooks_and_texts() {
     r.until("back", |r| r.shows(1).1.is_none()).await;
 }
 
+/// An app adapter turned off in one project: its agents there show `unknown` and lose their texts and hooks; its
+/// agents in another project, served by the same backend, keep their status and their hooks.
+#[tokio::test(start_paused = true)]
+async fn off_in_one_project_leaves_the_other_s_agents() {
+    let r = rig();
+    let t2 = TerminalId(2);
+    r.tabs.projects.lock().unwrap().insert(t2, ProjectId("p2".into()));
+    r.registry.add(adapter_record("a.one", "one", &["p1", "p2"]));
+    r.agents.started(T, 1, &claim("a.one", "one"));
+    r.agents.started(t2, 1, &claim("a.one", "one"));
+    r.agents.hook(T, None, hook("Start", None));
+    r.agents.hook(t2, None, hook("Start", None));
+    r.until("both hooks", |r| r.events().len() == 2).await;
+    r.until("both report", |r| r.shows(1).1.is_none() && r.shows(2).1.is_none()).await;
+    let other = r.shows(2);
+    r.registry.add(adapter_record("a.one", "one", &["p2"]));
+    r.until("off in p1", |r| r.shows(1) == (AgentStatus::Unknown, Some(AgentNote::AdapterOff))).await;
+    r.settle().await;
+    assert_eq!(r.shows(2), other, "the other project's agent keeps its status");
+    assert_eq!(r.gate.drops.lock().unwrap().clone(), [(T, DropReason::AdapterOff)]);
+    assert!(r.agents.lock().tabs[&T].hold.is_none());
+    assert!(r.agents.lock().tabs[&t2].hold.is_some(), "still held for the other project");
+    r.agents.hook(T, None, hook("Gone", None));
+    r.agents.hook(t2, None, hook("Stop", None));
+    r.until("the other's hook", |r| r.events().len() == 3).await;
+    r.settle().await;
+    assert_eq!(r.events(), ["Start", "Start", "Stop"]);
+}
+
 /// Hooks waiting when the adapter is turned off are dropped, never replayed when it is on again.
 #[tokio::test(start_paused = true)]
 async fn hooks_waiting_at_a_turn_off_are_never_replayed() {
