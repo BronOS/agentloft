@@ -72,20 +72,36 @@ pub fn paste(text: &str) -> Vec<u8> {
     out
 }
 
-/// The person's input as the draft bit reads it, chunk after chunk. A terminal's reply (focus, a mouse report, the
-/// cursor's position, device attributes, an OSC or DCS answer) changes nothing; a last key of Enter or Ctrl-C clears
-/// the draft; any other key sets it. A reply cut across two chunks is kept until it ends.
+/// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter, Ctrl-C and
+/// Ctrl-U clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, another control, Alt with a
+/// key) leaves it as it was, as does a terminal's reply (focus, a mouse report, the cursor's position, device
+/// attributes, an OSC or DCS answer). A reply cut across two chunks is kept until it ends; inside a paste every byte
+/// is text.
 #[derive(Debug, Default)]
 pub struct Keys {
     partial: Vec<u8>,
+    in_paste: bool,
+}
+
+const PASTE_START: &[u8] = b"\x1b[200~";
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// What one key does to the draft: set it, clear it, or nothing.
+fn key_effect(key: &[u8]) -> Option<bool> {
+    match key {
+        b"\r" | b"\x03" | b"\x15" => Some(false),
+        [b] if *b >= 0x20 && *b != 0x7f => Some(true),
+        k if k == PASTE_START => Some(true),
+        _ => None,
+    }
 }
 
 /// An unfinished escape sequence longer than this is taken as keys.
 const PARTIAL_MAX: usize = 4096;
 
 impl Keys {
-    /// The draft after `data`: `Some(false)` when its last key is Enter or Ctrl-C, `Some(true)` after any other key,
-    /// `None` when it holds no key.
+    /// The draft after `data`: `Some(true)` or `Some(false)` when a key in it set or cleared it (the last such key
+    /// wins), `None` when nothing in it changes the draft.
     pub fn feed(&mut self, data: &[u8]) -> Option<bool> {
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
@@ -96,7 +112,13 @@ impl Keys {
                 Token::Reply(n) => i += n,
                 Token::Key(n) => {
                     let key = &buf[i..i + n];
-                    last = Some(!(key == b"\r" || key == b"\x03"));
+                    if self.in_paste {
+                        self.in_paste = key != PASTE_END;
+                        last = Some(true);
+                    } else {
+                        self.in_paste = key == PASTE_START;
+                        last = key_effect(key).or(last);
+                    }
                     i += n;
                 }
                 Token::Partial if buf.len() - i > PARTIAL_MAX => {

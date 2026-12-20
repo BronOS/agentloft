@@ -795,17 +795,34 @@ fn reports_never_set_the_draft() {
     assert_eq!(draft_after(&[b"\x1b[I", b"a"]), Some(true));
 }
 
-/// A last key of Enter or Ctrl-C clears the draft; any other key, a paste or an arrow included, sets it.
+/// Text and a paste set the draft; Enter, Ctrl-C and Ctrl-U clear it; a key that inserts nothing (Esc, an arrow, a
+/// function key, backspace, Alt with a key) leaves it as it was.
 #[test]
-fn enter_or_ctrl_c_clears_the_draft() {
+fn only_text_and_paste_set_the_draft() {
     assert_eq!(draft_after(&[b"abc"]), Some(true));
+    assert_eq!(draft_after(&["é漢".as_bytes()]), Some(true), "text beyond ASCII");
     assert_eq!(draft_after(&[b"abc\r"]), Some(false));
-    assert_eq!(draft_after(&[b"abc", b"\x03"]), Some(false));
+    assert_eq!(draft_after(&[b"abc", b"\x03"]), Some(false), "Ctrl-C");
+    assert_eq!(draft_after(&[b"abc\x15"]), Some(false), "Ctrl-U");
     assert_eq!(draft_after(&[b"\r", b"x"]), Some(true));
     assert_eq!(draft_after(&[b"x\r\x1b[I"]), Some(false), "a reply after Enter leaves it clear");
-    assert_eq!(draft_after(&[b"\x1b[A"]), Some(true), "an arrow");
-    assert_eq!(draft_after(&[b"\x1b"]), Some(true), "Esc");
-    assert_eq!(draft_after(&[b"\x1bOP"]), Some(true), "F1");
     assert_eq!(draft_after(&[b"\x1b[200~pasted\x1b[201~"]), Some(true), "the person's own paste");
-    assert_eq!(draft_after(&[b"\x7f"]), Some(true), "backspace leaves it set: core cannot see the line");
+    assert_eq!(draft_after(&[b"\x1b[200~\x1b[201~"]), Some(true), "an empty paste is still a paste");
+    assert_eq!(draft_after(&[b"\x1b[200~one\rtwo\x03", b"\x1b[201~"]), Some(true), "a paste's own CR is no Enter");
+    assert_eq!(draft_after(&[b"\x1b[200~x\x1b[201~\r"]), Some(false), "Enter after the paste");
+    for (key, what) in [
+        (&b"\x1b"[..], "Esc"),
+        (b"\x1b[A", "an arrow"),
+        (b"\x1bOP", "F1"),
+        (b"\x1b[15~", "F5"),
+        (b"\x1b[1;5C", "Ctrl-Right"),
+        (b"\x1bb", "Alt-B"),
+        (b"\x7f", "backspace"),
+        (b"\x01", "Ctrl-A"),
+        (b"\t", "Tab"),
+    ] {
+        assert_eq!(draft_after(&[key]), None, "{what} alone changes nothing");
+        assert_eq!(draft_after(&[b"abc", key]), Some(true), "{what} after text leaves it set");
+        assert_eq!(draft_after(&[b"abc\r", key]), Some(false), "{what} after Enter leaves it clear");
+    }
 }
