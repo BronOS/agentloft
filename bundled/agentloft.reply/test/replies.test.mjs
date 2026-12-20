@@ -116,3 +116,14 @@ test('a kind not known yet is read again, once per new agent of it; a known kind
   await r.onAgents('p1', [agent(9, 'waiting', { agent: 'codex' })])
   assert.equal(asked, 1)
 })
+
+test('waiting for a terminal ends when it comes, or at the bound', { timeout: 2000 }, async () => {
+  const { r } = rig({ 1: reply('a') })
+  const coming = r.whenKnown(1, 1000)
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.equal(await coming, true)
+  assert.equal(await r.whenKnown(1, 1000), true)
+  const t0 = Date.now()
+  assert.equal(await r.whenKnown(2, 30), false)
+  assert.ok(Date.now() - t0 >= 25)
+})

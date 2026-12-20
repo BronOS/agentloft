@@ -7,6 +7,8 @@ import { Replies } from './replies.js'
 
 const ACTION = 'reply'
 const VIEW = 'reply'
+/** How long a press waits for its terminal's agent to be known. */
+const KNOWN_MS = 3000
 
 export default definePlugin({
   async activate(ctx: Ctx) {
@@ -41,11 +43,8 @@ export default definePlugin({
     await ctx.actions.update(ACTION, { hidden: true })
     replies.setKinds(await ctx.agents.kinds())
 
-    // The running agents of each open project. A press can be what started this backend: it waits for the first list
-    // of each project open at the start, so the agent it was pressed on is known.
+    // The running agents of each open project.
     const watching = new Map<ProjectId, Registration>()
-    const firsts: Promise<void>[] = []
-    let starting = true
     await ctx.projects.watch((projects) => {
       const open = new Set(projects.filter((p) => p.open).map((p) => p.id))
       for (const [id, reg] of watching) {
@@ -56,21 +55,12 @@ export default definePlugin({
       }
       for (const id of open) {
         if (watching.has(id)) continue
-        let first = () => {}
-        if (starting) firsts.push(new Promise<void>((r) => (first = r)))
         ctx.agents
-          .watch((list: readonly AgentInfo[]) => {
-            void replies.onAgents(id, list).finally(first)
-          }, { project: id })
+          .watch((list: readonly AgentInfo[]) => void replies.onAgents(id, list), { project: id })
           .then((reg) => (watching.has(id) || !open.has(id) ? reg.dispose() : watching.set(id, reg)))
-          .catch((e) => {
-            first()
-            ctx.log.warn(`agents of ${id}: ${e}`)
-          })
+          .catch((e) => ctx.log.warn(`agents of ${id}: ${e}`))
       }
-      starting = false
     })
-    const known = Promise.race([Promise.all(firsts), new Promise((r) => setTimeout(r, 3000))])
 
     // Pages opened before this backend started again: each view's key names its terminal.
     for (const v of await ctx.views.list({ view: VIEW }).catch(() => [])) {
@@ -96,7 +86,9 @@ export default definePlugin({
 
     ctx.actions.on(ACTION, async (target: ActionTarget, from: From) => {
       if (!('terminal' in target)) return
-      await known
+      // A press can be what started this backend: the agent it was pressed on is known once its project's first list
+      // came, a signal of its own after the watches answered.
+      await replies.whenKnown(target.terminal, KNOWN_MS)
       const agent = replies.agents.get(target.terminal) as AgentInfo | undefined
       if (!agent) return
       const view = await ctx.views.open({

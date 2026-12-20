@@ -34,6 +34,8 @@ export class Replies {
     this.kinds = new Set()
     /** The kinds being read again, while they are. @type {Promise<void> | undefined} */
     this.kindsRead = undefined
+    /** Who waits for a terminal to be known, by terminal. @type {Map<Id, Set<(known: boolean) => void>>} */
+    this.waiting = new Map()
     /** The terminal each open view was opened for, by placement. @type {Map<Id, Id>} */
     this.views = new Map()
   }
@@ -65,6 +67,7 @@ export class Replies {
       if (!known && (!before || before.agent !== a.agent || before.status !== a.status)) unknown = true
       if (!before || before.status !== a.status || !known) changed.push(a)
     }
+    for (const a of list) this.#known(a.terminal)
     if (unknown) await this.#readKinds()
     await Promise.all(changed.filter((a) => this.keeps.has(a.agent)).map((a) => this.#read(a.terminal)))
   }
@@ -77,6 +80,31 @@ export class Replies {
       .then((k) => this.setKinds(k), () => {})
       .finally(() => (this.kindsRead = undefined))
     return this.kindsRead
+  }
+
+  /**
+   * Resolves `true` once the terminal is a known agent, or `false` after `ms`. A press can be what started the
+   * backend: the agents it watches come later, each project's first list as its own signal.
+   * @returns {Promise<boolean>}
+   */
+  whenKnown(terminal, ms) {
+    if (this.agents.has(terminal)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const all = this.waiting.get(terminal) ?? new Set()
+      this.waiting.set(terminal, all)
+      const done = (known) => {
+        clearTimeout(timer)
+        all.delete(done)
+        if (all.size === 0 && this.waiting.get(terminal) === all) this.waiting.delete(terminal)
+        resolve(known)
+      }
+      const timer = setTimeout(() => done(false), ms)
+      all.add(done)
+    })
+  }
+
+  #known(terminal) {
+    for (const done of [...(this.waiting.get(terminal) ?? [])]) done(true)
   }
 
   /** A view was opened for a terminal. */

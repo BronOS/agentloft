@@ -148,3 +148,16 @@ Deno.test({
     assert(shown, `updates: ${JSON.stringify(f.updates)}`)
   },
 })
+
+Deno.test({
+  name: 'a press that started the backend opens the reply when the first lists come as later signals',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    // As the real host does: each watch answers first, then its first list arrives as a signal.
+    const f = fakeCtx({ projectsLater: true, later: { agents: [claude], ms: 20 } })
+    await plugin.activate(f.ctx as never)
+    await f.on.press({ terminal: 7 }, {})
+    assert(f.opened.length === 1, `opened: ${JSON.stringify(f.opened)}`)
+  },
+})
