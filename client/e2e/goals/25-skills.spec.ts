@@ -3,17 +3,31 @@
 // `test.sender` carries one skill (`skills/qa-probe`). A skill is text only: one with a binary file or a link in it is
 // left out whole (its linked copy here is edited in place to show it). The test adapter gives the stand-in the skill folder agentloft built (`--skills`) and a home of its
 // own (`QA_HOME`: one file linked from `~/.qa`, one copied); the stand-in lists both. Every test checks that the
-// seeded dot folders in HOME and the projects' `.claude/` and `.codex/` are as they were.
+// seeded dot folders in HOME and the projects' `.claude/` and `.codex/` are as they were. Through the bundled
+// adapters the stand-in runs as Claude (skills from `--plugin-dir`) and as Codex (from `$CODEX_HOME/skills/`, a home
+// agentloft keeps).
 
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
 import { freshProject } from './layout-helpers.ts'
 import { PLUGINS, pluginDaemon } from './plugin-helpers.ts'
-import { AGENT, installAgentPlugins, openQa, seedHome, standInFile, standInSessions, untilStatus, untouched } from './agent-helpers.ts'
+import {
+  AGENT,
+  BUNDLED,
+  BUNDLED_ROOTS,
+  approveBundled,
+  installAgentPlugins,
+  openAgent,
+  seedHome,
+  standInFile,
+  standInSessions,
+  untilStatus,
+  untouched,
+} from './agent-helpers.ts'
 
 let daemon: Daemon
 let owner: Client
@@ -21,7 +35,7 @@ let project: ProjectId
 let other: ProjectId
 let home: { check: () => void }
 test.beforeAll(async () => {
-  daemon = await pluginDaemon()
+  daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
   project = (await freshProject(daemon, owner, 'harbor', 0)).project
   other = (await freshProject(daemon, owner, 'quay', 0)).project
@@ -30,17 +44,22 @@ test.beforeAll(async () => {
   await installAgentPlugins(daemon, [project])
   // The agent's plugin is on in quay too; the sender is not.
   await owner.call('plugin.enable', { plugin: AGENT, project: other, on: true })
+  await approveBundled(daemon, [project, other])
 })
 test.afterAll(() => daemon?.stop())
 test.afterEach(() => home.check())
 
-/** Starts the test agent in `where`; answers the stand-in's session once it waits. */
-async function start(where: ProjectId, title: string): Promise<string> {
+/** Starts the test agent (or `agent`) in `where`; answers the stand-in's session once it waits. */
+async function start(where: ProjectId, title: string, agent = 'qa'): Promise<string> {
+  return (await started(where, title, agent)).session
+}
+
+async function started(where: ProjectId, title: string, agent = 'qa') {
   const before = standInSessions(daemon).length
-  const t = await openQa(owner, where, title)
+  const t = await openAgent(owner, where, agent, title)
   await untilStatus(owner, t, 'waiting')
   await expect.poll(() => standInSessions(daemon).length).toBe(before + 1)
-  return standInSessions(daemon).at(-1)!
+  return { t, session: standInSessions(daemon).at(-1)! }
 }
 
 /** The folder the agent was given its skills in (`--skills`). */
@@ -109,4 +128,39 @@ test('the agent’s home is its own: the person’s file linked, their config co
   // The home is under agentloft's data, not in HOME.
   const argv = standInFile(daemon, session, 'argv.json') as string[]
   expect(argv).toContain('--home-env')
+})
+
+const PROBE_SKILL = () => readFileSync(join(PLUGINS, 'test.sender', 'skills', 'qa-probe', 'SKILL.md'), 'utf8')
+const inDotFolders = (dir: string) => ['.claude', '.codex', 'harbor', 'quay'].some((d) => dir.startsWith(join(daemon.home, d)))
+
+test('Claude, through its bundled adapter, gets the skill in a plugin folder agentloft keeps', async () => {
+  const session = await start(project, 'claude skilled', 'claude')
+  expect(standInFile(daemon, session, 'skills.json')).toEqual(['test.sender.qa-probe'])
+  const argv = standInFile(daemon, session, 'argv.json') as string[]
+  const dir = argv[argv.indexOf('--plugin-dir') + 1]!
+  expect(inDotFolders(dir), dir).toBe(false)
+  const skill = tree(dir).find((l) => l.endsWith('test.sender.qa-probe/SKILL.md file'))
+  expect(skill, 'the skill is in the plugin folder').toBeTruthy()
+  expect(readFileSync(join(dir, skill!.replace(/ file$/, '')), 'utf8')).toBe(PROBE_SKILL())
+  // Where the sender is off, none.
+  expect(standInFile(daemon, await start(other, 'claude no sender', 'claude'), 'skills.json')).toEqual([])
+})
+
+test('Codex, through its bundled adapter, gets the skill in its own home, with the person’s sign-in linked', async () => {
+  const { t, session } = await started(project, 'codex skilled', 'codex')
+  expect(standInFile(daemon, session, 'skills.json')).toEqual(['test.sender.qa-probe'])
+  const home = join(daemon.dataDir, 'agents', 'agentloft.codex', 'homes', String(t))
+  expect(readFileSync(join(home, 'skills', 'test.sender.qa-probe', 'SKILL.md'), 'utf8')).toBe(PROBE_SKILL())
+  expect(readlinkSync(join(home, 'auth.json'))).toBe(join(daemon.home, '.codex', 'auth.json'))
+  expect(standInFile(daemon, await start(other, 'codex no sender', 'codex'), 'skills.json')).toEqual([])
+})
+
+test('the bundled adapters leave out a skill with a link, as the test adapter does', async () => {
+  const skill = join(daemon.home, 'plugins', 'test.sender', 'skills', 'qa-probe')
+  symlinkSync('SKILL.md', join(skill, 'again.md'))
+  try {
+    for (const { agent } of BUNDLED) expect(standInFile(daemon, await start(project, `${agent} linked`, agent), 'skills.json'), agent).toEqual([])
+  } finally {
+    rmSync(join(skill, 'again.md'))
+  }
 })
