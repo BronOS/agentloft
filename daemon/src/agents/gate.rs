@@ -232,15 +232,24 @@ fn csi(b: &[u8]) -> Token {
 /// of an earlier turn (its Stop, replayed or late) never ends it.
 fn persons_turn(
     submit: Option<crate::agents::Submit>,
-    busy: Option<(Instant, bool)>,
+    turns: Turns,
     waiting_at: Option<Instant>,
     now: Instant,
 ) -> bool {
     let Some(s) = submit else { return false };
-    match busy.filter(|(began, _)| *began >= s.at) {
-        Some((_, ended)) => !ended,
+    match turns.latest.filter(|(began, _)| *began >= s.at) {
+        // The person's turn is the first begun after the submit: a later one means it ended.
+        Some((_, ended)) => !ended && turns.before.is_none_or(|b| b < s.at),
         None => now.saturating_duration_since(waiting_at.map_or(s.at, |w| w.max(s.at))) < PERSON_TURN,
     }
+}
+
+/// The adapter's turns as the person's turn reads them: the latest (when its first busy's hook arrived, and whether a
+/// waiting was reported after it), and when the one before it began.
+#[derive(Debug, Clone, Copy, Default)]
+struct Turns {
+    latest: Option<(Instant, bool)>,
+    before: Option<Instant>,
 }
 
 impl Keys {
@@ -347,9 +356,9 @@ struct Tab {
     armed: bool,
     /// The adapter reported busy since the last delivery.
     busy_seen: bool,
-    /// The adapter's latest busy: when its hook arrived (by the gate's clock when none is given), and whether a waiting
-    /// was reported after it (its turn ended). Hooks are reported in the order they arrived.
-    busy: Option<(Instant, bool)>,
+    /// The adapter's turns, by their hooks' arrival (by the gate's clock when none is given). Hooks are reported in the
+    /// order they arrived.
+    turns: Turns,
     /// When the hook of the adapter's latest waiting arrived.
     waiting_at: Option<Instant>,
     queue: VecDeque<Waiting>,
@@ -633,7 +642,7 @@ impl Gate {
                     self.set_count(id, t.queue.len());
                     effects.push(Effect::Touch(id));
                 }
-                (t.run, t.armed, t.busy_seen, t.busy, t.waiting_at) = (run, true, false, None, None);
+                (t.run, t.armed, t.busy_seen, t.turns, t.waiting_at) = (run, true, false, Turns::default(), None);
             }
             t.status = Some(eff.status);
             if eff.adapter_report {
@@ -642,13 +651,13 @@ impl Gate {
                         t.busy_seen = true;
                         // Only a busy that starts a turn (the first, or one after a waiting) stamps its beginning: a
                         // tool's busy mid-turn is the same turn.
-                        if !matches!(t.busy, Some((_, false))) {
-                            t.busy = Some((at, false));
+                        if !matches!(t.turns.latest, Some((_, false))) {
+                            t.turns = Turns { latest: Some((at, false)), before: t.turns.latest.map(|(b, _)| b) };
                         }
                     }
                     AgentStatus::Waiting => {
                         t.waiting_at = Some(at);
-                        if let Some((_, ended)) = t.busy.as_mut() {
+                        if let Some((_, ended)) = t.turns.latest.as_mut() {
                             *ended = true;
                         }
                         if t.busy_seen {
@@ -693,7 +702,7 @@ impl Gate {
             if t.queue.front().map(|w| &w.id) != checked.as_ref() {
                 continue;
             }
-            let (busy, waiting_at) = (t.busy, t.waiting_at);
+            let (turns, waiting_at) = (t.turns, t.waiting_at);
             if let Some(next) = t.queue.front()
                 && t.status == Some(AgentStatus::Waiting)
                 && t.armed
@@ -702,7 +711,7 @@ impl Gate {
                 let bytes = paste(&next.text);
                 let mut hold = None;
                 let ok = |v: &GateView| {
-                    let turn = persons_turn(v.submit, busy, waiting_at, now);
+                    let turn = persons_turn(v.submit, turns, waiting_at, now);
                     hold = match (v.bracketed_paste, v.draft, turn) {
                         (true, true, _) => Some(AgentNote::WaitingForDraft),
                         (true, false, true) => Some(AgentNote::WaitingForTurn),
