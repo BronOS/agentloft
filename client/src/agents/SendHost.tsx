@@ -85,6 +85,9 @@ const within = (host: Element | null, node: ReactNode): ReactNode => (host ? cre
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
+/** Whether a text sent to this tab goes in at once: its agent waits, with no draft of the person's holding it. */
+const atOnce = (t: SendTarget): boolean => t.status === 'waiting' && t.why !== 'waitingForDraft'
+
 export function SendHost({
   project,
   tabs,
@@ -114,7 +117,8 @@ export function SendHost({
   const [opens] = useState(() => new Opens())
   /**
    * A send core made from a view in an overlay was delivered: the overlay closes and the agent's tab is shown, as the
-   * person's work there is done. Else nothing changes.
+   * person's work there is done. Else nothing changes. Only for a send its agent took at once (see `atOnce`): one that
+   * waited behind a working agent or the person's draft is delivered later, when they may be doing something else.
    */
   const leave = (placement: number, terminal: number): boolean => {
     if (!document.querySelector(`.vframe[data-placement="${placement}"]`)?.closest('dialog.ovl')) return false
@@ -158,7 +162,7 @@ export function SendHost({
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
   /** The sends of a view's button, by id: their outcomes are told in a toast. */
-  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean; placement: number }>())
+  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean; placement: number; atOnce: boolean }>())
   /** The agent this window sent to last: the next ask preselects it. */
   const lastTo = useRef<number | null>(null)
 
@@ -185,14 +189,14 @@ export function SendHost({
               const o = outcomeOf(d)
               if (o.kind === 'delivered') {
                 toast(`Delivered to ${p.title}`)
-                leaveNow.current(p.placement, d.terminal)
+                if (p.atOnce) leaveNow.current(p.placement, d.terminal)
               } else if (o.kind === 'refused') {
                 const w = refuseWords(o.reason, p.text, p.title)
                 toast(`${w.head}. ${w.why}`, { error: true })
               } else if (o.kind === 'dropped') toast(`Not sent: ${dropWords(o.reason, p.title)}`, { error: true })
               return
             }
-            if (a?.send === d.send && a.sent && d.outcome === 'delivered' && leaveNow.current(a.placement, d.terminal)) {
+            if (a?.send === d.send && a.sent && d.outcome === 'delivered' && atOnce(a.sent) && leaveNow.current(a.placement, d.terminal)) {
               toast(`Delivered to ${a.sent.title}`)
               now.current = null
               setAsking(null)
@@ -273,7 +277,7 @@ export function SendHost({
         if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
         const got = early.current.get(r.send)
         early.current.delete(r.send)
-        if (got?.kind === 'delivered' && leave(a.placement, terminal)) {
+        if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
           toast(`Delivered to ${target.title}`)
           now.current = null
           return setAsking(null)
@@ -323,7 +327,7 @@ export function SendHost({
           if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
           const got = early.current.get(r.send)
           early.current.delete(r.send)
-          if (got?.kind === 'delivered' && leave(a.placement, terminal)) {
+          if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
             toast(`Delivered to ${target.title}`)
             now.current = null
             return setAsking(null)
@@ -350,7 +354,7 @@ export function SendHost({
       toast(`${plugin}: ${why(e)}`, { error: true })
       return
     }
-    const p = { title: '', text: got.text, told: false, placement }
+    const p = { title: '', text: got.text, told: false, placement, atOnce: false }
     let opened = false
     try {
       let terminal: number
@@ -362,6 +366,7 @@ export function SendHost({
         // A tab with the person's draft holds the text until they send or clear it.
         draft = tab.status === 'waiting' && tab.why === 'waitingForDraft'
         waiting = tab.status === 'waiting'
+        p.atOnce = atOnce(tab)
       } else if ('newTab' in to) {
         const n = to.newTab
         p.title = `the new ${label(n.agent)} tab`
@@ -377,7 +382,7 @@ export function SendHost({
         pressed.current.delete(got.send)
         if (early1.kind === 'delivered') {
           toast(`Delivered to ${p.title}`)
-          leave(placement, terminal)
+          if (p.atOnce) leave(placement, terminal)
         } else toast(`Not sent to ${p.title}`, { error: true })
       } else if (!p.told) {
         // A waiting tab says its outcome soon; the tab with the person's draft holds the text; the rest queue it.

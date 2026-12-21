@@ -446,7 +446,32 @@ describe('what a page may ask', () => {
     expect(opened).toBe(1)
   })
 
-  it('a view in an overlay: once its send is delivered, the overlay closes and the target tab is shown', async () => {
+  it('a view in an overlay: a send to a waiting agent, delivered at once, closes the overlay and shows the tab', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 1 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+      await flush()
+      expect(hidden.n).toBe(0)
+      r.emit('agents.outcome', { send: 's1', terminal: 1, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+      expect(toasts.map((t) => t.text)).toEqual(['Delivered to webhooks'])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view in an overlay: a send queued behind a working agent leaves the windows as they are when it is delivered later: the person may be elsewhere by then', async () => {
     const ovl = document.createElement('dialog')
     ovl.className = 'ovl'
     const frame = document.createElement('div')
@@ -463,9 +488,8 @@ describe('what a page may ask', () => {
       await flush()
       expect(hidden.n).toBe(0)
       r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
-      expect(hidden.n).toBe(1)
-      expect(picks).toEqual([['p1', 3]])
-      expect(toasts.map((t) => t.text)).toEqual(['Delivered to rate limiter'])
+      expect(hidden.n).toBe(0)
+      expect(picks).toEqual([])
     } finally {
       ovl.remove()
     }
@@ -485,6 +509,10 @@ describe('what a page may ask', () => {
       r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
       expect(hidden.n).toBe(1)
       expect(picks).toEqual([['p1', 1]])
+      // Pressed for a working agent: its delivery comes later, and leaves the windows alone.
+      await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
+      r.emit('agents.outcome', { send: 's8', terminal: 3, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
     } finally {
       ovl.remove()
     }
