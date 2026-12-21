@@ -479,6 +479,8 @@ struct Minted {
     at: Instant,
     /// The line the view's backend gave to type with this text: the send must carry this one, or none if none.
     typed: Option<String>,
+    /// Set once the view's backend has answered with the text: no send may spend the id before.
+    ready: bool,
 }
 
 /// What the tabs share: which tabs the gate knows, each plugin's count, the minted ids. Taken briefly and never while
@@ -520,7 +522,8 @@ impl Core {
         gone.into()
     }
 
-    /// Takes a minted id for its send: its connection's, from its placement, in time, and carrying the line its
+    /// Takes a minted id for its send: its backend has answered, its connection's, from its placement, in time, and
+    /// carrying the line its
     /// view's backend gave (or none when it gave none). A wrong line keeps the id for the right send.
     fn take_minted(
         &mut self,
@@ -532,6 +535,7 @@ impl Core {
     ) -> Result<(), BadSend> {
         let at = self.minted.iter().position(|m| {
             &m.id == id
+                && m.ready
                 && m.connection == connection
                 && Some(m.placement) == placement
                 && now.saturating_duration_since(m.at) < MINTED_FOR
@@ -743,12 +747,13 @@ impl Gate {
         Ok((sent, then))
     }
 
-    /// Keeps the line a view's backend gave with a minted id's text: only a send carrying that line, the same, may use
-    /// the id.
+    /// The view's backend answered with a minted id's text: the id may now be spent, and only by a send carrying the
+    /// line the backend gave with it, the same (or none when it gave none).
     pub fn mint_typed(&self, id: &SendId, typed: Option<String>) {
         let mut core = lock(&self.inner.core);
         if let Some(m) = core.minted.iter_mut().find(|m| &m.id == id) {
             m.typed = typed;
+            m.ready = true;
         }
     }
 
@@ -765,7 +770,7 @@ impl Gate {
             if core.minted.len() >= MINTED_MAX {
                 unsent.extend(core.minted.pop_front());
             }
-            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now, typed: None });
+            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now, typed: None, ready: false });
             (id, unsent)
         };
         if let Some(ports) = ports {
