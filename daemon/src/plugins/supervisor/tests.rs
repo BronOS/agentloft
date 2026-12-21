@@ -14,11 +14,14 @@ struct Rig {
 }
 
 fn rig(script: Script) -> Rig {
+    rig_timed(script, Timings::from_knobs(&Default::default()))
+}
+
+fn rig_timed(script: Script, timings: Timings) -> Rig {
     let registry = Arc::new(OneRecord::app("dev.example.t", "/pkg".into(), "/data/app".into()));
     let launch = Arc::new(FakeLaunch::default());
     *launch.script.lock().unwrap() = script;
     let wire = Arc::new(DirectWire::default());
-    let timings = Timings::from_knobs(&Default::default());
     let sup =
         Supervisor::new(registry.clone(), launch.clone(), wire.clone(), Arc::new(crate::ports::SystemClock), timings);
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
@@ -344,6 +347,25 @@ async fn a_call_during_an_idle_stop_starts_the_backend_again() {
     assert_eq!(answer, json!({"ok": true}));
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
     assert_eq!(state(&r), HostState::Ready);
+}
+
+/// A call is never lost to an idle stop that lands as it arrives: on other threads, with the idle time near zero, each
+/// call either finds the backend running and keeps it so, or waits for the stop and starts it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_racing_the_idle_stop_is_answered() {
+    let knobs = crate::plugins::knobs::Knobs { idle_ms: Some(1), ..Default::default() };
+    let r = rig_timed(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true})))), Timings::from_knobs(&knobs));
+    let mut failed = Vec::new();
+    for i in 0..2000u64 {
+        let call = r.sup.call(r.key.clone(), action(), None, soon());
+        match tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time") {
+            Ok(answer) => assert_eq!(answer, json!({"ok": true})),
+            Err(e) => failed.push(e.message),
+        }
+        tokio::time::sleep(Duration::from_micros(200 * (i % 9))).await;
+    }
+    assert!(r.launch.starts.lock().unwrap().len() > 1, "the idle stop ran between calls");
+    assert_eq!(failed, Vec::<String>::new());
 }
 
 /// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
