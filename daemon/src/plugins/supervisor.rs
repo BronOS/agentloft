@@ -905,10 +905,11 @@ impl Hosts for Supervisor {
             let deadline_at = on_tokio(deadline);
             let mut stopped = 0;
             loop {
-                me.until_stopped(&host, deadline_at).await?;
-                // A stop begun from here on, under way or already over when the call looks, is waited out and the
-                // backend started again; a refused start, a crash or the deadline is the answer.
+                // A stop begun from here on, under way or already over when the call looks (even one begun while the
+                // call waits out an earlier stop), is waited out and the backend started again; a refused start, a
+                // crash or the deadline is the answer.
                 let stops = host.lock().stops;
+                me.until_stopped(&host, deadline_at).await?;
                 let e = match me.start_fresh(&host, "started", false).await {
                     Ok(()) => match me.until_ready(&host, deadline_at).await {
                         Ok(()) if host.lock().state() == HostState::Ready => break,

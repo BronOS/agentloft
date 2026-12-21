@@ -403,6 +403,33 @@ async fn a_call_outlives_a_stop_that_ended_before_it_looked() {
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
 }
 
+/// Calls on other threads while the backend is restarted over and over: a call that finds no stop under way and then
+/// meets one begun just after is answered once the backend is back, never told it is stopping.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_racing_restarts_is_answered() {
+    let r = Arc::new(rig(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))))));
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (rr, stop) = (r.clone(), done.clone());
+    let restarts = tokio::spawn(async move {
+        while !stop.load(Ordering::Relaxed) {
+            rr.sup.restart(&rr.key.plugin, StopReason::Restart).await;
+            tokio::time::sleep(Duration::from_micros(300)).await;
+        }
+    });
+    let mut stopping = Vec::new();
+    for _ in 0..3000 {
+        let call = r.sup.call(r.key.clone(), action(), None, soon());
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time")
+            && e.message.contains("stopping")
+        {
+            stopping.push(e.message);
+        }
+    }
+    done.store(true, Ordering::Relaxed);
+    restarts.await.unwrap();
+    assert_eq!(stopping, Vec::<String>::new());
+}
+
 /// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
 /// for the stop and starts the backend again: it is answered, never told the backend is not running.
 #[tokio::test(start_paused = true)]

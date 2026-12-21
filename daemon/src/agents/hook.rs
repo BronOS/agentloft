@@ -292,7 +292,12 @@ impl Agents {
                 q.tries += 1;
                 if q.tries >= 2 {
                     let q = tab.queue.remove(seq);
-                    tab.reply_stale = true;
+                    if let Some(q) = &q {
+                        // As a wall time: a reply's own time is one.
+                        let now = crate::ports::Clock::now(&crate::ports::SystemClock);
+                        let came = now.plus_ms(-i64::try_from(q.at.elapsed().as_millis()).unwrap_or(i64::MAX));
+                        tab.reply_stale = tab.reply_stale.max(Some(came));
+                    }
                     let event = q.map(|q| q.hook.event).unwrap_or_default();
                     out.notes.push(format!("terminal {}: hook {event} dropped after a retry: {}", id.0, e.message));
                 }
@@ -317,7 +322,6 @@ impl Agents {
                     if tab.replaying && status == AgentStatus::Busy {
                         tab.replay_busy = Some(q.at);
                     }
-                    tab.reply_stale &= status != AgentStatus::Waiting;
                     reported = true;
                 }
                 None => {

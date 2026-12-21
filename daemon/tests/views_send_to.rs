@@ -1,5 +1,6 @@
 //! A view's send default through the plugin API on a real daemon: a backend opens its view with one and changes it with
-//! `setSendTo`, the owner's windows read it with the view, a default no adapter offers is refused, and it outlives a
+//! `setSendTo`, the owner's windows read it with the view, a default no adapter offers is refused (at a keyed re-open
+//! too), and it outlives a
 //! daemon restart with its placement.
 
 mod agents;
@@ -100,6 +101,19 @@ async fn a_view_s_send_default_through_the_plugin_api() {
     let state = ws.call("state.sync", json!({})).await;
     let mine = state["result"]["views"].as_array().unwrap().iter().filter(|v| v["plugin"] == PLUGIN).count();
     assert_eq!(mine, 1, "{state}");
+
+    // A keyed re-open is checked as an open is: a default no adapter offers is refused, and the open view's stays.
+    let again = vs(&d, &project, "open", json!({"key": "a", "sendTo": {"newTab": {"agent": "nobody"}}})).await;
+    assert!(again["error"]["message"].as_str().is_some_and(|m| m.contains("no adapter")), "{again}");
+    assert_eq!(send_to(&d, &placement).await, Value::Null, "the refused re-open changed nothing");
+    let again =
+        vs(&d, &project, "open", json!({"key": "a", "sendTo": {"newTab": {"agent": "qa", "model": "none-such"}}}));
+    let again = again.await;
+    assert!(again["error"]["message"].as_str().is_some_and(|m| m.contains("does not list")), "{again}");
+    assert_eq!(send_to(&d, &placement).await, Value::Null, "nor a model the adapter does not list");
+    let again = vs(&d, &project, "open", json!({"key": "a", "sendTo": to_new})).await;
+    assert_eq!(again["placement"], placement, "the same view: {again}");
+    assert_eq!(send_to(&d, &placement).await, to_new, "an allowed one is applied");
 
     // It lives as long as its placement: over a restart too.
     assert_eq!(vs(&d, &project, "set", json!({"key": "a", "sendTo": to_tab})).await["ok"], true);
