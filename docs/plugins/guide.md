@@ -171,7 +171,8 @@ const state = await view.request({ q: 'state' })
 ## Agents
 
 A plugin with the right `agents.read`, `agents.open` or `agents.send` (approved as "See your agents…", "Start agents
-in your projects", "Type instructions into your agents") drives agents through `ctx.agents`:
+in your projects, which use your accounts and act as you", "Type instructions into your agents, which act on them as if
+you asked") drives agents through `ctx.agents`:
 
 ```ts
 const [qa] = await ctx.agents.kinds()                        // what can start: agent, label, mark, state, models
