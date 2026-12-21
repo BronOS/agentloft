@@ -70,7 +70,8 @@ only.
   claims it → `unknown`; the adapter off, restarting or failed → `unknown`; held hooks still replaying → `unknown`;
   no report 30 s after the start → `unknown`; core's own `busy` after a delivery, until the adapter reports again;
   else the adapter's last report, `starting` before the first. Statuses are camel case on the wire (`needsYou`).
-  The gate alone also holds delivery from the person's own Enter until the adapter's next report, or 3 s (ADR 0036).
+  The gate alone also holds delivery from the person's own Enter until the adapter reports again (3 s at most when
+  the line held no draft; ADR 0036).
   `TabAgent.why` gives the reason to the owner.
 - **The hook path**: `aloft hook <event>` reads stdin only when it is not a terminal, sends at most 1 MiB of payload
   (over it, the event alone with `cut`), prints nothing and exits 0 within 2 s whatever happens. The daemon answers it

@@ -260,11 +260,11 @@ keep running as `unknown` and their queued texts drop.
 gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF) then
 one Enter; then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
 turn. The person's own Enter (or a paste holding a newline) in the agent's terminal holds delivery from that key until
-the adapter's next report, or for 3 s if none comes; a text the draft held goes in only after a `waiting` reported after
-that Enter. Refused at once, with a reason: not an agent tab, or one the sender cannot reach (`notAnAgent`, one answer
-for all); a first non-space character in `/ ! # &` or the adapter's own list (`prefix`); ESC, C1, DEL or another control
-character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued, or a plugin's 31st send in a minute
-(`limited`). A guest's cause is refused by the router before the gate.
+the adapter reports again; an Enter on a line with no draft holds it 3 s at most, and a text the draft held goes in only
+after the adapter's `waiting`. Refused at once, with a reason: not an agent tab, or one the sender cannot reach
+(`notAnAgent`, one answer for all); a first non-space character in `/ ! # &` or the adapter's own list (`prefix`); ESC,
+C1, DEL or another control character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued, or a plugin's 31st
+send in a minute (`limited`). A guest's cause is refused by the router before the gate.
 
 **Send outcome (ADR 0016):** every send through the gate gets an id, a refusal included, and settles once: delivered,
 dropped (`closed`, `cleared`, `cancelled`, `adapterOff`, `senderGone`) or refused. A plugin hears it as an answered
