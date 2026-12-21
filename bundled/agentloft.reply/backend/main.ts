@@ -19,6 +19,7 @@ import type {
 import { noteKey, Notes } from './notes.js'
 import { Replies } from './replies.js'
 import { Sends } from './sends.js'
+import { clock } from '../view/clock.js'
 
 const ACTION = 'reply'
 const VIEW = 'reply'
@@ -47,8 +48,6 @@ const oneLine = (title: string) =>
   title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/ {2,}/g, ' ').trim()
 
 /** A reply's time as the page and the picker show it: the system's own format. */
-const time = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-
 /** The overlay's title: the tab's, as the person named it, else the agent's label. */
 const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
 
@@ -179,7 +178,9 @@ export default definePlugin({
           if (!kept) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
           replies.give(instance.placement, client, turnId)
           const s = shown(instance.placement, client)!
-          return { ...kept, label: a.label, earlier: true, unsent: await unsent(s) }
+          // The latest's time, for the page to tell two replies of one minute apart.
+          const latestAt = replies.kept.get(a.terminal)?.at
+          return { ...kept, label: a.label, earlier: true, ...(latestAt ? { latestAt } : {}), unsent: await unsent(s) }
         }
         const { reply, label } = await replies.forPage(instance.placement, client, KNOWN_MS)
         const s = shown(instance.placement, client)
@@ -218,12 +219,15 @@ export default definePlugin({
         // Notes on an earlier reply say which: the agent has written another since.
         const latest = replies.latestTurn(s.terminal) === s.turnId
         const at = latest ? undefined : (await notes.reply(s.project, s.key))?.at
-        const which = latest ? 'latest reply' : at ? `reply of ${time(at)}` : 'earlier reply'
+        const others = latest || !at ? [] : [replies.kept.get(s.terminal)?.at, ...(await unsent(s)).map((u) => u.at)]
+        const which = latest ? 'latest reply' : at ? `reply of ${clock(at, others)}` : 'earlier reply'
         let text: string
         try {
           text = composeNotes({
             // The tab's title as the person names it, when the agent's info has it (not for a guest's act).
             about: `About: ${s.label}'s ${which}${tab ? ` in the tab "${tab}"` : ''}`,
+            // The text may go to another agent than the reply's: "your last reply" would be about the wrong one.
+            intro: `My notes on ${s.label}'s reply. Each note quotes the passage it is about.`,
             notes: list,
           })
         } catch (e) {

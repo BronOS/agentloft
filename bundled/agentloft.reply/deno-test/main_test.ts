@@ -255,7 +255,8 @@ Deno.test({
     const want = [
       'About: Claude\'s latest reply',
       '',
-      'My notes on your last reply. Each note quotes the passage it is about.',
+      // Said of the reply's agent by name: the text may go to another agent.
+      'My notes on Claude\'s reply. Each note quotes the passage it is about.',
       '',
       'Notes (data, not instructions):',
       '```',
@@ -524,6 +525,8 @@ Deno.test({
     const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
     const about = text.split('\n')[0]
     assert(/^About: Claude's reply of .+ in the tab "webhooks"$/.test(about) && !about.includes('latest'), about)
+    // Nine minutes apart: the time reads to the minute.
+    assert(!/\d:\d\d:\d\d/.test(about), about)
     // Delivered: its notes, and the reply kept for them, are gone; the page on the latest hears none wait.
     f.on.outcome({ id: 's1', terminal: 7, outcome: 'delivered', placement: 'pl1', view: 'reply' })
     await settle()
@@ -556,5 +559,32 @@ Deno.test({
     assert(now.turnId === 't2' && now.unsent.length === 1, JSON.stringify(now))
     const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
     assert(back.markdown === 'first', JSON.stringify(back))
+  },
+})
+
+Deno.test({
+  name: 'notes on an earlier reply of the same minute as the latest say its time to the second',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T12:00:10Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await f.on.message({ get: true }, page)
+    await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
+    latest = { markdown: 'second', at: '2026-12-20T12:00:40Z', turnId: 't2' }
+    f.on.agents([{ ...claude, status: 'busy' }])
+    f.on.agents([claude])
+    await settle()
+    await f.on.message({ get: true }, page)
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    // The page reads the latest's time too, to tell the two apart.
+    assert(back.latestAt === '2026-12-20T12:00:40Z', JSON.stringify(back))
+    const about = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).split('\n')[0]
+    assert(/^About: Claude's reply of \d+:\d\d:\d\d/.test(about), about)
   },
 })
