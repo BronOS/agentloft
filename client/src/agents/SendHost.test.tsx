@@ -3,15 +3,18 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tab } from '../../test/app.tsx'
-import { App, type AppContext } from '../context.ts'
+import { App, HereContext, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { keepEarly, SendHost, SendSplit, SendToAgent, type SplitSend } from './SendHost.tsx'
 import type { SendKind } from './SendPanel.tsx'
 
+const hidden = vi.hoisted(() => ({ n: 0 }))
+vi.mock('../main/Overlays.tsx', () => ({ hideOverlays: () => void hidden.n++ }))
+const picks: [string, unknown][] = []
 const toasts = vi.hoisted(() => [] as { text: string; error: boolean }[])
 vi.mock('../ui/toast.tsx', () => ({ toast: (text: string, o: { error?: boolean } = {}) => toasts.push({ text, error: !!o.error }) }))
-beforeEach(() => void (toasts.length = 0))
+beforeEach(() => void ((toasts.length = 0), (hidden.n = 0), (picks.length = 0)))
 const KINDS: SendKind[] = [{ agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] }]
 
 afterEach(cleanup)
@@ -54,9 +57,11 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
   }
   render(
     <App.Provider value={value}>
-      <SendHost project={project} tabs={tabs} kinds={kinds}>
-        <Grab />
-      </SendHost>
+      <HereContext.Provider value={{ tab: null, fresh: null, pick: (p, l) => void picks.push([p, l]) }}>
+        <SendHost project={project} tabs={tabs} kinds={kinds}>
+          <Grab />
+        </SendHost>
+      </HereContext.Provider>
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
@@ -439,6 +444,58 @@ describe('what a page may ask', () => {
     await flush()
     opened = call.filter((c) => c.method === 'terminal.open').length
     expect(opened).toBe(1)
+  })
+
+  it('a view in an overlay: once its send is delivered, the overlay closes and the target tab is shown', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      await flush()
+      expect(hidden.n).toBe(0)
+      r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 3]])
+      expect(toasts.map((t) => t.text)).toEqual(['Delivered to rate limiter'])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('the split button’s press from a view in an overlay: delivered closes the overlay and shows the tab', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+      await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+      r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view outside an overlay: delivered leaves the windows as they are', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+    expect(hidden.n).toBe(0)
+    expect(picks).toEqual([])
   })
 
   it('a second click on the picker’s Send sends once, until the daemon answers', async () => {
