@@ -305,6 +305,7 @@ registry! {
         Scheme,
         CloseOnExit,
         AskBeforeClose,
+        CloseButton,
         ProjectAskBeforeClose,
         MenuScope,
         MenuEntry,

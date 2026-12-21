@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { App as AppCtx } from './context.ts'
 import { setWhere, where } from './keys.ts'
-import { appearanceOf, applyLook, palette, storedLook, watchSystemScheme, type Look } from './look.ts'
+import { appearanceOf, applyCloseButton, applyLook, palette, storedLook, watchSystemScheme, type Look } from './look.ts'
 import { downNotice } from './main/actions.ts'
 import { Main } from './main/Main.tsx'
 import { useRoute } from './router.ts'
@@ -30,6 +30,9 @@ export function App({ session }: { session: Session }) {
     if (settings) applyLook(look, localStorage)
     session.setAppearance(appearanceOf(palette(look)))
   }, [look, settings, session])
+
+  const closeButton = settings?.closeButton
+  useEffect(() => applyCloseButton(document.documentElement, closeButton), [closeButton])
 
   // The keys follow the settings: this kind of device's preset, the New tab menu's own shortcuts, the plugins' keys.
   useEffect(() => {

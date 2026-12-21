@@ -1,6 +1,6 @@
 // Appearance and Projects.
 
-import type { AskBeforeClose, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AskBeforeClose, CloseButton, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
@@ -190,6 +190,12 @@ export function Appearance() {
                 {ASK_WORDS[a]}
               </option>
             ))}
+          </select>
+        </Row>
+        <Row id={`${id}-cb`} label="Close button" help="Which side of a tab, and of an overlay’s or a pane’s header, its ✕ sits on.">
+          <select id={`${id}-cb`} value={s.closeButton ?? 'left'} onChange={(e) => set({ key: 'closeButton', value: e.target.value as CloseButton })}>
+            <option value="left">Left</option>
+            <option value="right">Right</option>
           </select>
         </Row>
       </Group>

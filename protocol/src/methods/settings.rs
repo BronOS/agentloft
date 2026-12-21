@@ -51,6 +51,17 @@ pub enum AskBeforeClose {
     Always,
 }
 
+/// Which side of a tab, and of a frame's header, its ✕ sits on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseButton {
+    /// Before the tab's title, and first in a frame's header.
+    #[default]
+    Left,
+    /// After the tab's title, and last in a frame's header.
+    Right,
+}
+
 /// A project's own value for [`AskBeforeClose`]; `global` drops it, so the project follows the setting again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -181,6 +192,10 @@ pub struct Settings {
     /// When closing one tab asks first; a project may have its own value (`ProjectInfo.askBeforeClose`).
     #[serde(default)]
     pub ask_before_close: AskBeforeClose,
+    /// Which side the ✕ sits on: on every tab, and in the header of every frame (an overlay's, a split's pane, a
+    /// panel's, a view's).
+    #[serde(default)]
+    pub close_button: CloseButton,
     /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
     pub overlay_size: u8,
     /// The keyboard preset of each kind of device.
@@ -210,6 +225,7 @@ pub enum SettingChange {
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
     AskBeforeClose(AskBeforeClose),
+    CloseButton(CloseButton),
     OverlaySize(u8),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),

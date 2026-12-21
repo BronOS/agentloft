@@ -247,6 +247,8 @@ export type CloseOnExit = "always" | "success" | "never";
 
 export type AskBeforeClose = "never" | "whenRunning" | "always";
 
+export type CloseButton = "left" | "right";
+
 export type ProjectAskBeforeClose = "global" | "never" | "whenRunning" | "always";
 
 export type MenuScope = "all" | { "project": ProjectId };
@@ -292,6 +294,11 @@ closeOnExit: CloseOnExit,
  */
 askBeforeClose: AskBeforeClose, 
 /**
+ * Which side the ✕ sits on: on every tab, and in the header of every frame (an overlay's, a split's pane, a
+ * panel's, a view's).
+ */
+closeButton: CloseButton, 
+/**
  * An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
  */
 overlaySize: number, 
@@ -316,7 +323,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 

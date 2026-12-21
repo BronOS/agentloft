@@ -782,6 +782,7 @@ impl SettingsStore for MemModel {
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
                 SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
+                SettingChange::CloseButton(v) => s.close_button = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
