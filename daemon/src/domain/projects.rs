@@ -6,7 +6,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
-    MenuScope, ProjectChanged, ProjectColor, ProjectId, ProjectRemoved, ProjectRemovedData, SettingsChanged,
+    AskBeforeClose, MenuScope, ProjectChanged, ProjectColor, ProjectId, ProjectRemoved, ProjectRemovedData,
+    SettingsChanged,
 };
 use rusqlite::params;
 
@@ -32,6 +33,20 @@ fn same_file(folder: &std::path::Path, projects: &[(ProjectId, PathBuf)]) -> Opt
         .iter()
         .find(|(_, f)| std::fs::metadata(f).is_ok_and(|o| o.dev() == meta.dev() && o.ino() == meta.ino()))
         .map(|(id, _)| id.clone())
+}
+
+/// A project's own "ask before closing a tab" as stored: the wire's name.
+pub(super) fn ask_name(a: AskBeforeClose) -> &'static str {
+    match a {
+        AskBeforeClose::Never => "never",
+        AskBeforeClose::WhenRunning => "whenRunning",
+        AskBeforeClose::Always => "always",
+    }
+}
+
+/// A stored value read back; one this build does not know follows the setting.
+pub(super) fn ask_from(s: &str) -> Option<AskBeforeClose> {
+    [AskBeforeClose::Never, AskBeforeClose::WhenRunning, AskBeforeClose::Always].into_iter().find(|a| ask_name(*a) == s)
 }
 
 impl Projects for SqlDomains {
@@ -75,6 +90,7 @@ impl Projects for SqlDomains {
                     folder: folder.clone(),
                     color: next_color(&m.projects),
                     open: true,
+                    ask_before_close: None,
                 },
             };
             let is_new = !m.projects.iter().any(|p| p.id == record.id);
@@ -130,10 +146,13 @@ impl Projects for SqlDomains {
             if let Some(open) = change.open {
                 p.open = open;
             }
+            if let Some(ask) = change.ask_before_close {
+                p.ask_before_close = ask.own();
+            }
             self.store.transact(|tx| {
                 tx.execute(
-                    "UPDATE projects SET name = ?1, color = ?2, open = ?3 WHERE id = ?4",
-                    params![p.name, color_name(p.color), p.open, id.0],
+                    "UPDATE projects SET name = ?1, color = ?2, open = ?3, ask_before_close = ?4 WHERE id = ?5",
+                    params![p.name, color_name(p.color), p.open, p.ask_before_close.map(ask_name), id.0],
                 )?;
                 Ok::<_, DomainError>(())
             })?;
@@ -313,7 +332,12 @@ mod tests {
             d.add(b.path().to_path_buf()).unwrap();
             d.update(
                 &one.id,
-                ProjectChange { name: Some("Renamed".into()), color: Some(ProjectColor::Red), open: Some(false) },
+                ProjectChange {
+                    name: Some("Renamed".into()),
+                    color: Some(ProjectColor::Red),
+                    open: Some(false),
+                    ask_before_close: None,
+                },
             )
             .unwrap();
             d.snapshot(&crate::domain::AllRunning, &mut || 0)
@@ -326,6 +350,41 @@ mod tests {
         assert_eq!(after.projects[1].color, ProjectColor::ALL[1], "the next colour not in use");
     }
 
+    /// A project's own "ask before closing a tab" is kept across a reopen; `global` drops it, and the project follows
+    /// the setting again.
+    #[test]
+    fn a_project_s_ask_before_close_survives_a_reopen_and_global_drops_it() {
+        use agentloft_protocol::{AskBeforeClose, ProjectAskBeforeClose};
+        let data = tempfile::tempdir().unwrap();
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+        let ask = |v| ProjectChange { ask_before_close: Some(v), ..Default::default() };
+        let (one, two) = {
+            let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+            let one = d.add(a.path().to_path_buf()).unwrap().id;
+            let two = d.add(b.path().to_path_buf()).unwrap().id;
+            assert_eq!(
+                d.update(&one, ask(ProjectAskBeforeClose::Never)).unwrap().info().ask_before_close,
+                Some(AskBeforeClose::Never)
+            );
+            d.update(&two, ask(ProjectAskBeforeClose::Always)).unwrap();
+            d.update(&two, ProjectChange { name: Some("Renamed".into()), ..Default::default() }).unwrap();
+            (one, two)
+        };
+        let reopened = |data: &std::path::Path| {
+            let d = SqlDomains::open(data, clock.clone()).unwrap();
+            let s = d.snapshot(&crate::domain::AllRunning, &mut || 0);
+            (d, s.projects.iter().map(|p| p.ask_before_close).collect::<Vec<_>>())
+        };
+        let (d, kept) = reopened(data.path());
+        assert_eq!(kept, [Some(AskBeforeClose::Never), Some(AskBeforeClose::Always)], "a rename keeps it");
+        d.update(&one, ask(ProjectAskBeforeClose::Global)).unwrap();
+        d.update(&two, ask(ProjectAskBeforeClose::WhenRunning)).unwrap();
+        drop(d);
+        let (_, kept) = reopened(data.path());
+        assert_eq!(kept, [None, Some(AskBeforeClose::WhenRunning)]);
+    }
+
     #[test]
     fn each_project_event_ticks_the_project_changes() {
         let d = domains();
@@ -333,7 +392,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let p = d.add(folder.path().to_path_buf()).unwrap();
         assert_eq!(*changes.borrow(), 1, "added");
-        d.update(&p.id, ProjectChange { name: Some("x".into()), color: None, open: Some(false) }).unwrap();
+        d.update(&p.id, ProjectChange { name: Some("x".into()), open: Some(false), ..Default::default() }).unwrap();
         assert_eq!(*changes.borrow(), 2, "renamed and closed");
         d.retire(&p.id).unwrap();
         d.remove(&p.id).unwrap();

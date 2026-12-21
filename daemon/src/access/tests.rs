@@ -240,6 +240,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::AccessNarrow
         | Capability::AccessWiden
         | Capability::DaemonStop
+        | Capability::FoldersRead
         | Capability::PluginLink
         | Capability::CommandRun
         | Capability::AgentsSend
@@ -545,6 +546,27 @@ fn the_new_capabilities_are_the_owners_and_never_a_guest_s() {
     }
 }
 
+/// Listing the machine's folders is every owner's, as adding a project is; a guest, an agent and a plugin are refused
+/// it on every target, whatever they were granted.
+#[test]
+fn only_an_owner_lists_folders() {
+    for who in [Grant::Owner { trusted: true }, Grant::Owner { trusted: false }, Grant::LocalShell] {
+        assert!(allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
+    // An agent, isolated or not, whoever started it: `aloft` from an agent's tab lists nothing.
+    for who in
+        [agent(1, "p1"), agent_from(1, "p1", true, AgentOrigin::Owner), agent_from(1, "p1", true, AgentOrigin::Unknown)]
+    {
+        assert!(!allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
+    for who in every_grant() {
+        for target in every_target() {
+            let owner = matches!(who, Grant::Owner { .. } | Grant::LocalShell) && matches!(target, Resolved::None);
+            assert_eq!(allows(&who, Capability::FoldersRead, &target), owner, "{who:?} on {target:?}");
+        }
+    }
+}
+
 /// An agent opens overlays only in its own project, and edits only its own frame or one of a terminal it opened
 /// there; nothing else, whoever else opened it, and never the same id in another project.
 #[test]
@@ -652,6 +674,7 @@ fn info(id: &str) -> ProjectInfo {
         color: ProjectColor::Blue,
         open: true,
         folder: Some(format!("{FOLDER}/{id}")),
+        ask_before_close: Some(agentloft_protocol::AskBeforeClose::Never),
     }
 }
 
@@ -680,6 +703,7 @@ fn full_snapshot() -> StateSnapshot {
             new_tab_default: "e".into(),
             switch_to_opened: true,
             close_on_exit: agentloft_protocol::CloseOnExit::Success,
+            ask_before_close: agentloft_protocol::AskBeforeClose::WhenRunning,
             overlay_size: 90,
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
@@ -811,6 +835,7 @@ proptest! {
         let seen = view_snapshot(&who, &full);
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
+        prop_assert!(seen.projects.iter().all(|p| p.ask_before_close.is_none()), "a project's setting is not a guest's");
         prop_assert_eq!(seen.projects.len(), full.projects.iter().filter(|p| &p.id == project).count());
         // Its tabs are those of its project's main area: no layout for its project, no tabs.
         let shown: std::collections::BTreeSet<TerminalId> = full
@@ -876,6 +901,18 @@ fn no_projection_leaks_a_folder_string() {
             assert!(!text.contains(FOLDER), "{who:?} was shown {text}");
         }
     }
+}
+
+/// A project's own settings are the owner's: a guest's view of a project, in the snapshot or an event, has none.
+#[test]
+fn a_guest_sees_no_project_setting() {
+    let who = guest("p1", Scope::All);
+    let mut full = full_snapshot();
+    full.projects = vec![info("p1")];
+    assert_eq!(view_snapshot(&who, &full).projects[0].ask_before_close, None);
+    assert_eq!(ProjectChanged::view(&who, &info("p1")).unwrap().ask_before_close, None);
+    let owner = ProjectChanged::view(&Grant::Owner { trusted: true }, &info("p1")).unwrap();
+    assert_eq!(owner.ask_before_close, Some(agentloft_protocol::AskBeforeClose::Never));
 }
 
 #[test]

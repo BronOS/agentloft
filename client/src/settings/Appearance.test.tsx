@@ -16,6 +16,7 @@ const settings: Settings = {
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  askBeforeClose: 'whenRunning',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
@@ -43,6 +44,28 @@ describe('When a program exits', () => {
   it('shows the saved choice', () => {
     renderInApp(<Appearance />, { settings: { ...settings, closeOnExit: 'always' } })
     expect(menu().value).toBe('always')
+  })
+})
+
+const ask = () => screen.getByRole('combobox', { name: 'Ask before closing a tab' }) as HTMLSelectElement
+
+describe('Ask before closing a tab', () => {
+  it('offers three choices, "when it’s running something" by default, and sends the one picked', async () => {
+    const { calls } = renderInApp(<Appearance />, { settings })
+    expect([...ask().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['never', 'Never'],
+      ['whenRunning', 'When it’s running something'],
+      ['always', 'Always'],
+    ])
+    expect(ask().value).toBe('whenRunning')
+    expect(screen.getByText('An agent at work or a command still running asks first; an idle shell or an agent waiting for you closes at once.')).toBeTruthy()
+    await act(async () => fireEvent.change(ask(), { target: { value: 'always' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'askBeforeClose', value: 'always' } })
+  })
+
+  it('shows the saved choice', () => {
+    renderInApp(<Appearance />, { settings: { ...settings, askBeforeClose: 'never' } })
+    expect(ask().value).toBe('never')
   })
 })
 

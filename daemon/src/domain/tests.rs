@@ -209,8 +209,11 @@ fn two_writers_emit_in_commit_order() {
                 barrier.wait();
                 for i in 0..50 {
                     let color = ProjectColor::ALL[(w + i) % 8];
-                    d.update(&p, ProjectChange { name: Some(format!("w{w} {i}")), color: Some(color), open: None })
-                        .unwrap();
+                    d.update(
+                        &p,
+                        ProjectChange { name: Some(format!("w{w} {i}")), color: Some(color), ..Default::default() },
+                    )
+                    .unwrap();
                     d.add(folder(&root, &format!("w{w}-{i}"))).unwrap();
                 }
             })

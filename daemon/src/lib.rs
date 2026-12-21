@@ -10,6 +10,7 @@ pub mod audit;
 pub mod auth;
 pub mod domain;
 pub mod environment;
+pub mod folders;
 pub mod handlers {
     pub mod access;
     pub mod agents;
@@ -149,6 +150,7 @@ pub fn router() -> Router<State> {
 pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
+    folders::register(&mut r);
     handlers::state::register(&mut r);
     handlers::terminal::register(&mut r);
     handlers::client::register(&mut r);

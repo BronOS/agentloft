@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Empty, ProjectId};
+use super::{AskBeforeClose, Empty, ProjectAskBeforeClose, ProjectId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
@@ -47,6 +47,10 @@ pub struct ProjectInfo {
     pub open: bool,
     /// The folder on the daemon's machine; `null` for a guest, who never learns host paths.
     pub folder: Option<String>,
+    /// This project's own value for the `askBeforeClose` setting; absent, the setting's. Absent for a guest.
+    #[serde(default, rename = "askBeforeClose", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ask_before_close: Option<AskBeforeClose>,
 }
 
 // ---- project.add ----------------------------------------------------------------------------------------
@@ -84,13 +88,17 @@ pub struct ProjectUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub open: Option<bool>,
+    /// Sets this project's own value for the `askBeforeClose` setting; `global` drops it.
+    #[serde(default, rename = "askBeforeClose", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ask_before_close: Option<ProjectAskBeforeClose>,
 }
 
 pub struct ProjectUpdate;
 
 impl Method for ProjectUpdate {
     const NAME: &'static str = "project.update";
-    const DOC: &'static str = "Rename a project, change its colour, or open or close it (its sessions keep running).";
+    const DOC: &'static str = "Rename a project, change its colour, open or close it (its sessions keep running), or set when closing one of its tabs asks first.";
     const CAPABILITY: Capability = Capability::ProjectEdit;
     type Params = ProjectUpdateParams;
     type Result = ProjectInfo;

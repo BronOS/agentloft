@@ -26,3 +26,5 @@
 .al-set-card .proj-row > .t > input { grid-area: 1 / 1; }
 .al-set-card .proj-row > .t > small { grid-area: 2 / 1; }
 .al-set-card .proj-row > :not(.t) { grid-row: 1; }
+/* Projects: the group after the list of projects is spaced as one group after another. */
+.al-set-card + .al-set-group { margin-top: 28px; }
