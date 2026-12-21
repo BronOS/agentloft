@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use agentloft_protocol::plugin::{CallFrom, CallPayload, FromPrincipal, SEND_OUTCOME_MS};
 use agentloft_protocol::{
     AgentsCancel, AgentsClear, AgentsOutcome, AgentsOutcomeData, AgentsQueue, AgentsQueueResult, AgentsSend,
-    AgentsSendResult, AgentsSendText, AgentsSendTextResult, Capability, DropReason, Empty, ErrorCode, HostAgentsCancel,
-    HostAgentsSend, Method, PlacementId, PluginId, PluginScope, ProjectId, SendOutcomeData, SendRefusal, Target,
-    TerminalId, WireError,
+    AgentsSendResult, AgentsSendText, AgentsSendTextParams, AgentsSendTextResult, Capability, DropReason, Empty,
+    ErrorCode, HostAgentsCancel, HostAgentsSend, Method, PlacementId, PluginId, PluginScope, ProjectId,
+    SendOutcomeData, SendPress, SendRefusal, Target, TerminalId, WireError,
 };
 use futures_util::FutureExt;
 
@@ -28,7 +28,7 @@ const SEND_TEXT: Limit = Limit { default: Duration::from_secs(10), max: Duration
 pub fn register(r: &mut Router<State>) {
     r.add_later::<AgentsSendText>(SEND_TEXT, |s, call, p| {
         let s = s.clone();
-        async move { send_text(&s, call.connection, &call.identity, p.placement).await.map_err(HandlerError) }.boxed()
+        async move { send_text(&s, call.connection, &call.identity, p).await.map_err(HandlerError) }.boxed()
     });
     r.add::<AgentsSend>(|s, caller, p| {
         let origin = SendOrigin::Person { conn: caller.connection };
@@ -101,6 +101,7 @@ fn send(
                 BadSend::UnknownSend => "no such send: its id comes from agents.sendText, once",
                 BadSend::TypedWithoutView => "a typed line goes only with a view's Send to agent",
                 BadSend::BlankTyped => "the typed line is empty",
+                BadSend::TypedNotGiven => "the typed line is not the one the view gave with this send",
             },
         ))
     })?;
@@ -132,8 +133,14 @@ async fn send_text(
     s: &Arc<State>,
     connection: ConnectionId,
     who: &Identity,
-    placement: PlacementId,
+    p: AgentsSendTextParams,
 ) -> Result<AgentsSendTextResult, WireError> {
+    let placement = p.placement;
+    // A direct press types the line the view declares now, and only if it is the one the window showed beside it.
+    let pressed = match &p.press {
+        Some(press) => Some(pressed_line(press, declared_line(s, placement))?),
+        None => None,
+    };
     let (key, project) =
         placement_backend(s, placement).ok_or_else(|| WireError::new(ErrorCode::Refused, "no such view"))?;
     let principal = match who {
@@ -147,24 +154,50 @@ async fn send_text(
         s.plugins.hosts.call(key, CallPayload::SendText { id: id.clone(), placement }, Some(from), deadline).await?;
     let text = answer.get("text").and_then(|t| t.as_str()).map(str::to_string);
     let text = text.ok_or_else(|| WireError::new(ErrorCode::Failed, "the view's backend gave no text"))?;
-    let typed = typed_of(&answer)?;
+    let typed = line_for(pressed, typed_of(&answer)?)?;
+    // The send under this id types this line or none: a client cannot type one the backend never gave.
+    s.gate.mint_typed(&id, typed.clone());
     Ok(AgentsSendTextResult { send: id, text, typed })
+}
+
+/// The line a view declares with its send default, as its windows see it (none while its plugin may not send).
+fn declared_line(s: &State, placement: PlacementId) -> Option<String> {
+    let info = s.plugins.views.infos().into_iter().find(|i| i.placement == placement)?;
+    info.send_to?.typed
+}
+
+/// A direct press's line: the one the view declares, when the window showed that one beside the button.
+fn pressed_line(press: &SendPress, declared: Option<String>) -> Result<Option<String>, WireError> {
+    if press.typed != declared {
+        let e = WireError::new(ErrorCode::Refused, "the view's line changed since it was shown: nothing was sent");
+        return Err(e.because(agentloft_protocol::reason::CHANGED));
+    }
+    Ok(declared)
+}
+
+/// The line a send under the minted id types: on a press the declared one, which the backend's answer may repeat but
+/// not change; else the one the answer gives.
+fn line_for(pressed: Option<Option<String>>, given: Option<String>) -> Result<Option<String>, WireError> {
+    match pressed {
+        None => Ok(given),
+        Some(declared) if given.is_none() || given == declared => Ok(declared),
+        Some(_) => {
+            Err(WireError::new(ErrorCode::Failed, "the view's backend gave another line than the one it declared"))
+        }
+    }
 }
 
 /// The line a backend's `sendText` answer asks to type, checked on the rules that hold for every agent before the
 /// person sees it: a line no agent would take fails now, not after their Send.
 fn typed_of(answer: &serde_json::Value) -> Result<Option<String>, WireError> {
-    let bad = |why: &str| WireError::new(ErrorCode::Failed, format!("the view's backend gave a typed line {why}"));
+    let bad = |why: &str| WireError::new(ErrorCode::Failed, format!("the view's backend gave a bad line: {why}"));
     match answer.get("typed") {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::String(line)) if line.is_empty() => Err(bad("that is empty")),
-        Some(serde_json::Value::String(line)) => match crate::agents::gate::check_typed(line, &[]) {
-            Ok(()) => Ok(Some(line.clone())),
-            Err(SendRefusal::Limited) => Err(bad("over 200 characters")),
-            Err(SendRefusal::Control) => Err(bad("with a control, line break or format character")),
-            Err(_) => Err(bad("that starts with a space or a refused sign, or holds an @")),
+        Some(serde_json::Value::String(line)) => match crate::agents::gate::typed_fault(line) {
+            None => Ok(Some(line.clone())),
+            Some(why) => Err(bad(why)),
         },
-        Some(_) => Err(bad("that is not text")),
+        Some(_) => Err(bad("the typed line is not text")),
     }
 }
 

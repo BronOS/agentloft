@@ -6,8 +6,8 @@
 use agentloft_protocol::{
     AgentId, CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList,
     HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet, HostViewsWatch,
-    ListSignal, ProjectId, ProtocolRight, RevealTarget, SendTo, SubResult, Target, TerminalId, ViewInstanceInfo,
-    WireError, reason,
+    ListSignal, ProjectId, ProtocolRight, RevealTarget, SendTarget, SendTo, SubResult, Target, TerminalId,
+    ViewInstanceInfo, WireError, reason,
 };
 
 use futures_util::FutureExt;
@@ -169,13 +169,17 @@ pub(crate) fn check_send_to(
     if !may_send {
         return Err(bad("a send default needs the agents.send right"));
     }
-    match to {
-        SendTo::Terminal(terminal) => {
+    // The line a direct press types, on the rules every agent's send holds to (the adapter's own run at the send).
+    if let Some(why) = to.typed.as_deref().and_then(crate::agents::gate::typed_fault) {
+        return Err(bad(why));
+    }
+    match &to.target {
+        SendTarget::Terminal(terminal) => {
             if agent_tab(*terminal).as_ref() != Some(project) {
                 return Err(bad(format!("terminal {} is not an agent tab in the view's project", terminal.0)));
             }
         }
-        SendTo::NewTab { agent, model } => {
+        SendTarget::NewTab { agent, model } => {
             let long = |n: &str| n.is_empty() || n.chars().count() > MAX_NAME;
             if long(agent) || model.as_deref().is_some_and(long) {
                 return Err(bad(format!("an agent's or a model's id is 1 to {MAX_NAME} characters")));

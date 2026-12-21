@@ -3727,11 +3727,7 @@
     "SendTo": {
       "kind": "type",
       "typeParams": "",
-      "type": "{ readonly terminal: TerminalId } | { readonly newTab: { readonly agent: string; readonly model?: string } }",
-      "union": [
-        "{ readonly terminal: TerminalId }",
-        "{ readonly newTab: { readonly agent: string; readonly model?: string } }"
-      ],
+      "type": "({ readonly terminal: TerminalId } | { readonly newTab: { readonly agent: string; readonly model?: string } }) & { readonly typed?: string }",
       "open": false
     },
     "ServiceAvailability": {

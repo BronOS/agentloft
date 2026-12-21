@@ -18,10 +18,36 @@ pub enum Backend {
     Stopped,
 }
 
-/// Where a view's notes go by default: what its header's send button sends to. @open
+/// Where a view's notes go by default: what its header's send button sends to, and the line it types after them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SendTo {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub target: SendTarget,
+    /// The line the button's direct press types after the text, before its Enter (shown beside the button): one line
+    /// of at most 200 characters, no control or format character, no `@`, not starting with a space or a refused
+    /// sign. A press types exactly this line, or none when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed: Option<String>,
+}
+
+impl SendTo {
+    /// An agent's tab, with no line to type.
+    pub fn terminal(terminal: TerminalId) -> SendTo {
+        SendTo { target: SendTarget::Terminal(terminal), typed: None }
+    }
+
+    /// A new tab of an agent, with no line to type.
+    pub fn new_tab(agent: impl Into<String>, model: Option<String>) -> SendTo {
+        SendTo { target: SendTarget::NewTab { agent: agent.into(), model }, typed: None }
+    }
+}
+
+/// Which agent a view's send default names. @open
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum SendTo {
+pub enum SendTarget {
     /// An agent's tab, by its terminal: the one the view was opened from.
     Terminal(TerminalId),
     /// A new tab of this agent (an adapter's agent id), in the view's project.
@@ -761,12 +787,17 @@ mod tests {
     #[test]
     fn send_to_round_trips() {
         let cases = [
-            (SendTo::Terminal(TerminalId(7)), serde_json::json!({"terminal": 7})),
+            (SendTo::terminal(TerminalId(7)), serde_json::json!({"terminal": 7})),
+            (SendTo::new_tab("qa", Some("m".into())), serde_json::json!({"newTab": {"agent": "qa", "model": "m"}})),
+            (SendTo::new_tab("qa", None), serde_json::json!({"newTab": {"agent": "qa"}})),
             (
-                SendTo::NewTab { agent: "qa".into(), model: Some("m".into()) },
-                serde_json::json!({"newTab": {"agent": "qa", "model": "m"}}),
+                SendTo { typed: Some("please".into()), ..SendTo::terminal(TerminalId(7)) },
+                serde_json::json!({"terminal": 7, "typed": "please"}),
             ),
-            (SendTo::NewTab { agent: "qa".into(), model: None }, serde_json::json!({"newTab": {"agent": "qa"}})),
+            (
+                SendTo { typed: Some("please".into()), ..SendTo::new_tab("qa", None) },
+                serde_json::json!({"newTab": {"agent": "qa"}, "typed": "please"}),
+            ),
         ];
         for (to, wire) in cases {
             assert_eq!(serde_json::to_value(&to).unwrap(), wire);
@@ -780,7 +811,7 @@ mod tests {
         let parse = |s: &str| serde_json::from_str::<HostViewsSetParams>(s).unwrap().send_to;
         assert_eq!(parse(r#"{"placement":1}"#), None);
         assert_eq!(parse(r#"{"placement":1,"sendTo":null}"#), Some(None));
-        let to = SendTo::Terminal(TerminalId(2));
+        let to = SendTo::terminal(TerminalId(2));
         assert_eq!(parse(r#"{"placement":1,"sendTo":{"terminal":2}}"#), Some(Some(to.clone())));
         let back = |send_to| {
             serde_json::to_value(HostViewsSetParams {
