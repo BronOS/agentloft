@@ -42,6 +42,22 @@ fn a_plugin_sees_agents_only_where_it_is_on() {
     assert!(guest.is_empty(), "a guest's act reaches only that guest's project");
     let projected = super::summaries(&r.state, &everywhere, true);
     assert_eq!((projected[0].effort.as_ref(), projected[0].queued, projected[0].isolated), (None, 0, false));
+    assert_eq!(projected[0].title, None, "a guest's act gets no title");
+}
+
+/// Each agent carries its tab's title, and a rename is seen: the watch's list is computed again on each tab change.
+#[test]
+fn an_agent_carries_its_tab_s_title() {
+    let r = rig(false, Default::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    let projects = std::collections::BTreeSet::from([r.p.clone()]);
+    let before = super::summaries(&r.state, &projects, false)[0].title.clone();
+    assert_eq!(before, r.state.tab(id).map(|t| t.title), "as the windows show it");
+    let mut changes = crate::ports::Model::terminal_changes(&*r.d);
+    changes.mark_unchanged();
+    r.d.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();
+    assert!(changes.has_changed().unwrap(), "a rename wakes the watch");
+    assert_eq!(super::summaries(&r.state, &projects, false)[0].title.as_deref(), Some("webhooks"));
 }
 
 /// A guest's act lists only what a guest is shown: an agent in the main area, never one in the overlay stack or a
