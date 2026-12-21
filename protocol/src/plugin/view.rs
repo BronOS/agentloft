@@ -24,8 +24,8 @@ pub struct SendTo {
     #[serde(flatten)]
     #[ts(flatten)]
     pub target: SendTarget,
-    /// The line the button's direct press types after the text, before its Enter (shown beside the button): one line
-    /// of at most 200 characters, no control or format character, no `@`, not starting with a space or a refused
+    /// The line the button's direct press types after the text, before its Enter (shown whole beside the button): one
+    /// line of at most 100 characters, no control or format character, no `@`, not starting with a space or a refused
     /// sign. A press types exactly this line, or none when it is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

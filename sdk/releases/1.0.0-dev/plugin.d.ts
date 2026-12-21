@@ -141,7 +141,8 @@ export interface ViewClosed {
 /**
  * Where a view's notes go by default: the agent tab it was opened from, or a new tab of an agent (an adapter's agent
  * id, with a model or the agent's own default) in the view's project. `typed` is the line the send button's direct
- * press types after the text (shown beside the button; the same rules as `SendToAgentOptions.typed`): a press types
+ * press types after the text (shown whole beside the button; at most 100 characters, else the rules of
+ * `SendToAgentOptions.typed`): a press types
  * exactly it, or none without it, and the view's `onSendText` cannot change it then.
  * @input
  */
