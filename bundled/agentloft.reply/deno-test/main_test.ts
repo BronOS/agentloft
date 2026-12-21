@@ -594,3 +594,31 @@ Deno.test({
     assert(/^About: Claude's reply of \d+:\d\d:\d\d/.test(about), about)
   },
 })
+
+Deno.test({
+  name: 'the time in the notes is written as the asking page writes it: its locale, zone and hour cycle',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T15:04:10Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    const where = { locale: 'de-DE', timeZone: 'Europe/Berlin', hourCycle: 'h23' }
+    await f.on.message({ get: true, where }, page)
+    await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
+    latest = { markdown: 'second', at: '2026-12-20T15:20:00Z', turnId: 't2' }
+    f.on.agents([{ ...claude, status: 'busy' }])
+    f.on.agents([claude])
+    await settle()
+    await f.on.message({ get: true, where }, page)
+    await f.on.message({ get: 'earlier', turnId: 't1', where }, page)
+    const about = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).text.split('\n')[0]
+    assert(/^About: Claude's reply of 16:04(?![:\d ]?[AP]M|:\d)/.test(about), about)
+    // A page's word the clock cannot take is refused, not kept.
+    await assertRejects(() => f.on.message({ get: true, where: { locale: 7 } }, page))
+  },
+})

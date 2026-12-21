@@ -52,6 +52,22 @@ const oneLine = (title: string) =>
 /** The line typed after the notes: the person's own request, which the pasted notes are about. */
 const TYPED = 'These are my notes on the reply above; please address each one.'
 
+/** A page's clock: its locale, zone and hour cycle, each a short word. */
+type Where = { locale?: string; timeZone?: string; hourCycle?: string }
+/** A page's clock as it gave it: an object of short words, or refused. */
+const whereOf = (w: unknown): Where => {
+  const bad = () => new AgentloftError('badParams', 'where is the page’s locale, timeZone and hourCycle, each a short word.')
+  if (typeof w !== 'object' || w === null || Array.isArray(w)) throw bad()
+  const out: Where = {}
+  for (const k of ['locale', 'timeZone', 'hourCycle'] as const) {
+    const v = (w as Record<string, unknown>)[k]
+    if (v === undefined) continue
+    if (typeof v !== 'string' || v.length > 64) throw bad()
+    out[k] = v
+  }
+  return out
+}
+
 const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
 
 export default definePlugin({
@@ -73,10 +89,13 @@ export default definePlugin({
         }
       }
     }
+    /** Each open page's clock (its locale, zone and hour cycle), as it said with its last ask for a reply. */
+    const clocks = new Map<PlacementId, Where>()
     const keep = (h: ViewHandle) => {
       handles.set(h.placement, h)
       void h.closed.then(() => {
         handles.delete(h.placement)
+        clocks.delete(h.placement)
         replies.closed(h.placement)
       })
     }
@@ -168,6 +187,9 @@ export default definePlugin({
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
       if ('get' in message) {
+        // The page's clock, so a time in the notes reads as the page writes it.
+        const where = (message as { where?: unknown }).where
+        if (where !== undefined) clocks.set(instance.placement, whereOf(where))
         const client = instance.from?.client
         // An earlier reply of this view's own terminal, with notes waiting on it.
         if (message.get === 'earlier') {
@@ -223,7 +245,7 @@ export default definePlugin({
         const latest = replies.latestTurn(s.terminal) === s.turnId
         const at = latest ? undefined : (await notes.reply(s.project, s.key))?.at
         const others = latest || !at ? [] : [replies.kept.get(s.terminal)?.at, ...(await unsent(s)).map((u) => u.at)]
-        const which = latest ? 'latest reply' : at ? `reply of ${clock(at, others)}` : 'earlier reply'
+        const which = latest ? 'latest reply' : at ? `reply of ${clock(at, others, clocks.get(request.placement))}` : 'earlier reply'
         let text: string
         try {
           text = composeNotes({
