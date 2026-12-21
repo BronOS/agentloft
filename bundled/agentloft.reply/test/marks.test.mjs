@@ -53,3 +53,14 @@ test('the counter shows near the cap only', { timeout: 2000 }, () => {
   assert.equal(counter(3600), '3,600 / 4,000')
   assert.equal(counter(4000), '4,000 / 4,000')
 })
+
+test('a quote over the spaces the selection collapses is marked: em space, ideographic space, zero-width no-break', { timeout: 2000 }, () => {
+  for (const space of ['\u2003', '\u3000', '\ufeff', '\u2028']) {
+    const texts = [`keeps${space}failed jobs`]
+    const quote = quoteOf([{ text: texts[0], block: {} }])
+    assert.equal(quote, 'keeps failed jobs', JSON.stringify(space))
+    const { found, byNode } = placeMarks(texts, [quote])
+    assert.deepEqual(found, [true], JSON.stringify(space))
+    assert.deepEqual(cut(texts, byNode), [[0, texts[0], true]], JSON.stringify(space))
+  }
+})

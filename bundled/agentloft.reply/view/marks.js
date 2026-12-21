@@ -6,7 +6,9 @@
 export const NOTE_MAX = 4000
 const COUNT_FROM = 3600
 
-const isSpace = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f' || c === '\u00a0'
+/** A space, as the quote of a selection collapses it: the same class both ways, or such a quote shows unmarked. */
+const SPACE = /\s/
+const isSpace = (c) => SPACE.test(c)
 
 /**
  * Finds each quote in the text nodes, in order: its first match that no earlier mark overlaps.
