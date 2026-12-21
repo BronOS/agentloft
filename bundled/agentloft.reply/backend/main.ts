@@ -150,8 +150,8 @@ export default definePlugin({
         const s = shown(request.placement)
         if (!s) throw new AgentloftError('badParams', 'No reply is shown here: there are no notes to send.')
         const text = composeNotes({
-          // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label names it.
-          about: `${s.label}'s latest reply in the tab "${s.label}"`,
+          // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label alone.
+          about: `${s.label}'s latest reply`,
           intro: INTRO,
           notes: await notes.get(s.project, s.key),
         })

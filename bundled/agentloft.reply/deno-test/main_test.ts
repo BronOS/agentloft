@@ -202,7 +202,7 @@ Deno.test({
     assert(f.stores.get('p1')?.has('notes:7:t1'), `stored: ${JSON.stringify([...f.stores.get('p1') ?? []])}`)
     const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
     const want = [
-      'About: Claude\'s latest reply in the tab "Claude"',
+      'About: Claude\'s latest reply',
       '',
       'My notes on your last reply. Each note quotes the passage it is about.',
       '',
