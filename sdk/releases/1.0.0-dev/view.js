@@ -365,6 +365,7 @@ function createView(env) {
         acts.delete(id);
         reject(new AgentloftError("timeout", `${a.kind} had no answer in ${ms} ms`));
       }, ms);
+      timer.unref?.();
       const end = () => {
         acts.delete(id);
         clearTimeout(timer);

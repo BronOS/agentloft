@@ -368,6 +368,8 @@ export function createView(env: Env): View {
         acts.delete(id)
         reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
       }, ms)
+      // A deadline alone keeps nothing running (Node's timers can say so; a browser's need not).
+      ;(timer as { unref?: () => void }).unref?.()
       const end = () => {
         acts.delete(id)
         clearTimeout(timer)
