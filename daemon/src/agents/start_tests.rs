@@ -1117,3 +1117,20 @@ async fn a_dropped_run_again_runs_to_its_end() {
     assert_eq!(r.log.spawns().len(), 1);
     assert_eq!(r.state.tab(id).unwrap().state, agentloft_protocol::TabState::Running);
 }
+
+/// A tab closed while its Run again is under way leaves no home behind: what the start made after the close goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tab_closed_while_it_starts_again_leaves_no_home() {
+    let home = serde_json::json!({"env": "X_HOME"});
+    let r = rig_with(false, Backends::default(), Default::default(), Default::default(), Some(home));
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    let s = r.state.clone();
+    let again = tokio::spawn(async move { run_again_with(&s, id, false, None, slow_end).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    r.state.close(id).expect("closed");
+    assert!(again.await.unwrap().is_err(), "a closed tab starts nothing");
+    let path = crate::agents::home::path(&r.data, &adapter_id(), id);
+    assert!(!path.exists(), "the closed tab's home is left: {}", path.display());
+}

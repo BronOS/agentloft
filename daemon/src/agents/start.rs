@@ -689,7 +689,8 @@ async fn run_again_now(
                 state.resumes.failed(id, *note);
                 state.records.changed(id);
             }
-            _ => {}
+            // Closed while it started: what the start made after the close (its home, its skill folder) goes too.
+            (None, _) => state.agents.forget(id),
         }
         eprintln!("agents: terminal {} did not start again: {}", id.0, refused.words());
     }
