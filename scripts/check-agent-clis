@@ -30,6 +30,9 @@ What it touches outside <out>:
   - Commands the CLIs run themselves: Claude's /help, /model and (last in its first session) /clear, Codex's
     /status, /model and /compact in its resumed session, each reported with the hooks it sent. Claude also starts a
     background subagent whose permission question is held open 20 s while the agent itself goes on.
+  - Typed input: Claude gets one write of a bracketed paste, a typed line and Enter (is it submitted once, and does
+    the agent read the line as typed, outside the paste?). In Codex's resumed session, "x " and then each of
+    @ $ / ! # % & * ? ~ : ^ + is typed, to see which opens a picker mid-line (each erased with backspaces).
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -702,6 +705,73 @@ def background_ask_trace(events):
     return {"asked": False, "agentWaited": None, "agentWhileOpen": [], "answered": False}
 
 
+PASTED_NOTES = ("Each note quotes the passage it is about.\n"
+                "1. > the first passage\n"
+                "   Say this in fewer words.\n"
+                "2. > the second passage\n"
+                "   Is this still true?\n"
+                "3. (whole reply) Use plainer words.\n")
+TYPED_LINE = ("Reply with one word: TYPED-OUTSIDE if this sentence is outside any pasted-content block, TYPED-INSIDE "
+              "if inside one, TYPED-UNMARKED if nothing here is marked pasted.")
+PICKER_CHARS = "@$/!#%&*?~:^+"
+
+
+def paste_then_typed(pasted, line):
+    """One write: the bracketed paste, then the typed line, then CR (the send gate's way with a typed line)."""
+    return b"\x1b[200~" + pasted.encode() + b"\x1b[201~" + line.encode() + b"\r"
+
+
+def paste_typed_status(events, line, first):
+    """Whether one write of paste, line and CR submitted the prompt exactly once, with the line last and the paste
+    in it, from the hook events after the write."""
+    prompts = [p.get("prompt") or "" for e, p in events if e == "UserPromptSubmit" and not p.get("agent_id")]
+    if not prompts:
+        return "FAIL", "never submitted; events %s" % [e for e, _ in events]
+    if len(prompts) > 1:
+        return "FAIL", "submitted %d times" % len(prompts)
+    p = prompts[0]
+    return ("PASS" if p.rstrip().endswith(line) and first in p else "FAIL",
+            "submitted once; the line last: %s; the paste in the prompt: %s; a paste mark in the hook's prompt: %s" % (
+                p.rstrip().endswith(line), first in p, "pasted" in p.lower()))
+
+
+def typed_reading(reply):
+    """How the agent says it read the typed line: outside the paste, inside it, nothing marked, or no answer."""
+    for word, reading in (("TYPED-OUTSIDE", "outside"), ("TYPED-INSIDE", "inside"), ("TYPED-UNMARKED", "unmarked")):
+        if word in reply:
+            return reading
+    return "no answer"
+
+
+def picker_opened(drawn, baseline):
+    """Whether typing one character drew a picker: far more than a plain letter's echo draws."""
+    return drawn > max(3 * baseline, baseline + 40)
+
+
+def mid_line_pickers(s, chars):
+    """Types "x " and then each character, and measures what the screen drew for it (printable characters, after the
+    ANSI codes), against a plain letter; backspaces clear the line after each. Returns the baseline, the counts, the
+    hook events seen meanwhile."""
+    def drawn(ch):
+        s.type_keys("x ")
+        s.settle(0.8, 5)
+        at = s.size()
+        s.type_keys(ch)
+        time.sleep(1.5)
+        s.tick()
+        n = len(re.sub(r"\s", "", s.text(at)))
+        for _ in range(3):
+            s.write(b"\x7f")
+            time.sleep(0.1)
+        s.settle(0.8, 5)
+        return n
+    s.settle()
+    mark = time.time_ns()
+    base = drawn("a")
+    counts = {ch: drawn(ch) for ch in chars}
+    return base, counts, [e for e, _ in events_since(s, mark)]
+
+
 def local_commands(s, commands, rep, prefix):
     """Types each command at the prompt, waits, records the hooks it sent, then Esc closes whatever it opened."""
     for cmd in commands:
@@ -1000,6 +1070,20 @@ def claude_checks(kit, rep, args):
 
         # 3d. Commands Claude runs itself: which send a hook.
         local_commands(s, ["/help", "/model"], rep, "claude")
+
+        # 3e. A paste and a typed line in one write: submitted once, and does the agent read the line as typed?
+        s.settle()
+        mark = time.time_ns()
+        s.write(paste_then_typed(PASTED_NOTES, TYPED_LINE))
+        s.wait_event("UserPromptSubmit", mark, 10)
+        stop = s.wait_event("Stop", mark, 120)
+        s.settle(2, 6)
+        events = events_since(s, mark)
+        st, d = paste_typed_status(events, TYPED_LINE, PASTED_NOTES.splitlines()[0])
+        reading = typed_reading(((stop or {}).get("payload") or {}).get("last_assistant_message") or "")
+        rep.fact("claude.pasteThenTyped", {"events": [e for e, _ in events], "reading": reading})
+        rep.step("claude_paste_then_typed_submits_once", st, d)
+        rep.step("claude_paste_then_typed_reads_as_typed", "INFO", "the agent says the line is: %s" % reading)
 
         # 4. A dialog tool, then Esc on it.
         s.settle()
@@ -1712,6 +1796,14 @@ def codex_checks(kit, rep, args):
 
             # Commands Codex runs itself: which send a hook. Then /compact: does it fire SessionStart, and how?
             local_commands(s, ["/status", "/model"], rep, "codex")
+
+            # Which characters open a picker mid-line, after a space.
+            base, counts, seen = mid_line_pickers(s, PICKER_CHARS)
+            opened = [ch for ch in PICKER_CHARS if picker_opened(counts[ch], base)]
+            rep.fact("codex.midLinePickers", {"baseline": base, "drawn": counts, "opened": opened, "hooks": seen})
+            rep.step("codex_mid_line_pickers", "INFO", "open a picker after a space: %s (drawn %s, a letter %d)%s" % (
+                " ".join(opened) or "none", {ch: counts[ch] for ch in opened}, base,
+                "; hooks meanwhile: %s" % seen if seen else ""))
             s.settle()
             mark = time.time_ns()
             s.type_keys("/compact")

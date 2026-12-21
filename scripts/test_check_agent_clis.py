@@ -248,6 +248,81 @@ class BackgroundAsk(unittest.TestCase):
         self.assertEqual(check.background_ask_trace([("UserPromptSubmit", {}), ("Stop", {})])["asked"], False)
 
 
+# A stand-in for an agent's composer: echoes each key, draws a six-line picker for @ and $, and a backspace erases
+# one character (and the picker with it).
+COMPOSER = r'''
+import os, sys, time, tty
+tty.setraw(0)
+end = time.time() + 60
+while time.time() < end:
+    for k in os.read(0, 16).decode():
+        if k == "\x7f":
+            os.write(1, b"\b \b\x1b[J")
+        else:
+            os.write(1, k.encode())
+            if k in "@$":
+                os.write(1, b"\x1b7\r\n" + b"".join(b"  file-%d.txt\r\n" % i for i in range(6)) + b"\x1b8")
+'''
+
+
+class MidLinePickers(unittest.TestCase):
+    def test_only_the_characters_that_draw_a_picker_count(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        prog = os.path.join(tmp, "composer.py")
+        with open(prog, "w") as f:
+            f.write(COMPOSER)
+        s = check.Session("composer", [sys.executable, "-I", prog], {"PATH": "/usr/bin:/bin"}, tmp,
+                          os.path.join(tmp, "events"), tmp)
+        self.addCleanup(TrustDialog.stop, s)
+        base, counts, seen = check.mid_line_pickers(s, "@/$")
+        self.assertEqual([ch for ch in "@/$" if check.picker_opened(counts[ch], base)], ["@", "$"], (base, counts))
+        self.assertEqual(seen, [])
+
+
+class TypedInput(unittest.TestCase):
+    LINE = "the typed line"
+
+    def test_one_write_of_paste_line_and_enter(self):
+        self.assertEqual(check.paste_then_typed("a\nb", "c"), b"\x1b[200~a\nb\x1b[201~c\r")
+
+    def test_submitted_once_with_the_line_last(self):
+        st, d = check.paste_typed_status([("UserPromptSubmit", {"prompt": "notes\nmore\n" + self.LINE}),
+                                          ("Stop", {})], self.LINE, "notes")
+        self.assertEqual(st, "PASS")
+        self.assertIn("the line last: True", d)
+
+    def test_twice_or_never_fails(self):
+        ups = ("UserPromptSubmit", {"prompt": "notes " + self.LINE})
+        self.assertIn("2 times", check.paste_typed_status([ups, ups], self.LINE, "notes")[1])
+        self.assertEqual(check.paste_typed_status([("Stop", {})], self.LINE, "notes")[0], "FAIL")
+
+    def test_a_line_left_out_fails(self):
+        self.assertEqual(check.paste_typed_status([("UserPromptSubmit", {"prompt": "notes"})], self.LINE, "notes")[0],
+                         "FAIL")
+
+    def test_a_subagent_prompt_is_not_the_submit(self):
+        self.assertEqual(check.paste_typed_status([("UserPromptSubmit", {"agent_id": "a", "prompt": self.LINE})],
+                                                  self.LINE, "")[0], "FAIL")
+
+    def test_the_reading(self):
+        self.assertEqual(check.typed_reading("TYPED-OUTSIDE"), "outside")
+        self.assertEqual(check.typed_reading("I think TYPED-INSIDE."), "inside")
+        self.assertEqual(check.typed_reading("TYPED-UNMARKED"), "unmarked")
+        self.assertEqual(check.typed_reading("hm"), "no answer")
+
+    def test_the_typed_line_fits_the_send_gate(self):
+        line = check.TYPED_LINE
+        self.assertLessEqual(len(line), 200)
+        self.assertNotIn("\n", line)
+        self.assertFalse(line[0] in "/!@# ")
+
+    def test_a_picker_draws_far_more_than_a_letter(self):
+        self.assertFalse(check.picker_opened(12, 10))
+        self.assertTrue(check.picker_opened(300, 10))
+        self.assertFalse(check.picker_opened(45, 10), "within the letter's noise plus a little")
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
