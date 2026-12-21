@@ -328,6 +328,16 @@ enum Step {
     Cancel(usize),
     Clear,
     NewRun,
+    /// The person submits (Enter), with or without a draft on the line.
+    Submit(bool),
+    /// A second passes.
+    Later,
+    /// The adapter's backend restarted mid-turn and replays what it missed: core's unknown while it does, then at the
+    /// drain its own busy (when a replayed answer said busy) and its final status.
+    Replay {
+        busy: bool,
+        last: S,
+    },
 }
 
 fn status() -> impl Strategy<Value = S> {
@@ -341,69 +351,96 @@ fn step() -> impl Strategy<Value = Step> {
         2 => status().prop_map(Step::Core),
         1 => any::<bool>().prop_map(Step::Paste),
         1 => any::<bool>().prop_map(Step::Draft),
-        2 => Just(Step::Try),
+        3 => Just(Step::Try),
         1 => (0usize..20).prop_map(Step::Cancel),
         1 => Just(Step::Clear),
         1 => Just(Step::NewRun),
+        2 => any::<bool>().prop_map(Step::Submit),
+        2 => Just(Step::Later),
+        1 => (any::<bool>(), status()).prop_map(|(busy, last)| Step::Replay { busy, last }),
     ]
+}
+
+/// The model's side of the rules: what the gate should know, kept apart from it.
+#[derive(Default)]
+struct Model {
+    /// The last status reported.
+    last: Option<S>,
+    /// The adapter said busy since the last split.
+    busy_since_split: bool,
+    /// Deliveries since the last split (a run's start counts as one): none means armed.
+    since_split: usize,
+    /// The person's submit no adapter report has followed yet: when, and whether a draft was on the line.
+    turn: Option<(Instant, bool)>,
+}
+
+impl Model {
+    fn adapter(&mut self, st: S) {
+        self.last = Some(st);
+        self.turn = None;
+        if st == S::Busy {
+            self.busy_since_split = true;
+        }
+        if st == S::Waiting && self.busy_since_split {
+            (self.busy_since_split, self.since_split) = (false, 0);
+        }
+    }
+
+    /// The person's own turn holds the gate (D52): after their submit, until the adapter reports, or 3 s with none
+    /// when no draft was on the line.
+    fn persons_turn(&self, now: Instant) -> bool {
+        self.turn.is_some_and(|(at, draft)| draft || now.saturating_duration_since(at) < PERSON_TURN)
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
 
     /// A model of the rules, kept apart from the gate: at most one delivery between two adapter busy→waiting
-    /// transitions (a run's start counts as one), never one outside waiting, with paste off or a draft; texts go in
-    /// order; and every send settles exactly once.
+    /// transitions (a run's start counts as one), never one outside waiting, with paste off or a draft, or in the
+    /// person's own turn; texts go in order; every send settles exactly once. And none is held for nothing: when the
+    /// model says a text may go in, a try delivers it (a replay that ends busy then waiting re-arms the gate).
     #[test]
     fn delivery_property(steps in prop::collection::vec(step(), 1..60)) {
         let (fake, gate) = rig();
         let line = fake.agent_at(T, "p1", &[]);
         let mut run = 1;
-        // The model: the last status reported, whether the adapter said busy since the last split, and how many
-        // deliveries since then.
-        let mut last: Option<S>;
-        let mut busy_since_split = false;
-        let mut since_split = 0usize;
+        let mut m = Model::default();
         let mut sent: Vec<SendId> = Vec::new();
         let mut writes_seen = 0usize;
-        let check_new_writes = |writes_seen: &mut usize, last: Option<S>, since_split: &mut usize| -> Result<(), TestCaseError> {
-            let w = line.writes();
-            for _ in *writes_seen..w.len() {
-                prop_assert_eq!(last, Some(S::Waiting), "a delivery outside waiting");
-                prop_assert!(line.paste.load(Ordering::SeqCst), "a delivery with paste off");
-                prop_assert!(!line.draft.load(Ordering::SeqCst), "a delivery onto a draft");
-                *since_split += 1;
-                prop_assert!(*since_split <= 1, "two deliveries in one turn");
-            }
-            *writes_seen = w.len();
-            Ok(())
-        };
         gate.report(T, run, core(S::Starting));
-        last = Some(S::Starting);
+        m.last = Some(S::Starting);
         for s in steps {
+            // Every step at its own moment, so a report and a submit are never at the same instant.
+            fake.later(Duration::from_millis(1));
+            let now = fake.now();
+            let deliverable_before = |m: &Model| {
+                m.last == Some(S::Waiting)
+                    && m.since_split == 0
+                    && line.paste.load(Ordering::SeqCst)
+                    && !line.draft.load(Ordering::SeqCst)
+                    && !m.persons_turn(now)
+            };
+            let mut must_deliver = false;
             match s {
                 Step::Send => {
                     let got = gate.send(by_plugin("a", "do it"), &anywhere).unwrap();
                     sent.push(got.id);
                 }
                 Step::Adapter(st) => {
-                    last = Some(st);
-                    if st == S::Busy {
-                        busy_since_split = true;
-                    }
-                    if st == S::Waiting && busy_since_split {
-                        busy_since_split = false;
-                        since_split = 0;
-                    }
+                    m.adapter(st);
                     gate.report(T, run, adapter(st));
                 }
                 Step::Core(st) => {
-                    last = Some(st);
+                    m.last = Some(st);
                     gate.report(T, run, core(st));
                 }
                 Step::Paste(on) => line.paste.store(on, Ordering::SeqCst),
                 Step::Draft(on) => line.draft.store(on, Ordering::SeqCst),
-                Step::Try => gate.try_deliver(T),
+                Step::Try => {
+                    must_deliver = deliverable_before(&m) && gate.queued(T) > 0;
+                    gate.try_deliver(T);
+                }
                 Step::Cancel(i) => {
                     if let Some(id) = sent.get(i) {
                         gate.cancel(id, None);
@@ -413,11 +450,42 @@ proptest! {
                 Step::NewRun => {
                     run += 1;
                     fake.set_run(T, run);
-                    (last, busy_since_split, since_split) = (Some(S::Starting), false, 0);
+                    *line.submit.lock().unwrap() = None;
+                    m = Model { last: Some(S::Starting), ..Model::default() };
                     gate.report(T, run, core(S::Starting));
                 }
+                Step::Submit(draft) => {
+                    let draft = draft || line.draft.load(Ordering::SeqCst);
+                    line.draft.store(false, Ordering::SeqCst);
+                    *line.submit.lock().unwrap() = Some(crate::agents::Submit { at: now, draft });
+                    m.turn = Some((now, draft));
+                }
+                Step::Later => fake.later(Duration::from_secs(1)),
+                Step::Replay { busy, last } => {
+                    m.last = Some(S::Unknown);
+                    gate.report(T, run, core(S::Unknown));
+                    if busy && last != S::Busy {
+                        m.adapter(S::Busy);
+                        gate.report(T, run, adapter(S::Busy));
+                    }
+                    m.adapter(last);
+                    gate.report(T, run, adapter(last));
+                }
             }
-            check_new_writes(&mut writes_seen, last, &mut since_split)?;
+            let w = line.writes();
+            let now = fake.now();
+            for _ in writes_seen..w.len() {
+                prop_assert_eq!(m.last, Some(S::Waiting), "a delivery outside waiting");
+                prop_assert!(line.paste.load(Ordering::SeqCst), "a delivery with paste off");
+                prop_assert!(!line.draft.load(Ordering::SeqCst), "a delivery onto a draft");
+                prop_assert!(!m.persons_turn(now), "a delivery in the person's own turn");
+                m.since_split += 1;
+                prop_assert!(m.since_split <= 1, "two deliveries in one turn");
+            }
+            if must_deliver {
+                prop_assert!(w.len() > writes_seen, "a text held for nothing");
+            }
+            writes_seen = w.len();
         }
         gate.drop_all(T, DropReason::Closed);
         let outcomes = fake.outcomes();
