@@ -37,11 +37,20 @@ export function Dialog({
     // A click on the backdrop closes it, for browsers without `closedby`; Esc is the keyboard's way, the dialog's own.
     const d = ref.current
     if (!d) return
+    // Only a press that began there: one that began inside and ended outside (the content moved under it, or the
+    // pointer did) clicks on the dialog itself too, as the element both ends share.
+    let fromBackdrop = false
+    const onDown = (e: PointerEvent) => void (fromBackdrop = e.target === d)
     const onClick = (e: MouseEvent) => {
-      if (e.target === d) d.close()
+      if (e.target === d && fromBackdrop) d.close()
+      fromBackdrop = false
     }
+    d.addEventListener('pointerdown', onDown)
     d.addEventListener('click', onClick)
-    return () => d.removeEventListener('click', onClick)
+    return () => {
+      d.removeEventListener('pointerdown', onDown)
+      d.removeEventListener('click', onClick)
+    }
   }, [])
   return (
     <dialog

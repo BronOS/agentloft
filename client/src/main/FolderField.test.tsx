@@ -171,6 +171,26 @@ describe('the folder field', () => {
     expect(document.activeElement).toBe(field)
   })
 
+  it('a press elsewhere keeps the list until it is over: what was pressed stays under the pointer', async () => {
+    const { field } = rig(answer(['~/Projects', '~/Pictures']))
+    fireEvent.change(field, { target: { value: '~/P' } })
+    await pause()
+    expect(options()).toEqual(['Projects', 'Pictures'])
+    // The press takes the focus before its click: the list closing then would move the button away from the pointer.
+    fireEvent.pointerDown(document.body)
+    act(() => field.blur())
+    expect(options()).toEqual(['Projects', 'Pictures'])
+    fireEvent.pointerUp(document.body)
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    expect(options()).toEqual([])
+    // With no press, leaving the field closes the list at once.
+    act(() => field.focus())
+    await pause()
+    expect(options()).toEqual(['Projects', 'Pictures'])
+    act(() => field.blur())
+    expect(options()).toEqual([])
+  })
+
   it('typed further in the same folder: the last folders, narrowed, until the next answer', async () => {
     const { field } = rig(answer(['~/Projects', '~/Pictures', '~/code']))
     await pause()

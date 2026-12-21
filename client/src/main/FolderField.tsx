@@ -56,6 +56,35 @@ export function FolderField({
   const [closed, setClosed] = useState(false)
   const asked = useRef(0)
   const listId = useId()
+  const field = useRef<HTMLInputElement>(null)
+  /** A pointer is down in this window: a press elsewhere takes the focus before its click. */
+  const pressing = useRef(false)
+  useEffect(() => {
+    const down = () => void (pressing.current = true)
+    const up = () => void (pressing.current = false)
+    addEventListener('pointerdown', down, true)
+    addEventListener('pointerup', up, true)
+    addEventListener('pointercancel', up, true)
+    return () => {
+      removeEventListener('pointerdown', down, true)
+      removeEventListener('pointerup', up, true)
+      removeEventListener('pointercancel', up, true)
+    }
+  }, [])
+  // Leaving the field closes the list; during a press, once the press is over (after its click): the list closing at
+  // once would shrink the dialog under the pointer, and the press would come up beside what it went down on.
+  const leave = () => {
+    if (!pressing.current) return setFocused(false)
+    const over = () => {
+      removeEventListener('pointerup', over, true)
+      removeEventListener('pointercancel', over, true)
+      setTimeout(() => {
+        if (document.activeElement !== field.current) setFocused(false)
+      }, 0)
+    }
+    addEventListener('pointerup', over, true)
+    addEventListener('pointercancel', over, true)
+  }
 
   // A moment after the typing stops, the daemon lists the folders under it; an answer to older typing is dropped.
   useEffect(() => {
@@ -93,6 +122,7 @@ export function FolderField({
   return (
     <div className="folderfield">
       <input
+        ref={field}
         id={id}
         role="combobox"
         aria-autocomplete="list"
@@ -102,7 +132,7 @@ export function FolderField({
         value={value}
         onChange={(e) => type(e.target.value)}
         onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onBlur={leave}
         spellCheck={false}
         autoComplete="off"
         autoCorrect="off"
