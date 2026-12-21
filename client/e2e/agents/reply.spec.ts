@@ -158,6 +158,10 @@ test('the overlay is titled with the tabâ€™s name and the agent, not the pluginâ
   const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'titled', cols: 100, rows: 30 })).terminal
   const { box, v } = await openReply(page, tab, 'titled', 'A **title**.')
   await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('title', { timeout: 15_000 })
+  // The page fits its frame across: the closed notes drawer adds no sideways scroll.
+  const across = () => v.page.locator('body').evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])
+  const [wide, frame] = await across()
+  expect(wide).toBeLessThanOrEqual(frame!)
   const ovl = page.locator('dialog.ovl').filter({ has: box })
   await expect(ovl.locator('.vh').first()).toContainText('titled')
   await expect(ovl.locator('.vh').first()).not.toContainText('Latest reply:')
