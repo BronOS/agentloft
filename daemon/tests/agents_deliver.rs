@@ -201,6 +201,27 @@ async fn a_text_waits_for_the_follow_up_the_person_typed_during_a_turn() {
     d.stop();
 }
 
+/// The person types ahead while the agent runs a tool: the tool's own hooks after their Enter are the running turn's,
+/// not theirs, so a text sent meanwhile goes in after the turn their Enter starts.
+#[tokio::test]
+async fn a_tool_s_hooks_after_the_person_s_enter_are_not_their_turn() {
+    let folder = Folder::new("gate-tool-ahead");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    let typed = owner.call("terminal.input", json!({"terminal": terminal, "data": "run sleep 2\r"})).await;
+    assert!(typed.get("result").is_some(), "{typed}");
+    let busy = tab_when(&d, terminal, |t| t["agent"]["status"] == "busy").await;
+    assert_eq!(busy["agent"]["status"], "busy", "{busy}");
+    let typed = owner.call("terminal.input", json!({"terminal": terminal, "data": "sleep 4000\r"})).await;
+    assert!(typed.get("result").is_some(), "{typed}");
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "gate text"})).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    assert_eq!(submitted(&folder, "gate text")["busy"], false, "pasted into the person's follow-up");
+    d.stop();
+}
+
 /// A submit that starts no turn holds a text only a moment: a command the CLI runs itself (one hook, no status), and
 /// a pasted newline the CLI only inserts, then cleared.
 #[tokio::test]

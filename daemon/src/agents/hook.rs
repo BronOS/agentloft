@@ -238,9 +238,10 @@ impl Agents {
                         Ok((tab.key.clone(), seq, call))
                     }
                     _ => {
-                        tab.queue.working = false;
-                        // Drained: a replay is over.
+                        // Drained: a replay is over. The worker keeps the terminal until the replay is reported, so a
+                        // live hook's report never lands between the replay's facts and their report.
                         let replayed = tab.queue.is_empty() && std::mem::take(&mut tab.replaying);
+                        tab.queue.working = replayed;
                         Err(replayed.then(|| (tab.run, std::mem::take(&mut tab.replay_busy), tab.report_at)))
                     }
                 }
@@ -248,11 +249,11 @@ impl Agents {
             let (key, seq, call) = match next {
                 Ok(next) => next,
                 Err(replayed) => {
-                    if let Some((run, busy, last)) = replayed {
-                        self.replayed(id, run, busy, last);
-                        self.changed(id);
-                    }
-                    return;
+                    let Some((run, busy, last)) = replayed else { return };
+                    self.replayed(id, run, busy, last);
+                    self.changed(id);
+                    // Hooks that came meanwhile are sent next, in order; with none, the worker stops.
+                    continue;
                 }
             };
             let project = call.project.clone();

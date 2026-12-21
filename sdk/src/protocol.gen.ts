@@ -1004,7 +1004,12 @@ export type LatestReply = { markdown: string,
  */
 at: string, turnId: string, };
 
-export type SendOutcomeData = { id: SendId, terminal: TerminalId, outcome: SendOutcomeKind, reason?: SendReason, 
+export type SendOutcomeData = { id: SendId, 
+/**
+ * The agent's terminal; absent only for an id minted for a view's popover that never went to an agent (dropped,
+ * `cancelled`: the person closed the popover, or it was not used in time or was pushed out by newer ones).
+ */
+terminal?: TerminalId, outcome: SendOutcomeKind, reason?: SendReason, 
 /**
  * The view placement whose "Send to agent" this was.
  */

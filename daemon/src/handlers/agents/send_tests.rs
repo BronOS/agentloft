@@ -11,7 +11,7 @@ use crate::plugins::record::test_record;
 fn outcome() -> SendOutcomeData {
     SendOutcomeData {
         id: SendId("send-1".into()),
-        terminal: TerminalId(1),
+        terminal: Some(TerminalId(1)),
         outcome: SendOutcomeKind::Refused,
         reason: Some(SendReason::Refused(SendRefusal::NotAnAgent)),
         placement: None,

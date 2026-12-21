@@ -182,7 +182,11 @@ pub struct LatestReply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SendOutcomeData {
     pub id: SendId,
-    pub terminal: TerminalId,
+    /// The agent's terminal; absent only for an id minted for a view's popover that never went to an agent (dropped,
+    /// `cancelled`: the person closed the popover, or it was not used in time or was pushed out by newer ones).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub terminal: Option<TerminalId>,
     pub outcome: SendOutcomeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -454,7 +458,7 @@ mod tests {
             CallPayload::AgentReply(ReplyInput { session_id: s, terminal: TerminalId(1) }),
             CallPayload::SendOutcome(SendOutcomeData {
                 id: SendId("s".into()),
-                terminal: TerminalId(1),
+                terminal: Some(TerminalId(1)),
                 outcome: SendOutcomeKind::Delivered,
                 reason: None,
                 placement: None,

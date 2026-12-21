@@ -95,6 +95,8 @@ pub struct Keys {
     keyed: bool,
     /// How many keys of the latest chunk were text (a paste's every key too).
     texts: usize,
+    /// The draft the latest chunk's keys after its first Enter made (outside a paste), as `feed` gives it for all.
+    after_enter: Option<bool>,
 }
 
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -120,6 +122,8 @@ impl Keys {
         self.submit = false;
         self.keyed = false;
         self.texts = 0;
+        self.after_enter = None;
+        let mut entered = false;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
         let mut last = None;
@@ -139,6 +143,11 @@ impl Keys {
                     if (self.in_paste && key != PASTE_END) || key_effect(key) == Some(true) {
                         self.texts += 1;
                     }
+                    let effect = if self.in_paste { Some(true) } else { key_effect(key) };
+                    if entered {
+                        self.after_enter = effect.or(self.after_enter);
+                    }
+                    entered |= !self.in_paste && key == b"\r";
                     if self.in_paste {
                         self.in_paste = key != PASTE_END;
                         last = Some(true);
@@ -232,21 +241,36 @@ fn csi(b: &[u8]) -> Token {
 /// of an earlier turn (its Stop, replayed or late) never ends it.
 fn persons_turn(
     submit: Option<crate::agents::Submit>,
-    busy: Option<(Instant, bool)>,
+    turns: Turns,
     waiting_at: Option<Instant>,
     now: Instant,
 ) -> bool {
     let Some(s) = submit else { return false };
-    match busy.filter(|(began, _)| *began >= s.at) {
-        Some((_, ended)) => !ended,
+    match turns.latest.filter(|(began, _)| *began >= s.at) {
+        // The person's turn is the first begun after the submit: a later one means it ended.
+        Some((_, ended)) => !ended && turns.before.is_none_or(|b| b < s.at),
         None => now.saturating_duration_since(waiting_at.map_or(s.at, |w| w.max(s.at))) < PERSON_TURN,
     }
+}
+
+/// The adapter's turns as the person's turn reads them: the latest (when its first busy's hook arrived, and whether a
+/// waiting was reported after it), and when the one before it began.
+#[derive(Debug, Clone, Copy, Default)]
+struct Turns {
+    latest: Option<(Instant, bool)>,
+    before: Option<Instant>,
 }
 
 impl Keys {
     /// How many keys of the latest chunk were text.
     pub fn texts(&self) -> usize {
         self.texts
+    }
+
+    /// The draft the latest chunk's keys after its first Enter made (outside a paste): `None` when no key after one
+    /// changed it.
+    pub fn after_enter(&self) -> Option<bool> {
+        self.after_enter
     }
 
     /// Whether the latest chunk held a key of the person's (a terminal's replies alone are none).
@@ -347,9 +371,9 @@ struct Tab {
     armed: bool,
     /// The adapter reported busy since the last delivery.
     busy_seen: bool,
-    /// The adapter's latest busy: when its hook arrived (by the gate's clock when none is given), and whether a waiting
-    /// was reported after it (its turn ended). Hooks are reported in the order they arrived.
-    busy: Option<(Instant, bool)>,
+    /// The adapter's turns, by their hooks' arrival (by the gate's clock when none is given). Hooks are reported in the
+    /// order they arrived.
+    turns: Turns,
     /// When the hook of the adapter's latest waiting arrived.
     waiting_at: Option<Instant>,
     queue: VecDeque<Waiting>,
@@ -394,6 +418,15 @@ impl Core {
         calls.len() <= cap as usize
     }
 
+    /// Takes the ids minted longer ago than they may be used.
+    fn expired(&mut self, now: Instant) -> Vec<Minted> {
+        let (gone, kept) = std::mem::take(&mut self.minted)
+            .into_iter()
+            .partition(|m| now.saturating_duration_since(m.at) >= MINTED_FOR);
+        self.minted = kept;
+        gone.into()
+    }
+
     fn take_minted(
         &mut self,
         id: &SendId,
@@ -401,21 +434,29 @@ impl Core {
         placement: Option<PlacementId>,
         now: Instant,
     ) -> bool {
-        self.minted.retain(|m| now.saturating_duration_since(m.at) < MINTED_FOR);
-        let at = self
-            .minted
-            .iter()
-            .position(|m| &m.id == id && m.connection == connection && Some(m.placement) == placement);
+        let at = self.minted.iter().position(|m| {
+            &m.id == id
+                && m.connection == connection
+                && Some(m.placement) == placement
+                && now.saturating_duration_since(m.at) < MINTED_FOR
+        });
         at.and_then(|at| self.minted.remove(at)).is_some()
     }
 }
 
 /// What the gate does once its locks are released.
 enum Effect {
-    Outcome { terminal: TerminalId, send: Waiting, outcome: SendOutcomeKind, reason: Option<SendReason> },
+    Outcome {
+        terminal: TerminalId,
+        send: Waiting,
+        outcome: SendOutcomeKind,
+        reason: Option<SendReason>,
+    },
     Delivered(TerminalId, u32),
     Touch(TerminalId),
     Tick(TerminalId),
+    /// An id minted for a view's popover went unsent: its placement's plugin hears it dropped, `cancelled`.
+    Unsent(Minted),
 }
 
 fn settle(terminal: TerminalId, send: Waiting, why: DropReason) -> Effect {
@@ -514,7 +555,9 @@ impl Gate {
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
         let SendRequest { terminal, text, origin, send, placement } = s;
-        let view = placement.and_then(|p| ports.view_of(p));
+        if send.is_some() {
+            self.expire_minted(&ports, now);
+        }
         let (id, mut refused, tab) = {
             let mut core = lock(&self.inner.core);
             let id = match send {
@@ -542,6 +585,7 @@ impl Gate {
             let tab = refused.is_none().then(|| core.tab(terminal));
             (id, refused, tab)
         };
+        let view = placement.and_then(|p| ports.view_of(p));
         let mut effects = Vec::new();
         let queued_in = tab.clone();
         if let Some(tab) = tab {
@@ -577,15 +621,18 @@ impl Gate {
                 Then(Box::new(move || gate.run(&ports, vec![e])))
             }
             // The agent may have ended between its lookup above and the queueing, after its end's drop took the queue:
-            // looked up again now the text is in, so that drop or this one settles it.
-            // A tab that only this text brought back, after the end took it away, is forgotten again.
-            None => Then(Box::new(move || match (ports.agent(terminal), queued_in) {
-                (Some(_), _) => gate.try_deliver(terminal),
-                (None, Some(tab)) => {
+            // looked up again now the text is in, so that drop or this one settles it. So does a text that went into
+            // a tab the end took away (the next run has a tab of its own). A tab that only this text brought back,
+            // after the end took it away, is forgotten again.
+            None => Then(Box::new(move || {
+                let Some(tab) = queued_in else { return };
+                let current = gate.tab(terminal).is_some_and(|t| Arc::ptr_eq(&t, &tab));
+                if current && ports.agent(terminal).is_some() {
+                    gate.try_deliver(terminal);
+                } else {
                     gate.drop_send(terminal, &tab, &queued, DropReason::Closed);
                     gate.forget_unheard(terminal);
                 }
-                (None, None) => {}
             })),
         };
         Ok((sent, then))
@@ -594,14 +641,29 @@ impl Gate {
     /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
     /// `placement`, once.
     pub fn mint(&self, connection: ConnectionId, placement: PlacementId) -> SendId {
-        let now = self.ports().map_or_else(Instant::now, |p| p.now());
-        let mut core = lock(&self.inner.core);
-        let id = core.mint();
-        if core.minted.len() >= MINTED_MAX {
-            core.minted.pop_front();
+        let ports = self.ports();
+        let now = ports.as_ref().map_or_else(Instant::now, |p| p.now());
+        let (id, mut unsent) = {
+            let mut core = lock(&self.inner.core);
+            let mut unsent = core.expired(now);
+            let id = core.mint();
+            // The oldest unsent id is pushed out by a newer one past the cap.
+            if core.minted.len() >= MINTED_MAX {
+                unsent.extend(core.minted.pop_front());
+            }
+            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
+            (id, unsent)
+        };
+        if let Some(ports) = ports {
+            self.run(&ports, unsent.drain(..).map(Effect::Unsent).collect());
         }
-        core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
         id
+    }
+
+    /// Drops the ids minted for views' popovers that were not used in time; their plugins hear it.
+    fn expire_minted(&self, ports: &Arc<dyn GatePorts>, now: Instant) {
+        let gone = lock(&self.inner.core).expired(now);
+        self.run(ports, gone.into_iter().map(Effect::Unsent).collect());
     }
 
     /// The status the gate acts on changed. An adapter's own busy then waiting re-arms it; core's own status never
@@ -633,7 +695,7 @@ impl Gate {
                     self.set_count(id, t.queue.len());
                     effects.push(Effect::Touch(id));
                 }
-                (t.run, t.armed, t.busy_seen, t.busy, t.waiting_at) = (run, true, false, None, None);
+                (t.run, t.armed, t.busy_seen, t.turns, t.waiting_at) = (run, true, false, Turns::default(), None);
             }
             t.status = Some(eff.status);
             if eff.adapter_report {
@@ -642,13 +704,13 @@ impl Gate {
                         t.busy_seen = true;
                         // Only a busy that starts a turn (the first, or one after a waiting) stamps its beginning: a
                         // tool's busy mid-turn is the same turn.
-                        if !matches!(t.busy, Some((_, false))) {
-                            t.busy = Some((at, false));
+                        if !matches!(t.turns.latest, Some((_, false))) {
+                            t.turns = Turns { latest: Some((at, false)), before: t.turns.latest.map(|(b, _)| b) };
                         }
                     }
                     AgentStatus::Waiting => {
                         t.waiting_at = Some(at);
-                        if let Some((_, ended)) = t.busy.as_mut() {
+                        if let Some((_, ended)) = t.turns.latest.as_mut() {
                             *ended = true;
                         }
                         if t.busy_seen {
@@ -665,7 +727,13 @@ impl Gate {
             if let Some(a) = ports.agent(id)
                 && a.run == run
             {
-                a.line.answering(eff.status == AgentStatus::NeedsYou);
+                // Only a turn's status ends an answer: an adapter restarting (unknown) leaves it as it was, so the needsYou
+                // kept across the restart opens no second one.
+                match eff.status {
+                    AgentStatus::NeedsYou => a.line.answering(true),
+                    AgentStatus::Busy | AgentStatus::Waiting => a.line.answering(false),
+                    AgentStatus::Starting | AgentStatus::Exited | AgentStatus::Unknown => {}
+                }
             }
             self.run(&ports, effects);
         }
@@ -685,15 +753,16 @@ impl Gate {
         let now = ports.now();
         let mut effects = Vec::new();
         let mut held = None;
+        let mut touched = false;
         // The front is checked outside the tab's lock; a cancel in between can bring another text to the front, which
-        // is then checked in turn. Past a few such races the tick tries again.
+        // is then checked in turn. Past a few such races the tick tries again, and the tab's note stays as it was.
         for _ in 0..FRONT_TRIES {
             let checked = self.settle_stale_front(&ports, &agent, id, &tab, &mut effects);
             let mut t = lock(&tab);
             if t.queue.front().map(|w| &w.id) != checked.as_ref() {
                 continue;
             }
-            let (busy, waiting_at) = (t.busy, t.waiting_at);
+            let (turns, waiting_at) = (t.turns, t.waiting_at);
             if let Some(next) = t.queue.front()
                 && t.status == Some(AgentStatus::Waiting)
                 && t.armed
@@ -702,7 +771,7 @@ impl Gate {
                 let bytes = paste(&next.text);
                 let mut hold = None;
                 let ok = |v: &GateView| {
-                    let turn = persons_turn(v.submit, busy, waiting_at, now);
+                    let turn = persons_turn(v.submit, turns, waiting_at, now);
                     hold = match (v.bracketed_paste, v.draft, turn) {
                         (true, true, _) => Some(AgentNote::WaitingForDraft),
                         (true, false, true) => Some(AgentNote::WaitingForTurn),
@@ -726,9 +795,11 @@ impl Gate {
                     held = hold;
                 }
             }
+            // Under the tab's lock, as a cancel's clearing is: a cancel of the last text clears the note after this.
+            touched = self.set_held(id, held);
             break;
         }
-        if self.set_held(id, held) && effects.is_empty() {
+        if touched && effects.is_empty() {
             effects.push(Effect::Touch(id));
         }
         self.run(&ports, effects);
@@ -857,6 +928,9 @@ impl Gate {
     /// Cancels one queued send: by the person (`by` none) any of them, by a plugin only its own. Unknown, settled or
     /// another's: nothing happens, and the answer is the same.
     pub fn cancel(&self, send: &SendId, by: Option<&PluginId>) {
+        if self.cancel_minted(send, by) {
+            return;
+        }
         let mine = |w: &Waiting| {
             &w.id == send && by.is_none_or(|p| matches!(&w.origin, SendOrigin::Plugin(k) if &k.plugin == p))
         };
@@ -870,6 +944,27 @@ impl Gate {
         if let (Some((id, w)), Some(ports)) = (found, self.ports()) {
             self.run(&ports, vec![settle(id, w, DropReason::Cancelled), Effect::Touch(id)]);
         }
+    }
+
+    /// Takes back an id minted for a view's popover and not sent yet: the person's, or its placement's plugin's.
+    fn cancel_minted(&self, send: &SendId, by: Option<&PluginId>) -> bool {
+        let Some(ports) = self.ports() else { return false };
+        let placement = lock(&self.inner.core).minted.iter().find(|m| &m.id == send).map(|m| m.placement);
+        let Some(placement) = placement else { return false };
+        // The placement's plugin is asked outside the core's lock.
+        if let Some(p) = by
+            && ports.view_of(placement).is_none_or(|(key, _)| &key.plugin != p)
+        {
+            return false;
+        }
+        let taken = {
+            let mut core = lock(&self.inner.core);
+            let at = core.minted.iter().position(|m| &m.id == send);
+            at.and_then(|at| core.minted.remove(at))
+        };
+        let Some(m) = taken else { return false };
+        self.run(&ports, vec![Effect::Unsent(m)]);
+        true
     }
 
     /// How many texts wait for terminal `id`; never waits for a delivery in progress.
@@ -918,13 +1013,26 @@ impl Gate {
                         SendOrigin::Person { conn } => {
                             ports.to_person(conn, AgentsOutcomeData { send: id.clone(), terminal, outcome, reason });
                             if let Some((key, view)) = view {
-                                let data =
-                                    SendOutcomeData { id, terminal, outcome, reason, placement, view: Some(view) };
+                                let data = SendOutcomeData {
+                                    id,
+                                    terminal: Some(terminal),
+                                    outcome,
+                                    reason,
+                                    placement,
+                                    view: Some(view),
+                                };
                                 ports.to_plugin(&key, data);
                             }
                         }
                         SendOrigin::Plugin(key) => {
-                            let data = SendOutcomeData { id, terminal, outcome, reason, placement: None, view: None };
+                            let data = SendOutcomeData {
+                                id,
+                                terminal: Some(terminal),
+                                outcome,
+                                reason,
+                                placement: None,
+                                view: None,
+                            };
                             ports.to_plugin(&key, data);
                         }
                     }
@@ -932,6 +1040,19 @@ impl Gate {
                 Effect::Delivered(id, run) => ports.delivered(id, run),
                 Effect::Touch(id) => ports.touch(id),
                 Effect::Tick(id) => self.tick(ports, id),
+                Effect::Unsent(m) => {
+                    if let Some((key, view)) = ports.view_of(m.placement) {
+                        let data = SendOutcomeData {
+                            id: m.id,
+                            terminal: None,
+                            outcome: SendOutcomeKind::Dropped,
+                            reason: Some(SendReason::Dropped(DropReason::Cancelled)),
+                            placement: Some(m.placement),
+                            view: Some(view),
+                        };
+                        ports.to_plugin(&key, data);
+                    }
+                }
             }
         }
     }

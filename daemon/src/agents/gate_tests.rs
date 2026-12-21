@@ -151,6 +151,7 @@ impl GatePorts for Fake {
         self.to_person.lock().unwrap().push((connection, data));
     }
     fn view_of(&self, placement: PlacementId) -> Option<(HostKey, String)> {
+        self.fire("viewOf");
         if self.views_closed.load(Ordering::SeqCst) {
             return None;
         }
@@ -687,6 +688,84 @@ fn a_send_racing_the_end_leaves_no_tab() {
     let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
     assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
     assert!(gate.tab(T).is_none(), "an empty tab left in the gate");
+}
+
+/// An id minted for a view's popover and never sent is dropped, `cancelled`, and its placement's plugin hears it:
+/// taken back by the person or that plugin (no other), not used in time, or pushed out by newer ones. It can no
+/// longer be sent.
+#[test]
+fn an_unsent_minted_id_is_dropped_and_its_plugin_told() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    let told = |id: &SendId| {
+        fake.to_plugin
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, d)| &d.id == id)
+            .map(|(k, d)| (k.plugin.0.clone(), d.terminal, d.outcome, d.reason, d.view.clone()))
+            .collect::<Vec<_>>()
+    };
+    let cancelled = Some(SendReason::Dropped(DropReason::Cancelled));
+    let heard = || vec![("viewer".to_string(), None, SendOutcomeKind::Dropped, cancelled, Some("view-5".to_string()))];
+    let send = |id: &SendId| SendRequest {
+        terminal: T,
+        text: "notes".into(),
+        origin: SendOrigin::Person { conn: ConnectionId(3) },
+        send: Some(id.clone()),
+        placement: Some(PlacementId(5)),
+    };
+
+    let by_person = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.cancel(&by_person, None);
+    assert_eq!(told(&by_person), heard(), "the person closed the popover");
+    assert_eq!(gate.send(send(&by_person), &anywhere), Err(BadSend::UnknownSend));
+
+    let by_plugin = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.cancel(&by_plugin, Some(&PluginId("other".into())));
+    assert!(told(&by_plugin).is_empty(), "another plugin takes back nothing");
+    gate.cancel(&by_plugin, Some(&PluginId("viewer".into())));
+    assert_eq!(told(&by_plugin), heard(), "its placement's plugin");
+
+    let late = gate.mint(ConnectionId(3), PlacementId(5));
+    fake.later(Duration::from_secs(601));
+    assert_eq!(gate.send(send(&late), &anywhere), Err(BadSend::UnknownSend));
+    assert_eq!(told(&late), heard(), "not used in time");
+
+    let first = gate.mint(ConnectionId(3), PlacementId(5));
+    for _ in 0..64 {
+        gate.mint(ConnectionId(3), PlacementId(5));
+    }
+    assert_eq!(told(&first), heard(), "pushed out by newer ones");
+    assert_eq!(gate.send(send(&first), &anywhere), Err(BadSend::UnknownSend));
+}
+
+/// A run that ends, and the next that begins, while a text goes into the first run's tab: that text is settled, not left
+/// in a tab the gate no longer has.
+#[test]
+fn a_text_in_a_tab_the_end_took_away_is_settled() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let g = gate.handle();
+    fake.after("viewOf", move |f| {
+        g.drop_all(T, DropReason::Closed);
+        f.set_run(T, 2);
+        g.report(T, 2, adapter(S::Waiting));
+    });
+    let placement = PlacementId(5);
+    let id = gate.mint(ConnectionId(3), placement);
+    let s = SendRequest {
+        terminal: T,
+        text: "for run 1".into(),
+        origin: SendOrigin::Person { conn: ConnectionId(3) },
+        send: Some(id.clone()),
+        placement: Some(placement),
+    };
+    gate.send(s, &anywhere).unwrap();
+    assert!(line.writes().is_empty(), "pasted into the next run");
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
 }
 
 /// A text sent to a run that ended, and whose next run reported, before the text was in never goes into that run.
@@ -1253,6 +1332,19 @@ fn the_line_hears_when_the_agent_needs_you() {
     gate.report(T, 2, adapter(S::Busy));
     gate.report(T, 1, adapter(S::NeedsYou));
     assert_eq!(*line.answering.lock().unwrap(), [false, true, false, true, false]);
+}
+
+/// An adapter restarting while the agent needs the person (core's unknown, then the kept needsYou) leaves the answer
+/// as it was: no second one opens, so keys typed ahead after it still make a draft.
+#[test]
+fn a_restart_while_the_agent_needs_you_keeps_the_answer() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    gate.report(T, 1, core(S::Unknown));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    assert_eq!(*line.answering.lock().unwrap(), [false, true, true]);
 }
 
 /// A terminal's replies change nothing: focus, mouse reports, the cursor's position, device attributes, OSC and DCS
