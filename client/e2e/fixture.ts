@@ -216,7 +216,6 @@ export type PluginKnobs = {
   bundledRoots?: string[]
   /** The PATH programs are found on, in place of the login shell's; the fixture sets it to the test PATH. */
   loginPath?: string
-  /** A resumed agent that exits within this long offers a new session. */
   /** How long an earlier run's program is waited for after it is killed, before a resume. */
   killWaitMs?: number
   /** An adapter's `trusted` deadline. */
