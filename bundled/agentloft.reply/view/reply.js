@@ -1,6 +1,8 @@
 // The Latest reply page: asks its backend for the reply of the terminal its view was opened for, draws it, copies it.
-// A newer reply is offered with a line, never drawn under the person's eyes. The person can note passages of the
-// reply (or the whole of it); the backend keeps the notes, and Send gives them to an agent through core's picker.
+// It moves to a newer reply when one comes, but never while the person writes a note or holds a selection (then once
+// that ends). The person can note passages of the reply (or the whole of it); the backend keeps the notes, and Send
+// gives them to an agent through core's picker. Notes left on an earlier reply are never lost quietly: a line says how
+// many wait there, and goes back to it.
 import { view } from '/sdk/1/view.js'
 import { draw, toMarkdown } from './draw.js'
 import { counter, flatLength, NOTE_MAX, placeMarks, quoteOf } from './marks.js'
@@ -8,13 +10,19 @@ import { parse } from './markdown.js'
 import { isNewer } from './newer.js'
 
 const $ = (id) => document.getElementById(id)
-const time = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** A time as the window's picker shows it too: the system's own format. */
+const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const HINT = 'Select a passage to note it or send it.'
+/** The reply shown; `earlier`: one before the latest, gone back to for its notes. */
 let shown = null
 /** The notes on the shown reply, as the backend keeps them. @type {{ quote?: string, text: string, at: string }[]} */
 let notes = []
+/** The other replies of this tab with notes, the newest first. @type {{ turnId: string, at: string, count: number }[]} */
+let unsent = []
 let drawer = false
+/** The latest reply waits to be shown until the person ends their note or selection. */
+let pending = false
 
 // ── Icons: the design system's strokes, drawn with elements. ──
 const PATHS = {
@@ -95,8 +103,50 @@ function render(r) {
   }
   $('copy').disabled = !shown
   $('notes-btn').disabled = !shown
-  document.querySelector('.newer').hidden = true
+  setUnsent(r.unsent)
   drawNotes()
+}
+
+/**
+ * The line over the reply: on an earlier reply, the way back to the latest; on the latest, the notes waiting on an
+ * earlier one, with the way there.
+ */
+function setUnsent(list) {
+  unsent = Array.isArray(list) ? list.filter((u) => u && typeof u.turnId === 'string' && u.count > 0) : []
+  const box = $('callout')
+  const act = $('callout-act')
+  if (shown?.earlier) {
+    $('callout-text').textContent = `An earlier reply, kept for its notes`
+    act.textContent = 'Show the latest'
+    box.hidden = false
+    return
+  }
+  const u = unsent[0]
+  box.hidden = !u
+  if (!u) return
+  $('callout-text').textContent = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'} on the reply of ${time(u.at)}`
+  act.textContent = 'Show it'
+}
+$('callout-act').addEventListener('click', () => {
+  if (shown?.earlier) void load()
+  else if (unsent[0]) void load(unsent[0].turnId)
+})
+
+/** Whether the person is in the middle of something here: writing a note, or holding a selection in the reply. */
+function busy() {
+  if (!notebox.hidden) return true
+  const s = getSelection()
+  return !!s && !s.isCollapsed && $('reply').contains(s.anchorNode)
+}
+/** Shows the latest reply now, or once the person's note or selection ends. */
+function toLatest() {
+  if (busy()) pending = true
+  else void load()
+}
+function caughtUp() {
+  if (!pending || busy()) return
+  pending = false
+  void load()
 }
 
 /** The notes changed: the marks and the drawer follow. */
@@ -250,7 +300,9 @@ $('reply').addEventListener('keyup', (e) => {
   if (e.shiftKey) onSelect()
 })
 document.addEventListener('selectionchange', () => {
-  if (getSelection()?.isCollapsed && notebox.hidden) selmenu.hidden = true
+  if (!getSelection()?.isCollapsed || !notebox.hidden) return
+  selmenu.hidden = true
+  caughtUp()
 })
 selmenu.addEventListener('pointerdown', (e) => e.preventDefault())
 selmenu.addEventListener('mousedown', (e) => e.preventDefault())
@@ -275,10 +327,11 @@ function openNoteBox(send) {
   nbText.focus()
 }
 function closeNoteBox() {
-  // The keys go back to the reply, not to nowhere.
-  if (notebox.contains(document.activeElement)) $('reply').focus({ preventScroll: true })
+  // The focus is never moved here: this runs on a newer reply too, with the keys maybe in a terminal, and a page that
+  // takes the focus without the person's click is paused.
   notebox.hidden = true
   sel = null
+  setTimeout(caughtUp, 0)
 }
 function closeMenus() {
   closeNoteBox()
@@ -368,17 +421,21 @@ view.onEscape(() => {
   }
   if (drawer) {
     openDrawer(false)
-    if ($('drawer').contains(document.activeElement)) $('notes-btn').focus()
+    // Only while the keys are in this page: Esc may have been pressed in the window around it.
+    if (document.hasFocus() && $('drawer').contains(document.activeElement)) $('notes-btn').focus()
     return true
   }
   return false
 })
 
-async function load() {
+/** Shows the latest reply, or the earlier one of `turnId`, with its notes. */
+async function load(turnId) {
+  pending = false
   try {
-    render(await view.request({ get: true }))
+    render(await view.request(turnId === undefined ? { get: true } : { get: 'earlier', turnId }))
   } catch (e) {
-    $('when').textContent = `Can’t read the reply: ${why(e)}`
+    if (turnId !== undefined) say(`Can’t show that reply: ${why(e)}`)
+    else $('when').textContent = `Can’t read the reply: ${why(e)}`
     return
   }
   if (!shown) return
@@ -393,15 +450,20 @@ await view.ready
 await load()
 view.onReconnect(() => void load())
 view.onMessage((m) => {
-  if (m && typeof m === 'object' && 'notes' in m) {
+  if (!m || typeof m !== 'object') return
+  if ('notes' in m) {
     if (shown) setNotes(m.notes)
     return
   }
-  if (!isNewer(m?.newer, shown)) return
-  $('newer-when').textContent = `A newer reply came at ${time(m.newer.at)}`
-  document.querySelector('.newer').hidden = false
+  if ('unsent' in m) {
+    setUnsent(m.unsent)
+    return
+  }
+  // Pressed again: the latest reply, wherever the page was.
+  if (m.show === 'latest') return toLatest()
+  // A newer reply: the page follows it, unless the person went back to an earlier one.
+  if (isNewer(m.newer, shown) && !shown?.earlier) toLatest()
 })
-$('newer').addEventListener('click', () => void load())
 // Copy says what happened on itself for a moment, then reads as before.
 let copyTimer = 0
 function said(words) {

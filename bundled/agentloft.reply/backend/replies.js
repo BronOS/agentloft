@@ -1,7 +1,8 @@
 // What the backend knows of the running agents and their latest replies, apart from the daemon: the button is shown
 // only on an agent's terminal that has a reply, an open page is told when a newer turn's reply comes, a page is given
 // only the reply of the terminal its view was opened for, and the pages of an agent that leaves (its tab closed) stay
-// open with its last reply and notes, which the person can still send to another agent.
+// open with its last reply and notes, which the person can still send to another agent. While an agent works its adapter
+// has no reply for the turn yet: the last finished one stays the latest, and so does the button.
 
 // The ids are the SDK's (branded in its types); here they are only compared and handed back.
 /**
@@ -16,6 +17,9 @@
  *   post(terminal: Id, message: any): void,
  * }} Io
  */
+
+/** An agent in a turn: the adapter's reply for it comes once the turn ends. */
+const WORKING = new Set(['busy', 'needsYou'])
 
 export class Replies {
   /** @param {Io} io */
@@ -46,7 +50,10 @@ export class Replies {
     this.last = new Map()
     /** Agents that left while a view of theirs is open, by terminal, until its last view closes. @type {Map<Id, Agent>} */
     this.left = new Map()
-    /** The reply last given to a page of each terminal, while a view of it is open. @type {Map<Id, Reply>} */
+    /**
+     * The latest finished reply of each terminal, while its agent runs or a view of it is open: while the agent works,
+     * and after it left, it is the one pages get. @type {Map<Id, Reply>}
+     */
     this.kept = new Map()
   }
 
@@ -65,6 +72,7 @@ export class Replies {
       this.seen.delete(t)
       this.#show(t, false)
       if ([...this.views.values()].includes(t)) this.left.set(t, a)
+      else this.kept.delete(t)
     }
     // The map is brought up to date before anything is awaited: lists come one after another and are not awaited.
     const changed = []
@@ -127,7 +135,7 @@ export class Replies {
     this.views.delete(placement)
     this.given.delete(placement)
     this.last.delete(placement)
-    if (t !== undefined && ![...this.views.values()].includes(t)) {
+    if (t !== undefined && ![...this.views.values()].includes(t) && this.left.has(t)) {
       this.left.delete(t)
       this.kept.delete(t)
     }
@@ -165,8 +173,7 @@ export class Replies {
     if (t === undefined || !a) return { reply: null, label: null }
     // An agent that left has no reply to read: its pages keep the one they were given.
     const gone = this.left.has(t)
-    const reply = gone ? (this.kept.get(t) ?? null) : await this.io.latestReply(t)
-    if (reply) this.kept.set(t, reply)
+    const reply = gone ? (this.kept.get(t) ?? null) : this.#latest(t, await this.io.latestReply(t))
     const byWindow = this.given.get(placement) ?? new Map()
     this.given.set(placement, byWindow)
     if (reply) {
@@ -190,11 +197,51 @@ export class Replies {
       return
     }
     const had = this.seen.has(terminal)
+    reply = this.#latest(terminal, reply)
     this.#show(terminal, !!reply)
     // Only a reply later than any seen is newer: a retried hook can bring an older one back under a new turn id.
     if (reply && this.#later(terminal, reply) && had) {
       this.io.post(terminal, { newer: { at: reply.at, turnId: reply.turnId } })
     }
+  }
+
+  /**
+   * The terminal's latest finished reply, given what its adapter answered now: none while its agent works is the last
+   * one still; none once it waits again (a turn cut short) is none.
+   * @param {Id} terminal @param {Reply | null} reply @returns {Reply | null}
+   */
+  #latest(terminal, reply) {
+    if (reply) this.kept.set(terminal, reply)
+    else if (WORKING.has(this.agents.get(terminal)?.status ?? '')) return this.kept.get(terminal) ?? null
+    else if (!this.left.has(terminal)) this.kept.delete(terminal)
+    return reply
+  }
+
+  /** The turn of the terminal's latest finished reply, when one is known. @returns {string | undefined} */
+  latestTurn(terminal) {
+    return this.kept.get(terminal)?.turnId
+  }
+
+  /**
+   * Gives a window's page of a view an earlier reply of the view's own terminal, by its turn: the notes it shows are
+   * that reply's from now on. Null for a placement with no agent.
+   * @param {Id} placement @param {number | undefined} client @param {string} turnId
+   */
+  give(placement, client, turnId) {
+    const at = this.at(placement)
+    if (!at) return null
+    const byWindow = this.given.get(placement) ?? new Map()
+    this.given.set(placement, byWindow)
+    byWindow.set(String(client ?? ''), turnId)
+    this.last.set(placement, turnId)
+    return at
+  }
+
+  /** The terminal a view was opened for, with its agent's project and label; null with no agent known. */
+  at(placement) {
+    const t = this.views.get(placement)
+    const a = this.#agentOf(t)
+    return t === undefined || !a ? null : { terminal: t, project: a.project, label: a.label }
   }
 
   /** Records the reply's time when it is later than the latest seen; says whether it was. */

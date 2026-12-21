@@ -133,6 +133,7 @@ test('closing an agent’s tab keeps its open Latest reply, which sends its note
 test('Annotate: a note on a passage goes with the frame header’s Send to the tab, which closes the overlay and shows the tab', async ({ page }) => {
   const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'annotated', cols: 100, rows: 30 })).terminal
   const { box, v } = await openReply(page, tab, 'annotated', 'Tighten the **bucket** refill.')
+  const placement = await box.getAttribute('data-placement')
   const reply = v.page.getByRole('article', { name: 'The reply' })
   await expect(reply.locator('strong')).toHaveText('bucket', { timeout: 15_000 })
   await reply.locator('p').first().click({ clickCount: 3 })
@@ -143,7 +144,54 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   // The header with the view's Send to is the overlay's, around the frame.
   await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: 'Send to annotated' }).click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
-  // The overlay closes and the target tab is the one shown.
-  await expect(box).toBeHidden({ timeout: 10_000 })
+  // The overlay's view is closed, not sent out of sight, and the target tab is the one shown.
+  await expect(box).toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByRole('tab', { name: /annotated/ })).toHaveAttribute('aria-selected', 'true')
+  // Gone from the project's overlays, not kept there out of sight: the next press opens it afresh.
+  const overlays = async () =>
+    (await owner.call('state.sync', {})).layouts.find((l) => l.project === project)?.layout.overlays.filter((o) => 'placement' in o && String(o.placement) === placement)
+      .length
+  await expect.poll(overlays, { timeout: 10_000 }).toBe(0)
+})
+
+test('the overlay is titled with the tab’s name, and a note added leaves the focus where the person put it', async ({ page }) => {
+  const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'titled', cols: 100, rows: 30 })).terminal
+  const { box, v } = await openReply(page, tab, 'titled', 'Keep the **focus**.')
+  const reply = v.page.getByRole('article', { name: 'The reply' })
+  await expect(reply.locator('strong')).toHaveText('focus', { timeout: 15_000 })
+  const ovl = page.locator('dialog.ovl').filter({ has: box })
+  await expect(ovl.locator('.vh').first()).toContainText('titled')
+  await expect(ovl.locator('.vh').first()).not.toContainText('Latest reply:')
+  await reply.locator('p').first().click({ clickCount: 3 })
+  await v.page.getByRole('button', { name: 'Note', exact: true }).click()
+  await v.page.getByRole('textbox', { name: 'Your note' }).fill('Mine.')
+  await page.keyboard.press('Enter')
+  await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
+  // The note box is gone; the page did not move the focus to the reply on its own.
+  expect(await v.page.locator('body').evaluate(() => document.activeElement?.id ?? '')).not.toBe('reply')
+  await ovl.getByRole('button', { name: /^Close/ }).click()
+})
+
+test('notes left on an earlier reply: the latest is shown, a line says how many wait, and Show it goes back to them', async ({ page }) => {
+  const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'earlier', cols: 100, rows: 30 })).terminal
+  const { box, v } = await openReply(page, tab, 'earlier', 'The **first** answer.')
+  const reply = v.page.getByRole('article', { name: 'The reply' })
+  await expect(reply.locator('strong')).toHaveText('first', { timeout: 15_000 })
+  await v.page.getByRole('button', { name: 'Notes', exact: true }).click()
+  await v.page.getByRole('textbox', { name: /whole reply/i }).fill('About the first.')
+  await v.page.getByRole('button', { name: /^Add/ }).click()
+  await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
+  await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: /^Close/ }).click()
+  await expect(box).toHaveCount(0)
+  // Another turn, then the reply opened again: the newest is shown, with the way back to the notes.
+  const again = await openReply(page, tab, 'earlier', 'The **second** answer.')
+  const now = again.v.page.getByRole('article', { name: 'The reply' })
+  await expect(now.locator('strong')).toHaveText('second', { timeout: 15_000 })
+  await expect(again.v.page.getByText(/^1 unsent note on the reply of /)).toBeVisible()
+  await again.v.page.getByRole('button', { name: 'Show it' }).click()
+  await expect(now.locator('strong')).toHaveText('first')
+  await expect(again.v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
+  await again.v.page.getByRole('button', { name: 'Show the latest' }).click()
+  await expect(now.locator('strong')).toHaveText('second')
+  await page.locator('dialog.ovl').filter({ has: again.box }).getByRole('button', { name: /^Close/ }).click()
 })

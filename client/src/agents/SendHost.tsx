@@ -128,15 +128,19 @@ export function SendHost({
   const here = useContext(HereContext)
   const [opens] = useState(() => new Opens())
   /**
-   * A send core made from a view in an overlay was delivered: the overlay closes and the agent's tab is shown, as the
-   * person's work there is done. Else nothing changes. Only for a send its agent took at once (see `settled`): one
+   * A send core made from a view in an overlay was delivered: the view is closed (not sent out of sight, so the next
+   * press opens it afresh), the overlays go out of sight and the agent's tab is shown, as the person's work there is
+   * done. Else nothing changes. Only for a send its agent took at once (see `settled`): one
    * that waited behind a working agent, the person's draft or turn, or a new tab is delivered later, when they may be
    * doing something else.
    */
   const leave = (placement: number, terminal: number): boolean => {
     if (!document.querySelector(`.vframe[data-placement="${placement}"]`)?.closest('dialog.ovl')) return false
     hideOverlays()
-    if (project) here?.pick(project.id, terminal)
+    if (project) {
+      void session.call('view.close', { project: project.id, placement }).catch(() => {})
+      here?.pick(project.id, terminal)
+    }
     return true
   }
   // The outcomes' listener lives as long as the connection: it reads the window as it is now.

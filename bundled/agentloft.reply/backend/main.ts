@@ -13,6 +13,7 @@ import type {
   PlacementId,
   ProjectId,
   Registration,
+  ViewHandle,
   ViewInstance,
 } from 'agentloft:plugin'
 import { noteKey, Notes } from './notes.js'
@@ -45,10 +46,38 @@ async function coded<T>(work: () => Promise<T>): Promise<T> {
 const oneLine = (title: string) =>
   title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/ {2,}/g, ' ').trim()
 
+/** A reply's time as the page and the picker show it: the system's own format. */
+const time = (at: string) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+/** The overlay's title: the tab's, as the person named it, else the agent's label. */
+const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
+
 export default definePlugin({
   async activate(ctx: Ctx) {
     /** The pages of the view, by placement: a newer reply is posted to each. */
     let pages: readonly ViewInstance[] = []
+    /** The open views, by placement: their title follows the tab's. */
+    const handles = new Map<PlacementId, ViewHandle>()
+    /** Each terminal's overlay title as last set. */
+    const titles = new Map<unknown, string>()
+    /** An agent's tab was renamed: its open views' titles follow. */
+    const retitle = (list: readonly AgentInfo[]) => {
+      for (const a of list) {
+        const t = titleOf(a)
+        if (titles.get(a.terminal) === t) continue
+        titles.set(a.terminal, t)
+        for (const [placement, h] of handles) {
+          if (replies.views.get(placement) === a.terminal) void h.setTitle(t).catch(() => {})
+        }
+      }
+    }
+    const keep = (h: ViewHandle) => {
+      handles.set(h.placement, h)
+      void h.closed.then(() => {
+        handles.delete(h.placement)
+        replies.closed(h.placement)
+      })
+    }
     const replies = new Replies({
       latestReply: (terminal) => ctx.agents.latestReply(terminal),
       kinds: () => ctx.agents.kinds(),
@@ -85,7 +114,10 @@ export default definePlugin({
       for (const id of open) {
         if (watching.has(id)) continue
         ctx.agents
-          .watch((list: readonly AgentInfo[]) => void replies.onAgents(id, list), { project: id })
+          .watch((list: readonly AgentInfo[]) => {
+            void replies.onAgents(id, list)
+            retitle(list)
+          }, { project: id })
           .then((reg) => (watching.has(id) || !open.has(id) ? reg.dispose() : watching.set(id, reg)))
           .catch((e) => ctx.log.warn(`agents of ${id}: ${e}`))
       }
@@ -96,7 +128,7 @@ export default definePlugin({
       const terminal = Number(/^terminal-(\d+)$/.exec(v.key ?? '')?.[1])
       if (!Number.isInteger(terminal)) continue
       replies.opened(v.placement, terminal)
-      void v.closed.then(() => replies.closed(v.placement))
+      keep(v)
     }
 
     // The windows' pages, for posting a newer reply. A placement is forgotten only when its view closes: a list
@@ -112,9 +144,21 @@ export default definePlugin({
       const s = replies.shownAt(placement, client)
       return s ? { ...s, key: noteKey(s.terminal, s.turnId) } : null
     }
-    /** Tells every page that shows the reply of `key` its notes now. */
+    /** The replies of a page's terminal with notes, but the one it shows: the person goes back to them from there. */
+    const unsent = async (s: NonNullable<ReturnType<typeof shown>>) => await notes.earlier(s.project, s.terminal, s.key)
+    /**
+     * Tells every page that shows the reply of `key` its notes now, and every other page of that terminal what notes
+     * wait on its other replies.
+     */
     const tell = (key: string, list: Json) => {
-      for (const p of pages) if (shown(p.placement, p.from?.client)?.key === key) p.post({ notes: list }).catch(() => {})
+      for (const p of pages) {
+        const s = shown(p.placement, p.from?.client)
+        if (!s) continue
+        if (s.key === key) p.post({ notes: list }).catch(() => {})
+        if (key.startsWith(noteKey(s.terminal, ''))) {
+          void unsent(s).then((u) => p.post({ unsent: u })).catch(() => {})
+        }
+      }
     }
 
     // A page asks for its reply: the one of the terminal its view was opened for, never one the page names. And for
@@ -122,8 +166,25 @@ export default definePlugin({
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
       if ('get' in message) {
-        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client, KNOWN_MS)
-        return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
+        const client = instance.from?.client
+        // An earlier reply of this view's own terminal, with notes waiting on it.
+        if (message.get === 'earlier') {
+          const turnId = (message as { turnId?: unknown }).turnId
+          if (typeof turnId !== 'string') throw new AgentloftError('badParams', 'An earlier reply is named by its turn.')
+          const t = replies.views.get(instance.placement)
+          if (t !== undefined) await replies.whenKnown(t, KNOWN_MS)
+          const a = replies.at(instance.placement)
+          if (!a) throw new AgentloftError('failed', 'No reply is shown here.')
+          const kept = await notes.reply(a.project, noteKey(a.terminal, turnId))
+          if (!kept) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
+          replies.give(instance.placement, client, turnId)
+          const s = shown(instance.placement, client)!
+          return { ...kept, label: a.label, earlier: true, unsent: await unsent(s) }
+        }
+        const { reply, label } = await replies.forPage(instance.placement, client, KNOWN_MS)
+        const s = shown(instance.placement, client)
+        if (!reply || !s) return { markdown: null, label, unsent: [] }
+        return { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label, unsent: await unsent(s) }
       }
       if (!('notes' in message)) return null
       const s = shown(instance.placement, instance.from?.client)
@@ -131,7 +192,10 @@ export default definePlugin({
       if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
       const list = await coded(() => {
         if (message.notes === 'add') {
-          return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text })
+          // The reply noted is kept with its notes: the latest one, which a newer one will replace.
+          const latest = replies.kept.get(s.terminal)
+          const reply = latest?.turnId === s.turnId ? latest : undefined
+          return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text }, reply)
         }
         if (message.notes === 'remove') return notes.remove(s.project, s.key, message.note)
         throw new AgentloftError('badParams', 'notes is one of get, add, remove')
@@ -152,11 +216,15 @@ export default definePlugin({
         // The person reads why nothing went where they pressed Send: in their words, not the SDK's.
         if (!list.length) throw new AgentloftError('badParams', 'There are no notes to send.')
         const tab = oneLine(s.title ?? '')
+        // Notes on an earlier reply say which: the agent has written another since.
+        const latest = replies.latestTurn(s.terminal) === s.turnId
+        const at = latest ? undefined : (await notes.reply(s.project, s.key))?.at
+        const which = latest ? 'latest reply' : at ? `reply of ${time(at)}` : 'earlier reply'
         let text: string
         try {
           text = composeNotes({
-            // The tab's title as the person's windows show it, when the agent's info has it (not for a guest's act).
-            about: `About: ${s.label}'s latest reply${tab ? ` in the tab "${tab}"` : ''}`,
+            // The tab's title as the person names it, when the agent's info has it (not for a guest's act).
+            about: `About: ${s.label}'s ${which}${tab ? ` in the tab "${tab}"` : ''}`,
             notes: list,
           })
         } catch (e) {
@@ -188,19 +256,27 @@ export default definePlugin({
       if (!agent) {
         throw new AgentloftError('failed', 'The agent in this tab is not known yet. Try again in a moment.')
       }
+      const title = titleOf(agent)
+      titles.set(target.terminal, title)
       const view = await ctx.views.open({
         view: VIEW,
         host: 'overlay',
         project: agent.project,
         key: `terminal-${target.terminal}`,
-        title: `Latest reply: ${agent.label}`,
+        title,
         focus: 'take',
         sendTo: { terminal: target.terminal },
         ...(from.client ? { client: from.client } : {}),
       })
+      const again = handles.has(view.placement)
       replies.opened(view.placement, target.terminal)
       void view.setMeta(agent.model ? `${agent.label} · ${agent.model}` : agent.label).catch(() => {})
-      void view.closed.then(() => replies.closed(view.placement))
+      if (!again) keep(view)
+      else {
+        void view.setTitle(title).catch(() => {})
+        // Pressed again for a view already open: its pages show the latest reply.
+        for (const p of pages) if (p.placement === view.placement) p.post({ show: 'latest' }).catch(() => {})
+      }
     })
   },
 })
