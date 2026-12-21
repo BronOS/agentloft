@@ -83,6 +83,20 @@ Deno.test('send prints the outcome its handle gives', async () => {
   same([r.code, r.stdout], [0, 'delivered to tab #7\n'], 'delivered')
 })
 
+Deno.test('a tab out of the list keeps its depth: an agent at the deepest level opens none', async () => {
+  const deep = { terminal: 41, by: 40, depth: 2 }
+  const stored = new Map<string, unknown>([['opened', { p1: { tabs: [deep], at: [] } }], ['depths', { '41': { by: 40, depth: 2 } }]])
+  const f = fakeCtx(stored)
+  // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
+  await (plugin as any).activate(f.ctx)
+  // Tab 41 is not listed (moved to a panel): an open by the person no longer counts it, and forgets nothing else.
+  const shell = { principal: { kind: 'localShell' }, project: 'p1' }
+  same((await f.on.agent({ argv: ['open', 'codex'], stdin: null, from: shell })).code, 0, 'the person opens')
+  const r = await f.on.agent({ argv: ['open', 'codex'], stdin: null, from: { principal: { kind: 'agent', terminal: 41 }, project: 'p1' } })
+  same(r.code, 1, r.stdout)
+  assert(/opens no more agents/.test(r.stdout), r.stdout)
+})
+
 Deno.test('a backend started again keeps the opened tabs and the deliveries', async () => {
   const stored = new Map<string, unknown>([['opened', { p1: { tabs: [{ terminal: 1, by: null, depth: 1 }], at: [] } }], ['delivered', { '1': 5 }]])
   const f = fakeCtx(stored)
