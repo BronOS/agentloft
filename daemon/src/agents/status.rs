@@ -525,6 +525,13 @@ impl Agents {
         self.tell(id);
     }
 
+    /// A resume (or a Run again) did not start a run: the tab's agent no longer shows `starting` for it.
+    pub fn resume_failed(&self, id: TerminalId) {
+        if self.lock().resuming.remove(&id) {
+            self.tell(id);
+        }
+    }
+
     /// The gate delivered a text: core's own `busy` until the adapter reports again.
     pub fn delivered(&self, id: TerminalId, run: u32) {
         {

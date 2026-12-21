@@ -368,6 +368,17 @@ async fn a_call_racing_the_idle_stop_is_answered() {
     assert_eq!(failed, Vec::<String>::new());
 }
 
+/// A call that starts its backend keeps the idle stop off while it waits for the backend to be ready: even with no idle
+/// time at all, the backend it started is not stopped under it.
+#[tokio::test(start_paused = true)]
+async fn a_call_waiting_on_its_start_is_not_idle_stopped() {
+    let knobs = crate::plugins::knobs::Knobs { idle_ms: Some(0), ..Default::default() };
+    let r = rig_timed(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true})))), Timings::from_knobs(&knobs));
+    let answer = r.sup.call(r.key.clone(), action(), None, soon()).await.map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "started once, never stopped under the call");
+}
+
 /// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
 /// for the stop and starts the backend again: it is answered, never told the backend is not running.
 #[tokio::test(start_paused = true)]

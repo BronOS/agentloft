@@ -654,6 +654,7 @@ async fn run_again_now(
     };
     let result = run_again_inner(state, id, fresh, colours, end).await;
     if let Err((refused, note)) = &result {
+        state.agents.resume_failed(id);
         let record = state.model.terminal_records().into_iter().find(|r| r.id == id);
         match (record, state.terminal(id)) {
             (Some(record), None) => {
