@@ -21,7 +21,7 @@ import { Replies } from './replies.js'
 
 const ACTION = 'reply'
 const VIEW = 'reply'
-/** How long a press waits for its terminal's agent to be known. */
+/** How long a press, or a page's first ask, waits for its terminal's agent to be known (well under a request's 10 s). */
 const KNOWN_MS = 3000
 /** Sends whose outcome has not come yet, remembered at most. */
 const SENDS_MAX = 64
@@ -124,7 +124,7 @@ export default definePlugin({
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
       if ('get' in message) {
-        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client)
+        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client, KNOWN_MS)
         return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
       }
       if (!('notes' in message)) return null

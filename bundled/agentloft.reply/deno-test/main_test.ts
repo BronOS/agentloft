@@ -125,6 +125,18 @@ Deno.test({
 })
 
 Deno.test({
+  name: 'a page that asks before the backend, started again, knows its agent waits for it and gets the reply',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], later: { agents: [claude], ms: 20 } })
+    await plugin.activate(f.ctx as never)
+    const answer = await f.on.message({ get: true }, { placement: 'pl1' })
+    assert(answer.markdown === '**hi**' && answer.label === 'Claude', `answer: ${JSON.stringify(answer)}`)
+  },
+})
+
+Deno.test({
   name: 'a window list without the page (none attached yet) does not forget its terminal',
   sanitizeOps: false,
   fn: async () => {
