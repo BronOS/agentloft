@@ -573,6 +573,38 @@ fn the_next_part_waits_for_the_program_to_read_and_settle() {
     }
 }
 
+/// Output the program draws while a part is still being written does not count as having read it: the next part
+/// waits for output after the write (or the cap).
+#[test]
+fn output_drawn_during_a_write_does_not_count() {
+    struct Drawing(Arc<InputQueue>, WriteLog);
+    impl std::io::Write for Drawing {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.1.lock().unwrap().is_empty() {
+                self.0.output_seen();
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            self.1.lock().unwrap().push((Instant::now(), buf.to_vec()));
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let q = Arc::new(InputQueue::default());
+    let log: WriteLog = Arc::default();
+    let drainer = {
+        let (q, w) = (q.clone(), Drawing(q.clone(), log.clone()));
+        std::thread::spawn(move || q.drain(Box::new(w)))
+    };
+    q.push_parts(vec![b"a big paste".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+    let got = writes_of(&log, 2);
+    let gap = got[1].0 - got[0].0;
+    assert!(gap >= AFTER.cap - Duration::from_millis(10), "the Enter waited for output after the write: {gap:?}");
+    q.close();
+    drainer.join().unwrap();
+}
+
 /// All or none: parts that would overfill the queue are refused together.
 #[test]
 fn parts_too_big_together_go_in_none() {

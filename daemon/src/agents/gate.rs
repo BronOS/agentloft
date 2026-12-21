@@ -175,11 +175,11 @@ pub fn paste(text: &str) -> Vec<u8> {
 
 /// Before a delivery's Enter, so the CLI reads it as a key of its own: its output shows it read the paste and the
 /// typed line, then 50 ms with none (it settled); at most 1 s after them, when it shows nothing (it is not reading).
-/// How long after a delivery the adapter has to report the agent busy before the tab says it did not start on it.
-pub const STARTED_WITHIN: Duration = Duration::from_secs(10);
-
 pub const ENTER_WAIT: crate::terminal::AfterOutput =
     crate::terminal::AfterOutput { quiet: Duration::from_millis(50), cap: Duration::from_secs(1) };
+
+/// How long after a delivery the adapter has to report the agent busy before the tab says it did not start on it.
+pub const STARTED_WITHIN: Duration = Duration::from_secs(10);
 
 /// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter and Ctrl-C
 /// clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, Ctrl-U, another control, Alt with a
@@ -501,6 +501,8 @@ struct Tab {
     ticking: bool,
     /// Deliveries so far: the watch after one knows whether another came since.
     deliveries: u64,
+    /// When the latest delivery went in (the gate's clock): a key of the person's after it cleared it.
+    delivered_at: Option<Instant>,
     /// Since when the agent has not started on the latest delivery (none within [`STARTED_WITHIN`]): the queue
     /// holds until the person's Enter or Ctrl-C after it, or the adapter's busy.
     stalled: Option<Instant>,
@@ -967,6 +969,7 @@ impl Gate {
                     });
                     effects.push(Effect::Delivered(id, t.run));
                     t.deliveries += 1;
+                    t.delivered_at = Some(now);
                     effects.push(Effect::Watch(id, t.run, t.deliveries));
                     effects.push(Effect::Touch(id));
                 } else {
@@ -1039,16 +1042,30 @@ impl Gate {
     /// Enter or Ctrl-C.
     fn not_started(&self, id: TerminalId, run: u32, delivery: u64) {
         let (Some(ports), Some(tab)) = (self.ports(), self.tab(id)) else { return };
+        let agent = ports.agent(id).filter(|a| a.run == run);
         let tick = {
             let mut t = lock(&tab);
             if t.run != run || t.deliveries != delivery || t.armed || t.busy_seen || t.stalled.is_some() {
                 return;
             }
-            t.stalled = Some(ports.now());
-            !std::mem::replace(&mut t.ticking, true)
+            let since = t.delivered_at.unwrap_or_else(|| ports.now());
+            // The person's Enter or Ctrl-C after the delivery, before now, already cleared the text (keys typed while
+            // the Enter waited land after it): no note, and the gate re-arms, as no turn may follow.
+            if agent.is_some_and(|a| a.line.view().cleared.is_some_and(|c| c > since)) {
+                t.armed = true;
+                None
+            } else {
+                t.stalled = Some(since);
+                Some(!std::mem::replace(&mut t.ticking, true))
+            }
+        };
+        ports.not_started(id, run);
+        let Some(tick) = tick else {
+            ports.touch(id);
+            self.try_deliver(id);
+            return;
         };
         self.set_stalled(id, true);
-        ports.not_started(id, run);
         let mut effects = vec![Effect::Touch(id)];
         if tick {
             effects.push(Effect::Tick(id));
