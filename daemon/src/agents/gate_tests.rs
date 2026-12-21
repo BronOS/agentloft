@@ -21,6 +21,7 @@ struct FakeLine {
     /// What the gate told it of the agent needing the person, in order.
     answering: Mutex<Vec<bool>>,
     submit: Mutex<Option<crate::agents::Submit>>,
+    cleared: Mutex<Option<Instant>>,
 }
 
 impl FakeLine {
@@ -34,13 +35,28 @@ impl FakeLine {
     }
 }
 
-impl Line for FakeLine {
-    fn deliver(&self, writes: &[Vec<u8>], _: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
-        let view = GateView {
+impl FakeLine {
+    fn view_now(&self) -> GateView {
+        GateView {
             bracketed_paste: self.paste.load(Ordering::SeqCst),
             draft: self.draft.load(Ordering::SeqCst),
             submit: *self.submit.lock().unwrap(),
-        };
+            cleared: *self.cleared.lock().unwrap(),
+        }
+    }
+}
+
+impl Line for FakeLine {
+    fn view(&self) -> GateView {
+        self.view_now()
+    }
+    fn deliver(
+        &self,
+        writes: &[Vec<u8>],
+        _: crate::terminal::AfterOutput,
+        ok: &mut dyn FnMut(&GateView) -> bool,
+    ) -> Result<(), Busy> {
+        let view = self.view_now();
         if !ok(&view) {
             return Err(Busy);
         }
@@ -66,6 +82,7 @@ struct Fake {
     to_plugin: Mutex<Vec<(HostKey, SendOutcomeData)>>,
     to_person: Mutex<Vec<(ConnectionId, AgentsOutcomeData)>>,
     delivered: Mutex<Vec<(TerminalId, u32)>>,
+    not_started: Mutex<Vec<(TerminalId, u32)>>,
     touched: Mutex<Vec<TerminalId>>,
     calls: AtomicUsize,
     /// Every view is closed: none resolves.
@@ -137,6 +154,10 @@ impl GatePorts for Fake {
     fn delivered(&self, id: TerminalId, run: u32) {
         self.call();
         self.delivered.lock().unwrap().push((id, run));
+    }
+    fn not_started(&self, id: TerminalId, run: u32) {
+        self.call();
+        self.not_started.lock().unwrap().push((id, run));
     }
     fn touch(&self, id: TerminalId) {
         self.call();
@@ -682,6 +703,51 @@ fn a_minted_id_is_spent_only_after_its_backend_answered() {
     assert_eq!(gate.send(with(&id), &anywhere), Err(BadSend::UnknownSend), "before the backend's answer");
     gate.mint_typed(&id, None);
     assert_eq!(gate.send(with(&id), &anywhere).map(|s| s.refused), Ok(None));
+}
+
+/// A delivery the agent does not start on within STARTED_WITHIN (no adapter busy) ends core's busy, says so on the tab
+/// and holds the queue, the text possibly still in the agent's prompt; the person's Ctrl-C (or Enter) after it lets the
+/// queue go on, re-armed.
+#[tokio::test(start_paused = true)]
+async fn a_delivery_the_agent_does_not_start_holds_the_queue_until_the_person_clears_it() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.send(by_person("first"), &anywhere).unwrap();
+    assert_eq!(line.writes(), vec![paste("first")]);
+    gate.send(by_person("second"), &anywhere).unwrap();
+    tokio::time::sleep(STARTED_WITHIN - Duration::from_secs(1)).await;
+    assert_eq!(gate.held(T), None, "not yet");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(gate.held(T), Some(AgentNote::DeliveryNotStarted));
+    assert_eq!(*fake.not_started.lock().unwrap(), vec![(T, 1)], "core's busy ends");
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "the queue holds");
+    *line.cleared.lock().unwrap() = Some(fake.now() + Duration::from_millis(1));
+    tokio::time::sleep(TICK * 2).await;
+    assert_eq!(gate.held(T), None, "the person's Ctrl-C clears it");
+    assert_eq!(line.writes(), vec![paste("first"), paste("second")], "and the queue goes on");
+}
+
+/// The adapter's busy, late, clears it too; an agent that starts in time never shows it.
+#[tokio::test(start_paused = true)]
+async fn a_late_busy_clears_it_and_a_timely_one_never_shows_it() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.send(by_person("first"), &anywhere).unwrap();
+    gate.send(by_person("second"), &anywhere).unwrap();
+    tokio::time::sleep(STARTED_WITHIN + Duration::from_secs(1)).await;
+    assert_eq!(gate.held(T), Some(AgentNote::DeliveryNotStarted));
+    gate.report(T, 1, adapter(S::Busy));
+    assert_eq!(gate.held(T), None, "a late busy");
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes(), vec![paste("first"), paste("second")]);
+    gate.report(T, 1, adapter(S::Busy));
+    tokio::time::sleep(STARTED_WITHIN + Duration::from_secs(1)).await;
+    assert_eq!(gate.held(T), None, "busy in time");
+    assert_eq!(fake.not_started.lock().unwrap().len(), 1);
 }
 
 /// Only a view's send carries a typed line, and never an empty one: bad params, not a refusal.
@@ -1302,7 +1368,15 @@ struct HeldLine {
 }
 
 impl Line for HeldLine {
-    fn deliver(&self, _: &[Vec<u8>], _: Duration, _: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+    fn view(&self) -> GateView {
+        GateView { bracketed_paste: true, draft: false, submit: None, cleared: None }
+    }
+    fn deliver(
+        &self,
+        _: &[Vec<u8>],
+        _: crate::terminal::AfterOutput,
+        _: &mut dyn FnMut(&GateView) -> bool,
+    ) -> Result<(), Busy> {
         self.entered.wait();
         self.release.wait();
         Ok(())

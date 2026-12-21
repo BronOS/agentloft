@@ -166,6 +166,9 @@ pub enum AgentNote {
     GuestStarted,
     WaitingForDraft,
     WaitingForTurn,
+    /// A text went in but the agent did not start on it within 10 s (it may still sit in its prompt): its queue
+    /// holds until the person presses Enter or Ctrl-C there, or the agent starts a turn.
+    DeliveryNotStarted,
 }
 
 /// The agent a tab runs. A guest gets only `agent`, `label`, `mark`, `model` and `status`.

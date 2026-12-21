@@ -270,6 +270,10 @@ impl GatePorts for StatePorts {
         self.agents.delivered(id, run);
     }
 
+    fn not_started(&self, id: TerminalId, run: u32) {
+        self.agents.not_started(id, run);
+    }
+
     fn touch(&self, id: TerminalId) {
         self.agents.touch(id);
     }

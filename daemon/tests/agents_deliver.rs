@@ -210,6 +210,57 @@ async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
     d.stop();
 }
 
+/// An agent that does not read its input for a while (busy drawing, a loaded machine) still gets the Enter as a key of
+/// its own: the gate's Enter waits until the agent shows it read the paste and the line, so the typed line is
+/// submitted, not left in its prompt.
+#[tokio::test]
+async fn a_slow_reader_still_gets_its_enter_alone() {
+    let folder = Folder::new("gate-slow-reader");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let pid = stand_in_pid(&folder);
+    let signal = |sig: &str| {
+        let ok = std::process::Command::new("kill").args([sig, &pid]).status().unwrap().success();
+        assert!(ok, "kill {sig} {pid}");
+    };
+    signal("-STOP");
+    let line = "These are my notes on the reply above; please address each one.";
+    let sent = owner
+        .call("agents.send", json!({"terminal": terminal, "text": "1. note", "placement": 1, "typed": line}))
+        .await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    signal("-CONT");
+    let want = format!("1. note\n\n{line}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !submits(&folder).iter().any(|v| v["submit"] == want.as_str()) {
+        assert!(std::time::Instant::now() < deadline, "submitted within 10 s: {:?}", submits(&folder));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    d.stop();
+}
+
+/// The stand-in's process id, from the record it keeps under its state folder.
+fn stand_in_pid(folder: &Folder) -> String {
+    let pids = folder.0.join("stand-in-state").join("pids");
+    let first = std::fs::read_dir(&pids).unwrap().filter_map(|e| e.ok()).next();
+    first.unwrap_or_else(|| panic!("no pid under {}", pids.display())).file_name().to_string_lossy().into_owned()
+}
+
+/// Every submit the stand-in recorded so far.
+fn submits(folder: &Folder) -> Vec<Value> {
+    let state = folder.0.join("stand-in-state");
+    let Ok(dir) = std::fs::read_dir(&state) else { return Vec::new() };
+    let logs = dir.filter_map(|e| e.ok()).map(|e| e.path().join("paste.log")).filter(|p| p.exists());
+    let lines: Vec<String> = logs.filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    lines
+        .iter()
+        .flat_map(|l| l.lines())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.get("submit").is_some())
+        .collect()
+}
+
 /// The stand-in's own record of the submit of `text`: whether a turn was running then (`busy`).
 fn submitted(folder: &Folder, text: &str) -> Value {
     let state = folder.0.join("stand-in-state");

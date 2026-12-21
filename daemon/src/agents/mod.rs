@@ -99,6 +99,8 @@ pub struct GateView {
     pub draft: bool,
     /// The person's latest submit in this run.
     pub submit: Option<Submit>,
+    /// When the person last pressed Enter or Ctrl-C in this run (the keys that clear the draft).
+    pub cleared: Option<std::time::Instant>,
 }
 
 /// The person's submit (their Enter, or a paste with a newline): when. Their own turn has begun before the adapter's

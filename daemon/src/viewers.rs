@@ -151,6 +151,8 @@ struct Inner {
     answer: Option<Answer>,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
+    /// When the person last pressed Enter or Ctrl-C in this run.
+    cleared: Option<std::time::Instant>,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -290,13 +292,23 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
 }
 
 impl crate::agents::Line for Live {
+    fn view(&self) -> crate::agents::GateView {
+        let inner = self.lock();
+        crate::agents::GateView {
+            bracketed_paste: self.terminal.bracketed_paste(),
+            draft: inner.draft_now(),
+            submit: inner.submit,
+            cleared: inner.cleared,
+        }
+    }
+
     fn deliver(
         &self,
         writes: &[Vec<u8>],
-        pause: std::time::Duration,
+        wait: crate::terminal::AfterOutput,
         ok: &mut dyn FnMut(&crate::agents::GateView) -> bool,
     ) -> Result<(), crate::agents::Busy> {
-        Live::deliver(self, writes, pause, ok)
+        Live::deliver(self, writes, wait, ok)
     }
 
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
@@ -852,6 +864,9 @@ impl Live {
             {
                 inner.draft = draft;
             }
+            if fed == Some(false) {
+                inner.cleared = Some(now);
+            }
             // The person's own turn begins here, before the adapter says busy: the gate waits for a turn of theirs.
             if inner.keys.submitted() {
                 inner.submit = Some(crate::agents::Submit { at: now });
@@ -883,7 +898,7 @@ impl Live {
     pub fn deliver(
         &self,
         writes: &[Vec<u8>],
-        pause: std::time::Duration,
+        wait: crate::terminal::AfterOutput,
         ok: impl FnOnce(&crate::agents::GateView) -> bool,
     ) -> Result<(), crate::agents::Busy> {
         let inner = self.lock();
@@ -894,13 +909,14 @@ impl Live {
             bracketed_paste: self.terminal.bracketed_paste(),
             draft: inner.draft_now(),
             submit: inner.submit,
+            cleared: inner.cleared,
         };
         if !ok(&view) {
             return Err(crate::agents::Busy);
         }
         // Queued together under the lock: the terminal's writer waits the pause, so no key lands between the parts
         // and no caller waits.
-        self.terminal.write_parts(writes, pause).map_err(|_| crate::agents::Busy)
+        self.terminal.write_parts(writes, wait).map_err(|_| crate::agents::Busy)
     }
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
@@ -1547,6 +1563,10 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    /// A delivery's parts with no wait for the program: these tests look only at their order.
+    const NO_WAIT: crate::terminal::AfterOutput =
+        crate::terminal::AfterOutput { quiet: Duration::ZERO, cap: Duration::ZERO };
+
     use agentloft_protocol::TerminalId;
     use serde_json::{Value, json};
 
@@ -1606,7 +1626,7 @@ mod tests {
             std::thread::spawn(move || {
                 // A delivery in two writes, its Enter apart: no key of the person's lands between them either.
                 let parts = [b"P".to_vec(), b"Q".to_vec()];
-                (0..KEYS * 4).filter(|_| live.deliver(&parts, Duration::from_millis(1), |v| !v.draft).is_ok()).count()
+                (0..KEYS * 4).filter(|_| live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok()).count()
             })
         };
         typist.join().unwrap();
@@ -1644,11 +1664,31 @@ mod tests {
         assert!(!live.draft(), "replies change nothing");
         input(&o, &r, &state, "half a line");
         assert!(live.draft());
-        assert_eq!(live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft), Err(crate::agents::Busy));
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Err(crate::agents::Busy));
         input(&o, &r, &state, "\r");
         assert!(!live.draft());
-        assert_eq!(live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft), Ok(()));
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Ok(()));
         assert!(!live.draft(), "the gate's own delivery never sets it");
+    }
+
+    /// The gate sees the person's latest Enter or Ctrl-C (what clears a delivery the agent did not start on); text alone
+    /// is neither.
+    #[tokio::test]
+    async fn the_gate_sees_the_person_s_enter_or_ctrl_c() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let cleared = || crate::agents::Line::view(&*live).cleared;
+        assert_eq!(cleared(), None);
+        input(&o, &r, &state, "text");
+        assert_eq!(cleared(), None, "text alone");
+        input(&o, &r, &state, "\u{3}");
+        let first = cleared().expect("Ctrl-C");
+        input(&o, &r, &state, "more");
+        assert_eq!(cleared(), Some(first), "text again");
+        input(&o, &r, &state, "\r");
+        assert!(cleared().expect("Enter") > first);
     }
 
     /// The person's Enter is a submit the gate sees, a later one replacing it; text alone is not.
@@ -1660,7 +1700,7 @@ mod tests {
         let live = state.terminal(TerminalId(1)).expect("open");
         let submit = || {
             let mut got = None;
-            let _ = live.deliver(&[Vec::new()], Duration::ZERO, |v| {
+            let _ = live.deliver(&[Vec::new()], NO_WAIT, |v| {
                 got = v.submit;
                 false
             });
@@ -1766,11 +1806,7 @@ mod tests {
         assert!(!live.draft(), "still the answer's burst");
         tokio::time::sleep(pause).await;
         assert!(live.draft(), "a pause ended it with text left unsent");
-        assert_eq!(
-            live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft),
-            Err(crate::agents::Busy),
-            "the gate sees it"
-        );
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Err(crate::agents::Busy), "the gate sees it");
         input(&o, &r, &state, "\u{15}");
         assert!(live.draft(), "Ctrl-U may leave text: it clears nothing");
         input(&o, &r, &state, "\u{3}");
