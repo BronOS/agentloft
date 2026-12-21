@@ -297,8 +297,9 @@ test('Send to the same tab delivers the notes in one text, then clears them', as
   expect(text).toMatch(/^\d+\. \(whole reply\)\n {3}Note: Also say what the tests cover\.$/m)
   expect(text).not.toContain('never added')
   // After the paste the person's own line is typed, then Enter: the agent gets both as one submitted message.
-  const submits = standInLog(daemon, webhooks!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
-  expect(submits.at(-1)).toBe(text + 'These are my notes on the reply above; please address each one.')
+  // (The Enter goes in a write of its own once the agent has read the rest: wait for it.)
+  const submits = () => standInLog(daemon, webhooks!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
+  await expect.poll(() => submits().at(-1), { timeout: 10_000 }).toBe(text + 'These are my notes on the reply above; please address each one.')
   expect(text).not.toContain('to be removed')
   // Control: the other agent got nothing.
   expect(pastes(review!.session)).toHaveLength(reviewBefore)
@@ -341,8 +342,8 @@ test('Send… from a passage notes it and opens the picker; another open tab get
   expect(sent).toMatch(/^1\. > .+\n {3}Note: Look at this in the review\.$/m)
   // Every note quotes a passage, so the header says so.
   expect(sent).toContain('\nEach note quotes the passage it is about.\n')
-  const submits = standInLog(daemon, review!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
-  expect(submits.at(-1)).toBe(sent + 'These are my notes on the reply above; please address each one.')
+  const submits = () => standInLog(daemon, review!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
+  await expect.poll(() => submits().at(-1), { timeout: 10_000 }).toBe(sent + 'These are my notes on the reply above; please address each one.')
   expect(pastes(webhooks!.session)).toHaveLength(ownBefore)
   await untilStatus(owner, review!.terminal, 'waiting')
 })
