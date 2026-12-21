@@ -137,6 +137,9 @@ fn bad(why: impl Into<String>) -> WireError {
     WireError::new(ErrorCode::BadParams, why)
 }
 
+/// The longest line a view declares for its send button, in characters.
+const MAX_DECLARED: usize = 100;
+
 /// [`check_send_to`] over the daemon's state: the backend's plugin, the tabs, the adapters on in `project`.
 fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, to: &SendTo) -> Result<(), WireError> {
     let may_send =
@@ -172,6 +175,10 @@ pub(crate) fn check_send_to(
     // The line a direct press types, on the rules every agent's send holds to (the adapter's own run at the send).
     if let Some(why) = to.typed.as_deref().and_then(crate::agents::gate::typed_fault) {
         return Err(bad(why));
+    }
+    // Shorter than a picker's: the caption beside the button shows the whole line, in at most two lines.
+    if to.typed.as_deref().is_some_and(|line| line.chars().count() > MAX_DECLARED) {
+        return Err(bad(format!("the button's line is over {MAX_DECLARED} characters")));
     }
     match &to.target {
         SendTarget::Terminal(terminal) => {

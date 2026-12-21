@@ -245,6 +245,7 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         new("qa", Some("default")),
         typed(tab(1), line),
         typed(new("qa", None), line),
+        typed(tab(1), &"x".repeat(100)),
     ] {
         assert!(check(&ok, true).is_ok(), "{ok:?}");
     }
@@ -265,6 +266,8 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         (typed(new("qa", None), "see @x"), true, "typed line holds an @"),
         (typed(tab(1), "two\nlines"), true, "typed line holds a control"),
         (typed(tab(1), &"x".repeat(201)), true, "typed line is over 200"),
+        (typed(tab(1), &"x".repeat(101)), true, "line is over 100"),
+        (typed(new("qa", None), &"é".repeat(101)), true, "line is over 100"),
     ];
     for (to, may, why) in refused {
         let e = check(&to, may).expect_err(why);

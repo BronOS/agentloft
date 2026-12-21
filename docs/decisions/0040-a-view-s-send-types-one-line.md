@@ -20,8 +20,8 @@ instructions" label around them said the same. Typing the whole text instead is 
   send id the daemon minted for its text: a send under that id carries that line, or none when the backend gave none
   (bad params otherwise), so a client cannot type a line the backend never gave.
 - **The button's direct press.** A view declares the line its send button types with its send default
-  (`sendTo.typed`, at the open, a keyed re-open or `setSendTo`), checked then on the rules below (bad params); the
-  window shows it beside the button. A direct press names the line the window showed (`agents.sendText` with
+  (`sendTo.typed`, at the open, a keyed re-open or `setSendTo`), checked then on the rules below and at most 100
+  characters, so the caption shows it whole in two lines (bad params); the window shows it beside the button. A direct press names the line the window showed (`agents.sendText` with
   `press`): the daemon types the line it holds for that placement, refuses the press (`changed`, nothing sent) when
   the two differ, and fails it when the backend's `onSendText` answer gives another line; with no declared line a
   press types none. The picker keeps the backend's line as above.
