@@ -144,6 +144,9 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         actions: runAgain,
       }
     case 'exited': {
+      // A failed resume's own notice names the code and offers the ways on: one notice, not two. A guest gets no
+      // agent notes, so it keeps this one.
+      if (owner && a?.why === 'resumeFailed') return null
       const code = tab.state.code
       return {
         tone: code === 0 || code === null ? 'off' : 'error',

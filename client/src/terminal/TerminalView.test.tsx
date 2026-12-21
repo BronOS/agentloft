@@ -111,7 +111,8 @@ describe('TerminalView', () => {
   })
 
   it('a refused Run again says why in the tab’s notice, leaves a new session to the agent’s note, and goes once it runs', async () => {
-    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
+    // A session the agent has no note about (a failed resume has its own notice, with Resume again).
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true, why: 'noSession' } as NonNullable<TabInfo['agent']>
     const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
     const { f, rerender } = view(t, true, 7, (c) =>
       c.answerWith((m, p) => (m === 'terminal.restart' && !(p as { fresh?: boolean }).fresh ? Promise.reject(new Error("failed: the agent's adapter: resume was told to fail")) : answerOf(m))),
@@ -192,6 +193,28 @@ describe('TerminalView', () => {
     rerender({ ...t, agent: { ...agent, freshOffer: false } })
     await frame()
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Run again', 'Close tab'])
+  })
+
+  it('a failed resume is one notice, the agent’s own: the tab’s “exited (code 4)” does not stack under it', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 4, closed: false } as TabInfo['state'], agent })
+    const { rerender } = view(t)
+    await frame()
+    expect(screen.queryByText(/exited \(code 4\)/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    // Any other ended run keeps the tab's notice.
+    const { why: _why, ...plain } = agent
+    void _why
+    rerender({ ...t, agent: plain })
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 4)')).toBeTruthy()
+  })
+
+  it('a guest, who gets no agent notes, still sees that a failed resume exited', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
+    view(tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 4, closed: false } as TabInfo['state'], agent }), false)
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 4)')).toBeTruthy()
   })
 
   it('a guest gets no Run again', () => {
