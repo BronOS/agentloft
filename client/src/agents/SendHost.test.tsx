@@ -407,11 +407,43 @@ describe('the view’s Send to button', () => {
     expect(toasts).toEqual([{ text: 'Delivered to Codex 2', error: false }])
   })
 
-  it('to its tab: a line the backend gave with its text is not typed on a press, which the person never saw', async () => {
-    const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
-    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Please address each one.' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
+  it('to its tab with no line shown: a line in the answer is one the person never saw, and nothing is sent', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Please address each one.' }, 'agents.send': { send: 's8' } })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
-    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } })
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent: the view asked to type a line that is not shown beside Send to. Use ▾ to see it before sending.', error: true }])
+  })
+
+  it('a line shown but an answer without it: nothing is sent, rather than the text alone under a caption that said otherwise', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1, typed: 'The shown line.' }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent: the line beside Send to has changed. Read it, then press again.', error: true }])
+  })
+
+  it('to its tab with the line shown beside the button: the press says which line it showed, and types it', async () => {
+    const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
+    const line = 'These are my notes on the reply above; please address each one.'
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: line }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1, typed: line }))
+    expect(r.calls).toEqual([
+      { method: 'agents.sendText', params: { placement: 7, press: { typed: line } } },
+      { method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8', typed: line } },
+    ])
+  })
+
+  it('a line that changed since the window showed it: nothing is sent, and the person is told to read it and press again', async () => {
+    const r = rig({ 'agents.sendText': new ProtocolError('refused', 'the line changed', undefined, undefined, 'changed') })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1, typed: 'Old line.' }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText'])
+    expect(toasts).toEqual([{ text: 'Not sent: the line beside Send to has changed. Read it, then press again.', error: true }])
+  })
+
+  it('an answer whose line is not the one shown is not sent: its text is cancelled', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Another line.' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1, typed: 'The shown line.' }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent: the line beside Send to has changed. Read it, then press again.', error: true }])
   })
 
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {
@@ -419,7 +451,7 @@ describe('the view’s Send to button', () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(r.calls).toEqual([
-      { method: 'agents.sendText', params: { placement: 7 } },
+      { method: 'agents.sendText', params: { placement: 7, press: {} } },
       { method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } },
     ])
     expect(toasts).toEqual([{ text: 'Delivered to webhooks', error: false }])

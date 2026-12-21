@@ -94,3 +94,9 @@
 .sp-typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
 .sp-typed .cap { color: var(--al-fg-subtle); }
 .sp-typed q { quotes: '“' '”'; color: var(--al-fg); }
+/* The line a press types, beside the view's Send to: cut with the cut in sight, the whole line a click away. */
+.sendwith { display: inline-flex; align-items: center; gap: 0; flex-shrink: 1; max-width: 30ch; height: 22px; padding: 0 6px; border: 0; background: none; font-size: var(--al-text-s); font-weight: 400; color: var(--al-fg-subtle); white-space: nowrap; border-radius: var(--al-radius-s); flex: 0 1 auto; }
+.sendwith .ln { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--al-fg-muted); }
+.sendwith:hover { color: var(--al-fg-muted); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.sendwith:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.sendwith-full { max-width: min(420px, calc(100vw - 16px)); padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--al-text-s); line-height: 1.5; }
