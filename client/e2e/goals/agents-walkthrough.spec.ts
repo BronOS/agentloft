@@ -113,6 +113,12 @@ test('1. from the + menu, Claude Code starts; Agent and model… starts Codex wi
   expect(codexArgv).toEqual(expect.arrayContaining(['--model', 'qa-model-b', '--config', 'model_reasoning_effort=high']))
   await expect(rows(page)).toContainText('model qa-model-b effort high')
   await shot(page, '1-codex-started')
+  // Codex makes its session with the first prompt, not at launch: a first turn gives it one to resume after a restart.
+  await expect(statusOf(page, 'Codex', 'waiting')).toBeVisible({ timeout: 20_000 })
+  const codexSession = standInSessions(daemon).at(-1)!
+  await say(page, 'hello')
+  await expect.poll(() => standInLog(daemon, codexSession, 'hooks.log').some((e) => e.event === 'SessionStart')).toBe(true)
+  await expect(statusOf(page, 'Codex', 'waiting')).toBeVisible({ timeout: 10_000 })
 })
 
 test('2. the tab shows the agent’s status from its own hooks: working, needs you, waiting again', async ({ context, page }) => {
