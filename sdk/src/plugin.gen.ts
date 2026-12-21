@@ -631,6 +631,8 @@ export type HostActionsWatchParams = { action: string, };
 
 export type SubResult = { sub: SubId, };
 
+export type SendTo = { "terminal": { terminal: TerminalId, } } | { "newTab": { agent: string, model?: string, } };
+
 export type NoticeLevel = "info" | "warn" | "error";
 
 export type Focus = "take" | "mark" | "none";
@@ -647,7 +649,11 @@ params?: JsonValue, title?: string,
 /**
  * An overlay's size, percent of the window.
  */
-size?: number, focus?: Focus, client?: number, overlay?: OverlayData, };
+size?: number, focus?: Focus, client?: number, overlay?: OverlayData, 
+/**
+ * Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+ */
+sendTo?: SendTo, };
 
 export type HostViewsOpenResult = { placement: PlacementId, 
 /**
@@ -663,7 +669,11 @@ export type HostViewsSetParams = { placement: PlacementId, title?: string,
 /**
  * `""` clears it.
  */
-badge?: string, meta?: string, };
+badge?: string, meta?: string, 
+/**
+ * Where the view's notes go by default; `null` clears it.
+ */
+sendTo?: SendTo | null, };
 
 export type HostViewsListParams = { view?: string, project?: ProjectId, };
 
@@ -999,7 +1009,7 @@ export type HostMethods = {
   "host.views.raise": { params: HostPlacementParams; result: Empty };
   /** Show and focus a placement in one client, in answer to a gesture there. */
   "host.views.reveal": { params: HostViewsRevealParams; result: Empty };
-  /** Set a placement's title, badge or meta line. */
+  /** Set a placement's title, badge, meta line or send default. */
   "host.views.set": { params: HostViewsSetParams; result: Empty };
   /** The plugin's placements. */
   "host.views.list": { params: HostViewsListParams; result: HostViewsListResult };

@@ -529,6 +529,7 @@ impl Live {
             overlay_type: r.overlay.clone(),
             opener: None,
             keys: decl.keys.clone(),
+            send_to: None,
         })
     }
 

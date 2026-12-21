@@ -85,7 +85,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.views.close` | `plugin.self` | Close one of the plugin's placements. |
 | `host.views.raise` | `plugin.self` | Bring one of the plugin's overlays to the top of its stack. |
 | `host.views.reveal` | `plugin.self` | Show and focus a placement in one client, in answer to a gesture there. |
-| `host.views.set` | `plugin.self` | Set a placement's title, badge or meta line. |
+| `host.views.set` | `plugin.self` | Set a placement's title, badge, meta line or send default. |
 | `host.views.list` | `plugin.self` | The plugin's placements. |
 | `host.views.post` | `plugin.self` | A message to one instance of one of the plugin's views. |
 | `host.views.watch` | `plugin.self` | Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. |

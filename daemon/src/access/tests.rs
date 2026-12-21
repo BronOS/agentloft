@@ -726,6 +726,8 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         }),
         opener: Some(pid("b")),
         keys: Vec::new(),
+        // Where the owner's notes go: never a guest's.
+        send_to: Some(agentloft_protocol::SendTo::Terminal { terminal: TerminalId(1) }),
     }
 }
 
@@ -842,7 +844,7 @@ proptest! {
             .map(|v| v.placement)
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
-        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
