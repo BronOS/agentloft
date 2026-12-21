@@ -1223,3 +1223,23 @@ fn a_linux_start_that_cannot_be_read_is_unknown() {
     assert_eq!(linux_probe(Some("4242 (sh) S"), Some(boot)), Started::Unknown, "a stat cut short");
     assert_eq!(linux_probe(Some(stat), Some(boot)), Started::At(linux_start(stat, boot).unwrap()));
 }
+
+/// A start of a second run while the tab's run still runs is refused before it touches anything: the running run's
+/// status, record and skill folder stay its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_run_of_a_running_tab_leaves_the_first_alone() {
+    let r = rig(false, Backends::default(), Default::default());
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+    let adapter = adapter_of(&r.state, &adapter_id()).expect("the adapter");
+    let row = r.d.agent_row(id).expect("its record");
+    let dir = r.folder.path().canonicalize().unwrap();
+    let size = ((80, 24), Default::default());
+    let second = start_run(&r.state, &adapter, id, &r.p, &dir, row, None, size, 2, None).await;
+    assert!(second.is_err(), "{second:?}");
+    assert_eq!(r.state.terminal(id).map(|l| l.run), Some(1));
+    assert_eq!(r.d.agent_row(id).map(|row| row.run), Some(1), "the record is the running run's");
+    let status = r.state.agents.view(id).map(|v| v.status);
+    assert_ne!(status, Some(agentloft_protocol::AgentStatus::Exited), "the running run shows as ended");
+    assert_eq!(r.log.spawns().len(), 1);
+}
