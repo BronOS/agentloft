@@ -95,6 +95,8 @@ pub struct Keys {
     keyed: bool,
     /// How many keys of the latest chunk were text (a paste's every key too).
     texts: usize,
+    /// The draft the latest chunk's keys after its first Enter made (outside a paste), as `feed` gives it for all.
+    after_enter: Option<bool>,
 }
 
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -120,6 +122,8 @@ impl Keys {
         self.submit = false;
         self.keyed = false;
         self.texts = 0;
+        self.after_enter = None;
+        let mut entered = false;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
         let mut last = None;
@@ -139,6 +143,11 @@ impl Keys {
                     if (self.in_paste && key != PASTE_END) || key_effect(key) == Some(true) {
                         self.texts += 1;
                     }
+                    let effect = if self.in_paste { Some(true) } else { key_effect(key) };
+                    if entered {
+                        self.after_enter = effect.or(self.after_enter);
+                    }
+                    entered |= !self.in_paste && key == b"\r";
                     if self.in_paste {
                         self.in_paste = key != PASTE_END;
                         last = Some(true);
@@ -256,6 +265,12 @@ impl Keys {
     /// How many keys of the latest chunk were text.
     pub fn texts(&self) -> usize {
         self.texts
+    }
+
+    /// The draft the latest chunk's keys after its first Enter made (outside a paste): `None` when no key after one
+    /// changed it.
+    pub fn after_enter(&self) -> Option<bool> {
+        self.after_enter
     }
 
     /// Whether the latest chunk held a key of the person's (a terminal's replies alone are none).
@@ -677,7 +692,13 @@ impl Gate {
             if let Some(a) = ports.agent(id)
                 && a.run == run
             {
-                a.line.answering(eff.status == AgentStatus::NeedsYou);
+                // Only a turn's status ends an answer: an adapter restarting (unknown) leaves it as it was, so the needsYou
+                // kept across the restart opens no second one.
+                match eff.status {
+                    AgentStatus::NeedsYou => a.line.answering(true),
+                    AgentStatus::Busy | AgentStatus::Waiting => a.line.answering(false),
+                    AgentStatus::Starting | AgentStatus::Exited | AgentStatus::Unknown => {}
+                }
             }
             self.run(&ports, effects);
         }

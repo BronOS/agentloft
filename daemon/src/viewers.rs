@@ -857,6 +857,11 @@ impl Live {
                 if answering && let Some(a) = inner.answer.as_mut() {
                     (a.done, a.entered) = (true, true);
                 }
+                // Keys after the answer's Enter in the same input (a paste of `1\rnext`) are typed ahead, as they
+                // are in an input of their own.
+                if answering && let Some(draft) = inner.keys.after_enter() {
+                    inner.draft = draft;
+                }
             }
             inner.draft != before
         };
@@ -1712,6 +1717,17 @@ mod tests {
         live.answering(true);
         input(&o, &r, &state, "y");
         assert!(live.draft(), "the same prompt reported again opens no second answer");
+
+        input(&o, &r, &state, "\u{15}");
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "1\rnext");
+        assert!(live.draft(), "the keys after the answer's Enter in one input are typed ahead");
+        input(&o, &r, &state, "\u{15}");
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "1\r");
+        assert!(!live.draft(), "an answer and its Enter in one input");
     }
 
     /// An answer that ends without its Enter after more than one text key left text on the line: a draft once a pause

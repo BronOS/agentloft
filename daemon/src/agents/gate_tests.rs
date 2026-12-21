@@ -1284,6 +1284,19 @@ fn the_line_hears_when_the_agent_needs_you() {
     assert_eq!(*line.answering.lock().unwrap(), [false, true, false, true, false]);
 }
 
+/// An adapter restarting while the agent needs the person (core's unknown, then the kept needsYou) leaves the answer
+/// as it was: no second one opens, so keys typed ahead after it still make a draft.
+#[test]
+fn a_restart_while_the_agent_needs_you_keeps_the_answer() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    gate.report(T, 1, core(S::Unknown));
+    gate.report(T, 1, adapter(S::NeedsYou));
+    assert_eq!(*line.answering.lock().unwrap(), [false, true, true]);
+}
+
 /// A terminal's replies change nothing: focus, mouse reports, the cursor's position, device attributes, OSC and DCS
 /// answers, a reply cut across two inputs too.
 #[test]
