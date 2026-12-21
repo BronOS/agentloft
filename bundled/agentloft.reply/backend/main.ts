@@ -272,7 +272,7 @@ export default definePlugin({
         key: `terminal-${target.terminal}`,
         title,
         focus: 'take',
-        sendTo: { terminal: target.terminal },
+        sendTo: { terminal: target.terminal, typed: TYPED },
         ...(from.client ? { client: from.client } : {}),
       })
       const again = handles.has(view.placement)

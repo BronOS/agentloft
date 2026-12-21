@@ -177,7 +177,11 @@ Deno.test({
     assert(f.opened.length === 1, `opened: ${JSON.stringify(f.opened)}`)
     // Its notes go to the agent it is the reply of, unless the person picks another.
     const to = (f.opened[0] as { sendTo?: unknown }).sendTo
-    assert(JSON.stringify(to) === '{"terminal":7}', `sendTo: ${JSON.stringify(to)}`)
+    // The line a direct press types, declared with the default so the window shows it beside the button.
+    assert(
+      JSON.stringify(to) === '{"terminal":7,"typed":"These are my notes on the reply above; please address each one."}',
+      `sendTo: ${JSON.stringify(to)}`,
+    )
   },
 })
 

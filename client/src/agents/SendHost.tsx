@@ -37,6 +37,9 @@ export function keepEarly<T>(m: Map<string, T>, send: string, outcome: T): void 
 }
 
 /** `signal`: the page gave up on the ask (its deadline passed); the popover closes then, unless it was sent. */
+/** A press whose line beside the button changed after the window showed it: nothing went. */
+const CHANGED = 'Not sent: the line beside Send to has changed. Read it, then press again.'
+
 export type AskSend = (placement: number, plugin: string, ask: { text?: string; typed?: string; to?: number }, signal?: AbortSignal) => Promise<SendAnswer>
 
 /** How a view frame asks; null where there is no popover (a guest's window, Settings). */
@@ -419,11 +422,20 @@ export function SendHost({
   const press = async (placement: number, plugin: string, to: SendTo) => {
     const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal) : undefined
     if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
-    let got: { text: string; send: string }
+    let got: { text: string; send: string; typed?: string }
+    // The line shown beside the button, which the press types: the daemon refuses it if the view's has changed since.
+    const shown = to.typed
     try {
-      got = await session.call('agents.sendText', { placement })
+      got = await session.call('agents.sendText', { placement, press: shown !== undefined ? { typed: shown } : {} })
     } catch (e) {
-      toast(`${plugin}: ${why(e)}`, { error: true })
+      if ((e as { reason?: string }).reason === 'changed') toast(CHANGED, { error: true })
+      else toast(`${plugin}: ${why(e)}`, { error: true })
+      return
+    }
+    // Never a line other than the one shown, nor one where none was.
+    if (got.typed !== undefined && got.typed !== shown) {
+      void session.call('agents.cancel', { send: got.send }).catch(() => {})
+      toast(CHANGED, { error: true })
       return
     }
     const p: Pressed = { title: '', text: got.text, told: false, placement, settling: true, opened: null }
@@ -441,8 +453,9 @@ export function SendHost({
 
       // Its outcomes are told from here on, by the outcomes' listener.
       keepEarly(pressed.current, got.send, p)
-      // No typed line on a press: the person saw none (the backend's goes only with the picker, which shows it).
-      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
+      // The line shown beside the button, and only that: with none shown, none (the backend's goes only with the
+      // picker, which shows it).
+      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send, ...(shown !== undefined && got.typed === shown ? { typed: shown } : {}) })
       const queue = await settled(terminal)
       p.settling = false
       if (p.told) return

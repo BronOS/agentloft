@@ -144,8 +144,23 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   await v.page.getByRole('textbox', { name: 'Your note' }).fill('Use a smaller refill.')
   await page.keyboard.press('Enter')
   await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
-  // The header with the view's Send to is the overlay's, around the frame.
-  await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: 'Send to annotated' }).click()
+  // The header with the view's Send to is the overlay's, around the frame; beside it, the line a press types, whole
+  // a click away.
+  const head = page.locator('dialog.ovl').filter({ has: box })
+  const line = 'These are my notes on the reply above; please address each one.'
+  const caption = head.getByRole('button', { name: `Sends with: “${line}”` })
+  await expect(caption).toBeVisible()
+  await caption.click()
+  await expect(page.getByRole('note', { name: 'The line Send to types' })).toHaveText(line)
+  await expect(caption).toHaveAttribute('aria-expanded', 'true')
+  // Under its caption, in the window.
+  const note = page.getByRole('note', { name: 'The line Send to types' })
+  await expect(note).toBeInViewport()
+  const [c, n] = [(await caption.boundingBox())!, (await note.boundingBox())!]
+  expect(n.y).toBeGreaterThanOrEqual(c.y + c.height)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('note', { name: 'The line Send to types' })).toBeHidden()
+  await head.getByRole('button', { name: 'Send to annotated' }).click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
   // The overlay's view is closed, not sent out of sight, and the target tab is the one shown.
   await expect(box).toHaveCount(0, { timeout: 10_000 })

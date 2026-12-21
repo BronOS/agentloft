@@ -50,6 +50,24 @@ describe('the view’s Send to button', () => {
     expect(main().textContent).toContain('Send to Codex 1')
   })
 
+  it('a line declared with the default: shown beside the button, cut visibly, and opened in full on a click', () => {
+    const line = 'These are my notes on the reply above; please address each one.'
+    const s = rig({ terminal: 1, typed: line })
+    const caption = screen.getByRole('button', { name: `Sends with: “${line}”` })
+    expect(caption.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(caption)
+    expect(caption.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('note', { name: 'The line Send to types' }).textContent).toBe(line)
+    // The press carries the line shown.
+    fireEvent.click(main())
+    expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1, typed: line })
+  })
+
+  it('no line declared: no caption', () => {
+    rig({ terminal: 1 })
+    expect(screen.queryByRole('button', { name: /^Sends with/ })).toBeNull()
+  })
+
   it('names the view it sends for, so the picker can open under its ▾', () => {
     rig({ terminal: 1 })
     expect(screen.getByRole('group', { name: 'Send the view’s text' }).dataset.placement).toBe('7')
