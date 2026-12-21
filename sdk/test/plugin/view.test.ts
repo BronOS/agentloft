@@ -5,6 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import { harness, INIT, NONCE, settle } from './view-harness.ts'
 
@@ -250,6 +251,13 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('an act the window never answers keeps no process alive', { timeout: 20_000 }, () => {
+    const script = join(import.meta.dirname, 'fixtures/unanswered-act.ts')
+    const run = spawnSync(process.execPath, [script], { timeout: 15_000, encoding: 'utf8' })
+    assert.equal(run.signal, null, 'still running after 15 s: a deadline holds the process')
+    assert.equal(run.status, 0, run.stderr)
+  })
+
   it('a link clicked in a nested frame opens through the page', { timeout: 5000 }, async () => {
     const h = harness()
     await ready(h)
@@ -257,6 +265,7 @@ describe('the page module', () => {
     h.windowMessage(h.ownFrame, { type: 'al-link', href: 'https://example.com/mail' })
     const act = await h.next()
     assert.deepEqual(act['act'], { kind: 'open', url: 'https://example.com/mail' })
+    h.send({ t: 'done', id: act['id'] })
     h.close()
   })
 
