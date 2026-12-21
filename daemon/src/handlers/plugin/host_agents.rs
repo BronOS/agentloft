@@ -66,13 +66,16 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
         .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project) && shown(t))
         .filter_map(|t| {
             let a = t.agent?;
+            // A tab started without a title is named by its adapter's label: the adapter's word, never carried.
+            let label = a.adapter.as_ref().and_then(|p| crate::agents::start::adapter_of(s, p)).map(|d| d.decl.label);
+            let title = named.get(&t.terminal).filter(|n| Some(*n) != label.as_ref()).cloned();
             Some(AgentSummary {
                 terminal: t.terminal,
                 project: t.project,
                 agent: a.agent,
                 label: a.label,
                 mark: a.mark,
-                title: named.get(&t.terminal).cloned(),
+                title,
                 model: a.model,
                 effort: if guest { None } else { a.effort },
                 status: a.status,
