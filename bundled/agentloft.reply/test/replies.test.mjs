@@ -88,17 +88,23 @@ test('a read that fails leaves the button as it was', { timeout: 2000 }, async (
   assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
 })
 
-test('an agent that leaves takes its open pages with it, and only its own', { timeout: 2000 }, async () => {
+test('an agent that leaves keeps its open pages: their reply and notes stay theirs until the last one closes', { timeout: 2000 }, async () => {
   const { r, log } = rig({ 1: reply('a'), 2: reply('b') })
   await r.onAgents('p1', [agent(1, 'waiting'), agent(2, 'waiting')])
   r.opened(10, 1)
   r.opened(11, 1)
-  r.opened(20, 2)
+  await r.forPage(10)
   await r.onAgents('p1', [agent(2, 'waiting')])
-  assert.deepEqual(log.filter((x) => x[0] === 'close'), [['close', 10], ['close', 11]])
-  // Another project's list does not touch this one's pages.
-  await r.onAgents('p2', [])
-  assert.deepEqual(log.filter((x) => x[0] === 'close').length, 2)
+  // The pages stay open, where the person can still send their notes to another agent.
+  assert.deepEqual(log.filter((x) => x[0] === 'close'), [])
+  assert.deepEqual(r.shownAt(10), { terminal: 1, project: 'p1', turnId: 'a', label: 'Claude Code' })
+  // The button goes with the agent.
+  assert.deepEqual(log.filter((x) => x[0] === 'show' && x[1] === 1).at(-1), ['show', 1, false])
+  r.closed(10)
+  assert.ok(r.shownAt(11) === null || r.shownAt(11).terminal === 1)
+  r.closed(11)
+  // The last page gone, nothing of the agent is kept.
+  assert.equal(r.left.size, 0)
 })
 
 test('a kind not known yet is read again, once per new agent of it; a known kind without replies is not', { timeout: 2000 }, async () => {

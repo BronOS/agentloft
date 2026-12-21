@@ -106,15 +106,28 @@ test('in dark the reply page is dark, and Copy says it copied', async ({ page })
   }
 })
 
-test('closing an agent’s tab closes its open Latest reply', async ({ page }) => {
+test('closing an agent’s tab keeps its open Latest reply, which sends its notes to an agent the person picks', async ({ page }) => {
   const other = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'webhooks', cols: 100, rows: 30 })).terminal
   const { box, v } = await openReply(page, other, 'webhooks', 'Closing **soon**.')
-  await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('soon', { timeout: 15_000 })
-  // The tab closes under the open reply.
+  const reply = v.page.getByRole('article', { name: 'The reply' })
+  await expect(reply.locator('strong')).toHaveText('soon', { timeout: 15_000 })
+  // The tab closes under the open reply: the reply and its notes stay, and Send asks where to.
   await owner.call('terminal.close', { terminal: other })
   await expect(page.getByRole('tab', { name: /webhooks/ })).toHaveCount(0)
-  await expect(box).toHaveCount(0, { timeout: 10_000 })
-  await expect(page.getByRole('button', { name: /overlay running out of sight/ })).toHaveCount(0)
+  const ovl = page.locator('dialog.ovl').filter({ has: box })
+  await expect(ovl.getByRole('button', { name: 'Send to…' })).toBeVisible({ timeout: 10_000 })
+  await expect(reply.locator('strong')).toHaveText('soon')
+  await v.page.getByRole('button', { name: 'Notes', exact: true }).click()
+  await v.page.getByRole('textbox', { name: /whole reply/i }).fill('Still mine.')
+  await v.page.getByRole('button', { name: /^Add/ }).click()
+  await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
+  await ovl.getByRole('button', { name: 'Send to…' }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  await expect(pop.getByRole('radio', { checked: true })).toHaveCount(0)
+  await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
+  await ovl.getByRole('button', { name: /^Close/ }).click()
+  await expect(box).toHaveCount(0)
 })
 
 test('Annotate: a note on a passage goes with the frame header’s Send to the tab, which closes the overlay and shows the tab', async ({ page }) => {
