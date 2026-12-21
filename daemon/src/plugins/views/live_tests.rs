@@ -39,6 +39,11 @@ fn key() -> HostKey {
 
 /// Plugin "a" (an app plugin) with a view "v" for tab, zone and overlay, on in the projects given.
 fn record(d: &SqlDomains, on: &[&ProjectId]) {
+    record_with(d, on, Default::default());
+}
+
+/// [`record`], with these rights.
+fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights) {
     d.store()
         .write(|tx| {
             tx.execute(
@@ -50,7 +55,7 @@ fn record(d: &SqlDomains, on: &[&ProjectId]) {
         })
         .unwrap();
     let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
-    let mut r = test_record("a", PluginScope::App, &on, Default::default());
+    let mut r = test_record("a", PluginScope::App, &on, rights);
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
@@ -594,11 +599,14 @@ fn a_persons_close_tells_the_backend() {
 }
 
 /// A view's send default reaches the owner's windows with the view: set at the open, left by a set of words, set
-/// again, cleared.
+/// again, cleared. Only while its plugin holds `agents.send`: a plugin whose new manifest dropped it (a linked folder's,
+/// taken at the next start with no approval) keeps its view, but the default is no longer offered.
 #[test]
 fn a_views_send_default_reaches_the_client() {
-    use agentloft_protocol::{HostViewsSetParams, SendTo, TerminalId};
+    use agentloft_protocol::{HostViewsSetParams, ProtocolRight, SendTo, TerminalId};
     let w = world();
+    let may = crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
+    record_with(&w.d, &[&w.p], may);
     let tab = SendTo::Terminal(TerminalId(3));
     let opened =
         w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
@@ -619,6 +627,11 @@ fn a_views_send_default_reaches_the_client() {
     assert_eq!(info(), Some(new_tab.clone()));
     w.views.set(set(None, Some(None))).unwrap();
     assert_eq!(info(), None, "null clears it");
+
+    w.views.set(set(None, Some(Some(new_tab.clone())))).unwrap();
+    record(&w.d, &[&w.p]);
+    assert_eq!(info(), None, "the right gone, the default is not offered");
+    assert!(w.views.infos().iter().any(|i| i.placement == id), "the view stays");
 }
 
 #[test]

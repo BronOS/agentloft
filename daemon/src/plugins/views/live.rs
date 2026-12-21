@@ -15,9 +15,9 @@ use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, HandleOutcome, HostChangedData, HostState, HostStatus, HostViewsOpenParams,
     HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId,
-    SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged,
-    ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved,
-    ViewRemovedData, ViewShownParams, WireError, Zone, reason,
+    ProtocolRight, SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult,
+    ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams,
+    ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -529,7 +529,9 @@ impl Live {
             overlay_type: r.overlay.clone(),
             opener: None,
             keys: decl.keys.clone(),
-            send_to: r.send_to.clone(),
+            // Offered only while the plugin may send: a manifest that dropped `agents.send` (a linked folder's, taken
+            // with no approval) keeps the view, not its default. Each backend change tells the windows again.
+            send_to: r.send_to.clone().filter(|_| record.rights.protocol.contains(&ProtocolRight::AgentsSend)),
         })
     }
 
