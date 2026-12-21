@@ -195,7 +195,10 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             ch.send({ t: 'done', id: m.id, error: m.error })
             return
           case 'cancel':
-            // Past its deadline the page has said the ask failed: the window must not still send it.
+            // Past its deadline the page has said the act failed: the window must not still do it. Only an ask to
+            // send to an agent can still be open here (its popover waits for the person). A link or a copy is done
+            // once the daemon answers it; a notice that asks the person about one is the daemon's effect, which the
+            // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
             asks.delete(m.id)
             return

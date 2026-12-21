@@ -72,7 +72,10 @@ export type FromPage =
   | { t: 'refused'; id: number; error: PageError }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
-  /** The page gave up on an act (its deadline passed): the window takes it back, so it never goes through after. */
+  /**
+   * The page gave up on an act (its deadline passed): the window takes it back, so it never goes through after. Only
+   * an ask to send to an agent waits that long (its popover closes); a link or a copy is done once the daemon answers.
+   */
   | { t: 'cancel'; id: number }
 
 /** The most a page may say its content's height is; the host keeps its own bounds within it. */
