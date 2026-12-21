@@ -23,12 +23,13 @@ need a Codex home of their own. And a home an adapter's backend builds is one it
   adapter: one folder per terminal under `<data>/agents/<adapter>/homes/<terminal>/`, outside every plugin's fence.
   The adapter only names files to add (`homeFiles`). The approval words name the paths ("Reads your … (linked) and …
   (copied)"), and an update that adds a path or turns a copy into a link asks again.
-- **Codex's home**: `env: CODEX_HOME`, `auth.json` linked to the person's, `config.toml` copied byte for byte but for
-  its re-rooted trust keys (ADR 0038; their settings, providers, MCP servers and trust entries come along), `skills/`
-  from core's skill folder. The adapter adds its `hooks.json` and a `[hooks.state."<home>/hooks.json:<event>:0:0"]
-  trusted_hash` table per event, computed from the hook's content and merged into the copied `config.toml` as TOML data.
-  The person's own hooks keep the trust they had at home: their trust keys are re-rooted into the home (ADR 0038). Core
-  re-makes only these names at each start and keeps the rest, so Codex's sessions in the home resume.
+- **Codex's home**: `env: CODEX_HOME`, `auth.json` and `plugins/` linked to the person's (the plugins their copied
+  config enables), `config.toml` copied byte for byte but for its re-rooted trust keys (ADR 0038; their settings,
+  providers, MCP servers and trust entries come along), `skills/` from core's skill folder. The adapter adds its
+  `hooks.json` and a `[hooks.state."<home>/hooks.json:<event>:0:0"] trusted_hash` table per event, computed from the
+  hook's content and merged into the copied `config.toml` as TOML data. The person's own hooks keep the trust they had
+  at home: their trust keys are re-rooted into the home (ADR 0038). Core re-makes only these names at each start and
+  keeps the rest, so Codex's sessions in the home resume.
 - **No token through config.** Codex strips variables whose names hold `TOKEN` from its tool commands; the Codex
   adapter sets nothing in `shell_environment_policy`, and the peer rule (ADR 0034) identifies its `aloft`. The Claude
   adapter leaves `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` as the person set it: with it on, Claude strips credentials
