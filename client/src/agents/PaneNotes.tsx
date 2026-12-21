@@ -45,6 +45,7 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
       queued={queued}
       queue={queued ? queue : null}
       freshOffer={a.freshOffer}
+      code={tab.state.kind === 'exited' ? tab.state.code : null}
       acts={{
         restartPlugin: () => adapter && call('plugin.restart', { plugin: adapter }),
         turnOn: () => adapter && call('plugin.enable', { plugin: adapter, project, on: true }),
