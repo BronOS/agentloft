@@ -209,9 +209,9 @@ pub(super) struct Tab {
     pub(super) replay_busy: Option<std::time::Instant>,
     /// When the hook whose answer gave `report` arrived: the gate reads the agent's turns by their hooks' arrival.
     pub(super) report_at: Option<std::time::Instant>,
-    /// A hook was dropped (its adapter never took it) since the adapter last reported `waiting`: it may have been the
-    /// new prompt that clears the adapter's reply, so that reply is not shown until the next `waiting`.
-    pub(super) reply_stale: bool,
+    /// A hook was dropped (its adapter never took it): it may have been the new prompt that clears the adapter's reply,
+    /// so only a reply written after it came (this wall time, the latest such hook's) is shown.
+    pub(super) reply_stale: Option<crate::ports::Time>,
     pub(super) queue: Queue,
     pub(super) hold: Option<HoldGuard>,
 }
@@ -416,7 +416,7 @@ impl Agents {
             replaying: false,
             replay_busy: None,
             report_at: None,
-            reply_stale: false,
+            reply_stale: None,
             queue: Queue::default(),
             hold,
         };

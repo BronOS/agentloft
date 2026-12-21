@@ -21,6 +21,31 @@ fn times_are_rfc3339_in_utc() {
     assert_eq!(Time(253_402_300_799_999).rfc3339(), "9999-12-31T23:59:59.999Z");
 }
 
+/// What `rfc3339` writes reads back the same; any fraction and an offset are read too; anything else is none.
+#[test]
+fn times_read_back_from_rfc3339() {
+    for ms in [0, 951_782_400_000, 1_765_800_000_123, -1, 253_402_300_799_999] {
+        assert_eq!(Time::parse_rfc3339(&Time(ms).rfc3339()), Some(Time(ms)), "{ms}");
+    }
+    let at = |s| Time::parse_rfc3339(s);
+    assert_eq!(at("2025-12-15T12:00:00Z"), Some(Time(1_765_800_000_000)));
+    assert_eq!(at("2025-12-15T12:00:00.1234567Z"), Some(Time(1_765_800_000_123)), "past a millisecond: cut");
+    assert_eq!(at("2025-12-15T12:00:00.5Z"), Some(Time(1_765_800_000_500)));
+    assert_eq!(at("2025-12-15T13:30:00+01:30"), Some(Time(1_765_800_000_000)));
+    assert_eq!(at("2025-12-15T10:00:00-02:00"), Some(Time(1_765_800_000_000)));
+    for bad in [
+        "",
+        "2025-12-15",
+        "2025-12-15T12:00:00",
+        "2025-13-15T12:00:00Z",
+        "2025-12-15T12:00:00.Z",
+        "x025-12-15T12:00:00Z",
+        "2025-12-15T12:00:00+0100",
+    ] {
+        assert_eq!(at(bad), None, "{bad:?}");
+    }
+}
+
 /// Revoking a guest, a terminal's exit, a snapshot and a size change, all at once, a thousand times: the lock order
 /// in this module's comment holds if none of them ever waits on another for good.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
