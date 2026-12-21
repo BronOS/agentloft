@@ -49,7 +49,10 @@ test('approved once from Settings › Plugins, Latest reply puts its button on a
   await page.goto(`${daemon.url}/settings/plugins`)
   await page.getByRole('button', { name: 'Review and approve Latest reply…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Install Latest reply?' })
-  await expect(dialog.getByRole('listitem')).toHaveText(['See your agents, what they are doing and their latest replies'])
+  await expect(dialog.getByRole('listitem')).toHaveText([
+    'See your agents, what they are doing and their latest replies',
+    /Type instructions into your agents/,
+  ])
   await dialog.getByRole('button', { name: 'Install and turn on' }).click()
   await expect(dialog).toBeHidden()
 
