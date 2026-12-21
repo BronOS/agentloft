@@ -166,6 +166,21 @@ Deno.test({
 })
 
 Deno.test({
+  name: 'a press whose agent is still not known after the wait tells the person, in plain words, and opens nothing',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx()
+    await plugin.activate(f.ctx as never)
+    let err: { code?: string; message?: string } | undefined
+    await Promise.resolve(f.on.press({ terminal: 7 }, {})).catch((e) => (err = e))
+    assert(f.opened.length === 0, `opened: ${JSON.stringify(f.opened)}`)
+    // The window shows a press's error as a notice: these words are what the person reads.
+    assert(err?.code === 'failed' && /not known yet/.test(err.message ?? '') && /again/.test(err.message ?? ''), String(err))
+  },
+})
+
+Deno.test({
   name: 'an adapter approved after the backend started gets the button on its agents',
   sanitizeOps: false,
   sanitizeResources: false,

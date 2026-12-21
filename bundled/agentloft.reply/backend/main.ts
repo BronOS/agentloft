@@ -189,7 +189,10 @@ export default definePlugin({
       // came, a signal of its own after the watches answered.
       await replies.whenKnown(target.terminal, KNOWN_MS)
       const agent = replies.agents.get(target.terminal) as AgentInfo | undefined
-      if (!agent) return
+      // The window shows a press's error as a notice: the person reads why nothing opened.
+      if (!agent) {
+        throw new AgentloftError('failed', 'The agent in this tab is not known yet. Try again in a moment.')
+      }
       const view = await ctx.views.open({
         view: VIEW,
         host: 'overlay',
