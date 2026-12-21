@@ -75,9 +75,26 @@ export class Notes {
     })
   }
 
-  /** Drops a reply's notes. */
-  clear(project, key) {
-    return this.#one(project, () => this.#write(this.store(project), key, []))
+  /**
+   * Drops the notes a send carried, each once, and keeps the rest: ones added while it waited, and a note written
+   * again since, which has its own time.
+   * @param {readonly Note[]} sent @returns {Promise<Note[]>}
+   */
+  drop(project, key, sent) {
+    const same = (/** @type {Note} */ a, /** @type {Note} */ b) =>
+      a.at === b.at && a.text === b.text && (a.quote ?? '') === (b.quote ?? '')
+    return this.#one(project, async () => {
+      const s = this.store(project)
+      const gone = [...sent]
+      const next = (await this.#read(s, key)).filter((n) => {
+        const i = gone.findIndex((g) => same(g, n))
+        if (i < 0) return true
+        gone.splice(i, 1)
+        return false
+      })
+      await this.#write(s, key, next)
+      return next
+    })
   }
 
   /** Runs one change in a project after the ones before it, whatever became of them. */

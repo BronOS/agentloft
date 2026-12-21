@@ -38,8 +38,13 @@ export class Replies {
     this.waiting = new Map()
     /** The terminal each open view was opened for, by placement. @type {Map<Id, Id>} */
     this.views = new Map()
-    /** The turn of the reply each view's pages were last given, by placement. @type {Map<Id, string>} */
+    /**
+     * The turn of the reply each window's page of a view was last given, by placement, then by window: two windows on
+     * one view may show two replies. The key '' is a page with no window known. @type {Map<Id, Map<string, string>>}
+     */
     this.given = new Map()
+    /** The turn last given to any page of each view, by placement. @type {Map<Id, string>} */
+    this.last = new Map()
   }
 
   /** @param {readonly Kind[]} kinds */
@@ -117,29 +122,41 @@ export class Replies {
   closed(placement) {
     this.views.delete(placement)
     this.given.delete(placement)
+    this.last.delete(placement)
   }
 
   /**
-   * The reply a view's pages show: the one they were last given, of the view's own terminal. Its notes are that
-   * reply's, whatever the page names.
+   * The reply a window's page of a view shows: the one it was last given, of the view's own terminal. Its notes are
+   * that reply's, whatever the page names. With no window known, the reply last given to any of the view's pages.
+   * @param {Id} placement @param {number} [client]
    * @returns {{ terminal: Id, project: Id, turnId: string, label: string } | null}
    */
-  shownAt(placement) {
+  shownAt(placement, client) {
     const t = this.views.get(placement)
     const a = t === undefined ? undefined : this.agents.get(t)
-    const turnId = this.given.get(placement)
+    const turnId = client === undefined ? this.last.get(placement) : this.given.get(placement)?.get(String(client))
     if (!a || turnId === undefined) return null
     return { terminal: t, project: a.project, turnId, label: a.label }
   }
 
-  /** What a page of the view at `placement` is given: the reply of its own terminal, read now. */
-  async forPage(placement) {
+  /**
+   * What a page of the view at `placement`, in the window `client`, is given: the reply of its own terminal, read now.
+   * @param {Id} placement @param {number} [client]
+   */
+  async forPage(placement, client) {
     const t = this.views.get(placement)
     const a = t === undefined ? undefined : this.agents.get(t)
     if (t === undefined || !a) return { reply: null, label: null }
     const reply = await this.io.latestReply(t)
-    if (reply) this.given.set(placement, reply.turnId)
-    else this.given.delete(placement)
+    const byWindow = this.given.get(placement) ?? new Map()
+    this.given.set(placement, byWindow)
+    if (reply) {
+      byWindow.set(String(client ?? ''), reply.turnId)
+      this.last.set(placement, reply.turnId)
+    } else {
+      byWindow.delete(String(client ?? ''))
+      this.last.delete(placement)
+    }
     if (reply) this.#later(t, reply)
     this.#show(t, !!reply)
     return { reply, label: a.label }

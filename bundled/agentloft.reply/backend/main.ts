@@ -109,14 +109,14 @@ export default definePlugin({
 
     // The notes on each reply, in its project's store.
     const notes = new Notes((project) => ctx.storage.project(project))
-    /** The reply a view's pages show, as the key of its notes. */
-    const shown = (placement: PlacementId) => {
-      const s = replies.shownAt(placement)
+    /** The reply a window's page of a view shows, as the key of its notes. */
+    const shown = (placement: PlacementId, client?: number) => {
+      const s = replies.shownAt(placement, client)
       return s ? { ...s, key: noteKey(s.terminal, s.turnId) } : null
     }
     /** Tells every page that shows the reply of `key` its notes now. */
     const tell = (key: string, list: Json) => {
-      for (const p of pages) if (shown(p.placement)?.key === key) p.post({ notes: list }).catch(() => {})
+      for (const p of pages) if (shown(p.placement, p.from?.client)?.key === key) p.post({ notes: list }).catch(() => {})
     }
 
     // A page asks for its reply: the one of the terminal its view was opened for, never one the page names. And for
@@ -124,11 +124,11 @@ export default definePlugin({
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
       if ('get' in message) {
-        const { reply, label } = await replies.forPage(instance.placement)
+        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client)
         return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
       }
       if (!('notes' in message)) return null
-      const s = shown(instance.placement)
+      const s = shown(instance.placement, instance.from?.client)
       if (message.notes === 'get') return { notes: s ? await notes.get(s.project, s.key) : [] }
       if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
       const list = await coded(() => {
@@ -140,12 +140,13 @@ export default definePlugin({
       return { notes: list }
     })
 
-    // Send to agent: the notes on the reply the view shows. The send is remembered with the reply it was about, so
-    // the outcome clears those notes even when the page has moved on to a newer reply since.
-    const sends = new Map<string, { project: ProjectId; key: string }>()
+    // Send to agent: the notes on the reply the asking window shows. The send is remembered with that reply and the
+    // notes it carried, so its delivery clears those: not a note added while it waited, nor another reply's, even when
+    // the page has moved on to a newer reply since.
+    const sends = new Map<string, { project: ProjectId; key: string; sent: Awaited<ReturnType<Notes["get"]>> }>()
     ctx.views.onSendText(VIEW, (request) =>
       coded(async () => {
-        const s = shown(request.placement)
+        const s = shown(request.placement, request.from?.client)
         if (!s) throw new AgentloftError('badParams', 'No reply is shown here: there are no notes to send.')
         const list = await notes.get(s.project, s.key)
         // The person reads why nothing went where they pressed Send: in their words, not the SDK's.
@@ -165,7 +166,7 @@ export default definePlugin({
           }
           throw e
         }
-        sends.set(request.id, { project: s.project as ProjectId, key: s.key })
+        sends.set(request.id, { project: s.project as ProjectId, key: s.key, sent: list })
         for (const id of sends.keys()) if (sends.size > SENDS_MAX) sends.delete(id)
         return text
       })
@@ -174,8 +175,8 @@ export default definePlugin({
       const sent = sends.get(outcome.id)
       sends.delete(outcome.id)
       if (!sent || outcome.outcome !== 'delivered') return
-      notes.clear(sent.project, sent.key).then(
-        () => tell(sent.key, []),
+      notes.drop(sent.project, sent.key, sent.sent).then(
+        (left) => tell(sent.key, left),
         (e) => ctx.log.warn(`clearing the notes of a delivered send: ${e}`),
       )
     })
