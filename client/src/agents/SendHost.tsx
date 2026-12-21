@@ -4,7 +4,7 @@
 // the popover, not the send: the daemon keeps it and tells the plugin.
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { PluginErrorCode, ProjectInfo, SendTo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { PluginErrorCode, ProjectInfo, QueuedSend, SendTo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { HereContext, useApp, why } from '../context.ts'
@@ -196,12 +196,13 @@ export function SendHost({
    * Resolves once what the daemon did with a send at once has reached this window. The daemon settles a send right
    * after its answer, before it reads this connection's next request: a refusal, or a delivery to an agent that took
    * the text at once, is an outcome queued before the answer to any later call. So an outcome heard by then came at
-   * once; with none, the text waits in the queue. Any later call would do: the queue's list is one with no effect.
+   * once; with none, the text waits in the queue. Any later call would do: the queue's list is one with no effect, and
+   * it tells what waits there. Null when it could not be read.
    */
-  const settled = (terminal: number): Promise<void> =>
+  const settled = (terminal: number): Promise<readonly QueuedSend[] | null> =>
     session.call('agents.queue', { terminal }).then(
-      () => {},
-      () => {},
+      (r) => r.queued ?? null,
+      () => null,
     )
   /** Closes again a new tab opened for a text that did not go in. */
   const closeOpened = (terminal: number | null) => {
@@ -432,14 +433,18 @@ export function SendHost({
       // Its outcomes are told from here on, by the outcomes' listener.
       keepEarly(pressed.current, got.send, p)
       await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
-      await settled(terminal)
+      const queue = await settled(terminal)
       p.settling = false
       if (p.told) return
-      // Queued: the person's draft, or the turn they just started, holds it until it is sent or cleared, or ends.
+      // Queued: the person's draft, or the turn they just started, holds it until it is sent or cleared, or ends; else
+      // it goes in after the texts before it, or at the agent's next wait.
       const drawn = targetsNow.current.find((x) => x.terminal === terminal)
       const held = drawn && heldByPerson(drawn) ? drawn.why : null
+      const ahead = queue?.findIndex((q) => q.send === got.send) ?? -1
       if (held === 'waitingForDraft') toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
       else if (held === 'waitingForTurn') toast(`Waiting for your turn in ${p.title}: the text goes in once the turn you started has ended`)
+      else if (ahead === 1) toast(`Queued for ${p.title} behind another text: it goes in after that one`)
+      else if (ahead > 1) toast(`Queued for ${p.title} behind ${ahead} other texts: it goes in after them`)
       else toast(`Queued for ${p.title}: it goes in once the agent waits`)
     } catch (e) {
       pressed.current.delete(got.send)

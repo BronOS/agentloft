@@ -83,6 +83,8 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
     askWith: (p: number, a: { text?: string; to?: number }, signal: AbortSignal) => ask!(p, 'Mail', a, signal),
     split: () => split! }
 }
+/** A text in a tab's queue, as the queue's list gives it. */
+const q = (send: string) => ({ send, from: { kind: 'you' }, preview: 'x' })
 const flush = () => act(async () => {})
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
 
@@ -417,6 +419,24 @@ describe('the view’s Send to button', () => {
     expect(toasts).toHaveLength(1)
     expect(toasts[0]!.text).toContain('Add a note first')
     expect(toasts[0]!.error).toBe(true)
+  })
+
+  it('to a waiting tab with texts already queued: says it goes in after them', async () => {
+    const answers: Record<string, unknown> = {
+      'agents.sendText': { text: 'notes', send: 's8' },
+      'agents.send': { send: 's8' },
+      'agents.queue': { queued: [q('s1'), q('s8')] },
+    }
+    const r = rig(answers)
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    answers['agents.queue'] = { queued: [q('s1'), q('s2'), q('s9')] }
+    answers['agents.sendText'] = { text: 'notes', send: 's9' }
+    answers['agents.send'] = { send: 's9' }
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    expect(toasts.map((t) => t.text)).toEqual([
+      'Queued for webhooks behind another text: it goes in after that one',
+      'Queued for webhooks behind 2 other texts: it goes in after them',
+    ])
   })
 
   it('a refusal is told with why', async () => {
