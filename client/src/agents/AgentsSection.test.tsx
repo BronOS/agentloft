@@ -1,9 +1,23 @@
 import type { AgentInfo, PluginInfo, TabAgent } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type { Bridge } from '@agentloft/sdk/bridge.ts'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { AgentsSection, AgentsTail, offWords } from './AgentsSection.tsx'
 import { currentRoute } from '../router.ts'
+
+// The desktop app's bridge, when a test sets one: null is a browser. The toasts shown, as words.
+const app = vi.hoisted(() => ({ bridge: null as Partial<Bridge> | null, toasts: [] as { text: string; error: boolean }[] }))
+vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  get bridge() {
+    return app.bridge
+  },
+}))
+vi.mock('../ui/toast.tsx', async (actual) => ({
+  ...(await actual<typeof import('../ui/toast.tsx')>()),
+  toast: (text: string, o: { error?: boolean } = {}) => void app.toasts.push({ text, error: !!o.error }),
+}))
+beforeEach(() => void ((app.bridge = null), (app.toasts.length = 0)))
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -124,5 +138,29 @@ describe('the words once an agent is off here', () => {
     expect(offWords('Codex', 'harbor', 1)).toBe('Codex is off in harbor. Its 1 agent keeps running.')
     expect(offWords('Codex', 'harbor', 2)).toBe('Codex is off in harbor. Its 2 agents keep running.')
     expect(offWords('Codex', 'harbor', 0)).toBe('Codex is off in harbor.')
+  })
+})
+
+describe("Settings › Agents' Start to sign in in the desktop app", () => {
+  it("says why when another project's window does not open", async () => {
+    // Settings opened from a window with no project: the agent starts in the first open project, shown in its window.
+    app.bridge = {
+      platform: 'mac',
+      windows: async () => [{ window: 1, project: null, here: true }, { window: 2, project: 'p1', here: false }],
+      openProject: async () => Promise.reject(new Error('agentloft opens at most 32 windows: close one first')),
+    }
+    renderInApp(<AgentsSection from={null} />, {
+      live: true,
+      projects: [project],
+      plugins: [plugin],
+      settings: {} as never,
+      tabs: [],
+      answer: (m) => (m === 'agents.list' ? { agents: [info({ state: 'notSignedIn' })] } : m === 'terminal.open' ? { terminal: 9 } : undefined),
+    })
+    await flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Start Codex to sign in' }))
+    await flush()
+    await flush()
+    expect(app.toasts).toEqual([{ text: 'The tab was not shown: agentloft opens at most 32 windows: close one first', error: true }])
   })
 })

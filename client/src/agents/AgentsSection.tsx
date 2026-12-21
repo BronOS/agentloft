@@ -84,7 +84,7 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
                 // window with none) is shown in that project's own window in the desktop app.
                 void openOwn({ project: project.id, terminal: r.terminal }, from?.id ?? null, () =>
                   navigate({ page: 'main', project: project.id, terminal: r.terminal }),
-                ).catch(() => {}),
+                ).catch((e: unknown) => toast(`The tab was not shown: ${why(e)}`, { error: true })),
               () => {},
             )
           },
