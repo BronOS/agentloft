@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentloft — the title bar (D65)</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* D65: the project menu, Share and the window's other buttons move into the title bar; the tabs get a row of their
+   own. Four places the window lives, each the real main-window mock-up (main.html?bar=two) in a frame, scaled down.
+   Click one to open it full size: its menus, tabs and dialogs work there. */
+body { background: color-mix(in srgb, var(--al-fg) 8%, var(--al-bg-bar)); }
+.page { padding: 20px 24px 32px; display: grid; gap: 18px; max-width: 1500px; margin: 0 auto; }
+.lede { display: grid; gap: 6px; max-width: 110ch; }
+.lede h1 { font-size: 20px; letter-spacing: -.01em; }
+.lede p { margin: 0; color: var(--al-fg-muted); line-height: 1.5; }
+.opts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.opts label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); gap: 22px; }
+figure { margin: 0; display: grid; gap: 8px; }
+figcaption { display: grid; gap: 3px; }
+figcaption b { font-size: 14px; }
+figcaption span { color: var(--al-fg-muted); font-size: var(--al-text-s); line-height: 1.45; }
+figcaption a { font-size: var(--al-text-s); width: fit-content; }
+/* The frame: the window at 1240 × 720, scaled to the column. */
+.shot { --w: 1240; --h: 720; position: relative; aspect-ratio: var(--w) / var(--h); container-type: inline-size; }
+.shot .win { position: absolute; inset: 0; overflow: hidden; }
+.shot iframe { position: absolute; left: 0; top: 0; width: calc(var(--w) * 1px); height: calc(var(--h) * 1px); border: 0; transform-origin: 0 0; transform: scale(var(--k, .5)); background: var(--al-bg-bar); }
+/* macOS, windowed: a window with rounded corners and a shadow on the desktop. */
+.shot[data-os='mac'] .win { border-radius: 10px; box-shadow: 0 0 0 .5px rgb(0 0 0 / .45), 0 18px 50px rgb(0 0 0 / .32); }
+/* Full screen: the whole display, no corners. The menu bar slides down over it when the pointer reaches the top. */
+.shot[data-os='full'] .win { border-radius: 0; box-shadow: 0 0 0 1px var(--al-border-strong); }
+/* Hyprland: the compositor's border, no title bar of its own. */
+.shot[data-os='linux'] .win { border-radius: 8px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--al-accent) 75%, transparent); }
+/* A browser: its own tab strip and address bar above the page. */
+.shot[data-os='web'] { --h: 760; }
+.shot[data-os='web'] .win { border-radius: 10px; box-shadow: 0 0 0 .5px rgb(0 0 0 / .45), 0 18px 50px rgb(0 0 0 / .28); }
+.chrome { position: absolute; left: 0; top: 0; width: calc(var(--w) * 1px); height: 40px; transform-origin: 0 0; transform: scale(var(--k, .5)); display: flex; align-items: center; gap: 10px; padding: 0 14px; background: color-mix(in srgb, var(--al-fg) 12%, var(--al-bg-bar)); border-bottom: 1px solid var(--al-border-strong); font: 13px system-ui, sans-serif; color: var(--al-fg-muted); }
+.chrome .dots { display: flex; gap: 8px; } .chrome .dots i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--al-fg) 28%, transparent); }
+.chrome .url { flex: 1; height: 26px; display: flex; align-items: center; padding: 0 12px; border-radius: 13px; background: var(--al-bg); }
+.shot[data-os='web'] iframe { top: calc(40px * var(--k, .5)); height: calc((var(--h) - 40) * 1px); }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.notes .al-notice { margin: 0; }
+.notes ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.notes code { font: 12px var(--al-font-mono); padding: 0 3px; border-radius: 3px; background: var(--al-surface-3); }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<main class="page" id="page"></main>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, notice, reviewStrip, params } = UI
+const drag = params.get('drag') === '1'
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Title bar (D65)', note: 'Four windows, one layout. Click one to open it full size.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html?bar=two&chrome=mac' }, 'Full size ›'), h('a', { href: 'main.html' }, 'Today: one row')) }))
+
+const VARIANTS = [
+  { os: 'mac', q: 'chrome=mac', title: 'macOS, in a window', text: 'The system’s title bar is hidden; its three window buttons stay, inset at the top left. The project menu follows them; Share, the overlay count and the panel buttons sit on the right. The empty middle drags the window, and a double-click there zooms it, as the title bar does.' },
+  { os: 'full', q: 'chrome=full', title: 'macOS, full screen', text: 'No window buttons: the project menu moves to the left edge. Pointing at the top edge slides the system’s menu bar down over the row, as in every full-screen app.' },
+  { os: 'linux', q: 'chrome=linux', title: 'Linux (Hyprland)', text: 'The compositor draws no title bar and no buttons, so the row starts with the project menu. Nothing drags: the compositor moves windows (Super and drag).' },
+  { os: 'web', q: 'client=web', title: 'A browser', text: 'The same two rows inside the page, under the browser’s own tab and address bar. No window buttons, nothing drags.' },
+]
+
+function shot(v) {
+  const src = `main.html?bar=two&${v.q}${drag ? '&drag=1' : ''}`
+  const frame = h('iframe', { src, title: `${v.title}: the agentloft window`, loading: 'lazy', tabindex: '-1' })
+  const win = h('div', { class: 'win' }, v.os === 'web' ? h('div', { class: 'chrome', 'aria-hidden': 'true' }, h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('span', { class: 'url' }, 'localhost:7433/p/harbor-api')) : null, frame)
+  const box = h('div', { class: 'shot', 'data-os': v.os }, win)
+  // Scale the 1240-wide window to the column.
+  new ResizeObserver(([e]) => box.style.setProperty('--k', String(e.contentRect.width / Number(getComputedStyle(box).getPropertyValue('--w'))))).observe(box)
+  return h('figure', {}, box, h('figcaption', {}, h('b', {}, v.title), h('span', {}, v.text), h('a', { href: src }, 'Open it full size ›')))
+}
+
+const toggle = h('label', {}, h('input', { type: 'checkbox', switch: '', role: 'switch', checked: drag, onchange: (e) => (location.search = e.target.checked ? '?drag=1' : '') }), 'Show what drags the window')
+
+document.getElementById('page').append(
+  h('div', { class: 'lede' },
+    h('h1', {}, 'The project menu and Share move into the title bar'),
+    h('p', {}, 'In the desktop app agentloft’s top row becomes the window’s title bar, as in cc-cockpit: the project menu on the left, Share and the other buttons on the right. The tabs move to a row of their own below it. Nothing else changes: the same menus, the same keys.')),
+  h('div', { class: 'opts' }, toggle),
+  h('div', { class: 'grid' }, VARIANTS.map(shot)),
+  h('div', { class: 'notes' },
+    notice({ tone: 'info', title: 'What drags, what clicks', text: h('ul', {},
+      h('li', {}, 'The title row’s empty part drags the window; a double-click there zooms it (or minimises it, if that is what macOS is set to do).'),
+      h('li', {}, 'Every button in the row stays a button: the project menu, Share, the overlay count, a plugin’s bar slot, the panel buttons.'),
+      h('li', {}, 'The tab row does not drag: pressing there reorders tabs, as today.')) }),
+    notice({ tone: 'info', title: 'How the desktop app does it', text: h('ul', {},
+      h('li', {}, 'macOS: ', h('code', {}, 'titleBarStyle: hiddenInset'), ', with the window buttons placed to centre in the 38 px row.'),
+      h('li', {}, 'The row is ', h('code', {}, 'app-region: drag'), ', its buttons ', h('code', {}, 'no-drag'), '. The page learns from the app whether there are window buttons (and full screen), so it leaves their room only when they show.'),
+      h('li', {}, 'Linux: no frame of the system’s, and no buttons of ours: Hyprland has none to draw.')) }),
+    notice({ tone: 'info', title: 'One open point', text: 'On a Linux desktop that does draw title bars (GNOME, KDE), hiding the frame would take away its close, minimise and maximise buttons. I would keep the system’s frame there and use the two rows inside it; the row then drags nothing.' })))
+</script>
+</body>
+</html>
