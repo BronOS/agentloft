@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::plugin::CORE_COMMANDS;
 
 fn minimal() -> Value {
     json!({
@@ -204,11 +205,33 @@ fn the_sdk_range_is_caret_major_minor() {
     assert_eq!(check(with(minimal(), &["sdk"], json!("^1.2"))).unwrap().sdk_floor(), Some((1, 2)));
 }
 
+/// A name reserved for a later step may be taken by a plugin bundled with agentloft (`agent` is its agents plugin's);
+/// one aloft answers itself never, and a plugin from anywhere else takes neither.
+#[test]
+fn a_bundled_plugin_may_take_a_later_step_s_name() {
+    let as_bundled = |name: &str| {
+        let v = with(
+            with(minimal(), &["id"], json!("agentloft.cmd")),
+            &["contributes"],
+            json!({ "commands": [{ "name": name, "summary": "x" }] }),
+        );
+        Manifest::parse(&v.to_string()).unwrap().validate(&ValidateOptions { bundled: true })
+    };
+    for name in LATER_COMMANDS {
+        as_bundled(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    for name in ALOFT_COMMANDS {
+        assert!(as_bundled(name).unwrap_err().message.contains("agentloft itself"), "{name}");
+    }
+}
+
 #[test]
 fn core_commands_are_reserved() {
     for name in ["open", "overlay", "service", "plugin", "help", "secrets", "agent", "room", "hook"] {
         assert!(CORE_COMMANDS.contains(&name), "{name}");
     }
+    assert_eq!(ALOFT_COMMANDS.len() + LATER_COMMANDS.len(), CORE_COMMANDS.len());
+    assert!(ALOFT_COMMANDS.iter().chain(LATER_COMMANDS).all(|n| CORE_COMMANDS.contains(n)));
 }
 
 /// Every list a manifest holds has a count cap, so no list makes the daemon's words (rebuilt for every installed

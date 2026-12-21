@@ -24,7 +24,7 @@ async fn main() {
             hook(&args[1..]).await;
             std::process::exit(0)
         }
-        Some(name) if !aloft::CORE_COMMANDS.contains(&name) => command(name, &args[1..]).await,
+        Some(name) if !aloft::ALOFT_COMMANDS.contains(&name) => command(name, &args[1..]).await,
         _ => fail(USAGE),
     }
 }

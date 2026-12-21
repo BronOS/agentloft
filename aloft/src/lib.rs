@@ -24,7 +24,7 @@ pub mod service;
 
 /// The names `aloft` keeps for itself: no plugin command may take one. One list, in the protocol crate, which the
 /// manifest's check reads too.
-pub use agentloft_protocol::CORE_COMMANDS;
+pub use agentloft_protocol::{ALOFT_COMMANDS, CORE_COMMANDS};
 
 /// Every wait on the daemon is bounded.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
@@ -230,7 +230,7 @@ mod tests {
         }
     }
 
-    /// Every word `aloft` answers itself is a reserved command, so a plugin's command can never shadow one.
+    /// Every word `aloft` answers itself is one of its own commands, so a plugin's command can never shadow one.
     #[test]
     fn aloft_arms_are_core_commands() {
         let main = include_str!("main.rs");
@@ -238,7 +238,7 @@ mod tests {
             main.split("Some(\"").skip(1).filter_map(|rest| rest.split_once("\")").map(|(word, _)| word)).collect();
         assert!(arms.contains(&"open") && arms.contains(&"plugin"), "{arms:?}");
         for arm in arms {
-            assert!(super::CORE_COMMANDS.contains(&arm), "{arm} is answered by aloft but not reserved");
+            assert!(super::ALOFT_COMMANDS.contains(&arm), "{arm} is answered by aloft but not reserved");
         }
     }
 }
