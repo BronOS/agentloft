@@ -283,6 +283,19 @@ pub enum SendReason {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AgentsSendTextParams {
     pub placement: PlacementId,
+    /// Given for the header button's direct press: the line the window showed beside it. The daemon types the line
+    /// the view declared with its send default; one that differs from what the window showed is refused (`changed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub press: Option<SendPress>,
+}
+
+/// A direct press of a view's send button: the line the window showed beside it, absent when it showed none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SendPress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -325,7 +338,8 @@ pub struct AgentsSendParams {
     pub send: Option<SendId>,
     /// One line typed after the text, before its Enter: the view's, as the person saw it in the picker. Only with
     /// `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
-    /// not starting with a space or a refused sign: else the send is refused, its text with it.
+    /// not starting with a space or a refused sign: else the send is refused, its text with it. With `send` it is the
+    /// line `agents.sendText` gave under that id, or absent when it gave none: else bad params.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub typed: Option<String>,

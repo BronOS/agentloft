@@ -55,6 +55,9 @@ pub mod reason {
     /// With `refused`: the thing named is not there (a stage gone or never made), so the access log says not found,
     /// not that the grant said no.
     pub const NOT_FOUND: &str = "notFound";
+    /// A direct press of a view's send button named a line other than the one the view declares now: it changed
+    /// after the window showed it, so nothing is sent.
+    pub const CHANGED: &str = "changed";
 }
 
 /// Why a sign-in (`host.oauth.authorize`, `refresh`) failed: the error's `reason`.

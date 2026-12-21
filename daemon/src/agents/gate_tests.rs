@@ -640,6 +640,29 @@ fn a_refused_typed_line_refuses_the_send() {
     assert!(line.writes().is_empty());
 }
 
+/// A minted send types only the line its view's backend gave with it: another, or none for one given, is bad params
+/// and keeps the id for the right send; a view that gave none takes none.
+#[test]
+fn a_minted_send_types_only_the_line_its_backend_gave() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let with = |id: &SendId, typed: Option<&str>| SendRequest {
+        send: Some(id.clone()),
+        typed: typed.map(str::to_string),
+        ..from_view("notes", "x")
+    };
+    let given = "please address each one.";
+    let id = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.mint_typed(&id, Some(given.into()));
+    assert_eq!(gate.send(with(&id, Some("something else")), &anywhere), Err(BadSend::TypedNotGiven));
+    assert_eq!(gate.send(with(&id, None), &anywhere), Err(BadSend::TypedNotGiven));
+    assert_eq!(gate.send(with(&id, Some(given)), &anywhere).map(|s| s.refused), Ok(None), "the id was kept for it");
+    let plain = gate.mint(ConnectionId(3), PlacementId(5));
+    assert_eq!(gate.send(with(&plain, Some("x")), &anywhere), Err(BadSend::TypedNotGiven));
+    assert_eq!(gate.send(with(&plain, None), &anywhere).map(|s| s.refused), Ok(None));
+}
+
 /// Only a view's send carries a typed line, and never an empty one: bad params, not a refusal.
 #[test]
 fn a_typed_line_only_on_a_view_s_send() {

@@ -608,7 +608,7 @@ fn a_views_send_default_reaches_the_client() {
     let w = world();
     let may = || crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
     record_with(&w.d, &[&w.p], may());
-    let tab = SendTo::Terminal(TerminalId(3));
+    let tab = SendTo::terminal(TerminalId(3));
     let opened =
         w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
     let id = opened.unwrap().placement;
@@ -623,7 +623,7 @@ fn a_views_send_default_reaches_the_client() {
     };
     w.views.set(set(Some("Notes"), None)).unwrap();
     assert_eq!(info(), Some(tab), "words alone leave it");
-    let new_tab = SendTo::NewTab { agent: "qa".into(), model: None };
+    let new_tab = SendTo::new_tab("qa", None);
     w.views.set(set(None, Some(Some(new_tab.clone())))).unwrap();
     assert_eq!(info(), Some(new_tab.clone()));
     w.views.set(set(None, Some(None))).unwrap();
@@ -649,8 +649,8 @@ fn a_keyed_re_open_applies_its_send_default() {
     let w = world();
     let may = crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
     record_with(&w.d, &[&w.p], may);
-    let first = SendTo::Terminal(TerminalId(3));
-    let again = SendTo::Terminal(TerminalId(4));
+    let first = SendTo::terminal(TerminalId(3));
+    let again = SendTo::terminal(TerminalId(4));
     let keyed = |send_to: Option<SendTo>, title: Option<&str>| HostViewsOpenParams {
         send_to,
         title: title.map(String::from),

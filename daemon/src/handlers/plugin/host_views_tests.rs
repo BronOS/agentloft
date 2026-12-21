@@ -233,10 +233,19 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
     };
     let offered = |a: &str| a == "qa";
     let listed = |_: &str, m: &str| m == "qa-model-b" || m == "default";
-    let tab = |n| SendTo::Terminal(TerminalId(n));
-    let new = |a: &str, m: Option<&str>| SendTo::NewTab { agent: a.into(), model: m.map(String::from) };
+    let tab = |n| SendTo::terminal(TerminalId(n));
+    let new = |a: &str, m: Option<&str>| SendTo::new_tab(a, m.map(String::from));
     let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered, listed);
-    for ok in [tab(1), new("qa", None), new("qa", Some("qa-model-b")), new("qa", Some("default"))] {
+    let typed = |to: SendTo, line: &str| SendTo { typed: Some(line.into()), ..to };
+    let line = "These are my notes on the reply above; please address each one.";
+    for ok in [
+        tab(1),
+        new("qa", None),
+        new("qa", Some("qa-model-b")),
+        new("qa", Some("default")),
+        typed(tab(1), line),
+        typed(new("qa", None), line),
+    ] {
         assert!(check(&ok, true).is_ok(), "{ok:?}");
     }
     let long = "q".repeat(129);
@@ -251,6 +260,11 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         (new("qa", Some("")), true, "1 to 128"),
         (new("qa", Some(&long)), true, "1 to 128"),
         (new("qa", Some("qa-model-z")), true, "does not list the model"),
+        (typed(tab(1), ""), true, "typed line is empty"),
+        (typed(tab(1), "/compact"), true, "typed line starts with"),
+        (typed(new("qa", None), "see @x"), true, "typed line holds an @"),
+        (typed(tab(1), "two\nlines"), true, "typed line holds a control"),
+        (typed(tab(1), &"x".repeat(201)), true, "typed line is over 200"),
     ];
     for (to, may, why) in refused {
         let e = check(&to, may).expect_err(why);
