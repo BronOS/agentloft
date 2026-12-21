@@ -659,8 +659,23 @@ fn a_minted_send_types_only_the_line_its_backend_gave() {
     assert_eq!(gate.send(with(&id, None), &anywhere), Err(BadSend::TypedNotGiven));
     assert_eq!(gate.send(with(&id, Some(given)), &anywhere).map(|s| s.refused), Ok(None), "the id was kept for it");
     let plain = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.mint_typed(&plain, None);
     assert_eq!(gate.send(with(&plain, Some("x")), &anywhere), Err(BadSend::TypedNotGiven));
     assert_eq!(gate.send(with(&plain, None), &anywhere).map(|s| s.refused), Ok(None));
+}
+
+/// A minted id is spent only once its view's backend has answered with the text (and line): before that, a send under
+/// it is an unknown send, and the id stays for the send after the answer.
+#[test]
+fn a_minted_id_is_spent_only_after_its_backend_answered() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let with = |id: &SendId| SendRequest { send: Some(id.clone()), typed: None, ..from_view("notes", "x") };
+    let id = gate.mint(ConnectionId(3), PlacementId(5));
+    assert_eq!(gate.send(with(&id), &anywhere), Err(BadSend::UnknownSend), "before the backend's answer");
+    gate.mint_typed(&id, None);
+    assert_eq!(gate.send(with(&id), &anywhere).map(|s| s.refused), Ok(None));
 }
 
 /// Only a view's send carries a typed line, and never an empty one: bad params, not a refusal.
@@ -872,6 +887,7 @@ fn an_unsent_minted_id_is_dropped_and_its_plugin_told() {
     };
 
     let by_person = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.mint_typed(&by_person, None);
     gate.cancel(&by_person, None);
     assert_eq!(told(&by_person), heard(), "the person closed the popover");
     assert_eq!(gate.send(send(&by_person), &anywhere), Err(BadSend::UnknownSend));
@@ -883,11 +899,13 @@ fn an_unsent_minted_id_is_dropped_and_its_plugin_told() {
     assert_eq!(told(&by_plugin), heard(), "its placement's plugin");
 
     let late = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.mint_typed(&late, None);
     fake.later(Duration::from_secs(601));
     assert_eq!(gate.send(send(&late), &anywhere), Err(BadSend::UnknownSend));
     assert_eq!(told(&late), heard(), "not used in time");
 
     let first = gate.mint(ConnectionId(3), PlacementId(5));
+    gate.mint_typed(&first, None);
     for _ in 0..64 {
         gate.mint(ConnectionId(3), PlacementId(5));
     }
@@ -910,6 +928,7 @@ fn a_text_in_a_tab_the_end_took_away_is_settled() {
     });
     let placement = PlacementId(5);
     let id = gate.mint(ConnectionId(3), placement);
+    gate.mint_typed(&id, None);
     let s = SendRequest {
         terminal: T,
         text: "for run 1".into(),
@@ -968,6 +987,7 @@ fn a_view_s_send_tells_its_plugin_after_the_view_closed() {
     gate.report(T, 1, adapter(S::Busy));
     let placement = PlacementId(5);
     let id = gate.mint(ConnectionId(3), placement);
+    gate.mint_typed(&id, None);
     let s = SendRequest {
         terminal: T,
         text: "notes".into(),
@@ -1185,6 +1205,7 @@ fn a_minted_id_is_used_once_by_its_own_connection() {
     fake.agent_at(T, "p1", &[]);
     let placement = PlacementId(5);
     let id = gate.mint(ConnectionId(3), placement);
+    gate.mint_typed(&id, None);
     let with = |conn: u32, placement: Option<PlacementId>| SendRequest {
         terminal: T,
         text: "x".into(),

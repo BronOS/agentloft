@@ -345,7 +345,8 @@ pub struct AgentsSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send: Option<SendId>,
-    /// One line typed after the text, before its Enter: the view's, as the person saw it in the picker. Only with
+    /// One line typed after the text, before its Enter: the owner's client's own words, set by the popover or a press
+    /// (the view's line, as the person saw it). Only with
     /// `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
     /// not starting with a space or a refused sign: else the send is refused, its text with it. With `send` it is the
     /// line `agents.sendText` gave under that id, or absent when it gave none: else bad params.
