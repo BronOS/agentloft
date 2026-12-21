@@ -25,11 +25,11 @@ const more = () => screen.getByRole('button', { name: 'Choose where to send' })
 
 describe('the view’s Send to button', () => {
   it('to its tab: names it, with the full words in its title, and a press sends there', () => {
-    const s = rig({ terminal: { terminal: 1 } })
+    const s = rig({ terminal: 1 })
     expect(main().textContent).toContain('Send to webhooks retry backoff and the dead letter queue')
     expect(main().title).toContain('Send to webhooks retry backoff and the dead letter queue')
     fireEvent.click(main())
-    expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: { terminal: 1 } })
+    expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1 })
   })
 
   it('to a new tab: names the agent, and a press sends there', () => {
@@ -40,22 +40,22 @@ describe('the view’s Send to button', () => {
   })
 
   it('its tab gone: reads Send to… and opens the picker, sending nothing', () => {
-    const s = rig({ terminal: { terminal: 9 } })
+    const s = rig({ terminal: 9 })
     expect(main().textContent).toBe('Send to…')
     fireEvent.click(main())
     expect(s.press).not.toHaveBeenCalled()
-    expect(s.pick).toHaveBeenCalledWith(7, 'Reply', { terminal: { terminal: 9 } })
+    expect(s.pick).toHaveBeenCalledWith(7, 'Reply', { terminal: 9 })
   })
 
   it('▾ opens the picker for the view', () => {
-    const s = rig({ terminal: { terminal: 1 } })
+    const s = rig({ terminal: 1 })
     fireEvent.click(more())
-    expect(s.pick).toHaveBeenCalledWith(7, 'Reply', { terminal: { terminal: 1 } })
+    expect(s.pick).toHaveBeenCalledWith(7, 'Reply', { terminal: 1 })
   })
 
   it('both parts are disabled while a press is in flight', async () => {
     let done: (() => void) | null = null
-    const s = rig({ terminal: { terminal: 1 } }, () => new Promise<void>((r) => (done = r)))
+    const s = rig({ terminal: 1 }, () => new Promise<void>((r) => (done = r)))
     fireEvent.click(main())
     expect(main().getAttribute('aria-disabled')).toBe('true')
     expect(more().getAttribute('aria-disabled')).toBe('true')

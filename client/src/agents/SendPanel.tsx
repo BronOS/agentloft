@@ -175,7 +175,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   const ordered = orderTargets(p.targets, p.preselect)
   const kinds = p.kinds ?? []
   const dfltNew = p.dflt && 'newTab' in p.dflt ? p.dflt.newTab : null
-  const dfltTab = p.dflt && 'terminal' in p.dflt ? p.dflt.terminal.terminal : null
+  const dfltTab = p.dflt && 'terminal' in p.dflt ? p.dflt.terminal : null
   // Rows by key: `tab:<terminal>` for an open agent tab, `new:<agent>` for a new tab.
   // Send goes only to the row the person sees checked: the view's default, else the first agent that can take the
   // text, fixed as the pick once shown, or the one they pick. It never moves to another on its own: when that one

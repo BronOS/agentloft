@@ -12,7 +12,7 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
   const split = useContext(SendSplit)
   const [busy, setBusy] = useState(false)
   if (!split) return null
-  const tab = 'terminal' in sendTo ? (split.targets.find((t) => t.terminal === sendTo.terminal.terminal) ?? null) : null
+  const tab = 'terminal' in sendTo ? (split.targets.find((t) => t.terminal === sendTo.terminal) ?? null) : null
   const kind = 'newTab' in sendTo ? (split.kinds.find((k) => k.agent === sendTo.newTab.agent) ?? null) : null
   const newLabel = 'newTab' in sendTo ? (kind?.label ?? sendTo.newTab.agent) : ''
   const gone = 'terminal' in sendTo && !tab

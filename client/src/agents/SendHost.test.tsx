@@ -338,7 +338,7 @@ describe('a new tab from the picker', () => {
 describe('the view’s Send to button', () => {
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
-    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(r.calls).toEqual([
       { method: 'agents.sendText', params: { placement: 7 } },
       { method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } },
@@ -350,7 +350,7 @@ describe('the view’s Send to button', () => {
 
   it('to a working tab: says it is queued', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
-    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 3 } }))
+    await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
     expect(toasts).toEqual([{ text: 'Queued for rate limiter: it goes in once the agent waits', error: false }])
   })
 
@@ -365,7 +365,7 @@ describe('the view’s Send to button', () => {
 
   it('a backend with no text: toasts why, and sends nothing', async () => {
     const r = rig({ 'agents.sendText': new ProtocolError('refused', 'Add a note first') })
-    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText'])
     expect(toasts).toHaveLength(1)
     expect(toasts[0]!.text).toContain('Add a note first')
@@ -374,7 +374,7 @@ describe('the view’s Send to button', () => {
 
   it('a refusal is told with why', async () => {
     const r = rig({ 'agents.sendText': { text: '/x', send: 's8' }, 'agents.send': { send: 's8' } })
-    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'refused', reason: 'prefix' })
     expect(toasts).toHaveLength(1)
     expect(toasts[0]!.text).toContain('Refused')
@@ -383,7 +383,7 @@ describe('the view’s Send to button', () => {
 
   it('▾ opens the picker for the view with its default tab checked, past the page’s limit', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
-    for (let i = 0; i < 6; i++) act(() => r.split().pick(7, 'Reply', { terminal: { terminal: 3 } }))
+    for (let i = 0; i < 6; i++) act(() => r.split().pick(7, 'Reply', { terminal: 3 }))
     await flush()
     expect((screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByRole('radio', { name: /rate limiter/ }).closest('label')!.textContent).toContain('this view’s tab')
@@ -391,7 +391,7 @@ describe('the view’s Send to button', () => {
 
   it('its default tab gone: the picker opens with nothing checked', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
-    act(() => r.split().pick(7, 'Reply', { terminal: { terminal: 99 } }))
+    act(() => r.split().pick(7, 'Reply', { terminal: 99 }))
     await flush()
     expect(screen.getAllByRole('radio').some((x) => (x as HTMLInputElement).checked)).toBe(false)
   })
@@ -426,7 +426,7 @@ describe('what a page may ask', () => {
   it('a tab with the person’s draft is told as queued', async () => {
     const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
-    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
   })
 })

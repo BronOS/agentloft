@@ -426,7 +426,7 @@ describe('a view’s Send to button', () => {
     </SendSplit.Provider>
   )
   it('is in the header when the view has a default', () => {
-    inWindow(ui, { views: [view(5, { sendTo: { terminal: { terminal: 1 } } })] })
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: 1 } })] })
     expect(screen.getByRole('button', { name: 'Choose where to send' })).toBeTruthy()
   })
   it('is not there without a default', () => {
@@ -434,7 +434,7 @@ describe('a view’s Send to button', () => {
     expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
   })
   it('is never in a guest’s window', () => {
-    inWindow(ui, { views: [view(5, { sendTo: { terminal: { terminal: 1 } } })], guest: true })
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: 1 } })], guest: true })
     expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
   })
 })
