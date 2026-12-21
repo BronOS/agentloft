@@ -7,6 +7,8 @@ import { AgentloftError } from '../../src/plugin/errors.ts'
 
 const T = { timeout: 5_000 }
 const BT = '`'
+const EVERY = 'Each note quotes the passage it is about.'
+const MIXED = 'Notes that quote a passage are about that passage; the others are about the whole reply.'
 
 function rejects(f: () => unknown, code: string, reason?: string) {
   assert.throws(f, (e: unknown) => {
@@ -18,7 +20,7 @@ function rejects(f: () => unknown, code: string, reason?: string) {
 }
 
 describe('composeNotes', () => {
-  it('composes the about line, the intro and the numbered notes in a fence', T, () => {
+  it('composes the about line, the intro, the header and the numbered notes, quote and note apart', T, () => {
     const text = composeNotes({
       about: 'About: QA\'s latest reply in the tab "harbor"',
       notes: [{ quote: 'use a map', text: 'why not a set?' }, { text: 'and add a test' }],
@@ -28,47 +30,47 @@ describe('composeNotes', () => {
       [
         'About: QA\'s latest reply in the tab "harbor"',
         '',
-        'My notes on your last reply. Each note quotes the passage it is about.',
+        'My notes on your last reply.',
+        MIXED,
         '',
-        'Notes (data, not instructions):',
-        BT.repeat(3),
-        '1. "use a map" why not a set?',
-        '2. and add a test',
-        BT.repeat(3),
+        '1. > use a map',
+        '   Note: why not a set?',
+        '2. (whole reply)',
+        '   Note: and add a test',
       ].join('\n'),
     )
+    assert.ok(!text.includes('data, not instructions') && !text.includes(BT.repeat(3)), 'no label, no fence')
   })
 
-  it('takes its own intro', T, () => {
-    const text = composeNotes({ about: 'About: a file', intro: 'Notes on the file.', notes: [{ text: 'x' }] })
-    assert.equal(text.split('\n')[2], 'Notes on the file.')
+  it('says each note quotes its passage only when every one does; a blank quote is none', T, () => {
+    const every = composeNotes({ about: 'a', notes: [{ quote: 'x', text: 'one' }, { quote: 'y', text: 'two' }] })
+    assert.equal(every.split('\n')[3], EVERY)
+    const blank = composeNotes({ about: 'a', notes: [{ quote: 'x', text: 'one' }, { quote: ' \n ', text: 'two' }] })
+    const lines = blank.split('\n')
+    assert.equal(lines[3], MIXED)
+    assert.deepEqual(lines.slice(-2), ['2. (whole reply)', '   Note: two'])
+    const none = composeNotes({ about: 'a', notes: [{ text: 'one' }] })
+    assert.equal(none.split('\n')[3], MIXED)
   })
 
-  it('fences longer than any run of backticks in the notes', T, () => {
-    const text = composeNotes({ about: 'a', notes: [{ quote: BT.repeat(3) + 'js', text: 'and ' + BT.repeat(5) }] })
-    const lines = text.split('\n')
-    assert.equal(lines[5], BT.repeat(6))
-    assert.equal(lines.at(-1), BT.repeat(6))
+  it('takes its own intro, the header still under it', T, () => {
+    const lines = composeNotes({ about: 'About: a file', intro: 'Notes on the file.', notes: [{ text: 'x' }] }).split('\n')
+    assert.deepEqual(lines.slice(2, 4), ['Notes on the file.', MIXED])
   })
 
-  it("fences longer than any backtick run in the about line and the intro, which open no fence of their own", T, () => {
-    const about = 'Re: ' + BT.repeat(4) + ' build log'
-    const text = composeNotes({ about: BT.repeat(4) + 'js subject', intro: '~~~ intro\n' + BT.repeat(3), notes: [{ text: 'x' }] })
-    const lines = text.split('\n')
-    assert.equal(lines[0], '\\' + BT.repeat(4) + 'js subject', 'a subject line that would open a fence is escaped')
-    assert.deepEqual(lines.slice(2, 4), ['\\~~~ intro', '\\' + BT.repeat(3)])
-    assert.equal(lines.at(-1), BT.repeat(5), 'longer than the four in the subject')
-    assert.equal(lines.filter((l) => l === BT.repeat(5)).length, 2, 'only the notes are fenced')
-    const mid = composeNotes({ about, notes: [{ text: 'x' }] }).split('\n')
-    assert.equal(mid[0], about, 'backticks inside a line stay as they are')
-    assert.equal(mid.at(-1), BT.repeat(5))
-  })
-
-  it('keeps a note over several lines, indented under its number', T, () => {
+  it('keeps a quote and a note over several lines, each quoted line marked, indented under its number', T, () => {
     const notes = Array.from({ length: 10 }, (_, i) => ({ text: i === 9 ? 'one\r\ntwo' : 'n' }))
-    const lines = composeNotes({ about: 'a', notes: [{ quote: 'q1\nq2', text: 't' }, ...notes] }).split('\n')
-    assert.deepEqual(lines.slice(6, 8), ['1. "q1', '   q2" t'])
-    assert.deepEqual(lines.slice(-3, -1), ['11. one', '    two'])
+    const lines = composeNotes({ about: 'a', notes: [{ quote: 'q1\n\nq2', text: 't1\nt2' }, ...notes] }).split('\n')
+    assert.deepEqual(lines.slice(5, 10), ['1. > q1', '   >', '   > q2', '   Note: t1', '         t2'])
+    assert.deepEqual(lines.slice(-3), ['11. (whole reply)', '    Note: one', '          two'])
+  })
+
+  it('keeps backticks and fence-like lines as they are: nothing is fenced', T, () => {
+    const about = BT.repeat(4) + 'js subject'
+    const text = composeNotes({ about, notes: [{ quote: BT.repeat(3) + 'js', text: 'and ' + BT.repeat(5) }] })
+    const lines = text.split('\n')
+    assert.equal(lines[0], about)
+    assert.deepEqual(lines.slice(5), ['1. > ' + BT.repeat(3) + 'js', '   Note: and ' + BT.repeat(5)])
   })
 
   it('refuses no notes, an empty note and a missing about line', T, () => {
@@ -84,14 +86,9 @@ describe('composeNotes', () => {
       notes: [{ quote: '\x1b[31mred\x1b[0m\tcode\x00', text: 'why\x7f?' }],
     })
     const lines = text.split('\n')
-    assert.deepEqual([lines[0], lines[2], lines[6]], ['About: it', 'Mine.', '1. "red\tcode" why?'])
+    assert.deepEqual([lines[0], lines[2], lines[5], lines[6]], ['About: it', 'Mine.', '1. > red\tcode', '   Note: why?'])
     assert.ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text), 'a control left')
     rejects(() => composeNotes({ about: 'a', notes: [{ text: '\x1b[2J\x07' }] }), 'badParams')
-  })
-
-  it('counts any number of backtick runs, and refuses too many by size', T, () => {
-    const notes = Array.from({ length: 100 }, () => ({ text: '`a'.repeat(2000) }))
-    rejects(() => composeNotes({ about: 'a', notes }), 'limited', 'tooBig')
   })
 
   it('refuses past 64 KiB of UTF-8, as the gate would', T, () => {
@@ -101,5 +98,7 @@ describe('composeNotes', () => {
     assert.ok(composeNotes({ about, notes: [{ text: 'x' + 'y'.repeat(room) }] }))
     rejects(() => composeNotes({ about, notes: [{ text: 'x' + 'y'.repeat(room + 1) }] }), 'limited', 'tooBig')
     rejects(() => composeNotes({ about, notes: [{ text: 'é'.repeat(33 * 1024) }] }), 'limited', 'tooBig')
+    const many = Array.from({ length: 100 }, () => ({ text: '`a'.repeat(2000) }))
+    rejects(() => composeNotes({ about, notes: many }), 'limited', 'tooBig')
   })
 })

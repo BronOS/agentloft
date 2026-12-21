@@ -233,10 +233,14 @@ await view.setSendTo(null) // no default: the button goes
   open.
 - Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
   one is checked as at a first open and replaces the default; left out, the default stays.
-- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
-  the notes (`{ quote?, text }`) numbered inside a fence no note can close. Control characters other than tab and
-  newline (a terminal's colour codes in a copied passage, say) are taken out of every part, so the gate never refuses
-  the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
+- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro
+  ("My notes on your last reply." by default), a line saying what the notes are about ("Each note quotes the passage it
+  is about." when every note quotes one, else "Notes that quote a passage are about that passage; the others are about
+  the whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `)
+  then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's later lines are
+  indented under its number. Pair it with a typed line (`onSendText` answering `{ text, typed }`) so the agent reads
+  the notes as the person's own request. Control characters other than tab and newline (a terminal's colour codes in a
+  copied passage, say) are taken out of every part, so the gate never refuses the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
   `tooBig`), as the gate would.
 
 ## Writing an adapter
