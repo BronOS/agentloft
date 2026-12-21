@@ -61,7 +61,7 @@ describe('composeNotes', () => {
   it('keeps a quote and a note over several lines, each quoted line marked, indented under its number', T, () => {
     const notes = Array.from({ length: 10 }, (_, i) => ({ text: i === 9 ? 'one\r\ntwo' : 'n' }))
     const lines = composeNotes({ about: 'a', notes: [{ quote: 'q1\n\nq2', text: 't1\nt2' }, ...notes] }).split('\n')
-    assert.deepEqual(lines.slice(5, 10), ['1. > q1', '   >', '   > q2', '   Note: t1', '         t2'])
+    assert.deepEqual(lines.slice(5, 10), ['1. > q1', '   > ', '   > q2', '   Note: t1', '         t2'])
     assert.deepEqual(lines.slice(-3), ['11. (whole reply)', '    Note: one', '          two'])
   })
 
@@ -89,6 +89,24 @@ describe('composeNotes', () => {
     assert.deepEqual([lines[0], lines[2], lines[5], lines[6]], ['About: it', 'Mine.', '1. > red\tcode', '   Note: why?'])
     assert.ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text), 'a control left')
     rejects(() => composeNotes({ about: 'a', notes: [{ text: '\x1b[2J\x07' }] }), 'badParams')
+  })
+
+  it('keeps an empty quoted line as "> " and a blank note line empty, never spaces alone', T, () => {
+    const lines = composeNotes({ about: 'a', notes: [{ quote: 'q1\n\nq2', text: 't1\n\nt2' }] }).split('\n')
+    assert.deepEqual(lines.slice(5), ['1. > q1', '   > ', '   > q2', '   Note: t1', '', '         t2'])
+  })
+
+  it('trims what a caller leaves around a quote and a note: blank lines at the ends, spaces at line ends', T, () => {
+    const notes = [{ quote: '\n  \n  keep indent  \nnext\t\n\n', text: '  \n  say this  \n' }]
+    const lines = composeNotes({ about: '  About: a  ', notes }).split('\n')
+    assert.equal(lines[0], 'About: a')
+    assert.deepEqual(lines.slice(5), ['1. >   keep indent', '   > next', '   Note: say this'])
+  })
+
+  it('takes a terminal sequence out whole, its 7-bit and 8-bit forms and a title one', T, () => {
+    const quote = 'a\x1b]0;title\x07b\x1b]8;;http://x\x1b\\c\x9b31md\x1b(Be'
+    const lines = composeNotes({ about: 'a', notes: [{ quote, text: 'x' }] }).split('\n')
+    assert.equal(lines[5], '1. > abcde')
   })
 
   it('refuses past 64 KiB of UTF-8, as the gate would', T, () => {

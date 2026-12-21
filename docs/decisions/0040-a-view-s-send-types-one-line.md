@@ -13,7 +13,7 @@ instructions" label around them said the same. Typing the whole text instead is 
 ## Decision
 - **One typed line.** A send may carry `typed`, one line the gate types after the pasted text and before its Enter, in
   the same write under the viewers lock after the draft check. The agent reads the line as the person's own words and
-  the paste as what it refers to ("These are my notes on your reply above; please address each one.").
+  the paste as what it refers to ("These are my notes on the reply above; please address each one.").
 - **Only a view's Send to agent.** The line comes from the page's `sendToAgent` or the backend's `onSendText` answer,
   and the person sees it in the popover before Send. `agents.send` takes it only with a placement; `host.agents.send`
   refuses it (bad params), so a backend never speaks as the person unseen. A line the backend gave is kept with the

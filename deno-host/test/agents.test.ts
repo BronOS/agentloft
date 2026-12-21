@@ -388,6 +388,20 @@ test("a_backend_s_send_types_no_line", async () => {
   assertEquals([code, h.sent.some((s) => s.method === "host.agents.send")], ["badParams", false]);
 });
 
+test("a_send_s_options_are_an_object", async () => {
+  const h = ctxHost();
+  const codes: string[] = [];
+  for (const options of ["typed", 7, true, ["typed"]]) {
+    try {
+      await h.ctx.agents.send(9 as TerminalId, "hello", options as unknown as Parameters<typeof h.ctx.agents.send>[2]);
+      codes.push("sent");
+    } catch (e) {
+      codes.push((e as { code?: string }).code ?? String(e));
+    }
+  }
+  assertEquals([codes, h.sent.some((s) => s.method === "host.agents.send")], [Array(4).fill("badParams"), false]);
+});
+
 // the real host ----------------------------------------------------------------------------------------------------
 
 test("an adapter plugin answers through the real host", async () => {
