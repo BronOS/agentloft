@@ -1,7 +1,8 @@
 # 0039. The person's turn holds the gate until a turn of theirs has begun and ended; only the answer is exempt
 
 Status: accepted (2026-12-21, Step 3.4 review; the lead's D55 and D56, from security-chloe's and reviewer-uma's first
-round). Amends ADR 0036: its `needsYou` rule and its "person's own submit" rule are replaced by the two below.
+round; D61, from a dry run). Amends ADR 0036: its `needsYou` rule and its "person's own submit" rule are replaced by
+the two below, and Ctrl-U no longer clears the draft bit.
 
 ## Context
 ADR 0036 held the gate from the person's submit until the adapter's next report (3 s with none when no draft was on
@@ -34,6 +35,9 @@ tight in use:
   the line: it sets the bit once a pause ends it or the agent no longer needs the person. Keys after the answer's Enter in the same input (a paste of `1`, Enter, `next`) are typed ahead and set
   the bit. A terminal's reply starts no answer, and the same prompt reported again opens no second one; an adapter
   restarting while the agent needs the person leaves the answer as it was (only `busy` or `waiting` ends it).
+
+- **Ctrl-U clears nothing.** A CLI's Ctrl-U deletes only to the start of the cursor's line, so text may be left on
+  the line: it leaves the draft bit as it is, like the other keys that insert nothing. Only Enter and Ctrl-C clear it.
 
 ## Alternatives
 - **A pasted newline is not a submit** (not chosen): a paste the CLI does submit would then let a text in during the

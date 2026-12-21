@@ -222,7 +222,7 @@ A terminal runs an argv (no shell) or the login shell. Where it sits (tab, pane,
 not a kind.
 
 **The draft bit (ADRs 0036, 0039)** replaces v1's sticky `typed` for agent tabs. It belongs to the run and starts clear.
-The person's keys set it with printable text or a paste, clear it with Enter, Ctrl-C or Ctrl-U, and leave it as it is
+The person's keys set it with printable text or a paste, clear it with Enter or Ctrl-C, and leave it as it is
 with Esc, arrows, function keys and other keys that insert nothing; the terminal's own replies (focus, mouse, cursor
 position, device attributes, OSC and DCS answers) change nothing, and while the agent is `needsYou` the first burst of
 the person's keys answers it and leaves the bit as it is (ADR 0039). A send waits while it is set and goes in once it is

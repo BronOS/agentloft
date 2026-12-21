@@ -80,8 +80,8 @@ pub fn paste(text: &str) -> Vec<u8> {
     out
 }
 
-/// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter, Ctrl-C and
-/// Ctrl-U clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, another control, Alt with a
+/// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter and Ctrl-C
+/// clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, Ctrl-U, another control, Alt with a
 /// key) leaves it as it was, as does a terminal's reply (focus, a mouse report, the cursor's position, device
 /// attributes, an OSC or DCS answer). A reply cut across two chunks is kept until it ends; inside a paste every byte
 /// is text. Enter, and a paste with a newline, submit (see [`Keys::submitted`]).
@@ -105,7 +105,8 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// What one key does to the draft: set it, clear it, or nothing.
 fn key_effect(key: &[u8]) -> Option<bool> {
     match key {
-        b"\r" | b"\x03" | b"\x15" => Some(false),
+        // Ctrl-U clears nothing: a CLI deletes only to the start of the cursor's line, and text may be left.
+        b"\r" | b"\x03" => Some(false),
         [b] if *b >= 0x20 && *b != 0x7f => Some(true),
         k if k == PASTE_START => Some(true),
         _ => None,
