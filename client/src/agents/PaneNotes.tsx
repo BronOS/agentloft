@@ -2,7 +2,7 @@
 // does. The owner's only: a guest is told no reason and sees no queue.
 
 import type { Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { toast } from '../ui/toast.tsx'
@@ -13,9 +13,12 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
   const a = tab.agent
   const queued = guest ? 0 : (a?.queued ?? 0)
   const [queue, setQueue] = useState<QueuedText[] | null>(null)
-  // The waiting texts are asked for only while some wait, and again when their number changes.
+  // The connection: a window drawn before it connects asks once it is connected, and again on each new one.
+  const onClient = useCallback((cb: () => void) => session.onClient(cb), [session])
+  const client = useSyncExternalStore(onClient, () => session.client)
+  // The waiting texts are asked for only while some wait, and again when their number changes or a connection comes.
   useEffect(() => {
-    if (!queued) return
+    if (!queued || !client) return
     let live = true
     session.call('agents.queue', { terminal: tab.terminal }).then(
       (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind === 'you' ? 'you' : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
@@ -24,7 +27,7 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
     return () => {
       live = false
     }
-  }, [session, tab.terminal, queued])
+  }, [session, client, tab.terminal, queued])
   if (guest || !a) return null
   const call = <M extends keyof Methods>(method: M, params: Methods[M]['params'], done?: string) =>
     void session.call(method, params).then(

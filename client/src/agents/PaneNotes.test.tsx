@@ -43,6 +43,25 @@ describe('an agent pane’s notices', () => {
     expect(r.calls.at(-1)).toEqual({ method: 'agents.clear', params: { terminal: 4 } })
   })
 
+  it('texts waiting when the window has no connection yet: asked for again once it connects', async () => {
+    let connected = false
+    const r = renderInApp(<PaneNotes tab={t({ queued: 2 })} project="p1" />, {
+      answer: (m) => {
+        if (!connected) throw new Error('not connected to agentloft')
+        return m === 'agents.queue'
+          ? { queued: [{ send: 's1', from: { kind: 'plugin', plugin: 'mail', name: 'Mail' }, preview: 'Deploy moved' }, { send: 's2', from: { kind: 'you' }, preview: 'Rebase' }] }
+          : undefined
+      },
+    })
+    await flush()
+    expect(document.body.textContent).not.toContain('Deploy moved')
+    connected = true
+    act(() => r.setClient('new'))
+    await flush()
+    expect(document.body.textContent).toContain('From Mail: “Deploy moved”')
+    expect(document.body.textContent).toContain('From you: “Rebase”')
+  })
+
   it('asks for no queue when nothing waits', async () => {
     const r = renderInApp(<PaneNotes tab={t()} project="p1" />, { live: true })
     await flush()
