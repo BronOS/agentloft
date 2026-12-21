@@ -363,6 +363,8 @@ function createView(env) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         acts.delete(id);
+        out({ t: "cancel", id }, 0).catch(() => {
+        });
         reject(new AgentloftError("timeout", `${a.kind} had no answer in ${ms} ms`));
       }, ms);
       timer.unref?.();

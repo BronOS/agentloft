@@ -97,6 +97,8 @@ type Outgoing =
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
+  /** An act past its deadline: the window drops it (closes its popover or notice), so it never goes through after. */
+  | { t: 'cancel'; id: number }
 
 /** What the window does for the page: open a link, copy text, or open the "Send to agent" popover. */
 type Act =
@@ -366,6 +368,8 @@ export function createView(env: Env): View {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         acts.delete(id)
+        // The page has said it failed: the window must not still do it.
+        out({ t: 'cancel', id }, 0).catch(() => {})
         reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
       }, ms)
       // A deadline alone keeps nothing running (Node's timers can say so; a browser's need not).

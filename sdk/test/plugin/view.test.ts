@@ -387,6 +387,13 @@ describe('the page module', () => {
     t.mock.timers.tick(1)
     await assert.rejects(copy, timedOut)
     await assert.rejects(send, timedOut)
+    const cancels = [await h.next(), await h.next()]
+    assert.deepEqual(
+      cancels.map((m) => m['t']),
+      ['cancel', 'cancel'],
+      'the window is told to drop both, so neither goes through after',
+    )
+    assert.ok(cancels.some((m) => m['id'] === s['id']))
     h.send({ t: 'done', id: s['id'] })
     await flush()
     h.close()
