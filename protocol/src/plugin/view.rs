@@ -23,7 +23,7 @@ pub enum Backend {
 #[serde(rename_all = "camelCase")]
 pub enum SendTo {
     /// An agent's tab, by its terminal: the one the view was opened from.
-    Terminal { terminal: TerminalId },
+    Terminal(TerminalId),
     /// A new tab of this agent (an adapter's agent id), in the view's project.
     #[serde(rename_all = "camelCase")]
     NewTab {
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn send_to_round_trips() {
         let cases = [
-            (SendTo::Terminal { terminal: TerminalId(7) }, serde_json::json!({"terminal": {"terminal": 7}})),
+            (SendTo::Terminal(TerminalId(7)), serde_json::json!({"terminal": 7})),
             (
                 SendTo::NewTab { agent: "qa".into(), model: Some("m".into()) },
                 serde_json::json!({"newTab": {"agent": "qa", "model": "m"}}),
@@ -780,8 +780,8 @@ mod tests {
         let parse = |s: &str| serde_json::from_str::<HostViewsSetParams>(s).unwrap().send_to;
         assert_eq!(parse(r#"{"placement":1}"#), None);
         assert_eq!(parse(r#"{"placement":1,"sendTo":null}"#), Some(None));
-        let to = SendTo::Terminal { terminal: TerminalId(2) };
-        assert_eq!(parse(r#"{"placement":1,"sendTo":{"terminal":{"terminal":2}}}"#), Some(Some(to.clone())));
+        let to = SendTo::Terminal(TerminalId(2));
+        assert_eq!(parse(r#"{"placement":1,"sendTo":{"terminal":2}}"#), Some(Some(to.clone())));
         let back = |send_to| {
             serde_json::to_value(HostViewsSetParams {
                 placement: PlacementId(1),
@@ -794,6 +794,6 @@ mod tests {
         };
         assert_eq!(back(None), serde_json::json!({"placement": 1}));
         assert_eq!(back(Some(None)), serde_json::json!({"placement": 1, "sendTo": null}));
-        assert_eq!(back(Some(Some(to))), serde_json::json!({"placement": 1, "sendTo": {"terminal": {"terminal": 2}}}));
+        assert_eq!(back(Some(Some(to))), serde_json::json!({"placement": 1, "sendTo": {"terminal": 2}}));
     }
 }

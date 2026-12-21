@@ -16,6 +16,15 @@ export interface ViewClosed {
   readonly how: CloseHow
 }
 
+/**
+ * Where a view's notes go by default: the agent tab it was opened from, or a new tab of an agent (an adapter's agent
+ * id, with a model or the agent's own default) in the view's project.
+ * @input
+ */
+export type SendTo =
+  | { readonly terminal: TerminalId }
+  | { readonly newTab: { readonly agent: string; readonly model?: string } }
+
 /** A view the plugin opened (or found with `views.list`). */
 export interface ViewHandle {
   readonly placement: PlacementId
@@ -36,6 +45,8 @@ export interface ViewHandle {
   setBadge(badge: number | string | null, options?: CallOptions): Promise<void>
   /** A short line under the title in the view's frame; `null` clears it. */
   setMeta(meta: string | null, options?: CallOptions): Promise<void>
+  /** Where the view's notes go by default (see `ViewOpenOptions.sendTo`); `null` clears it. */
+  setSendTo(to: SendTo | null, options?: CallOptions): Promise<void>
 }
 
 export interface RevealOptions extends CallOptions {
