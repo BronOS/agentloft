@@ -614,7 +614,7 @@ fn guest_tab(tab: &TabInfo) -> TabInfo {
 }
 
 /// An agent as a guest sees it: which agent, its mark, its model's label and its status. Never its adapter, effort,
-/// notes, queue or whether it is isolated: those are the owner's words. Every field is named, so a new one reaches a
+/// notes, queue, whether it is isolated, the name its opener gave it or which agent opened it: those are the owner's words. Every field is named, so a new one reaches a
 /// guest only by a decision made here.
 fn guest_agent(a: &TabAgent) -> TabAgent {
     let TabAgent {
@@ -629,6 +629,8 @@ fn guest_agent(a: &TabAgent) -> TabAgent {
         why: _,
         queued: _,
         fresh_offer: _,
+        name: _,
+        opened_by: _,
     } = a;
     TabAgent {
         agent: agent.clone(),
@@ -642,6 +644,8 @@ fn guest_agent(a: &TabAgent) -> TabAgent {
         why: None,
         queued: 0,
         fresh_offer: false,
+        name: None,
+        opened_by: None,
     }
 }
 

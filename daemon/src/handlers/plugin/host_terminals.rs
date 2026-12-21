@@ -154,6 +154,7 @@ pub fn register(r: &mut Router<State>) {
                     size: None,
                     colours: Default::default(),
                     cwd,
+                    name: None,
                 };
                 let (t, _) = s.open_at(caller, open)?;
                 if let Some(k) = keyed {

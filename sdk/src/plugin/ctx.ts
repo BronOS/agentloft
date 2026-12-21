@@ -855,6 +855,8 @@ export interface AgentInfo {
    * the program or its adapter set) and for a guest's act.
    */
   readonly title?: string
+  /** The name its opener gave the agent (`open`'s `name`); absent when none was given and for a guest's act. */
+  readonly name?: string
   readonly model?: string
   readonly effort?: string
   readonly status: AgentStatus
@@ -870,6 +872,11 @@ export interface AgentOpenOptions extends ProjectOptions {
   readonly model?: string
   readonly effort?: string
   readonly place?: TerminalPlace
+  /**
+   * The agent's name, shown with it: one line of plain text, at most 64 characters. It never replaces a title the
+   * person gives the tab.
+   */
+  readonly name?: string
 }
 
 /** A text on its way: its outcome comes once, when it is delivered, dropped or refused. */

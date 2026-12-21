@@ -46,7 +46,7 @@ pub(crate) fn origin_from(text: &str) -> AgentOrigin {
 pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<TerminalId, AgentRow>> {
     let mut stmt = c.prepare(
         "SELECT terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at,
-                label, mark
+                label, mark, name
          FROM agents",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -55,13 +55,18 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
             (r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?),
             (r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, Option<String>>(7)?),
             (r.get::<_, u32>(8)?, r.get::<_, Option<u32>>(9)?, r.get::<_, Option<i64>>(10)?),
-            (r.get::<_, Option<String>>(11)?, r.get::<_, Option<String>>(12)?),
+            (r.get::<_, Option<String>>(11)?, r.get::<_, Option<String>>(12)?, r.get::<_, Option<String>>(13)?),
         ))
     })?;
     let mut out = HashMap::new();
     for row in rows {
-        let ((id, adapter, agent), (model, effort), (origin, isolated, session), (run, pid, started_at), (label, mark)) =
-            row?;
+        let (
+            (id, adapter, agent),
+            (model, effort),
+            (origin, isolated, session),
+            (run, pid, started_at),
+            (label, mark, name),
+        ) = row?;
         out.insert(
             TerminalId(id),
             AgentRow {
@@ -76,6 +81,7 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
                 leader: pid.zip(started_at).map(|(pid, started_at)| Leader { pid, started_at }),
                 label,
                 mark,
+                name,
             }
             .fail_closed(),
         );
@@ -155,6 +161,14 @@ pub(super) fn with_agent(
     let ended = !matches!(info.state, agentloft_protocol::TabState::Running);
     let exited = matches!(info.state, agentloft_protocol::TabState::Exited { .. });
     if let Some(agent) = info.agent.as_mut() {
+        // Its opener's name for it, and the agent tab whose act opened it: kept in its row, whatever its run says.
+        if let Some((row, _, _)) = parts.get(&id) {
+            agent.name = row.name.clone();
+            agent.opened_by = match row.origin {
+                crate::access::AgentOrigin::Agent(t) => Some(t),
+                _ => None,
+            };
+        }
         // An exited run that had a session offers a new one beside Run again (which resumes it), whatever its exit.
         let had_session = parts.get(&id).is_some_and(|(row, _, _)| row.session.is_some());
         agent.fresh_offer |= exited && had_session;
@@ -175,13 +189,13 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
     tx.execute(
         "INSERT INTO agents
              (terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at, label,
-              mark)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+              mark, name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT (terminal_id) DO UPDATE SET
              adapter = excluded.adapter, agent = excluded.agent, model = excluded.model, effort = excluded.effort,
              origin_json = excluded.origin_json, isolated = excluded.isolated, session = excluded.session,
              run = excluded.run, pid = excluded.pid, started_at = excluded.started_at, label = excluded.label,
-             mark = excluded.mark",
+             mark = excluded.mark, name = excluded.name",
         params![
             id.0,
             row.adapter.as_ref().map(|p| &p.0),
@@ -196,6 +210,7 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
             row.leader.map(|l| l.started_at),
             row.label,
             row.mark,
+            row.name,
         ],
     )?;
     Ok(())
@@ -315,6 +330,7 @@ mod tests {
             leader: None,
             label: None,
             mark: None,
+            name: None,
         }
     }
 
@@ -354,7 +370,7 @@ mod tests {
         {
             let d = SqlDomains::open(data.path(), clock()).unwrap();
             p = d.add(work.path().to_path_buf()).unwrap().id;
-            id = agent_tab(&d, &p, row(guest.clone(), true));
+            id = agent_tab(&d, &p, AgentRow { name: Some("reviewer".into()), ..row(guest.clone(), true) });
             let mut lifted = d.agent_row(id).unwrap();
             lifted.isolated = false;
             lifted.origin = AgentOrigin::Owner;
@@ -368,6 +384,7 @@ mod tests {
         let kept = d.agent_row(id).unwrap();
         assert!(kept.isolated, "and across a restart");
         assert_eq!(kept.session, SessionId::parse("s-1"));
+        assert_eq!(kept.name.as_deref(), Some("reviewer"), "its opener's name for it too");
         assert_eq!(d.claim(id).unwrap().session, SessionId::parse("s-1"));
         let records = d.terminal_records();
         assert_eq!(

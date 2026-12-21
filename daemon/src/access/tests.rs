@@ -1356,9 +1356,14 @@ fn any_agent() -> impl Strategy<Value = agentloft_protocol::TabAgent> {
             any::<u16>(),
             any::<bool>(),
         ),
+        (prop::option::of("[A-Za-z -]{1,16}"), prop::option::of(1u32..50)),
     )
         .prop_map(
-            |((agent, label, mark, model, status), (isolated, adapter, effort, why, queued, fresh_offer))| TabAgent {
+            |(
+                (agent, label, mark, model, status),
+                (isolated, adapter, effort, why, queued, fresh_offer),
+                (name, opened_by),
+            )| TabAgent {
                 agent: AgentId(agent),
                 label,
                 mark,
@@ -1370,13 +1375,16 @@ fn any_agent() -> impl Strategy<Value = agentloft_protocol::TabAgent> {
                 why,
                 queued,
                 fresh_offer,
+                name,
+                opened_by: opened_by.map(agentloft_protocol::TerminalId),
             },
         )
 }
 
 proptest! {
     /// A guest sees which agent a tab runs, its mark, its model and its status, and nothing else of it: never its
-    /// adapter, effort, notes, queue, fresh-start offer or whether it is isolated.
+    /// adapter, effort, notes, queue, fresh-start offer, whether it is isolated, its opener's name for it or the agent
+    /// that opened it.
     #[test]
     fn a_guest_sees_only_the_agent_s_public_fields(agent in any_agent()) {
         use agentloft_protocol::TabAgent;
@@ -1395,6 +1403,8 @@ proptest! {
             why: None,
             queued: 0,
             fresh_offer: false,
+            name: None,
+            opened_by: None,
         };
         prop_assert_eq!(seen, public);
         let mut plain = tab(1, "p1");

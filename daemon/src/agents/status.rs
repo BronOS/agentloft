@@ -392,6 +392,8 @@ impl Agents {
             why: shown.why.or_else(|| w.gate.held(id)),
             queued: w.gate.queued(id),
             fresh_offer: false,
+            name: None,
+            opened_by: None,
         })
     }
 

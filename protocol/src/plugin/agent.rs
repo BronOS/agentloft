@@ -232,6 +232,10 @@ pub struct AgentSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<String>,
+    /// The agent's name its opener gave it; left out when none was given and for a guest's act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
@@ -281,6 +285,11 @@ pub struct HostAgentsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub place: Option<TerminalPlace>,
+    /// The agent's name, the plugin's word (never the person's title, which it does not replace): one line of plain
+    /// text, at most 64 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 method!(

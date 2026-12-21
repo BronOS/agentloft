@@ -218,6 +218,8 @@ pub struct AgentRow {
     /// The agent's name and mark as its adapter last declared them: shown while that adapter is gone.
     pub label: Option<String>,
     pub mark: Option<String>,
+    /// The name its opener gave the agent (a plugin's, at open): never the person's title.
+    pub name: Option<String>,
 }
 
 /// A run's session leader: its pid and that process's start time, so a pid used again is never taken for it.

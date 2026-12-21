@@ -119,8 +119,12 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
             ("warn", vec![t("Open terminals in your projects; what runs in them runs as you")])
         }
         ProtocolRight::AgentsRead => ("term", vec![t("See your agents, what they are doing and their latest replies")]),
-        ProtocolRight::AgentsOpen => ("warn", vec![t("Start agents in your projects, which use your accounts and act as you")]),
-        ProtocolRight::AgentsSend => ("warn", vec![t("Type instructions into your agents, which act on them as if you asked")]),
+        ProtocolRight::AgentsOpen => {
+            ("warn", vec![t("Start agents in your projects, which use your accounts and act as you")])
+        }
+        ProtocolRight::AgentsSend => {
+            ("warn", vec![t("Type instructions into your agents, which act on them as if you asked")])
+        }
         // Reserved for a later step: a manifest asking for it is refused today, but the words exist.
         ProtocolRight::Rooms => ("link", vec![t("Join your agents' rooms")]),
     }

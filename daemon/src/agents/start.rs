@@ -164,6 +164,8 @@ pub fn at_rest(
         why,
         queued: 0,
         fresh_offer: false,
+        name: None,
+        opened_by: None,
     }
 }
 
@@ -450,7 +452,7 @@ pub async fn open_as(
     by: Identity,
     open: crate::state::Open,
 ) -> Result<(TerminalId, bool), Refused> {
-    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd } = open;
+    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name } = open;
     let crate::ports::Launch::Agent { agent, model, effort } = launch else {
         return Err(Refused::Unavailable("not an agent's launch".into()));
     };
@@ -480,6 +482,7 @@ pub async fn open_as(
         leader: None,
         label: None,
         mark: None,
+        name,
     };
     let launch = crate::ports::Launch::Agent { agent, model: row.model.clone(), effort: row.effort.clone() };
     let title = title.or_else(|| Some(adapter.decl.label.clone()));

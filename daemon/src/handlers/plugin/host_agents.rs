@@ -78,6 +78,7 @@ pub(crate) fn agent_reaches(s: &State, cause: Option<&CallFrom>, terminal: agent
 /// and only those of the main area
 /// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
 /// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
+#[cfg(test)]
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
     summaries_for(s, projects, guest, None)
 }
@@ -118,6 +119,7 @@ fn summaries_for(
                 label: a.label,
                 mark: a.mark,
                 title,
+                name: if guest { None } else { a.name },
                 model: a.model,
                 effort: if guest { None } else { a.effort },
                 status: a.status,
@@ -126,6 +128,21 @@ fn summaries_for(
             })
         })
         .collect()
+}
+
+/// The name a plugin gives an agent it opens, checked as a manifest's label: trimmed, one line of plain text (no
+/// control or invisible character), at most 64 characters.
+fn agent_name(asked: Option<String>) -> Result<Option<String>, HandlerError> {
+    let Some(asked) = asked else { return Ok(None) };
+    let name = asked.trim();
+    let hidden = |c: char| c.is_control() || agentloft_protocol::is_invisible(c);
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(hidden) {
+        return Err(HandlerError(WireError::new(
+            ErrorCode::BadParams,
+            "an agent's name is one line of plain text, at most 64 characters",
+        )));
+    }
+    Ok(Some(name.to_string()))
 }
 
 fn refused(why: &str) -> HandlerError {
@@ -227,6 +244,7 @@ pub fn register(r: &mut Router<State>) {
                 size: None,
                 colours: Default::default(),
                 cwd: None,
+                name: agent_name(p.name)?,
             };
             let (terminal, _) =
                 crate::agents::start::open(s.clone(), &call.identity, call.cause.as_ref(), open).await?;

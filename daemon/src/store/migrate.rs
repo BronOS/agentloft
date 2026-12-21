@@ -35,6 +35,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 9, sql: include_str!("../../migrations/0009_agent_label.sql"), then: None },
     Migration { version: 10, sql: include_str!("../../migrations/0010_view_send_to.sql"), then: None },
     Migration { version: 11, sql: include_str!("../../migrations/0011_project_ask_before_close.sql"), then: None },
+    Migration { version: 12, sql: include_str!("../../migrations/0012_agent_name.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a

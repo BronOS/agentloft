@@ -643,7 +643,16 @@ queued: number,
 /**
  * A resumed run exited within moments: "Start a new session" is the first action.
  */
-freshOffer: boolean, };
+freshOffer: boolean, 
+/**
+ * The agent's name its opener gave it (a plugin, when it opened the tab); absent when none was given. A tab is
+ * named by the person's title, else this, else the program's title, else the agent's label.
+ */
+name?: string, 
+/**
+ * The agent tab whose act opened this one (an agent that ran a plugin's command), so a window can mark it.
+ */
+openedBy?: TerminalId, };
 
 export type SessionId = string;
 
@@ -1087,13 +1096,22 @@ export type AgentSummary = { terminal: TerminalId, project: ProjectId, agent: Ag
  * The title the person gave the tab, kept current when they rename it; left out when they gave none (never a
  * program's or an adapter's title) and for a guest's act.
  */
-title?: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
+title?: string, 
+/**
+ * The agent's name its opener gave it; left out when none was given and for a guest's act.
+ */
+name?: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
 
 export type HostAgentsListParams = { project?: ProjectId, };
 
 export type HostAgentsListResult = { agents: Array<AgentSummary>, };
 
-export type HostAgentsOpenParams = { project?: ProjectId, agent: AgentId, model?: string, effort?: string, place?: TerminalPlace, };
+export type HostAgentsOpenParams = { project?: ProjectId, agent: AgentId, model?: string, effort?: string, place?: TerminalPlace, 
+/**
+ * The agent's name, the plugin's word (never the person's title, which it does not replace): one line of plain
+ * text, at most 64 characters.
+ */
+name?: string, };
 
 export type HostAgentsSendParams = { terminal: TerminalId, text: string, };
 

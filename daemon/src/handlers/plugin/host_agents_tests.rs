@@ -154,6 +154,33 @@ fn an_agent_s_act_reaches_its_own_project_s_main_area_only() {
     assert!(super::agent_reaches(&r.state, None, overlay));
 }
 
+/// The name its opener gave an agent is carried to a plugin, never for a guest's act.
+#[test]
+fn an_agent_carries_its_opener_s_name_but_not_to_a_guest_s_act() {
+    let r = rig(false, Default::default(), Default::default());
+    let row =
+        crate::ports::AgentRow { name: Some("reviewer".into()), ..kept_row(AgentOrigin::Owner, Some("s-1"), 1, None) };
+    kept_tab(&r, row);
+    let projects = [r.p.clone()].into_iter().collect();
+    let owner: Vec<_> = super::summaries(&r.state, &projects, false).into_iter().map(|a| a.name).collect();
+    assert_eq!(owner, [Some("reviewer".to_string())]);
+    let guest: Vec<_> = super::summaries(&r.state, &projects, true).into_iter().map(|a| a.name).collect();
+    assert_eq!(guest, [None]);
+}
+
+/// The name a plugin gives an agent it opens: one line of plain text, at most 64 characters.
+#[test]
+fn an_opened_agent_s_name_is_plain_text() {
+    let ok = |s: Option<&str>| super::agent_name(s.map(String::from)).ok().flatten();
+    assert_eq!(ok(None), None);
+    assert_eq!(ok(Some("reviewer")).as_deref(), Some("reviewer"));
+    assert_eq!(ok(Some("  spaced  ")).as_deref(), Some("spaced"));
+    assert_eq!(ok(Some(&"x".repeat(64))), Some("x".repeat(64)));
+    for bad in ["", "   ", "two\nlines", "tab\there", "rtl\u{202e}x", "zero\u{200b}width", &"x".repeat(65)] {
+        assert!(super::agent_name(Some(bad.to_string())).is_err(), "{bad:?}");
+    }
+}
+
 /// A guest's act opens no agent; a project the plugin is not on in is refused before anything is asked.
 #[tokio::test]
 async fn a_plugin_open_is_refused_for_a_guest_s_act_and_elsewhere() {

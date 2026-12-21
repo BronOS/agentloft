@@ -106,6 +106,7 @@ export function agents(host: Host, router: Router, routes: OutcomeRoutes): Agent
         model: options.model,
         effort: options.effort,
         place: options.place,
+        name: options.name,
       }, options);
       const ended = outcome<TerminalEnded>(
         host,
