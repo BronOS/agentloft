@@ -233,7 +233,8 @@ export function SendHost({
   const onSend = (shown: Asking, terminal: number) => {
     const a = current(shown)
     const target = targets.find((x) => x.terminal === terminal)
-    if (!a || a.text === null || !target) return
+    // Sent already: a second click sends nothing more.
+    if (!a || a.text === null || !target || a.sent) return
     lastTo.current = terminal
     const sent = { ...a, sent: target }
     now.current = sent

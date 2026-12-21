@@ -441,6 +441,17 @@ describe('what a page may ask', () => {
     expect(opened).toBe(1)
   })
 
+  it('a second click on the picker’s Send sends once, until the daemon answers', async () => {
+    const r = rig({ 'agents.send': { send: 's1' } })
+    act(() => void r.ask(7, { text: 'hello', to: 3 }))
+    arm()
+    const send = screen.getByRole('button', { name: 'Send to rate limiter' })
+    fireEvent.click(send)
+    fireEvent.click(send)
+    await flush()
+    expect(r.calls.filter((c) => c.method === 'agents.send')).toHaveLength(1)
+  })
+
   it('a tab with the person’s draft is told as queued', async () => {
     const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
