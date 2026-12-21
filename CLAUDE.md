@@ -20,7 +20,7 @@ the index or a linked folder, `aloft plugin` and plugins' own `aloft` commands, 
 the owner made visible, and the SDK the daemon serves (API 1.0, still the `1.0.0-dev` release). Its Deno measurements
 and build checks are `docs/spikes/step-3.3-deno.md`; writing a plugin is `docs/plugins/guide.md`. It first ran on macOS
 on 2026-12-18 (the Mac checks are in that spike report). Step 3.4 (agents) added agent adapters as plugins (ADRs 0033 to
-0038): the adapter API in plugin API 1.0 (`contributes.agent`, a backend's `agent`, `ctx.agents`, `view.sendToAgent`);
+0040): the adapter API in plugin API 1.0 (`contributes.agent`, a backend's `agent`, `ctx.agents`, `view.sendToAgent`);
 the bundled Claude Code and Codex adapters and the Latest reply plugin (`bundled/`); one status core computes for every
 agent tab; the send gate with its draft bit and an outcome for every send; `aloft hook`; skill folders and a home per
 agent terminal built by core; agents resuming their session after a daemon restart; an agent keeping its origin for the

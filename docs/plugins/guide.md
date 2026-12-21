@@ -153,20 +153,20 @@ const state = await view.request({ q: 'state' })
   only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
-- **Send to agent**: `view.sendToAgent({ text?, typed?, to? })` opens the person's own "Send to agent" popover, where they pick
-  the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
+- **Send to agent**: `view.sendToAgent({ text?, typed?, to? })` opens the person's own "Send to agent" popover, where
+  they pick the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
   (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the
   text reaches the backend (`ctx.views.onSendOutcome`, else `ctx.agents.onSendOutcome`; see Agents), never the page's
   promise. Without `text`, the daemon asks the backend's `ctx.views.onSendText(view, …)` for it, under a send id it
   minted, and the popover shows it read only. `to` only picks the first agent shown; one the person cannot pick is
   ignored. `typed` (only with `text`; from the backend, `onSendText` answers `{ text, typed }`) is one line the gate
   types after the pasted text, before its Enter, so the agent reads it as the person's own words about the text ("These
-  are my notes on the reply above; please address each one."); the popover shows it read only. It is one line of at
-  most 200 characters (counted, never cut), with no control or Unicode format character (bidi, zero-width), no `@`
-  (a CLI's file picker), and not starting with a space, `/`, `!`, `#` or `&`: else `badParams` before the window
-  sees it (a backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then
-  refused (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which
-  the person sees before Send, does.
+  are my notes on the reply above; please address each one."); the popover shows it read only. It is one line of at most
+  200 characters (counted, never cut), with no control or Unicode format character (bidi, zero-width), no `@` (a CLI's
+  file picker), and not starting with a space, `/`, `!`, `#` or `&`: else `badParams` before the window sees it (a
+  backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then refused
+  (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which the person
+  sees before Send, does.
 
 ## Agents
 
@@ -216,8 +216,9 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   only those others (anything else is `notAnAgent`, or no reply); an agent you `open` takes the calling agent's
   origin, and its tab says which agent opened it.
 - **`open({ name })`** names the agent for the person: one line of plain text, at most 64 characters, kept with the
-  agent and listed as `name`. It names the tab while the person has given it no title of their own (their title
-  always wins), and a guest never sees it.
+  agent and listed as `name`. It names the tab while the person has given it no title of their own (their title always
+  wins), and a guest never sees it. The bundled `aloft agent open --name <name>` sets it, and an agent's `aloft agent
+  send` signs each text with its own tab's name (`From the agent in tab "<name>":`).
 - **Limits of an agent's act.** An isolated agent (started from a guest's work, or of no known origin) cannot run a
   plugin's command at all: a guest's agent arrives with `from.guest` set, and one of no known origin is refused
   commands. Any cap on what agents do (opens, sends, rounds between two agents, waits) is yours to keep: the daemon
@@ -258,16 +259,16 @@ await view.setSendTo(null) // no default: the button goes
   open.
 - Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
   one is checked as at a first open and replaces the default; left out, the default stays.
-- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro
-  ("My notes on your last reply." by default), a line saying what the notes are about ("Each note quotes the passage it
-  is about." when every note quotes one, else "Notes that quote a passage are about that passage; the others are about
-  the whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `, an empty
-  one too) then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's later
-  lines are indented under its number, and a blank one stays empty. Pair it with a typed line (`onSendText` answering
-  `{ text, typed }`) so the agent reads the notes as the person's own request. Control characters other than tab and
-  newline (a terminal's colour, title or link sequence in a copied passage, taken whole) are taken out of every part,
-  so the gate never refuses the text for one, and so are spaces at line ends and blank lines around a part. It refuses
-  no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
+- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro ("My
+  notes on your last reply." by default), a line saying what the notes are about ("Each note quotes the passage it is
+  about." when every note quotes one, else "Notes that quote a passage are about that passage; the others are about the
+  whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `, an
+  empty one too) then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's
+  later lines are indented under its number, and a blank one stays empty. Pair it with a typed line (`onSendText`
+  answering `{ text, typed }`) so the agent reads the notes as the person's own request. Control characters other than
+  tab and newline (a terminal's colour, title or link sequence in a copied passage, taken whole) are taken out of every
+  part, so the gate never refuses the text for one, and so are spaces at line ends and blank lines around a part. It
+  refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
 
 ## Writing an adapter
 
@@ -319,27 +320,32 @@ export default definePlugin({
   asks again at daemon start, on enable, on a settings save and on "Check again"; a start never waits for it. "Default"
   comes first in every list by itself, and a start may name only what your last answer listed.
 - **`launch` and `resume`** (10 s) return the command line: `argv` (program first, one of your `run` entries), and
-  optionally `env`, `sessionId`, `title` and `homeFiles`. The input names the project, folder, terminal, `model`,
-  `effort`, `isolated`, `skills` (a folder to give the CLI, absent when isolated or empty), `home` (the folder core is
-  about to build) and `hook`, the argv of `aloft hook`: wire your CLI's hooks to run it with the event name appended,
-  each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the CLI runs hooks through
-  one. A resume is never told a model or an effort. Core refuses, naming what it refused: a program not in `run`; more
-  than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set (`PATH`, `LD_*`, `DYLD_*`,
-  `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused anywhere:
-  `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`,
-  `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s
-  danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config`
-  setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too); a
-  session id that is not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the
-  store or a log. Core adds `PATH` (`<data>/bin`, which holds only agentloft's own `aloft`, then the login shell's), the
-  home's variable and the terminal's token.
+  optionally `env`, `sessionId`, `title`, `homeFiles` and `quietUntilPrompt`. The input names the project, folder,
+  terminal, `model`, `effort`, `isolated`, `skills` (a folder to give the CLI, absent when isolated or empty), `home`
+  (the folder core is about to build) and `hook`, the argv of `aloft hook`: wire your CLI's hooks to run it with the
+  event name appended, each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the
+  CLI runs hooks through one. A resume is never told a model or an effort. Core refuses, naming what it refused: a
+  program not in `run`; more than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set
+  (`PATH`, `LD_*`, `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused
+  anywhere: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`,
+  `--dangerously-bypass-hook-trust`, `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode
+  bypassPermissions`, `--sandbox`/`-s danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it,
+  after `=` or joined); `-c`/`--config` setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never`
+  (quoted or not, a profile's too); a session id that is not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the
+  agent's terminal only, never to the store or a log. Core adds `PATH` (`<data>/bin`, which holds only agentloft's own
+  `aloft`, then the login shell's), the home's variable and the terminal's token. Answer `quietUntilPrompt: true` when
+  your CLI runs no hook before its first prompt, as Codex: until that run's first report, core shows it `waiting` once
+  its terminal turns bracketed paste on (its prompt is up), so a text sent at once goes in as that prompt. Without it,
+  such an agent stays `starting`, then `unknown`, and nothing is delivered to it.
 - **`onHook`** gets `{ event, payload?, cut?, terminal, sessionId?, project }` and answers `{ status?, sessionId?,
   title? }`, in 1.5 s; a throw or a timeout answers nothing. Report only `busy`, `waiting` or `needsYou`: `starting`,
   `exited` and `unknown` are core's. There is no text in the answer, and `aloft hook` prints nothing, so a hook is never
-  a way to write into the agent. `cut` means the payload was over 1 MiB and was left out; the event still counts.
-  Ignore a subagent's events if your CLI sends them, except its questions to the person (a permission request, an
-  elicitation, a question tool): report `needsYou` for one, and `busy` at that subagent's next tool use, since the
-  person has answered it. The bundled adapters do.
+  a way to write into the agent. `cut` means the payload was over 1 MiB and was left out; the event still counts. Ignore
+  a subagent's events if your CLI sends them, except its questions to the person (a permission request, an elicitation,
+  a question tool): report `needsYou` for one, and `busy` at that subagent's next tool use, since the person has
+  answered it. The bundled adapters do. A hook your CLI runs with the first prompt rather than at its start (Codex's
+  `SessionStart`) should name the session only: a `waiting` from it would end core's `busy` after the first text went
+  in.
 - **`trusted(folder)`** (2 s) says whether the agent's own config trusts the folder. It is asked only before an isolated
   start; anything but `true` refuses it. If your plugin cannot read the CLI's config (dot files and folders under the
   home are outside every plugin's reach), answer `false`.
@@ -352,16 +358,16 @@ export default definePlugin({
 
 **The home**, when your CLI reads its config from one folder: core builds it per terminal under
 `<data>/agents/<adapter>/homes/<terminal>/`, outside your plugin's reach, and points `env` at it. Each `link` is a link
-to the person's file; each `copy` is that file byte for byte (a regular file of at most 1 MiB; a `.toml`'s keys naming
-the person's folder are re-rooted, below); `skills` names the subfolder that gets the skill folder. An isolated run gets
-the links only. `homeFiles` (`{ name, text }`, at most 16 and 256 KiB, relative names of at most 3 parts) add to it: a
-linked name is refused; a copied `.toml` is merged as TOML (your value wins on a key, and a table of yours whose key
-names a path in the home replaces the copy's whole; a copy that does not parse refuses the start, with words for the
-person); another copied name gets your text appended; any other name is created, 0600. Core re-makes only these names at
-each start and keeps what the CLI writes there, so its sessions survive a resume; the home goes when the tab closes.
-`input.home` gives you the path before it is built, its real path, for config that must name it. Before the merge, core
-re-roots a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys trust by
-path (Codex's hooks) keeps the person's trust (ADR 0038).
+to the person's file or folder; each `copy` is that file byte for byte (a regular file of at most 1 MiB; a `.toml`'s
+keys naming the person's folder are re-rooted, below); `skills` names the subfolder that gets the skill folder. An
+isolated run gets the links only. `homeFiles` (`{ name, text }`, at most 16 and 256 KiB, relative names of at most 3
+parts) add to it: a linked name is refused; a copied `.toml` is merged as TOML (your value wins on a key, and a table of
+yours whose key names a path in the home replaces the copy's whole; a copy that does not parse refuses the start, with
+words for the person); another copied name gets your text appended; any other name is created, 0600. Core re-makes only
+these names at each start and keeps what the CLI writes there, so its sessions survive a resume; the home goes when the
+tab closes. `input.home` gives you the path before it is built, its real path, for config that must name it. Before the
+merge, core re-roots a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys
+trust by path (Codex's hooks) keeps the person's trust (ADR 0038).
 
 **Skills**: core copies the `SKILL.md` folders of the plugins on in the project into one folder per adapter and
 project (`<hash>/agentloft/skills/<plugin>.<skill>/`) and passes it as `input.skills`. Give it to your CLI as it takes

@@ -233,8 +233,9 @@ plugins declaring `contributes.agent` (id, label, mark, extra refused prefixes, 
 answering, from their backend:
 - `detect()` → installed, version, signed in, models and efforts; cached by core and refreshed at start, on enable,
   on a settings save and on "Check again";
-- `launch(input)` and `resume(input + sessionId)` → `{ argv, env?, sessionId?, title?, homeFiles? }`, the input
-  naming the folder, terminal, model, effort, `isolated`, the skill folder, the home and `aloft hook`'s argv;
+- `launch(input)` and `resume(input + sessionId)` → `{ argv, env?, sessionId?, title?, homeFiles?, quietUntilPrompt? }`,
+  the input naming the folder, terminal, model, effort, `isolated`, the skill folder, the home and `aloft hook`'s argv;
+  `quietUntilPrompt` says the CLI runs no hook before its first prompt (Codex);
 - `onHook(event, payload)` → `{ status?, sessionId?, title? }`, never text;
 - `latestReply(sessionId)` → `{ markdown, at, turnId } | null`, optional, from the Stop hook's last message, routed to
   the claiming adapter (ADR 0018);
@@ -245,33 +246,40 @@ claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the se
 the adapter's argv or env, and checks every launch: argv[0] in the adapter's approved `run`, caps on argv and env, the
 env names a plugin's programs may not set, and the three `--dangerously-…` flags of Claude and Codex refused anywhere.
 Core adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`, as for every terminal it starts), the home's
-variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, and `agentloft.reply` (the latest reply's
-button and overlay), each approved the first time it is used.
+variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, `agentloft.reply` (the latest reply's button
+and overlay), and `agentloft.agents` (`aloft agent` `list`, `open`, `send` and `wait`: an agent starts, prompts and
+waits for the other agents of its project, its sends signed with its tab's name), each approved the first time it is
+used.
 
 **Statuses**, one precedence in core, first match wins: the run ended → `exited`; resuming → `starting`; no adapter, or
-the adapter off, restarting or failed, or held hooks replaying, or no report 30 s after the start → `unknown`; core's
-own `busy` after a delivery until the adapter reports again; else the adapter's last report (`busy`, `waiting` or
-`needsYou`: a permission prompt or a question to the person, a subagent's included), `starting` before the first. Camel
-case on the wire. Nothing is delivered while `unknown`. The daemon trusts a status only from the adapter that claims the
-terminal and only for its current run; a hold per running agent keeps the adapter up. Turned off while agents run, they
-keep running as `unknown` and their queued texts drop.
+the adapter off, restarting or failed, or held hooks replaying, or no report 30 s after the start (unless a quiet run's
+prompt is up) → `unknown`; core's own `busy` after a delivery until the adapter reports again, or for 10 s when it
+reports no `busy`; else the adapter's last report (`busy`, `waiting` or `needsYou`: a permission prompt or a question to
+the person, a subagent's included); before the first, `waiting` once the prompt of a run launched with
+`quietUntilPrompt` is up (its terminal in bracketed-paste mode), else `starting`. Camel case on the wire. Nothing is
+delivered while `unknown`. The daemon trusts a status only from the adapter that claims the terminal and only for its
+current run; a hold per running agent keeps the adapter up. Turned off while agents run, they keep running as `unknown`
+and their queued texts drop.
 
-**The send gate** (core, one pure function, one locked step per tab): delivery only at the adapter's `waiting`, with the
-gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF), then
-the send's typed line if it has one, on its own after a blank line that ends the paste (a view's Send to agent only: one
-line of at most 200 characters, no control or format character, no `@`, no leading space or refused sign; a view's
-button types the line it declared with its send default, the one the window showed; ADR 0040), then one Enter: in the
-same write as the paste, or, with a typed line, alone once the agent's output shows it read the paste and the line and
-has been quiet for 50 ms (at most 1 s after them), queued with them so nothing lands between; then core's `busy`. The
-gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
-turn. After the person's own submit in the agent's terminal (Enter, or a paste holding a newline) the gate delivers
-nothing until a turn begun after it has ended (an adapter `busy` whose hook arrived after the submit, then a `waiting`),
-or, when none begins, until 3 s after the submit or a later `waiting`; a report of an earlier turn never ends it (ADR
-0039). Reports count from their hook's arrival at the daemon. The tab says why a text waits (`waitingForDraft`,
-`waitingForTurn`). Refused at once, with a reason: not an agent tab, or one the sender cannot reach (`notAnAgent`, one
-answer for all); a first non-space character in `/ ! # &` or the adapter's own list (`prefix`); ESC, C1, DEL or another
-control character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued, or a plugin's 31st send in a minute
-(`limited`). A guest's cause is refused by the router before the gate.
+**The send gate** (core, one pure function, one locked step per tab): delivery only at `waiting` (the adapter's, or a
+quiet run's prompt up), with the gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste
+(CR in the text becomes LF), then the send's typed line if it has one, on its own after a blank line that ends the paste
+(a view's Send to agent only: one line of at most 200 characters, no control or format character, no `@`, no leading
+space or refused sign; a view's button types the line it declared with its send default, the one the window showed; ADR
+0040), then one Enter: in the same write as the paste, or, with a typed line, alone once the agent's output shows it
+read the paste and the line and has been quiet for 50 ms (at most 1 s after them), queued with them so nothing lands
+between; then core's `busy`. The gate re-arms when the adapter reports `busy` then `waiting` (or, below, when the agent
+did not start on a text), so one delivery per turn. After the person's own submit in the agent's terminal (Enter, or a
+paste holding a newline) the gate delivers nothing until a turn begun after it has ended (an adapter `busy` whose hook
+arrived after the submit, then a `waiting`), or, when none begins, until 3 s after the submit or a later `waiting`; a
+report of an earlier turn never ends it (ADR 0039). Reports count from their hook's arrival at the daemon. The tab says
+why a text waits (`waitingForDraft`, `waitingForTurn`). When the adapter reports no `busy` within 10 s of a delivery,
+core's `busy` ends and, unless the person pressed Enter or Ctrl-C in the terminal after the delivery, the tab says
+`deliveryNotStarted` (the text may still sit in the prompt) and its queue holds until their Enter or Ctrl-C there, which
+re-arms the gate, the adapter's `busy` or a new run. Refused at once, with a reason: not an agent tab, or one the sender
+cannot reach (`notAnAgent`, one answer for all); a first non-space character in `/ ! # &` or the adapter's own list
+(`prefix`); ESC, C1, DEL or another control character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued,
+or a plugin's 31st send in a minute (`limited`). A guest's cause is refused by the router before the gate.
 
 **Send outcome (ADR 0016):** every send through the gate gets an id, a refusal included, and settles once: delivered,
 dropped (`closed`, `cleared`, `cancelled`, `adapterOff`, `senderGone`) or refused. A plugin hears it as an answered
@@ -306,9 +314,9 @@ launch (Claude: `--plugin-dir`; Codex: its home's `skills/`). Isolated agents ge
 **Adapter homes (ADRs 0037, 0038):** an adapter whose CLI needs a home of its own declares one; core builds it per
 terminal under `<data>/agents/<adapter>/homes/<terminal>/`, outside every plugin's fence, from links and byte copies of
 the person's files and the adapter's `homeFiles`, and keeps what the CLI writes there. Codex's home carries the person's
-`config.toml` and links their `auth.json`; agentloft has no providers of its own. A copied `.toml`'s keys under the
-person's folder are re-rooted to the home, so the hooks they trusted stay trusted (ADR 0038); the home is named by its
-real path.
+`config.toml` and links their `auth.json` and `plugins` folder; agentloft has no providers of its own. A copied
+`.toml`'s keys under the person's folder are re-rooted to the home, so the hooks they trusted stay trusted (ADR 0038);
+the home is named by its real path.
 
 **Daemon restart:** an agent tab with a session id comes back `resuming` and is resumed once the daemon listens; an
 earlier run still alive is ended first (5 s), and one that will not end is never resumed. Guest-started tabs wait for
