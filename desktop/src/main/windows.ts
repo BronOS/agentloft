@@ -12,7 +12,8 @@ import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 import { watchPresses } from './presses.ts'
 
-export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
+/** `terminal`: the project's tab it opens on. */
+export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle } | { kind: 'firstRun' }
 
 /** What every window's page gets: the sandbox, isolation, no Node anywhere, no webview, web security on. */
 export function preferences(preload: string, args: string[] = []): WebPreferences {
@@ -36,7 +37,9 @@ export function preferences(preload: string, args: string[] = []): WebPreference
 /** The first page a window loads. */
 export function startUrl(o: WindowKind): string {
   if (o.kind === 'firstRun') return `${FIRST_RUN_ORIGIN}/index.html`
-  return o.project ? `http://localhost:${o.port}/p/${encodeURIComponent(o.project)}` : `http://localhost:${o.port}/`
+  if (!o.project) return `http://localhost:${o.port}/`
+  const tab = o.terminal === undefined ? '' : `/t/${o.terminal}`
+  return `http://localhost:${o.port}/p/${encodeURIComponent(o.project)}${tab}`
 }
 
 /** Whether a window of this kind may show `url`: its own origin only, and never a sign-in or invite link (those

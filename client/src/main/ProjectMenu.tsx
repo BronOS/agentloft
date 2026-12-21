@@ -61,7 +61,8 @@ export function ProjectMenu({ bridge = appBridge, needs = needsYou }: { bridge?:
       .call('project.update', { project: p.id, open: false })
       .then(() => {
         toast(`${p.name} closed: its sessions keep running`)
-        navigate({ page: 'main' })
+        // In the desktop app the project's windows close, or the last one moves on (main says so): a project is its window.
+        if (!bridge) navigate({ page: 'main' })
       })
       .catch((e: unknown) => toast(why(e), { error: true }))
 

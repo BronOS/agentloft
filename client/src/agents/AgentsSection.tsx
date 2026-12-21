@@ -5,6 +5,7 @@ import type { AgentInfo, Methods, ProjectInfo } from '@agentloft/sdk/protocol.ge
 import { useState, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { useAgents } from '../main/agents.ts'
+import { openOwn } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import { Status } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
@@ -78,7 +79,12 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
           startToSignIn: (id) => {
             if (!project) return
             void call('terminal.open', { project: project.id, launch: { kind: 'agent', agent: id }, cols: 100, rows: 30 }).then(
-              (r) => navigate({ page: 'main', project: project.id, terminal: r.terminal }),
+              (r) =>
+                // The project Settings was opened from is this window's: the tab is shown here; another project's (a
+                // window with none) is shown in that project's own window in the desktop app.
+                void openOwn({ project: project.id, terminal: r.terminal }, from?.id ?? null, () =>
+                  navigate({ page: 'main', project: project.id, terminal: r.terminal }),
+                ).catch(() => {}),
               () => {},
             )
           },

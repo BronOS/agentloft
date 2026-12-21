@@ -2,6 +2,8 @@
 // typed, then Open: the project is added and opens in a window of its own, and the window it was opened from keeps its
 // project; so does picking another project from the menu's list. The presses are a person's: the button goes down, a
 // moment passes, and it comes up. The field's folder list is showing when they start, as it is when the dialog opens.
+// A tab of another project found by Search all tabs… is shown in that project's window too. Close project closes the
+// project's windows while another remains; the last window stays and shows the next open project.
 
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -120,6 +122,85 @@ test("a project picked from the project menu's list opens in its own window, and
     await press(r.page, r.page.getByRole('menuitemradio', { name: /^webhooks/ }))
     await expect.poll(() => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')).toContain(`/p/${other}`)
     expect(r.app.windows()).toHaveLength(2)
+  } finally {
+    await r.done()
+  }
+})
+
+/** Search all tabs… for `title`, and a press on the hit. */
+async function searchAndPick(page: Page, title: string): Promise<void> {
+  await press(page, page.getByRole('button', { name: /^Project: harbor/ }))
+  await press(page, page.getByRole('menuitem', { name: 'Search all tabs…' }))
+  const find = page.getByRole('dialog', { name: 'Search tabs' })
+  await find.getByRole('combobox', { name: 'Search tabs' }).fill(title)
+  await press(page, find.getByRole('option', { name: new RegExp(title) }))
+  await expect(find).toBeHidden()
+}
+
+const focusedUrl = (r: Ready) => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')
+
+test("a tab of another project found by Search all tabs… opens in that project's window, and this window stays", async () => {
+  const r = await ready()
+  try {
+    const other = (await r.local.call('project.add', { folder: r.chosen })).id
+    const tab = async (title: string) =>
+      (await r.local.call('terminal.open', { project: other, launch: { kind: 'command', argv: ['sleep', '600'] }, title, cols: 80, rows: 24 })).terminal
+    const [first, second] = [await tab('alpha-log'), await tab('beta-log')]
+    // No window shows the project: one opens on the tab.
+    await searchAndPick(r.page, 'beta-log')
+    await inItsOwnWindow(r, other, 'webhooks')
+    await expect.poll(() => focusedUrl(r)).toContain(`/p/${other}/t/${second}`)
+    // Its window is open: it comes forward and shows the tab; no third window.
+    await r.page.bringToFront()
+    await searchAndPick(r.page, 'alpha-log')
+    await expect.poll(() => focusedUrl(r)).toContain(`/p/${other}/t/${first}`)
+    expect(r.app.windows()).toHaveLength(2)
+    await expect(r.page).toHaveURL(new RegExp(`/p/${r.first}$`))
+  } finally {
+    await r.done()
+  }
+})
+
+async function closeProject(page: Page, name: string): Promise<void> {
+  await press(page, page.getByRole('button', { name: new RegExp(`^Project: ${name}`) }))
+  await press(page, page.getByRole('menuitem', { name: 'Close project' }))
+}
+
+test("Close project closes the project's windows while another window remains", async () => {
+  const r = await ready()
+  try {
+    const other = (await r.local.call('project.add', { folder: r.chosen })).id
+    await press(r.page, r.page.getByRole('button', { name: /^Project: harbor/ }))
+    await press(r.page, r.page.getByRole('menuitemradio', { name: /^webhooks/ }))
+    const own = await windowAt(r.app, `http://localhost:${r.port}/p/${other}`)
+    // A second window onto it ("Open in a new window") closes with it.
+    await press(own, own.getByRole('button', { name: /^Project: webhooks/ }))
+    await press(own, own.getByRole('menuitem', { name: 'Open in a new window' }))
+    await expect.poll(() => r.app.windows().length).toBe(3)
+    await closeProject(own, 'webhooks')
+    await expect.poll(() => r.app.windows().length).toBe(1)
+    await expect(r.page).toHaveURL(new RegExp(`/p/${r.first}$`))
+    await expect(r.page.getByRole('button', { name: /^Project: harbor/ })).toBeVisible()
+  } finally {
+    await r.done()
+  }
+})
+
+test('Close project in the last window keeps it, showing the next open project', async () => {
+  const r = await ready()
+  try {
+    const other = (await r.local.call('project.add', { folder: r.chosen })).id
+    await closeProject(r.page, 'harbor')
+    await expect(r.page).toHaveURL(new RegExp(`/p/${other}$`))
+    await expect(r.page.getByRole('button', { name: /^Project: webhooks/ })).toBeVisible()
+    expect(r.app.windows()).toHaveLength(1)
+    // Main knows the window as the project's it shows: opening that project brings this window forward, no other.
+    const list = await r.page.evaluate(() => (window as unknown as { agentloft: { windows(): Promise<{ project: string | null }[]> } }).agentloft.windows())
+    expect(list.map((w) => w.project)).toEqual([other])
+    // Closing that one too leaves the window with no project, and the app running.
+    await closeProject(r.page, 'webhooks')
+    await expect(r.page.getByText('No project open')).toBeVisible()
+    expect(r.app.windows()).toHaveLength(1)
   } finally {
     await r.done()
   }

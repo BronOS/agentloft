@@ -67,7 +67,7 @@ export function DialogHost() {
 
   return (
     <>
-      <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => here.pick(h.project.id, h.tab.terminal)} />
+      <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => actions.showTab(h.project.id, h.tab.terminal)} />
       <Switcher open={asked?.kind === 'switcher'} onClose={done} />
       <Palette open={asked?.kind === 'palette'} onClose={done} rows={asked?.kind === 'palette' ? asked.rows : []} />
       <CloseUnsaved
