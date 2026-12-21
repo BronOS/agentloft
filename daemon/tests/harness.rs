@@ -53,13 +53,25 @@ fn the_stand_in_is_judged_by_what_it_is_built_from() {
     }
     let binary = stand_in();
     let folder = Folder::new("sources");
-    let sources = folder.0.join("stand-in-agent");
+    // As in the repository: the workspace's lock two folders up.
+    let sources = folder.0.join("testkit/stand-in-agent");
     copy(&stand_in_sources(), &sources);
+    let lock = folder.0.join("Cargo.lock");
+    std::fs::copy(stand_in_sources().join("../../Cargo.lock"), &lock).unwrap();
 
     std::fs::write(sources.join("README.md"), "changed after the build").unwrap();
     std::fs::create_dir_all(sources.join("tests")).unwrap();
     std::fs::write(sources.join("tests/later.rs"), "// a test written after the build").unwrap();
+    // A file the system leaves beside the sources.
+    std::fs::write(sources.join("src/.DS_Store"), "finder").unwrap();
     assert_eq!(stand_in_from(&binary, &sources), Ok(()), "a file it is not built from made it stale");
+
+    // Its dependencies' versions are part of what it is built from.
+    let locked = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, format!("{locked}\n# a change\n")).unwrap();
+    assert!(stand_in_from(&binary, &sources).is_err(), "a changed lock left it current");
+    std::fs::write(&lock, locked).unwrap();
+    assert_eq!(stand_in_from(&binary, &sources), Ok(()), "the lock as it was");
 
     let main = sources.join("src/main.rs");
     let text = std::fs::read_to_string(&main).unwrap();

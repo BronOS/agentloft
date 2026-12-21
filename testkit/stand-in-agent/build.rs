@@ -7,7 +7,7 @@ mod sources {
 
 fn main() {
     let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    for input in ["src", "Cargo.toml", "build.rs", "sources.rs"] {
+    for input in ["src", "Cargo.toml", "build.rs", "sources.rs", "../../Cargo.lock"] {
         println!("cargo::rerun-if-changed={input}");
     }
     println!("cargo::rustc-env=STAND_IN_SOURCES={}", sources::hash(&dir));
