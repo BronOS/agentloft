@@ -336,6 +336,13 @@ impl Terminal {
         self.input.push(data.to_vec())
     }
 
+    /// Queues `parts` together, the writer waiting `pause` before each after the first: whatever is written after
+    /// this call goes in after the last part, never between them, and no caller waits for the pause. All or none: a
+    /// queue too full for them all takes none.
+    pub fn write_parts(&self, parts: &[Vec<u8>], pause: std::time::Duration) -> io::Result<()> {
+        self.input.push_parts(parts.to_vec(), pause)
+    }
+
     /// Resizes the pty and the grid (to [`MIN_COLS`] at least); every subscription gets [`Next::Resized`] in its
     /// place among the chunks.
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -583,7 +590,8 @@ struct InputQueue {
 
 #[derive(Default)]
 struct InputInner {
-    queue: VecDeque<Vec<u8>>,
+    /// Each part, with how long the writer waits before writing it (a delivery's Enter, after its text).
+    queue: VecDeque<(Vec<u8>, std::time::Duration)>,
     /// Queued plus being written.
     bytes: usize,
     closed: bool,
@@ -599,7 +607,25 @@ impl InputQueue {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
         }
         inner.bytes += data.len();
-        inner.queue.push_back(data);
+        inner.queue.push_back((data, std::time::Duration::ZERO));
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// Queues `parts` in one step (all or none), the writer waiting `pause` before each after the first.
+    fn push_parts(&self, parts: Vec<Vec<u8>>, pause: std::time::Duration) -> io::Result<()> {
+        let mut inner = lock(&self.inner);
+        if inner.closed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal closed"));
+        }
+        let size: usize = parts.iter().map(Vec::len).sum();
+        if inner.bytes + size > INPUT_QUEUE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
+        }
+        inner.bytes += size;
+        for (i, part) in parts.into_iter().enumerate() {
+            inner.queue.push_back((part, if i == 0 { std::time::Duration::ZERO } else { pause }));
+        }
         self.ready.notify_one();
         Ok(())
     }
@@ -613,18 +639,25 @@ impl InputQueue {
 
     fn drain(&self, mut writer: Box<dyn Write + Send>) {
         loop {
-            let data = {
+            let (data, wait) = {
                 let mut inner = lock(&self.inner);
                 loop {
                     if inner.closed {
                         return;
                     }
-                    if let Some(data) = inner.queue.pop_front() {
-                        break data;
+                    if let Some(part) = inner.queue.pop_front() {
+                        break part;
                     }
                     inner = self.ready.wait(inner).unwrap_or_else(|e| e.into_inner());
                 }
             };
+            // Only this thread waits: what is queued meanwhile stays behind this part.
+            if !wait.is_zero() {
+                thread::sleep(wait);
+                if lock(&self.inner).closed {
+                    return;
+                }
+            }
             let written = writer.write_all(&data).and_then(|()| writer.flush());
             let mut inner = lock(&self.inner);
             inner.bytes -= data.len();
