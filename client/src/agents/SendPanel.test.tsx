@@ -147,9 +147,15 @@ describe('the outcome', () => {
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is about to take it')
   })
 
+  it('says when in the system’s own format, the one the reply page and the about line use', () => {
+    const at = new Date(2026, 11, 21, 0, 36)
+    render(<SendPanel {...sent} outcome={{ kind: 'delivered', at }} />)
+    expect(screen.getByRole('status').textContent).toContain(`Delivered to webhooks at ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`)
+  })
+
   it('says delivered, and when', () => {
     render(<SendPanel {...sent} outcome={{ kind: 'delivered', at: new Date(2026, 11, 20, 12, 7) }} />)
-    expect(screen.getByRole('status').textContent).toContain('Delivered to webhooks at 12:07')
+    expect(screen.getByRole('status').textContent).toContain(`Delivered to webhooks at ${new Date(2026, 11, 20, 12, 7).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`)
     expect(screen.getByRole('status').textContent).toContain('Mail was told.')
   })
 

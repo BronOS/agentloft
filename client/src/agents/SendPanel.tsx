@@ -114,7 +114,8 @@ export function refuseWords(reason: string, text: string, title: string): { head
   }
 }
 
-const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+/** A time as the system writes it (12- or 24-hour), the same options as the reply page and the about line. */
+const clock = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 export interface SendPanelProps {
   /** The plugin whose view asks. */
@@ -322,7 +323,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
       o.kind === 'waiting'
         ? { mark: <Status st={now.status} label={STATUS_WORDS[now.status]} />, ...heldWords(now, T, p.plugin) }
         : o.kind === 'delivered'
-          ? { mark: <span className="ok"><Icon name="check" /></span>, head: `Delivered to ${T} at ${hhmm(o.at)}`, why: `${p.plugin} was told.` }
+          ? { mark: <span className="ok"><Icon name="check" /></span>, head: `Delivered to ${T} at ${clock(o.at)}`, why: `${p.plugin} was told.` }
           : o.kind === 'dropped'
             ? { mark: <Icon name="close" />, head: 'Dropped: not sent', why: `${dropWords(o.reason, T)} ${p.plugin} was told.` }
             : (() => {
