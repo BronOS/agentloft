@@ -13,16 +13,18 @@ use serde_json::{Value, json};
 use agents::{WAIT, tab_when, with_adapter_knobs};
 
 /// Types a line into an agent's tab: the stand-in reads `run <command>` as a tool call, run by `sh -c` in its terminal.
-async fn type_line(owner: &mut common::Ws<tokio::net::TcpStream>, terminal: u64, line: &str) {
-    // Input needs an attached viewer; attaching again changes nothing.
+/// From a connection of its own, dropped after: an attached viewer nobody reads would be closed as slow during a wait.
+async fn type_line(d: &common::Daemon, terminal: u64, line: &str) {
+    let mut owner = plugins::owner(d).await;
+    // Input needs an attached viewer.
     owner.call("terminal.attach", json!({"terminal": terminal, "cols": 100, "rows": 30})).await;
     let typed = owner.call("terminal.input", json!({"terminal": terminal, "data": format!("{line}\r")})).await;
     assert!(typed.get("result").is_some(), "{typed}");
 }
 
-/// What `file` holds once it holds a line (the command wrote its answer and exited).
+/// What `file` holds once it holds a line (the command wrote its answer and exited): a `wait` call may take 25 s.
 async fn written(d: &common::Daemon, file: &Path) -> String {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + WAIT * 2;
     loop {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         if text.contains("EXIT ") {
@@ -34,17 +36,11 @@ async fn written(d: &common::Daemon, file: &Path) -> String {
 }
 
 /// `aloft agent …` run by the agent in `terminal`, its output and exit code written to `file`.
-async fn agent_runs(
-    d: &common::Daemon,
-    owner: &mut common::Ws<tokio::net::TcpStream>,
-    terminal: u64,
-    args: &str,
-    file: &Path,
-) -> String {
+async fn agent_runs(d: &common::Daemon, terminal: u64, args: &str, file: &Path) -> String {
     let wait = tab_when(d, terminal, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(wait["agent"]["status"], "waiting", "{wait}");
     let f = file.display();
-    type_line(owner, terminal, &format!("run aloft agent {args} > '{f}' 2>&1; echo \"EXIT $?\" >> '{f}'")).await;
+    type_line(d, terminal, &format!("run aloft agent {args} > '{f}' 2>&1; echo \"EXIT $?\" >> '{f}'")).await;
     written(d, file).await
 }
 
@@ -72,14 +68,9 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     let first = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
 
     // The first agent opens a second with a prompt: the new tab's number is printed, and the prompt is typed there.
-    let out = agent_runs(
-        &d,
-        &mut owner,
-        first,
-        "open qa --name reviewer --prompt 'reply from the second'",
-        &folder.0.join("open.txt"),
-    )
-    .await;
+    let out =
+        agent_runs(&d, first, "open qa --name reviewer --prompt 'reply from the second'", &folder.0.join("open.txt"))
+            .await;
     assert!(out.contains("EXIT 0"), "{out}");
     let second: u64 = out
         .split("tab #")
@@ -96,26 +87,25 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     assert_eq!(tab["agent"]["isolated"], false, "{tab}");
 
     // It waits for the second's turn, and prints its reply.
-    let out =
-        agent_runs(&d, &mut owner, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait1.txt")).await;
+    let out = agent_runs(&d, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait1.txt")).await;
     assert!(out.contains("from the second") && out.contains("EXIT 0"), "{out}");
-    assert!(out.contains(&format!("From the agent in tab #{first}:")), "the prompt says who sent it: {out}");
+    let label = tab_when(&d, first, |t| t["agent"]["label"].is_string()).await["agent"]["label"].clone();
+    let label = label.as_str().unwrap_or_default();
+    assert!(out.contains(&format!("From the agent in tab \"{label}\":")), "the prompt says who sent it: {out}");
 
     // A send through the gate, then the reply to it.
-    let out =
-        agent_runs(&d, &mut owner, first, &format!("send {second} reply once more"), &folder.0.join("send.txt")).await;
+    let out = agent_runs(&d, first, &format!("send {second} reply once more"), &folder.0.join("send.txt")).await;
     assert!(out.contains(&format!("delivered to tab #{second}")) && out.contains("EXIT 0"), "{out}");
-    let out =
-        agent_runs(&d, &mut owner, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait2.txt")).await;
+    let out = agent_runs(&d, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait2.txt")).await;
     assert!(out.contains("once more") && out.contains("EXIT 0"), "{out}");
 
     // The opened agent has an origin of its own (an isolated one is refused commands): it lists the tabs, itself marked.
-    let out = agent_runs(&d, &mut owner, second, "list", &folder.0.join("list.txt")).await;
+    let out = agent_runs(&d, second, "list", &folder.0.join("list.txt")).await;
     assert!(out.contains(&format!("#{first}  qa")) && out.contains(&format!("#{second}  qa")), "{out}");
     assert!(out.contains("(you)") && out.contains("EXIT 0"), "{out}");
 
     // Never its own tab; never an agent of another project, answered as a tab that is not there.
-    let out = agent_runs(&d, &mut owner, second, &format!("send {second} hi"), &folder.0.join("self.txt")).await;
+    let out = agent_runs(&d, second, &format!("send {second} hi"), &folder.0.join("self.txt")).await;
     assert!(out.contains("your own tab") && out.contains("EXIT 1"), "{out}");
     let other = folder.0.join("other");
     std::fs::create_dir(&other).unwrap();
@@ -129,8 +119,21 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     let far = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let tab = tab_when(&d, far, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(tab["agent"]["status"], "waiting", "an agent runs there: {tab}");
-    let out = agent_runs(&d, &mut owner, first, &format!("send {far} hi"), &folder.0.join("far.txt")).await;
+    let out = agent_runs(&d, first, &format!("send {far} hi"), &folder.0.join("far.txt")).await;
     assert!(out.contains(&format!("no agent in tab #{far} of this project")) && out.contains("EXIT 1"), "{out}");
-    let out = agent_runs(&d, &mut owner, first, "send 9999 hi", &folder.0.join("missing.txt")).await;
+    let out = agent_runs(&d, first, "send 9999 hi", &folder.0.join("missing.txt")).await;
     assert!(out.contains("no agent in tab #9999 of this project") && out.contains("EXIT 1"), "the same answer: {out}");
+
+    // A turn longer than a command's 30 s: one wait call answers "still running" in time (exit 2), for the agent to run
+    // it again, and the next call is not refused as a second wait.
+    let _ = tab_when(&d, second, |t| t["agent"]["status"] == "waiting").await;
+    type_line(&d, second, "sleep 60000").await;
+    let busy = tab_when(&d, second, |t| t["agent"]["status"] == "busy").await;
+    assert_eq!(busy["agent"]["status"], "busy", "{busy}");
+    let begun = Instant::now();
+    let out = agent_runs(&d, first, &format!("wait {second}"), &folder.0.join("long1.txt")).await;
+    assert!(out.contains("still running") && out.contains("EXIT 2"), "{out}");
+    assert!(begun.elapsed() < Duration::from_secs(30), "within a command's time: {:?}", begun.elapsed());
+    let out = agent_runs(&d, first, &format!("wait {second} --timeout 1"), &folder.0.join("long2.txt")).await;
+    assert!(!out.contains("one wait at a time"), "the slot was freed: {out}");
 }

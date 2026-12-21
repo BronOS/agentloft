@@ -8,25 +8,30 @@ description: Start other coding agents in agentloft tabs and talk to them with t
 You run in a terminal tab of agentloft. The `aloft agent` command reaches the other agent tabs of the same project
 (those in its main area, not a panel's). Every text you send goes through the same checks as the person's own: it is
 typed into the agent's tab only when that agent waits for input with an empty prompt line, and the person sees it
-there. It starts with a line saying it came from you: `From the agent in tab #<your tab>:`.
+there. It starts with a line saying it came from you, by your tab's name as the person sees it:
+`From the agent in tab "<your tab's name>":`.
 
 ## Commands
 
-- `aloft agent list`: the project's agent tabs, one a line: `#<tab>  <agent>  <status>  <title or label>`. Yours is
-  marked `(you)`. Status is `starting`, `busy`, `waiting` (at its prompt), `needsYou` (asking the person
-  something) or `exited`.
+- `aloft agent list`: the project's agent tabs, one a line:
+  `#<tab>  <agent>  <status>  "<title>"` (or the agent's label when the person gave no title), then `<N> queued` when
+  texts wait for it. Yours is marked `(you)`. Status is `starting`, `busy`, `waiting` (at its prompt), `needsYou`
+  (asking the person something), `exited` or `unknown`.
 - `aloft agent open <agent> [--prompt "<text>"] [--name <name>] [--model <id>] [--effort <id>]`: a new tab with that
   agent (`claude`, `codex`, or another id from the error's list) in this project. Prints `opened … in tab #<tab>`. The
-  prompt is typed once the agent is ready. `--name` names the agent for the person (`reviewer`): one line, at most
-  64 characters.
-- `aloft agent send <tab> <text>`: types the text into that agent's tab. Prints `delivered`, `queued` (typed when
-  it next waits for input) or why it was refused.
+  prompt is typed once the agent is ready; a prompt refused at once (it starts with `/`, say) exits 1 and says why.
+  `--name` names the agent for the person (`reviewer`): one line, at most 64 characters.
+- `aloft agent send <tab> "<text>"`: types the text into that agent's tab. Quote the text: everything after the tab is
+  the text, `--json` included, so options go before the tab (`aloft agent send --json 4 "..."`). Prints
+  `delivered`, `queued` (typed when it next waits for input), or exits 1 with why it was refused or dropped.
 - `aloft agent wait <tab> [--timeout <seconds>]`: waits until that agent has finished its turn, then prints its
-  latest reply. Exit code 2: not finished in time (600 s by default, at most 1800). Exit code 3: the agent asks the
-  person something in its tab; tell the person, and do not answer for them. One wait at a time.
+  latest reply (exit 0). One call waits at most 25 s: exit code 2, "still running", means run the same `wait` again.
+  The timeout (600 s by default, at most 1800) counts across those calls; past it, exit code 4: stop waiting and tell
+  the person. Exit code 3: the agent asks the person something in its tab; tell the person, and do not answer for
+  them. One wait at a time.
 - A long text: pipe it, with `--stdin` before `agent`:
   `printf '%s' "$TEXT" | aloft --stdin agent send <tab>` (also `aloft --stdin agent open codex`).
-- `--json` on any of them prints one line of JSON instead.
+- `--json` on any of them prints one line of JSON instead of the text (a refusal is still plain text, exit 1).
 
 ## Doing what the person asks
 
@@ -34,7 +39,7 @@ there. It starts with a line saying it came from you: `From the agent in tab #<y
 
 ```sh
 aloft agent open codex --prompt "Review the changes on this branch against main and list the problems you find."
-aloft agent wait <tab>        # the tab number the open printed
+aloft agent wait <tab>        # the tab number the open printed; while it exits 2, run it again
 ```
 
 Then tell the person what the other agent answered, in your own words; quote it where the exact words matter.

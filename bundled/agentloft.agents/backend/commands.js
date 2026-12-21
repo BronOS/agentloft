@@ -22,14 +22,22 @@ export const WAIT_DEFAULT_S = 600
 export const WAIT_MAX_S = 1800
 /** After a turn was seen (busy, then waiting), how long `wait` gives the agent's reply to be written. */
 export const REPLY_GRACE_MS = 5000
+/** How long one `wait` call waits before it answers "still running" (a plugin command has 30 s to answer). */
+export const WAIT_CALL_MS = 25_000
+/** A text delivered this long ago has begun its turn: an agent at its prompt since then has ended it. */
+export const TURN_START_MS = 10_000
+/** How long `open` looks for its prompt's outcome: a refusal comes at once. */
+export const PROMPT_CHECK_MS = 2000
+/** A tab's name in the line that signs an agent's text, at most this many characters. */
+export const SIGN_MAX = 64
 
 export const USAGE = [
   'aloft agent list [--json]',
   'aloft agent open <agent> [--name <name>] [--model <id>] [--effort <id>] [--prompt <text>] [--json]',
   'aloft --stdin agent open <agent> ...     (the prompt is read from stdin)',
-  'aloft agent send <tab> <text...> [--json]',
+  'aloft agent send [--json] <tab> <text...>      (options before the tab; quote the text)',
   'aloft --stdin agent send <tab>           (the text is read from stdin)',
-  'aloft agent wait <tab> [--timeout <seconds>] [--json]',
+  'aloft agent wait <tab> [--timeout <seconds>] [--json]   (exit 2: still running, run it again)',
 ].join('\n')
 
 /** A refusal the person (or the agent that ran the command) reads: exit 1 with these words. */
@@ -37,17 +45,20 @@ export class Refusal extends Error {}
 
 /** The counts kept in memory: sends a minute, the turns between two tabs, the waits running. */
 export function newLimits() {
-  return { sends: new Map(), pairs: new Map(), waits: new Set() }
+  return { sends: new Map(), pairs: new Map(), waits: new Set(), waitStarted: new Map(), opening: new Map() }
 }
 
-/** `--name value` options and the words left, from `argv`; `--json` alone takes no value. */
-export function parse(argv, valued) {
+/**
+ * `--name value` options and the words left, from `argv`; `--json` alone takes no value. `--` ends the options;
+ * with `leading`, so does the first word (a text after it is the text, whatever it holds).
+ */
+export function parse(argv, valued, { leading = false } = {}) {
   const words = []
   const opts = {}
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--') {
-      words.push(...argv.slice(i + 1))
+    if (a === '--' || (leading && words.length)) {
+      words.push(...argv.slice(a === '--' ? i + 1 : i))
       break
     }
     if (a.startsWith('--') && a.length > 2) {
@@ -112,7 +123,7 @@ function work(host, { argv, stdin, from }) {
     case 'open':
       return open(host, caller, parse(rest, ['name', 'model', 'effort', 'prompt']), piped)
     case 'send':
-      return send(host, caller, parse(rest, []), piped)
+      return send(host, caller, parse(rest, [], { leading: true }), piped)
     case 'wait':
       return wait(host, caller, parse(rest, ['timeout']))
     case 'help':
@@ -139,12 +150,13 @@ function reachable(caller, agents) {
   return agents.filter((a) => a.terminal !== caller.me && !a.isolated)
 }
 
-/** An agent that drives others (open, send, wait) is one of this project's agents and not isolated. */
+/** An agent that drives others (open, send, wait) is one of this project's agents and not isolated: its own entry. */
 async function mayDrive(host, caller) {
-  if (caller.me === undefined) return
+  if (caller.me === undefined) return undefined
   const self = (await host.list(caller.project)).find((a) => a.terminal === caller.me)
   if (!self) throw new Refusal('your tab is not an agent tab of this project')
   if (self.isolated) throw new Refusal('an isolated agent cannot start or drive other agents')
+  return self
 }
 
 async function list(host, caller, { words, opts }) {
@@ -171,8 +183,14 @@ async function list(host, caller, { words, opts }) {
   return out(false, null, rows.map(line).join('\n'))
 }
 
-/** What an agent's text says first: who sent it, so the agent (and the person) never take it for the person's. */
-const signed = (caller, text) => (caller.me === undefined ? text : `From the agent in tab #${caller.me}:\n${text}`)
+/** A tab's name as the person's window shows it: their title, else its opener's name, else the agent's label. */
+const tabName = (a) => Array.from(oneLine(a.title ?? a.name ?? a.label)).slice(0, SIGN_MAX).join('')
+
+/**
+ * What an agent's text says first: which tab sent it, by the name the person sees, so neither the agent nor the person
+ * takes it for the person's. The person's own text goes as it is.
+ */
+const signed = (self, text) => (self === undefined ? text : `From the agent in tab "${tabName(self)}":\n${text}`)
 
 async function open(host, caller, { words, opts }, piped) {
   const { project } = caller
@@ -181,7 +199,7 @@ async function open(host, caller, { words, opts }, piped) {
   if (extra.length) throw new Refusal('put the prompt in --prompt "<text>", or pipe it with aloft --stdin agent open')
   if (opts.prompt !== undefined && piped !== null) throw new Refusal('give the prompt once: --prompt or stdin, not both')
   const prompt = opts.prompt ?? piped ?? undefined
-  await mayDrive(host, caller)
+  const self = await mayDrive(host, caller)
   const depth = caller.me === undefined ? 0 : (host.opened.of(project, caller.me)?.depth ?? 0)
   if (depth >= MAX_DEPTH) {
     throw new Refusal(`an agent opened by an agent opened by an agent opens no more agents (at most ${MAX_DEPTH} levels)`)
@@ -195,16 +213,31 @@ async function open(host, caller, { words, opts }, piped) {
   if (kind.state !== 'ready') {
     throw new Refusal(`${kind.label} cannot start now (${kind.state}${kind.note ? `: ${kind.note}` : ''})`)
   }
-  // The caps: agent tabs from this plugin open at once, and opens a minute.
-  if (host.opened.count(project, await host.list(project)) >= OPEN_AT_ONCE) {
+  // The caps: agent tabs from this plugin open at once (those on their way counted), and opens a minute.
+  const listed = await host.list(project)
+  if (host.opened.count(project, listed) + (host.limits.opening.get(project) ?? 0) >= OPEN_AT_ONCE) {
     throw new Refusal(`${OPEN_AT_ONCE} agent tabs opened this way are open in this project already: close one first`)
   }
   if (!host.opened.allow(project, host.now())) {
     throw new Refusal(`at most ${OPENS_A_MINUTE} agents are opened a minute this way: try again in a minute`)
   }
-  const terminal = await host.open(project, agent, { model: opts.model, effort: opts.effort, name: opts.name })
-  await host.opened.record(project, terminal, { by: caller.me ?? null, depth: depth + 1 })
-  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(caller, prompt)) : undefined
+  host.limits.opening.set(project, (host.limits.opening.get(project) ?? 0) + 1)
+  let terminal
+  try {
+    terminal = await host.open(project, agent, { model: opts.model, effort: opts.effort, name: opts.name })
+    // A tab the person opens is level 0, as one from the + menu; an agent's is one deeper than its opener.
+    await host.opened.record(project, terminal, { by: caller.me ?? null, depth: caller.me === undefined ? 0 : depth + 1 })
+  } finally {
+    host.limits.opening.set(project, (host.limits.opening.get(project) ?? 1) - 1)
+  }
+  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(self, prompt)) : undefined
+  // A prompt the gate refuses is refused at once: say so, as nothing will be typed.
+  const outcome = sent ? await host.outcome(sent.id, PROMPT_CHECK_MS) : null
+  if (outcome && outcome.outcome !== 'delivered') {
+    const why = `${outcome.outcome}${outcome.reason ? ` (${outcome.reason})` : ''}`
+    const value = { tab: terminal, send: sent.id, outcome: outcome.outcome, ...(outcome.reason ? { reason: outcome.reason } : {}) }
+    return out(opts.json, value, `opened ${kind.label} in tab #${terminal}, but its prompt was ${why}: nothing was typed`, 1)
+  }
   const value = { tab: terminal, ...(sent ? { send: sent.id } : {}) }
   const text = sent
     ? `opened ${kind.label} in tab #${terminal}; the prompt is typed when it is ready (aloft agent wait ${terminal} for its reply)`
@@ -238,11 +271,11 @@ async function send(host, caller, { words, opts }, piped) {
   const body = piped ?? text.join(' ')
   if (body.trim() === '') throw new Refusal('nothing to send')
   if (terminal === caller.me) throw new Refusal('that is your own tab')
-  await mayDrive(host, caller)
+  const self = await mayDrive(host, caller)
   const agents = await host.list(caller.project)
   if (!reachable(caller, agents).some((a) => a.terminal === terminal)) throw missing(terminal)
   countSend(host.limits, host.now(), caller.key, `tab:${terminal}`)
-  const sent = await host.send(terminal, signed(caller, body))
+  const sent = await host.send(terminal, signed(self, body))
   const outcome = await host.outcome(sent.id, SEND_WAIT_MS)
   if (!outcome) {
     const value = { tab: terminal, send: sent.id, outcome: 'queued' }
@@ -255,9 +288,11 @@ async function send(host, caller, { words, opts }, piped) {
 
 /**
  * Until the agent in `terminal` has ended its turn: it waits for input with nothing queued and, when this plugin
- * delivered a text to it, a reply newer than that text or a busy status seen since. Then its latest reply. An agent
- * that needs the person (a question in its tab) answers at once, code 3; the timeout is code 2. One at a time per
- * caller.
+ * delivered a text to it, a reply newer than that text, or a turn seen since (busy seen, or the text delivered long
+ * enough ago that its turn has begun). Then its latest reply. A plugin command has 30 s to answer, so one call waits
+ * at most `WAIT_CALL_MS` and answers code 2, "still running", for the caller to run it again; the `--timeout` counts
+ * across those calls, and past it the answer is code 4. An agent that needs the person (a question in its tab)
+ * answers at once, code 3. One call at a time per caller: a call ends within its own budget, an abandoned one too.
  */
 async function wait(host, caller, { words, opts }) {
   const [tabWord, ...extra] = words
@@ -270,15 +305,23 @@ async function wait(host, caller, { words, opts }) {
   if (terminal === caller.me) throw new Refusal('that is your own tab')
   await mayDrive(host, caller)
   if (host.limits.waits.has(caller.key)) throw new Refusal('one wait at a time: the other one is still waiting')
+  // The overall wait for this tab, across calls: kept until an answer that ends it, or forgotten once long past.
+  const key = `${caller.key}>${terminal}`
+  const now = Date.now()
+  let started = host.limits.waitStarted.get(key)
+  if (started === undefined || now - started > (seconds + 60) * 1000) started = now
+  host.limits.waitStarted.set(key, started)
   host.limits.waits.add(caller.key)
   try {
-    return await waiting(host, caller, terminal, seconds, opts.json)
+    const r = await waiting(host, caller, terminal, { started, seconds, json: opts.json })
+    if (r.code !== 2) host.limits.waitStarted.delete(key)
+    return r
   } finally {
     host.limits.waits.delete(caller.key)
   }
 }
 
-async function waiting(host, caller, terminal, seconds, json) {
+async function waiting(host, caller, terminal, { started, seconds, json }) {
   // The watch's callback only hands lists over; every host call is made here, in the command's own chain.
   let latest
   let wake = () => {}
@@ -292,13 +335,21 @@ async function waiting(host, caller, terminal, seconds, json) {
     if (a && (a.status === 'busy' || a.status === 'starting')) sawBusy = true
     wake()
   })
-  const deadline = Date.now() + seconds * 1000
+  const overall = started + seconds * 1000
+  const deadline = Math.min(overall, Date.now() + (host.waitCallMs ?? WAIT_CALL_MS))
   const grace = host.graceMs ?? REPLY_GRACE_MS
   let graceUntil
   try {
     for (;;) {
       const left = deadline - Date.now()
-      if (left <= 0) return out(json, { tab: terminal, ended: false, timeout: seconds }, `tab #${terminal} has not finished after ${seconds} s`, 2)
+      if (left <= 0) {
+        if (deadline < overall) {
+          const value = { tab: terminal, ended: false, again: true }
+          return out(json, value, `tab #${terminal} is still running: run aloft agent wait ${terminal} again`, 2)
+        }
+        const value = { tab: terminal, ended: false, timeout: seconds }
+        return out(json, value, `tab #${terminal} has not finished after ${seconds} s: stop waiting for it`, 4)
+      }
       // A new list, the deadline, or (while a seen turn's reply is awaited) a short recheck.
       const pause = graceUntil !== undefined ? Math.min(left, 250) : left
       let timer
@@ -318,9 +369,10 @@ async function waiting(host, caller, terminal, seconds, json) {
       const since = host.delivered(terminal)
       const newer = reply && since !== undefined && Date.parse(reply.at) > since
       if (since !== undefined && !newer) {
-        // Its turn has not shown yet: wait for it.
-        if (!sawBusy) continue
-        // It has (busy, then waiting): its reply may be written a little after; give it a moment, then go without.
+        // Its turn has not shown yet: wait for it. One delivered a while ago has begun (and, at its prompt, ended),
+        // seen or not (an interrupted turn writes no reply).
+        if (!sawBusy && Date.now() - since < (host.turnStartMs ?? TURN_START_MS)) continue
+        // Its reply may be written a little after; give it a moment, then go without.
         graceUntil ??= Date.now() + grace
         if (Date.now() < graceUntil) continue
         return out(json, { tab: terminal, ended: true, reply: null }, `tab #${terminal} finished its turn without a new reply`)

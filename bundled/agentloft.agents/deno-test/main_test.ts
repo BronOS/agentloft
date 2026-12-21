@@ -57,15 +57,19 @@ Deno.test('it registers the agent command, opens in the caller\'s project and ke
   // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
   await (plugin as any).activate(f.ctx)
   assert(f.on.agent, 'the command is registered')
-  const opened = await f.on.agent({ argv: ['open', 'codex', '--prompt', 'look at it', '--name', 'second'], stdin: null, from })
+  const opening = f.on.agent({ argv: ['open', 'codex', '--prompt', 'look at it', '--name', 'second'], stdin: null, from })
+  await new Promise((r) => setTimeout(r, 10))
+  // The prompt's outcome comes to its handle (never to onSendOutcome): the delivery is kept from there.
+  f.settle({ id: 'send-1', terminal: 40, outcome: 'delivered' })
+  const opened = await opening
   same(opened.code, 0, opened.stdout)
   same(f.asked.find((a: Any) => a[0] === 'open'), ['open', { project: 'p1', agent: 'codex', name: 'second', place: { kind: 'tab' } }], 'the open, with its name')
-  same(f.asked.find((a: Any) => a[0] === 'send'), ['send', 40, 'From the agent in tab #1:\nlook at it'], 'the prompt, signed, through the gate')
+  same(f.asked.find((a: Any) => a[0] === 'send'), ['send', 40, 'From the agent in tab "Claude":\nlook at it'], 'the prompt, signed, through the gate')
   same(f.stored.get('opened'), { p1: { tabs: [{ terminal: 40, by: 1, depth: 1 }], at: (f.stored.get('opened') as Any).p1.at } }, 'its tab is kept, with who opened it and how deep')
 
-  // The text is delivered: when is kept, so wait takes only a reply newer than it.
-  f.on.outcome({ id: 'send-1', terminal: 40, outcome: 'delivered' })
-  assert(typeof (f.stored.get('delivered') as Any)['40'] === 'number', 'the delivery is kept')
+  // The text was delivered: when is kept, so wait takes only a reply newer than it.
+  await new Promise((r) => setTimeout(r, 0))
+  assert(typeof (f.stored.get('delivered') as Any)['40'] === 'number', 'the delivery is kept, from the handle')
   f.agents[1].status = 'waiting'
   const waited = await f.on.agent({ argv: ['wait', '40'], stdin: null, from })
   same([waited.code, waited.stdout], [0, 'done\n'], 'the reply')
@@ -97,6 +101,22 @@ Deno.test('a tab out of the list keeps its depth: an agent at the deepest level 
   const r = await f.on.agent({ argv: ['open', 'codex'], stdin: null, from: { principal: { kind: 'agent', terminal: 41 }, project: 'p1' } })
   same(r.code, 1, r.stdout)
   assert(/opens no more agents/.test(r.stdout), r.stdout)
+})
+
+Deno.test('a tab out of the caller\'s list still counts toward the cap, by the plugin\'s own watch', async () => {
+  const tabs = Array.from({ length: 10 }, (_, i) => ({ terminal: 100 + i, by: null, depth: 0 }))
+  const f = fakeCtx(new Map<string, unknown>([['opened', { p1: { tabs, at: [] } }]]))
+  for (const t of tabs) f.agents.push({ ...f.agents[0], terminal: t.terminal })
+  // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
+  await (plugin as any).activate(f.ctx)
+  await new Promise((r) => setTimeout(r, 0))
+  // An agent's list leaves tab 100 out (moved to a panel); the plugin's own watch still sees it open.
+  const all = [...f.agents]
+  f.ctx.agents.list = () => Promise.resolve(all.filter((a: Any) => a.terminal !== 100))
+  const r = await f.on.agent({ argv: ['open', 'codex'], stdin: null, from })
+  same(r.code, 1, r.stdout)
+  assert(/10 agent tabs opened this way are open/.test(r.stdout), r.stdout)
+  same((f.stored.get('opened') as Any).p1.tabs.length, 10, 'and none forgotten')
 })
 
 Deno.test('a backend started again keeps the opened tabs and the deliveries', async () => {

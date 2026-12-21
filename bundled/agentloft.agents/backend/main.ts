@@ -13,7 +13,7 @@ const OPENED = 'opened'
 /** Who opened each tab this plugin opened, and how deep it is, by tab id (never used twice): kept while the tab is out
  * of the list too (moved to a panel), so a move never resets its depth. The newest are kept. */
 const DEPTHS = 'depths'
-const KEPT_DEPTHS = 1000
+const KEPT_DEPTHS = 10_000
 /** Sends whose outcome a command still waits for: at most this many kept. */
 const KEPT_SENDS = 200
 
@@ -31,14 +31,23 @@ export default definePlugin({
     const handles = new Map<string, SendHandle>()
     const outcomes = new Map<string, SendOutcome>()
 
-    ctx.agents.onSendOutcome((o) => {
+    /** A send's outcome, from its handle or (for one sent before a restart) the plugin's handler: kept, and a
+     * delivery's time noted for `wait`. */
+    const noted = (o: SendOutcome, terminal = o.terminal) => {
       outcomes.set(o.id, o)
       while (outcomes.size > KEPT_SENDS) outcomes.delete(outcomes.keys().next().value!)
-      if (o.outcome === 'delivered' && o.terminal !== undefined) {
-        delivered[String(o.terminal)] = Date.now()
+      if (o.outcome === 'delivered' && terminal !== undefined) {
+        delivered[String(terminal)] = Date.now()
         void ctx.storage.app.set(DELIVERED, delivered as unknown as Json).catch((e) => ctx.log.warn(`keeping a delivery: ${e}`))
       }
-    })
+    }
+    ctx.agents.onSendOutcome((o) => noted(o))
+
+    // Every agent tab this plugin reaches, kept current by the plugin's own watch (no command's cause), so its count of
+    // the tabs it opened never drops one a caller's list leaves out (a tab in a panel). None yet: the caller's list.
+    let live: Set<number> | undefined
+    void ctx.agents.watch((agents) => (live = new Set(agents.map((a) => a.terminal as number))))
+      .catch((e) => ctx.log.warn(`watching the agents: ${e}`))
 
     const mine = (project: ProjectId) => (opened[project] ??= { tabs: [], at: [] })
     const host = {
@@ -48,6 +57,7 @@ export default definePlugin({
         (await ctx.agents.open({ project, agent, ...o, place: { kind: 'tab' } })).terminal,
       send: async (terminal: number, text: string) => {
         const h = await ctx.agents.send(terminal as TerminalId, text)
+        h.outcome.then((o) => noted(o, terminal as TerminalId), (e) => ctx.log.warn(`a send's outcome: ${e}`))
         handles.set(h.id, h)
         while (handles.size > KEPT_SENDS) handles.delete(handles.keys().next().value!)
         return { id: h.id }
@@ -72,12 +82,17 @@ export default definePlugin({
       },
       delivered: (terminal: number) => delivered[String(terminal)],
       opened: {
-        /** This plugin's tabs still open in the project (`listed`: its agents now). */
+        /** This plugin's tabs still open in the project: by its own watch, else by the caller's list (`listed`),
+         * which only counts and never forgets a tab. */
         count: (project: ProjectId, listed: readonly AgentInfo[]) => {
-          const open = new Set(listed.map((a) => a.terminal as number))
           const m = mine(project)
-          m.tabs = m.tabs.filter((t) => open.has(t.terminal))
-          return m.tabs.length
+          if (live) {
+            const open = live
+            m.tabs = m.tabs.filter((t) => open.has(t.terminal))
+            return m.tabs.length
+          }
+          const open = new Set(listed.map((a) => a.terminal as number))
+          return m.tabs.filter((t) => open.has(t.terminal)).length
         },
         /** One more open now, unless the minute's are used. */
         allow: (project: ProjectId, now: number) => {
