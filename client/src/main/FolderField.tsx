@@ -64,7 +64,7 @@ export function FolderField({
       list(value).then(
         (r) => {
           if (n !== asked.current) return
-          setFound({ folders: r.folders, more: r.more })
+          setFound({ folders: Array.isArray(r.folders) ? r.folders : [], more: r.more === true })
           setFoundFor(value)
           setActive(-1)
         },

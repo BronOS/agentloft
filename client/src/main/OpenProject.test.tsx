@@ -57,3 +57,16 @@ describe('Open a project: folders complete as the person types', () => {
     expect(r.calls.filter((c) => c.method === 'project.add').map((c) => c.params)).toEqual([{ folder: '~/code' }])
   })
 })
+
+describe('Open a project: the daemon lists the folders', () => {
+  it('asks folders.list with the field as typed, once the typing pauses, and only once for one pause', async () => {
+    const r = renderInApp(<OpenProject open onClose={() => {}} onOpened={() => {}} justOpened={[]} choose={null} />, {
+      answer: (m, p) => (m === 'folders.list' && (p as { path: string }).path === '~/Pro' ? { folders: ['~/Projects'], more: false } : { folders: [], more: false }),
+    })
+    act(() => field().focus())
+    fireEvent.change(field(), { target: { value: '~/Pro' } })
+    await act(() => new Promise((res) => setTimeout(res, ASK_AFTER_MS * 3)))
+    expect(screen.getByRole('option', { name: 'Projects' })).toBeTruthy()
+    expect(r.calls.filter((c) => c.method === 'folders.list').map((c) => c.params)).toEqual([{ path: '~/Pro' }])
+  })
+})

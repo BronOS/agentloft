@@ -3,7 +3,7 @@
 
 import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { label, runningSomething, tabStatus } from './tabs.ts'
@@ -132,7 +132,7 @@ export function OpenProject({
   onOpened,
   justOpened,
   choose = bridge ? () => bridge!.chooseFolder('project') : null,
-  list = null,
+  list,
 }: {
   open: boolean
   onClose: () => void
@@ -140,10 +140,12 @@ export function OpenProject({
   justOpened: readonly string[]
   /** The system's folder picker (the desktop app); a browser types the path. */
   choose?: (() => Promise<string | null>) | null
-  /** The folders under a typed path, from the daemon. */
+  /** The folders under a typed path; the daemon's `folders.list` unless given. */
   list?: ((path: string) => Promise<FolderList>) | null
 }) {
   const { model, session } = useApp()
+  // One function for the session: the field asks again whenever it changes.
+  const fromDaemon = useMemo(() => (path: string) => session.call('folders.list', { path }), [session])
   const [folder, setFolder] = useState('~/')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -193,7 +195,7 @@ export function OpenProject({
             id={`${id}-in`}
             value={folder}
             onChange={setFolder}
-            list={list}
+            list={list === undefined ? fromDaemon : list}
             aria-invalid={error ? true : undefined}
             aria-describedby={`${id}-h`}
           />
