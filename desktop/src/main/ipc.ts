@@ -6,6 +6,19 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
+/** What a folder from the system's picker is for: a plugin to add, or a project to open. */
+export type FolderPurpose = 'plugin' | 'project'
+const FOLDER_DIALOGS: Record<FolderPurpose, { title: string; buttonLabel: string }> = {
+  plugin: { title: 'Add a plugin from a folder', buttonLabel: 'Choose' },
+  project: { title: 'Open a project', buttonLabel: 'Open' },
+}
+const isFolderPurpose = (x: unknown): x is FolderPurpose => typeof x === 'string' && Object.hasOwn(FOLDER_DIALOGS, x)
+
+/** The system folder dialog's title and button, in the words of the page that asked. */
+export function folderDialog(purpose: FolderPurpose): { title: string; buttonLabel: string } {
+  return { ...FOLDER_DIALOGS[purpose] }
+}
+
 export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
@@ -120,9 +133,10 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':
-    case 'chooseFolder':
-      // chooseFolder: the preload adds whether the person's click or key is behind it.
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
+    case 'chooseFolder':
+      // The preload adds whether the person's click or key is behind it; then what the folder is for.
+      return args.length === 2 && typeof args[0] === 'boolean' && isFolderPurpose(args[1]) ? [args[0], args[1]] : null
     case 'start':
       return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null
     default:
