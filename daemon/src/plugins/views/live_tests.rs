@@ -600,13 +600,14 @@ fn a_persons_close_tells_the_backend() {
 
 /// A view's send default reaches the owner's windows with the view: set at the open, left by a set of words, set
 /// again, cleared. Only while its plugin holds `agents.send`: a plugin whose new manifest dropped it (a linked folder's,
-/// taken at the next start with no approval) keeps its view, but the default is no longer offered.
+/// taken at the next start with no approval) keeps its view, but the default is no longer offered; a revoked plugin's
+/// view offers none either.
 #[test]
 fn a_views_send_default_reaches_the_client() {
     use agentloft_protocol::{HostViewsSetParams, ProtocolRight, SendTo, TerminalId};
     let w = world();
-    let may = crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
-    record_with(&w.d, &[&w.p], may);
+    let may = || crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
+    record_with(&w.d, &[&w.p], may());
     let tab = SendTo::Terminal(TerminalId(3));
     let opened =
         w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
@@ -632,6 +633,12 @@ fn a_views_send_default_reaches_the_client() {
     record(&w.d, &[&w.p]);
     assert_eq!(info(), None, "the right gone, the default is not offered");
     assert!(w.views.infos().iter().any(|i| i.placement == id), "the view stays");
+
+    // Revoked by its index: the plugin has no record any more, so its view offers nothing, its default included.
+    record_with(&w.d, &[&w.p], may());
+    assert_eq!(info(), Some(new_tab), "the right back, so is the default");
+    crate::plugins::ports::PluginRecords::remove_plugin(&*w.d, &agentloft_protocol::PluginId("a".into()));
+    assert!(w.views.infos().iter().all(|i| i.placement != id || i.send_to.is_none()), "a revoked plugin's view");
 }
 
 /// A keyed re-open that names a send default applies it (it was checked as at a first open); its title and the rest
