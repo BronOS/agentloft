@@ -17,8 +17,9 @@ tight in use:
 
 ## Decision
 - **The person's turn.** After their submit (Enter, or a paste holding a newline) the gate delivers nothing until a
-  turn begun after the submit has ended: an adapter `busy` whose hook reached the daemon after the submit, then a
-  `waiting` reported after that busy. While no such turn has begun, the hold ends 3 s after the submit or after a
+  turn begun after the submit has ended: an adapter `busy` that starts a turn (the run's first, or one after a
+  `waiting`; a tool's busy mid-turn is the same turn) whose hook reached the daemon after the submit, then a `waiting`
+  reported after that busy. While no such turn has begun, the hold ends 3 s after the submit or after a
   later `waiting`, whichever came last. A report of an earlier turn (its Stop, late or replayed) never ends it. Whether
   a draft was on the line at the submit no longer matters.
 - **Reports count from their hook's arrival.** Each hook keeps when it reached the daemon; the gate reads a report's
@@ -28,7 +29,8 @@ tight in use:
   turn to start"); while the draft alone holds it, `waitingForDraft` as before.
 - **Only the answer is exempt from the draft.** While the agent is `needsYou`, the first burst of the person's keys
   (until its Enter, or 500 ms with no key) answers it and leaves the draft bit as it is. Keys after that set the bit as
-  usual. A terminal's reply starts no answer, and the same prompt reported again opens no second one.
+  usual. A burst that ends without its Enter after more than one text key (a `1`, then a phrase not sent) left text on
+  the line: it sets the bit once a pause ends it or the agent no longer needs the person. A terminal's reply starts no answer, and the same prompt reported again opens no second one.
 
 ## Alternatives
 - **A pasted newline is not a submit** (not chosen): a paste the CLI does submit would then let a text in during the
@@ -42,7 +44,7 @@ A submit that starts no turn holds texts at most 3 s after the agent's next `wai
 an Enter on an idle prompt can still let a text in at the start of that turn, as before. Tests: `delivery_property`
 (its model follows the person's turn on its own), `an_earlier_turn_s_end_never_ends_the_person_s_turn`,
 `a_replayed_turn_counts_from_its_hooks_arrival`, `a_submit_that_starts_no_turn_holds_3_s_after_the_next_waiting`,
-`the_person_s_submit_makes_the_gate_wait` (`daemon/src/agents/gate_tests.rs`), `reports_carry_their_hook_s_arrival`
-(`hook_tests.rs`), `keys_after_the_answer_make_a_draft` (`daemon/src/viewers.rs`), and in
+`the_person_s_submit_makes_the_gate_wait`, `a_mid_turn_busy_is_no_turn_of_the_person_s` (`daemon/src/agents/gate_tests.rs`), `reports_carry_their_hook_s_arrival`
+(`hook_tests.rs`), `keys_after_the_answer_make_a_draft`, `an_answer_with_text_after_it_and_no_enter_is_a_draft` (`daemon/src/viewers.rs`), and in
 `daemon/tests/agents_deliver.rs` `a_text_waits_for_the_follow_up_the_person_typed_during_a_turn` and
 `a_submit_that_starts_no_turn_holds_a_text_only_a_moment`.

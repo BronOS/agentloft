@@ -93,6 +93,8 @@ pub struct Keys {
     submit: bool,
     /// The latest chunk held a key of the person's, not only a terminal's replies.
     keyed: bool,
+    /// How many keys of the latest chunk were text (a paste's every key too).
+    texts: usize,
 }
 
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -117,6 +119,7 @@ impl Keys {
     pub fn feed(&mut self, data: &[u8]) -> Option<bool> {
         self.submit = false;
         self.keyed = false;
+        self.texts = 0;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
         let mut last = None;
@@ -133,6 +136,9 @@ impl Keys {
                         key == b"\r"
                     };
                     self.submit |= submits;
+                    if (self.in_paste && key != PASTE_END) || key_effect(key) == Some(true) {
+                        self.texts += 1;
+                    }
                     if self.in_paste {
                         self.in_paste = key != PASTE_END;
                         last = Some(true);
@@ -238,6 +244,11 @@ fn persons_turn(
 }
 
 impl Keys {
+    /// How many keys of the latest chunk were text.
+    pub fn texts(&self) -> usize {
+        self.texts
+    }
+
     /// Whether the latest chunk held a key of the person's (a terminal's replies alone are none).
     pub fn keyed(&self) -> bool {
         self.keyed
@@ -627,7 +638,14 @@ impl Gate {
             t.status = Some(eff.status);
             if eff.adapter_report {
                 match eff.status {
-                    AgentStatus::Busy => (t.busy_seen, t.busy) = (true, Some((at, false))),
+                    AgentStatus::Busy => {
+                        t.busy_seen = true;
+                        // Only a busy that starts a turn (the first, or one after a waiting) stamps its beginning: a
+                        // tool's busy mid-turn is the same turn.
+                        if !matches!(t.busy, Some((_, false))) {
+                            t.busy = Some((at, false));
+                        }
+                    }
                     AgentStatus::Waiting => {
                         t.waiting_at = Some(at);
                         if let Some((_, ended)) = t.busy.as_mut() {
