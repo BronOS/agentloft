@@ -184,6 +184,7 @@ export default definePlugin({
         key: `terminal-${target.terminal}`,
         title: `Latest reply: ${agent.label}`,
         focus: 'take',
+        sendTo: { terminal: target.terminal },
         ...(from.client ? { client: from.client } : {}),
       })
       replies.opened(view.placement, target.terminal)
