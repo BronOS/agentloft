@@ -452,10 +452,38 @@ describe('what a page may ask', () => {
     expect(r.calls.filter((c) => c.method === 'agents.send')).toHaveLength(1)
   })
 
-  it('a tab with the person’s draft is told as queued', async () => {
+  it('a tab with the person’s draft is told it waits for the draft', async () => {
     const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
-    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
+    expect(toasts.map((t) => t.text)).toEqual(['Waiting for your draft in webhooks: the text goes in once you send it or clear it'])
+  })
+
+  it('a new tab whose send fails is named in the toast and left open', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
+    await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
+  })
+
+  it('the picker’s new tab whose send fails cancels the minted send and names the tab', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
+    await flush()
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
+  })
+
+  it('an ask closed while the backend is still giving its text cancels the text when it comes', async () => {
+    const late: { resolve: (v: unknown) => void } = { resolve: () => {} }
+    const r = rig({ 'agents.sendText': new Promise((res) => (late.resolve = res)) })
+    act(() => void r.ask(7, {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel: send nothing' }))
+    await act(async () => late.resolve({ text: 'late', send: 's9' }))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.cancel', params: { send: 's9' } })
   })
 })

@@ -211,7 +211,11 @@ export function SendHost({
       setAsking(a)
       if (req.text !== undefined) return
       session.call('agents.sendText', { placement }).then(
-        (r) => update(key, (x) => ({ ...x, text: r.text, send: r.send })),
+        (r) => {
+          // The ask ended while the backend gave its text: the minted send is nobody's.
+          if (now.current?.key !== key) void session.call('agents.cancel', { send: r.send }).catch(() => {})
+          else update(key, (x) => ({ ...x, text: r.text, send: r.send }))
+        },
         (e: unknown) => {
           settle(failure(e, 'unavailable'))
           toast(`${plugin} gave no text: ${why(e)}`, { error: true })
@@ -295,7 +299,8 @@ export function SendHost({
         },
         (e: unknown) => {
           a.settle?.(failure(e, 'refused'))
-          toast(`Not sent: ${why(e)}`, { error: true })
+          if (a.send) void session.call('agents.cancel', { send: a.send }).catch(() => {})
+          toast(`Not sent to ${target.title}: ${why(e)}`, { error: true })
           setAsking((x) => (x?.key === a.key ? null : x))
         },
       )
@@ -313,18 +318,22 @@ export function SendHost({
       return
     }
     const p = { title: '', text: got.text, told: false }
+    let opened = false
     try {
       let terminal: number
       let waiting = false
+      let draft = false
       if (tab) {
         terminal = tab.terminal
         p.title = tab.title
         // A tab with the person's draft holds the text until they send or clear it.
-        waiting = tab.status === 'waiting' && tab.why !== 'waitingForDraft'
+        draft = tab.status === 'waiting' && tab.why === 'waitingForDraft'
+        waiting = tab.status === 'waiting'
       } else if ('newTab' in to) {
         const n = to.newTab
         p.title = `the new ${label(n.agent)} tab`
         terminal = await openTab({ agent: n.agent, ...(n.model && n.model !== 'default' ? { model: n.model } : {}) })
+        opened = true
       } else return
 
       keepEarly(pressed.current, got.send, p)
@@ -335,11 +344,15 @@ export function SendHost({
         pressed.current.delete(got.send)
         if (early1.kind === 'delivered') toast(`Delivered to ${p.title}`)
         else toast(`Not sent to ${p.title}`, { error: true })
-      } else if (!waiting && !p.told) toast(`Queued for ${p.title}: it goes in once the agent waits`)
+      } else if (!p.told) {
+        // A waiting tab says its outcome soon; the tab with the person's draft holds the text; the rest queue it.
+        if (draft) toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
+        else if (!waiting) toast(`Queued for ${p.title}: it goes in once the agent waits`)
+      }
     } catch (e) {
       pressed.current.delete(got.send)
       void session.call('agents.cancel', { send: got.send }).catch(() => {})
-      toast(`Not sent: ${why(e)}`, { error: true })
+      toast(opened ? `Not sent to ${p.title}: ${why(e)}` : `Not sent: ${why(e)}`, { error: true })
     }
   }
 
