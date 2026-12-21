@@ -64,3 +64,14 @@ test('a quote over the spaces the selection collapses is marked: em space, ideog
     assert.deepEqual(cut(texts, byNode), [[0, texts[0], true]], JSON.stringify(space))
   }
 })
+
+test('a quote keeps no control character, and is still marked over one in the reply', { timeout: 2000 }, () => {
+  // The send gate refuses a text with ESC, DEL, a C1 or a C0 other than tab, newline and CR in it.
+  const texts = ['ring \u0007the\u001b[1m bell\u007f and \u009bstop']
+  const quote = quoteOf([{ text: texts[0], block: {} }])
+  assert.equal(quote, 'ring the[1m bell and stop')
+  assert.ok(![...quote].some((c) => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(c)), JSON.stringify(quote))
+  const { found, byNode } = placeMarks(texts, [quote])
+  assert.deepEqual(found, [true])
+  assert.deepEqual(cut(texts, byNode), [[0, texts[0], true]])
+})

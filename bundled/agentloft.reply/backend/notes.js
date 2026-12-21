@@ -21,6 +21,12 @@ export const NOTES_MAX = 100
 export const KEYS_MAX = 200
 export const INDEX = 'notes-index'
 
+/**
+ * A note's text as the send gate takes it: a CR or CR LF a newline, then no control character but tab and newline. A
+ * page is not trusted, and one control in a note would get every send of the reply's notes refused.
+ */
+const clean = (s) => s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+
 /** The key of one reply's notes. */
 export const noteKey = (terminal, turnId) => `notes:${terminal}:${turnId}`
 
@@ -40,13 +46,13 @@ export class Notes {
 
   /** @param {{ quote?: unknown, text?: unknown }} note @returns {Promise<Note[]>} */
   add(project, key, note) {
-    const text = typeof note?.text === 'string' ? note.text.trim() : null
+    const text = typeof note?.text === 'string' ? clean(note.text).trim() : null
     if (text === null) return Promise.reject(fail('badParams', 'A note is text.'))
     if (!text) return Promise.reject(fail('badParams', 'The note is empty.'))
     if (note.quote !== undefined && typeof note.quote !== 'string') {
       return Promise.reject(fail('badParams', 'A quote is text.'))
     }
-    const quote = note.quote?.trim() ?? ''
+    const quote = note.quote === undefined ? '' : clean(note.quote).trim()
     if (text.length > NOTE_MAX) {
       return Promise.reject(fail('limited', `A note is at most 4,000 characters; this one has ${text.length}.`))
     }

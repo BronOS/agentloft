@@ -8,7 +8,14 @@ const COUNT_FROM = 3600
 
 /** A space, as the quote of a selection collapses it: the same class both ways, or such a quote shows unmarked. */
 const SPACE = /\s/
-const isSpace = (c) => SPACE.test(c)
+/**
+ * A control character the send gate refuses (ESC, DEL, a C1, a C0 other than the spaces tab, newline, CR, VT and FF):
+ * a quote drops it, or every send of the reply's notes would be refused.
+ */
+const CONTROL = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/
+const CONTROLS = new RegExp(CONTROL.source, 'g')
+/** What finding a quote skips: the spaces it collapses and the controls it drops. */
+const skipped = (c) => SPACE.test(c) || CONTROL.test(c)
 
 /**
  * Finds each quote in the text nodes, in order: its first match that no earlier mark overlaps.
@@ -27,7 +34,7 @@ export function placeMarks(texts, quotes) {
   texts.forEach((t, k) => {
     let run = ''
     for (let i = 0; i < t.length; i++) {
-      if (isSpace(t[i])) continue
+      if (skipped(t[i])) continue
       run += t[i]
       nodeAt[n] = k
       offAt[n++] = i
@@ -39,7 +46,7 @@ export function placeMarks(texts, quotes) {
   const found = []
   const byNode = new Map()
   quotes.forEach((quote, note) => {
-    const q = typeof quote === 'string' ? [...quote].filter((c) => !isSpace(c)).join('') : ''
+    const q = typeof quote === 'string' ? [...quote].filter((c) => !skipped(c)).join('') : ''
     let at = q ? flat.indexOf(q) : -1
     while (at >= 0 && taken.some(([a, b]) => at < b && a < at + q.length)) at = flat.indexOf(q, at + 1)
     found.push(at >= 0)
@@ -52,7 +59,7 @@ export function placeMarks(texts, quotes) {
       const from = k === first ? offAt[at] : 0
       const to = k === lastNode ? offAt[at + q.length - 1] + 1 : texts[k].length
       // A node between blocks with only spaces in it gets no mark.
-      if (![...texts[k].slice(from, to)].some((c) => !isSpace(c))) continue
+      if (![...texts[k].slice(from, to)].some((c) => !skipped(c))) continue
       segs.push({ k, seg: { note, from, to, last: false } })
     }
     segs[segs.length - 1].seg.last = true
@@ -67,7 +74,7 @@ export function placeMarks(texts, quotes) {
 }
 
 /**
- * The quote a selection makes: its text nodes' parts, a space between blocks, spaces collapsed.
+ * The quote a selection makes: its text nodes' parts, a space between blocks, spaces collapsed, controls dropped.
  * @param {readonly { text: string, block: unknown }[]} parts
  */
 export function quoteOf(parts) {
@@ -78,7 +85,7 @@ export function quoteOf(parts) {
     out += p.text
     block = p.block
   }
-  return out.replace(/\s+/g, ' ').trim()
+  return out.replace(CONTROLS, '').replace(/\s+/g, ' ').trim()
 }
 
 /** What the counter under a note says: nothing until it nears the cap. */

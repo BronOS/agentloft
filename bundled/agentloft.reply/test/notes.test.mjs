@@ -125,3 +125,12 @@ test('dropping the notes a send carried keeps the ones added since, and a copy o
   assert.deepEqual(await n.drop('p1', k, left), [])
   assert.equal(s.all.get('p1').has(k), false)
 })
+
+test('a note and its quote keep no control character but tab and newline: a page is not trusted', { timeout: 2000 }, async () => {
+  const s = stores()
+  const n = new Notes(s.of, at)
+  const k = noteKey(7, 't1')
+  const list = await n.add('p1', k, { quote: 'the \u001b[31mbell\u0007\u009b', text: 'Line one\r\nline\ttwo\u007f\u0000\rthree' })
+  assert.deepEqual(list, [{ quote: 'the [31mbell', text: 'Line one\nline\ttwo\nthree', at: at() }])
+  await assert.rejects(n.add('p1', k, { text: '\u0007\u001b' }), { code: 'badParams', message: 'The note is empty.' })
+})
