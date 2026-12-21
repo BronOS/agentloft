@@ -729,6 +729,8 @@ mod tests {
         ];
         for who in refused {
             let c = caller(&s, who.clone());
+            // Each is somebody here (liveness passes), so the refusal below is the folders rule's.
+            assert!(not_refused(&crate::router(), &s, &c, "system.ping", json!({})), "{who:?} is nobody");
             let err = r.dispatch(&s, &c, "folders.list", json!({"path": "/"})).unwrap_err();
             assert_eq!(err.code, ErrorCode::Refused, "{who:?}");
         }
