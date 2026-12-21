@@ -2,7 +2,7 @@
 // Only the public plugin API, with `agents.read`: the reply comes from the adapter that claims the terminal, through
 // core; with `agents.send`: the person's notes on the reply go to an agent through core's Send to agent.
 
-import { AgentloftError, definePlugin } from 'agentloft:plugin'
+import { AgentloftError, composeNotes, definePlugin } from 'agentloft:plugin'
 import type {
   ActionTarget,
   AgentInfo,
@@ -16,7 +16,6 @@ import type {
   ViewHandle,
   ViewInstance,
 } from 'agentloft:plugin'
-import { composeNotes } from './compose.js'
 import { noteKey, Notes } from './notes.js'
 import { Replies } from './replies.js'
 
@@ -26,7 +25,6 @@ const VIEW = 'reply'
 const KNOWN_MS = 3000
 /** Sends whose outcome has not come yet, remembered at most. */
 const SENDS_MAX = 64
-const INTRO = 'My notes on your last reply. Each note quotes the passage it is about.'
 
 /** A plain module's error (its `code` one of the SDK's) as the SDK's own, so the page reads its code and words. */
 async function coded<T>(work: () => Promise<T>): Promise<T> {
@@ -149,12 +147,24 @@ export default definePlugin({
       coded(async () => {
         const s = shown(request.placement)
         if (!s) throw new AgentloftError('badParams', 'No reply is shown here: there are no notes to send.')
-        const text = composeNotes({
-          // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label alone.
-          about: `${s.label}'s latest reply`,
-          intro: INTRO,
-          notes: await notes.get(s.project, s.key),
-        })
+        const list = await notes.get(s.project, s.key)
+        // The person reads why nothing went where they pressed Send: in their words, not the SDK's.
+        if (!list.length) throw new AgentloftError('badParams', 'There are no notes to send.')
+        let text: string
+        try {
+          text = composeNotes({
+            // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label alone.
+            about: `About: ${s.label}'s latest reply`,
+            notes: list,
+          })
+        } catch (e) {
+          if (AgentloftError.is(e) && e.code === 'limited') {
+            throw new AgentloftError('limited', 'The notes come to more than 64 KiB, what one send takes. Remove some first.', {
+              reason: 'tooBig',
+            })
+          }
+          throw e
+        }
         sends.set(request.id, { project: s.project as ProjectId, key: s.key })
         for (const id of sends.keys()) if (sends.size > SENDS_MAX) sends.delete(id)
         return text
