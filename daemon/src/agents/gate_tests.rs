@@ -366,7 +366,7 @@ fn step() -> impl Strategy<Value = Step> {
 struct Model {
     /// The last status reported.
     last: Option<S>,
-    /// The adapter said busy since the last split.
+    /// The adapter said busy since the last split or delivery.
     busy_since_split: bool,
     /// Deliveries since the last split (a run's start counts as one): none means armed.
     since_split: usize,
@@ -480,6 +480,8 @@ proptest! {
                 prop_assert!(!line.draft.load(Ordering::SeqCst), "a delivery onto a draft");
                 prop_assert!(!m.persons_turn(now), "a delivery in the person's own turn");
                 m.since_split += 1;
+                // Only a busy after the delivery counts toward the next split.
+                m.busy_since_split = false;
                 prop_assert!(m.since_split <= 1, "two deliveries in one turn");
             }
             if must_deliver {

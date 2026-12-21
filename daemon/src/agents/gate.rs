@@ -679,8 +679,7 @@ impl Gate {
                 },
             };
             let mut t = lock(tab);
-            if t.queue.front().is_some_and(|w| w.id == send) {
-                let w = t.queue.pop_front().expect("a front");
+            if let Some(w) = t.queue.pop_front_if(|w| w.id == send) {
                 self.set_count(id, t.queue.len());
                 effects.push(Effect::Outcome { terminal: id, send: w, outcome: stale.0, reason: Some(stale.1) });
                 effects.push(Effect::Touch(id));
