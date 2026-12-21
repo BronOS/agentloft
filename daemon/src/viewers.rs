@@ -104,6 +104,8 @@ struct Inner {
     keys: crate::agents::Keys,
     /// The agent needs the person: their keys answer it and leave the draft as it was.
     answering: bool,
+    /// The person's latest submit in this run.
+    submit: Option<crate::agents::Submit>,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -776,6 +778,11 @@ impl Live {
             {
                 inner.draft = draft;
             }
+            // The person's own turn begins here, before the adapter says busy: the gate waits for its report.
+            if let Some(draft) = inner.keys.submitted(before) {
+                let draft = if inner.answering { before } else { draft };
+                inner.submit = Some(crate::agents::Submit { at: std::time::Instant::now(), draft });
+            }
             inner.draft != before
         };
         if changed {
@@ -800,7 +807,11 @@ impl Live {
         if inner.exited.is_some() || inner.closing {
             return Err(crate::agents::Busy);
         }
-        let view = crate::agents::GateView { bracketed_paste: self.terminal.bracketed_paste(), draft: inner.draft };
+        let view = crate::agents::GateView {
+            bracketed_paste: self.terminal.bracketed_paste(),
+            draft: inner.draft,
+            submit: inner.submit,
+        };
         if !ok(&view) {
             return Err(crate::agents::Busy);
         }
@@ -1545,6 +1556,29 @@ mod tests {
         assert!(!live.draft());
         assert_eq!(live.deliver(b"P", |v| !v.draft), Ok(()));
         assert!(!live.draft(), "the gate's own delivery never sets it");
+    }
+
+    /// The person's Enter is a submit the gate sees, with whether a draft was on the line; text alone is not.
+    #[tokio::test]
+    async fn the_person_s_enter_is_a_submit() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let submit = || {
+            let mut got = None;
+            let _ = live.deliver(b"", |v| {
+                got = v.submit;
+                false
+            });
+            got.map(|s| s.draft)
+        };
+        input(&o, &r, &state, "half");
+        assert_eq!(submit(), None);
+        input(&o, &r, &state, " a line\r");
+        assert_eq!(submit(), Some(true));
+        input(&o, &r, &state, "\r");
+        assert_eq!(submit(), Some(false));
     }
 
     /// While the agent needs the person, their keys answer it: a lone number key makes no draft, and neither key nor
