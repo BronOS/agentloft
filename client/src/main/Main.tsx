@@ -16,6 +16,7 @@ import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
 import { SendHost } from '../agents/SendHost.tsx'
 import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
+import { ToastLayer } from './ToastLayer.tsx'
 import { entriesFor } from './entries.ts'
 import { useAgents } from './agents.ts'
 import { firstReady } from '../agents/menuAgents.ts'
@@ -410,10 +411,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             <ViewLayer placements={windowViews} />
             <Overlays />
             <DialogHost />
-            <div className="toast-stack">
+            <ToastLayer>
               <PluginNoticeList notices={notices} />
               <Toasts />
-            </div>
+            </ToastLayer>
             {/* The one thing said aloud on its own: an agent of this project that comes to need the person. */}
             <WindowNeedsYou project={project?.id ?? null} tabs={tabs} />
           </div>
