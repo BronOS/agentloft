@@ -163,6 +163,9 @@ struct Inner {
     holds: HashMap<u64, (HoldKind, Option<String>)>,
     next_hold: u64,
     pending: HashMap<u32, Pending>,
+    /// Calls on their way to the backend (waiting for a stop, a start, its ready): like a hold, they keep the idle
+    /// stop off, so a backend that just became ready is not stopped before they are sent.
+    waiting: u32,
     subs: Arc<Subs>,
     /// Bumped whenever the holds change, so an idle timer knows it is stale.
     idle_epoch: u64,
@@ -182,7 +185,7 @@ impl Inner {
     }
 
     fn idle(&self) -> bool {
-        self.holds.is_empty() && self.pending.is_empty()
+        self.holds.is_empty() && self.pending.is_empty() && self.waiting == 0
     }
 }
 
@@ -890,10 +893,12 @@ impl Hosts for Supervisor {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
         // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop. So is
-        // one stopped while the call waits for it to start (a restart after a setting is granted), or by an idle stop
-        // that lands between the call's looks at it (on another thread), a few times at most. Once it is ready, the
-        // call disarms the idle stop under the lock that stop checks, so it is not stopped before the call is sent.
+        // one stopped while the call waits for it to start (a restart after a setting is granted), a few times at most.
+        // From here until it ends the call keeps the idle stop off (`waiting`), as a hold does: an idle stop armed
+        // before it came is stale, and none is armed while it waits for the backend to be ready.
+        let waiting = Waiting::new(&me, &host);
         async move {
+            let _waiting = waiting;
             let deadline_at = on_tokio(deadline);
             let mut stopped = 0;
             loop {
@@ -903,14 +908,8 @@ impl Hosts for Supervisor {
                     Err(e) => Err(e),
                 };
                 let e = match up {
-                    Ok(()) => {
-                        let mut inner = host.lock();
-                        if inner.state() == HostState::Ready {
-                            inner.idle_epoch += 1;
-                            break;
-                        }
-                        backend_down("the backend is not running")
-                    }
+                    Ok(()) if host.lock().state() == HostState::Ready => break,
+                    Ok(()) => backend_down("the backend is not running"),
                     Err(e) => e,
                 };
                 if stopped < STOPS_A_CALL_WAITS && host.lock().state() == HostState::Stopping {
@@ -1189,6 +1188,30 @@ impl Hosts for Supervisor {
 }
 
 /// A call still pending when its future ends without an answer: forgotten, and its backend told `abort`.
+/// A call on its way to its backend; dropped when the call ends, which lets the idle stop be armed again.
+struct Waiting {
+    sup: Arc<Supervisor>,
+    host: Arc<Host>,
+}
+
+impl Waiting {
+    fn new(sup: &Arc<Supervisor>, host: &Arc<Host>) -> Waiting {
+        let mut inner = host.lock();
+        inner.waiting += 1;
+        inner.idle_epoch += 1;
+        Waiting { sup: sup.clone(), host: host.clone() }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut inner = self.host.lock();
+        inner.waiting -= 1;
+        inner.idle_epoch += 1;
+        self.sup.maybe_idle(&self.host, &mut inner);
+    }
+}
+
 struct GiveUp<'a> {
     sup: &'a Supervisor,
     host: &'a Arc<Host>,
