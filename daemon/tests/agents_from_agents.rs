@@ -91,6 +91,7 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     assert_eq!(tab["agent"]["agent"], "qa", "{tab}");
     // Named by its opener, and marked as opened by the first agent's act: it took the first's origin.
     assert_eq!(tab["agent"]["name"], "reviewer", "{tab}");
+    assert_eq!(tab["title"], "reviewer", "the tab is named by it: {tab}");
     assert_eq!(tab["agent"]["openedBy"], first, "{tab}");
     assert_eq!(tab["agent"]["isolated"], false, "{tab}");
 

@@ -160,6 +160,14 @@ pub(super) fn with_agent(
     }
     let ended = !matches!(info.state, agentloft_protocol::TabState::Running);
     let exited = matches!(info.state, agentloft_protocol::TabState::Exited { .. });
+    // A tab the person gave no title (its title is still its adapter's label, as start keeps it) is named by its
+    // opener's name for the agent. The person's own title always wins; a guest's title is the record's, unchanged.
+    if let Some((row, decl, _)) = parts.get(&id) {
+        let default = decl.as_ref().map(|d| &d.label).or(row.label.as_ref());
+        if let Some(name) = row.name.as_ref().filter(|_| default == Some(&info.title)) {
+            info.title = name.clone();
+        }
+    }
     if let Some(agent) = info.agent.as_mut() {
         // Its opener's name for it, and the agent tab whose act opened it: kept in its row, whatever its run says.
         if let Some((row, _, _)) = parts.get(&id) {

@@ -614,8 +614,8 @@ fn guest_tab(tab: &TabInfo) -> TabInfo {
 }
 
 /// An agent as a guest sees it: which agent, its mark, its model's label and its status. Never its adapter, effort,
-/// notes, queue, whether it is isolated, the name its opener gave it or which agent opened it: those are the owner's words. Every field is named, so a new one reaches a
-/// guest only by a decision made here.
+/// notes, queue, whether it is isolated, the name its opener gave it or which agent opened it: those are the owner's
+/// words. Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_agent(a: &TabAgent) -> TabAgent {
     let TabAgent {
         agent,

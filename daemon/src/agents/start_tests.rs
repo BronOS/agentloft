@@ -521,6 +521,13 @@ async fn an_opener_s_name_names_the_agent_not_the_tab() {
     assert_eq!(agent.name.as_deref(), Some("reviewer"), "shown with the agent");
     assert_eq!(agent.label, "Stand-in", "the adapter's label stays its own");
     assert_eq!(agent.opened_by, Some(TerminalId(7)), "the agent whose act opened it");
+    // It names the tab, which the person gave no title; a guest still sees the tab's own title.
+    let tab = r.state.tab(id).expect("its tab");
+    assert_eq!(tab.title, "reviewer", "the tab is named by its opener's name");
+    assert_eq!(tab.guest_title, "Stand-in", "never the name, for a guest");
+    r.state.records.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();
+    let tab = r.state.tab(id).expect("its tab");
+    assert_eq!((tab.title.as_str(), tab.guest_title.as_str()), ("webhooks", "webhooks"), "the person's title wins");
     let record = r.d.terminal_records().into_iter().find(|t| t.id == id).expect("its record");
     assert_ne!(record.title.as_deref(), Some("reviewer"), "never the person's title");
 }

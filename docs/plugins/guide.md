@@ -216,7 +216,13 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   only those others (anything else is `notAnAgent`, or no reply); an agent you `open` takes the calling agent's
   origin, and its tab says which agent opened it.
 - **`open({ name })`** names the agent for the person: one line of plain text, at most 64 characters, kept with the
-  agent and listed as `name`. It never replaces a title the person gives the tab.
+  agent and listed as `name`. It names the tab while the person has given it no title of their own (their title
+  always wins), and a guest never sees it.
+- **Limits of an agent's act.** An isolated agent (started from a guest's work, or of no known origin) cannot run a
+  plugin's command at all: a guest's agent arrives with `from.guest` set, and one of no known origin is refused
+  commands. Any cap on what agents do (opens, sends, rounds between two agents, waits) is yours to keep: the daemon
+  adds only its send gate's limits. The bundled `aloft agent` keeps its caps in the plugin, and those kept in memory
+  (sends, rounds, waits) start over when its backend restarts.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).
