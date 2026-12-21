@@ -360,7 +360,11 @@ export type DropReason = 'closed' | 'cleared' | 'cancelled' | 'adapterOff' | 'se
 /** What became of a sent text: told once, to the plugin that sent it (or whose view's "Send to agent" did). */
 export interface SendOutcome {
   readonly id: string
-  readonly terminal: TerminalId
+  /**
+   * The agent's terminal. Absent only for a view's "Send to agent" that never went to an agent: dropped, `cancelled`,
+   * when the person closed the popover, or its id was not used in time or was pushed out by newer ones.
+   */
+  readonly terminal?: TerminalId
   readonly outcome: SendOutcomeKind
   readonly reason?: SendRefusal | DropReason
   /** The placement whose "Send to agent" sent it; absent for `ctx.agents.send`. */

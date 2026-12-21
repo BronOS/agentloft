@@ -189,7 +189,9 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   outcome, with an id like any other.
 - **Dropped** texts say why: `closed` (the tab closed or the program ended), `cleared` (the person cleared the queue),
   `cancelled` (`handle.cancel()` or the person's "Don't send"), `adapterOff` (the agent's adapter was turned off),
-  `senderGone` (your plugin was turned off or lost `agents.send`).
+  `senderGone` (your plugin was turned off or lost `agents.send`). A view's popover text that never went to an agent
+  (the person closed the popover, or its id was not used within 10 minutes or was pushed out by 64 newer ones) comes
+  back dropped, `cancelled`, with no `terminal`: drop what you kept under its id.
 - **Each outcome arrives at most once.** It goes to the live handle if there is one; else, for a text a view's popover
   sent, to `ctx.views.onSendOutcome(view, …)`; else to `ctx.agents.onSendOutcome` (one handler a plugin; a second
   registration throws); with none registered it is lost. The daemon delivers it as a call that starts your backend if it

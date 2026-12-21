@@ -418,6 +418,15 @@ impl Core {
         calls.len() <= cap as usize
     }
 
+    /// Takes the ids minted longer ago than they may be used.
+    fn expired(&mut self, now: Instant) -> Vec<Minted> {
+        let (gone, kept) = std::mem::take(&mut self.minted)
+            .into_iter()
+            .partition(|m| now.saturating_duration_since(m.at) >= MINTED_FOR);
+        self.minted = kept;
+        gone.into()
+    }
+
     fn take_minted(
         &mut self,
         id: &SendId,
@@ -425,21 +434,29 @@ impl Core {
         placement: Option<PlacementId>,
         now: Instant,
     ) -> bool {
-        self.minted.retain(|m| now.saturating_duration_since(m.at) < MINTED_FOR);
-        let at = self
-            .minted
-            .iter()
-            .position(|m| &m.id == id && m.connection == connection && Some(m.placement) == placement);
+        let at = self.minted.iter().position(|m| {
+            &m.id == id
+                && m.connection == connection
+                && Some(m.placement) == placement
+                && now.saturating_duration_since(m.at) < MINTED_FOR
+        });
         at.and_then(|at| self.minted.remove(at)).is_some()
     }
 }
 
 /// What the gate does once its locks are released.
 enum Effect {
-    Outcome { terminal: TerminalId, send: Waiting, outcome: SendOutcomeKind, reason: Option<SendReason> },
+    Outcome {
+        terminal: TerminalId,
+        send: Waiting,
+        outcome: SendOutcomeKind,
+        reason: Option<SendReason>,
+    },
     Delivered(TerminalId, u32),
     Touch(TerminalId),
     Tick(TerminalId),
+    /// An id minted for a view's popover went unsent: its placement's plugin hears it dropped, `cancelled`.
+    Unsent(Minted),
 }
 
 fn settle(terminal: TerminalId, send: Waiting, why: DropReason) -> Effect {
@@ -538,6 +555,9 @@ impl Gate {
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
         let SendRequest { terminal, text, origin, send, placement } = s;
+        if send.is_some() {
+            self.expire_minted(&ports, now);
+        }
         let (id, mut refused, tab) = {
             let mut core = lock(&self.inner.core);
             let id = match send {
@@ -621,14 +641,29 @@ impl Gate {
     /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
     /// `placement`, once.
     pub fn mint(&self, connection: ConnectionId, placement: PlacementId) -> SendId {
-        let now = self.ports().map_or_else(Instant::now, |p| p.now());
-        let mut core = lock(&self.inner.core);
-        let id = core.mint();
-        if core.minted.len() >= MINTED_MAX {
-            core.minted.pop_front();
+        let ports = self.ports();
+        let now = ports.as_ref().map_or_else(Instant::now, |p| p.now());
+        let (id, mut unsent) = {
+            let mut core = lock(&self.inner.core);
+            let mut unsent = core.expired(now);
+            let id = core.mint();
+            // The oldest unsent id is pushed out by a newer one past the cap.
+            if core.minted.len() >= MINTED_MAX {
+                unsent.extend(core.minted.pop_front());
+            }
+            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
+            (id, unsent)
+        };
+        if let Some(ports) = ports {
+            self.run(&ports, unsent.drain(..).map(Effect::Unsent).collect());
         }
-        core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
         id
+    }
+
+    /// Drops the ids minted for views' popovers that were not used in time; their plugins hear it.
+    fn expire_minted(&self, ports: &Arc<dyn GatePorts>, now: Instant) {
+        let gone = lock(&self.inner.core).expired(now);
+        self.run(ports, gone.into_iter().map(Effect::Unsent).collect());
     }
 
     /// The status the gate acts on changed. An adapter's own busy then waiting re-arms it; core's own status never
@@ -893,6 +928,9 @@ impl Gate {
     /// Cancels one queued send: by the person (`by` none) any of them, by a plugin only its own. Unknown, settled or
     /// another's: nothing happens, and the answer is the same.
     pub fn cancel(&self, send: &SendId, by: Option<&PluginId>) {
+        if self.cancel_minted(send, by) {
+            return;
+        }
         let mine = |w: &Waiting| {
             &w.id == send && by.is_none_or(|p| matches!(&w.origin, SendOrigin::Plugin(k) if &k.plugin == p))
         };
@@ -906,6 +944,27 @@ impl Gate {
         if let (Some((id, w)), Some(ports)) = (found, self.ports()) {
             self.run(&ports, vec![settle(id, w, DropReason::Cancelled), Effect::Touch(id)]);
         }
+    }
+
+    /// Takes back an id minted for a view's popover and not sent yet: the person's, or its placement's plugin's.
+    fn cancel_minted(&self, send: &SendId, by: Option<&PluginId>) -> bool {
+        let Some(ports) = self.ports() else { return false };
+        let placement = lock(&self.inner.core).minted.iter().find(|m| &m.id == send).map(|m| m.placement);
+        let Some(placement) = placement else { return false };
+        // The placement's plugin is asked outside the core's lock.
+        if let Some(p) = by
+            && ports.view_of(placement).is_none_or(|(key, _)| &key.plugin != p)
+        {
+            return false;
+        }
+        let taken = {
+            let mut core = lock(&self.inner.core);
+            let at = core.minted.iter().position(|m| &m.id == send);
+            at.and_then(|at| core.minted.remove(at))
+        };
+        let Some(m) = taken else { return false };
+        self.run(&ports, vec![Effect::Unsent(m)]);
+        true
     }
 
     /// How many texts wait for terminal `id`; never waits for a delivery in progress.
@@ -954,13 +1013,26 @@ impl Gate {
                         SendOrigin::Person { conn } => {
                             ports.to_person(conn, AgentsOutcomeData { send: id.clone(), terminal, outcome, reason });
                             if let Some((key, view)) = view {
-                                let data =
-                                    SendOutcomeData { id, terminal, outcome, reason, placement, view: Some(view) };
+                                let data = SendOutcomeData {
+                                    id,
+                                    terminal: Some(terminal),
+                                    outcome,
+                                    reason,
+                                    placement,
+                                    view: Some(view),
+                                };
                                 ports.to_plugin(&key, data);
                             }
                         }
                         SendOrigin::Plugin(key) => {
-                            let data = SendOutcomeData { id, terminal, outcome, reason, placement: None, view: None };
+                            let data = SendOutcomeData {
+                                id,
+                                terminal: Some(terminal),
+                                outcome,
+                                reason,
+                                placement: None,
+                                view: None,
+                            };
                             ports.to_plugin(&key, data);
                         }
                     }
@@ -968,6 +1040,19 @@ impl Gate {
                 Effect::Delivered(id, run) => ports.delivered(id, run),
                 Effect::Touch(id) => ports.touch(id),
                 Effect::Tick(id) => self.tick(ports, id),
+                Effect::Unsent(m) => {
+                    if let Some((key, view)) = ports.view_of(m.placement) {
+                        let data = SendOutcomeData {
+                            id: m.id,
+                            terminal: None,
+                            outcome: SendOutcomeKind::Dropped,
+                            reason: Some(SendReason::Dropped(DropReason::Cancelled)),
+                            placement: Some(m.placement),
+                            view: Some(view),
+                        };
+                        ports.to_plugin(&key, data);
+                    }
+                }
             }
         }
     }

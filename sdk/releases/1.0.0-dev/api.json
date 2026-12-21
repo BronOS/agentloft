@@ -3643,7 +3643,7 @@
         },
         "terminal": {
           "kind": "property",
-          "optional": false,
+          "optional": true,
           "readonly": true,
           "type": "TerminalId"
         },
