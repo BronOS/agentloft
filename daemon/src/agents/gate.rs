@@ -523,7 +523,6 @@ impl Gate {
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
         let SendRequest { terminal, text, origin, send, placement } = s;
-        let view = placement.and_then(|p| ports.view_of(p));
         let (id, mut refused, tab) = {
             let mut core = lock(&self.inner.core);
             let id = match send {
@@ -551,6 +550,7 @@ impl Gate {
             let tab = refused.is_none().then(|| core.tab(terminal));
             (id, refused, tab)
         };
+        let view = placement.and_then(|p| ports.view_of(p));
         let mut effects = Vec::new();
         let queued_in = tab.clone();
         if let Some(tab) = tab {
@@ -586,15 +586,18 @@ impl Gate {
                 Then(Box::new(move || gate.run(&ports, vec![e])))
             }
             // The agent may have ended between its lookup above and the queueing, after its end's drop took the queue:
-            // looked up again now the text is in, so that drop or this one settles it.
-            // A tab that only this text brought back, after the end took it away, is forgotten again.
-            None => Then(Box::new(move || match (ports.agent(terminal), queued_in) {
-                (Some(_), _) => gate.try_deliver(terminal),
-                (None, Some(tab)) => {
+            // looked up again now the text is in, so that drop or this one settles it. So does a text that went into
+            // a tab the end took away (the next run has a tab of its own). A tab that only this text brought back,
+            // after the end took it away, is forgotten again.
+            None => Then(Box::new(move || {
+                let Some(tab) = queued_in else { return };
+                let current = gate.tab(terminal).is_some_and(|t| Arc::ptr_eq(&t, &tab));
+                if current && ports.agent(terminal).is_some() {
+                    gate.try_deliver(terminal);
+                } else {
                     gate.drop_send(terminal, &tab, &queued, DropReason::Closed);
                     gate.forget_unheard(terminal);
                 }
-                (None, None) => {}
             })),
         };
         Ok((sent, then))
@@ -694,8 +697,9 @@ impl Gate {
         let now = ports.now();
         let mut effects = Vec::new();
         let mut held = None;
+        let mut touched = false;
         // The front is checked outside the tab's lock; a cancel in between can bring another text to the front, which
-        // is then checked in turn. Past a few such races the tick tries again.
+        // is then checked in turn. Past a few such races the tick tries again, and the tab's note stays as it was.
         for _ in 0..FRONT_TRIES {
             let checked = self.settle_stale_front(&ports, &agent, id, &tab, &mut effects);
             let mut t = lock(&tab);
@@ -735,9 +739,11 @@ impl Gate {
                     held = hold;
                 }
             }
+            // Under the tab's lock, as a cancel's clearing is: a cancel of the last text clears the note after this.
+            touched = self.set_held(id, held);
             break;
         }
-        if self.set_held(id, held) && effects.is_empty() {
+        if touched && effects.is_empty() {
             effects.push(Effect::Touch(id));
         }
         self.run(&ports, effects);

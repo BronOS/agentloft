@@ -151,6 +151,7 @@ impl GatePorts for Fake {
         self.to_person.lock().unwrap().push((connection, data));
     }
     fn view_of(&self, placement: PlacementId) -> Option<(HostKey, String)> {
+        self.fire("viewOf");
         if self.views_closed.load(Ordering::SeqCst) {
             return None;
         }
@@ -687,6 +688,34 @@ fn a_send_racing_the_end_leaves_no_tab() {
     let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
     assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
     assert!(gate.tab(T).is_none(), "an empty tab left in the gate");
+}
+
+/// A run that ends, and the next that begins, while a text goes into the first run's tab: that text is settled, not left
+/// in a tab the gate no longer has.
+#[test]
+fn a_text_in_a_tab_the_end_took_away_is_settled() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let g = gate.handle();
+    fake.after("viewOf", move |f| {
+        g.drop_all(T, DropReason::Closed);
+        f.set_run(T, 2);
+        g.report(T, 2, adapter(S::Waiting));
+    });
+    let placement = PlacementId(5);
+    let id = gate.mint(ConnectionId(3), placement);
+    let s = SendRequest {
+        terminal: T,
+        text: "for run 1".into(),
+        origin: SendOrigin::Person { conn: ConnectionId(3) },
+        send: Some(id.clone()),
+        placement: Some(placement),
+    };
+    gate.send(s, &anywhere).unwrap();
+    assert!(line.writes().is_empty(), "pasted into the next run");
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
 }
 
 /// A text sent to a run that ended, and whose next run reported, before the text was in never goes into that run.
