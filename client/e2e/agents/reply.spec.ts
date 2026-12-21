@@ -49,7 +49,7 @@ test('after a turn, the terminal’s Latest reply button shows the agent’s rep
 
   await page.getByRole('tabpanel').hover()
   await page.getByRole('toolbar', { name: /Terminal actions for/ }).getByRole('button', { name: 'Latest reply' }).click()
-  const box = page.locator('[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') }).first()
+  const box = page.locator('.vframe[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') }).first()
   await expect(box).toBeVisible()
   const v = viewFrame(page, Number(await box.getAttribute('data-placement')))
   const reply = v.page.getByRole('article', { name: 'The reply' })
@@ -68,7 +68,7 @@ async function openReply(page: import('@playwright/test').Page, terminal: Termin
   await page.keyboard.press('Enter')
   await expect(row.locator('.al-st[data-st="waiting"]')).toBeVisible({ timeout: 15_000 })
   // Another test's reply may still be open: this one is the placement that comes with the press.
-  const replies = page.locator('[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') })
+  const replies = page.locator('.vframe[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') })
   const before = new Set(await replies.evaluateAll((els) => els.map((e) => e.getAttribute('data-placement'))))
   await page.getByRole('tabpanel').hover()
   await page.getByRole('toolbar', { name: /Terminal actions for/ }).getByRole('button', { name: 'Latest reply' }).click()
@@ -78,7 +78,7 @@ async function openReply(page: import('@playwright/test').Page, terminal: Termin
     placement = now.find((p) => p !== null && !before.has(p)) ?? ''
     expect(placement).not.toBe('')
   }).toPass({ timeout: 10_000 })
-  const box = page.locator(`[data-placement="${placement}"]`)
+  const box = page.locator(`.vframe[data-placement="${placement}"]`)
   await expect(box).toBeVisible()
   return { box, v: viewFrame(page, Number(placement)) }
 }
