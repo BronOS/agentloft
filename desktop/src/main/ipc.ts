@@ -19,7 +19,7 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -28,7 +28,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', progress: 'agentloft-first-run:progress' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', fullScreen: 'agentloft:fullScreen', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -121,6 +121,7 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'quit':
     case 'loginItem':
     case 'lastPress':
+    case 'fullScreen':
       return args.length === 0 ? [] : null
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null

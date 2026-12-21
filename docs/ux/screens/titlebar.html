@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agentloft — the title bar (D65)</title>
+<title>agentloft — the title bar</title>
 <script src="../system/themes.js"></script>
 <link rel="stylesheet" href="../system/al.css">
 <link rel="stylesheet" href="../shared/review.css">
 <style>
-/* D65: the project menu, Share and the window's other buttons move into the title bar; the tabs get a row of their
+/* The project menu, Share and the window's other buttons move into the title bar; the tabs get a row of their
    own. Four places the window lives, each the real main-window mock-up (main.html?bar=two) in a frame, scaled down.
    Click one to open it full size: its menus, tabs and dialogs work there. */
 body { background: color-mix(in srgb, var(--al-fg) 8%, var(--al-bg-bar)); }
@@ -55,7 +55,7 @@ figcaption a { font-size: var(--al-text-s); width: fit-content; }
 <script>
 const { h, notice, reviewStrip, params } = UI
 const drag = params.get('drag') === '1'
-document.getElementById('review').replaceWith(reviewStrip({ page: 'Title bar (D65)', note: 'Four windows, one layout. Click one to open it full size.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html?bar=two&chrome=mac' }, 'Full size ›'), h('a', { href: 'main.html' }, 'Today: one row')) }))
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Title bar', note: 'Four windows, one layout. Click one to open it full size.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html?bar=two&chrome=mac' }, 'Full size ›'), h('a', { href: 'main.html' }, 'Today: one row')) }))
 
 const VARIANTS = [
   { os: 'mac', q: 'chrome=mac', title: 'macOS, in a window', text: 'The system’s title bar is hidden; its three window buttons stay, inset at the top left. The project menu follows them; Share, the overlay count and the panel buttons sit on the right. The empty middle drags the window, and a double-click there zooms it, as the title bar does.' },
@@ -91,7 +91,7 @@ document.getElementById('page').append(
       h('li', {}, 'macOS: ', h('code', {}, 'titleBarStyle: hiddenInset'), ', with the window buttons placed to centre in the 38 px row.'),
       h('li', {}, 'The row is ', h('code', {}, 'app-region: drag'), ', its buttons ', h('code', {}, 'no-drag'), '. The page learns from the app whether there are window buttons (and full screen), so it leaves their room only when they show.'),
       h('li', {}, 'Linux: no frame of the system’s, and no buttons of ours: Hyprland has none to draw.')) }),
-    notice({ tone: 'info', title: 'One open point', text: 'On a Linux desktop that does draw title bars (GNOME, KDE), hiding the frame would take away its close, minimise and maximise buttons. I would keep the system’s frame there and use the two rows inside it; the row then drags nothing.' })))
+    notice({ tone: 'info', title: 'Linux desktops that draw title bars', text: 'On GNOME or KDE the window keeps the system’s frame, with its close, minimise and maximise buttons; the two rows sit inside it, and the row drags nothing.' })))
 </script>
 </body>
 </html>

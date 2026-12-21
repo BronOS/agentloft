@@ -39,6 +39,10 @@ export interface Bridge {
   /** The window's last mouse press, in the page's pixels, if it was a moment ago: a press inside a frame from another
    * origin never reaches the page, so the page asks main, which sees it first. */
   lastPress(): Promise<{ x: number; y: number } | null>
+  /** Whether the window is in full screen, where macOS hides its window buttons: the page's title row leaves them room
+   * only while they show. */
+  fullScreen(): Promise<boolean>
+  onFullScreen(cb: (full: boolean) => void): () => void
 }
 
 export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

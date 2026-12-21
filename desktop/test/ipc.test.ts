@@ -110,6 +110,8 @@ test('arguments must have the exact shape', () => {
   assert.equal(argsOf('chooseFolder', [true, 'project', '/etc']), null)
   assert.deepEqual(argsOf('lastPress', []), [])
   assert.equal(argsOf('lastPress', [1]), null)
+  assert.deepEqual(argsOf('fullScreen', []), [])
+  assert.equal(argsOf('fullScreen', [true]), null)
   assert.equal(argsOf('chooseFolder', []), null)
   assert.equal(argsOf('chooseFolder', ['/etc']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])

@@ -5,7 +5,7 @@ import { linkTarget } from '../src/main/ipc.ts'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { frameMayShow, guard, mayShow, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
+import { frameMayShow, frameOf, guard, mayShow, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -121,6 +121,13 @@ test('every window is locked', () => {
   assert.equal(p.nodeIntegrationInSubFrames, false)
   assert.equal(p.webviewTag, false)
   assert.equal(p.webSecurity, true)
+})
+
+test('on macOS a project window hides the title bar and keeps its buttons in the page’s title row; nothing else does', () => {
+  const project = { kind: 'project', project: null, port: 7433 } as const
+  assert.deepEqual(frameOf(project, 'darwin'), { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } })
+  assert.deepEqual(frameOf({ kind: 'firstRun' }, 'darwin'), {}, 'the first run keeps the system’s title bar')
+  assert.deepEqual(frameOf(project, 'linux'), {}, 'Linux keeps the system’s frame, or none where none is drawn')
 })
 
 test('windows.json is read strictly', () => {

@@ -53,4 +53,6 @@ contextBridge.exposeInMainWorld('agentloft', {
   setLoginItem: (on: unknown) => call('setLoginItem', on),
   chooseFolder: (purpose: unknown) => call('chooseFolder', navigator.userActivation.isActive, purpose),
   lastPress: () => call('lastPress'),
+  fullScreen: () => call('fullScreen'),
+  onFullScreen: listen('agentloft:fullScreen'),
 })

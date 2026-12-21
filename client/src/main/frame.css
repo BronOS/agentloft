@@ -9,7 +9,7 @@
 .window:has(> .panel.left) > .centre { grid-column: 2; }
 .window:has(> .panel.left) > .panel.right { grid-column: 3; }
 .panel.left { grid-column: 1; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
-.window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
+.window:has(> .panel.bottom) { grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
 .panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
 .panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
 /* The left panel runs the window's full height; the bottom panel starts to its right. */
@@ -83,7 +83,7 @@ body.resizing.v { cursor: row-resize; }
    docked programs stay reachable. */
 @media (max-width: 760px) {
   /* The shown tab keeps at least half the height; the panels under it share the rest, each a row. */
-  .window { grid-template-rows: var(--al-bar-h) minmax(50dvh, 1fr) !important; grid-auto-rows: minmax(0, 1fr); }
+  .window { grid-template-rows: var(--al-head-h) minmax(50dvh, 1fr) !important; grid-auto-rows: minmax(0, 1fr); }
   .window > .centre { grid-column: 1 !important; }
   .window > .sep { display: none !important; }
   .window > .panel { grid-column: 1 !important; grid-row: auto !important; width: auto !important; height: auto !important; margin: 0 6px 6px !important; }

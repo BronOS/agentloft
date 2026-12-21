@@ -5,7 +5,7 @@
 // the system only through the bridge's `openLink`, after a click.
 
 import electron from 'electron'
-import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
+import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -222,6 +222,15 @@ export interface Made {
   kind: WindowKind
 }
 
+/** How a window is framed. On macOS a project window hides the system's title bar and keeps its window buttons,
+ * inset where the page's title row leaves them room (client/src/app.css): that row is the title bar, and it drags the
+ * window. The first run keeps the system's, and so does Linux: Hyprland draws none, and GNOME or KDE keep their own
+ * buttons. */
+export function frameOf(o: WindowKind, platform: NodeJS.Platform): Partial<BrowserWindowConstructorOptions> {
+  if (o.kind !== 'project' || platform !== 'darwin') return {}
+  return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
+}
+
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
  * `process.argv`. */
 export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
@@ -239,6 +248,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
     title: 'agentloft',
     backgroundColor: '#16161a',
     autoHideMenuBar: true,
+    ...frameOf(o, process.platform),
     webPreferences: preferences(preload, args),
   })
   guard(w.webContents, o)
