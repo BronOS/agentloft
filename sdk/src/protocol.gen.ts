@@ -656,7 +656,12 @@ export type AgentsSendTextResult = {
 /**
  * The send's id, which the view's backend saw too.
  */
-send: SendId, text: string, };
+send: SendId, text: string, 
+/**
+ * One line the backend asks to type after the text, before its Enter, so the agent reads it as the person's own
+ * words (show it in the picker). Pass it on in `agents.send`.
+ */
+typed?: string, };
 
 export type AgentsSendParams = { terminal: TerminalId, text: string, 
 /**
@@ -666,7 +671,13 @@ placement?: PlacementId,
 /**
  * The id `agents.sendText` minted for this text.
  */
-send?: SendId, };
+send?: SendId, 
+/**
+ * One line typed after the text, before its Enter: the view's, as the person saw it in the picker. Only with
+ * `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
+ * not starting with a space or a refused sign: else the send is refused, its text with it.
+ */
+typed?: string, };
 
 export type AgentsSendResult = { send: SendId, };
 

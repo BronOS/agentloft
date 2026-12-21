@@ -77,6 +77,9 @@ pub struct SendRequest {
     pub send: Option<SendId>,
     /// The view whose popover sent it: its plugin hears the outcome too.
     pub placement: Option<agentloft_protocol::PlacementId>,
+    /// One line typed after the text, before its Enter, so the agent reads it as the person's own words: only on a
+    /// view's send (with `placement`). See [`crate::agents::gate::check_typed`].
+    pub typed: Option<String>,
 }
 
 /// The status the gate acts on, and whether it is the adapter's own report (which re-arms the gate).

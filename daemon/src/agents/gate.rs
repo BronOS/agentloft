@@ -65,19 +65,87 @@ pub fn check_text(text: &str, refuses: &[String]) -> Result<(), SendRefusal> {
     Ok(())
 }
 
+/// A send's text and its typed line, if any: a refusal of either refuses the send.
+pub fn check_send(text: &str, typed: Option<&str>, refuses: &[String]) -> Result<(), SendRefusal> {
+    check_text(text, refuses)?;
+    typed.map_or(Ok(()), |line| check_typed(line, refuses))
+}
+
 /// ESC, DEL, C1, and C0 other than newline, tab and CR.
 fn is_control(c: char) -> bool {
     !matches!(c, '\n' | '\t' | '\r') && (c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c))
 }
 
-/// The bytes one delivery writes: the text as a bracketed paste (a CR, or a CR LF, becomes LF), then one Enter.
-pub fn paste(text: &str) -> Vec<u8> {
+/// The most characters a typed line holds.
+pub const MAX_TYPED: usize = 200;
+
+/// The checks a send's typed line passes whatever its agent's state. It is typed, not pasted, so each key acts: it
+/// is one line of at most [`MAX_TYPED`] characters (counted, never cut), with no control, line or paragraph separator
+/// or format character (bidi, zero-width; [`Control`](SendRefusal::Control)), no `@` anywhere (a CLI's file
+/// picker), and no first sign a text may not have, nor a space ([`Prefix`](SendRefusal::Prefix)).
+pub fn check_typed(line: &str, refuses: &[String]) -> Result<(), SendRefusal> {
+    if line.chars().count() > MAX_TYPED {
+        return Err(SendRefusal::Limited);
+    }
+    let unseen = |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c) || matches!(c, '\u{2028}' | '\u{2029}');
+    if line.chars().any(|c| unseen(c) || is_format(c)) {
+        return Err(SendRefusal::Control);
+    }
+    let first = line.chars().next();
+    let core = first.is_some_and(|c| c.is_whitespace() || CORE_PREFIXES.contains(&c));
+    if core || line.contains('@') || refuses.iter().any(|r| !r.is_empty() && line.starts_with(r.as_str())) {
+        return Err(SendRefusal::Prefix);
+    }
+    Ok(())
+}
+
+/// Unicode's format characters (category Cf): bidi marks, embeddings, overrides and isolates, zero-width ones, the
+/// BOM, tags. Std has no table of categories; `the_format_table_is_unicode_s` checks this one against Unicode's.
+const FORMAT: [(char, char); 21] = [
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+fn is_format(c: char) -> bool {
+    FORMAT.iter().any(|&(a, b)| (a..=b).contains(&c))
+}
+
+/// The bytes one delivery writes: the text as a bracketed paste (a CR, or a CR LF, becomes LF), then the typed line
+/// if any, then one Enter, so the agent reads the line as the person's own words about the text.
+pub fn delivery(text: &str, typed: Option<&str>) -> Vec<u8> {
     let body = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut out = Vec::with_capacity(body.len() + 13);
+    let typed = typed.unwrap_or_default();
+    let mut out = Vec::with_capacity(body.len() + typed.len() + 13);
     out.extend_from_slice(b"\x1b[200~");
     out.extend_from_slice(body.as_bytes());
-    out.extend_from_slice(b"\x1b[201~\r");
+    out.extend_from_slice(b"\x1b[201~");
+    out.extend_from_slice(typed.as_bytes());
+    out.push(b'\r');
     out
+}
+
+/// A delivery with no typed line.
+pub fn paste(text: &str) -> Vec<u8> {
+    delivery(text, None)
 }
 
 /// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter and Ctrl-C
@@ -347,6 +415,10 @@ pub struct Sent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadSend {
     Blank,
+    /// A typed line on a send that is not a view's (no placement).
+    TypedWithoutView,
+    /// An empty typed line.
+    BlankTyped,
     /// A send id the gate did not mint for this connection and placement, or one already used.
     UnknownSend,
 }
@@ -356,6 +428,8 @@ struct Waiting {
     /// The run its agent was on when it was sent.
     run: u32,
     text: String,
+    /// The line typed after the text, if any.
+    typed: Option<String>,
     origin: SendOrigin,
     placement: Option<PlacementId>,
     /// The backend and view of the placement it came from, taken when it was sent: its outcome reaches that plugin
@@ -550,12 +624,17 @@ impl Gate {
         if is_blank(&s.text) {
             return Err(BadSend::Blank);
         }
+        match (&s.typed, s.placement) {
+            (Some(_), None) => return Err(BadSend::TypedWithoutView),
+            (Some(line), Some(_)) if line.is_empty() => return Err(BadSend::BlankTyped),
+            _ => {}
+        }
         let Some(ports) = self.ports() else { return Err(BadSend::UnknownSend) };
         let now = ports.now();
         let cap = ports.sends_per_minute();
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
-        let SendRequest { terminal, text, origin, send, placement } = s;
+        let SendRequest { terminal, text, origin, send, placement, typed } = s;
         if send.is_some() {
             self.expire_minted(&ports, now);
         }
@@ -580,7 +659,7 @@ impl Gate {
             } else {
                 match agent.filter(|a| may(&a.project)) {
                     None => Some(SendRefusal::NotAnAgent),
-                    Some(a) => check_text(&text, &a.refuses).err(),
+                    Some(a) => check_send(&text, typed.as_deref(), &a.refuses).err(),
                 }
             };
             let tab = refused.is_none().then(|| core.tab(terminal));
@@ -598,6 +677,7 @@ impl Gate {
                     id: id.clone(),
                     run,
                     text,
+                    typed,
                     origin: origin.clone(),
                     placement,
                     view: view.clone(),
@@ -616,7 +696,7 @@ impl Gate {
         let queued = id.clone();
         let then = match refused {
             Some(r) => {
-                let send = Waiting { id, run, text: String::new(), origin, placement, view };
+                let send = Waiting { id, run, text: String::new(), typed: None, origin, placement, view };
                 let reason = Some(SendReason::Refused(r));
                 let e = Effect::Outcome { terminal, send, outcome: SendOutcomeKind::Refused, reason };
                 Then(Box::new(move || gate.run(&ports, vec![e])))
@@ -769,7 +849,7 @@ impl Gate {
                 && t.armed
                 && t.run == agent.run
             {
-                let bytes = paste(&next.text);
+                let bytes = delivery(&next.text, next.typed.as_deref());
                 let mut hold = None;
                 let ok = |v: &GateView| {
                     let turn = persons_turn(v.submit, turns, waiting_at, now);
@@ -818,10 +898,9 @@ impl Gate {
         effects: &mut Vec<Effect>,
     ) -> Option<SendId> {
         loop {
-            let front = lock(tab)
-                .queue
-                .front()
-                .map(|w| (w.id.clone(), w.run, w.origin.clone(), check_text(&w.text, &agent.refuses)));
+            let front = lock(tab).queue.front().map(|w| {
+                (w.id.clone(), w.run, w.origin.clone(), check_send(&w.text, w.typed.as_deref(), &agent.refuses))
+            });
             let (send, run, origin, words) = front?;
             let stale = match origin {
                 // Sent to a run that ended before the text was in: it never goes into a later one.

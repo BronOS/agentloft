@@ -172,6 +172,26 @@ async fn a_text_for_a_waiting_agent_is_delivered() {
     d.stop();
 }
 
+/// A view's send with a typed line: the text goes in as a paste, then the line as keys, then one Enter, so the agent's
+/// prompt submits both at once. Without the view's placement the line is bad params.
+#[tokio::test]
+async fn a_typed_line_goes_in_after_the_paste_before_the_enter() {
+    let folder = Folder::new("gate-typed");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let line = "These are my notes on your reply above; please address each one.";
+    let bare = owner.call("agents.send", json!({"terminal": terminal, "text": "1. note", "typed": line})).await;
+    assert_eq!(bare["error"]["code"], "badParams", "{bare}");
+    let sent = owner
+        .call("agents.send", json!({"terminal": terminal, "text": "1. note", "placement": 1, "typed": line}))
+        .await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert!(sent["result"].get("refused").is_none(), "{sent}");
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    let submit = submitted(&folder, &format!("1. note{line}"));
+    assert_eq!(submit["busy"], false, "{submit}");
+    d.stop();
+}
+
 /// The person's own Enter starts a turn before the adapter's busy arrives (its hook is slow here): a text sent right
 /// after it waits for that turn to end, and is never pasted into it.
 #[tokio::test]

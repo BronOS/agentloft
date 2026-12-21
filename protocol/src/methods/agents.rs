@@ -290,6 +290,11 @@ pub struct AgentsSendTextResult {
     /// The send's id, which the view's backend saw too.
     pub send: SendId,
     pub text: String,
+    /// One line the backend asks to type after the text, before its Enter, so the agent reads it as the person's own
+    /// words (show it in the picker). Pass it on in `agents.send`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed: Option<String>,
 }
 
 pub struct AgentsSendText;
@@ -318,6 +323,12 @@ pub struct AgentsSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send: Option<SendId>,
+    /// One line typed after the text, before its Enter: the view's, as the person saw it in the picker. Only with
+    /// `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
+    /// not starting with a space or a refused sign: else the send is refused, its text with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

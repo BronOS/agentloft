@@ -296,6 +296,11 @@ method!(
 pub struct HostAgentsSendParams {
     pub terminal: TerminalId,
     pub text: String,
+    /// Never given: a backend's send types no line (bad params), so a backend never speaks as the person unseen. Only
+    /// a view's Send to agent, which the person sees before Send, carries one.
+    #[serde(default, skip_serializing)]
+    #[ts(skip)]
+    pub typed: Option<serde_json::Value>,
 }
 
 method!(

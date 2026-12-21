@@ -1155,6 +1155,27 @@ mod tests {
         }
     }
 
+    /// A backend's send types no line: `typed` is bad params, whatever its value, before anything is sent.
+    #[tokio::test]
+    async fn a_backend_s_send_carries_no_typed_line() {
+        let (s, mem) = plugin_world();
+        let rights = crate::access::Rights {
+            protocol: [agentloft_protocol::ProtocolRight::AgentsSend].into(),
+            ..Default::default()
+        };
+        mem.set_plugin(Arc::new(test_record("s", PluginScope::App, &["p1"], rights)));
+        let r = crate::router();
+        let c = caller(&s, app("s"));
+        for typed in [json!("go on"), json!(""), json!(3)] {
+            let err = r
+                .dispatch(&s, &c, "host.agents.send", json!({"terminal": 1, "text": "x", "typed": typed}))
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::BadParams, "{typed}");
+        }
+        let without = r.dispatch(&s, &c, "host.agents.send", json!({"terminal": 1, "text": "x"}));
+        assert!(without.is_ok(), "{without:?}");
+    }
+
     /// A program a plugin started reaches the plugin commands and liveness, nothing else.
     #[tokio::test]
     async fn a_plugin_child_reaches_only_commands() {
