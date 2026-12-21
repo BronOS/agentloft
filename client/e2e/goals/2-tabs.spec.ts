@@ -22,7 +22,7 @@ test('add a folder by path, open Shell, a menu entry and a Command; the tabs kee
   await page.getByRole('button', { name: /^Project:/ }).click()
   await page.getByRole('menuitem', { name: 'Open a folder…' }).click()
   const open = page.getByRole('dialog', { name: 'Open a project' })
-  await open.getByRole('textbox').fill('~/lantern')
+  await open.getByRole('combobox', { name: 'Folder on this computer' }).fill('~/lantern')
   await open.getByRole('button', { name: 'Open' }).click()
   await expect(page.getByRole('button', { name: /^Project:/ })).toHaveAccessibleName(/^Project: lantern/)
   await expect(page.getByText('No tabs in this project')).toBeVisible()
