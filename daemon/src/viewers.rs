@@ -92,6 +92,28 @@ pub struct Live {
     draft_changed: Arc<tokio::sync::Notify>,
 }
 
+/// The person's answer while the agent needs them: the first burst of keys, until its Enter or a pause of
+/// [`ANSWER_GAP`](crate::agents::gate::ANSWER_GAP) with no key. Keys after it are typed ahead, and a draft.
+#[derive(Default)]
+struct Answer {
+    /// When its latest key came; none before the first.
+    last: Option<std::time::Instant>,
+    /// Its Enter came, or a pause ended it.
+    done: bool,
+}
+
+impl Answer {
+    /// Whether a key at `now` is still the answer's; a key after a pause ends it.
+    fn takes(&mut self, now: std::time::Instant) -> bool {
+        if self.done || self.last.is_some_and(|t| now.saturating_duration_since(t) >= crate::agents::gate::ANSWER_GAP) {
+            self.done = true;
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     viewers: HashMap<ConnectionId, Viewer>,
@@ -102,8 +124,8 @@ struct Inner {
     draft: bool,
     /// The person's keys as the draft reads them, a terminal's reply cut across two inputs included.
     keys: crate::agents::Keys,
-    /// The agent needs the person: their keys answer it and leave the draft as it was.
-    answering: bool,
+    /// The agent needs the person; their answer (the first burst of keys) leaves the draft as it was.
+    answer: Option<Answer>,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
     /// The program's exit status, once its end was recorded.
@@ -258,7 +280,14 @@ impl crate::agents::Line for Live {
     }
 
     fn answering(&self, on: bool) {
-        self.lock().answering = on;
+        let mut inner = self.lock();
+        match on {
+            // The same prompt reported again opens no second answer.
+            true => {
+                inner.answer.get_or_insert_with(Answer::default);
+            }
+            false => inner.answer = None,
+        }
     }
 }
 
@@ -773,15 +802,21 @@ impl Live {
             inner.typed = true;
             let before = inner.draft;
             // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
-            if let Some(draft) = inner.keys.feed(data)
-                && !inner.answering
+            let fed = inner.keys.feed(data);
+            let now = std::time::Instant::now();
+            let answering = inner.keys.keyed() && inner.answer.as_mut().is_some_and(|a| a.takes(now));
+            if let Some(draft) = fed
+                && !answering
             {
                 inner.draft = draft;
             }
             // The person's own turn begins here, before the adapter says busy: the gate waits for its report.
             if let Some(draft) = inner.keys.submitted(before) {
-                let draft = if inner.answering { before } else { draft };
-                inner.submit = Some(crate::agents::Submit { at: std::time::Instant::now(), draft });
+                let draft = if answering { before } else { draft };
+                inner.submit = Some(crate::agents::Submit { at: now, draft });
+                if answering && let Some(a) = inner.answer.as_mut() {
+                    a.done = true;
+                }
             }
             inner.draft != before
         };
@@ -1600,6 +1635,41 @@ mod tests {
         live.answering(true);
         input(&o, &r, &state, "y\r");
         assert!(live.draft(), "an answer leaves the draft as it was");
+    }
+
+    /// Only the answer is exempt: after its Enter, or after a pause with no key, what the person types while the agent
+    /// still needs them is typed ahead into its input, and a draft. A terminal's reply starts no answer, and the same
+    /// prompt reported again opens none.
+    #[tokio::test]
+    async fn keys_after_the_answer_make_a_draft() {
+        use crate::agents::Line;
+        let pause = crate::agents::gate::ANSWER_GAP + Duration::from_millis(100);
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        input(&o, &r, &state, "\r");
+        assert!(!live.draft(), "the answer and its Enter");
+        input(&o, &r, &state, "ls -la");
+        assert!(live.draft(), "typed ahead after the answer's Enter");
+        live.answering(false);
+        input(&o, &r, &state, "\u{15}");
+        assert!(!live.draft());
+
+        live.answering(true);
+        input(&o, &r, &state, "\u{1b}[I");
+        tokio::time::sleep(pause).await;
+        input(&o, &r, &state, "2");
+        assert!(!live.draft(), "the answer, however long after a reply");
+        tokio::time::sleep(pause).await;
+        input(&o, &r, &state, "next");
+        assert!(live.draft(), "a pause after the answer's last key ends it");
+        input(&o, &r, &state, "\u{15}");
+        live.answering(true);
+        input(&o, &r, &state, "y");
+        assert!(live.draft(), "the same prompt reported again opens no second answer");
     }
 
     #[tokio::test]
