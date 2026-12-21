@@ -32,6 +32,24 @@ describe('the view’s Send to button', () => {
     expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1 })
   })
 
+  it('to its tab when another has its name: says which by the picker’s number', () => {
+    const split: SplitSend = {
+      targets: [
+        { terminal: 4, title: 'Codex', mark: 'X', status: 'waiting' },
+        { terminal: 9, title: 'Codex', mark: 'X', status: 'waiting' },
+      ],
+      kinds: [],
+      press: vi.fn(async () => {}),
+      pick: vi.fn(),
+    }
+    render(
+      <SendSplit.Provider value={split}>
+        <SendSplitButton sendTo={{ terminal: 4 }} placement={7} plugin="Reply" />
+      </SendSplit.Provider>,
+    )
+    expect(main().textContent).toContain('Send to Codex 1')
+  })
+
   it('names the view it sends for, so the picker can open under its ▾', () => {
     rig({ terminal: 1 })
     expect(screen.getByRole('group', { name: 'Send the view’s text' }).dataset.placement).toBe('7')

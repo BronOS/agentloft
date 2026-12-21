@@ -12,7 +12,7 @@ import { hideOverlays } from '../main/Overlays.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
 import { viewportHint } from '../terminal/TerminalView.tsx'
-import { dropWords, heldByPerson, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
+import { dropWords, heldByPerson, nameOf, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
 import { statusFromWire } from './status.ts'
 
 /** What a page hears: null when the text was sent; else why not. */
@@ -336,7 +336,7 @@ export function SendHost({
         // The id is the ask's at once: its outcome may come before the popover draws again.
         if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
         update(a.key, (x) => ({ ...x, send: r.send, settle: null }))
-        return settled(terminal).then(() => afterSettling(a.key, r.send, target.title, terminal, null))
+        return settled(terminal).then(() => afterSettling(a.key, r.send, nameOf(targets, target), terminal, null))
       },
       (e: unknown) => {
         a.settle?.(failure(e, 'refused'))
@@ -428,7 +428,7 @@ export function SendHost({
       let terminal: number
       if (tab) {
         terminal = tab.terminal
-        p.title = tab.title
+        p.title = nameOf(targets, tab)
       } else if ('newTab' in to) {
         const n = to.newTab
         p.title = `the new ${label(n.agent)} tab`
