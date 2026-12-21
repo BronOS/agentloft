@@ -396,6 +396,12 @@
           "optional": false,
           "readonly": true,
           "type": "TerminalId"
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
         }
       }
     },

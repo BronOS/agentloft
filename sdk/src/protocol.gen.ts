@@ -1014,7 +1014,11 @@ placement?: PlacementId,
  */
 view?: string, };
 
-export type AgentSummary = { terminal: TerminalId, project: ProjectId, agent: AgentId, label: string, mark: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
+export type AgentSummary = { terminal: TerminalId, project: ProjectId, agent: AgentId, label: string, mark: string, 
+/**
+ * The tab's title as the owner's windows show it, kept current when it changes; left out for a guest's act.
+ */
+title?: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
 
 export type HostAgentsListParams = { project?: ProjectId, };
 

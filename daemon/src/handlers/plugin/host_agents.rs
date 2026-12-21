@@ -42,7 +42,8 @@ fn reach(
     reached
 }
 
-/// The agents running in `projects`, in tab order; as a guest sees them when `guest`: only those of the main area
+/// The agents running in `projects`, in tab order, each with its tab's title; as a guest sees them when `guest`: no title,
+/// and only those of the main area
 /// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
 /// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
@@ -64,6 +65,7 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
                 agent: a.agent,
                 label: a.label,
                 mark: a.mark,
+                title: (!guest).then_some(t.title),
                 model: a.model,
                 effort: if guest { None } else { a.effort },
                 status: a.status,
