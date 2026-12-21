@@ -56,7 +56,10 @@ dialog.ovl .ob-body > .vplace { flex: 1; }
 .fh.vh { background: var(--al-surface-1); color: var(--al-fg-muted); gap: 6px; }
 .split .pane.view.focus .fh.vh { color: var(--al-fg); }
 /* Who drew this: the plugin's icon and name, core's text, always first. */
-.vh .by { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--al-fg-subtle); font-weight: 500; }
+.vh .by { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; color: var(--al-fg-subtle); font-weight: 500; }
+/* In a narrow header the plugin's name gives way (whole in the title) before the line beside Send to, which never does. */
+.vh .by .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vh .by svg.al-i, .vh .by::after { flex: none; }
 .vh .by svg.al-i { width: 13px; height: 13px; }
 .vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
 .vh .t { color: var(--al-fg); }

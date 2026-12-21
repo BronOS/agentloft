@@ -50,22 +50,21 @@ describe('the view’s Send to button', () => {
     expect(main().textContent).toContain('Send to Codex 1')
   })
 
-  it('a line declared with the default: shown beside the button, cut visibly, and opened in full on a click', () => {
+  it('a line declared with the default: shown whole beside the button, as text, and the press carries it', () => {
     const line = 'These are my notes on the reply above; please address each one.'
     const s = rig({ terminal: 1, typed: line })
-    const caption = screen.getByRole('button', { name: `Sends with: “${line}”` })
-    expect(caption.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(caption)
-    expect(caption.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('note', { name: 'The line Send to types' }).textContent).toBe(line)
-    // The press carries the line shown.
+    const caption = screen.getByRole('note', { name: 'The line Send to types after the text' })
+    // Whole, never cut: no ellipsis to open, nothing to click.
+    expect(caption.textContent).toBe(`Sends with: “${line}”`)
+    expect(caption.querySelector('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Sends with/ })).toBeNull()
     fireEvent.click(main())
     expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1, typed: line })
   })
 
   it('no line declared: no caption', () => {
     rig({ terminal: 1 })
-    expect(screen.queryByRole('button', { name: /^Sends with/ })).toBeNull()
+    expect(screen.queryByRole('note', { name: 'The line Send to types after the text' })).toBeNull()
   })
 
   it('names the view it sends for, so the picker can open under its ▾', () => {

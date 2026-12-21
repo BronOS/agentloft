@@ -144,31 +144,36 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   await v.page.getByRole('textbox', { name: 'Your note' }).fill('Use a smaller refill.')
   await page.keyboard.press('Enter')
   await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
-  // The header with the view's Send to is the overlay's, around the frame; beside it, the line a press types, whole
-  // a click away.
+  // The header with the view's Send to is the overlay's, around the frame; beside it, the line a press types, whole.
   const head = page.locator('dialog.ovl').filter({ has: box })
   const line = 'These are my notes on the reply above; please address each one.'
-  const caption = head.getByRole('button', { name: `Sends with: “${line}”` })
-  await expect(caption).toBeVisible()
-  await caption.click()
-  await expect(page.getByRole('note', { name: 'The line Send to types' })).toHaveText(line)
-  await expect(caption).toHaveAttribute('aria-expanded', 'true')
-  // Under its caption, in the window.
-  const note = page.getByRole('note', { name: 'The line Send to types' })
-  await expect(note).toBeInViewport()
-  const [c, n] = [(await caption.boundingBox())!, (await note.boundingBox())!]
-  expect(n.y).toBeGreaterThanOrEqual(c.y + c.height)
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('note', { name: 'The line Send to types' })).toBeHidden()
-  // In a narrow window the caption keeps its start, a visible cut and its close, beside the button, not under it.
+  const caption = head.getByRole('note', { name: 'The line Send to types after the text' })
+  const send = head.getByRole('button', { name: 'Send to annotated' })
+  // Whole and never cut, in at most two lines, beside the button and not under it: wide, and in a narrow window.
+  const whole = async () => {
+    await expect(caption).toHaveText(`Sends with: “${line}”`)
+    await expect(caption).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: test.info().outputPath(`caption-${page.viewportSize()!.width}.png`) })
+    const fit = await caption.evaluate((el) => {
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      const lines = new Set([...r.getClientRects()].map((x) => Math.round(x.top)))
+      const at = el.getBoundingClientRect()
+      const header = el.closest('.fh')!.getBoundingClientRect()
+      return { lines: lines.size, inHeader: at.top >= header.top - 0.5 && at.bottom <= header.bottom + 0.5, over: el.scrollWidth > el.clientWidth + 1 }
+    })
+    expect(fit.lines).toBeLessThanOrEqual(2)
+    expect({ inHeader: fit.inHeader, over: fit.over }).toEqual({ inHeader: true, over: false })
+    const [c, b] = [(await caption.boundingBox())!, (await send.boundingBox())!]
+    expect(c.x + c.width).toBeLessThanOrEqual(b.x)
+    // The button still says where it sends, and the header's close is still there.
+    expect(b.width).toBeGreaterThan(110)
+    await expect(head.getByRole('button', { name: /^Close/ })).toBeInViewport({ ratio: 1 })
+  }
+  await whole()
   const wide = page.viewportSize()!
   await page.setViewportSize({ width: 560, height: wide.height })
-  const send = head.getByRole('button', { name: 'Send to annotated' })
-  await expect(caption).toBeInViewport({ ratio: 1 })
-  await expect(caption).toContainText('Sends with: “')
-  const [cut, button] = [(await caption.boundingBox())!, (await send.boundingBox())!]
-  expect(cut.x + cut.width).toBeLessThanOrEqual(button.x)
-  expect(cut.width).toBeGreaterThan(90)
+  await whole()
   await page.setViewportSize(wide)
   await send.click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })

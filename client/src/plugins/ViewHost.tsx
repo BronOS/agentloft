@@ -76,7 +76,7 @@ export function ViewHeader({
     <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
       <span className="by" title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
-        {name}
+        <span className="nm">{name}</span>
       </span>
       <span className="t" id={titleId}>
         {title}
