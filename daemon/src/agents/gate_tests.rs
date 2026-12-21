@@ -413,6 +413,8 @@ struct Model {
     turn: Option<Turn>,
     /// When the latest adapter report's hook arrived: hooks arrive in order, a replayed one too.
     stamp: Option<Instant>,
+    /// The adapter's turn runs: a busy came and no waiting since. A busy then is the same turn's.
+    in_turn: bool,
 }
 
 impl Model {
@@ -420,8 +422,14 @@ impl Model {
     fn adapter(&mut self, st: S, at: Instant) {
         self.last = Some(st);
         self.stamp = Some(at);
+        let starts = st == S::Busy && !self.in_turn;
+        match st {
+            S::Busy => self.in_turn = true,
+            S::Waiting => self.in_turn = false,
+            _ => {}
+        }
         self.turn = match (self.turn, st) {
-            (Some(Turn::Submitted { at: submit, .. }), S::Busy) if at >= submit => Some(Turn::Began { at }),
+            (Some(Turn::Submitted { at: submit, .. }), S::Busy) if starts && at >= submit => Some(Turn::Began { at }),
             (Some(Turn::Submitted { at: submit, from }), S::Waiting) if at > submit => {
                 Some(Turn::Submitted { at: submit, from: from.max(at) })
             }
@@ -1162,6 +1170,29 @@ fn an_earlier_turn_s_end_never_ends_the_person_s_turn() {
     fake.later(PERSON_TURN * 2);
     gate.try_deliver(T);
     assert!(line.writes().is_empty(), "the person's turn runs");
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes().len(), 1, "after the person's turn");
+}
+
+/// A busy in the middle of a turn (a tool's hook) after the person typed ahead is the same turn, not theirs: its end
+/// leaves the text waiting for the turn their Enter starts.
+#[test]
+fn a_mid_turn_busy_is_no_turn_of_the_person_s() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.report(T, 1, adapter(S::Busy));
+    fake.later(Duration::from_millis(5));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
+    fake.later(Duration::from_millis(5));
+    gate.report(T, 1, adapter(S::Busy));
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    fake.later(Duration::from_millis(5));
+    gate.report(T, 1, adapter(S::Waiting));
+    assert!(line.writes().is_empty(), "the running turn's end");
+    fake.later(Duration::from_millis(100));
+    gate.report(T, 1, adapter(S::Busy));
     gate.report(T, 1, adapter(S::Waiting));
     assert_eq!(line.writes().len(), 1, "after the person's turn");
 }
