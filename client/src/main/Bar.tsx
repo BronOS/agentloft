@@ -1,5 +1,7 @@
-// The window's one bar: the project dropdown, then the tab row, +, the count of all tabs when the row overflows, the
-// overlay mark, Share, and the buttons of the bottom and right panels. A guest's bar: the project's name, its chip
+// The window's bar, two rows. The title row: the project dropdown on the left; the plugins' bar slots, the overlay
+// mark, Share and the panels' buttons on the right. In the desktop app on macOS it is the window's title bar: the
+// system's is hidden, its window buttons sit at the row's left, and the row's empty part drags the window. The tab row
+// below it: the tabs, +, and the count of all tabs when the row overflows. A guest's bar: the project's name, its chip
 // and the shared tabs; no +, no Share, no panels.
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
@@ -89,53 +91,58 @@ export function Bar() {
 
   return (
     <header className="bar">
-      <ProjectMenu />
-      {guest ? (
-        <span className="al-chip guestbar" data-tone="accent">
-          Guest · read only
-        </span>
-      ) : null}
-      {project ? <span className="bar-sep" aria-hidden="true" /> : null}
-      {project ? <TabRow onOverflow={onOverflow} /> : null}
-      {guest || !project ? null : (
-        <PlusMenu
-          project={project}
-          onOpen={(e) => {
-            // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
-            if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
-            else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
-          }}
-          onLaunch={(launch, title) => void w.actions.open(launch, { title })}
-          onCommand={() => ask({ kind: 'command' })}
-        />
-      )}
-      {project && overflow ? (
-        <button type="button" className="alltabs" aria-label={`All ${all} tabs`} title="All tabs" onClick={() => ask({ kind: 'find' })}>
-          {all}
-          <Icon name="chev" />
-        </button>
-      ) : null}
-      <span className="grow" />
-      <BarSlots />
-      <OverlayMark />
-      {guest || !project ? null : (
-        <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => ask({ kind: 'share' })}>
-          {watching.length ? (
-            <>
-              <span className="who" aria-hidden="true">
-                {watching[0]!.name.slice(0, 1).toUpperCase()}
-              </span>
-              {watching.length === 1 ? `${watching[0]!.name} is watching` : `${watching.length} guests are watching`}
-            </>
-          ) : (
-            <>
-              <Icon name="users" />
-              Share
-            </>
+      <div className="titlerow">
+        <ProjectMenu />
+        {guest ? (
+          <span className="al-chip guestbar" data-tone="accent">
+            Guest · read only
+          </span>
+        ) : null}
+        <span className="grow" />
+        <BarSlots />
+        <OverlayMark />
+        {guest || !project ? null : (
+          <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => ask({ kind: 'share' })}>
+            {watching.length ? (
+              <>
+                <span className="who" aria-hidden="true">
+                  {watching[0]!.name.slice(0, 1).toUpperCase()}
+                </span>
+                {watching.length === 1 ? `${watching[0]!.name} is watching` : `${watching.length} guests are watching`}
+              </>
+            ) : (
+              <>
+                <Icon name="users" />
+                Share
+              </>
+            )}
+          </button>
+        )}
+        <PanelButtons />
+      </div>
+      {project ? (
+        <div className="tabline">
+          <TabRow onOverflow={onOverflow} />
+          {guest ? null : (
+            <PlusMenu
+              project={project}
+              onOpen={(e) => {
+                // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
+                if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
+                else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
+              }}
+              onLaunch={(launch, title) => void w.actions.open(launch, { title })}
+              onCommand={() => ask({ kind: 'command' })}
+            />
           )}
-        </button>
-      )}
-      <PanelButtons />
+          {overflow ? (
+            <button type="button" className="alltabs" aria-label={`All ${all} tabs`} title="All tabs" onClick={() => ask({ kind: 'find' })}>
+              {all}
+              <Icon name="chev" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <GroupDialogs />
     </header>
   )

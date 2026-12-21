@@ -43,7 +43,7 @@ body { overflow: hidden; }
 /* One row today: the tab line is part of the bar (display: contents). */
 .tabline { display: contents; }
 
-/* D65: two rows. The top row is the window's title bar (the desktop app hides the system's, keeping macOS's window
+/* Two rows. The top row is the window's title bar (the desktop app hides the system's, keeping macOS's window
    buttons inset): the project menu on the left after them, Share and the other buttons on the right, and the empty
    middle drags the window (double-click zooms, as the system's title bar does). The tabs get a row of their own.
    ?bar=two, with ?chrome=mac (windowed), full (macOS full screen: no window buttons), linux (Hyprland: no system
@@ -474,13 +474,13 @@ const root = document.documentElement
 const GUEST = params.has('guest')
 if (GUEST) win.dataset.guest = '1'
 if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
-// D65: two rows, the top one the title bar (see the CSS).
+// Two rows, the top one the title bar (see the CSS).
 const TWO = params.get('bar') === 'two'
 if (TWO) win.dataset.bar = 'two'
 if (TWO && ['mac', 'full', 'linux'].includes(params.get('chrome'))) win.dataset.chrome = params.get('chrome')
 if (TWO && params.get('drag')) win.dataset.drag = ''
-const D65 = (q) => `main.html?bar=two&${q}${params.get('drag') && !q.includes('drag') ? '&drag=1' : ''}`
-const P65 = [['macOS', D65('chrome=mac')], ['Full screen', D65('chrome=full')], ['Linux', D65('chrome=linux')], ['Browser', D65('client=web')], ['Guest', D65('client=web&guest=sam')]]
+const TWO_ROWS = (q) => `main.html?bar=two&${q}${params.get('drag') && !q.includes('drag') ? '&drag=1' : ''}`
+const P_TWO = [['macOS', TWO_ROWS('chrome=mac')], ['Full screen', TWO_ROWS('chrome=full')], ['Linux', TWO_ROWS('chrome=linux')], ['Browser', TWO_ROWS('client=web')], ['Guest', TWO_ROWS('client=web&guest=sam')]]
 
 const flows = h('span', { class: 'rv-links' }, [
   ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Members', 'main.html?open=list'], ['Menu', 'main.html?open=tabmenu'], ['Split menu', 'main.html?open=split'], ['Ctrl+Tab', 'main.html?open=switcher'],
@@ -496,7 +496,7 @@ const P34 = [['Send: pick', 'main.html?send=pick'], ['Waiting', 'main.html?send=
   ['+ menu', 'main.html?open=plus&a34=1'], ['Not installed, not signed in', 'main.html?open=plus&claude=missing&codex=signin'], ['Off here', 'main.html?open=plus&codex=off'], ['A third agent', 'main.html?open=plus&kite=new'], ['First start', 'main.html?open=approve&codex=approve'], ['Agent and model…', 'main.html?open=start'], ['Settings › Agents', 'settings.html?reset=1#agents']]
 const IS34 = ['send', 'note', 'a34', 'claude', 'codex', 'kite', 'signin'].some((k) => params.has(k)) || ['reply', 'start', 'approve'].includes(params.get('open'))
 document.getElementById('review').replaceWith(TWO
-  ? reviewStrip({ page: 'Title bar (D65)', note: '', extra: h('span', { class: 'rv-links' }, [['All four', 'titlebar.html'], ...P65, [params.get('drag') ? 'Hide drag areas' : 'Show drag areas', location.search.includes('drag=1') ? location.search.replace(/&drag=1/, '') || '?' : `${location.search}&drag=1`], ['Today: one row', 'main.html']].map(([l, u]) => h('a', { href: u, 'aria-current': u.endsWith(location.search) && location.search ? 'page' : null }, l))) })
+  ? reviewStrip({ page: 'Title bar', note: '', extra: h('span', { class: 'rv-links' }, [['All four', 'titlebar.html'], ...P_TWO, [params.get('drag') ? 'Hide drag areas' : 'Show drag areas', location.search.includes('drag=1') ? location.search.replace(/&drag=1/, '') || '?' : `${location.search}&drag=1`], ['Today: one row', 'main.html']].map(([l, u]) => h('a', { href: u, 'aria-current': u.endsWith(location.search) && location.search ? 'page' : null }, l))) })
   : IS34
   ? reviewStrip({ page: 'Agents (3.4)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P34].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
   : IS33

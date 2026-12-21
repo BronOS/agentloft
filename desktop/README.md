@@ -11,7 +11,9 @@ quit, and the first run.
   Window tickets (`access.windowTicket`), approvals (`access.approve`), `daemon.stop` and the state go over it.
   `ipc.ts` answers the bridge only for the top frame of one of the app's windows at exactly the daemon's origin, with
   exact argument shapes. `windows.ts` is the only place a window is made (sandboxed, isolated, no Node) and keeps it
-  on its origin. `confirm.ts` and `quit.ts` are the system dialogs; `menu.ts` the macOS menu (none on Linux);
+  on its origin. On macOS a project window hides the system's title bar and keeps its window buttons, inset in the
+  page's title row (`frameOf`): that row drags the window, and the page leaves the buttons room except in full screen
+  (the bridge's `fullScreen`). The first run, and every window on Linux, keep the system's frame. `confirm.ts` and `quit.ts` are the system dialogs; `menu.ts` the macOS menu (none on Linux);
   `first-run.ts` what a launch does when nothing answers; `environment.ts` what reaches a service or a daemon the app
   starts.
 - `src/preload/`: `preload.ts` is the project windows' bridge (`sdk/src/bridge.ts`); `first-run.ts` the first-run

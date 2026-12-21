@@ -93,6 +93,9 @@ function open(kind: WindowKind): BrowserWindow {
   w.webContents.on('did-navigate', changed)
   w.on('moved', changed)
   w.on('resized', changed)
+  // The page's title row leaves the window buttons room only while they show: not in full screen.
+  w.on('enter-full-screen', () => w.webContents.send(EVENTS.fullScreen, true))
+  w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
     // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
@@ -407,6 +410,7 @@ const handlers: Handlers = {
   },
   quit: async () => void explicitQuit(),
   lastPress: async (e) => lastPress(e.sender),
+  fullScreen: async (e) => Windows.fromWebContents(e.sender)?.isFullScreen() ?? false,
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {
     if (scratch) throw new Error('no login item for a throwaway data folder')
