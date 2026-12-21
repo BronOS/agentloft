@@ -223,7 +223,8 @@ pub struct AgentSummary {
     pub agent: AgentId,
     pub label: String,
     pub mark: String,
-    /// The tab's title as the owner's windows show it, kept current when it changes; left out for a guest's act.
+    /// The title the person gave the tab, kept current when they rename it; left out when they gave none (never a
+    /// program's or an adapter's title) and for a guest's act.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<String>,

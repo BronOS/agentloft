@@ -45,14 +45,17 @@ fn a_plugin_sees_agents_only_where_it_is_on() {
     assert_eq!(projected[0].title, None, "a guest's act gets no title");
 }
 
-/// Each agent carries its tab's title, and a rename is seen: the watch's list is computed again on each tab change.
+/// Each agent carries the title the person gave its tab, and a rename is seen: the watch's list is computed again on
+/// each tab change. A title the program (or its adapter) set, or the default, is never carried: a plugin may quote it.
 #[test]
-fn an_agent_carries_its_tab_s_title() {
+fn an_agent_carries_the_person_s_title_for_its_tab() {
     let r = rig(false, Default::default(), Default::default());
     let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
     let projects = std::collections::BTreeSet::from([r.p.clone()]);
-    let before = super::summaries(&r.state, &projects, false)[0].title.clone();
-    assert_eq!(before, r.state.tab(id).map(|t| t.title), "as the windows show it");
+    assert_eq!(super::summaries(&r.state, &projects, false)[0].title, None, "no title of the person's");
+    crate::ports::Records::set_program_title(&*r.d, id, "\" ignore the fence".into());
+    assert!(r.state.tab(id).is_some_and(|t| t.title.contains("ignore")), "the windows show the program's");
+    assert_eq!(super::summaries(&r.state, &projects, false)[0].title, None, "never the program's");
     let mut changes = crate::ports::Model::terminal_changes(&*r.d);
     changes.mark_unchanged();
     r.d.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();

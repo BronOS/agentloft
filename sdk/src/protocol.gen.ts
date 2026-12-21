@@ -1016,7 +1016,8 @@ view?: string, };
 
 export type AgentSummary = { terminal: TerminalId, project: ProjectId, agent: AgentId, label: string, mark: string, 
 /**
- * The tab's title as the owner's windows show it, kept current when it changes; left out for a guest's act.
+ * The title the person gave the tab, kept current when they rename it; left out when they gave none (never a
+ * program's or an adapter's title) and for a guest's act.
  */
 title?: string, model?: string, effort?: string, status: AgentStatus, queued: number, isolated: boolean, };
 
