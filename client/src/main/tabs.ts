@@ -1,7 +1,7 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AskBeforeClose, Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
 import { STATUS_WORDS, statusFromWire } from '../agents/status.ts'
@@ -34,10 +34,15 @@ export function runningSomething(t: TabInfo): boolean {
   return t.kind === 'command'
 }
 
-/** Whether closing this one tab asks first: the project's own value, else the setting (by default, when it is running
+/** When closing one tab asks first here: the project's own value, else the setting (by default, when it is running
  * something). */
+export function askValue(project: ProjectInfo | null, settings: Settings | null): AskBeforeClose {
+  return project?.askBeforeClose ?? settings?.askBeforeClose ?? 'whenRunning'
+}
+
+/** Whether closing this one terminal tab asks first. */
 export function asksBeforeClose(t: TabInfo, project: ProjectInfo | null, settings: Settings | null): boolean {
-  switch (project?.askBeforeClose ?? settings?.askBeforeClose ?? 'whenRunning') {
+  switch (askValue(project, settings)) {
     case 'never':
       return false
     case 'always':

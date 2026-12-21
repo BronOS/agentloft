@@ -1,5 +1,5 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
@@ -195,6 +195,34 @@ function closing(t: TabInfo, setting?: AskBeforeClose, own?: AskBeforeClose) {
   return { asked: asked.length > 0, closed: closed.length > 0 }
 }
 
+/** Closing plugin view 7 (its page saved, or `dirty`), under the setting and the project's own value. */
+function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?: boolean; asked?: boolean } = {}) {
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const view = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Notes', backend: 'up', dirty: o.dirty ?? false, hosts: ['tab'] } as ViewInfo
+  const mm: Model = { ...m, settings, projects: [project], views: { 7: view } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'view.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => 1,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+  })
+  actions.closeView(7, o.asked ? { asked: true } : undefined)
+  return { asked, closed: closed.length > 0 }
+}
+
 describe('closing one tab asks first', () => {
   it('by default, only when it is running something', { timeout: 2000 }, () => {
     for (const s of ['busy', 'starting', 'needsYou'] as const) expect(closing(agent(1, s)), s).toEqual({ asked: true, closed: false })
@@ -216,6 +244,16 @@ describe('closing one tab asks first', () => {
     expect(closing(agent(1, 'busy'), 'always', 'never')).toEqual({ asked: false, closed: true })
     expect(closing(tab(1), 'never', 'always')).toEqual({ asked: true, closed: false })
     expect(closing(tab(1), 'always', 'whenRunning')).toEqual({ asked: false, closed: true })
+  })
+
+  it('a plugin view asks only under Always, and never when its page asks about unsaved changes', { timeout: 2000 }, () => {
+    expect(closingView('always')).toEqual({ asked: [{ kind: 'closeViewAsk', placement: 7 }], closed: false })
+    expect(closingView('never', 'always').asked).toHaveLength(1)
+    expect(closingView()).toEqual({ asked: [], closed: true })
+    expect(closingView('whenRunning')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', 'never')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { dirty: true }), 'the daemon asks the page instead').toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { asked: true })).toEqual({ asked: [], closed: true })
   })
 
   it('an answered question closes it', { timeout: 2000 }, () => {

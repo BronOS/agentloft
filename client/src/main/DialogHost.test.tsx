@@ -161,3 +161,49 @@ describe('the question before closing one tab', () => {
     expect(r.notices[0]).toMatch(/^harbor still asks before closing a tab\./)
   })
 })
+
+describe('the question before closing a plugin view, under Always', () => {
+  const saved: ViewInfo = { ...pad, dirty: false }
+  function askingView() {
+    const notices: string[] = []
+    const closes: unknown[] = []
+    const win = {
+      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+      layout: LAYOUT,
+      tabs: new Map(),
+      views: new Map([[7, saved]]),
+      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+      guest: false,
+      actions: { closeView: (placement: number, o: unknown) => void closes.push([placement, o]) },
+      notice: (text: string) => void notices.push(text),
+    } as unknown as Win
+    const r = renderInApp(
+      <WinContext.Provider value={win}>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+          <DialogHost />
+        </HereContext.Provider>
+      </WinContext.Provider>,
+      { views: [saved] },
+    )
+    act(() => askDialog({ kind: 'closeViewAsk', placement: 7 }))
+    return { ...r, notices, closes }
+  }
+
+  it('names the view and its plugin, closes it on yes, and can stop asking in this project', { timeout: 2000 }, async () => {
+    const r = askingView()
+    const d = screen.getByRole('dialog', { name: 'Close Notes?' })
+    expect(d.querySelector('li')?.textContent).toContain('Notes')
+    expect(d.querySelector('li')?.textContent).toContain('Pad')
+    expect(d.textContent).not.toContain('still running')
+    fireEvent.click(never())
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Close tab' })))
+    expect(r.closes).toEqual([[7, { asked: true }]])
+    expect(r.calls).toContainEqual({ method: 'project.update', params: { project: 'p1', askBeforeClose: 'never' } })
+  })
+
+  it('Cancel keeps it', { timeout: 2000 }, async () => {
+    const r = askingView()
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Cancel' })))
+    expect(r.closes).toEqual([])
+  })
+})

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
+import { installTestPlugins, openView, pluginDaemon, showProject, signInTrusted, untilReady, viewsOf } from './goals/plugin-helpers.ts'
 import { signIn } from './pages.ts'
 
 let daemon: Daemon
@@ -66,4 +67,38 @@ test('ask before closing a tab: not again in this project, set back in Settings,
   await expect(idle.getByText(/still running/)).toHaveCount(0)
   await idle.getByRole('button', { name: 'Cancel' }).click()
   await expect.poll(() => titles(page)).toEqual(['t1'])
+})
+
+test('under Always a plugin view tab asks too; Cancel keeps it, Close tab closes it', async ({ context, page }) => {
+  const d = await pluginDaemon()
+  try {
+    const { project } = await d.seed(1)
+    await installTestPlugins(d, [project])
+    const owner = await d.owner()
+    await owner.call('settings.set', { key: 'askBeforeClose', value: 'always' })
+    const placement = await openView(owner, project, 'tab', 'tab')
+    await signInTrusted(context, page, d)
+    await showProject(page, d, project)
+    const tab = list(page).getByRole('tab', { name: /Probe panel/ })
+    await tab.click()
+    await untilReady(page, placement)
+
+    const closeFromMenu = async () => {
+      await tab.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Close view', exact: true }).click()
+    }
+    await closeFromMenu()
+    const confirm = page.getByRole('dialog', { name: /^Close Probe panel/ })
+    await expect(confirm).toBeVisible()
+    await expect(confirm.getByRole('checkbox', { name: 'Don’t ask again in this project' })).not.toBeChecked()
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    await expect(confirm).toBeHidden()
+    expect((await viewsOf(owner)).some((v) => v.placement === placement)).toBe(true)
+
+    await closeFromMenu()
+    await confirm.getByRole('button', { name: 'Close tab' }).click()
+    await expect.poll(async () => (await viewsOf(owner)).some((v) => v.placement === placement)).toBe(false)
+  } finally {
+    await d.stop()
+  }
 })

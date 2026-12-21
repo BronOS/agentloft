@@ -392,30 +392,45 @@ export function CloseGroup({
   )
 }
 
-/** Asked before closing one tab, as its project or the setting says: the tab named with its status, what closing stops
- * when it is running something, and a way not to be asked again in this project. Cancel is the safe answer and has
- * the keys. */
-export function CloseTab({
-  tab,
-  onCancel,
-  onClose,
-}: {
-  tab: TabInfo | null
-  onCancel: () => void
-  onClose: (tab: TabInfo, neverAgain: boolean) => void
-}) {
+/** What the question before closing one tab names: its title, its row (marks, name, status) and, when it is running
+ * something, what closing stops. */
+export interface CloseOne {
+  title: string
+  row: ReactNode
+  stops: string | null
+}
+
+/** The row and words for a terminal tab. */
+export function closeOneTab(tab: TabInfo): CloseOne {
+  const st = tabStatus(tab)
+  return {
+    title: tab.title,
+    row: (
+      <>
+        <TabMarks tab={tab} />
+        {label(tab)}
+        <span className="m">{st?.label ?? (tab.kind === 'command' ? 'running' : 'shell')}</span>
+      </>
+    ),
+    stops: runningSomething(tab) ? `▲ ${label(tab)} is still running; closing stops it.` : null,
+  }
+}
+
+/** Asked before closing one tab (a terminal or a plugin's view), as its project or the setting says: the tab named,
+ * what closing stops when it is running something, and a way not to be asked again in this project. Cancel is the
+ * safe answer and has the keys. */
+export function CloseTab({ what, onCancel, onClose }: { what: CloseOne | null; onCancel: () => void; onClose: (neverAgain: boolean) => void }) {
   const [never, setNever] = useState(false)
   const id = useId()
   const cancel = () => {
     setNever(false)
     onCancel()
   }
-  const st = tab ? tabStatus(tab) : null
   return (
     <Dialog
-      open={tab !== null}
+      open={what !== null}
       onClose={cancel}
-      title={`Close ${tab?.title ?? 'tab'}?`}
+      title={`Close ${what?.title ?? 'tab'}?`}
       width={420}
       foot={
         <>
@@ -426,9 +441,8 @@ export function CloseTab({
             type="button"
             className="al-danger"
             onClick={() => {
-              if (!tab) return
               setNever(false)
-              onClose(tab, never)
+              onClose(never)
             }}
           >
             Close tab
@@ -436,16 +450,12 @@ export function CloseTab({
         </>
       }
     >
-      {tab ? (
+      {what ? (
         <>
           <ul className="cdl">
-            <li>
-              <TabMarks tab={tab} />
-              {label(tab)}
-              <span className="m">{st?.label ?? (tab.kind === 'command' ? 'running' : 'shell')}</span>
-            </li>
+            <li>{what.row}</li>
           </ul>
-          {runningSomething(tab) ? <p className="cdw">▲ {label(tab)} is still running; closing stops it.</p> : null}
+          {what.stops ? <p className="cdw">{what.stops}</p> : null}
           <label className="cdq" htmlFor={`${id}-never`}>
             <input id={`${id}-never`} type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} />
             Don’t ask again in this project
