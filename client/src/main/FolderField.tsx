@@ -65,10 +65,13 @@ export function FolderField({
     addEventListener('pointerdown', down, true)
     addEventListener('pointerup', up, true)
     addEventListener('pointercancel', up, true)
+    // A press whose end this window never sees (a menu of the system's opened on it).
+    addEventListener('blur', up)
     return () => {
       removeEventListener('pointerdown', down, true)
       removeEventListener('pointerup', up, true)
       removeEventListener('pointercancel', up, true)
+      removeEventListener('blur', up)
     }
   }, [])
   // Leaving the field closes the list; during a press, once the press is over (after its click): the list closing at
