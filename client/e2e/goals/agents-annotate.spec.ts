@@ -92,7 +92,8 @@ const pastes = (session: string): string[] =>
 async function openReply(page: Page, title: string): Promise<{ overlay: Locator; frame: Frame }> {
   await page.goto(`${daemon.url}/p/${project}/t/${tabs[title]!.terminal}`)
   // Overlays belong to the project's layout: one an earlier test left open is closed first.
-  const overlay = page.getByRole('dialog', { name: /Latest reply/ })
+  // The overlay of Latest reply's page, whatever its title (named for the tab and the agent).
+  const overlay = page.getByRole('dialog').filter({ has: page.locator('iframe[title*="Latest reply"]') })
   await expect(page.getByRole('banner')).toBeVisible()
   await page.waitForTimeout(800)
   while ((await overlay.count()) > 0) {
@@ -102,6 +103,8 @@ async function openReply(page: Page, title: string): Promise<{ overlay: Locator;
   await page.getByRole('main').locator('.xterm').hover()
   await page.getByRole('main').getByRole('button', { name: 'Latest reply' }).click()
   await expect(overlay).toBeVisible()
+  // Titled for the tab, as the approved mock-up's "webhooks · Claude Code".
+  await expect(overlay).toHaveAccessibleName(new RegExp(title))
   return { overlay, frame: await replyFrame(page) }
 }
 
