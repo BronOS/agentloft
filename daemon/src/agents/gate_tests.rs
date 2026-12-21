@@ -1374,15 +1374,16 @@ fn reports_never_set_the_draft() {
     assert_eq!(draft_after(&[b"\x1b[I", b"a"]), Some(true));
 }
 
-/// Text and a paste set the draft; Enter, Ctrl-C and Ctrl-U clear it; a key that inserts nothing (Esc, an arrow, a
-/// function key, backspace, Alt with a key) leaves it as it was.
+/// Text and a paste set the draft; Enter and Ctrl-C clear it; a key that inserts nothing (Esc, an arrow, a function
+/// key, backspace, Alt with a key) leaves it as it was, and so does Ctrl-U, which a CLI takes as "delete to the start of
+/// the cursor's line" (text may be left).
 #[test]
 fn only_text_and_paste_set_the_draft() {
     assert_eq!(draft_after(&[b"abc"]), Some(true));
     assert_eq!(draft_after(&["é漢".as_bytes()]), Some(true), "text beyond ASCII");
     assert_eq!(draft_after(&[b"abc\r"]), Some(false));
     assert_eq!(draft_after(&[b"abc", b"\x03"]), Some(false), "Ctrl-C");
-    assert_eq!(draft_after(&[b"abc\x15"]), Some(false), "Ctrl-U");
+    assert_eq!(draft_after(&[b"abc\x15"]), Some(true), "Ctrl-U may leave text");
     assert_eq!(draft_after(&[b"\r", b"x"]), Some(true));
     assert_eq!(draft_after(&[b"x\r\x1b[I"]), Some(false), "a reply after Enter leaves it clear");
     assert_eq!(draft_after(&[b"\x1b[200~pasted\x1b[201~"]), Some(true), "the person's own paste");
@@ -1397,6 +1398,7 @@ fn only_text_and_paste_set_the_draft() {
         (b"\x1b[1;5C", "Ctrl-Right"),
         (b"\x1bb", "Alt-B"),
         (b"\x7f", "backspace"),
+        (b"\x15", "Ctrl-U"),
         (b"\x01", "Ctrl-A"),
         (b"\t", "Tab"),
     ] {

@@ -1702,7 +1702,7 @@ mod tests {
         input(&o, &r, &state, "ls -la");
         assert!(live.draft(), "typed ahead after the answer's Enter");
         live.answering(false);
-        input(&o, &r, &state, "\u{15}");
+        input(&o, &r, &state, "\u{3}");
         assert!(!live.draft());
 
         live.answering(true);
@@ -1713,17 +1713,17 @@ mod tests {
         tokio::time::sleep(pause).await;
         input(&o, &r, &state, "next");
         assert!(live.draft(), "a pause after the answer's last key ends it");
-        input(&o, &r, &state, "\u{15}");
+        input(&o, &r, &state, "\u{3}");
         live.answering(true);
         input(&o, &r, &state, "y");
         assert!(live.draft(), "the same prompt reported again opens no second answer");
 
-        input(&o, &r, &state, "\u{15}");
+        input(&o, &r, &state, "\u{3}");
         live.answering(false);
         live.answering(true);
         input(&o, &r, &state, "1\rnext");
         assert!(live.draft(), "the keys after the answer's Enter in one input are typed ahead");
-        input(&o, &r, &state, "\u{15}");
+        input(&o, &r, &state, "\u{3}");
         live.answering(false);
         live.answering(true);
         input(&o, &r, &state, "1\r");
@@ -1755,7 +1755,9 @@ mod tests {
         assert!(live.draft(), "a pause ended it with text left unsent");
         assert_eq!(live.deliver(b"P", |v| !v.draft), Err(crate::agents::Busy), "the gate sees it");
         input(&o, &r, &state, "\u{15}");
-        assert!(!live.draft(), "Ctrl-U clears it");
+        assert!(live.draft(), "Ctrl-U may leave text: it clears nothing");
+        input(&o, &r, &state, "\u{3}");
+        assert!(!live.draft(), "Ctrl-C clears it");
 
         live.answering(false);
         live.answering(true);
