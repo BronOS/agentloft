@@ -76,3 +76,9 @@
 /* Agent and model…: model and effort side by side. */
 .start-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--al-space-3); }
 .al-am.more { background: none; border: 1px dashed var(--al-border-strong); }
+.sp-cap { padding: 8px 8px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.sp-row .plus { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--al-fg-subtle); }
+.sp-row .plus svg.al-i { width: 12px; height: 12px; }
+.sp-row .w:has(select, .sp-dflt) { display: inline-flex; align-items: center; gap: 6px; }
+.sp-row .sp-dflt { font-size: 10.5px; padding: 0 6px; height: 17px; }
+.sp-row select { height: 24px; font-size: 11.5px; padding-block: 0; }

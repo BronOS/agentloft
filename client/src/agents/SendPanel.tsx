@@ -3,7 +3,7 @@
 // before then or by a held key, so a key meant for something else cannot send. The panel takes no focus when it
 // opens: the person reaches it with Tab or the pointer. After Send it tells what happened to the text, once.
 
-import type { DropReason, SendRefusal } from '@agentloft/sdk/protocol.gen.ts'
+import type { DropReason, SendRefusal, SendTo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AgentMark, Icon, Status, type StatusName } from '../ui/kit.tsx'
 import { STATUS_WORDS } from './status.ts'
@@ -19,6 +19,17 @@ export interface SendTarget {
   /** What the tab says holds its texts (`waitingForDraft`: the person's own typing). */
   why?: string | null
 }
+
+/** An agent a new tab can start for the text, with its models ("Default" first). */
+export interface SendKind {
+  agent: string
+  label: string
+  mark: string
+  models: readonly { id: string; label: string }[]
+}
+
+/** A new tab to send to: its agent, and a model only when one other than the default is chosen. */
+export type NewTab = { agent: string; model?: string }
 
 /** What became of a sent text, as the daemon tells it. Reasons are open: one this window does not know still reads. */
 export type SendOutcome =
@@ -116,6 +127,13 @@ export interface SendPanelProps {
   startLabel?: string | null
   onStart?: () => void
   onSend: (terminal: number) => void
+  /** Agents a new tab can start for the text: rows after the open tabs. */
+  kinds?: readonly SendKind[]
+  /** The view's own default: its tab, or a new tab; checked for the person and marked with a chip. */
+  dflt?: SendTo | null
+  /** Check nothing for the person (the view's default tab is gone): Send waits for their pick. */
+  none?: boolean
+  onSendNew?: (to: NewTab) => void
   /** Cancel, ✕ or Esc before Send; Close after it. */
   onClose: () => void
   onDontSend: () => void
@@ -155,25 +173,48 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     place?.(el)
   }, [place, away])
   const ordered = orderTargets(p.targets, p.preselect)
-  // Send goes only to the agent the person sees checked: the first that can take the text, fixed as the pick once
-  // shown, or the one they pick. It never moves to another on its own: when that one exits or its plugin stops,
-  // nothing is checked and Send waits for the person's next pick.
-  const [picked, setPicked] = useState<number | null>(null)
-  /** The agent checked for the person, not by them; a new one arms Send again. */
-  const [given, setGiven] = useState<number | null>(null)
-  const first = ordered.find((x) => canTake(x.status))?.terminal ?? null
-  // Fixed while drawing, so the agent drawn checked is the pick from the first frame on.
+  const kinds = p.kinds ?? []
+  const dfltNew = p.dflt && 'newTab' in p.dflt ? p.dflt.newTab : null
+  const dfltTab = p.dflt && 'terminal' in p.dflt ? p.dflt.terminal.terminal : null
+  // Rows by key: `tab:<terminal>` for an open agent tab, `new:<agent>` for a new tab.
+  // Send goes only to the row the person sees checked: the view's default, else the first agent that can take the
+  // text, fixed as the pick once shown, or the one they pick. It never moves to another on its own: when that one
+  // exits or its plugin stops, nothing is checked and Send waits for the person's next pick.
+  const [picked, setPicked] = useState<string | null>(null)
+  /** The row checked for the person, not by them; a new one arms Send again. */
+  const [given, setGiven] = useState<string | null>(null)
+  const firstTab = ordered.find((x) => canTake(x.status))?.terminal
+  const first = p.none
+    ? null
+    : dfltNew && kinds.some((k) => k.agent === dfltNew.agent)
+      ? `new:${dfltNew.agent}`
+      : firstTab !== undefined
+        ? `tab:${firstTab}`
+        : null
+  // Fixed while drawing, so the row drawn checked is the pick from the first frame on.
   if (picked === null && first !== null) {
     setPicked(first)
     setGiven(first)
   }
-  const target = picked ?? first
-  const chosen = ordered.find((x) => x.terminal === target && canTake(x.status)) ?? null
+  const [models, setModels] = useState<Record<string, string>>(() => (dfltNew?.model ? { [dfltNew.agent]: dfltNew.model } : {}))
+  const key = picked ?? first
+  const keyTab = key?.startsWith('tab:') ? Number(key.slice(4)) : null
+  const chosenKind = key?.startsWith('new:') ? (kinds.find((k) => `new:${k.agent}` === key) ?? null) : null
+  const chosenTab = keyTab === null ? null : (ordered.find((x) => x.terminal === keyTab && canTake(x.status)) ?? null)
+  const chosen = chosenTab ?? chosenKind
   /** The agent that was checked and can no longer take the text. */
-  const gone = chosen ? null : (ordered.find((x) => x.terminal === target) ?? null)
+  const gone = chosen ? null : (ordered.find((x) => x.terminal === keyTab) ?? null)
+  const sendWords = chosenTab ? `Send to ${chosenTab.title}` : chosenKind ? `Send to a new ${chosenKind.label} tab` : 'Send'
+  const send = () => {
+    if (chosenTab) p.onSend(chosenTab.terminal)
+    else if (chosenKind) {
+      const model = models[chosenKind.agent]
+      p.onSendNew?.({ agent: chosenKind.agent, ...(model && model !== 'default' ? { model } : {}) })
+    }
+  }
   // The second starts when the text is shown, so a text that comes late cannot be sent the moment it appears, and
-  // again when an agent is checked for the person, so a click meant for something else never sends to it. Armed for
-  // one text and that agent: a new text starts its own second. The person's own pick needs no second.
+  // again when a row is checked for the person, so a click meant for something else never sends to it. Armed for
+  // one text and that row: a new text starts its own second. The person's own pick needs no second.
   const arming = p.text === null ? null : `${given ?? ''} ${p.text}`
   const [armedFor, setArmedFor] = useState<string | null>(null)
   useEffect(() => {
@@ -214,6 +255,51 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     </>
   )
 
+  const tabRows = ordered.map((x) => (
+    <label key={`tab:${x.terminal}`} className="sp-row">
+      <input type="radio" name={`${id}-to`} value={`tab:${x.terminal}`} checked={x.terminal === chosenTab?.terminal} disabled={!canTake(x.status)} onChange={() => setPicked(`tab:${x.terminal}`)} />
+      <Status st={x.status} label={STATUS_WORDS[x.status]} />
+      <AgentMark glyph={x.mark} />
+      <span className="t">
+        {x.title}
+        {x.model ? <span className="m"> {x.model}</span> : null}
+      </span>
+      <span className="w">{x.terminal === dfltTab ? <span className="al-chip sp-dflt">this view’s tab</span> : WHEN[x.status]}</span>
+    </label>
+  ))
+  const newRows = kinds.map((k) => (
+    <label key={`new:${k.agent}`} className="sp-row">
+      <input type="radio" name={`${id}-to`} value={`new:${k.agent}`} checked={k === chosenKind} onChange={() => setPicked(`new:${k.agent}`)} />
+      <span className="plus" aria-hidden="true">
+        <Icon name="plus" />
+      </span>
+      <AgentMark glyph={k.mark} />
+      <span className="t">New {k.label} tab</span>
+      <span className="w">
+        {dfltNew?.agent === k.agent ? <span className="al-chip sp-dflt">default</span> : null}
+        {k === chosenKind ? (
+          <select aria-label={`${k.label} model`} value={models[k.agent] ?? 'default'} onChange={(e) => setModels((m) => ({ ...m, [k.agent]: e.target.value }))}>
+            {k.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id === 'default' ? 'Default model' : m.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </span>
+    </label>
+  ))
+  const tabCap = ordered.length ? (
+    <div key="tc" className="sp-cap">
+      {dfltNew ? 'Or an open tab' : `Open in ${p.project}`}
+    </div>
+  ) : null
+  const newCap = kinds.length ? (
+    <div key="nc" className="sp-cap">
+      {dfltNew ? `New tab in ${p.project}` : 'Or a new tab'}
+    </div>
+  ) : null
+
   let body: ReactNode
   if (p.outcome && p.sent) {
     const T = p.sent.title
@@ -253,7 +339,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         </div>
       </>
     )
-  } else if (!p.targets.length) {
+  } else if (!p.targets.length && !kinds.length) {
     body = (
       <>
         {head(`${p.plugin} asks to send a text.`)}
@@ -281,24 +367,11 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         {text}
         <fieldset className="sp-to">
           <legend>To an agent in {p.project}</legend>
-          <div className="sp-list">
-            {ordered.map((x) => (
-              <label key={x.terminal} className="sp-row">
-                <input type="radio" name={`${id}-to`} value={x.terminal} checked={x.terminal === chosen?.terminal} disabled={!canTake(x.status)} onChange={() => setPicked(x.terminal)} />
-                <Status st={x.status} label={STATUS_WORDS[x.status]} />
-                <AgentMark glyph={x.mark} />
-                <span className="t">
-                  {x.title}
-                  {x.model ? <span className="m"> {x.model}</span> : null}
-                </span>
-                <span className="w">{WHEN[x.status]}</span>
-              </label>
-            ))}
-          </div>
+          <div className="sp-list">{dfltNew ? [newCap, newRows, tabCap, tabRows] : [tabCap, tabRows, newCap, newRows]}</div>
         </fieldset>
         {chosen ? null : (
           <p id={`${id}-pick`} className="al-help sp-pick">
-            {gone ? `${gone.title} can no longer take it. ` : 'No agent here can take it now. '}Pick an agent to send to.
+            {gone ? `${gone.title} can no longer take it. ` : p.none ? 'This view’s tab is closed. ' : 'No agent here can take it now. '}Pick an agent to send to.
           </p>
         )}
         <div className="sp-foot">
@@ -313,10 +386,10 @@ export function SendPanel(p: SendPanelProps): ReactNode {
             aria-describedby={chosen ? undefined : `${id}-pick`}
             title={ready ? undefined : chosen ? 'Ready in a second' : 'Pick an agent to send to'}
             onKeyDown={sendKeys}
-            onClick={() => ready && chosen && p.onSend(chosen.terminal)}
+            onClick={() => ready && send()}
           >
             <Icon name="send" />
-            {chosen ? `Send to ${chosen.title}` : 'Send'}
+            {sendWords}
           </button>
         </div>
       </>
