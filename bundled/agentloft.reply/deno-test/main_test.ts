@@ -21,10 +21,12 @@ type Options = {
   kinds?: () => Kind[]
   /** A host whose first projects list comes as a later signal, after `watch` answered. */
   projectsLater?: boolean
+  /** The terminal's latest reply, read at each call. */
+  reply?: () => { markdown: string; at: string; turnId: string }
 }
 
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
+function fakeCtx({ open = [], later, kinds, projectsLater, reply }: Options = {}) {
   const opened: unknown[] = []
   const read: unknown[] = []
   const holds: string[] = []
@@ -64,7 +66,10 @@ function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
         return counted(Promise.resolve(reg))
       },
       latestReply: (terminal: unknown) =>
-        counted((read.push(terminal), Promise.resolve({ markdown: '**hi**', at: '2026-12-20T12:00:00Z', turnId: 't1' }))),
+        counted(
+          (read.push(terminal),
+            Promise.resolve(reply ? reply() : { markdown: '**hi**', at: '2026-12-20T12:00:00Z', turnId: 't1' })),
+        ),
     },
     projects: {
       watch: (h: Handler) => {
@@ -277,5 +282,51 @@ Deno.test({
     await settle()
     assert((await f.on.message({ notes: 'get' }, page)).notes.length === 0, 'cleared on delivered')
     assert(posts.some((m) => JSON.stringify(m) === '{"notes":[]}'), `posts: ${JSON.stringify(posts)}`)
+  },
+})
+
+Deno.test({
+  name: 'a delivered send clears the notes it carried, not one added while it waited',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    const page = { placement: 'pl1' }
+    await f.on.message({ notes: 'add', text: 'Sent with it.' }, page)
+    await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    await f.on.message({ notes: 'add', text: 'Added while it waited.' }, page)
+    f.on.outcome({ id: 's1', outcome: 'delivered' })
+    await settle()
+    const left = (await f.on.message({ notes: 'get' }, page)).notes
+    assert(left.length === 1 && left[0].text === 'Added while it waited.', JSON.stringify(left))
+  },
+})
+
+Deno.test({
+  name: 'two windows on one view: each sends the notes of the reply it shows, and its delivery clears only those',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let turn = { markdown: 'first', at: '2026-12-20T12:00:00Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => turn })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    const one = { placement: 'pl1', from: { client: 1 } }
+    const two = { placement: 'pl1', from: { client: 2 } }
+    f.on.views([{ ...one, post: () => Promise.resolve() }, { ...two, post: () => Promise.resolve() }])
+    await f.on.message({ get: true }, one)
+    // A newer reply: the second window shows it, the first still shows the first.
+    turn = { markdown: 'second', at: '2026-12-20T12:05:00Z', turnId: 't2' }
+    await f.on.message({ get: true }, two)
+    await f.on.message({ notes: 'add', text: 'On the first reply.' }, one)
+    await f.on.message({ notes: 'add', text: 'On the second reply.' }, two)
+    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: { client: 1 } })
+    assert(text.includes('On the first reply.') && !text.includes('On the second reply.'), text)
+    f.on.outcome({ id: 's1', outcome: 'delivered' })
+    await settle()
+    assert((await f.on.message({ notes: 'get' }, one)).notes.length === 0, 'the first reply’s notes are cleared')
+    const kept = (await f.on.message({ notes: 'get' }, two)).notes
+    assert(kept.length === 1 && kept[0].text === 'On the second reply.', JSON.stringify(kept))
   },
 })

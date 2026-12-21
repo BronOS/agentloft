@@ -221,8 +221,17 @@ export function SendHost({
     })
   }
 
-  const onSend = (terminal: number) => {
+  /**
+   * Whether a click is on the ask now asked, with the text it shows. A page's new ask takes `now` at once, before the
+   * popover is drawn again: a click in between is the shown text's, and sends nothing.
+   */
+  const current = (shown: Asking): Asking | null => {
     const a = now.current
+    return a && a.key === shown.key && a.text === shown.text ? a : null
+  }
+
+  const onSend = (shown: Asking, terminal: number) => {
+    const a = current(shown)
     const target = targets.find((x) => x.terminal === terminal)
     if (!a || a.text === null || !target) return
     lastTo.current = terminal
@@ -258,8 +267,8 @@ export function SendHost({
     return r.terminal
   }
 
-  const onSendNew = (to: NewTab) => {
-    const a = now.current
+  const onSendNew = (shown: Asking, to: NewTab) => {
+    const a = current(shown)
     // Sent already: a second click opens no second tab.
     if (!a || a.text === null || a.sent) return
     const kind = kinds.find((k) => k.agent === to.agent)
@@ -373,11 +382,11 @@ export function SendHost({
           sent={asking.sent}
           outcome={asking.outcome}
           {...(start ? { startLabel: start.label, onStart: () => (onClose(), start.run()) } : {})}
-          onSend={onSend}
+          onSend={(terminal) => onSend(asking, terminal)}
           kinds={kinds}
           dflt={asking.dflt}
           none={asking.none}
-          onSendNew={onSendNew}
+          onSendNew={(to) => onSendNew(asking, to)}
           onClose={onClose}
           onDontSend={() => {
             const a = now.current
