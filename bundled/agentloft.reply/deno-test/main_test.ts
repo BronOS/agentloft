@@ -222,15 +222,32 @@ Deno.test({
 })
 
 Deno.test({
+  name: 'notes past what one send takes are refused with words that say what to do',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    for (let i = 0; i < 20; i++) await f.on.message({ notes: 'add', text: `${i} ${'x'.repeat(3900)}` }, { placement: 'pl1' })
+    let err: { code?: string; message?: string; reason?: string } = {}
+    await Promise.resolve(f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).catch((e) => (err = e))
+    assert(err.code === 'limited' && /64 KiB/.test(err.message ?? '') && /Remove some first/.test(err.message ?? ''), JSON.stringify(err))
+  },
+})
+
+Deno.test({
   name: 'Send to agent with no notes is refused, and a note past its cap is refused with words the page shows',
   sanitizeOps: false,
   sanitizeResources: false,
   fn: async () => {
     const { f } = await withPage()
     let code: string = ''
-    await Promise.resolve(f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).catch((e) => (code = e.code))
-    assert((code as string) === 'badParams', `code: ${code}`)
     let words = ''
+    await Promise.resolve(f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).catch((e) => {
+      code = e.code
+      words = e.message
+    })
+    // The person reads these words where they pressed Send.
+    assert((code as string) === 'badParams' && words === 'There are no notes to send.', `${code}: ${words}`)
     await Promise.resolve(f.on.message({ notes: 'add', text: 'x'.repeat(4001) }, { placement: 'pl1' })).catch((e) => {
       code = e.code
       words = e.message
