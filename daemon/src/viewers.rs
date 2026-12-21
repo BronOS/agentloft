@@ -151,6 +151,8 @@ struct Inner {
     answer: Option<Answer>,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
+    /// When the person last pressed Enter or Ctrl-C in this run.
+    cleared: Option<std::time::Instant>,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -290,6 +292,16 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
 }
 
 impl crate::agents::Line for Live {
+    fn view(&self) -> crate::agents::GateView {
+        let inner = self.lock();
+        crate::agents::GateView {
+            bracketed_paste: self.terminal.bracketed_paste(),
+            draft: inner.draft_now(),
+            submit: inner.submit,
+            cleared: inner.cleared,
+        }
+    }
+
     fn deliver(
         &self,
         writes: &[Vec<u8>],
@@ -852,6 +864,9 @@ impl Live {
             {
                 inner.draft = draft;
             }
+            if fed == Some(false) {
+                inner.cleared = Some(now);
+            }
             // The person's own turn begins here, before the adapter says busy: the gate waits for a turn of theirs.
             if inner.keys.submitted() {
                 inner.submit = Some(crate::agents::Submit { at: now });
@@ -894,6 +909,7 @@ impl Live {
             bracketed_paste: self.terminal.bracketed_paste(),
             draft: inner.draft_now(),
             submit: inner.submit,
+            cleared: inner.cleared,
         };
         if !ok(&view) {
             return Err(crate::agents::Busy);
@@ -1653,6 +1669,26 @@ mod tests {
         assert!(!live.draft());
         assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Ok(()));
         assert!(!live.draft(), "the gate's own delivery never sets it");
+    }
+
+    /// The gate sees the person's latest Enter or Ctrl-C (what clears a delivery the agent did not start on); text alone
+    /// is neither.
+    #[tokio::test]
+    async fn the_gate_sees_the_person_s_enter_or_ctrl_c() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let cleared = || crate::agents::Line::view(&*live).cleared;
+        assert_eq!(cleared(), None);
+        input(&o, &r, &state, "text");
+        assert_eq!(cleared(), None, "text alone");
+        input(&o, &r, &state, "\u{3}");
+        let first = cleared().expect("Ctrl-C");
+        input(&o, &r, &state, "more");
+        assert_eq!(cleared(), Some(first), "text again");
+        input(&o, &r, &state, "\r");
+        assert!(cleared().expect("Enter") > first);
     }
 
     /// The person's Enter is a submit the gate sees, a later one replacing it; text alone is not.

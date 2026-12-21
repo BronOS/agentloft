@@ -6,7 +6,7 @@
 //! The gate re-arms only when the adapter reports busy and then waiting after the last delivery (or at a run's
 //! start): a late second "waiting" cannot let a second text into one turn.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -175,6 +175,9 @@ pub fn paste(text: &str) -> Vec<u8> {
 
 /// Before a delivery's Enter, so the CLI reads it as a key of its own: its output shows it read the paste and the
 /// typed line, then 50 ms with none (it settled); at most 1 s after them, when it shows nothing (it is not reading).
+/// How long after a delivery the adapter has to report the agent busy before the tab says it did not start on it.
+pub const STARTED_WITHIN: Duration = Duration::from_secs(10);
+
 pub const ENTER_WAIT: crate::terminal::AfterOutput =
     crate::terminal::AfterOutput { quiet: Duration::from_millis(50), cap: Duration::from_secs(1) };
 
@@ -405,6 +408,8 @@ pub trait Line: Send + Sync {
         wait: crate::terminal::AfterOutput,
         ok: &mut dyn FnMut(&GateView) -> bool,
     ) -> Result<(), Busy>;
+    /// What the terminal shows the gate now, read under the viewers lock.
+    fn view(&self) -> GateView;
     /// Signalled when the person's draft changes.
     fn draft_changed(&self) -> Arc<tokio::sync::Notify>;
     /// Whether the agent needs the person (a permission prompt, a question): what they type then answers it and makes
@@ -419,6 +424,8 @@ pub trait GatePorts: Send + Sync {
     fn agent(&self, id: TerminalId) -> Option<AgentLine>;
     /// A delivery was written: core's own `busy` until the adapter reports again.
     fn delivered(&self, id: TerminalId, run: u32);
+    /// The agent did not start on a delivery in time: core's own `busy` ends.
+    fn not_started(&self, id: TerminalId, run: u32);
     /// The tab's queue changed.
     fn touch(&self, id: TerminalId);
     /// The outcome to a plugin's backend, by an answered call that starts it; never to a plugin that is off.
@@ -492,6 +499,11 @@ struct Tab {
     queue: VecDeque<Waiting>,
     /// A tick is running for this tab.
     ticking: bool,
+    /// Deliveries so far: the watch after one knows whether another came since.
+    deliveries: u64,
+    /// Since when the agent has not started on the latest delivery (none within [`STARTED_WITHIN`]): the queue
+    /// holds until the person's Enter or Ctrl-C after it, or the adapter's busy.
+    stalled: Option<Instant>,
 }
 
 struct Minted {
@@ -580,6 +592,8 @@ enum Effect {
         reason: Option<SendReason>,
     },
     Delivered(TerminalId, u32),
+    /// Watches a delivery (the tab's count of them) for the agent starting on it.
+    Watch(TerminalId, u32, u64),
     Touch(TerminalId),
     Tick(TerminalId),
     /// An id minted for a view's popover went unsent: its placement's plugin hears it dropped, `cancelled`.
@@ -618,6 +632,8 @@ struct Inner {
     counts: Mutex<HashMap<TerminalId, u16>>,
     /// The tabs whose oldest text waits only for the person (their draft, or their turn): a leaf lock, like the counts.
     held: Mutex<HashMap<TerminalId, AgentNote>>,
+    /// The tabs whose agent did not start on a delivery: a leaf lock, like the counts.
+    stalled: Mutex<HashSet<TerminalId>>,
     ports: OnceLock<Arc<dyn GatePorts>>,
 }
 
@@ -837,12 +853,21 @@ impl Gate {
                     effects.push(Effect::Touch(id));
                 }
                 (t.run, t.armed, t.busy_seen, t.turns, t.waiting_at) = (run, true, false, Turns::default(), None);
+                if t.stalled.take().is_some() {
+                    self.set_stalled(id, false);
+                    effects.push(Effect::Touch(id));
+                }
             }
             t.status = Some(eff.status);
             if eff.adapter_report {
                 match eff.status {
                     AgentStatus::Busy => {
                         t.busy_seen = true;
+                        // The agent started a turn: whatever was stalled went in.
+                        if t.stalled.take().is_some() {
+                            self.set_stalled(id, false);
+                            effects.push(Effect::Touch(id));
+                        }
                         // Only a busy that starts a turn (the first, or one after a waiting) stamps its beginning: a
                         // tool's busy mid-turn is the same turn.
                         if !matches!(t.turns.latest, Some((_, false))) {
@@ -894,7 +919,7 @@ impl Gate {
         let now = ports.now();
         let mut effects = Vec::new();
         let mut held = None;
-        let mut touched = false;
+        let (mut touched, mut unstalled) = (false, false);
         // The front is checked outside the tab's lock; a cancel in between can bring another text to the front, which
         // is then checked in turn. Past a few such races the tick tries again, and the tab's note stays as it was.
         for _ in 0..FRONT_TRIES {
@@ -902,6 +927,16 @@ impl Gate {
             let mut t = lock(&tab);
             if t.queue.front().map(|w| &w.id) != checked.as_ref() {
                 continue;
+            }
+            // A delivery the agent did not start on holds the queue (it may still sit in the agent's prompt) until the
+            // person's Enter or Ctrl-C after it, which also re-arms the gate (no turn may follow a Ctrl-C).
+            if let Some(since) = t.stalled {
+                if !agent.line.view().cleared.is_some_and(|c| c > since) {
+                    touched = self.set_held(id, None);
+                    break;
+                }
+                (t.stalled, t.armed) = (None, true);
+                unstalled = self.set_stalled(id, false);
             }
             let (turns, waiting_at) = (t.turns, t.waiting_at);
             if let Some(next) = t.queue.front()
@@ -931,13 +966,15 @@ impl Gate {
                         reason: None,
                     });
                     effects.push(Effect::Delivered(id, t.run));
+                    t.deliveries += 1;
+                    effects.push(Effect::Watch(id, t.run, t.deliveries));
                     effects.push(Effect::Touch(id));
                 } else {
                     held = hold;
                 }
             }
             // Under the tab's lock, as a cancel's clearing is: a cancel of the last text clears the note after this.
-            touched = self.set_held(id, held);
+            touched = self.set_held(id, held) || unstalled;
             break;
         }
         if touched && effects.is_empty() {
@@ -985,7 +1022,38 @@ impl Gate {
     /// What alone holds the tab's oldest text, when it is the person: their draft (`waitingForDraft`) or their own turn
     /// (`waitingForTurn`). The tab shows it as its reason.
     pub fn held(&self, id: TerminalId) -> Option<AgentNote> {
+        if lock(&self.inner.stalled).contains(&id) {
+            return Some(AgentNote::DeliveryNotStarted);
+        }
         lock(&self.inner.held).get(&id).copied()
+    }
+
+    /// Marks the tab stalled or not; true when that changed.
+    fn set_stalled(&self, id: TerminalId, on: bool) -> bool {
+        let mut all = lock(&self.inner.stalled);
+        if on { all.insert(id) } else { all.remove(&id) }
+    }
+
+    /// A delivery's watch ran out: when the adapter reported no busy since that delivery (and no other came), core's
+    /// busy ends, the tab says the agent did not start on it, and its queue holds; the tick watches for the person's
+    /// Enter or Ctrl-C.
+    fn not_started(&self, id: TerminalId, run: u32, delivery: u64) {
+        let (Some(ports), Some(tab)) = (self.ports(), self.tab(id)) else { return };
+        let tick = {
+            let mut t = lock(&tab);
+            if t.run != run || t.deliveries != delivery || t.armed || t.busy_seen || t.stalled.is_some() {
+                return;
+            }
+            t.stalled = Some(ports.now());
+            !std::mem::replace(&mut t.ticking, true)
+        };
+        self.set_stalled(id, true);
+        ports.not_started(id, run);
+        let mut effects = vec![Effect::Touch(id)];
+        if tick {
+            effects.push(Effect::Tick(id));
+        }
+        self.run(&ports, effects);
     }
 
     /// Whether the tab's oldest text waits only for the person's draft.
@@ -1005,6 +1073,9 @@ impl Gate {
     /// Drops every text queued for terminal `id`. When its program ended, the gate forgets the tab.
     pub fn drop_all(&self, id: TerminalId, why: DropReason) {
         let tab = if why == DropReason::Closed { lock(&self.inner.core).tabs.remove(&id) } else { self.tab(id) };
+        if why == DropReason::Closed {
+            self.set_stalled(id, false);
+        }
         let Some(tab) = tab else { return };
         let queue = std::mem::take(&mut lock(&tab).queue);
         self.set_count(id, 0);
@@ -1138,7 +1209,7 @@ impl Gate {
     fn still_ticking(&self, id: TerminalId) -> bool {
         let Some(tab) = self.tab(id) else { return false };
         let mut t = lock(&tab);
-        if t.queue.is_empty() {
+        if t.queue.is_empty() && t.stalled.is_none() {
             t.ticking = false;
         }
         t.ticking
@@ -1178,6 +1249,15 @@ impl Gate {
                     }
                 }
                 Effect::Delivered(id, run) => ports.delivered(id, run),
+                Effect::Watch(id, run, delivery) => {
+                    let inner: Weak<Inner> = Arc::downgrade(&self.inner);
+                    ports.spawn(Box::pin(async move {
+                        tokio::time::sleep(STARTED_WITHIN).await;
+                        if let Some(inner) = inner.upgrade() {
+                            Gate { inner }.not_started(id, run, delivery);
+                        }
+                    }));
+                }
                 Effect::Touch(id) => ports.touch(id),
                 Effect::Tick(id) => self.tick(ports, id),
                 Effect::Unsent(m) => {
