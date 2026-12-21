@@ -1,0 +1,102 @@
+//! The bundled `agentloft.agents` plugin on a real daemon, over the stand-in: an agent runs `aloft agent open` from its
+//! own tab, and the agent it opened gets the prompt, sends back, and is waited for, all through core's send gate.
+
+mod agents;
+mod common;
+mod plugins;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use agents::{WAIT, tab_when, with_adapter_knobs};
+
+/// Types a line into an agent's tab: the stand-in reads `run <command>` as a tool call, run by `sh -c` in its terminal.
+async fn type_line(owner: &mut common::Ws<tokio::net::TcpStream>, terminal: u64, line: &str) {
+    let typed = owner.call("terminal.input", json!({"terminal": terminal, "data": format!("{line}\r")})).await;
+    assert!(typed.get("result").is_some(), "{typed}");
+}
+
+/// What `file` holds once it holds a line (the command wrote its answer and exited).
+async fn written(d: &common::Daemon, file: &Path) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if text.contains("EXIT ") {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "{} never written: {text:?}\n{}", file.display(), d.stderr.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// `aloft agent …` run by the agent in `terminal`, its output and exit code written to `file`.
+async fn agent_runs(
+    d: &common::Daemon,
+    owner: &mut common::Ws<tokio::net::TcpStream>,
+    terminal: u64,
+    args: &str,
+    file: &Path,
+) -> String {
+    let wait = tab_when(d, terminal, |t| t["agent"]["status"] == "waiting").await;
+    assert_eq!(wait["agent"]["status"], "waiting", "{wait}");
+    let f = file.display();
+    type_line(owner, terminal, &format!("run aloft agent {args} > '{f}' 2>&1; echo \"EXIT $?\" >> '{f}'")).await;
+    written(d, file).await
+}
+
+#[tokio::test]
+async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled").canonicalize().unwrap();
+    let (folder, d, mut owner, project) = with_adapter_knobs("agents-cmd", json!({"bundledRoots": [bundled]})).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "bundled", "id": "agentloft.agents"}})).await;
+    let stage = staged["result"]["stage"].clone();
+    assert!(stage.is_string(), "{staged}\n{}", d.stderr.lock().unwrap());
+    let words: Vec<String> = staged["result"]["permissions"]
+        .as_array()
+        .map(|p| {
+            p.iter()
+                .map(|l| l["text"].as_array().map(|t| t.iter().filter_map(Value::as_str).collect()).unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(words.iter().any(|w| w.contains("Start agents")), "the approval says it starts agents: {staged}");
+    assert!(words.iter().any(|w| w.contains("Type instructions into your agents")), "{staged}");
+    let approved = owner.call("plugin.approve", json!({"stage": stage, "enableIn": project})).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 100, "rows": 30});
+    let first = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
+
+    // The first agent opens a second with a prompt: the new tab's number is printed, and the prompt is typed there.
+    let out =
+        agent_runs(&d, &mut owner, first, "open qa --prompt 'reply from the second'", &folder.0.join("open.txt")).await;
+    assert!(out.contains("EXIT 0"), "{out}");
+    let second: u64 = out
+        .split("tab #")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no tab in {out:?}"));
+    let tab = tab_when(&d, second, |t| t["agent"]["agent"] == "qa").await;
+    assert_eq!(tab["agent"]["agent"], "qa", "{tab}");
+
+    // It waits for the second's turn, and prints its reply.
+    let out =
+        agent_runs(&d, &mut owner, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait1.txt")).await;
+    assert!(out.contains("from the second") && out.contains("EXIT 0"), "{out}");
+
+    // A send through the gate, then the reply to it.
+    let out =
+        agent_runs(&d, &mut owner, first, &format!("send {second} reply once more"), &folder.0.join("send.txt")).await;
+    assert!(out.contains(&format!("delivered to tab #{second}")) && out.contains("EXIT 0"), "{out}");
+    let out =
+        agent_runs(&d, &mut owner, first, &format!("wait {second} --timeout 20"), &folder.0.join("wait2.txt")).await;
+    assert!(out.contains("once more") && out.contains("EXIT 0"), "{out}");
+
+    // The opened agent has an origin of its own (an isolated one is refused commands): it lists the tabs, itself marked.
+    let out = agent_runs(&d, &mut owner, second, "list", &folder.0.join("list.txt")).await;
+    assert!(out.contains(&format!("#{first}  qa")) && out.contains(&format!("#{second}  qa")), "{out}");
+    assert!(out.contains("(you)") && out.contains("EXIT 0"), "{out}");
+}
