@@ -30,10 +30,16 @@ test('the title row is the window’s title bar on macOS, and its buttons click'
     await asClick(first, (i) => (window as unknown as Opens).agentloft.openProject(i), p.id)
     const w = await windowAt(app, `http://localhost:${port}/p/${p.id}`)
     const own = (fn: string) =>
-      app.evaluate(({ BrowserWindow }, [id, f]) => {
+      app.evaluate(({ BrowserWindow, app: running }, [id, f]) => {
         const win = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes(`/p/${id}`))!
         if (f === 'big') win.setBounds({ x: 0, y: 0, width: 1200, height: 800 })
-        if (f === 'full') win.setFullScreen(true)
+        // macOS cancels full screen for a window of an app in the background (another app is in front while the
+        // tests run): the app and the window come forward first.
+        if (f === 'full') {
+          running.focus({ steal: true })
+          win.focus()
+          win.setFullScreen(true)
+        }
         if (f === 'window') win.setFullScreen(false)
         return { full: win.isFullScreen(), buttons: process.platform === 'darwin' ? win.getWindowButtonPosition() : null }
       }, [p.id, fn] as const)
