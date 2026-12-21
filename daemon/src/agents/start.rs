@@ -721,12 +721,12 @@ async fn run_again_inner(
     }
     let dir = state.dir_of(&record).filter(|d| d.is_dir()).ok_or_else(|| gone("the tab's folder is gone"))?;
     let row = state.records.agent_row(id).ok_or((Refused::NoAdapter(AgentId(String::new())), AgentNote::NoAdapter))?;
-    let adapter = row
-        .adapter
-        .as_ref()
-        .and_then(|a| adapter_of(state, a))
-        .filter(|a| a.record.on.contains(&record.project))
-        .ok_or_else(|| (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter))?;
+    let no_adapter = || (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter);
+    let adapter = match &row.adapter {
+        Some(a) => adapter_of(state, a).filter(|a| a.record.on.contains(&record.project)).ok_or_else(no_adapter)?,
+        // A tab from before agents were plugins: the adapter that offers its agent here now claims it.
+        None => adapter_for(state, &row.agent, &record.project).map_err(|_| no_adapter())?,
+    };
     if let AgentOrigin::Guest { guest, .. } = &row.origin
         && state.model.grant(&Identity::Guest { id: guest.clone() }).is_none()
     {

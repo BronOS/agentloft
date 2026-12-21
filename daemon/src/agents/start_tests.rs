@@ -1155,3 +1155,21 @@ async fn a_run_that_ends_at_once_shows_exited() {
         assert_eq!(status, Some(agentloft_protocol::AgentStatus::Exited), "iteration {i}");
     }
 }
+
+/// A tab migrated from before agents were plugins (no adapter claims it yet): Run again starts a fresh session
+/// through the adapter that offers its agent now, which claims it. A tab whose named adapter is gone does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_migrated_tab_runs_again_through_the_adapter_offering_its_agent() {
+    let r = rig(false, Backends::default(), Default::default());
+    let mut row = kept_row(AgentOrigin::Owner, None, 1, None);
+    row.adapter = None;
+    let id = kept_tab(&r, row);
+    let mut gone = kept_row(AgentOrigin::Owner, None, 1, None);
+    gone.adapter = Some(PluginId("dev.gone.adapter".into()));
+    let other = kept_tab(&r, gone);
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    run_again(&r.state, id, true, None).await.expect("started");
+    assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), Some(adapter_id()));
+    assert_eq!(run_again(&r.state, other, true, None).await, Err(Refused::NoAdapter(AgentId(AGENT.into()))));
+}
