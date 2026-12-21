@@ -1,7 +1,7 @@
 // Where the page marks each noted passage in the drawn reply, and the quote it takes from a selection.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { counter, placeMarks, quoteOf } from '../view/marks.js'
+import { counter, flatLength, placeMarks, quoteOf } from '../view/marks.js'
 
 const cut = (texts, byNode) =>
   [...byNode].flatMap(([k, segs]) => segs.map((s) => [s.note, texts[k].slice(s.from, s.to), s.last]))
@@ -74,4 +74,24 @@ test('a quote keeps no control character, and is still marked over one in the re
   const { found, byNode } = placeMarks(texts, [quote])
   assert.deepEqual(found, [true])
   assert.deepEqual(cut(texts, byNode), [[0, texts[0], true]])
+})
+
+test('a mark goes where its passage was selected, not on the quote’s first match', { timeout: 2000 }, () => {
+  const texts = ['A failed delivery is retried. ', 'A failed delivery is retried.']
+  // The person selected "is retried" in the second sentence: where it starts, spaces not counted.
+  const pos = flatLength(texts[0]) + flatLength(texts[1].slice(0, 18))
+  const { found, byNode } = placeMarks(texts, ['is retried'], [pos])
+  assert.deepEqual(found, [true])
+  assert.deepEqual([...byNode], [[1, [{ note: 0, from: 18, to: 28, last: true }]]])
+})
+
+test('a mark falls back to the first free match when its place no longer fits, and a placed one goes first', { timeout: 2000 }, () => {
+  const texts = ['one two one two']
+  // Not the quote at that place: the first match.
+  assert.deepEqual(cut(texts, placeMarks(texts, ['one two'], [3]).byNode), [[0, 'one two', true]])
+  assert.deepEqual(cut(texts, placeMarks(texts, ['one two'], [99]).byNode), [[0, 'one two', true]])
+  // The second note was selected at the start: it keeps it, and the first, with no place, takes the next match.
+  const { found, byNode } = placeMarks(texts, ['one', 'one two'], [undefined, 0])
+  assert.deepEqual(found, [true, true])
+  assert.deepEqual(byNode.get(0).map((s) => [s.note, s.from, s.to]), [[1, 0, 7], [0, 8, 11]])
 })

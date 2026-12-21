@@ -3,7 +3,7 @@
 // at a time, so notes added at once are all kept.
 import { fail } from './errors.js'
 
-/** @typedef {{ quote?: string, text: string, at: string }} Note */
+/** @typedef {{ quote?: string, pos?: number, text: string, at: string }} Note */
 /**
  * The calls of a project's store this needs.
  * @typedef {{
@@ -44,7 +44,10 @@ export class Notes {
     return this.#one(project, () => this.#read(this.store(project), key))
   }
 
-  /** @param {{ quote?: unknown, text?: unknown }} note @returns {Promise<Note[]>} */
+  /**
+   * `pos`: where the passage was selected in the reply, so its mark goes there and not on an earlier match.
+   * @param {{ quote?: unknown, pos?: unknown, text?: unknown }} note @returns {Promise<Note[]>}
+   */
   add(project, key, note) {
     const text = typeof note?.text === 'string' ? clean(note.text).trim() : null
     if (text === null) return Promise.reject(fail('badParams', 'A note is text.'))
@@ -53,6 +56,10 @@ export class Notes {
       return Promise.reject(fail('badParams', 'A quote is text.'))
     }
     const quote = note.quote === undefined ? '' : clean(note.quote).trim()
+    const pos = note.pos
+    if (pos !== undefined && !(Number.isSafeInteger(pos) && pos >= 0)) {
+      return Promise.reject(fail('badParams', 'Where a passage starts is a whole number.'))
+    }
     if (text.length > NOTE_MAX) {
       return Promise.reject(fail('limited', `A note is at most 4,000 characters; this one has ${text.length}.`))
     }
@@ -63,7 +70,7 @@ export class Notes {
       const s = this.store(project)
       const list = await this.#read(s, key)
       if (list.length >= NOTES_MAX) throw fail('limited', 'A reply takes at most 100 notes: send or remove some first.')
-      const next = [...list, { ...(quote ? { quote } : {}), text, at: this.now() }]
+      const next = [...list, { ...(quote ? { quote } : {}), ...(quote && pos !== undefined ? { pos } : {}), text, at: this.now() }]
       await this.#write(s, key, next)
       return next
     })

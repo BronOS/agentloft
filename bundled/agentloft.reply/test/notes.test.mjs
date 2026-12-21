@@ -134,3 +134,16 @@ test('a note and its quote keep no control character but tab and newline: a page
   assert.deepEqual(list, [{ quote: 'the [31mbell', text: 'Line one\nline\ttwo\nthree', at: at() }])
   await assert.rejects(n.add('p1', k, { text: '\u0007\u001b' }), { code: 'badParams', message: 'The note is empty.' })
 })
+
+test('a note keeps where its passage starts, a whole number, and only with a passage', { timeout: 2000 }, async () => {
+  const s = stores()
+  const n = new Notes(s.of, at)
+  const k = noteKey(7, 't1')
+  assert.deepEqual(await n.add('p1', k, { quote: 'is retried', pos: 24, text: 'Why?' }), [
+    { quote: 'is retried', pos: 24, text: 'Why?', at: at() },
+  ])
+  assert.deepEqual((await n.add('p1', k, { pos: 3, text: 'On the whole reply' }))[1], { text: 'On the whole reply', at: at() })
+  for (const pos of [-1, 1.5, '3', null]) {
+    await assert.rejects(n.add('p1', k, { quote: 'x', pos, text: 'y' }), { code: 'badParams' }, JSON.stringify(pos))
+  }
+})

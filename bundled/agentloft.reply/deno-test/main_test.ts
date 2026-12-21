@@ -330,3 +330,15 @@ Deno.test({
     assert(kept.length === 1 && kept[0].text === 'On the second reply.', JSON.stringify(kept))
   },
 })
+
+Deno.test({
+  name: 'a note keeps where its passage was selected, for the page to mark it there',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    const page = { placement: 'pl1' }
+    const after = await f.on.message({ notes: 'add', quote: 'hi', pos: 0, text: 'Why?' }, page)
+    assert(after.notes[0]?.pos === 0, JSON.stringify(after))
+  },
+})

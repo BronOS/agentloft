@@ -3,7 +3,7 @@
 // reply (or the whole of it); the backend keeps the notes, and Send gives them to an agent through core's picker.
 import { view } from '/sdk/1/view.js'
 import { draw, toMarkdown } from './draw.js'
-import { counter, NOTE_MAX, placeMarks, quoteOf } from './marks.js'
+import { counter, flatLength, NOTE_MAX, placeMarks, quoteOf } from './marks.js'
 import { parse } from './markdown.js'
 import { isNewer } from './newer.js'
 
@@ -60,7 +60,7 @@ function paint() {
   const nodes = []
   const walk = document.createTreeWalker(out, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n)
-  const { found, byNode } = placeMarks(nodes.map((n) => n.data), notes.map((n) => n.quote))
+  const { found, byNode } = placeMarks(nodes.map((n) => n.data), notes.map((n) => n.quote), notes.map((n) => n.pos))
   for (const [k, segs] of byNode) {
     const node = nodes[k]
     const frag = document.createDocumentFragment()
@@ -191,7 +191,7 @@ async function change(message, done) {
 const doc = $('doc')
 const selmenu = $('selmenu')
 const notebox = $('notebox')
-/** The passage selected: its quote and where it is. */
+/** The passage selected: its quote, where it starts in the reply, and where it is on screen. */
 let sel = null
 
 function place(box, rect, below) {
@@ -202,18 +202,27 @@ function place(box, rect, below) {
   box.style.top = `${top}px`
 }
 
-/** The selected text of the reply, the marks' numbers left out. */
+/**
+ * The selected text of the reply and where it starts (as the marks count, over the text drawn: the marks' numbers left
+ * out).
+ */
 function selectedQuote(range) {
   const root = $('reply')
   const parts = []
+  let pos = 0
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-    if (!range.intersectsNode(n) || n.parentElement?.closest('mark.nt > sup')) continue
+    if (n.parentElement?.closest('mark.nt > sup')) continue
+    if (!range.intersectsNode(n)) {
+      if (!parts.length) pos += flatLength(n.data)
+      continue
+    }
     const end = n === range.endContainer ? range.endOffset : n.data.length
     const start = n === range.startContainer ? range.startOffset : 0
+    if (!parts.length) pos += flatLength(n.data.slice(0, start))
     parts.push({ text: n.data.slice(start, end), block: n.parentElement?.closest('p, li, h2, h3, h4, h5, h6, pre, blockquote') })
   }
-  return quoteOf(parts)
+  return { quote: quoteOf(parts), pos }
 }
 
 function onSelect() {
@@ -225,12 +234,12 @@ function onSelect() {
     return
   }
   const range = s.getRangeAt(0)
-  const quote = selectedQuote(range)
+  const { quote, pos } = selectedQuote(range)
   if (!quote) {
     selmenu.hidden = true
     return
   }
-  sel = { quote, rect: range.getBoundingClientRect() }
+  sel = { quote, pos, rect: range.getBoundingClientRect() }
   selmenu.hidden = false
   place(selmenu, sel.rect, false)
 }
@@ -294,7 +303,7 @@ async function commit() {
   adding = true
   nbAdd.disabled = true
   const send = thenSend
-  const ok = await change({ notes: 'add', quote: sel.quote, text }, send ? '' : 'Note added · it goes with Send')
+  const ok = await change({ notes: 'add', quote: sel.quote, pos: sel.pos, text }, send ? '' : 'Note added · it goes with Send')
   adding = false
   nbAdd.disabled = false
   if (!ok) return

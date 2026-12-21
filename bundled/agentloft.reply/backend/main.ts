@@ -132,7 +132,9 @@ export default definePlugin({
       if (message.notes === 'get') return { notes: s ? await notes.get(s.project, s.key) : [] }
       if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
       const list = await coded(() => {
-        if (message.notes === 'add') return notes.add(s.project, s.key, { quote: message.quote, text: message.text })
+        if (message.notes === 'add') {
+          return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text })
+        }
         if (message.notes === 'remove') return notes.remove(s.project, s.key, message.index)
         throw new AgentloftError('badParams', 'notes is one of get, add, remove')
       })
