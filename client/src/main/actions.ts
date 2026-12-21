@@ -38,7 +38,8 @@ export interface Actions {
   /** Turns a split's panes, or a group's members, into tabs. */
   dissolve(node: NodeId): Promise<void>
   /**
-   * Closes terminals; asks first when a command still runs, and always for more than one (a group or split).
+   * Closes terminals; asks first as the project or the setting says (one tab), and for more than one (a group or split)
+   * unless that says never.
    * `asked`: the person already said yes.
    */
   close(terminals: number[], o?: { asked?: boolean }): void
@@ -212,6 +213,10 @@ export function downNotice(status: Status, guest: boolean): { title: string; tex
   }
 }
 
+/** Terminals this page sent a close for (after any question was answered yes), until their end is read: an overlay's
+ * end then reads as closed here. A close that asks and is cancelled never gets here. */
+export const closesSent = new Set<number>()
+
 export function createActions(d: ActionDeps): Actions {
   const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
   const layout = () => {
@@ -238,10 +243,12 @@ export function createActions(d: ActionDeps): Actions {
     const at = list.findIndex((t) => t.terminal === terminal)
     const next = list[at + 1] ?? list[at - 1] ?? null
     const undo = focus.closing(terminal)
+    closesSent.add(terminal)
     d.call('terminal.close', { terminal })
       .then(() => d.closed(terminal, next?.terminal ?? null))
       .catch((e: unknown) => {
         undo()
+        closesSent.delete(terminal)
         fail('The tab did not close.')(e)
       })
   }
@@ -307,7 +314,9 @@ export function createActions(d: ActionDeps): Actions {
     },
     close(terminals, o = {}) {
       if (terminals.length === 0) return
-      if (!o.asked && (terminals.length > 1 || asks(terminals[0]!))) return d.ask({ kind: 'close', terminals })
+      if (!o.asked && (terminals.length > 1 ? askValue(d.project(), d.model().settings) !== 'never' : asks(terminals[0]!))) {
+        return d.ask({ kind: 'close', terminals })
+      }
       for (const t of terminals) closeOne(t)
     },
     closeView(placement, o = {}) {

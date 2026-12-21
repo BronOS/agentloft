@@ -21,7 +21,7 @@ import {
 } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
-import { refusalWords } from './actions.ts'
+import { closesSent, refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
@@ -43,7 +43,7 @@ const state = {
   stack: EMPTY as Stack,
   /** Overlays this window's person opened or raised here: shown with the keys when the daemon's stack says so. */
   mine: new Set<number>(),
-  /** Closes asked here (✕), so the overlay's end reads as this window's. */
+  /** Views closed here (✕), so the overlay's end reads as this window's. A terminal's close is `closesSent`. */
   closing: new Set<number>(),
   /** How each overlay's program ended, as each change arrives (closed: ended for it, not by itself). A render can see
    * the end and the tab's removal at once, so the tabs it had before may never show the end. */
@@ -227,7 +227,7 @@ export function noteExits(m: Pick<Model, 'layouts' | 'tabs'>): void {
 
 export function endedOf(terminal: number | null, was: ReadonlyMap<number, TabInfo>, now: ReadonlyMap<number, TabInfo>): Ended | null {
   if (terminal === null) return null
-  const here = state.closing.delete(terminal)
+  const here = closesSent.delete(terminal) || state.closing.delete(terminal)
   const t = now.get(terminal) ?? was.get(terminal)
   const closed = t?.state.kind === 'exited' ? t.state.closed : state.exits.get(terminal)
   state.exits.delete(terminal)
@@ -515,10 +515,7 @@ export function Overlays(): ReactNode {
               className="fx"
               aria-label={`Close ${topTab.title} (ends it)`}
               title={`Close: ends ${topTab.title}.${key ? ` To hide instead: ${key} or a click outside.` : ' To hide instead: a click outside.'}`}
-              onClick={() => {
-                state.closing.add(topTab.terminal)
-                w.actions.close([topTab.terminal])
-              }}
+              onClick={() => w.actions.close([topTab.terminal])}
             >
               <Icon name="close" />
             </button>
@@ -534,10 +531,7 @@ export function Overlays(): ReactNode {
               settings={model.settings}
               folder={project.folder ?? null}
               active
-              onClose={(t) => {
-                state.closing.add(t.terminal)
-                w.actions.close([t.terminal])
-              }}
+              onClose={(t) => w.actions.close([t.terminal])}
             />
           </div>
         </>

@@ -79,7 +79,7 @@ const ASK_WORDS: Record<AskBeforeClose, string> = {
 }
 const ASK_HELP: Record<AskBeforeClose, string> = {
   never: 'A tab closes at once, whatever runs in it.',
-  whenRunning: 'An agent at work or a command still running asks first; an idle shell or an agent waiting for you closes at once.',
+  whenRunning: 'An agent at work or asking you something, or a command still running, asks first; an idle shell or an agent idle at its prompt closes at once.',
   always: 'Every tab asks before it closes.',
 }
 const ASKS: AskBeforeClose[] = ['never', 'whenRunning', 'always']
