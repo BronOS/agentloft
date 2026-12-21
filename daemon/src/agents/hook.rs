@@ -289,6 +289,7 @@ impl Agents {
                 q.tries += 1;
                 if q.tries >= 2 {
                     let q = tab.queue.remove(seq);
+                    tab.reply_stale = true;
                     let event = q.map(|q| q.hook.event).unwrap_or_default();
                     out.notes.push(format!("terminal {}: hook {event} dropped after a retry: {}", id.0, e.message));
                 }
@@ -310,6 +311,7 @@ impl Agents {
                     tab.report = Some(status);
                     tab.core_busy = false;
                     tab.replay_busy |= tab.replaying && status == AgentStatus::Busy;
+                    tab.reply_stale &= status != AgentStatus::Waiting;
                     reported = true;
                 }
                 None => {
