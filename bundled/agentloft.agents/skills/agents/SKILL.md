@@ -15,9 +15,10 @@ there. It starts with a line saying it came from you: `From the agent in tab #<y
 - `aloft agent list`: the project's agent tabs, one a line: `#<tab>  <agent>  <status>  <title or label>`. Yours is
   marked `(you)`. Status is `starting`, `busy`, `waiting` (at its prompt), `needsYou` (asking the person
   something) or `exited`.
-- `aloft agent open <agent> [--prompt "<text>"] [--model <id>] [--effort <id>]`: a new tab with that agent (`claude`,
-  `codex`, or another id from the error's list) in this project. Prints `opened … in tab #<tab>`. The prompt is typed
-  once the agent is ready.
+- `aloft agent open <agent> [--prompt "<text>"] [--name <name>] [--model <id>] [--effort <id>]`: a new tab with that
+  agent (`claude`, `codex`, or another id from the error's list) in this project. Prints `opened … in tab #<tab>`. The
+  prompt is typed once the agent is ready. `--name` names the agent for the person (`reviewer`): one line, at most
+  64 characters.
 - `aloft agent send <tab> <text>`: types the text into that agent's tab. Prints `delivered`, `queued` (typed when
   it next waits for input) or why it was refused.
 - `aloft agent wait <tab> [--timeout <seconds>]`: waits until that agent has finished its turn, then prints its

@@ -39,8 +39,8 @@ export default definePlugin({
     const host = {
       list: (project: ProjectId) => ctx.agents.list({ project }),
       kinds: () => ctx.agents.kinds(),
-      open: async (project: ProjectId, agent: string, model?: string, effort?: string) =>
-        (await ctx.agents.open({ project, agent, model, effort, place: { kind: 'tab' } })).terminal,
+      open: async (project: ProjectId, agent: string, o: { model?: string; effort?: string; name?: string }) =>
+        (await ctx.agents.open({ project, agent, ...o, place: { kind: 'tab' } })).terminal,
       send: async (terminal: number, text: string) => {
         const h = await ctx.agents.send(terminal as TerminalId, text)
         handles.set(h.id, h)

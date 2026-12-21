@@ -20,8 +20,8 @@ function fakeHost({ agents = [], kinds, reply = null, outcome = { outcome: 'deli
     },
     list: async (project) => (asked.push(['list', project]), state.agents),
     kinds: async () => kinds ?? [{ id: 'claude', label: 'Claude', state: 'ready' }, { id: 'codex', label: 'Codex', state: 'ready' }],
-    open: async (project, agent, model, effort) => {
-      asked.push(['open', project, agent, model, effort])
+    open: async (project, agent, { model, effort, name }) => {
+      asked.push(['open', project, agent, model, effort, name])
       return state.next++
     },
     send: async (terminal, text) => (asked.push(['send', terminal, text]), { id: `s${asked.length}` }),
@@ -85,10 +85,10 @@ test('list marks the caller and keeps a title on one line', async () => {
 
 test('open starts the agent in the caller\'s project and sends the prompt through the gate', async () => {
   const h = fakeHost({ agents: [agent(1)] })
-  const r = await run(h, call(['open', 'codex', '--prompt', 'review it', '--model', 'm1']))
+  const r = await run(h, call(['open', 'codex', '--prompt', 'review it', '--model', 'm1', '--name', 'reviewer']))
   assert.equal(r.code, 0, r.stdout)
   assert.match(r.stdout, /opened Codex in tab #50; the prompt is typed when it is ready/)
-  assert.deepEqual(h.asked.filter((a) => a[0] !== 'list'), [['open', 'p1', 'codex', 'm1', undefined], ['send', 50, 'From the agent in tab #1:\nreview it']])
+  assert.deepEqual(h.asked.filter((a) => a[0] !== 'list'), [['open', 'p1', 'codex', 'm1', undefined, 'reviewer'], ['send', 50, 'From the agent in tab #1:\nreview it']])
   const piped = await run(h, call(['open', 'claude', '--json'], agentFrom(1), new TextEncoder().encode('from stdin')))
   assert.deepEqual(JSON.parse(piped.stdout), { tab: 51, send: 's6' })
   assert.deepEqual(h.asked.at(-1), ['send', 51, 'From the agent in tab #1:\nfrom stdin'])

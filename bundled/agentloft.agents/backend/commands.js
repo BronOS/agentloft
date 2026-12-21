@@ -25,7 +25,7 @@ export const REPLY_GRACE_MS = 5000
 
 export const USAGE = [
   'aloft agent list [--json]',
-  'aloft agent open <agent> [--model <id>] [--effort <id>] [--prompt <text>] [--json]',
+  'aloft agent open <agent> [--name <name>] [--model <id>] [--effort <id>] [--prompt <text>] [--json]',
   'aloft --stdin agent open <agent> ...     (the prompt is read from stdin)',
   'aloft agent send <tab> <text...> [--json]',
   'aloft --stdin agent send <tab>           (the text is read from stdin)',
@@ -80,7 +80,7 @@ const say = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : S
 const missing = (terminal) => new Refusal(`no agent in tab #${terminal} of this project (aloft agent list shows them)`)
 
 /**
- * The command. `host` is `{ list(project), kinds(), open(project, agent, model, effort) -> terminal,
+ * The command. `host` is `{ list(project), kinds(), open(project, agent, { model, effort, name }) -> terminal,
  * send(terminal, text) -> { id }, outcome(id, ms) -> outcome | null, latestReply(terminal), watch(project, handler) ->
  * dispose, delivered(terminal) -> ms | undefined, opened: { count(project, listed), allow(project, now),
  * record(project, terminal, { by, depth }), of(project, terminal) -> { by, depth } | undefined }, limits, now() }`;
@@ -110,7 +110,7 @@ function work(host, { argv, stdin, from }) {
     case 'list':
       return list(host, caller, parse(rest, []))
     case 'open':
-      return open(host, caller, parse(rest, ['model', 'effort', 'prompt']), piped)
+      return open(host, caller, parse(rest, ['name', 'model', 'effort', 'prompt']), piped)
     case 'send':
       return send(host, caller, parse(rest, []), piped)
     case 'wait':
@@ -197,7 +197,7 @@ async function open(host, caller, { words, opts }, piped) {
   if (!host.opened.allow(project, host.now())) {
     throw new Refusal(`at most ${OPENS_A_MINUTE} agents are opened a minute this way: try again in a minute`)
   }
-  const terminal = await host.open(project, agent, opts.model, opts.effort)
+  const terminal = await host.open(project, agent, { model: opts.model, effort: opts.effort, name: opts.name })
   await host.opened.record(project, terminal, { by: caller.me ?? null, depth: depth + 1 })
   const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(caller, prompt)) : undefined
   const value = { tab: terminal, ...(sent ? { send: sent.id } : {}) }

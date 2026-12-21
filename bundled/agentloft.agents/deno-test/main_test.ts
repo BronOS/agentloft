@@ -57,9 +57,9 @@ Deno.test('it registers the agent command, opens in the caller\'s project and ke
   // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
   await (plugin as any).activate(f.ctx)
   assert(f.on.agent, 'the command is registered')
-  const opened = await f.on.agent({ argv: ['open', 'codex', '--prompt', 'look at it'], stdin: null, from })
+  const opened = await f.on.agent({ argv: ['open', 'codex', '--prompt', 'look at it', '--name', 'second'], stdin: null, from })
   same(opened.code, 0, opened.stdout)
-  same(f.asked.find((a: Any) => a[0] === 'open'), ['open', { project: 'p1', agent: 'codex', place: { kind: 'tab' } }], 'the open')
+  same(f.asked.find((a: Any) => a[0] === 'open'), ['open', { project: 'p1', agent: 'codex', name: 'second', place: { kind: 'tab' } }], 'the open, with its name')
   same(f.asked.find((a: Any) => a[0] === 'send'), ['send', 40, 'From the agent in tab #1:\nlook at it'], 'the prompt, signed, through the gate')
   same(f.stored.get('opened'), { p1: { tabs: [{ terminal: 40, by: 1, depth: 1 }], at: (f.stored.get('opened') as Any).p1.at } }, 'its tab is kept, with who opened it and how deep')
 
@@ -84,10 +84,10 @@ Deno.test('send prints the outcome its handle gives', async () => {
 })
 
 Deno.test('a backend started again keeps the opened tabs and the deliveries', async () => {
-  const stored = new Map<string, unknown>([['opened', { p1: { tabs: [1], at: [] } }], ['delivered', { '1': 5 }]])
+  const stored = new Map<string, unknown>([['opened', { p1: { tabs: [{ terminal: 1, by: null, depth: 1 }], at: [] } }], ['delivered', { '1': 5 }]])
   const f = fakeCtx(stored)
   // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
   await (plugin as any).activate(f.ctx)
   // Tab 1 is still open: it counts; 9 more opens reach the cap of 10 (a minute's cap aside).
-  same((stored.get('opened') as Any).p1.tabs, [1], 'read back')
+  same((stored.get('opened') as Any).p1.tabs, [{ terminal: 1, by: null, depth: 1 }], 'read back')
 })
