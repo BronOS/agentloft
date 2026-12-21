@@ -612,10 +612,15 @@ fn a_typed_line_goes_after_the_paste_then_one_enter() {
     assert!(line.writes().is_empty(), "a draft holds the text and its line alike");
     line.draft.store(false, Ordering::SeqCst);
     gate.try_deliver(T);
-    let want = b"\x1b[200~1. > quoted\n   Note: fix it\x1b[201~These are my notes; please address each one.\r";
+    let want = b"\x1b[200~1. > quoted\n   Note: fix it\n\n\x1b[201~These are my notes; please address each one.\r";
     assert_eq!(line.writes(), vec![want.to_vec()]);
-    assert_eq!(delivery("x", Some("y")), b"\x1b[200~x\x1b[201~y\r");
+    // The line starts on its own after a blank line, which the paste ends with (once, whatever the text ends with).
+    for text in ["x", "x\n", "x\n\n", "x\r\n", "x\r"] {
+        assert_eq!(delivery(text, Some("y")), b"\x1b[200~x\n\n\x1b[201~y\r", "{text:?}");
+    }
+    assert_eq!(delivery("x\n\n\n", Some("y")), b"\x1b[200~x\n\n\n\x1b[201~y\r", "more is left as it is");
     assert_eq!(delivery("x", None), paste("x"));
+    assert_eq!(paste("x"), b"\x1b[200~x\x1b[201~\r", "no line, no blank line");
 }
 
 /// A typed line the rules refuse refuses its send at once, with its text: nothing is queued, nothing written.

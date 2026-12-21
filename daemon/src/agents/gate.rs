@@ -144,9 +144,15 @@ fn is_format(c: char) -> bool {
 }
 
 /// The bytes one delivery writes: the text as a bracketed paste (a CR, or a CR LF, becomes LF), then the typed line
-/// if any, then one Enter, so the agent reads the line as the person's own words about the text.
+/// if any, then one Enter, so the agent reads the line as the person's own words about the text. With a line, the
+/// paste ends with a blank line (added unless the text ends so), so the line starts on its own, not glued to the text.
 pub fn delivery(text: &str, typed: Option<&str>) -> Vec<u8> {
-    let body = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut body = text.replace("\r\n", "\n").replace('\r', "\n");
+    if typed.is_some() {
+        while !body.ends_with("\n\n") {
+            body.push('\n');
+        }
+    }
     let typed = typed.unwrap_or_default();
     let mut out = Vec::with_capacity(body.len() + typed.len() + 13);
     out.extend_from_slice(b"\x1b[200~");

@@ -187,7 +187,7 @@ async fn a_typed_line_goes_in_after_the_paste_before_the_enter() {
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert!(sent["result"].get("refused").is_none(), "{sent}");
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    let submit = submitted(&folder, &format!("1. note{line}"));
+    let submit = submitted(&folder, &format!("1. note\n\n{line}"));
     assert_eq!(submit["busy"], false, "{submit}");
     d.stop();
 }
