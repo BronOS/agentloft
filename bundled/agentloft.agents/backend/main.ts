@@ -82,17 +82,14 @@ export default definePlugin({
       },
       delivered: (terminal: number) => delivered[String(terminal)],
       opened: {
-        /** This plugin's tabs still open in the project: by its own watch, else by the caller's list (`listed`),
-         * which only counts and never forgets a tab. */
+        /** This plugin's tabs still open in the project: in its own watch's list or the caller's (`listed`). A tab
+         * in neither is closed: the watch keeps one a caller does not see (in a panel), the caller's list one in a
+         * project the plugin was turned on in after its watch began. */
         count: (project: ProjectId, listed: readonly AgentInfo[]) => {
+          const open = new Set([...(live ?? []), ...listed.map((a) => a.terminal as number)])
           const m = mine(project)
-          if (live) {
-            const open = live
-            m.tabs = m.tabs.filter((t) => open.has(t.terminal))
-            return m.tabs.length
-          }
-          const open = new Set(listed.map((a) => a.terminal as number))
-          return m.tabs.filter((t) => open.has(t.terminal)).length
+          m.tabs = m.tabs.filter((t) => open.has(t.terminal))
+          return m.tabs.length
         },
         /** One more open now, unless the minute's are used. */
         allow: (project: ProjectId, now: number) => {
