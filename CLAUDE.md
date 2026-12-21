@@ -101,7 +101,7 @@ findings), and every Step 3 screen follows it.
   they never skip.
 - `cargo test` (at the root it also builds `testkit/stand-in-agent`, which the daemon's tests run; for
   `cargo test -p agentloft-daemon` alone, `cargo build -p stand-in-agent` first: they fail, never skip, when it is
-  missing or older than its sources), `cargo clippy --all-targets -- -D warnings`,
+  missing or built from other sources), `cargo clippy --all-targets -- -D warnings`,
   `cargo fmt --all` (width 120, `rustfmt.toml`).
 - `cargo run -p agentloft-protocol --bin gen`: regenerate `sdk/src/protocol.gen.ts`, `sdk/src/plugin.gen.ts`,
   `protocol/capabilities.md`, `sdk/plugin-api/since.json` and `sdk/plugin-api/manifest.schema.json` after any
