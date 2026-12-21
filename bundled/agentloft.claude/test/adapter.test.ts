@@ -334,8 +334,9 @@ Deno.test("busy again only once no subagent's question is open", async () => {
   eq(await a.onHook(sub("PostToolUse", "sub-2")), { status: "busy" });
 });
 
-Deno.test("the agent's Stop, Interrupt or next prompt closes its subagents' questions", async () => {
-  for (const end of ["Stop", "Interrupt", "UserPromptSubmit"]) {
+// One test per closing event, with nothing after it: each fails without its own close.
+for (const end of ["Stop", "Interrupt", "UserPromptSubmit"]) {
+  Deno.test(`the agent's ${end} closes its subagents' questions`, async () => {
     const s = standIn();
     s.setLive([7]);
     const a = claudeAdapter(() => s.ctx);
@@ -343,10 +344,9 @@ Deno.test("the agent's Stop, Interrupt or next prompt closes its subagents' ques
     await a.onHook(hook("UserPromptSubmit", { prompt: "go" }));
     eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
     await a.onHook(hook(end, {}));
-    await a.onHook(hook("UserPromptSubmit", { prompt: "again" }));
-    eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, end);
-  }
-});
+    eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "the question closed with the agent's " + end);
+  });
+}
 
 Deno.test("the latest reply is read after the writes before it", async () => {
   const s = standIn();
