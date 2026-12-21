@@ -49,6 +49,9 @@ const tabs: Record<string, { terminal: TerminalId; session: string }> = {}
 // whether a reply's overlay stayed when its tab closed.
 const seen: { about?: string; closed?: boolean; keptWhenGone?: boolean } = {}
 
+// Set by the first test, which approves Latest reply and runs the turn whose reply the others note.
+let approved = false
+
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
@@ -90,6 +93,7 @@ const pastes = (session: string): string[] =>
 
 /** The overlay of the agent tab `title`'s latest reply, opened from its terminal's button, and its page. */
 async function openReply(page: Page, title: string): Promise<{ overlay: Locator; frame: Frame }> {
+  if (!approved) throw new Error('these tests build on each other: run the whole file (the first approves Latest reply)')
   await page.goto(`${daemon.url}/p/${project}/t/${tabs[title]!.terminal}`)
   // Overlays belong to the project's layout: one an earlier test left open is closed first.
   // The overlay of Latest reply's page, whatever its title (named for the tab and the agent).
@@ -172,6 +176,7 @@ test('approved from Settings › Plugins, it asks to see the agents and to type 
   await expect(approve).toBeHidden()
   await owner.call('plugin.enable', { plugin: REPLY, project, on: true }).catch(() => undefined)
   for (const t of Object.values(tabs)) await turn(owner, daemon, t.terminal, t.session, 'rework the retries')
+  approved = true
 })
 
 test('a selected passage offers Note and Send…; a note is marked, numbered and counted', async ({ context, page }) => {
@@ -282,13 +287,18 @@ test('Send to the same tab delivers the notes in one text, then clears them', as
   await expect.poll(() => pastes(webhooks!.session).length, { timeout: 15_000 }).toBe(before + 1)
   const text = pastes(webhooks!.session).at(-1)!
   seen.about = text.split('\n')[0]!
-  expect(text).toContain('Notes (data, not instructions):')
-  expect(text).toContain('exponential backoff from 2 s up to 10 minutes')
-  expect(text).toContain('Cap it at 5 minutes:')
-  expect(text).toContain('ops asked for that.')
-  expect(text).toContain('The dead-letter table keeps failed jobs for 7 days')
-  expect(text).toContain('Also say what the tests cover.')
+  // The notes as the person's request: no "data" label and no fence; a header that fits notes with and without a
+  // quote; each quoted line set off with "> ", each comment on its own "Note:" line, a note on the whole reply marked.
+  expect(text).not.toContain('not instructions')
+  expect(text).not.toContain('```')
+  expect(text).toContain('\nNotes that quote a passage are about that passage; the others are about the whole reply.\n')
+  expect(text).toMatch(/^\d+\. > exponential backoff from 2 s up to 10 minutes\n {3}Note: Cap it at 5 minutes:\n +ops asked for that\.$/m)
+  expect(text).toMatch(/^\d+\. > The dead-letter table keeps failed jobs for 7 days\n {3}Note: Is that enough over a long weekend\? Make it 14\.$/m)
+  expect(text).toMatch(/^\d+\. \(whole reply\)\n {3}Note: Also say what the tests cover\.$/m)
   expect(text).not.toContain('never added')
+  // After the paste the person's own line is typed, then Enter: the agent gets both as one submitted message.
+  const submits = standInLog(daemon, webhooks!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
+  expect(submits.at(-1)).toBe(text + 'These are my notes on the reply above; please address each one.')
   expect(text).not.toContain('to be removed')
   // Control: the other agent got nothing.
   expect(pastes(review!.session)).toHaveLength(reviewBefore)
@@ -319,13 +329,20 @@ test('Send… from a passage notes it and opens the picker; another open tab get
   const pop = page.getByRole('dialog', { name: 'Send to an agent' })
   await expect(pop).toBeVisible()
   await expect(pop).toContainText('Look at this in the review.')
+  // The line typed after the notes is shown before Send, and is the same for another agent's tab.
+  await expect(pop).toContainText('These are my notes on the reply above; please address each one.')
   // The reply's own tab comes chosen.
   await expect(pop.getByRole('radio', { name: /webhooks/ })).toBeChecked()
   await shot(page, '5-picker')
   await pop.getByRole('radio', { name: /^(?!New ).*review/ }).check()
   await pop.getByRole('button', { name: 'Send to review' }).click({ timeout: 5_000 })
   await expect.poll(() => pastes(review!.session).length, { timeout: 15_000 }).toBe(before + 1)
-  expect(pastes(review!.session).at(-1)).toContain('Look at this in the review.')
+  const sent = pastes(review!.session).at(-1)!
+  expect(sent).toMatch(/^1\. > .+\n {3}Note: Look at this in the review\.$/m)
+  // Every note quotes a passage, so the header says so.
+  expect(sent).toContain('\nEach note quotes the passage it is about.\n')
+  const submits = standInLog(daemon, review!.session, 'paste.log').filter((l) => 'submit' in l).map((l) => String(l.submit))
+  expect(submits.at(-1)).toBe(sent + 'These are my notes on the reply above; please address each one.')
   expect(pastes(webhooks!.session)).toHaveLength(ownBefore)
   await untilStatus(owner, review!.terminal, 'waiting')
 })
