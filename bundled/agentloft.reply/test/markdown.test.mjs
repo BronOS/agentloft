@@ -97,6 +97,23 @@ test('a heading with a long run of spaces before its end is quick', () => {
   quick(fill('#', ' '))
 })
 
+test('a line marker before a long run of spaces and a Unicode line or paragraph separator is quick', () => {
+  // A regex's . stops at U+2028 and U+2029, where \s goes on: a line holding one must not make a pattern backtrack.
+  for (const sep of ['\u2028', '\u2029']) {
+    for (const head of ['# ', '###### ', '- ', '* ', '+ ', '1. ', '1) ', '> ', '  - ']) {
+      quick(fill(head, ' ', `a${sep}b`))
+      quick(fill(head, ' \t', `a${sep}b`))
+    }
+    quick(fill('', `- a${sep}`))
+  }
+})
+
+test('a Unicode line or paragraph separator breaks the line, and keeps the text on both sides', () => {
+  const out = JSON.stringify(parse('# a\u2028b\u2029- c'))
+  for (const w of ['"a"', 'b', 'c']) assert.ok(out.includes(w), out)
+  assert.equal(parse('# a\u2028b')[0].t, 'h2')
+})
+
 test('a heading’s closing hashes and spaces are left out, a hash inside a word is kept', () => {
   assert.deepEqual(parse('## Notes ##  '), [{ t: 'h3', c: [t('Notes')] }])
   assert.deepEqual(parse('# C# tips'), [{ t: 'h2', c: [t('C# tips')] }])

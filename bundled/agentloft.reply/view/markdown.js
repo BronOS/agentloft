@@ -138,7 +138,9 @@ const TABLE = /^\s*\|/
  * @returns {Block[]}
  */
 export function parse(src, depth = 0) {
-  const lines = src.replace(/\r\n?/g, '\n').split('\n')
+  // Every character a regex's . stops at ends a line: \r, \n, and the Unicode line and paragraph separators. A
+  // pattern then never meets one inside a line, where \s would run past it and . could not, and backtrack.
+  const lines = src.split(/\r\n?|[\n\u2028\u2029]/)
   /** @type {Block[]} */
   const out = []
   /** @type {string[]} */
