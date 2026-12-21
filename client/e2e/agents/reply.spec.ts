@@ -160,8 +160,20 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   expect(n.y).toBeGreaterThanOrEqual(c.y + c.height)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('note', { name: 'The line Send to types' })).toBeHidden()
-  await head.getByRole('button', { name: 'Send to annotated' }).click()
+  // In a narrow window the caption keeps its start, a visible cut and its close, beside the button, not under it.
+  const wide = page.viewportSize()!
+  await page.setViewportSize({ width: 560, height: wide.height })
+  const send = head.getByRole('button', { name: 'Send to annotated' })
+  await expect(caption).toBeInViewport({ ratio: 1 })
+  await expect(caption).toContainText('Sends with: “')
+  const [cut, button] = [(await caption.boundingBox())!, (await send.boundingBox())!]
+  expect(cut.x + cut.width).toBeLessThanOrEqual(button.x)
+  expect(cut.width).toBeGreaterThan(90)
+  await page.setViewportSize(wide)
+  await send.click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
+  // The line shown beside the button is what was typed after the text.
+  await expect(page.getByRole('main').locator('.xterm-rows')).toContainText('please address each one.', { timeout: 10_000 })
   // The overlay's view is closed, not sent out of sight, and the target tab is the one shown.
   await expect(box).toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByRole('tab', { name: /annotated/ })).toHaveAttribute('aria-selected', 'true')

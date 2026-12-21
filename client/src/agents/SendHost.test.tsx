@@ -411,6 +411,14 @@ describe('the view’s Send to button', () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Please address each one.' }, 'agents.send': { send: 's8' } })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent: the view asked to type a line that is not shown beside Send to. Use ▾ to see it before sending.', error: true }])
+  })
+
+  it('a line shown but an answer without it: nothing is sent, rather than the text alone under a caption that said otherwise', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1, typed: 'The shown line.' }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent: the line beside Send to has changed. Read it, then press again.', error: true }])
   })
 
   it('to its tab with the line shown beside the button: the press says which line it showed, and types it', async () => {

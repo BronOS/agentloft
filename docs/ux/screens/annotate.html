@@ -48,6 +48,14 @@ dialog.ovl::backdrop { background: rgb(0 0 0 / .42); }
 .splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
 .splitb .more svg.al-i { width: 14px; height: 14px; }
 .splitb .main[aria-disabled='true'] { opacity: .55; cursor: default; }
+/* Core: the line a press types, declared by the view with its send default, beside Send to. Cut with the cut in sight
+   (an ellipsis before the closing quote), never below a stub; a click opens the whole line under it. A view that
+   declares none shows none, and a press then types none. */
+.sendwith { display: inline-flex; align-items: center; gap: 0; max-width: 30ch; height: 22px; padding: 0 6px; border: 0; background: none; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; border-radius: var(--al-radius-s); }
+.sendwith .ln { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; color: var(--al-fg-muted); }
+.sendwith:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.sendwith-full { position-anchor: --sendwith; position-area: block-end span-inline-end; margin: 6px 0 0; max-width: min(420px, calc(100vw - 16px)); padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--al-text-s); line-height: 1.5; background: var(--al-bg-menu); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); box-shadow: var(--al-shadow-menu, 0 8px 24px rgb(0 0 0 / .18)); }
+#sendWith { anchor-name: --sendwith; }
 
 /* The plugin's page (a frame in the app; drawn inline here). Its own header row, the document, its drawer. */
 .vbody { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; transition: grid-template-columns .16s ease-out; }
@@ -165,6 +173,8 @@ mark.nt.flash { outline: 2px solid var(--al-focus); outline-offset: 2px; }
     <span class="pl" id="plName"></span><span class="sep" aria-hidden="true"></span>
     <span class="ti" id="ovlT"></span><span class="mt" id="ovlMeta"></span>
     <div class="core" role="toolbar" aria-label="Overlay">
+      <button type="button" class="sendwith" id="sendWith" aria-expanded="false" aria-controls="sendWithFull" popovertarget="sendWithFull" hidden></button>
+      <div class="sendwith-full" id="sendWithFull" popover role="note" aria-label="The line Send to types"></div>
       <div class="splitb" role="group" aria-label="Send the notes">
         <button type="button" class="al-primary main" id="sendMain"></button>
         <button type="button" class="al-primary more" id="sendMore" popovertarget="pick" aria-label="Choose where to send" title="Choose where to send"></button>
@@ -503,6 +513,16 @@ function render() {
   document.getElementById('plName').replaceChildren(icon(s.ic), s.plugin)
   document.getElementById('ovlT').textContent = s.title
   document.getElementById('ovlMeta').textContent = s.meta
+  const sw = document.getElementById('sendWith')
+  sw.hidden = !s.typed
+  if (s.typed) {
+    const ln = document.createElement('span')
+    ln.className = 'ln'
+    ln.textContent = s.typed
+    sw.replaceChildren('Sends with: \u201c', ln, '\u201d')
+    sw.setAttribute('aria-label', `Sends with: \u201c${s.typed}\u201d`)
+    document.getElementById('sendWithFull').textContent = s.typed
+  }
   drawWindow()
   drawDrawer()
   drawSplit()
@@ -517,10 +537,12 @@ function load() {
 const ovl = document.getElementById('ovl')
 const ovlX = document.getElementById('ovlX')
 ovlX.append(icon('close'))
+const sendWithFull = document.getElementById('sendWithFull')
+sendWithFull.addEventListener('toggle', (e) => document.getElementById('sendWith').setAttribute('aria-expanded', String(e.newState === 'open')))
 ovlX.addEventListener('click', () => { ovl.close(); setTimeout(() => ovl.show(), 600); toast('Closed. Your notes are kept for this reply until you send them.') })
 // Esc: the page uses it first (the note box, then the selection menu); otherwise the overlay closes (view.onEscape).
 ovl.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || pick.matches(':popover-open')) return
+  if (e.key !== 'Escape' || pick.matches(':popover-open') || sendWithFull.matches(':popover-open')) return
   if (notebox.hasAttribute('data-open')) closeNoteBox()
   else if (selmenu.hasAttribute('data-open')) selmenu.removeAttribute('data-open')
   else ovlX.click()
