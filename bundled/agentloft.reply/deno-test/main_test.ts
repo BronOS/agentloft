@@ -389,3 +389,26 @@ Deno.test({
     assert(!f.stores.get('p1')?.has('notes:7:t1'), `stored: ${JSON.stringify([...f.stores.get('p1') ?? []])}`)
   },
 })
+
+Deno.test({
+  name: 'the about line names the tab as the person sees it, on one line, and leaves it out when no title is known',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    const page = { placement: 'pl1' }
+    await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
+    f.on.agents([{ ...claude, title: 'rate\nlimiter\u2028"v2"' }])
+    await settle()
+    const named = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    assert(named.split('\n')[0] === 'About: Claude\'s latest reply in the tab "rate limiter "v2""', named.split('\n')[0])
+    f.on.agents([{ ...claude, title: '\u0007\n' }])
+    await settle()
+    const blank = await f.on.sendText({ id: 's3', placement: 'pl1', from: {} })
+    assert(blank.split('\n')[0] === 'About: Claude\'s latest reply', blank.split('\n')[0])
+    f.on.agents([claude])
+    await settle()
+    const plain = await f.on.sendText({ id: 's2', placement: 'pl1', from: {} })
+    assert(plain.split('\n')[0] === 'About: Claude\'s latest reply', plain.split('\n')[0])
+  },
+})

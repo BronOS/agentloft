@@ -38,6 +38,13 @@ async function coded<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * A tab's title on one line: it is outside the notes' fence, where a line break or a control character would start a
+ * line of the agent's instructions.
+ */
+const oneLine = (title: string) =>
+  title.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/ {2,}/g, ' ').trim()
+
 export default definePlugin({
   async activate(ctx: Ctx) {
     /** The pages of the view, by placement: a newer reply is posted to each. */
@@ -144,11 +151,12 @@ export default definePlugin({
         const list = await notes.get(s.project, s.key)
         // The person reads why nothing went where they pressed Send: in their words, not the SDK's.
         if (!list.length) throw new AgentloftError('badParams', 'There are no notes to send.')
+        const tab = oneLine(s.title ?? '')
         let text: string
         try {
           text = composeNotes({
-            // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label alone.
-            about: `About: ${s.label}'s latest reply`,
+            // The tab's title as the person's windows show it, when the agent's info has it (not for a guest's act).
+            about: `About: ${s.label}'s latest reply${tab ? ` in the tab "${tab}"` : ''}`,
             notes: list,
           })
         } catch (e) {
