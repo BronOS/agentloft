@@ -142,19 +142,29 @@ fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, to: &SendTo) -> Res
     let may_send =
         s.plugins.registry.record(&key.plugin).is_some_and(|r| r.rights.protocol.contains(&ProtocolRight::AgentsSend));
     let agent_tab = |t: TerminalId| s.tab(t).filter(|t| t.agent.is_some()).map(|t| t.project);
-    let offered = |agent: &str| crate::agents::start::adapter_for(s, &AgentId(agent.to_string()), project).is_ok();
-    check_send_to(to, may_send, project, agent_tab, offered)
+    let adapter = |agent: &str| crate::agents::start::adapter_for(s, &AgentId(agent.to_string()), project).ok();
+    let offered = |agent: &str| adapter(agent).is_some();
+    // As a start checks it: the adapter's last `detect` lists the model.
+    let listed = |agent: &str, model: &str| {
+        adapter(agent).is_some_and(|a| {
+            let detected = crate::agents::detect::cached(s.records.as_ref(), a.id());
+            crate::agents::detect::choice(detected.as_ref(), Some(model), None).is_ok()
+        })
+    };
+    check_send_to(to, may_send, project, agent_tab, offered, listed)
 }
 
 /// A view's send default names only what its plugin may send to: the plugin holds `agents.send`, and the default is an
-/// agent tab in the view's project, or a new tab of an agent an adapter on there offers. Checked when it is set, never
-/// again: a tab that closes later stays named, and the window offers the picker instead.
+/// agent tab in the view's project, or a new tab of an agent an adapter on there offers, with a model its adapter lists
+/// (so a press never fails on it). Checked when it is set, never again: a tab that closes later stays named, and the
+/// window offers the picker instead.
 pub(crate) fn check_send_to(
     to: &SendTo,
     may_send: bool,
     project: &ProjectId,
     agent_tab: impl Fn(TerminalId) -> Option<ProjectId>,
     offered: impl Fn(&str) -> bool,
+    listed: impl Fn(&str, &str) -> bool,
 ) -> Result<(), WireError> {
     if !may_send {
         return Err(bad("a send default needs the agents.send right"));
@@ -172,6 +182,11 @@ pub(crate) fn check_send_to(
             }
             if !offered(agent) {
                 return Err(bad("no adapter on in the view's project offers that agent"));
+            }
+            if let Some(model) = model
+                && !listed(agent, model)
+            {
+                return Err(bad(format!("the agent's adapter does not list the model {model}")));
             }
         }
     }
