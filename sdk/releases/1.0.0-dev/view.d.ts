@@ -132,6 +132,13 @@ export interface RequestOptions extends CallOptions {
 export interface SendToAgentOptions {
     /** At most 64 KiB of UTF-8 (`limited` past it). Without text, the backend's `onSendText` gives it. */
     readonly text?: string;
+    /**
+     * One line typed after the text, before its Enter, so the agent reads it as the person's own words about the text
+     * (the person sees it in the popover before Send). Only with `text`. One line of at most 200 characters, with no
+     * control or Unicode format character, no `@`, and not starting with a space, `/`, `!`, `#` or `&`:
+     * `badParams` before the window sees it. The agent's adapter may refuse more starts: the send's outcome says so.
+     */
+    readonly typed?: string;
     /** The agent's terminal to pick first; the person may pick another. */
     readonly to?: number;
 }

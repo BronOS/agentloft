@@ -115,6 +115,15 @@ function apply(root, theme) {
 // view/src/channel.ts
 var MAX_MESSAGE = 1024 * 1024;
 var MAX_SEND = 64 * 1024;
+var MAX_TYPED = 200;
+function typedFault(typed) {
+  if (typed === "") return "the typed line is empty";
+  if ([...typed].length > MAX_TYPED) return "the typed line is over 200 characters";
+  if (/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\p{Cf}]/u.test(typed)) return "the typed line holds a control or format character";
+  if (typed.includes("@")) return "the typed line holds an @";
+  if (/^[\s/!#&]/u.test(typed)) return "the typed line starts with a space or a refused sign";
+  return null;
+}
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
 var ACT_TIMEOUT = 30 * 6e4;
@@ -508,6 +517,7 @@ function createView(env) {
     },
     sendToAgent(options) {
       const text = options?.text;
+      const typed = options?.typed;
       const to = options?.to;
       if (text !== void 0 && typeof text !== "string") {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: text must be a string"));
@@ -518,7 +528,18 @@ function createView(env) {
       if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));
       }
-      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } });
+      if (typed !== void 0) {
+        if (typeof typed !== "string") return Promise.reject(new AgentloftError("badParams", "sendToAgent: typed must be a string"));
+        if (text === void 0) return Promise.reject(new AgentloftError("badParams", "sendToAgent: a typed line goes with text"));
+        const fault = typedFault(typed);
+        if (fault !== null) return Promise.reject(new AgentloftError("badParams", `sendToAgent: ${fault}`));
+      }
+      return act({
+        kind: "sendToAgent",
+        ...text === void 0 ? {} : { text },
+        ...typed === void 0 ? {} : { typed },
+        ...to === void 0 ? {} : { to }
+      });
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");

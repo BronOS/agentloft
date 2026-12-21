@@ -153,13 +153,20 @@ const state = await view.request({ q: 'state' })
   only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
-- **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they pick
+- **Send to agent**: `view.sendToAgent({ text?, typed?, to? })` opens the person's own "Send to agent" popover, where they pick
   the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
   (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the
   text reaches the backend (`ctx.views.onSendOutcome`, else `ctx.agents.onSendOutcome`; see Agents), never the page's
   promise. Without `text`, the daemon asks the backend's `ctx.views.onSendText(view, …)` for it, under a send id it
   minted, and the popover shows it read only. `to` only picks the first agent shown; one the person cannot pick is
-  ignored.
+  ignored. `typed` (only with `text`; from the backend, `onSendText` answers `{ text, typed }`) is one line the gate
+  types after the pasted text, before its Enter, so the agent reads it as the person's own words about the text ("These
+  are my notes on your reply above; please address each one."); the popover shows it read only. It is one line of at
+  most 200 characters (counted, never cut), with no control or Unicode format character (bidi, zero-width), no `@`
+  (a CLI's file picker), and not starting with a space, `/`, `!`, `#` or `&`: else `badParams` before the window
+  sees it (a backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then
+  refused (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which
+  the person sees before Send, does.
 
 ## Agents
 
