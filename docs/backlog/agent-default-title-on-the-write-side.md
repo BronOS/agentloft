@@ -11,3 +11,5 @@ it as the program title). That changes what an agent tab shows: today the stored
 OSC and hook titles, so tabs read "Claude Code"; without it they would show what the CLI sets. Decide that UX first.
 
 Found: 2026-12-21, by security-chloe reading dev-felix's read-side fix in run 014.
+
+Also (reviewer-uma, run 014 round 4, N17): a person who renames an opener-named tab to exactly the adapter's label still sees the opener's name; the same write-side flag fixes it.
