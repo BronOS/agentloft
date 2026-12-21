@@ -329,19 +329,8 @@ pub fn process_start(pid: u32) -> Option<i64> {
     #[cfg(target_os = "linux")]
     {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // The command's name may hold spaces and parentheses: the fields after it start past the last ')'.
-        let rest = &stat[stat.rfind(')')? + 2..];
-        let ticks: i64 = rest.split(' ').nth(19)?.parse().ok()?;
-        let boot: i64 = std::fs::read_to_string("/proc/stat")
-            .ok()?
-            .lines()
-            .find_map(|l| l.strip_prefix("btime "))?
-            .trim()
-            .parse()
-            .ok()?;
-        // SAFETY: sysconf only reads a system constant.
-        let hz = i64::from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as i32).max(1);
-        Some(boot * 1_000_000 + ticks * 1_000_000 / hz)
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        linux_start(&stat, &boot)
     }
     #[cfg(target_os = "macos")]
     {
@@ -352,6 +341,21 @@ pub fn process_start(pid: u32) -> Option<i64> {
             unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
         (n == size).then(|| info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
     }
+}
+
+/// When a Linux process started, from its `/proc/<pid>/stat` and the boot's id: its start in clock ticks since boot,
+/// with the boot's id in the high bits. Neither moves when the wall clock is set (the boot time `/proc/stat` gives is
+/// worked out from the clock, so it does), and a process of another boot never matches. Only compared, never read as
+/// a time.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn linux_start(stat: &str, boot_id: &str) -> Option<i64> {
+    // The command's name may hold spaces and parentheses: the fields after it start past the last ')'.
+    let rest = stat.get(stat.rfind(')')? + 2..)?;
+    let ticks: u64 = rest.split(' ').nth(19)?.parse().ok()?;
+    // FNV-1a over the boot's id, its low 23 bits above 40 bits of ticks (centuries at any tick rate Linux uses).
+    let boot =
+        boot_id.trim().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    i64::try_from(((boot & 0x7f_ffff) << 40) | (ticks & 0xff_ffff_ffff)).ok()
 }
 
 /// A run's session leader as it is now: its pid and start time.

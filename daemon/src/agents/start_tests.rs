@@ -1173,3 +1173,17 @@ async fn a_migrated_tab_runs_again_through_the_adapter_offering_its_agent() {
     assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), Some(adapter_id()));
     assert_eq!(run_again(&r.state, other, true, None).await, Err(Refused::NoAdapter(AgentId(AGENT.into()))));
 }
+
+/// A Linux process's start is its ticks since boot and the boot's id: the same process reads the same whatever the
+/// wall clock did, and the same ticks in another boot do not match.
+#[test]
+fn a_linux_start_is_ticks_and_the_boot() {
+    let stat = |ticks: u64| format!("4242 (a (b) c) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 {ticks} 1 2 3");
+    let boot = "6fa2c4a1-9d0e-4e55-8f3c-1b2a3c4d5e6f\n";
+    let at = linux_start(&stat(123_456), boot).expect("read");
+    assert!(at >= 0);
+    assert_eq!(linux_start(&stat(123_456), boot), Some(at), "the same process, read again");
+    assert_ne!(linux_start(&stat(123_457), boot), Some(at), "a later process");
+    assert_ne!(linux_start(&stat(123_456), "0d9f8e7c-1111-2222-3333-444455556666"), Some(at), "another boot");
+    assert_eq!(linux_start("4242 (sh) S 1", boot), None, "too short");
+}
