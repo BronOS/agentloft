@@ -527,6 +527,13 @@ async fn an_opener_s_name_names_the_agent_not_the_tab() {
     let tab = r.state.tab(id).expect("its tab");
     assert_eq!(tab.title, "reviewer", "the tab is named by its opener's name");
     assert_eq!(tab.guest_title, "Stand-in", "never the name, for a guest");
+    // Its program's own title never replaces the name: not over the label start keeps, nor once the person cleared a
+    // title of theirs (the record then holds none).
+    r.d.set_program_title(id, "claude: thinking".into());
+    assert_eq!(r.state.tab(id).expect("its tab").title, "reviewer", "over the program's title");
+    r.state.records.update_terminal(id, crate::ports::TerminalChange { title: Some(String::new()) }).unwrap();
+    let tab = r.state.tab(id).expect("its tab");
+    assert_eq!(tab.title, "reviewer", "a cleared title: the name, over the program's");
     r.state.records.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();
     let tab = r.state.tab(id).expect("its tab");
     assert_eq!((tab.title.as_str(), tab.guest_title.as_str()), ("webhooks", "webhooks"), "the person's title wins");

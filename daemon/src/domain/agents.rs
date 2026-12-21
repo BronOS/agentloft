@@ -110,7 +110,8 @@ pub(super) fn load_detected(
 
 /// An agent tab's record, its adapter's `agent` entry (none: the adapter is gone) and its model's label, read under
 /// the model's lock for [`with_agent`].
-pub(super) type Parts = HashMap<TerminalId, (AgentRow, Option<agentloft_protocol::AgentDecl>, Option<String>)>;
+/// The last is whether the person titled the tab: a title of their own, not the adapter's label start keeps there.
+pub(super) type Parts = HashMap<TerminalId, (AgentRow, Option<agentloft_protocol::AgentDecl>, Option<String>, bool)>;
 
 pub(super) fn parts<'a>(m: &super::Mem, records: impl IntoIterator<Item = &'a crate::ports::TerminalRecord>) -> Parts {
     records
@@ -122,7 +123,9 @@ pub(super) fn parts<'a>(m: &super::Mem, records: impl IntoIterator<Item = &'a cr
             let label = adapter.and_then(|a| m.detected.get(a)).and_then(|(d, _)| {
                 d.models.iter().find(|x| Some(&x.id) == row.model.as_ref()).map(|x| x.label.clone())
             });
-            Some((r.id, (row, decl, label)))
+            let default = decl.as_ref().map(|d| &d.label).or(row.label.as_ref());
+            let titled = r.title.as_ref().is_some_and(|t| !t.is_empty() && Some(t) != default);
+            Some((r.id, (row, decl, label, titled)))
         })
         .collect()
 }
@@ -142,13 +145,13 @@ pub(super) fn with_agent(
     // shows the status its run reported. Texts queued for it count either way.
     let at_rest = matches!(info.state, agentloft_protocol::TabState::Stopped | agentloft_protocol::TabState::Resuming);
     match parts.get(&id) {
-        Some((row, decl, label)) if at_rest || view.is_none() => {
+        Some((row, decl, label, _)) if at_rest || view.is_none() => {
             let note = live.and_then(|l| l.agent_note(id));
             let mut agent = crate::agents::start::at_rest(row, decl.as_ref(), label.clone(), &info.state, note);
             agent.queued = view.as_ref().map_or(0, |v| v.queued);
             info.agent = Some(agent);
         }
-        Some((row, None, _)) => {
+        Some((row, None, _, _)) => {
             // Its adapter is gone: the agent's own name as that adapter last declared it, not its id.
             info.agent = view.map(|mut v| {
                 v.label = row.label.clone().unwrap_or(v.label);
@@ -160,17 +163,17 @@ pub(super) fn with_agent(
     }
     let ended = !matches!(info.state, agentloft_protocol::TabState::Running);
     let exited = matches!(info.state, agentloft_protocol::TabState::Exited { .. });
-    // A tab the person gave no title (its title is still its adapter's label, as start keeps it) is named by its
-    // opener's name for the agent. The person's own title always wins; a guest's title is the record's, unchanged.
-    if let Some((row, decl, _)) = parts.get(&id) {
-        let default = decl.as_ref().map(|d| &d.label).or(row.label.as_ref());
-        if let Some(name) = row.name.as_ref().filter(|_| default == Some(&info.title)) {
-            info.title = name.clone();
-        }
+    // A tab the person gave no title (none, or still its adapter's label, as start keeps it) is named by its opener's
+    // name for the agent, over any title its program sets. The person's own title always wins; a guest's title is the
+    // record's, unchanged.
+    if let Some((row, _, _, titled)) = parts.get(&id)
+        && let Some(name) = row.name.as_ref().filter(|_| !titled)
+    {
+        info.title = name.clone();
     }
     if let Some(agent) = info.agent.as_mut() {
         // Its opener's name for it, and the agent tab whose act opened it: kept in its row, whatever its run says.
-        if let Some((row, _, _)) = parts.get(&id) {
+        if let Some((row, _, _, _)) = parts.get(&id) {
             agent.name = row.name.clone();
             agent.opened_by = match row.origin {
                 crate::access::AgentOrigin::Agent(t) => Some(t),
@@ -178,14 +181,14 @@ pub(super) fn with_agent(
             };
         }
         // An exited run that had a session offers a new one beside Run again (which resumes it), whatever its exit.
-        let had_session = parts.get(&id).is_some_and(|(row, _, _)| row.session.is_some());
+        let had_session = parts.get(&id).is_some_and(|(row, _, _, _)| row.session.is_some());
         agent.fresh_offer |= exited && had_session;
         // An ended run whose Run again started nothing says why (its status says only that it ended).
         if ended && agent.why.is_none() {
             agent.why = live.and_then(|l| l.agent_note(id));
         }
         // The model as its adapter's check listed it (its label); its id when that list no longer has it.
-        if let Some((row, _, label)) = parts.get(&id) {
+        if let Some((row, _, label, _)) = parts.get(&id) {
             agent.model = label.clone().or_else(|| row.model.clone());
         }
     }
