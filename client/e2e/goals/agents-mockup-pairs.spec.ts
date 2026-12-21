@@ -18,9 +18,14 @@ import {
   approveBundled,
   installAgentPlugins,
   openAgent,
+  openQa,
   qaAgent,
+  qaSend,
   seedHome,
+  selectText,
   setAdapter,
+  standInSessions,
+  turn,
   typeLine,
   untilStatus,
 } from './agent-helpers.ts'
@@ -88,6 +93,8 @@ async function cropOf(page: Page, crop: (p: Page) => Locator, file: string) {
 
 const dialog = (name: string | RegExp) => (p: Page) => p.getByRole('dialog', { name })
 const plusMenu = (p: Page) => p.getByRole('menu', { name: 'New tab' })
+// A view's overlay with core's send button: the mock-up's and the built one alike.
+const replyOverlay = (p: Page) => p.getByRole('dialog').filter({ has: p.getByRole('button', { name: 'Choose where to send' }) })
 
 async function openPlus(page: Page) {
   await page.goto(`${d.url}/p/${project}`)
@@ -394,6 +401,147 @@ test('a bundled agent before its first start: the + menu, the approval, Settings
     await page.goto(`${fresh.url}/settings/agents`)
     await built(page, 'settings-agents-not-approved')
     await mock(page, 'settings-agents-not-approved', 'settings.html?codex=approve#agents/codex')
+  } finally {
+    await fresh.stop()
+  }
+})
+
+// Annotate (`annotate.html`): the reply with two notes, the selection menu, the note box, the drawer, the picker, the
+// sent state; and a plugin's own default (the made-up mail), with its default tab gone. The stand-in's reply carries the
+// mock-up's passages, so the same two notes go on it.
+test('Annotate and Send to: the reply with notes, the menu, the note box, the drawer, the picker, sent, a mail', async ({ context, page }) => {
+  const fresh = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
+  try {
+    const o = await fresh.trusted()
+    await ctrlKeysEverywhere(o)
+    const made = await freshProject(fresh, o, 'harbor-api', 1)
+    const p = made.project
+    await installAgentPlugins(fresh, [p])
+    await approveBundled(fresh, [p])
+    const script = join(fresh.home, 'qa-script.json')
+    writeFileSync(
+      script,
+      JSON.stringify({
+        turns: [
+          {
+            reply: [
+              'I reworked the retry path for outgoing webhooks. Summary of what changed:',
+              '## Retries',
+              'A failed delivery is retried with exponential backoff from 2 s up to 10 minutes, with full jitter so a burst of failures does not retry in lockstep. A 4xx other than 408 and 429 is not retried.',
+              '## Dead letters',
+              'After 8 attempts the job moves to `webhook_dead_letters`. The dead-letter table keeps failed jobs for 7 days, then a nightly sweep deletes them.',
+              '```\nretry_delay(attempt) = min(2s * 2^attempt, 10m) * random(0, 1)\n```',
+              '## Tests',
+              'I added tests for the backoff cap and the 4xx rule. All 214 tests pass. I did not touch the delivery worker’s concurrency.',
+            ].join('\n\n'),
+          },
+        ],
+      }),
+    )
+    await setAdapter(o, p, 'standIn', { state: fresh.standInState, flags: ['--script', script] })
+    const { stage } = await o.call('plugin.stage', { source: { kind: 'bundled', id: 'agentloft.reply' as PluginId } })
+    await o.call('plugin.approve', { stage, enableIn: p })
+    const reviewTab = await openQa(o, p, 'review')
+    await untilStatus(o, reviewTab, 'waiting')
+    const before = standInSessions(fresh)
+    const t = await openQa(o, p, 'webhooks')
+    await untilStatus(o, t, 'waiting')
+    await turn(o, fresh, t, standInSessions(fresh).find((s) => !before.includes(s))!, 'rework the retries')
+    await signInTrusted(context, page, fresh)
+
+    const frameWith = async () => {
+      await expect.poll(() => page.frames().some((f) => f.url().includes('agentloft.reply'))).toBe(true)
+      return page.frames().find((f) => f.url().includes('agentloft.reply'))!
+    }
+    const mockFrame = () => page.mainFrame()
+    const noteOn = async (frame: import('@playwright/test').Frame, quote: string, text: string) => {
+      await selectText(page, frame, quote)
+      await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Note', exact: true }).click()
+      await frame.getByRole('textbox', { name: 'Your note' }).fill(text)
+      await frame.getByRole('textbox', { name: 'Your note' }).press('Enter')
+    }
+    const openIt = async () => {
+      await page.goto(`${fresh.url}/p/${p}/t/${t}`)
+      await page.getByRole('main').locator('.xterm').hover()
+      await page.getByRole('main').getByRole('button', { name: 'Latest reply' }).click()
+      return frameWith()
+    }
+
+    // The reply with the mock-up's two notes.
+    let frame = await openIt()
+    await noteOn(frame, 'exponential backoff from 2 s up to 10 minutes', 'Cap it at 5 minutes: ops asked for that.')
+    await noteOn(frame, 'The dead-letter table keeps failed jobs for 7 days', 'Is that enough over a long weekend? Make it 14.')
+    await built(page, 'annotate-reply', replyOverlay)
+    await mock(page, 'annotate-reply', 'annotate.html', replyOverlay)
+
+    // The selection menu, then the note box.
+    await mock(page, 'annotate-selmenu', 'annotate.html')
+    await selectText(page, mockFrame(), 'not retry in lockstep')
+    await settle(page)
+    await page.screenshot({ path: join(OUT!, 'annotate-selmenu-mock.png') })
+    await page.getByRole('button', { name: 'Note', exact: true }).click()
+    await settle(page)
+    await page.screenshot({ path: join(OUT!, 'annotate-notebox-mock.png') })
+    frame = await openIt()
+    await selectText(page, frame, 'not retry in lockstep')
+    await built(page, 'annotate-selmenu')
+    await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Note', exact: true }).click()
+    await built(page, 'annotate-notebox')
+    await page.keyboard.press('Escape')
+
+    // The drawer.
+    await frame.getByRole('banner').getByRole('button', { name: /^Notes/ }).click()
+    await built(page, 'annotate-drawer', replyOverlay)
+    await mock(page, 'annotate-drawer', 'annotate.html?drawer=1', replyOverlay)
+
+    // The picker.
+    frame = await openIt()
+    await replyOverlay(page).getByRole('button', { name: 'Choose where to send' }).click()
+    await built(page, 'annotate-pick', dialog('Send to an agent'))
+    await page.getByRole('dialog', { name: 'Send to an agent' }).getByRole('button', { name: 'Cancel', exact: true }).click()
+    await mock(page, 'annotate-pick', 'annotate.html?pick=1', dialog('Send to an agent'))
+
+    // Sent to the same tab.
+    frame = await openIt()
+    await replyOverlay(page).getByRole('button', { name: 'Send to webhooks' }).click()
+    await page.waitForTimeout(1_500)
+    await built(page, 'annotate-sent')
+    await mock(page, 'annotate-sent', 'annotate.html')
+    await page.getByRole('button', { name: 'Send to webhooks' }).click()
+    await settle(page)
+    await page.screenshot({ path: join(OUT!, 'annotate-sent-mock.png') })
+
+    // A plugin's own default: the made-up mail, sending to a new tab; then its default tab gone.
+    const openMail = async () => {
+      await page.goto(`${fresh.url}/p/${p}/t/${reviewTab}`)
+      const left = replyOverlay(page)
+      await page.waitForTimeout(800)
+      while ((await left.count()) > 0) {
+        await left.first().getByRole('button', { name: /^Close/ }).click()
+        await page.waitForTimeout(300)
+      }
+      await page.getByRole('main').locator('.xterm').click()
+      await page.keyboard.press('Control+Alt+Shift+KeyP')
+      const palette = page.getByRole('dialog', { name: 'Command palette' })
+      await palette.getByRole('combobox', { name: 'Command' }).fill('made-up mail')
+      await palette.getByRole('option', { name: /Test sender › Open a made-up mail/ }).click()
+      await expect(page.getByRole('dialog', { name: /Deploy window/ })).toBeVisible()
+    }
+    await openMail()
+    await built(page, 'annotate-mail', replyOverlay)
+    await mock(page, 'annotate-mail', 'annotate.html?sc=mail', replyOverlay)
+    await openMail()
+    await replyOverlay(page).getByRole('button', { name: 'Choose where to send' }).click()
+    await built(page, 'annotate-mailpick', dialog('Send to an agent'))
+    await mock(page, 'annotate-mailpick', 'annotate.html?sc=mail&pick=1', dialog('Send to an agent'))
+    const temp = await openQa(o, p, 'temporary')
+    await untilStatus(o, temp, 'waiting')
+    await openMail()
+    await qaSend(o, p, ['sendto', JSON.stringify({ terminal: temp })])
+    await o.call('terminal.close', { terminal: temp })
+    await expect(replyOverlay(page).getByRole('button', { name: 'Send to…' })).toBeVisible()
+    await built(page, 'annotate-gone', replyOverlay)
+    await mock(page, 'annotate-gone', 'annotate.html?gone=1', replyOverlay)
   } finally {
     await fresh.stop()
   }

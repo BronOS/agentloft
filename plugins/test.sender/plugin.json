@@ -6,7 +6,7 @@
   "sdk": "^1.0",
   "scope": "project",
   "main": "backend/main.ts",
-  "description": "Sends text to agents from its command and its panel's Send to agent, and carries a skill. For agentloft's own tests.",
+  "description": "Sends text to agents from its command and its panel's Send to agent, opens a made-up mail whose notes go to a new agent tab by default, and carries a skill. For agentloft's own tests.",
   "capabilities": {
     "protocol": [
       "agents.read",
@@ -31,7 +31,7 @@
       {
         "name": "qa-send",
         "summary": "Send text to an agent, or list what came of it",
-        "usage": "qa-send <terminal> <text> [wait=<ms>] | qa-send outcomes | qa-send text <text>",
+        "usage": "qa-send <terminal> <text> [wait=<ms>] | qa-send outcomes | qa-send text <text> | qa-send sendto <json|null>",
         "stdin": false
       }
     ],
@@ -44,6 +44,11 @@
       {
         "id": "open",
         "label": "Open the sender panel",
+        "place": "palette"
+      },
+      {
+        "id": "mail",
+        "label": "Open a made-up mail",
         "place": "palette"
       }
     ]

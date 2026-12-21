@@ -169,7 +169,8 @@ test('4. Send to agent: delivered while it waits, queued while it works, refused
     await panel.getByRole('button', { name: 'Send to agent' }).click()
     const pop = page.getByRole('dialog', { name: 'Send to an agent' })
     await expect(pop).toBeVisible()
-    await pop.getByRole('radio', { name: /Claude Code/ }).check()
+    // The open tab, not the picker's New Claude Code tab row.
+    await pop.getByRole('radio', { name: /^(?!New ).*Claude Code/ }).check()
     return pop
   }
 

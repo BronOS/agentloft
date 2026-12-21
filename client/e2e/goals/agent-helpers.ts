@@ -12,6 +12,7 @@ import type { PluginId, ProjectId, TabAgent, TerminalId } from '@agentloft/sdk/p
 import { STAND_IN, type Daemon } from '../fixture.ts'
 import { expect } from './helpers.ts'
 import { copyPlugin, linkAndApprove, probe, type ProbeAnswer } from './plugin-helpers.ts'
+import type { Frame, Page } from '@playwright/test'
 
 export const AGENT = 'test.agent' as PluginId
 export const SENDER = 'test.sender' as PluginId
@@ -276,4 +277,39 @@ export async function turn(client: Client, daemon: Daemon, terminal: TerminalId,
   await typeLine(client, terminal, line)
   await expect.poll(waits, { message: `the turn "${line}" ends` }).toBeGreaterThan(before)
   await untilStatus(client, terminal, 'waiting')
+}
+
+/** Drags the mouse across `text` in `frame` (a plugin page or the page itself), as a person selects a passage. */
+export async function selectText(page: Page, frame: Frame, text: string) {
+  // Past an overlay's opening motion: the frame stays put between two reads.
+  const element = frame.parentFrame() ? await frame.frameElement() : null
+  const where = async () => JSON.stringify(element ? await element.boundingBox() : null)
+  await expect
+    .poll(async () => {
+      const a = await where()
+      await page.waitForTimeout(150)
+      return a === (await where())
+    })
+    .toBe(true)
+  const r = await frame.evaluate((t) => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const i = n.textContent!.indexOf(t)
+      if (i < 0) continue
+      const range = document.createRange()
+      range.setStart(n, i)
+      range.setEnd(n, i + t.length)
+      const rects = range.getClientRects()
+      const a = rects[0]!
+      const b = rects[rects.length - 1]!
+      return { x1: a.left + 1, y1: a.top + a.height / 2, x2: b.right - 1, y2: b.top + b.height / 2 }
+    }
+    return null
+  }, text)
+  if (!r) throw new Error(`no "${text}" in the page`)
+  const box = element ? (await element.boundingBox())! : { x: 0, y: 0 }
+  await page.mouse.move(box.x + r.x1, box.y + r.y1)
+  await page.mouse.down()
+  await page.mouse.move(box.x + r.x2, box.y + r.y2, { steps: 8 })
+  await page.mouse.up()
 }
