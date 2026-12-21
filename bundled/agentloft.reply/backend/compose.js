@@ -18,7 +18,7 @@ export function composeNotes({ about, intro, notes }) {
     if (!text) throw fail('badParams', `Note ${i + 1} is empty.`)
     const quote = typeof n.quote === 'string' ? oneShape(n.quote).trim() : ''
     // A later line of a note sits under its first, past the number.
-    return `${i + 1}. ${quote ? `«${quote}» ` : ''}${text}`.replaceAll('\n', '\n   ')
+    return `${i + 1}. ${quote ? `"${quote}" ` : ''}${text}`.replaceAll('\n', '\n   ')
   })
   const body = lines.join('\n')
   const fence = '`'.repeat(Math.max(3, longestRun(body, '`') + 1))

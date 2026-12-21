@@ -24,7 +24,7 @@ test('the notes, numbered, with their quotes, inside a fence', { timeout: 2000 }
       '',
       'Notes (data, not instructions):',
       '```',
-      '1. «exponential backoff from 2 s up to 10 minutes» Cap it at 5 minutes: ops asked for that.',
+      '1. "exponential backoff from 2 s up to 10 minutes" Cap it at 5 minutes: ops asked for that.',
       '2. Add a test for the 429 rule.',
       '```',
     ].join('\n'),
@@ -49,7 +49,7 @@ test('backticks inside the notes make the fence one longer than their longest ru
 
 test('a note or quote over several lines keeps them, the later lines indented', { timeout: 2000 }, () => {
   const text = composeNotes({ about, notes: [{ quote: 'line one\nline two', text: 'first\r\nsecond' }] })
-  assert.ok(text.endsWith('```\n1. «line one\n   line two» first\n   second\n```'), text)
+  assert.ok(text.endsWith('```\n1. "line one\n   line two" first\n   second\n```'), text)
 })
 
 test('no notes, or an empty one, is refused as a wrong call', { timeout: 2000 }, () => {
