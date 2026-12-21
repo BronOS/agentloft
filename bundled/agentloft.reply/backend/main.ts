@@ -186,6 +186,23 @@ export default definePlugin({
     // the notes on the reply it shows, the same way.
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
+      // A page back after this backend (re)started says which reply it shows, without asking for it again: the person
+      // may be mid-note on it. Its notes go there from now on, and its text, when this backend has it, is kept for them.
+      if ('showing' in message) {
+        const turnId = (message as { showing?: unknown }).showing
+        if (typeof turnId !== 'string' || !turnId || turnId.length > 200) throw new AgentloftError('badParams', 'showing names a reply by its turn.')
+        const where = (message as { where?: unknown }).where
+        if (where !== undefined) clocks.set(instance.placement, whereOf(where))
+        const client = instance.from?.client
+        const t = replies.views.get(instance.placement)
+        if (t !== undefined) await replies.whenKnown(t, KNOWN_MS)
+        const a = replies.at(instance.placement)
+        if (!a) return { showing: false }
+        const { reply: latest } = await replies.forPage(instance.placement, client, 0)
+        const text = latest?.turnId === turnId ? latest : await notes.reply(a.project, noteKey(a.terminal, turnId))
+        replies.give(instance.placement, client, turnId, text)
+        return { showing: true }
+      }
       if ('get' in message) {
         // The page's clock, so a time in the notes reads as the page writes it.
         const where = (message as { where?: unknown }).where

@@ -85,11 +85,13 @@ test('the backend restarting while a note is being written on an earlier reply: 
   await page.waitForTimeout(1000)
   await expect(again.v.page.getByRole('textbox', { name: 'Your note' })).toHaveValue('Half a no')
   await expect(now.locator('strong')).toHaveText('first')
-  // Once the note box closes, the page reads the same earlier reply again, not the latest.
-  await again.v.page.getByRole('group', { name: 'New note' }).getByRole('button', { name: 'Cancel' }).click()
+  // The note, finished, goes on that earlier reply with the new backend; the page then reads it again, not the latest.
+  await again.v.page.getByRole('textbox', { name: 'Your note' }).fill('Half a note, finished.')
+  await page.keyboard.press('Enter')
+  await expect(again.v.page.getByRole('button', { name: 'Notes 2' })).toBeVisible()
   await page.waitForTimeout(500)
   await expect(now.locator('strong')).toHaveText('first')
-  await expect(again.v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
+  await expect(again.v.page.getByRole('button', { name: 'Notes 2' })).toBeVisible()
   await page.locator('dialog.ovl').filter({ has: again.box }).getByRole('button', { name: /^Close/ }).click()
 })
 

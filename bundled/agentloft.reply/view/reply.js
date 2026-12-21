@@ -59,7 +59,7 @@ let saidTimer = 0
 function say(words) {
   $('said').textContent = words
   clearTimeout(saidTimer)
-  saidTimer = setTimeout(() => ($('said').textContent = shown ? HINT : ''), 6000)
+  saidTimer = setTimeout(() => ($('said').textContent = shown && !shown.gone ? HINT : ''), 6000)
 }
 const why = (e) => e?.message ?? String(e)
 
@@ -104,6 +104,10 @@ function render(r) {
   if (!shown) {
     out.replaceChildren(el('p', { class: 'empty' }, `${r.label ?? 'This agent'} has no reply to show yet.`))
     $('when').textContent = 'No reply yet'
+    $('said').textContent = ''
+  } else if (shown.gone) {
+    // Its time is its first note's: the reply's own was not kept.
+    $('when').textContent = `An earlier reply, noted at ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)], WHERE)}`
     $('said').textContent = ''
   } else {
     $('when').textContent = `The reply of ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)], WHERE)}`
@@ -159,11 +163,15 @@ function toLatest() {
   if (busy()) pending = {}
   else void load()
 }
-/** The backend came back: the reply shown is read again (an earlier one stays), once the person's note ends. */
+/**
+ * The backend came back: it hears at once which reply this page shows, so a note being written still goes there; the
+ * reply is read again (an earlier one stays) once the person's note or selection ends.
+ */
 function again() {
   const at = shown?.earlier ? { turnId: shown.turnId } : {}
-  if (busy()) pending ??= at
-  else void load(at.turnId)
+  if (!busy()) return void load(at.turnId)
+  pending ??= at
+  if (shown) view.request({ showing: shown.turnId, where: WHERE }).catch(() => {})
 }
 function caughtUp() {
   if (!pending || busy()) return

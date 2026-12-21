@@ -689,3 +689,35 @@ Deno.test({
     assert(left.length === 1 && left[0].text === 'Two.', JSON.stringify(left))
   },
 })
+
+Deno.test({
+  name: 'a page back after a restart says which reply it shows, and a note it adds goes there, its text kept',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let n = 1
+    const stores = new Map<string, Map<string, unknown>>()
+    const reply = () => ({ markdown: `reply ${n}`, at: `2026-12-20T12:0${n}:00Z`, turnId: `t${n}` })
+    const before = fakeCtx({ stores, open: [{ placement: 'pl1', key: 'terminal-7' }], reply })
+    await plugin.activate(before.ctx as never)
+    before.on.agents([claude])
+    await settle()
+    before.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await before.on.message({ get: true }, page)
+    await before.on.message({ notes: 'add', text: 'One.' }, page)
+    n = 2
+    await turn(before, page)
+    await before.on.message({ get: 'earlier', turnId: 't1' }, page)
+    // A new backend, on the same store: it has given this page nothing yet.
+    const after = fakeCtx({ stores, open: [{ placement: 'pl1', key: 'terminal-7' }], reply })
+    await plugin.activate(after.ctx as never)
+    after.on.agents([claude])
+    await settle()
+    after.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    assert((await after.on.message({ showing: 't1' }, page)).showing === true, 'heard')
+    const list = (await after.on.message({ notes: 'add', text: 'Two.' }, page)).notes
+    assert(JSON.stringify(list.map((x: { text: string }) => x.text)) === '["One.","Two."]', JSON.stringify(list))
+    await assertRejects(() => after.on.message({ showing: 7 }, page))
+  },
+})
