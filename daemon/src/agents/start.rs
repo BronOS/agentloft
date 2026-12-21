@@ -23,6 +23,8 @@ use crate::ports::{AgentRow, Leader};
 use crate::state::State;
 use crate::viewers::Live;
 
+/// The ids only plugins bundled with agentloft may have.
+const BUNDLED_PREFIX: &str = "agentloft.";
 /// How long an adapter has to answer `launch` or `resume`, a cold start of its backend included.
 pub const LAUNCH_WAIT: Duration = Duration::from_millis(agentloft_protocol::AGENT_LAUNCH_MS as u64);
 /// How long an adapter has to say whether a folder is trusted; past it the folder is not.
@@ -694,8 +696,12 @@ async fn run_again_inner(
     let no_adapter = || (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter);
     let adapter = match &row.adapter {
         Some(a) => adapter_of(state, a).filter(|a| a.record.on.contains(&record.project)).ok_or_else(no_adapter)?,
-        // A tab from before agents were plugins: the adapter that offers its agent here now claims it.
-        None => adapter_for(state, &row.agent, &record.project).map_err(|_| no_adapter())?,
+        // A tab from before agents were plugins: the bundled adapter that offers its agent here now claims it. Never
+        // another plugin declaring that agent: the tab's history is the bundled agent's.
+        None => adapter_for(state, &row.agent, &record.project)
+            .ok()
+            .filter(|a| a.id().0.starts_with(BUNDLED_PREFIX))
+            .ok_or_else(no_adapter)?,
     };
     if let AgentOrigin::Guest { guest, .. } = &row.origin
         && state.model.grant(&Identity::Guest { id: guest.clone() }).is_none()
