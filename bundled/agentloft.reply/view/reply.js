@@ -8,10 +8,11 @@ import { draw, toMarkdown } from './draw.js'
 import { counter, flatLength, NOTE_MAX, placeMarks, quoteOf } from './marks.js'
 import { parse } from './markdown.js'
 import { isNewer } from './newer.js'
+import { clock } from './clock.js'
 
 const $ = (id) => document.getElementById(id)
 /** A time as the window's picker shows it too: the system's own format. */
-const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const time = (at) => clock(at)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const HINT = 'Select a passage to note it or send it.'
 /** The reply shown; `earlier`: one before the latest, gone back to for its notes. */
@@ -98,7 +99,7 @@ function render(r) {
     $('when').textContent = 'No reply yet'
     $('said').textContent = ''
   } else {
-    $('when').textContent = `The reply of ${time(shown.at)}`
+    $('when').textContent = `The reply of ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)])}`
     $('said').textContent = HINT
   }
   $('copy').disabled = !shown
@@ -106,6 +107,9 @@ function render(r) {
   setUnsent(r.unsent)
   drawNotes()
 }
+
+/** The times of the replies with notes waiting, as the backend lists them. */
+const unsentAts = (list) => (Array.isArray(list) ? list.map((u) => u?.at) : [])
 
 /**
  * The line over the reply: on an earlier reply, the way back to the latest; on the latest, the notes waiting on an
@@ -127,7 +131,7 @@ function setUnsent(list) {
   if (!u) return
   const many = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'}`
   // A reply too long to keep beside its notes cannot be shown again: the line still says the notes are there.
-  $('callout-text').textContent = u.kept ? `${many} on the reply of ${time(u.at)}` : `${many} on an earlier reply too long to show again`
+  $('callout-text').textContent = u.kept ? `${many} on the reply of ${clock(u.at, [shown?.at, ...unsent.map((x) => x.at)])}` : `${many} on an earlier reply too long to show again`
   act.textContent = 'Show it'
   act.hidden = !u.kept
 }

@@ -379,6 +379,14 @@ describe('a new tab from the picker', () => {
 })
 
 describe('the view’s Send to button', () => {
+  it('two tabs of one name: the toast names the one sent to by the picker’s number', async () => {
+    const twins = [tab(4, 'Codex', { kind: 'agent', agent: agent('waiting') }), tab(9, 'Codex', { kind: 'agent', agent: agent('waiting') })]
+    const delivered = atOnce({ send: 's8', terminal: 9, outcome: 'delivered' })
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered }, twins)
+    await act(() => r.split().press(7, 'Reply', { terminal: 9 }))
+    expect(toasts).toEqual([{ text: 'Delivered to Codex 2', error: false }])
+  })
+
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {
     const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })

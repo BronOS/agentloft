@@ -6,6 +6,7 @@ import type { SendTo } from '@agentloft/sdk/protocol.gen.ts'
 import { useContext, useState, type ReactNode } from 'react'
 import { AgentMark, Icon } from '../ui/kit.tsx'
 import { SendSplit } from './SendHost.tsx'
+import { nameOf } from './SendPanel.tsx'
 import './agents.css'
 
 export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo; placement: number; plugin: string }): ReactNode {
@@ -16,7 +17,7 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
   const kind = 'newTab' in sendTo ? (split.kinds.find((k) => k.agent === sendTo.newTab.agent) ?? null) : null
   const newLabel = 'newTab' in sendTo ? (kind?.label ?? sendTo.newTab.agent) : ''
   const gone = 'terminal' in sendTo && !tab
-  const words = tab ? `Send to ${tab.title}` : gone ? 'Send to…' : `Send to a new ${newLabel} tab`
+  const words = tab ? `Send to ${nameOf(split.targets, tab)}` : gone ? 'Send to…' : `Send to a new ${newLabel} tab`
   const mark = tab?.mark ?? (gone ? null : (kind?.mark ?? newLabel.slice(0, 1).toUpperCase()))
   const title = gone ? 'This view’s tab is closed: pick where to send' : `${words} (${tab ? 'this view’s tab' : 'the default of this view'}); ▾ for another`
   const onMain = () => {

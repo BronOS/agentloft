@@ -20,6 +20,18 @@ export interface SendTarget {
   why?: string | null
 }
 
+/** Two tabs of one name (two Codex tabs, say) get a number each, in the order they opened; null for a name alone. */
+export function nthOf(targets: readonly SendTarget[], x: SendTarget): number | null {
+  const same = targets.filter((y) => y.title === x.title)
+  return same.length > 1 ? same.filter((y) => y.terminal <= x.terminal).length : null
+}
+
+/** A tab as the picker names it, its number included, for every word that says where a text goes. */
+export function nameOf(targets: readonly SendTarget[], x: SendTarget): string {
+  const n = nthOf(targets, x)
+  return n === null ? x.title : `${x.title} ${n}`
+}
+
 /** An agent a new tab can start for the text, with its models ("Default" first). */
 export interface SendKind {
   agent: string
@@ -212,7 +224,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   const chosen = chosenTab ?? chosenKind
   /** The agent that was checked and can no longer take the text. */
   const gone = chosen ? null : (ordered.find((x) => x.terminal === keyTab) ?? null)
-  const sendWords = chosenTab ? `Send to ${chosenTab.title}` : chosenKind ? `Send to a new ${chosenKind.label} tab` : 'Send'
+  const sendWords = chosenTab ? `Send to ${nameOf(p.targets, chosenTab)}` : chosenKind ? `Send to a new ${chosenKind.label} tab` : 'Send'
   const send = () => {
     if (chosenTab) p.onSend(chosenTab.terminal)
     else if (chosenKind) {
@@ -263,11 +275,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     </>
   )
 
-  // Two tabs of one name (two Codex tabs, say) get a number each, in the order they opened.
-  const nth = (x: SendTarget): number | null => {
-    const same = p.targets.filter((y) => y.title === x.title)
-    return same.length > 1 ? same.filter((y) => y.terminal <= x.terminal).length : null
-  }
+  const nth = (x: SendTarget): number | null => nthOf(p.targets, x)
   const tabRows = ordered.map((x) => (
     <label key={`tab:${x.terminal}`} className="sp-row">
       <input type="radio" name={`${id}-to`} value={`tab:${x.terminal}`} checked={x.terminal === chosenTab?.terminal} disabled={!canTake(x.status)} onChange={() => setPicked(`tab:${x.terminal}`)} />
@@ -316,7 +324,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
 
   let body: ReactNode
   if (p.outcome && p.sent) {
-    const T = p.sent.title
+    const T = nameOf(p.targets, p.sent)
     const now = p.targets.find((x) => x.terminal === p.sent!.terminal) ?? p.sent
     const o = p.outcome
     const out =
@@ -387,9 +395,9 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         {chosen ? null : (
           <p id={`${id}-pick`} className="al-help sp-pick">
             {gone
-              ? `${gone.title} can no longer take it. Pick an agent to send to.`
+              ? `${nameOf(p.targets, gone)} can no longer take it. Pick an agent to send to.`
               : dfltStuck
-                ? `${dfltStuck.title} can’t take a text now. Pick an agent to send to.`
+                ? `${nameOf(p.targets, dfltStuck)} can’t take a text now. Pick an agent to send to.`
                 : p.none
                 ? 'This view’s tab is closed. Pick an agent to send to.'
                 : !p.targets.length

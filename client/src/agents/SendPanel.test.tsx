@@ -329,6 +329,8 @@ describe('new tab rows', () => {
     render(<SendPanel {...base} targets={two} kinds={kinds} />)
     expect(rows().slice(0, 3)).toEqual([expect.stringMatching(/Codex 2 Opus/), expect.stringMatching(/Codex 1 Opus/), expect.not.stringMatching(/webhooks \d/)])
     expect(screen.getByRole('radio', { name: /Codex 1/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /Codex 2/ }))
+    expect(screen.getByRole('button', { name: 'Send to Codex 2' })).toBeTruthy()
   })
 
   it('with a tab as the view’s default, that tab is checked with its chip', () => {
