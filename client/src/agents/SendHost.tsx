@@ -69,6 +69,8 @@ interface Asking {
   /** Its default tab is gone: nothing is checked for the person. */
   none: boolean
   sent: SendTarget | null
+  /** Sent, and what the daemon did with it at once has not reached this window yet (see `settled`). */
+  settling: boolean
   outcome: SendOutcome | null
   settle: ((a: SendAnswer) => void) | null
 }
@@ -85,8 +87,17 @@ const within = (host: Element | null, node: ReactNode): ReactNode => (host ? cre
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
-/** Whether a text sent to this tab goes in at once: its agent waits, and nothing of the person's holds it. */
-const atOnce = (t: SendTarget): boolean => t.status === 'waiting' && !heldByPerson(t)
+/** A button's send, by id, until its outcome: told in a toast. */
+interface Pressed {
+  title: string
+  text: string
+  told: boolean
+  placement: number
+  /** Sent, and what the daemon did with it at once has not reached this window yet (see `settled`). */
+  settling: boolean
+  /** The new tab the press opened for it, closed again when the text does not go in at once. */
+  opened: number | null
+}
 
 export function SendHost({
   project,
@@ -117,8 +128,9 @@ export function SendHost({
   const [opens] = useState(() => new Opens())
   /**
    * A send core made from a view in an overlay was delivered: the overlay closes and the agent's tab is shown, as the
-   * person's work there is done. Else nothing changes. Only for a send its agent took at once (see `atOnce`): one that
-   * waited behind a working agent or the person's draft is delivered later, when they may be doing something else.
+   * person's work there is done. Else nothing changes. Only for a send its agent took at once (see `settled`): one
+   * that waited behind a working agent, the person's draft or turn, or a new tab is delivered later, when they may be
+   * doing something else.
    */
   const leave = (placement: number, terminal: number): boolean => {
     if (!document.querySelector(`.vframe[data-placement="${placement}"]`)?.closest('dialog.ovl')) return false
@@ -162,7 +174,7 @@ export function SendHost({
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
   /** The sends of a view's button, by id: their outcomes are told in a toast. */
-  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean; placement: number; atOnce: boolean }>())
+  const pressed = useRef(new Map<string, Pressed>())
   /** The agent this window sent to last: the next ask preselects it. */
   const lastTo = useRef<number | null>(null)
 
@@ -173,6 +185,27 @@ export function SendHost({
         .map((t) => ({ terminal: t.terminal, title: t.title, mark: t.agent!.mark, model: t.agent!.model ?? null, status: statusFromWire(t.agent!.status), why: t.agent!.why ?? null })),
     [tabs],
   )
+  // The agent tabs as the window last drew them, for words chosen after a wait.
+  const targetsNow = useRef(targets)
+  useLayoutEffect(() => {
+    targetsNow.current = targets
+  })
+
+  /**
+   * Resolves once what the daemon did with a send at once has reached this window. The daemon settles a send right
+   * after its answer, before it reads this connection's next request: a refusal, or a delivery to an agent that took
+   * the text at once, is an outcome queued before the answer to any later call. So an outcome heard by then came at
+   * once; with none, the text waits in the queue. Any later call would do: the queue's list is one with no effect.
+   */
+  const settled = (terminal: number): Promise<void> =>
+    session.call('agents.queue', { terminal }).then(
+      () => {},
+      () => {},
+    )
+  /** Closes again a new tab opened for a text that did not go in. */
+  const closeOpened = (terminal: number | null) => {
+    if (terminal !== null) void session.call('terminal.close', { terminal }).catch(() => {})
+  }
 
   // The outcomes of this connection's sends.
   useEffect(() => {
@@ -187,20 +220,21 @@ export function SendHost({
               p.told = true
               pressed.current.delete(d.send)
               const o = outcomeOf(d)
+              // Heard while settling: the daemon did this at once.
+              const closed = p.settling && o.kind !== 'delivered' && p.opened !== null
+              if (closed) void session.call('terminal.close', { terminal: p.opened! }).catch(() => {})
+              const again = closed ? ' The new tab is closed again.' : ''
               if (o.kind === 'delivered') {
                 toast(`Delivered to ${p.title}`)
-                if (p.atOnce) leaveNow.current(p.placement, d.terminal)
+                if (p.settling) leaveNow.current(p.placement, d.terminal)
               } else if (o.kind === 'refused') {
                 const w = refuseWords(o.reason, p.text, p.title)
-                toast(`${w.head}. ${w.why}`, { error: true })
-              } else if (o.kind === 'dropped') toast(`Not sent: ${dropWords(o.reason, p.title)}`, { error: true })
+                toast(`${w.head}. ${w.why}${again}`, { error: true })
+              } else if (o.kind === 'dropped') toast(`Not sent: ${dropWords(o.reason, p.title)}${again}`, { error: true })
               return
             }
-            if (a?.send === d.send && a.sent && d.outcome === 'delivered' && atOnce(a.sent) && leaveNow.current(a.placement, d.terminal)) {
-              toast(`Delivered to ${a.sent.title}`)
-              now.current = null
-              setAsking(null)
-            } else if (a?.send === d.send && a.sent) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
+            // While its send settles, the ask's outcome is the settling's to tell.
+            if (a?.send === d.send && a.sent && !a.settling) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
             else keepEarly(early.current, d.send, outcomeOf(d))
           })
         : null
@@ -233,7 +267,7 @@ export function SendHost({
       const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal : undefined
       const none = dfltTab !== undefined && valid(dfltTab) === null
       const preselect = req.dflt ? valid(dfltTab) : (valid(req.to) ?? valid(lastTo.current ?? undefined))
-      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, outcome: null, settle }
+      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, settling: false, outcome: null, settle }
       now.current = a
       setAsking(a)
       if (req.text !== undefined) return
@@ -267,7 +301,7 @@ export function SendHost({
     // Sent already: a second click sends nothing more.
     if (!a || a.text === null || !target || a.sent) return
     lastTo.current = terminal
-    const sent = { ...a, sent: target }
+    const sent = { ...a, sent: target, settling: true }
     now.current = sent
     setAsking(sent)
     session.call('agents.send', { terminal, text: a.text, placement: a.placement, ...(a.send ? { send: a.send } : {}) }).then(
@@ -275,14 +309,8 @@ export function SendHost({
         a.settle?.(null)
         // The id is the ask's at once: its outcome may come before the popover draws again.
         if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
-        const got = early.current.get(r.send)
-        early.current.delete(r.send)
-        if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
-          toast(`Delivered to ${target.title}`)
-          now.current = null
-          return setAsking(null)
-        }
-        update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
+        update(a.key, (x) => ({ ...x, send: r.send, settle: null }))
+        return settled(terminal).then(() => afterSettling(a.key, r.send, target.title, terminal, null))
       },
       (e: unknown) => {
         a.settle?.(failure(e, 'refused'))
@@ -290,6 +318,26 @@ export function SendHost({
         setAsking((x) => (x?.key === a.key ? null : x))
       },
     )
+  }
+
+  /**
+   * The popover's send has settled: a text its agent took at once, from a view in an overlay, closes the overlay and
+   * shows the tab; else the popover tells what became of it. A new tab opened for a text that did not go in is closed
+   * again.
+   */
+  const afterSettling = (key: number, send: string, title: string, terminal: number, opened: number | null) => {
+    const got = early.current.get(send)
+    early.current.delete(send)
+    if (got && got.kind !== 'delivered') closeOpened(opened)
+    const a = now.current
+    if (a?.key !== key) return
+    if (got?.kind === 'delivered' && leave(a.placement, terminal)) {
+      toast(`Delivered to ${title}`)
+      now.current = null
+      return setAsking(null)
+    }
+    now.current = { ...a, settling: false }
+    update(key, (x) => ({ ...x, settling: false, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
   }
 
   const label = (agent: string) => kinds.find((k) => k.agent === agent)?.label ?? agent
@@ -310,7 +358,7 @@ export function SendHost({
     if (!a || a.text === null || a.sent) return
     const kind = kinds.find((k) => k.agent === to.agent)
     const target: SendTarget = { terminal: -1, title: `the new ${label(to.agent)} tab`, mark: kind?.mark ?? '', status: 'starting' }
-    const sent = { ...a, sent: target }
+    const sent = { ...a, sent: target, settling: true }
     now.current = sent
     setAsking(sent)
     const fail = (e: unknown) => {
@@ -325,19 +373,14 @@ export function SendHost({
         (r) => {
           a.settle?.(null)
           if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
-          const got = early.current.get(r.send)
-          early.current.delete(r.send)
-          if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
-            toast(`Delivered to ${target.title}`)
-            now.current = null
-            return setAsking(null)
-          }
-          update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
+          update(a.key, (x) => ({ ...x, send: r.send, settle: null }))
+          return settled(terminal).then(() => afterSettling(a.key, r.send, target.title, terminal, terminal))
         },
         (e: unknown) => {
           a.settle?.(failure(e, 'refused'))
           if (a.send) void session.call('agents.cancel', { send: a.send }).catch(() => {})
-          toast(`Not sent to ${target.title}: ${why(e)}`, { error: true })
+          closeOpened(terminal)
+          toast(`Not sent to ${target.title}: ${why(e)}. The new tab is closed again.`, { error: true })
           setAsking((x) => (x?.key === a.key ? null : x))
         },
       )
@@ -354,46 +397,36 @@ export function SendHost({
       toast(`${plugin}: ${why(e)}`, { error: true })
       return
     }
-    const p = { title: '', text: got.text, told: false, placement, atOnce: false }
-    let opened = false
+    const p: Pressed = { title: '', text: got.text, told: false, placement, settling: true, opened: null }
     try {
       let terminal: number
-      let waiting = false
-      let held: SendTarget['why'] = null
       if (tab) {
         terminal = tab.terminal
         p.title = tab.title
-        // The person's draft, or the turn they just started, holds the text until it is sent or cleared, or ends.
-        held = tab.status === 'waiting' && heldByPerson(tab) ? tab.why : null
-        waiting = tab.status === 'waiting'
-        p.atOnce = atOnce(tab)
       } else if ('newTab' in to) {
         const n = to.newTab
         p.title = `the new ${label(n.agent)} tab`
         terminal = await openTab({ agent: n.agent, ...(n.model && n.model !== 'default' ? { model: n.model } : {}) })
-        opened = true
+        p.opened = terminal
       } else return
 
+      // Its outcomes are told from here on, by the outcomes' listener.
       keepEarly(pressed.current, got.send, p)
       await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
-      const early1 = early.current.get(got.send)
-      if (early1 && !p.told) {
-        early.current.delete(got.send)
-        pressed.current.delete(got.send)
-        if (early1.kind === 'delivered') {
-          toast(`Delivered to ${p.title}`)
-          if (p.atOnce) leave(placement, terminal)
-        } else toast(`Not sent to ${p.title}`, { error: true })
-      } else if (!p.told) {
-        // A waiting tab says its outcome soon; the person's draft or turn holds the text; the rest queue it.
-        if (held === 'waitingForDraft') toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
-        else if (held === 'waitingForTurn') toast(`Waiting for your turn in ${p.title}: the text goes in once the turn you started has ended`)
-        else if (!waiting) toast(`Queued for ${p.title}: it goes in once the agent waits`)
-      }
+      await settled(terminal)
+      p.settling = false
+      if (p.told) return
+      // Queued: the person's draft, or the turn they just started, holds it until it is sent or cleared, or ends.
+      const drawn = targetsNow.current.find((x) => x.terminal === terminal)
+      const held = drawn && heldByPerson(drawn) ? drawn.why : null
+      if (held === 'waitingForDraft') toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
+      else if (held === 'waitingForTurn') toast(`Waiting for your turn in ${p.title}: the text goes in once the turn you started has ended`)
+      else toast(`Queued for ${p.title}: it goes in once the agent waits`)
     } catch (e) {
       pressed.current.delete(got.send)
       void session.call('agents.cancel', { send: got.send }).catch(() => {})
-      toast(opened ? `Not sent to ${p.title}: ${why(e)}` : `Not sent: ${why(e)}`, { error: true })
+      closeOpened(p.opened)
+      toast(p.opened !== null ? `Not sent to ${p.title}: ${why(e)}. The new tab is closed again.` : `Not sent: ${why(e)}`, { error: true })
     }
   }
 

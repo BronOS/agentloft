@@ -33,17 +33,31 @@ const agent = (status: TabAgent['status']): TabAgent => ({ agent: 'claude', labe
 const TABS: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
 const project = { id: 'p1', name: 'harbor-api', color: 'blue' as const, open: true, folder: null }
 
+/** An answer the daemon gives to a call, before which it may tell the window events of its own (`hear`). */
+type Answering = (params: unknown, hear: (topic: string, d: unknown) => void) => unknown
+
+/**
+ * The daemon settling a send at once: it delivers or refuses it right after the send's answer, so the outcome comes
+ * before the answer to the window's next call (the queue's list, which the window asks for to know).
+ */
+const atOnce = (outcome: unknown): Answering => (_, hear) => (hear('agents.outcome', outcome), { queued: [] })
+
 function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kinds: SendKind[] = KINDS) {
+  // The window's calls, but the queue's lists it asks for after a send: those are in `settles`.
   const calls: { method: string; params: unknown }[] = []
+  const settles: unknown[] = []
   const handlers = new Map<string, (d: unknown) => void>()
   const client = { on: (topic: string, h: (d: unknown) => void) => (handlers.set(topic, h), () => handlers.delete(topic)) }
+  const hear = (topic: string, d: unknown) => handlers.get(topic)?.(d)
   const session = {
     client,
     onClient: () => () => {},
     call: (method: string, params: unknown) => {
-      calls.push({ method, params })
+      if (method === 'agents.queue') settles.push(params)
+      else calls.push({ method, params })
       const a = answers[method]
-      return a instanceof Error ? Promise.reject(a) : Promise.resolve(a ?? {})
+      const v = typeof a === 'function' ? (a as Answering)(params, hear) : a
+      return v instanceof Error ? Promise.reject(v) : Promise.resolve(v ?? {})
     },
   }
   const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], actions: null } as never)
@@ -65,7 +79,7 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
-  return { calls, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a), split: () => split! }
+  return { calls, settles, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a), split: () => split! }
 }
 const flush = () => act(async () => {})
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
@@ -360,15 +374,23 @@ describe('a new tab from the picker', () => {
 
 describe('the view’s Send to button', () => {
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {
-    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
     expect(r.calls).toEqual([
       { method: 'agents.sendText', params: { placement: 7 } },
       { method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } },
     ])
-    expect(toasts).toEqual([])
-    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
     expect(toasts).toEqual([{ text: 'Delivered to webhooks', error: false }])
+  })
+
+  it('to a waiting tab that did not take it at once: says it is queued, then tells the delivery', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    expect(r.settles).toEqual([{ terminal: 1 }])
+    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
+    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits', 'Delivered to webhooks'])
   })
 
   it('to a working tab: says it is queued', async () => {
@@ -396,12 +418,20 @@ describe('the view’s Send to button', () => {
   })
 
   it('a refusal is told with why', async () => {
-    const r = rig({ 'agents.sendText': { text: '/x', send: 's8' }, 'agents.send': { send: 's8' } })
+    const refused = atOnce({ send: 's8', terminal: 1, outcome: 'refused', reason: 'prefix' })
+    const r = rig({ 'agents.sendText': { text: '/x', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': refused })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
-    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'refused', reason: 'prefix' })
     expect(toasts).toHaveLength(1)
     expect(toasts[0]!.text).toContain('Refused')
     expect(toasts[0]!.error).toBe(true)
+  })
+
+  it('a refusal at once of a text for a working tab is told alone: it was never queued', async () => {
+    const refused = atOnce({ send: 's8', terminal: 3, outcome: 'refused', reason: 'prefix' })
+    const r = rig({ 'agents.sendText': { text: '/x', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': refused })
+    await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]!.text).toContain('Refused')
   })
 
   it('▾ opens the picker for the view with its default tab checked, past the page’s limit', async () => {
@@ -456,16 +486,38 @@ describe('what a page may ask', () => {
     ovl.append(frame)
     document.body.append(ovl)
     try {
+      const r = rig({ 'agents.send': { send: 's1' }, 'agents.queue': atOnce({ send: 's1', terminal: 1, outcome: 'delivered' }) })
+      act(() => void r.ask(7, { text: 'hello', to: 1 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+      await flush()
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+      expect(toasts.map((t) => t.text)).toEqual(['Delivered to webhooks'])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view in an overlay: a send the gate queued for a tab that showed waiting leaves the windows alone at its later delivery', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
       const r = rig({ 'agents.send': { send: 's1' } })
       act(() => void r.ask(7, { text: 'hello', to: 1 }))
       arm()
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
       await flush()
-      expect(hidden.n).toBe(0)
       r.emit('agents.outcome', { send: 's1', terminal: 1, outcome: 'delivered' })
-      expect(hidden.n).toBe(1)
-      expect(picks).toEqual([['p1', 1]])
-      expect(toasts.map((t) => t.text)).toEqual(['Delivered to webhooks'])
+      expect(hidden.n).toBe(0)
+      expect(picks).toEqual([])
+      expect(screen.getByRole('status').textContent).toContain('Delivered to webhooks')
     } finally {
       ovl.remove()
     }
@@ -504,15 +556,25 @@ describe('what a page may ask', () => {
     ovl.append(frame)
     document.body.append(ovl)
     try {
-      const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+      const answers: Record<string, unknown> = {
+        'agents.sendText': { text: 'notes', send: 's8' },
+        'agents.send': { send: 's8' },
+        'agents.queue': atOnce({ send: 's8', terminal: 1, outcome: 'delivered' }),
+      }
+      const r = rig(answers)
+      await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+      // Pressed for a working agent: its delivery comes later, and leaves the windows alone.
+      delete answers['agents.queue']
+      await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
+      r.emit('agents.outcome', { send: 's8', terminal: 3, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      // And so does a tab that showed waiting at the press but did not take the text at once.
       await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
       r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
       expect(hidden.n).toBe(1)
       expect(picks).toEqual([['p1', 1]])
-      // Pressed for a working agent: its delivery comes later, and leaves the windows alone.
-      await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
-      r.emit('agents.outcome', { send: 's8', terminal: 3, outcome: 'delivered' })
-      expect(hidden.n).toBe(1)
     } finally {
       ovl.remove()
     }
@@ -565,11 +627,31 @@ describe('what a page may ask', () => {
     }
   })
 
-  it('a new tab whose send fails is named in the toast and left open', async () => {
+  it('a new tab whose send fails is named in the toast and closed again', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
     await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
-    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
-    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no. The new tab is closed again.', error: true }])
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel', 'terminal.close'])
+    expect(r.calls.at(-1)!.params).toEqual({ terminal: 42 })
+  })
+
+  it('a new tab whose text is refused at once is closed again; one whose text waits stays', async () => {
+    const answers: Record<string, unknown> = {
+      'agents.sendText': { text: '/x', send: 's8' },
+      'terminal.open': { terminal: 42 },
+      'agents.send': { send: 's8' },
+      'agents.queue': atOnce({ send: 's8', terminal: 42, outcome: 'refused', reason: 'prefix' }),
+    }
+    const r = rig(answers)
+    await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
+    expect(r.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 42 } })
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]!.text).toContain('The new tab is closed again.')
+    // Refused later (here by a refusal heard after it settled): the tab is the person's by then.
+    delete answers['agents.queue']
+    await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
+    r.emit('agents.outcome', { send: 's8', terminal: 42, outcome: 'dropped', reason: 'cleared' })
+    expect(r.calls.filter((c) => c.method === 'terminal.close')).toHaveLength(1)
   })
 
   it('the picker’s new tab whose send fails cancels the minted send and names the tab', async () => {
@@ -580,8 +662,21 @@ describe('what a page may ask', () => {
     arm()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
     await flush()
-    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
-    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel', 'terminal.close'])
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no. The new tab is closed again.', error: true }])
+  })
+
+  it('the picker’s new tab whose text is refused at once is closed again', async () => {
+    const refused = atOnce({ send: 's5', terminal: 42, outcome: 'refused', reason: 'prefix' })
+    const r = rig({ 'agents.sendText': { text: '/x', send: 's5' }, 'terminal.open': { terminal: 42 }, 'agents.send': { send: 's5' }, 'agents.queue': refused })
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
+    await flush()
+    expect(r.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 42 } })
+    expect(screen.getByRole('status').textContent).toContain('Refused')
   })
 
   it('an ask closed while the backend is still giving its text cancels the text when it comes', async () => {
