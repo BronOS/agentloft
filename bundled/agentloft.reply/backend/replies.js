@@ -141,10 +141,13 @@ export class Replies {
 
   /**
    * What a page of the view at `placement`, in the window `client`, is given: the reply of its own terminal, read now.
-   * @param {Id} placement @param {number} [client]
+   * A page can ask before its agent is known (the backend started again and the agents lists have not come): it waits
+   * for it up to `waitMs`.
+   * @param {Id} placement @param {number} [client] @param {number} [waitMs]
    */
-  async forPage(placement, client) {
+  async forPage(placement, client, waitMs = 0) {
     const t = this.views.get(placement)
+    if (t !== undefined && !this.agents.has(t) && waitMs > 0) await this.whenKnown(t, waitMs)
     const a = t === undefined ? undefined : this.agents.get(t)
     if (t === undefined || !a) return { reply: null, label: null }
     const reply = await this.io.latestReply(t)

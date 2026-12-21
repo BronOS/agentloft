@@ -23,10 +23,12 @@ type Options = {
   projectsLater?: boolean
   /** The terminal's latest reply, read at each call. */
   reply?: () => { markdown: string; at: string; turnId: string }
+  /** The stores, by project and `app`: another backend's, to play this one started again. */
+  stores?: Map<string, Map<string, unknown>>
 }
 
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx({ open = [], later, kinds, projectsLater, reply }: Options = {}) {
+function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new Map() }: Options = {}) {
   const opened: unknown[] = []
   const read: unknown[] = []
   const holds: string[] = []
@@ -38,8 +40,7 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply }: Options = {}
     return v
   }
   const reg = { dispose() {} }
-  // Each project's store, in memory.
-  const stores = new Map<string, Map<string, unknown>>()
+  // Each project's store, and the app's, in memory.
   const store = (project: string) => {
     if (!stores.has(project)) stores.set(project, new Map())
     const m = stores.get(project)!
@@ -51,7 +52,7 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply }: Options = {}
   }
   const ctx = {
     log: { warn() {}, info() {} },
-    storage: { project: (id: string) => store(id) },
+    storage: { project: (id: string) => store(id), app: store('app') },
     lifecycle: { hold: (why: string) => counted((holds.push(why), Promise.resolve(reg))) },
     actions: {
       update: (action: string, state: unknown) => counted((updates.push({ action, state }), Promise.resolve())),
@@ -125,6 +126,18 @@ Deno.test({
 })
 
 Deno.test({
+  name: 'a page that asks before the backend, started again, knows its agent waits for it and gets the reply',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], later: { agents: [claude], ms: 20 } })
+    await plugin.activate(f.ctx as never)
+    const answer = await f.on.message({ get: true }, { placement: 'pl1' })
+    assert(answer.markdown === '**hi**' && answer.label === 'Claude', `answer: ${JSON.stringify(answer)}`)
+  },
+})
+
+Deno.test({
   name: 'a window list without the page (none attached yet) does not forget its terminal',
   sanitizeOps: false,
   fn: async () => {
@@ -150,6 +163,21 @@ Deno.test({
     // Its notes go to the agent it is the reply of, unless the person picks another.
     const to = (f.opened[0] as { sendTo?: unknown }).sendTo
     assert(JSON.stringify(to) === '{"terminal":7}', `sendTo: ${JSON.stringify(to)}`)
+  },
+})
+
+Deno.test({
+  name: 'a press whose agent is still not known after the wait tells the person, in plain words, and opens nothing',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx()
+    await plugin.activate(f.ctx as never)
+    let err: { code?: string; message?: string } | undefined
+    await Promise.resolve(f.on.press({ terminal: 7 }, {})).catch((e) => (err = e))
+    assert(f.opened.length === 0, `opened: ${JSON.stringify(f.opened)}`)
+    // The window shows a press's error as a notice: these words are what the person reads.
+    assert(err?.code === 'failed' && /not known yet/.test(err.message ?? '') && /again/.test(err.message ?? ''), String(err))
   },
 })
 
@@ -221,7 +249,7 @@ Deno.test({
       '```',
     ].join('\n')
     assert(text === want, `text: ${text}`)
-    const removed = await f.on.message({ notes: 'remove', index: 0 }, page)
+    const removed = await f.on.message({ notes: 'remove', note: after.notes[0] }, page)
     assert(removed.notes.length === 1 && removed.notes[0].text === 'And add a test.', JSON.stringify(removed))
   },
 })
@@ -328,5 +356,36 @@ Deno.test({
     assert((await f.on.message({ notes: 'get' }, one)).notes.length === 0, 'the first reply’s notes are cleared')
     const kept = (await f.on.message({ notes: 'get' }, two)).notes
     assert(kept.length === 1 && kept[0].text === 'On the second reply.', JSON.stringify(kept))
+  },
+})
+
+Deno.test({
+  name: 'a note keeps where its passage was selected, for the page to mark it there',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    const page = { placement: 'pl1' }
+    const after = await f.on.message({ notes: 'add', quote: 'hi', pos: 0, text: 'Why?' }, page)
+    assert(after.notes[0]?.pos === 0, JSON.stringify(after))
+  },
+})
+
+Deno.test({
+  name: 'a send delivered after the backend started again still clears the notes it carried',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    await f.on.message({ notes: 'add', text: 'Sent with it.' }, { placement: 'pl1' })
+    await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    assert(f.stores.get('p1')?.has('notes:7:t1'), 'the note is kept while the send waits')
+    // The backend stops and starts again; the outcome comes before it knows any agent.
+    const again = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], stores: f.stores })
+    await plugin.activate(again.ctx as never)
+    again.on.outcome({ id: 's1', terminal: 7, outcome: 'delivered', placement: 'pl1', view: 'reply' })
+    await settle()
+    await settle()
+    assert(!f.stores.get('p1')?.has('notes:7:t1'), `stored: ${JSON.stringify([...f.stores.get('p1') ?? []])}`)
   },
 })

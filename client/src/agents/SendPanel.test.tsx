@@ -29,6 +29,17 @@ describe('the targets', () => {
     expect((screen.getByRole('radio', { name: /triage/ }) as HTMLInputElement).disabled).toBe(true)
   })
 
+  it('the view’s default tab cannot take a text: no other agent is checked for the person, and Send waits for a pick', () => {
+    const onSend = vi.fn()
+    render(<SendPanel {...base} dflt={{ terminal: 3 }} preselect={3} onSend={onSend} />)
+    expect(screen.getAllByRole('radio').some((x) => (x as HTMLInputElement).checked)).toBe(false)
+    expect(screen.getByRole('radio', { name: /openapi types/ }).closest('label')!.textContent).toContain('this view’s tab')
+    expect(screen.getByText('openapi types can’t take a text now. Pick an agent to send to.')).toBeTruthy()
+    act(() => void vi.advanceTimersByTime(1000))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('says when each one would get the text', () => {
     render(<SendPanel {...base} />)
     expect(screen.getByRole('radio', { name: /rate limiter/ }).closest('label')!.textContent).toContain('waiting: goes in now')

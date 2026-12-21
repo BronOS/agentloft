@@ -21,11 +21,16 @@ pub fn read_reply(answer: Value) -> Option<LatestReply> {
 
 impl Agents {
     /// The tab's agent's latest reply, asked of its adapter (at most [`AGENT_REPLY_MS`]). None, without asking, for
-    /// a tab no adapter claims, with no session, whose adapter keeps no replies or is off where the agent runs.
+    /// a tab no adapter claims, with no session, whose adapter keeps no replies or is off where the agent runs, and
+    /// while a hook its adapter never took may have left that reply stale.
     pub fn latest_reply(&self, id: TerminalId) -> BoxFuture<'static, Result<Option<LatestReply>, WireError>> {
         let none = || async { Ok(None) }.boxed();
         let Some(w) = self.w() else { return none() };
-        let known = self.lock().tabs.get(&id).map(|t| (t.claim.clone(), t.project.clone()));
+        let known = match self.lock().tabs.get(&id) {
+            Some(t) if t.reply_stale => return none(),
+            Some(t) => Some((t.claim.clone(), t.project.clone())),
+            None => None,
+        };
         let Some((claim, project)) = known.or_else(|| Some((w.tabs.claim(id)?, w.tabs.project(id)?))) else {
             return none();
         };
@@ -74,6 +79,33 @@ mod tests {
         assert_eq!(read_reply(json!({"markdown": "x"})), None, "half a reply is none");
         let whole = read_reply(json!({"markdown": "**done**", "at": "2026-12-20T10:00:00Z", "turnId": "t1"}));
         assert_eq!(whole.map(|r| r.markdown), Some("**done**".to_string()));
+    }
+
+    /// A hook the adapter never took (dropped after its retry) may be the new prompt that would have cleared its reply:
+    /// until it reports waiting again (a turn's end, where it keeps a new reply), the reply it holds is not shown.
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_hook_hides_the_old_reply_until_the_next_waiting() {
+        let r = rig();
+        r.registry.add(replying("a.one", "one", &["p1"]));
+        let mut c = claim("a.one", "one");
+        c.session = SessionId::parse("s-1");
+        r.agents.started(T, 1, &c);
+        r.on_reply(|_| Act::Reply(Ok(json!({"markdown": "old", "at": "2026-12-20T10:00:00Z", "turnId": "t1"}))));
+        assert_eq!(r.agents.latest_reply(T).await.unwrap().map(|g| g.markdown).as_deref(), Some("old"));
+        r.on(|g| match g.event.as_str() {
+            "submit" => Act::Reply(Err(WireError::new(agentloft_protocol::ErrorCode::Failed, "busy elsewhere"))),
+            "stop" => Act::Reply(Ok(json!({"status": "waiting"}))),
+            _ => Act::Reply(Ok(json!({"status": "busy"}))),
+        });
+        r.agents.hook(T, None, crate::agents::test_rig::hook("submit", None));
+        r.until("dropped", |r| r.notes.lock().unwrap().iter().any(|(_, n)| n.contains("dropped after a retry"))).await;
+        assert_eq!(r.agents.latest_reply(T).await.unwrap(), None, "the old reply is not shown");
+        r.agents.hook(T, None, crate::agents::test_rig::hook("tool", None));
+        r.until("busy", |r| r.shows(1).0 == agentloft_protocol::AgentStatus::Busy).await;
+        assert_eq!(r.agents.latest_reply(T).await.unwrap(), None, "nor while the turn runs");
+        r.agents.hook(T, None, crate::agents::test_rig::hook("stop", None));
+        r.until("waiting", |r| r.shows(1).0 == agentloft_protocol::AgentStatus::Waiting).await;
+        assert!(r.agents.latest_reply(T).await.unwrap().is_some(), "the turn's end: its reply again");
     }
 
     #[tokio::test(start_paused = true)]

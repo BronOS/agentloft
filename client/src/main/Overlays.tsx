@@ -88,6 +88,11 @@ function hideStack(shown: number | null): void {
   if (shown !== null) focusTerminal(shown)
 }
 
+/** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
+export function hideOverlays(): void {
+  hideStack(state.shown)
+}
+
 /** Shows the top overlay again, with the keys: the overlay key, the mark. */
 function showStack(): void {
   const s = act(state.stack)

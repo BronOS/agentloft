@@ -215,8 +215,11 @@ ctx.views.onSendText('notes', () => composeNotes({ about: 'About: the latest rep
 await view.setSendTo(null) // no default: the button goes
 ```
 
-- `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model or
-  the agent's own default) in the view's project. When that tab has closed, the button opens the picker instead.
+- `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model its
+  adapter lists, or the agent's own default) in the view's project. When that tab has closed, the button opens the
+  picker instead.
+- Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
+  one is checked as at a first open and replaces the default; left out, the default stays.
 - `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
   the notes (`{ quote?, text }`) numbered inside a fence no note can close. Control characters other than tab and
   newline (a terminal's colour codes in a copied passage, say) are taken out of every part, so the gate never refuses

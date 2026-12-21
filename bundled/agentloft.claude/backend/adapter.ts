@@ -92,22 +92,28 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     }
   }
 
-  // The subagents whose question to the person is open, by terminal: the next tool of that subagent means it was
-  // answered, so the tab is busy again (a subagent's other events say nothing).
-  const asking = new Map<string, Set<string>>();
+  // Per terminal: whether the agent's own turn runs (undefined until a hook says), and the subagents whose question
+  // to the person is open. A subagent's tool after its own question means it was answered: once no question is open,
+  // the tab is busy again inside a turn and waiting outside one (a background subagent asked while the agent
+  // waited). The agent's Stop, Interrupt or next prompt closes every question. A subagent's other events say nothing.
+  const tabs = new Map<string, { inTurn?: boolean; asks: Set<string> }>();
   function afterQuestion(input: HookInput, answer: HookAnswer): HookAnswer {
-    const sub = subagentOf(input.payload);
-    if (sub === null) return answer;
     const key = String(input.terminal);
-    const open = asking.get(key);
-    if (answer.status === "needsYou") {
-      if (open) open.add(sub);
-      else asking.set(key, new Set([sub]));
+    let tab = tabs.get(key);
+    if (!tab) tabs.set(key, tab = { asks: new Set() });
+    const sub = subagentOf(input.payload);
+    if (sub === null) {
+      if (input.event === "UserPromptSubmit" || answer.status === "waiting") tab.asks.clear();
+      if (answer.status) tab.inTurn = answer.status !== "waiting";
       return answer;
     }
-    if (input.event === "PostToolUse" && open?.delete(sub)) {
-      if (open.size === 0) asking.delete(key);
-      return { status: "busy" };
+    if (answer.status === "needsYou") {
+      tab.asks.add(sub);
+      return answer;
+    }
+    if (input.event === "PostToolUse" && tab.asks.delete(sub)) {
+      if (tab.asks.size > 0) return {};
+      return { status: tab.inTurn === false ? "waiting" : "busy" };
     }
     return answer;
   }
@@ -125,7 +131,8 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     const p = input.payload as Record<string, unknown> | undefined;
     const sessionId = typeof p?.session_id === "string" ? p.session_id : input.sessionId ?? null;
     await ctx.storage.app.set("reply:" + input.terminal, ({ sessionId, reply } satisfies Kept) as unknown as Json);
-    await prune(ctx);
+    const live = await prune(ctx);
+    for (const t of tabs.keys()) if (!live.has(t)) tabs.delete(t);
   }
 
   return {
@@ -186,6 +193,8 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
     trusted: () => false,
 
     async latestReply(input: ReplyInput): Promise<LatestReply | null> {
+      // The reply's writes so far land first: a read right after a Stop sees its reply.
+      await writes;
       const e = await ctxOf().storage.app.get("reply:" + input.terminal);
       const kept = e?.value as unknown as Kept | undefined;
       if (!kept?.reply) return null;
@@ -208,8 +217,8 @@ export function turnEdge(input: HookInput): "start" | "end" | null {
   return input.event === "UserPromptSubmit" ? "start" : input.event === "Stop" ? "end" : null;
 }
 
-/** Drops the kept replies of terminals no agent runs in any more. */
-export async function prune(ctx: Ctx): Promise<void> {
+/** Drops the kept replies of terminals no agent runs in any more; answers the terminals agents run in. */
+export async function prune(ctx: Ctx): Promise<Set<string>> {
   const live = new Set((await ctx.agents.list()).map((a) => String(a.terminal)));
   let after: string | undefined;
   do {
@@ -219,4 +228,5 @@ export async function prune(ctx: Ctx): Promise<void> {
     }
     after = page.next;
   } while (after !== undefined);
+  return live;
 }

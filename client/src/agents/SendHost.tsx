@@ -5,9 +5,10 @@
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { PluginErrorCode, ProjectInfo, SendTo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useApp, why } from '../context.ts'
+import { HereContext, useApp, why } from '../context.ts'
+import { hideOverlays } from '../main/Overlays.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
 import { viewportHint } from '../terminal/TerminalView.tsx'
@@ -84,6 +85,9 @@ const within = (host: Element | null, node: ReactNode): ReactNode => (host ? cre
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
+/** Whether a text sent to this tab goes in at once: its agent waits, with no draft of the person's holding it. */
+const atOnce = (t: SendTarget): boolean => t.status === 'waiting' && t.why !== 'waitingForDraft'
+
 export function SendHost({
   project,
   tabs,
@@ -109,7 +113,24 @@ export function SendHost({
   useLayoutEffect(() => {
     now.current = asking
   })
+  const here = useContext(HereContext)
   const [opens] = useState(() => new Opens())
+  /**
+   * A send core made from a view in an overlay was delivered: the overlay closes and the agent's tab is shown, as the
+   * person's work there is done. Else nothing changes. Only for a send its agent took at once (see `atOnce`): one that
+   * waited behind a working agent or the person's draft is delivered later, when they may be doing something else.
+   */
+  const leave = (placement: number, terminal: number): boolean => {
+    if (!document.querySelector(`.vframe[data-placement="${placement}"]`)?.closest('dialog.ovl')) return false
+    hideOverlays()
+    if (project) here?.pick(project.id, terminal)
+    return true
+  }
+  // The outcomes' listener lives as long as the connection: it reads the window as it is now.
+  const leaveNow = useRef(leave)
+  useLayoutEffect(() => {
+    leaveNow.current = leave
+  })
   // The popover stays with the view that asked: while that view's frame is hidden (another tab is shown), so is it.
   const askedBy = asking?.placement ?? null
   const away = useSyncExternalStore(watchFrames, () => askedBy !== null && document.querySelector<HTMLElement>(`.vframe[data-placement="${askedBy}"]`)?.hidden === true)
@@ -141,7 +162,7 @@ export function SendHost({
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
   /** The sends of a view's button, by id: their outcomes are told in a toast. */
-  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean }>())
+  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean; placement: number; atOnce: boolean }>())
   /** The agent this window sent to last: the next ask preselects it. */
   const lastTo = useRef<number | null>(null)
 
@@ -166,14 +187,20 @@ export function SendHost({
               p.told = true
               pressed.current.delete(d.send)
               const o = outcomeOf(d)
-              if (o.kind === 'delivered') toast(`Delivered to ${p.title}`)
-              else if (o.kind === 'refused') {
+              if (o.kind === 'delivered') {
+                toast(`Delivered to ${p.title}`)
+                if (p.atOnce) leaveNow.current(p.placement, d.terminal)
+              } else if (o.kind === 'refused') {
                 const w = refuseWords(o.reason, p.text, p.title)
                 toast(`${w.head}. ${w.why}`, { error: true })
               } else if (o.kind === 'dropped') toast(`Not sent: ${dropWords(o.reason, p.title)}`, { error: true })
               return
             }
-            if (a?.send === d.send && a.sent) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
+            if (a?.send === d.send && a.sent && d.outcome === 'delivered' && atOnce(a.sent) && leaveNow.current(a.placement, d.terminal)) {
+              toast(`Delivered to ${a.sent.title}`)
+              now.current = null
+              setAsking(null)
+            } else if (a?.send === d.send && a.sent) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
             else keepEarly(early.current, d.send, outcomeOf(d))
           })
         : null
@@ -211,7 +238,11 @@ export function SendHost({
       setAsking(a)
       if (req.text !== undefined) return
       session.call('agents.sendText', { placement }).then(
-        (r) => update(key, (x) => ({ ...x, text: r.text, send: r.send })),
+        (r) => {
+          // The ask ended while the backend gave its text: the minted send is nobody's.
+          if (now.current?.key !== key) void session.call('agents.cancel', { send: r.send }).catch(() => {})
+          else update(key, (x) => ({ ...x, text: r.text, send: r.send }))
+        },
         (e: unknown) => {
           settle(failure(e, 'unavailable'))
           toast(`${plugin} gave no text: ${why(e)}`, { error: true })
@@ -233,7 +264,8 @@ export function SendHost({
   const onSend = (shown: Asking, terminal: number) => {
     const a = current(shown)
     const target = targets.find((x) => x.terminal === terminal)
-    if (!a || a.text === null || !target) return
+    // Sent already: a second click sends nothing more.
+    if (!a || a.text === null || !target || a.sent) return
     lastTo.current = terminal
     const sent = { ...a, sent: target }
     now.current = sent
@@ -245,6 +277,11 @@ export function SendHost({
         if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
         const got = early.current.get(r.send)
         early.current.delete(r.send)
+        if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
+          toast(`Delivered to ${target.title}`)
+          now.current = null
+          return setAsking(null)
+        }
         update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
       },
       (e: unknown) => {
@@ -290,11 +327,17 @@ export function SendHost({
           if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
           const got = early.current.get(r.send)
           early.current.delete(r.send)
+          if (got?.kind === 'delivered' && atOnce(target) && leave(a.placement, terminal)) {
+            toast(`Delivered to ${target.title}`)
+            now.current = null
+            return setAsking(null)
+          }
           update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
         },
         (e: unknown) => {
           a.settle?.(failure(e, 'refused'))
-          toast(`Not sent: ${why(e)}`, { error: true })
+          if (a.send) void session.call('agents.cancel', { send: a.send }).catch(() => {})
+          toast(`Not sent to ${target.title}: ${why(e)}`, { error: true })
           setAsking((x) => (x?.key === a.key ? null : x))
         },
       )
@@ -311,19 +354,24 @@ export function SendHost({
       toast(`${plugin}: ${why(e)}`, { error: true })
       return
     }
-    const p = { title: '', text: got.text, told: false }
+    const p = { title: '', text: got.text, told: false, placement, atOnce: false }
+    let opened = false
     try {
       let terminal: number
       let waiting = false
+      let draft = false
       if (tab) {
         terminal = tab.terminal
         p.title = tab.title
         // A tab with the person's draft holds the text until they send or clear it.
-        waiting = tab.status === 'waiting' && tab.why !== 'waitingForDraft'
+        draft = tab.status === 'waiting' && tab.why === 'waitingForDraft'
+        waiting = tab.status === 'waiting'
+        p.atOnce = atOnce(tab)
       } else if ('newTab' in to) {
         const n = to.newTab
         p.title = `the new ${label(n.agent)} tab`
         terminal = await openTab({ agent: n.agent, ...(n.model && n.model !== 'default' ? { model: n.model } : {}) })
+        opened = true
       } else return
 
       keepEarly(pressed.current, got.send, p)
@@ -332,13 +380,19 @@ export function SendHost({
       if (early1 && !p.told) {
         early.current.delete(got.send)
         pressed.current.delete(got.send)
-        if (early1.kind === 'delivered') toast(`Delivered to ${p.title}`)
-        else toast(`Not sent to ${p.title}`, { error: true })
-      } else if (!waiting && !p.told) toast(`Queued for ${p.title}: it goes in once the agent waits`)
+        if (early1.kind === 'delivered') {
+          toast(`Delivered to ${p.title}`)
+          if (p.atOnce) leave(placement, terminal)
+        } else toast(`Not sent to ${p.title}`, { error: true })
+      } else if (!p.told) {
+        // A waiting tab says its outcome soon; the tab with the person's draft holds the text; the rest queue it.
+        if (draft) toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
+        else if (!waiting) toast(`Queued for ${p.title}: it goes in once the agent waits`)
+      }
     } catch (e) {
       pressed.current.delete(got.send)
       void session.call('agents.cancel', { send: got.send }).catch(() => {})
-      toast(`Not sent: ${why(e)}`, { error: true })
+      toast(opened ? `Not sent to ${p.title}: ${why(e)}` : `Not sent: ${why(e)}`, { error: true })
     }
   }
 

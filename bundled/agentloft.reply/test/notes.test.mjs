@@ -36,8 +36,8 @@ test('notes are added, read and removed for one reply', { timeout: 2000 }, async
     { quote: 'the passage', text: 'Cap it.', at: at() },
     { text: 'On the whole reply', at: at() },
   ])
-  assert.deepEqual(await n.remove('p1', k, 0), [{ text: 'On the whole reply', at: at() }])
-  assert.deepEqual(await n.remove('p1', k, 0), [])
+  assert.deepEqual(await n.remove('p1', k, list[0]), [{ text: 'On the whole reply', at: at() }])
+  assert.deepEqual(await n.remove('p1', k, list[1]), [])
   // The last note gone: no key is left behind, in the store or its index.
   assert.equal(s.all.get('p1').has(k), false)
   assert.deepEqual(s.all.get('p1').get(INDEX), [])
@@ -101,13 +101,23 @@ test('notes added at once to the same reply are all kept', { timeout: 2000 }, as
   assert.equal((await n.get('p1', k)).length, 10)
 })
 
-test('removing a note that is not there is refused', { timeout: 2000 }, async () => {
-  const n = new Notes(stores().of, at)
+test('a note is removed by what it is, so another window’s change never removes the wrong one', { timeout: 2000 }, async () => {
+  let tick = 0
+  const n = new Notes(stores().of, () => `2026-12-20T12:00:0${tick++}.000Z`)
   const k = noteKey(7, 't1')
   await n.add('p1', k, { text: 'a' })
-  await assert.rejects(n.remove('p1', k, 1), { code: 'badParams' })
-  await assert.rejects(n.remove('p1', k, -1), { code: 'badParams' })
-  await assert.rejects(n.remove('p1', k, '0'), { code: 'badParams' })
+  await n.add('p1', k, { quote: 'q', text: 'b' })
+  // This window shows a, b, c and removes c (its third)...
+  const shown = await n.add('p1', k, { text: 'c' })
+  // ...after another window removed a.
+  await n.remove('p1', k, shown[0])
+  assert.deepEqual((await n.remove('p1', k, shown[2])).map((x) => x.text), ['b'])
+  // One already gone leaves the rest as they are; the quote is part of what a note is.
+  assert.deepEqual((await n.remove('p1', k, shown[2])).map((x) => x.text), ['b'])
+  assert.deepEqual((await n.remove('p1', k, { ...shown[1], quote: undefined })).map((x) => x.text), ['b'])
+  for (const bad of [1, '0', null, { text: 'b' }, { at: shown[1].at }]) {
+    await assert.rejects(n.remove('p1', k, bad), { code: 'badParams' }, JSON.stringify(bad))
+  }
 })
 
 test('dropping the notes a send carried keeps the ones added since, and a copy of a sent note added later', { timeout: 2000 }, async () => {
@@ -124,4 +134,26 @@ test('dropping the notes a send carried keeps the ones added since, and a copy o
   assert.deepEqual(await n.get('p1', k), left)
   assert.deepEqual(await n.drop('p1', k, left), [])
   assert.equal(s.all.get('p1').has(k), false)
+})
+
+test('a note and its quote keep no control character but tab and newline: a page is not trusted', { timeout: 2000 }, async () => {
+  const s = stores()
+  const n = new Notes(s.of, at)
+  const k = noteKey(7, 't1')
+  const list = await n.add('p1', k, { quote: 'the \u001b[31mbell\u0007\u009b', text: 'Line one\r\nline\ttwo\u007f\u0000\rthree' })
+  assert.deepEqual(list, [{ quote: 'the [31mbell', text: 'Line one\nline\ttwo\nthree', at: at() }])
+  await assert.rejects(n.add('p1', k, { text: '\u0007\u001b' }), { code: 'badParams', message: 'The note is empty.' })
+})
+
+test('a note keeps where its passage starts, a whole number, and only with a passage', { timeout: 2000 }, async () => {
+  const s = stores()
+  const n = new Notes(s.of, at)
+  const k = noteKey(7, 't1')
+  assert.deepEqual(await n.add('p1', k, { quote: 'is retried', pos: 24, text: 'Why?' }), [
+    { quote: 'is retried', pos: 24, text: 'Why?', at: at() },
+  ])
+  assert.deepEqual((await n.add('p1', k, { pos: 3, text: 'On the whole reply' }))[1], { text: 'On the whole reply', at: at() })
+  for (const pos of [-1, 1.5, '3', null]) {
+    await assert.rejects(n.add('p1', k, { quote: 'x', pos, text: 'y' }), { code: 'badParams' }, JSON.stringify(pos))
+  }
 })

@@ -184,7 +184,9 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   /** The row checked for the person, not by them; a new one arms Send again. */
   const [given, setGiven] = useState<string | null>(null)
   const firstTab = ordered.find((x) => canTake(x.status))?.terminal
-  const first = p.none
+  // The view's own tab is open but cannot take a text: no other agent is checked in its place.
+  const dfltStuck = dfltTab === null ? null : (ordered.find((x) => x.terminal === dfltTab && !canTake(x.status)) ?? null)
+  const first = p.none || dfltStuck
     ? null
     : dfltNew && kinds.some((k) => k.agent === dfltNew.agent)
       ? `new:${dfltNew.agent}`
@@ -373,7 +375,9 @@ export function SendPanel(p: SendPanelProps): ReactNode {
           <p id={`${id}-pick`} className="al-help sp-pick">
             {gone
               ? `${gone.title} can no longer take it. Pick an agent to send to.`
-              : p.none
+              : dfltStuck
+                ? `${dfltStuck.title} can’t take a text now. Pick an agent to send to.`
+                : p.none
                 ? 'This view’s tab is closed. Pick an agent to send to.'
                 : !p.targets.length
                   ? `No agent tab is open in ${p.project}: start one with a new tab.`
