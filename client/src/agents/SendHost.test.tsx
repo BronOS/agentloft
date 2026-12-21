@@ -6,7 +6,13 @@ import { tab } from '../../test/app.tsx'
 import { App, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import { keepEarly, SendHost, SendToAgent } from './SendHost.tsx'
+import { keepEarly, SendHost, SendSplit, SendToAgent, type SplitSend } from './SendHost.tsx'
+import type { SendKind } from './SendPanel.tsx'
+
+const toasts = vi.hoisted(() => [] as { text: string; error: boolean }[])
+vi.mock('../ui/toast.tsx', () => ({ toast: (text: string, o: { error?: boolean } = {}) => toasts.push({ text, error: !!o.error }) }))
+beforeEach(() => void (toasts.length = 0))
+const KINDS: SendKind[] = [{ agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] }]
 
 afterEach(cleanup)
 beforeEach(() => vi.useFakeTimers())
@@ -24,7 +30,7 @@ const agent = (status: TabAgent['status']): TabAgent => ({ agent: 'claude', labe
 const TABS: TabInfo[] = [tab(1, 'webhooks', { kind: 'agent', agent: agent('waiting') }), tab(2, 'zsh'), tab(3, 'rate limiter', { kind: 'agent', agent: agent('busy') })]
 const project = { id: 'p1', name: 'harbor-api', color: 'blue' as const, open: true, folder: null }
 
-function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS) {
+function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kinds: SendKind[] = KINDS) {
   const calls: { method: string; params: unknown }[] = []
   const handlers = new Map<string, (d: unknown) => void>()
   const client = { on: (topic: string, h: (d: unknown) => void) => (handlers.set(topic, h), () => handlers.delete(topic)) }
@@ -40,19 +46,21 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS) {
   const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], actions: null } as never)
   const value = { session, model, look: { theme: 'hearth', scheme: 'light' }, guest: false } as unknown as AppContext
   let ask: ((placement: number, plugin: string, a: { text?: string; to?: number }) => Promise<unknown>) | null = null
+  let split: SplitSend | null = null
   function Grab() {
     ask = useContext(SendToAgent)
+    split = useContext(SendSplit)
     return null
   }
   render(
     <App.Provider value={value}>
-      <SendHost project={project} tabs={tabs}>
+      <SendHost project={project} tabs={tabs} kinds={kinds}>
         <Grab />
       </SendHost>
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
-  return { calls, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a) }
+  return { calls, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a), split: () => split! }
 }
 const flush = () => act(async () => {})
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
@@ -293,5 +301,132 @@ describe('outcomes heard before their send’s answer', () => {
     for (let i = 0; i < 100; i++) keepEarly(m, `s${i}`, i)
     expect(m.size).toBe(32)
     expect(m.has('s99') && !m.has('s0')).toBe(true)
+  })
+})
+
+describe('a new tab from the picker', () => {
+  it('opens the agent’s tab in the project with the model chosen, then sends to it, and tells the outcome', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'terminal.open': { terminal: 42 }, 'agents.send': { send: 's5' } })
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Claude Code model' }), { target: { value: 'opus' } })
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
+    await flush()
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send'])
+    expect(r.calls[1]!.params).toMatchObject({ project: 'p1', launch: { kind: 'agent', agent: 'claude', model: 'opus' } })
+    expect(r.calls[2]!.params).toEqual({ terminal: 42, text: 'notes', placement: 7, send: 's5' })
+    r.emit('agents.outcome', { send: 's5', terminal: 42, outcome: 'delivered' })
+    expect(screen.getByRole('status').textContent).toContain('Delivered to')
+  })
+
+  it('a tab that does not open sends nothing and cancels the minted text', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'terminal.open': new ProtocolError('failed', 'nope') })
+    let heard: unknown = 'nothing'
+    act(() => void r.ask(7, {}).then((e) => (heard = e)))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
+    await flush()
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.cancel'])
+    expect(heard).toMatchObject({ code: 'failed' })
+  })
+})
+
+describe('the view’s Send to button', () => {
+  it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    expect(r.calls).toEqual([
+      { method: 'agents.sendText', params: { placement: 7 } },
+      { method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } },
+    ])
+    expect(toasts).toEqual([])
+    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+    expect(toasts).toEqual([{ text: 'Delivered to webhooks', error: false }])
+  })
+
+  it('to a working tab: says it is queued', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 3 } }))
+    expect(toasts).toEqual([{ text: 'Queued for rate limiter: it goes in once the agent waits', error: false }])
+  })
+
+  it('to a new tab: opens it, then sends to it', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'terminal.open': { terminal: 42 }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send'])
+    expect(r.calls[1]!.params).toMatchObject({ project: 'p1', launch: { kind: 'agent', agent: 'claude' } })
+    expect(r.calls[2]!.params).toEqual({ terminal: 42, text: 'notes', placement: 7, send: 's8' })
+    expect(toasts.map((t) => t.text)).toEqual(['Queued for the new Claude Code tab: it goes in once the agent waits'])
+  })
+
+  it('a backend with no text: toasts why, and sends nothing', async () => {
+    const r = rig({ 'agents.sendText': new ProtocolError('refused', 'Add a note first') })
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText'])
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]!.text).toContain('Add a note first')
+    expect(toasts[0]!.error).toBe(true)
+  })
+
+  it('a refusal is told with why', async () => {
+    const r = rig({ 'agents.sendText': { text: '/x', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'refused', reason: 'prefix' })
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]!.text).toContain('Refused')
+    expect(toasts[0]!.error).toBe(true)
+  })
+
+  it('▾ opens the picker for the view with its default tab checked, past the page’s limit', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
+    for (let i = 0; i < 6; i++) act(() => r.split().pick(7, 'Reply', { terminal: { terminal: 3 } }))
+    await flush()
+    expect((screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByRole('radio', { name: /rate limiter/ }).closest('label')!.textContent).toContain('this view’s tab')
+  })
+
+  it('its default tab gone: the picker opens with nothing checked', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
+    act(() => r.split().pick(7, 'Reply', { terminal: { terminal: 99 } }))
+    await flush()
+    expect(screen.getAllByRole('radio').some((x) => (x as HTMLInputElement).checked)).toBe(false)
+  })
+})
+
+describe('what a page may ask', () => {
+  it('a page cannot pass for the person: a sixth ask in a minute is limited even when it says it is theirs', async () => {
+    const r = rig({ 'agents.sendText': { text: 'x', send: 's1' } })
+    for (let i = 0; i < 5; i++) act(() => void r.ask(7, { text: 'hi' }))
+    let heard: unknown = 'nothing'
+    act(() => void r.ask(7, { text: 'hi', own: true } as never).then((e) => (heard = e)))
+    await flush()
+    expect(heard).toEqual({ code: 'limited' })
+  })
+
+  it('two clicks on Send to a new tab open one tab', async () => {
+    let opened = 0
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'agents.send': { send: 's5' } })
+    const call = r.calls
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    const send = screen.getByRole('button', { name: 'Send to a new Claude Code tab' })
+    fireEvent.click(send)
+    fireEvent.click(send)
+    await flush()
+    opened = call.filter((c) => c.method === 'terminal.open').length
+    expect(opened).toBe(1)
+  })
+
+  it('a tab with the person’s draft is told as queued', async () => {
+    const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
   })
 })

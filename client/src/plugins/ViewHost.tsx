@@ -21,6 +21,7 @@ import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
 import { SendToAgent } from '../agents/SendHost.tsx'
+import { SendSplitButton } from '../agents/SendSplit.tsx'
 import { fontFamily } from '../terminal/fonts.ts'
 import { giveFrameFocus } from './frameFocus.ts'
 
@@ -93,6 +94,7 @@ export function ViewHeader({
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
       {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
+      {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} /> : null}
       {extra}
       {closable && !guest ? (
         <button

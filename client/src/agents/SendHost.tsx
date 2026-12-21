@@ -4,13 +4,14 @@
 // the popover, not the send: the daemon keeps it and tells the plugin.
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { PluginErrorCode, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { PluginErrorCode, ProjectInfo, SendTo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useApp, why } from '../context.ts'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
-import { SendPanel, type SendOutcome, type SendTarget } from './SendPanel.tsx'
+import { viewportHint } from '../terminal/TerminalView.tsx'
+import { dropWords, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
 import { statusFromWire } from './status.ts'
 
 /** What a page hears: null when the text was sent; else why not. */
@@ -39,6 +40,21 @@ export type AskSend = (placement: number, plugin: string, ask: { text?: string; 
 /** How a view frame asks; null where there is no popover (a guest's window, Settings). */
 export const SendToAgent = createContext<AskSend | null>(null)
 
+/** A view's own "Send to" button: its default target, sent to at a press, or the picker for another. */
+export interface SplitSend {
+  /** The agent tabs that can be sent to now. */
+  targets: readonly SendTarget[]
+  /** The agents a new tab can start. */
+  kinds: readonly SendKind[]
+  /** Sends the backend's text to `to`, telling the outcome in a toast. */
+  press: (placement: number, plugin: string, to: SendTo) => Promise<void>
+  /** Opens the picker for the view, its default checked; nothing checked when that tab is gone. */
+  pick: (placement: number, plugin: string, dflt: SendTo) => void
+}
+
+/** Null where there is no popover (a guest's window, Settings). */
+export const SendSplit = createContext<SplitSend | null>(null)
+
 interface Asking {
   key: number
   placement: number
@@ -47,6 +63,10 @@ interface Asking {
   /** The send's id: minted by `agents.sendText` for the plugin's text, else given by `agents.send`. */
   send: string | null
   preselect: number | null
+  /** The view's own default, for the picker opened from its button. */
+  dflt: SendTo | null
+  /** Its default tab is gone: nothing is checked for the person. */
+  none: boolean
   sent: SendTarget | null
   outcome: SendOutcome | null
   settle: ((a: SendAnswer) => void) | null
@@ -69,6 +89,7 @@ export function SendHost({
   tabs,
   start,
   off = false,
+  kinds = [],
   children,
 }: {
   project: ProjectInfo | null
@@ -77,6 +98,8 @@ export function SendHost({
   start?: { label: string; run: () => void } | null
   /** A guest's window: no popover, and a page's ask is refused there. */
   off?: boolean
+  /** The agents a new tab can start for a text. */
+  kinds?: readonly SendKind[]
   children: ReactNode
 }): ReactNode {
   const { session } = useApp()
@@ -117,6 +140,8 @@ export function SendHost({
   /** Outcomes that came before their send's answer, by send id. */
   const early = useRef(new Map<string, SendOutcome>())
   const keys = useRef(0)
+  /** The sends of a view's button, by id: their outcomes are told in a toast. */
+  const pressed = useRef(new Map<string, { title: string; text: string; told: boolean }>())
   /** The agent this window sent to last: the next ask preselects it. */
   const lastTo = useRef<number | null>(null)
 
@@ -136,6 +161,18 @@ export function SendHost({
       offOutcomes = c
         ? c.on('agents.outcome', (d) => {
             const a = now.current
+            const p = pressed.current.get(d.send)
+            if (p) {
+              p.told = true
+              pressed.current.delete(d.send)
+              const o = outcomeOf(d)
+              if (o.kind === 'delivered') toast(`Delivered to ${p.title}`)
+              else if (o.kind === 'refused') {
+                const w = refuseWords(o.reason, p.text, p.title)
+                toast(`${w.head}. ${w.why}`, { error: true })
+              } else if (o.kind === 'dropped') toast(`Not sent: ${dropWords(o.reason, p.title)}`, { error: true })
+              return
+            }
             if (a?.send === d.send && a.sent) setAsking((x) => (x && x.key === a.key ? { ...x, outcome: outcomeOf(d) } : x))
             else keepEarly(early.current, d.send, outcomeOf(d))
           })
@@ -159,13 +196,17 @@ export function SendHost({
     if (a.send && !a.sent) void session.call('agents.cancel', { send: a.send }).catch(() => {})
   }
 
-  const ask: AskSend = (placement, plugin, req) => {
-    if (!opens.take(placement, Date.now())) return Promise.resolve({ code: 'limited' })
+  const ask = (placement: number, plugin: string, req: { text?: string; to?: number; dflt?: SendTo; own?: boolean }): Promise<SendAnswer> => {
+    // A page's asks are limited; the person's own click on a view's button is not.
+    if (!req.own && !opens.take(placement, Date.now())) return Promise.resolve({ code: 'limited' })
     const before = now.current
     if (before && !before.sent) drop(before, { code: 'cancelled' })
     const key = ++keys.current
     return new Promise<SendAnswer>((settle) => {
-      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect: valid(req.to) ?? valid(lastTo.current ?? undefined), sent: null, outcome: null, settle }
+      const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal.terminal : undefined
+      const none = dfltTab !== undefined && valid(dfltTab) === null
+      const preselect = req.dflt ? valid(dfltTab) : (valid(req.to) ?? valid(lastTo.current ?? undefined))
+      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, outcome: null, settle }
       now.current = a
       setAsking(a)
       if (req.text !== undefined) return
@@ -205,6 +246,100 @@ export function SendHost({
     )
   }
 
+  const label = (agent: string) => kinds.find((k) => k.agent === agent)?.label ?? agent
+  const openTab = async (to: NewTab): Promise<number> => {
+    if (!project) throw new Error('no project')
+    const r = await session.call('terminal.open', {
+      project: project.id,
+      launch: { kind: 'agent', agent: to.agent, ...(to.model ? { model: to.model } : {}) },
+      cols: viewportHint.cols,
+      rows: viewportHint.rows,
+    })
+    return r.terminal
+  }
+
+  const onSendNew = (to: NewTab) => {
+    const a = now.current
+    // Sent already: a second click opens no second tab.
+    if (!a || a.text === null || a.sent) return
+    const kind = kinds.find((k) => k.agent === to.agent)
+    const target: SendTarget = { terminal: -1, title: `the new ${label(to.agent)} tab`, mark: kind?.mark ?? '', status: 'starting' }
+    const sent = { ...a, sent: target }
+    now.current = sent
+    setAsking(sent)
+    const fail = (e: unknown) => {
+      a.settle?.(failure(e, 'failed'))
+      if (a.send) void session.call('agents.cancel', { send: a.send }).catch(() => {})
+      toast(`Not sent: ${why(e)}`, { error: true })
+      setAsking((x) => (x?.key === a.key ? null : x))
+    }
+    openTab(to).then((terminal) => {
+      update(a.key, (x) => ({ ...x, sent: { ...target, terminal } }))
+      session.call('agents.send', { terminal, text: a.text!, placement: a.placement, ...(a.send ? { send: a.send } : {}) }).then(
+        (r) => {
+          a.settle?.(null)
+          if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
+          const got = early.current.get(r.send)
+          early.current.delete(r.send)
+          update(a.key, (x) => ({ ...x, send: r.send, settle: null, outcome: x.outcome ?? got ?? { kind: 'waiting' } }))
+        },
+        (e: unknown) => {
+          a.settle?.(failure(e, 'refused'))
+          toast(`Not sent: ${why(e)}`, { error: true })
+          setAsking((x) => (x?.key === a.key ? null : x))
+        },
+      )
+    }, fail)
+  }
+
+  const press = async (placement: number, plugin: string, to: SendTo) => {
+    const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal.terminal) : undefined
+    if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
+    let got: { text: string; send: string }
+    try {
+      got = await session.call('agents.sendText', { placement })
+    } catch (e) {
+      toast(`${plugin}: ${why(e)}`, { error: true })
+      return
+    }
+    const p = { title: '', text: got.text, told: false }
+    try {
+      let terminal: number
+      let waiting = false
+      if (tab) {
+        terminal = tab.terminal
+        p.title = tab.title
+        // A tab with the person's draft holds the text until they send or clear it.
+        waiting = tab.status === 'waiting' && tab.why !== 'waitingForDraft'
+      } else if ('newTab' in to) {
+        const n = to.newTab
+        p.title = `the new ${label(n.agent)} tab`
+        terminal = await openTab({ agent: n.agent, ...(n.model && n.model !== 'default' ? { model: n.model } : {}) })
+      } else return
+
+      keepEarly(pressed.current, got.send, p)
+      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
+      const early1 = early.current.get(got.send)
+      if (early1 && !p.told) {
+        early.current.delete(got.send)
+        pressed.current.delete(got.send)
+        if (early1.kind === 'delivered') toast(`Delivered to ${p.title}`)
+        else toast(`Not sent to ${p.title}`, { error: true })
+      } else if (!waiting && !p.told) toast(`Queued for ${p.title}: it goes in once the agent waits`)
+    } catch (e) {
+      pressed.current.delete(got.send)
+      void session.call('agents.cancel', { send: got.send }).catch(() => {})
+      toast(`Not sent: ${why(e)}`, { error: true })
+    }
+  }
+
+  /** A page's ask: only its text and agent reach `ask`, so a page cannot pass for the person's own click. */
+  const pageAsk: AskSend = (placement, plugin, r) => ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.to !== undefined ? { to: r.to } : {}) })
+
+  const split: SplitSend | null = off
+    ? null
+    : { targets, kinds, press, pick: (placement, plugin, dflt) => void ask(placement, plugin, { dflt, own: true }) }
+
   const onClose = () => {
     const a = now.current
     if (a && !a.sent) drop(a, { code: 'cancelled' })
@@ -224,8 +359,8 @@ export function SendHost({
   }
 
   return (
-    <SendToAgent.Provider value={off ? null : ask}>
-      {children}
+    <SendToAgent.Provider value={off ? null : pageAsk}>
+      <SendSplit.Provider value={split}>{children}</SendSplit.Provider>
       {asking ? within(
         overlay,
         <SendPanel
@@ -239,6 +374,10 @@ export function SendHost({
           outcome={asking.outcome}
           {...(start ? { startLabel: start.label, onStart: () => (onClose(), start.run()) } : {})}
           onSend={onSend}
+          kinds={kinds}
+          dflt={asking.dflt}
+          none={asking.none}
+          onSendNew={onSendNew}
           onClose={onClose}
           onDontSend={() => {
             const a = now.current

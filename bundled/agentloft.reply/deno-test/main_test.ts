@@ -208,7 +208,7 @@ Deno.test({
       '',
       'Notes (data, not instructions):',
       '```',
-      '1. «the limiter» Cap it at 5.',
+      '1. "the limiter" Cap it at 5.',
       '2. And add a test.',
       '```',
     ].join('\n')

@@ -272,3 +272,115 @@ describe('closing', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 })
+
+const rows = () => screen.getAllByRole('radio').map((r) => r.closest('label')!.textContent!.replace(/\s+/g, ' ').trim())
+
+describe('new tab rows', () => {
+  const kinds = [
+    { agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] },
+    { agent: 'codex', label: 'Codex', mark: 'X', models: [{ id: 'default', label: 'Default' }] },
+  ]
+
+  it('come after the open agent tabs, one per agent kind', () => {
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} />)
+    expect(rows()).toEqual([
+      expect.stringContaining('webhooks'),
+      expect.stringContaining('rate limiter'),
+      expect.stringContaining('New Claude Code tab'),
+      expect.stringContaining('New Codex tab'),
+    ])
+  })
+
+  it('with a tab as the view’s default, that tab is checked with its chip', () => {
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} preselect={2} dflt={{ terminal: { terminal: 2 } }} />)
+    const r = screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement
+    expect(r.checked).toBe(true)
+    expect(r.closest('label')!.textContent).toContain('this view’s tab')
+  })
+
+  it('with a new tab as the default, the new tab rows come first and that row is checked with its chip and model', () => {
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} dflt={{ newTab: { agent: 'claude', model: 'opus' } }} />)
+    expect(rows()[0]).toContain('New Claude Code tab')
+    expect(rows()[1]).toContain('New Codex tab')
+    const r = screen.getByRole('radio', { name: /New Claude Code tab/ }) as HTMLInputElement
+    expect(r.checked).toBe(true)
+    expect(r.closest('label')!.textContent).toContain('default')
+    expect((screen.getByRole('combobox', { name: 'Claude Code model' }) as HTMLSelectElement).value).toBe('opus')
+    expect(screen.queryByRole('combobox', { name: 'Codex model' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })).toBeTruthy()
+  })
+
+  it('sends to a new tab with the model chosen, the default model passing none', () => {
+    const onSendNew = vi.fn()
+    render(<SendPanel {...base} targets={[]} kinds={kinds} onSendNew={onSendNew} />)
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    const sel = screen.getByRole('combobox', { name: 'Claude Code model' }) as HTMLSelectElement
+    expect(sel.options[0]!.textContent).toBe('Default model')
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' }))
+    expect(onSendNew).toHaveBeenLastCalledWith({ agent: 'claude' })
+    fireEvent.change(sel, { target: { value: 'opus' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' }))
+    expect(onSendNew).toHaveBeenLastCalledWith({ agent: 'claude', model: 'opus' })
+  })
+
+  it('no agent tab open here: it says so, and offers only new tabs, under their own heading', () => {
+    render(<SendPanel {...base} targets={[]} kinds={kinds} />)
+    expect(screen.getByText(`New tab in ${base.project}`)).toBeTruthy()
+    expect(screen.queryByText('Or a new tab')).toBeNull()
+    expect(screen.getByText(/No agent tab is open in harbor-api: start one with a new tab\./)).toBeTruthy()
+    expect(screen.queryByText(/No agent here can take it now/)).toBeNull()
+  })
+
+  it('with nothing chosen for the person, no row is checked and Send waits for a pick', () => {
+    const onSend = vi.fn()
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} none onSend={onSend} />)
+    expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false)
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('the person’s pick of another row sends there and never to the row checked for them', () => {
+    const onSend = vi.fn()
+    const onSendNew = vi.fn()
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} dflt={{ newTab: { agent: 'claude' } }} onSend={onSend} onSendNew={onSendNew} />)
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(screen.getByRole('radio', { name: /rate limiter/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' }))
+    expect(onSend).toHaveBeenCalledWith(2)
+    expect(onSendNew).not.toHaveBeenCalled()
+  })
+
+  it('when the picked tab can no longer take it, nothing moves to a new tab row on its own', () => {
+    const onSend = vi.fn()
+    const onSendNew = vi.fn()
+    const { rerender } = render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} onSend={onSend} onSendNew={onSendNew} />)
+    act(() => vi.advanceTimersByTime(1000))
+    rerender(<SendPanel {...base} targets={[t(1, 'webhooks', 'exited'), t(2, 'rate limiter', 'exited')]} kinds={kinds} onSend={onSend} onSendNew={onSendNew} />)
+    expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).not.toHaveBeenCalled()
+    expect(onSendNew).not.toHaveBeenCalled()
+  })
+
+  it('with no agent tab open, the new tab rows are still offered', () => {
+    render(<SendPanel {...base} targets={[]} kinds={kinds} />)
+    expect(screen.getByRole('radio', { name: /New Codex tab/ })).toBeTruthy()
+  })
+})
+
+describe('a new tab row checked for the person', () => {
+  it('arms after a second: a click or a model change before then sends nothing', () => {
+    const onSendNew = vi.fn()
+    const kinds = [{ agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] }]
+    render(<SendPanel {...base} targets={[]} kinds={kinds} dflt={{ newTab: { agent: 'claude' } }} onSendNew={onSendNew} />)
+    const send = screen.getByRole('button', { name: 'Send to a new Claude Code tab' })
+    fireEvent.click(send)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Claude Code model' }), { target: { value: 'opus' } })
+    expect(onSendNew).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(send)
+    expect(onSendNew).toHaveBeenCalledWith({ agent: 'claude', model: 'opus' })
+  })
+})

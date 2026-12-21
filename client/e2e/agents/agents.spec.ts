@@ -73,9 +73,10 @@ test('a page’s Send to agent opens the popover without taking the keys, and cl
   const pop = page.getByRole('dialog', { name: 'Send to an agent' })
   await expect(pop).toBeVisible()
   await expect(pop.getByRole('region', { name: 'The text from Send page' })).toHaveText('hello from the page')
-  await expect(pop).toContainText('No agent in harbor to send it to')
-  // The first agent that can start here: QA's, which has no menu entry, not the default Claude Code entry with no plugin.
-  await expect(pop.getByRole('button', { name: 'Start QA stand-in' })).toBeVisible()
+  // No agent tab here: it offers a new tab of each agent an adapter offers here, QA's, and no Claude Code with no plugin.
+  await expect(pop).toContainText('No agent tab is open in harbor: start one with a new tab.')
+  await expect(pop.getByRole('radio', { name: /New QA stand-in tab/ })).toBeVisible()
+  await expect(pop.getByRole('radio', { name: /New Claude Code tab/ })).toHaveCount(0)
   // Shown without taking the focus: a key meant for the window or a terminal cannot reach Send.
   expect(await page.evaluate(() => !!document.activeElement?.closest('.sendpop'))).toBe(false)
   await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
