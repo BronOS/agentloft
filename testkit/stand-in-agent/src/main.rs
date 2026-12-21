@@ -60,6 +60,8 @@ struct Agent {
     line: String,
     busy: Busy,
     queued: Vec<String>,
+    /// Codex's SessionStart, held until the first prompt starts a turn (its source).
+    start_pending: Option<&'static str>,
 }
 
 fn main() {
@@ -214,11 +216,17 @@ impl Agent {
             line: String::new(),
             busy: Busy::Idle,
             queued: Vec::new(),
+            start_pending: None,
         };
         term::raw();
         agent.banner(resumed);
         let source = if resumed { "resume" } else { "startup" };
-        agent.hook(Event::Start, json!({ "source": source }));
+        // Codex runs its SessionStart hooks only when the first prompt starts a turn, never at launch.
+        if matches!(agent.a.persona, Persona::Codex) {
+            agent.start_pending = Some(source);
+        } else {
+            agent.hook(Event::Start, json!({ "source": source }));
+        }
         agent.prompt();
         if let Some(p) = agent.a.prompt.clone() {
             agent.submit(p);
@@ -536,6 +544,9 @@ impl Agent {
         }
         if let Err(e) = self.session.add_turn(&line) {
             eprintln!("{e}");
+        }
+        if let Some(source) = self.start_pending.take() {
+            self.hook(Event::Start, json!({ "source": source }));
         }
         self.hook(Event::Submit, json!({ "prompt": line }));
         if turn.ask {

@@ -406,6 +406,39 @@ fn codex_runs_only_trusted_hooks_and_strips_tokens() {
 }
 
 #[test]
+fn codex_runs_session_start_only_with_the_first_prompt() {
+    let t = Tmp::new("codexstart");
+    let home = t.0.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let out = t.0.join("hooks.txt");
+    let cmd = format!("cat >> '{}'; echo >> '{}'", out.display(), out.display());
+    let entry = json!([{"hooks": [{"type": "command", "command": cmd}]}]);
+    let names = ["SessionStart", "UserPromptSubmit", "Stop"];
+    let hooks: serde_json::Map<String, serde_json::Value> =
+        names.iter().map(|n| (n.to_string(), entry.clone())).collect();
+    fs::write(home.join("hooks.json"), json!({ "hooks": hooks }).to_string()).unwrap();
+    let state: String = ["session_start", "user_prompt_submit", "stop"]
+        .iter()
+        .map(|e| format!("[hooks.state.\"{}/hooks.json:{e}:0:0\"]\ntrusted_hash = \"h\"\n", home.display()))
+        .collect();
+    fs::write(home.join("config.toml"), state).unwrap();
+    let mut p = Pty::start(&["--as", "codex", "--max-secs", "20"], &[("CODEX_HOME", &home)], &t.0);
+    p.until("> ");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(events(&out).is_empty(), "no hook before the first prompt: {:?}", events(&out));
+    p.send(b"one\r");
+    p.until("echo: one");
+    p.send(b"two\r");
+    p.until("echo: two");
+    let got = until_lines(&out, 5);
+    let got: Vec<String> = got
+        .iter()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["hook_event_name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(got, ["SessionStart", "UserPromptSubmit", "Stop", "UserPromptSubmit", "Stop"]);
+}
+
+#[test]
 fn direct_lists_its_skills_and_home() {
     let t = Tmp::new("direct");
     let skills = t.0.join("skills");

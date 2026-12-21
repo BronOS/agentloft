@@ -115,6 +115,11 @@ pub struct AdapterLaunch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub home_files: Option<Vec<HomeFile>>,
+    /// The agent runs no hook before its first prompt: until its first report, core shows it waiting once its terminal
+    /// has bracketed paste on (its prompt is up), so a text sent at once goes in as that prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quiet_until_prompt: Option<bool>,
 }
 
 /// `agent.hook`: one hook of an agent this adapter claims. Its terminal comes from the caller's credential.

@@ -23,8 +23,9 @@ fn precedence_follows_its_eight_rules() {
         silent: true,
         core_busy: true,
         report: Some(Waiting),
+        prompt_up: true,
     };
-    let rules: [(&str, Facts, AgentStatus, Option<AgentNote>); 11] = [
+    let rules: [(&str, Facts, AgentStatus, Option<AgentNote>); 12] = [
         ("ended", all, Exited, None),
         ("resuming", Facts { ended: false, ..all }, Starting, Some(AgentNote::Resuming)),
         ("not claimed", Facts { ended: false, resuming: false, ..all }, Unknown, Some(AgentNote::NoAdapter)),
@@ -55,6 +56,7 @@ fn precedence_follows_its_eight_rules() {
         ),
         ("core busy", Facts { claimed: true, report: Some(Waiting), core_busy: true, ..Facts::default() }, Busy, None),
         ("report", Facts { claimed: true, report: Some(NeedsYou), ..Facts::default() }, NeedsYou, None),
+        ("a quiet run's prompt is up", Facts { claimed: true, prompt_up: true, ..Facts::default() }, Waiting, None),
         ("before the first report", Facts { claimed: true, ..Facts::default() }, Starting, None),
     ];
     for (rule, facts, status, why) in rules {
@@ -176,6 +178,43 @@ async fn no_report_in_time_shows_unknown() {
     r.on(|_| Act::Reply(Ok(json!({"status": "needsYou"}))));
     r.agents.hook(T, None, hook("Notification", None));
     r.until("needsYou", |r| r.shows(1).0 == AgentStatus::NeedsYou).await;
+}
+
+/// A run that runs no hook before its first prompt shows starting until its terminal has bracketed paste on, then
+/// waiting from core (so the gate may deliver the first text), never "no status yet", until its adapter reports.
+#[tokio::test(start_paused = true)]
+async fn a_quiet_run_waits_once_its_prompt_is_up() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let r = rig();
+    r.agents.started_with(T, 1, &claim("a.one", "one"), true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(r.shows(1), (AgentStatus::Starting, None), "its prompt is not up yet");
+    r.paste.store(true, SeqCst);
+    r.until("waiting", |r| r.shows(1) == (AgentStatus::Waiting, None)).await;
+    let last = r.gate.reports.lock().unwrap().last().cloned();
+    assert_eq!(last, Some((T, 1, Effective { status: AgentStatus::Waiting, adapter_report: false })));
+    tokio::time::sleep(NO_STATUS + Duration::from_secs(1)).await;
+    assert_eq!(r.shows(1), (AgentStatus::Waiting, None), "never no status yet once its prompt is up");
+    r.on(|_| Act::Reply(Ok(json!({"status": "busy"}))));
+    r.agents.hook(T, None, hook("UserPromptSubmit", None));
+    r.until("busy", |r| r.shows(1) == (AgentStatus::Busy, None)).await;
+}
+
+/// A quiet run whose prompt never comes up has no status in time, as any run; a run that runs its hooks from its start
+/// shows starting until its first report, whatever its terminal does.
+#[tokio::test(start_paused = true)]
+async fn only_a_quiet_run_waits_on_its_prompt() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let r = rig();
+    r.agents.started_with(T, 1, &claim("a.one", "one"), true);
+    tokio::time::sleep(NO_STATUS + Duration::from_secs(1)).await;
+    assert_eq!(r.shows(1), (AgentStatus::Unknown, Some(AgentNote::NoStatusYet)));
+    r.paste.store(true, SeqCst);
+    r.until("waiting once its prompt is up", |r| r.shows(1) == (AgentStatus::Waiting, None)).await;
+    let loud = TerminalId(2);
+    r.agents.started(loud, 1, &claim("a.one", "one"));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(r.shows(2), (AgentStatus::Starting, None));
 }
 
 /// Turned off where its agent runs: its hooks and texts go, and its backend is no longer held for the agent.

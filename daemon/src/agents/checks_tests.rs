@@ -221,6 +221,7 @@ fn launch_refuses_a_session_id_of_another_shape() {
         session_id: Some(session.into()),
         title: Some("t".into()),
         home_files: None,
+        quiet_until_prompt: None,
     };
     for bad in ["-x", "", "a b", "../up", &"a".repeat(129)] {
         assert_eq!(launch(reply(bad), &w.grant()), Err(Refusal::SessionId), "{bad:?}");
@@ -228,6 +229,9 @@ fn launch_refuses_a_session_id_of_another_shape() {
     let ok = launch(reply("3f1c-9a.b_c"), &w.grant()).unwrap();
     assert_eq!(ok.session.as_ref().map(|s| s.as_str()), Some("3f1c-9a.b_c"));
     assert_eq!(ok.title.as_deref(), Some("t"));
+    assert!(!ok.quiet, "an agent runs its hooks from its start unless its adapter says otherwise");
+    let quiet = launch(AdapterLaunch { quiet_until_prompt: Some(true), ..reply("s") }, &w.grant()).unwrap();
+    assert!(quiet.quiet);
     assert_eq!(resume_session("-rm"), Err(Refusal::SessionId), "never a flag on resume");
     assert!(resume_session("abc").is_ok());
 }

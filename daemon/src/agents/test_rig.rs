@@ -143,6 +143,8 @@ pub struct Rig {
     pub on_reply: Arc<Mutex<OnReply>>,
     /// The data folder.
     pub data: Arc<tempfile::TempDir>,
+    /// Whether every tab's terminal has bracketed paste on.
+    pub paste: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Adapters `a.one` (agent `one`) and `a.two` (agent `two`), on in `p1`; each answers a hook `{}` until told
@@ -184,7 +186,8 @@ pub fn rig() -> Rig {
     let (tabs, gate) = (Arc::new(FakeTabs::default()), Arc::new(FakeGate::default()));
     let notes: Arc<Mutex<Vec<(PluginId, String)>>> = Arc::default();
     let agents = Arc::new(Agents::default());
-    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply, data };
+    let paste = Arc::default();
+    let rig = Rig { agents, sup, launch, registry, tabs, gate, notes, got, on_hook, on_reply, data, paste };
     rig.wire_into(&rig.agents);
     rig
 }
@@ -203,6 +206,10 @@ impl Rig {
             note: Arc::new(move |p, t| log.lock().unwrap().push((p.clone(), t.to_string()))),
             no_status: NO_STATUS,
             hook_wait: HOOK_WAIT,
+            paste_on: {
+                let paste = self.paste.clone();
+                Arc::new(move |_, _| paste.load(std::sync::atomic::Ordering::SeqCst))
+            },
         });
     }
 

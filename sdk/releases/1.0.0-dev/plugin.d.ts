@@ -1115,6 +1115,11 @@ export interface AdapterLaunch {
     readonly sessionId?: string;
     readonly title?: string;
     readonly homeFiles?: readonly HomeFile[];
+    /**
+     * The agent runs no hook before its first prompt: until its first report, agentloft shows it waiting once its
+     * terminal has bracketed paste on (its prompt is up), so a text sent at once goes in as that prompt.
+     */
+    readonly quietUntilPrompt?: boolean;
 }
 /** One hook of an agent this adapter started. */
 export interface HookInput {

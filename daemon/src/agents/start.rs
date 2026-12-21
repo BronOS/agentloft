@@ -234,6 +234,8 @@ pub struct Prepared {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
     pub session: Option<SessionId>,
+    /// The agent runs no hook before its first prompt.
+    pub quiet: bool,
 }
 
 /// What `launch` (no session) or `resume` (its session) is told: never a model or an effort on a resume.
@@ -323,7 +325,7 @@ pub async fn prepare(
         .map_err(|e| Refused::Unavailable(e.words()))?;
         env.push((built.env, built.path.to_string_lossy().into_owned()));
     }
-    Ok(Prepared { argv: checked.argv, env, session })
+    Ok(Prepared { argv: checked.argv, env, session, quiet: checked.quiet })
 }
 
 /// What the process table says of a pid's start.
@@ -586,7 +588,7 @@ pub async fn start_run(
     // The status hears of the run before its exit is watched, so a run that ends at once is seen ended.
     let claim = row.claim();
     if let Some(claim) = &claim {
-        state.agents.started(id, run, claim);
+        state.agents.started_with(id, run, claim, prepared.quiet);
     }
     if let Err(e) = state.register(live) {
         if claim.is_some() {

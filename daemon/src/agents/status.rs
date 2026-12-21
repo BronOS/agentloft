@@ -20,6 +20,9 @@ use crate::access::Resolved;
 use crate::plugins::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry};
 use crate::ports::{Model, Records};
 
+/// How often a quiet run's terminal is looked at until its prompt is up.
+const PROMPT_POLL: Duration = Duration::from_millis(100);
+
 /// How an adapter's backend is doing, as its agents' status shows it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Readiness {
@@ -51,6 +54,8 @@ pub struct Facts {
     pub core_busy: bool,
     /// The adapter's last report.
     pub report: Option<AgentStatus>,
+    /// A run that runs no hook before its first prompt has its prompt up (its terminal has bracketed paste on).
+    pub prompt_up: bool,
 }
 
 /// What a tab shows, and whether it is the adapter's own report (which re-arms the gate).
@@ -90,6 +95,8 @@ pub fn precedence(f: &Facts) -> Shown {
     }
     match f.report {
         Some(status) => Shown { status, why: None, adapter_report: true },
+        // An agent that says nothing before its first prompt waits for it once the prompt is up.
+        None if f.prompt_up => core(AgentStatus::Waiting, None),
         None => core(AgentStatus::Starting, None),
     }
 }
@@ -184,6 +191,8 @@ pub struct AgentsWiring {
     pub note: Note,
     /// How long after its spawn a run with no report shows `unknown`.
     pub no_status: Duration,
+    /// Whether tab `id`'s run `run` has bracketed paste on: a quiet run's prompt is up.
+    pub paste_on: Arc<dyn Fn(TerminalId, u32) -> bool + Send + Sync>,
     /// Core's own limit on one hook's call to the adapter.
     pub hook_wait: Duration,
 }
@@ -203,6 +212,10 @@ pub(super) struct Tab {
     pub(super) core_busy: bool,
     pub(super) ended: bool,
     pub(super) timed_out: bool,
+    /// The run runs no hook before its first prompt (its adapter said so at launch or resume).
+    pub(super) quiet: bool,
+    /// A quiet run's prompt came up.
+    pub(super) prompt_up: bool,
     pub(super) replaying: bool,
     /// A replayed answer said busy: when its hook arrived. The replay's end tells the gate so, before what the tab
     /// shows.
@@ -253,9 +266,10 @@ impl Inner {
             claimed: true,
             adapter: self.readiness(&tab.key, &tab.project),
             replaying: tab.replaying,
-            silent: tab.timed_out && tab.report.is_none(),
+            silent: tab.timed_out && tab.report.is_none() && !tab.prompt_up,
             core_busy: tab.core_busy,
             report: tab.report,
+            prompt_up: tab.prompt_up,
         })
     }
 }
@@ -400,6 +414,12 @@ impl Agents {
     /// A run started with this claim: the old run is forgotten, the adapter is held running while this one runs, and
     /// the time for its first report starts.
     pub fn started(&self, id: TerminalId, run: u32, claim: &AgentClaim) {
+        self.started_with(id, run, claim, false);
+    }
+
+    /// As [`Agents::started`]; a `quiet` run runs no hook before its first prompt, so its terminal is watched until
+    /// its prompt is up (bracketed paste on): it then shows waiting.
+    pub fn started_with(&self, id: TerminalId, run: u32, claim: &AgentClaim, quiet: bool) {
         let Some(wired) = self.wired.get() else { return };
         let w = &wired.w;
         let Some(project) = w.tabs.project(id) else { return };
@@ -415,6 +435,8 @@ impl Agents {
             core_busy: false,
             ended: false,
             timed_out: false,
+            quiet,
+            prompt_up: false,
             replaying: false,
             replay_busy: None,
             report_at: None,
@@ -437,8 +459,51 @@ impl Agents {
                     me.timed_out(id, run);
                 }
             });
+            if quiet {
+                let me = wired.me.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(PROMPT_POLL).await;
+                        match me.upgrade() {
+                            Some(me) if me.prompt_poll(id, run) => {}
+                            _ => return,
+                        }
+                    }
+                });
+            }
         }
         self.tell(id);
+    }
+
+    /// Looks at a quiet run's terminal once: its prompt is up when it has bracketed paste on, and the run then shows
+    /// waiting. False once there is nothing more to look for: the run ended or was replaced, its adapter reported, or
+    /// its prompt is up.
+    fn prompt_poll(&self, id: TerminalId, run: u32) -> bool {
+        let looking = |inner: &Inner| {
+            inner
+                .tabs
+                .get(&id)
+                .is_some_and(|t| t.run == run && t.quiet && !t.ended && !t.prompt_up && t.report.is_none())
+        };
+        if !looking(&self.lock()) {
+            return false;
+        }
+        let Some(w) = self.w() else { return false };
+        // Outside the lock: the terminal's own lock is taken.
+        if !(w.paste_on)(id, run) {
+            return true;
+        }
+        {
+            let mut inner = self.lock();
+            if !looking(&inner) {
+                return false;
+            }
+            if let Some(t) = inner.tabs.get_mut(&id) {
+                t.prompt_up = true;
+            }
+        }
+        self.tell(id);
+        false
     }
 
     fn timed_out(&self, id: TerminalId, run: u32) {

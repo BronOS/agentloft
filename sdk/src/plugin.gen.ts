@@ -384,7 +384,12 @@ argv: Array<string>, env?: { [key in string]: string },
 /**
  * The session this launch starts, when the adapter chooses it (checked by core).
  */
-sessionId?: string, title?: string, homeFiles?: Array<HomeFile>, };
+sessionId?: string, title?: string, homeFiles?: Array<HomeFile>, 
+/**
+ * The agent runs no hook before its first prompt: until its first report, core shows it waiting once its terminal
+ * has bracketed paste on (its prompt is up), so a text sent at once goes in as that prompt.
+ */
+quietUntilPrompt?: boolean, };
 
 export type HookInput = { event: string, payload?: JsonValue, 
 /**

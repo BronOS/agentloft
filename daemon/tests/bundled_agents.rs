@@ -301,3 +301,27 @@ async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
     assert_eq!(dot_folders(&dir), before);
     d.stop();
 }
+
+/// Codex runs no hook before its first prompt: a fresh Codex tab shows waiting once its prompt is up, and a text sent
+/// at once, before then, goes in as its first prompt.
+#[tokio::test]
+async fn a_fresh_codex_tab_takes_a_text_sent_at_once() {
+    let (_folder, mut d, project) = with_bundled("bnd3").await;
+    until(&d, "codex is ready", || agent_entry(&d, "agentloft.codex"), |e| e["state"] == "ready").await;
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "codex"}, "cols": 80, "rows": 24});
+    let mut ws = plugins::owner(&d).await;
+    let opened = ws.call("terminal.open", open).await;
+    let t = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("open codex: {opened}"));
+    let sent = ws.call("agents.send", json!({"terminal": t, "text": "reply first from codex"})).await;
+    assert!(sent["result"]["send"].is_string() && sent["result"].get("refused").is_none(), "{sent}");
+    let reply = until(
+        &d,
+        "codex's reply to the text sent at once",
+        || plugins::reach(&d, &project, "agents.latestReply", json!([t])),
+        |r| r["result"]["markdown"].as_str().is_some_and(|s| s.contains("first from codex")),
+    )
+    .await;
+    assert!(reply["result"]["turnId"].is_string(), "{reply}");
+    waiting(&d, t).await;
+    d.stop();
+}

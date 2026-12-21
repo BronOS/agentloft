@@ -96,6 +96,8 @@ pub struct CheckedLaunch {
     pub session: Option<SessionId>,
     pub title: Option<String>,
     pub home_files: Vec<HomeFile>,
+    /// The agent runs no hook before its first prompt.
+    pub quiet: bool,
 }
 
 /// Why a launch was refused.
@@ -141,7 +143,7 @@ impl std::fmt::Display for Refusal {
 
 /// Checks what an adapter answered `launch` or `resume` with against what it may start.
 pub fn launch(reply: AdapterLaunch, run: &RunGrant) -> Result<CheckedLaunch, Refusal> {
-    let AdapterLaunch { argv, env, session_id, title, home_files } = reply;
+    let AdapterLaunch { argv, env, session_id, title, home_files, quiet_until_prompt } = reply;
     let session = match session_id {
         Some(s) => Some(SessionId::parse(&s).ok_or(Refusal::SessionId)?),
         None => None,
@@ -150,6 +152,7 @@ pub fn launch(reply: AdapterLaunch, run: &RunGrant) -> Result<CheckedLaunch, Ref
     checked.session = session;
     checked.title = title;
     checked.home_files = home_files.unwrap_or_default();
+    checked.quiet = quiet_until_prompt == Some(true);
     Ok(checked)
 }
 
@@ -178,7 +181,7 @@ pub fn check(argv: Vec<String>, env: BTreeMap<String, String>, run: &RunGrant) -
     let real = resolve(program, run)?;
     let mut argv = argv;
     argv[0] = real.to_string_lossy().into_owned();
-    Ok(CheckedLaunch { argv, env, session: None, title: None, home_files: Vec::new() })
+    Ok(CheckedLaunch { argv, env, session: None, title: None, home_files: Vec::new(), quiet: false })
 }
 
 /// The first off switch among `args`: a [`DANGEROUS_FLAGS`] flag alone or with a value (`--flag=…`); an option of
