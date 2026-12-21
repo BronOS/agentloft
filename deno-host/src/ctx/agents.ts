@@ -124,6 +124,9 @@ export function agents(host: Host, router: Router, routes: OutcomeRoutes): Agent
     async send(terminal: TerminalId, text: string, options?: CallOptions): Promise<SendHandle> {
       if (typeof text !== "string") throw bad("send takes the text as a string");
       if (typeof terminal !== "number") throw bad("send needs the agent's terminal");
+      if (options !== undefined && options !== null && (typeof options !== "object" || Array.isArray(options))) {
+        throw bad("send's options are an object");
+      }
       if (options !== undefined && options !== null && "typed" in options) {
         throw bad("a backend's send types no line: only a view's Send to agent, which the person sees, carries one");
       }

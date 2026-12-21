@@ -161,7 +161,7 @@ const state = await view.request({ q: 'state' })
   minted, and the popover shows it read only. `to` only picks the first agent shown; one the person cannot pick is
   ignored. `typed` (only with `text`; from the backend, `onSendText` answers `{ text, typed }`) is one line the gate
   types after the pasted text, before its Enter, so the agent reads it as the person's own words about the text ("These
-  are my notes on your reply above; please address each one."); the popover shows it read only. It is one line of at
+  are my notes on the reply above; please address each one."); the popover shows it read only. It is one line of at
   most 200 characters (counted, never cut), with no control or Unicode format character (bidi, zero-width), no `@`
   (a CLI's file picker), and not starting with a space, `/`, `!`, `#` or `&`: else `badParams` before the window
   sees it (a backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then
@@ -257,12 +257,13 @@ await view.setSendTo(null) // no default: the button goes
 - `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro
   ("My notes on your last reply." by default), a line saying what the notes are about ("Each note quotes the passage it
   is about." when every note quotes one, else "Notes that quote a passage are about that passage; the others are about
-  the whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `)
-  then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's later lines are
-  indented under its number. Pair it with a typed line (`onSendText` answering `{ text, typed }`) so the agent reads
-  the notes as the person's own request. Control characters other than tab and newline (a terminal's colour codes in a
-  copied passage, say) are taken out of every part, so the gate never refuses the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
-  `tooBig`), as the gate would.
+  the whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `, an empty
+  one too) then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's later
+  lines are indented under its number, and a blank one stays empty. Pair it with a typed line (`onSendText` answering
+  `{ text, typed }`) so the agent reads the notes as the person's own request. Control characters other than tab and
+  newline (a terminal's colour, title or link sequence in a copied passage, taken whole) are taken out of every part,
+  so the gate never refuses the text for one, and so are spaces at line ends and blank lines around a part. It refuses
+  no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
 
 ## Writing an adapter
 

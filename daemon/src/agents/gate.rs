@@ -743,8 +743,6 @@ impl Gate {
         Ok((sent, then))
     }
 
-    /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
-    /// `placement`, once.
     /// Keeps the line a view's backend gave with a minted id's text: only a send carrying that line, the same, may use
     /// the id.
     pub fn mint_typed(&self, id: &SendId, typed: Option<String>) {
@@ -754,6 +752,8 @@ impl Gate {
         }
     }
 
+    /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
+    /// `placement`, once.
     pub fn mint(&self, connection: ConnectionId, placement: PlacementId) -> SendId {
         let ports = self.ports();
         let now = ports.as_ref().map_or_else(Instant::now, |p| p.now());
