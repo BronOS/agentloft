@@ -119,6 +119,20 @@ Deno.test('a tab out of the caller\'s list still counts toward the cap, by the p
   same((f.stored.get('opened') as Any).p1.tabs.length, 10, 'and none forgotten')
 })
 
+Deno.test('a project the watch does not cover still counts its tabs, by the caller\'s list', async () => {
+  const tabs = Array.from({ length: 10 }, (_, i) => ({ terminal: 100 + i, by: null, depth: 0 }))
+  const f = fakeCtx(new Map<string, unknown>([['opened', { p1: { tabs, at: [] } }]]))
+  const all = tabs.map((t) => ({ ...f.agents[0], terminal: t.terminal }))
+  // deno-lint-ignore no-explicit-any -- the plugin's activate, called as the host would
+  await (plugin as any).activate(f.ctx)
+  await new Promise((r) => setTimeout(r, 0))
+  // The plugin's own watch began before it was on in p1 (it lists none of p1's tabs); the caller sees them all.
+  f.ctx.agents.list = () => Promise.resolve([f.agents[0], ...all])
+  const r = await f.on.agent({ argv: ['open', 'codex'], stdin: null, from })
+  same(r.code, 1, r.stdout)
+  same((f.stored.get('opened') as Any).p1.tabs.length, 10, 'none forgotten')
+})
+
 Deno.test('a backend started again keeps the opened tabs and the deliveries', async () => {
   const stored = new Map<string, unknown>([['opened', { p1: { tabs: [{ terminal: 1, by: null, depth: 1 }], at: [] } }], ['delivered', { '1': 5 }]])
   const f = fakeCtx(stored)

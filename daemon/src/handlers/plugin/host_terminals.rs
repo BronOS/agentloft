@@ -202,9 +202,10 @@ pub fn register(r: &mut Router<State>) {
                 )
             })?;
             let mut rx = s.model.terminal_changes();
+            let mut plugins = s.plugins.registry.changes();
             let first = summaries(&s, &key.plugin, &project);
             let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
-            let (hosts, k, state) = (s.plugins.hosts.clone(), key.clone(), s.clone());
+            let (hosts, k, state, who) = (s.plugins.hosts.clone(), key.clone(), s.clone(), call.identity.clone());
             let task = tokio::spawn(async move {
                 let Ok(sub) = started.await else { return };
                 let signal = |t: &Vec<TerminalSummary>| {
@@ -213,11 +214,25 @@ pub fn register(r: &mut Router<State>) {
                 };
                 hosts.signal(&k, sub, signal(&first));
                 let mut last = first;
-                while rx.changed().await.is_ok() {
-                    let now = summaries(&state, &k.plugin, &project);
+                loop {
+                    tokio::select! {
+                        r = rx.changed() => if r.is_err() { return },
+                        r = plugins.changed() => if r.is_err() { return },
+                    }
+                    // The plugin turned off in the project since (an app plugin still on elsewhere): an empty list, and
+                    // the watch ends.
+                    let on =
+                        super::host_agents::reach(&state, &who, &k, Some(project.clone()), None).contains(&project);
+                    let now = if on { summaries(&state, &k.plugin, &project) } else { Vec::new() };
                     if now != last {
                         hosts.signal(&k, sub, signal(&now));
                         last = now;
+                    }
+                    if !on {
+                        if let Some(subs) = hosts.subs(&k) {
+                            subs.remove(sub);
+                        }
+                        return;
                     }
                 }
             });

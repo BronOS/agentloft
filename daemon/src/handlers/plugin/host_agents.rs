@@ -21,7 +21,7 @@ use crate::state::State;
 
 /// The projects a backend's call reaches: the one it named, else its own (a project backend) or every one it is on
 /// in (an app backend); a guest's act reaches only that guest's project.
-fn reach(
+pub(super) fn reach(
     s: &State,
     who: &Identity,
     key: &HostKey,
@@ -177,7 +177,7 @@ pub fn register(r: &mut Router<State>) {
         let s = s.clone();
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;
-            let projects = reach(&s, &call.identity, &key, p.project, call.cause.as_ref());
+            let projects = reach(&s, &call.identity, &key, p.project.clone(), call.cause.as_ref());
             let guest = call.cause.as_ref().is_some_and(|c| c.is_guest());
             let subs = s.plugins.hosts.subs(&key).ok_or_else(|| {
                 HandlerError(
@@ -185,10 +185,11 @@ pub fn register(r: &mut Router<State>) {
                 )
             })?;
             let mut rx = s.model.terminal_changes();
+            let mut plugins = s.plugins.registry.changes();
             let cause = call.cause.clone();
             let first = summaries_for(&s, &projects, guest, cause.as_ref());
             let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
-            let (hosts, k, state) = (s.plugins.hosts.clone(), key.clone(), s.clone());
+            let (hosts, k, state, who) = (s.plugins.hosts.clone(), key.clone(), s.clone(), call.identity.clone());
             let task = tokio::spawn(async move {
                 let Ok(sub) = started.await else { return };
                 let signal = |a: &Vec<AgentSummary>| {
@@ -196,12 +197,26 @@ pub fn register(r: &mut Router<State>) {
                         .unwrap_or_default()
                 };
                 hosts.signal(&k, sub, signal(&first));
-                let mut last = first;
-                while rx.changed().await.is_ok() {
+                let (mut last, mut projects) = (first, projects);
+                loop {
+                    tokio::select! {
+                        r = rx.changed() => if r.is_err() { return },
+                        r = plugins.changed() => if r.is_err() { return },
+                    }
+                    // Reached again each time, only ever narrower: a project the plugin was turned off in since (an
+                    // app plugin still on elsewhere) leaves the list, and once none is left the watch ends.
+                    let still = reach(&state, &who, &k, p.project.clone(), cause.as_ref());
+                    projects.retain(|p| still.contains(p));
                     let now = summaries_for(&state, &projects, guest, cause.as_ref());
                     if now != last {
                         hosts.signal(&k, sub, signal(&now));
                         last = now;
+                    }
+                    if projects.is_empty() {
+                        if let Some(subs) = hosts.subs(&k) {
+                            subs.remove(sub);
+                        }
+                        return;
                     }
                 }
             });

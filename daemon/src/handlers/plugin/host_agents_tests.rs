@@ -229,3 +229,83 @@ async fn a_plugin_open_is_refused_for_a_guest_s_act_and_elsewhere() {
     let other = r.call("host.agents.list", json!({ "project": "p2" })).await.unwrap_err();
     assert_eq!(other.code, ErrorCode::Refused, "the router refuses a project it is not on in");
 }
+
+/// A watch narrows as the plugin is turned off where it served (an app plugin still on elsewhere): the next list leaves
+/// that project out, never adds one, and once it reaches nowhere the watch ends.
+#[tokio::test]
+async fn a_watch_narrows_when_the_plugin_is_turned_off_in_a_project() {
+    use crate::handlers::plugin::storage::tests::{rig, write_manifest};
+    use crate::plugins::registry::{Install, read_manifest};
+    use agentloft_protocol::{Launch, PluginSource, SubId};
+
+    let r = rig(&[]);
+    let pkg = tempfile::tempdir().unwrap();
+    write_manifest(
+        pkg.path(),
+        &json!({
+            "api": 2, "id": "dev.t.watcher", "name": "W", "version": "1.0.0", "sdk": "^1.0", "scope": "app",
+            "main": "main.ts", "capabilities": { "protocol": ["agents.read", "terminals.read"] }
+        }),
+    );
+    let (m, hash) = read_manifest(pkg.path(), false).unwrap();
+    let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
+    let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+    r.plugins.install(install).unwrap();
+    let id = PluginId("dev.t.watcher".into());
+    r.plugins.enable(&id, None, true).unwrap();
+    let agent_in = |project: &ProjectId| {
+        let row = crate::agents::start::tests::kept_row(AgentOrigin::Owner, None, 1, None);
+        let launch = Launch::Agent { agent: row.agent.clone(), model: None, effort: None };
+        match r.d.create_agent_terminal(NewTerminal::tab(project, launch, None, &Identity::LocalShell), row) {
+            Ok(crate::ports::Created::New(t)) => t.id,
+            other => panic!("{other:?}"),
+        }
+    };
+    let (a1, a2) = (agent_in(&r.p1), agent_in(&r.p2));
+    let app = Identity::Plugin { id: id.clone(), project: None };
+    let watch = |method: &'static str, params: serde_json::Value| {
+        let (r, app) = (&r, app.clone());
+        async move {
+            let sub = r.call(&app, method, params).await.unwrap();
+            SubId(u32::try_from(sub["sub"].as_u64().unwrap()).unwrap())
+        }
+    };
+    let agents = watch("host.agents.watch", json!({})).await;
+    let terminals = watch("host.terminals.watch", json!({ "project": r.p2 })).await;
+    let signals = |sub: SubId, n: usize| {
+        let r = &r;
+        async move {
+            for _ in 0..400 {
+                if r.hosts.signals(sub).len() >= n {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            r.hosts.signals(sub)
+        }
+    };
+    let tabs = |s: &serde_json::Value| -> Vec<u64> {
+        s["snapshot"].as_array().unwrap().iter().map(|a| a["terminal"].as_u64().unwrap()).collect()
+    };
+    let (a1, a2) = (u64::from(a1.0), u64::from(a2.0));
+    assert_eq!(tabs(&signals(agents, 1).await[0]), [a1, a2], "both projects first");
+    assert_eq!(tabs(&signals(terminals, 1).await[0]), [a2]);
+
+    // Off in p2 alone: the backend would be restarted for it, but until then its watches never list p2 again.
+    r.plugins.enable(&id, Some(&r.p2), false).unwrap();
+    let seen = signals(agents, 2).await;
+    assert_eq!(tabs(seen.last().unwrap()), [a1], "p2 left out: {seen:?}");
+    let seen = signals(terminals, 2).await;
+    assert_eq!(tabs(seen.last().unwrap()), Vec::<u64>::new(), "{seen:?}");
+    assert!(!r.hosts.subs.is_open(terminals), "the watch of p2 ended");
+    r.plugins.enable(&id, Some(&r.p2), true).unwrap();
+    agent_in(&r.p2);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let seen = r.hosts.signals(agents);
+    assert!(seen.iter().skip(1).all(|s| tabs(s) == [a1]), "on in p2 again, never wider: {seen:?}");
+
+    r.plugins.enable(&id, Some(&r.p1), false).unwrap();
+    let seen = signals(agents, 3).await;
+    assert_eq!(tabs(seen.last().unwrap()), Vec::<u64>::new(), "{seen:?}");
+    assert!(!r.hosts.subs.is_open(agents), "reaching nowhere, the watch ended");
+}
