@@ -1,15 +1,25 @@
 // The `agent` command's work, over a small host: what `main.ts` gives it from `ctx` (tests give a fake). Plain
 // JavaScript so node runs its tests; `main.ts` is the only part that imports the SDK.
+//
+// Every host call is made from the command's own async chain (never from a watch's callback), so it carries the
+// command's cause: the daemon then narrows it to the calling agent's reach.
 
 /** Opens a minute, per project. */
 export const OPENS_A_MINUTE = 5
 /** Agent tabs this plugin opened that are still open, per project. */
 export const OPEN_AT_ONCE = 10
+/** How deep agents open agents: one opened by a person (or not by this plugin) is 0; one at this depth opens none. */
+export const MAX_DEPTH = 2
+/** Sends a minute, per calling tab. */
+export const SENDS_A_MINUTE = 10
+/** Turns two tabs may take answering each other (each send answering the other's last), within the window. */
+export const PING_PONG_ROUNDS = 20
+export const PING_PONG_WINDOW_MS = 10 * 60_000
 /** How long `send` waits for its text's outcome before it says the text is queued. */
 export const SEND_WAIT_MS = 10_000
 /** How long `wait` waits by default, and at most. */
 export const WAIT_DEFAULT_S = 600
-export const WAIT_MAX_S = 3600
+export const WAIT_MAX_S = 1800
 /** After a turn was seen (busy, then waiting), how long `wait` gives the agent's reply to be written. */
 export const REPLY_GRACE_MS = 5000
 
@@ -24,6 +34,11 @@ export const USAGE = [
 
 /** A refusal the person (or the agent that ran the command) reads: exit 1 with these words. */
 export class Refusal extends Error {}
+
+/** The counts kept in memory: sends a minute, the turns between two tabs, the waits running. */
+export function newLimits() {
+  return { sends: new Map(), pairs: new Map(), waits: new Set() }
+}
 
 /** `--name value` options and the words left, from `argv`; `--json` alone takes no value. */
 export function parse(argv, valued) {
@@ -62,12 +77,14 @@ function tabOf(word) {
 const oneLine = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]+/gu, ' ').trim()
 
 const say = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e))
+const missing = (terminal) => new Refusal(`no agent in tab #${terminal} of this project (aloft agent list shows them)`)
 
 /**
  * The command. `host` is `{ list(project), kinds(), open(project, agent, model, effort) -> terminal,
  * send(terminal, text) -> { id }, outcome(id, ms) -> outcome | null, latestReply(terminal), watch(project, handler) ->
  * dispose, delivered(terminal) -> ms | undefined, opened: { count(project, listed), allow(project, now),
- * record(project, terminal) }, now() }`; `call` is `{ argv, stdin, from }`. Answers `{ stdout, code }`.
+ * record(project, terminal, { by, depth }), of(project, terminal) -> { by, depth } | undefined }, limits, now() }`;
+ * `call` is `{ argv, stdin, from }`. Answers `{ stdout, code }`.
  */
 export async function run(host, call) {
   try {
@@ -88,15 +105,16 @@ function work(host, { argv, stdin, from }) {
   if (!project) throw new Refusal('run it from a terminal in a project: agents are opened and reached in that project')
   const me = principal === 'agent' ? from.principal.terminal : undefined
   const piped = stdin ? new TextDecoder().decode(stdin) : null
+  const caller = { project, me, key: me === undefined ? `${principal}` : `tab:${me}` }
   switch (sub) {
     case 'list':
-      return list(host, project, me, parse(rest, []))
+      return list(host, caller, parse(rest, []))
     case 'open':
-      return open(host, project, parse(rest, ['model', 'effort', 'prompt']), piped)
+      return open(host, caller, parse(rest, ['model', 'effort', 'prompt']), piped)
     case 'send':
-      return send(host, project, me, parse(rest, []), piped)
+      return send(host, caller, parse(rest, []), piped)
     case 'wait':
-      return wait(host, project, parse(rest, ['timeout']))
+      return wait(host, caller, parse(rest, ['timeout']))
     case 'help':
     case '--help':
       return { stdout: `${USAGE}\n`, code: 0 }
@@ -109,18 +127,37 @@ function work(host, { argv, stdin, from }) {
 
 const out = (json, value, text, code = 0) => ({ stdout: `${json ? JSON.stringify(value) : text}\n`, code })
 
-async function list(host, project, me, { words, opts }) {
+/**
+ * The tabs the caller reaches, from the project's agents: an isolated caller only the tabs it opened; any other only
+ * tabs that are not isolated; never itself. The person in their own shell reaches every one.
+ */
+function reachable(host, caller, agents) {
+  if (caller.me === undefined) return agents
+  const self = agents.find((a) => a.terminal === caller.me)
+  // Not listed (it closed, or the daemon does not see it as this project's agent): it reaches nothing.
+  if (!self) return []
+  return agents.filter((a) => {
+    if (a.terminal === caller.me) return false
+    if (self.isolated) return host.opened.of(caller.project, a.terminal)?.by === caller.me
+    return !a.isolated
+  })
+}
+
+async function list(host, caller, { words, opts }) {
   if (words.length) throw new Refusal(`aloft agent list takes no arguments\n\n${USAGE}`)
-  const agents = await host.list(project)
-  const rows = agents.map((a) => ({
-    tab: a.terminal,
-    agent: a.agent,
-    label: a.label,
-    ...(a.title ? { title: oneLine(a.title) } : {}),
-    status: a.status,
-    ...(a.queued ? { queued: a.queued } : {}),
-    ...(a.terminal === me ? { you: true } : {}),
-  }))
+  const agents = await host.list(caller.project)
+  const self = agents.filter((a) => a.terminal === caller.me)
+  const rows = [...self, ...reachable(host, caller, agents)]
+    .sort((a, b) => agents.indexOf(a) - agents.indexOf(b))
+    .map((a) => ({
+      tab: a.terminal,
+      agent: a.agent,
+      label: a.label,
+      ...(a.title ? { title: oneLine(a.title) } : {}),
+      status: a.status,
+      ...(a.queued ? { queued: a.queued } : {}),
+      ...(a.terminal === caller.me ? { you: true } : {}),
+    }))
   if (opts.json) return out(true, rows)
   if (!rows.length) return out(false, null, 'no agent tabs in this project')
   const line = (r) =>
@@ -130,12 +167,20 @@ async function list(host, project, me, { words, opts }) {
   return out(false, null, rows.map(line).join('\n'))
 }
 
-async function open(host, project, { words, opts }, piped) {
+/** What an agent's text says first: who sent it, so the agent (and the person) never take it for the person's. */
+const signed = (caller, text) => (caller.me === undefined ? text : `From the agent in tab #${caller.me}:\n${text}`)
+
+async function open(host, caller, { words, opts }, piped) {
+  const { project } = caller
   const [agent, ...extra] = words
   if (!agent) throw new Refusal(`name the agent to open (aloft agent open claude)\n\n${USAGE}`)
   if (extra.length) throw new Refusal('put the prompt in --prompt "<text>", or pipe it with aloft --stdin agent open')
   if (opts.prompt !== undefined && piped !== null) throw new Refusal('give the prompt once: --prompt or stdin, not both')
   const prompt = opts.prompt ?? piped ?? undefined
+  const depth = caller.me === undefined ? 0 : (host.opened.of(project, caller.me)?.depth ?? 0)
+  if (depth >= MAX_DEPTH) {
+    throw new Refusal(`an agent opened by an agent opened by an agent opens no more agents (at most ${MAX_DEPTH} levels)`)
+  }
   const kinds = await host.kinds()
   const kind = kinds.find((k) => k.id === agent)
   if (!kind) {
@@ -153,8 +198,8 @@ async function open(host, project, { words, opts }, piped) {
     throw new Refusal(`at most ${OPENS_A_MINUTE} agents are opened a minute this way: try again in a minute`)
   }
   const terminal = await host.open(project, agent, opts.model, opts.effort)
-  await host.opened.record(project, terminal)
-  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, prompt) : undefined
+  await host.opened.record(project, terminal, { by: caller.me ?? null, depth: depth + 1 })
+  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(caller, prompt)) : undefined
   const value = { tab: terminal, ...(sent ? { send: sent.id } : {}) }
   const text = sent
     ? `opened ${kind.label} in tab #${terminal}; the prompt is typed when it is ready (aloft agent wait ${terminal} for its reply)`
@@ -162,16 +207,36 @@ async function open(host, project, { words, opts }, piped) {
   return out(opts.json, value, text)
 }
 
-async function send(host, project, me, { words, opts }, piped) {
+/** Counts a send from `from` to `to` against the caps, or refuses it. */
+function countSend(limits, now, from, to) {
+  const recent = (limits.sends.get(from) ?? []).filter((t) => now - t < 60_000)
+  if (recent.length >= SENDS_A_MINUTE) {
+    throw new Refusal(`at most ${SENDS_A_MINUTE} texts are sent a minute from one tab: try again in a minute`)
+  }
+  // Two tabs answering each other: each send that answers the other's last is one more round.
+  const pair = [from, to].sort().join('|')
+  const was = limits.pairs.get(pair)
+  const fresh = !was || now - was.at > PING_PONG_WINDOW_MS
+  const rounds = fresh ? 0 : was.last !== from ? was.rounds + 1 : was.rounds
+  if (rounds > PING_PONG_ROUNDS) {
+    throw new Refusal(`these two tabs have answered each other ${PING_PONG_ROUNDS} times in 10 minutes: ask the person before going on`)
+  }
+  recent.push(now)
+  limits.sends.set(from, recent)
+  limits.pairs.set(pair, { last: from, rounds, at: now })
+}
+
+async function send(host, caller, { words, opts }, piped) {
   const [tabWord, ...text] = words
   const terminal = tabOf(tabWord)
   if (text.length && piped !== null) throw new Refusal('give the text once: as words or on stdin, not both')
   const body = piped ?? text.join(' ')
   if (body.trim() === '') throw new Refusal('nothing to send')
-  if (terminal === me) throw new Refusal('that is your own tab')
-  const listed = await host.list(project)
-  if (!listed.some((a) => a.terminal === terminal)) throw new Refusal(`no agent in tab #${terminal} of this project`)
-  const sent = await host.send(terminal, body)
+  if (terminal === caller.me) throw new Refusal('that is your own tab')
+  const agents = await host.list(caller.project)
+  if (!reachable(host, caller, agents).some((a) => a.terminal === terminal)) throw missing(terminal)
+  countSend(host.limits, host.now(), caller.key, `tab:${terminal}`)
+  const sent = await host.send(terminal, signed(caller, body))
   const outcome = await host.outcome(sent.id, SEND_WAIT_MS)
   if (!outcome) {
     const value = { tab: terminal, send: sent.id, outcome: 'queued' }
@@ -185,9 +250,10 @@ async function send(host, project, me, { words, opts }, piped) {
 /**
  * Until the agent in `terminal` has ended its turn: it waits for input with nothing queued and, when this plugin
  * delivered a text to it, a reply newer than that text or a busy status seen since. Then its latest reply. An agent
- * that needs the person (a question in its tab) answers at once, code 3; the timeout is code 2.
+ * that needs the person (a question in its tab) answers at once, code 3; the timeout is code 2. One at a time per
+ * caller.
  */
-async function wait(host, project, { words, opts }) {
+async function wait(host, caller, { words, opts }) {
   const [tabWord, ...extra] = words
   const terminal = tabOf(tabWord)
   if (extra.length) throw new Refusal(`aloft agent wait takes one tab\n\n${USAGE}`)
@@ -195,73 +261,67 @@ async function wait(host, project, { words, opts }) {
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > WAIT_MAX_S) {
     throw new Refusal(`--timeout is a number of seconds, at most ${WAIT_MAX_S}`)
   }
+  if (terminal === caller.me) throw new Refusal('that is your own tab')
+  if (host.limits.waits.has(caller.key)) throw new Refusal('one wait at a time: the other one is still waiting')
+  host.limits.waits.add(caller.key)
+  try {
+    return await waiting(host, caller, terminal, seconds, opts.json)
+  } finally {
+    host.limits.waits.delete(caller.key)
+  }
+}
+
+async function waiting(host, caller, terminal, seconds, json) {
+  // The watch's callback only hands lists over; every host call is made here, in the command's own chain.
+  let latest
+  let wake = () => {}
+  const changed = () => new Promise((r) => (wake = r))
+  let next = changed()
+  // Each list is looked at as it comes (two may come before the loop runs again): only to note a turn begun.
   let sawBusy = false
-  let checking = false
-  let again
-  let graceUntil
-  let recheck
-  const grace = host.graceMs ?? REPLY_GRACE_MS
-  return await new Promise((resolve) => {
-    let dispose = () => {}
-    let done = false
-    const finish = (answer) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      clearTimeout(recheck)
-      dispose()
-      resolve(answer)
-    }
-    const timer = setTimeout(() => {
-      const value = { tab: terminal, ended: false, timeout: seconds }
-      finish(out(opts.json, value, `tab #${terminal} has not finished after ${seconds} s`, 2))
-    }, seconds * 1000)
-    const check = async (agents) => {
-      // One check at a time; the newest list that came meanwhile is checked after it.
-      if (checking) return void (again = agents)
-      checking = true
-      try {
-        const a = agents.find((x) => x.terminal === terminal)
-        if (!a) return finish(out(false, null, `tab #${terminal} is closed, or no agent of this project`, 1))
-        if (a.status === 'busy' || a.status === 'starting') sawBusy = true
-        if (a.status === 'exited') return finish(out(false, null, `the agent in tab #${terminal} has exited`, 1))
-        if (a.status === 'needsYou') {
-          const value = { tab: terminal, ended: false, status: 'needsYou' }
-          return finish(out(opts.json, value, `tab #${terminal} needs the person: it asks something in its tab`, 3))
-        }
-        if (a.status !== 'waiting' || a.queued > 0) return
-        const reply = await host.latestReply(terminal)
-        const since = host.delivered(terminal)
-        const newer = reply && since !== undefined && Date.parse(reply.at) > since
-        if (since !== undefined && !newer) {
-          // Its turn has not shown yet: wait for it.
-          if (!sawBusy) return
-          // It has (busy, then waiting): its reply may be written a little after; give it a moment, then go without.
-          graceUntil ??= Date.now() + grace
-          if (Date.now() < graceUntil) {
-            clearTimeout(recheck)
-            recheck = setTimeout(() => void check(agents), Math.min(250, grace))
-            return
-          }
-          const value = { tab: terminal, ended: true, reply: null }
-          return finish(out(opts.json, value, `tab #${terminal} finished its turn without a new reply`))
-        }
-        const value = { tab: terminal, ended: true, reply: reply ? { markdown: reply.markdown, at: reply.at } : null }
-        finish(out(opts.json, value, reply ? reply.markdown : `tab #${terminal} is waiting; its agent keeps no reply`))
-      } catch (e) {
-        finish(out(false, null, say(e), 1))
-      } finally {
-        checking = false
-        if (again && !done) {
-          const next = again
-          again = undefined
-          void check(next)
-        }
-      }
-    }
-    host.watch(project, (agents) => void check(agents)).then(
-      (d) => (done ? d() : (dispose = d)),
-      (e) => finish(out(false, null, say(e), 1)),
-    )
+  const dispose = await host.watch(caller.project, (agents) => {
+    latest = agents
+    const a = agents.find((x) => x.terminal === terminal)
+    if (a && (a.status === 'busy' || a.status === 'starting')) sawBusy = true
+    wake()
   })
+  const deadline = Date.now() + seconds * 1000
+  const grace = host.graceMs ?? REPLY_GRACE_MS
+  let graceUntil
+  try {
+    for (;;) {
+      const left = deadline - Date.now()
+      if (left <= 0) return out(json, { tab: terminal, ended: false, timeout: seconds }, `tab #${terminal} has not finished after ${seconds} s`, 2)
+      // A new list, the deadline, or (while a seen turn's reply is awaited) a short recheck.
+      const pause = graceUntil !== undefined ? Math.min(left, 250) : left
+      let timer
+      await Promise.race([next, new Promise((r) => (timer = setTimeout(r, pause)))])
+      clearTimeout(timer)
+      next = changed()
+      if (!latest) continue
+      const a = reachable(host, caller, latest).find((x) => x.terminal === terminal)
+      if (!a) return out(false, null, missing(terminal).message, 1)
+      if (a.status === 'exited') return out(false, null, `the agent in tab #${terminal} has exited`, 1)
+      if (a.status === 'needsYou') {
+        const value = { tab: terminal, ended: false, status: 'needsYou' }
+        return out(json, value, `tab #${terminal} needs the person: it asks something in its tab`, 3)
+      }
+      if (a.status !== 'waiting' || a.queued > 0) continue
+      const reply = await host.latestReply(terminal)
+      const since = host.delivered(terminal)
+      const newer = reply && since !== undefined && Date.parse(reply.at) > since
+      if (since !== undefined && !newer) {
+        // Its turn has not shown yet: wait for it.
+        if (!sawBusy) continue
+        // It has (busy, then waiting): its reply may be written a little after; give it a moment, then go without.
+        graceUntil ??= Date.now() + grace
+        if (Date.now() < graceUntil) continue
+        return out(json, { tab: terminal, ended: true, reply: null }, `tab #${terminal} finished its turn without a new reply`)
+      }
+      const value = { tab: terminal, ended: true, reply: reply ? { markdown: reply.markdown, at: reply.at } : null }
+      return out(json, value, reply ? reply.markdown : `tab #${terminal} is waiting; its agent keeps no reply`)
+    }
+  } finally {
+    dispose()
+  }
 }

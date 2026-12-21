@@ -60,8 +60,8 @@ Deno.test('it registers the agent command, opens in the caller\'s project and ke
   const opened = await f.on.agent({ argv: ['open', 'codex', '--prompt', 'look at it'], stdin: null, from })
   same(opened.code, 0, opened.stdout)
   same(f.asked.find((a: Any) => a[0] === 'open'), ['open', { project: 'p1', agent: 'codex', place: { kind: 'tab' } }], 'the open')
-  same(f.asked.find((a: Any) => a[0] === 'send'), ['send', 40, 'look at it'], 'the prompt, through the gate')
-  same(f.stored.get('opened'), { p1: { tabs: [40], at: (f.stored.get('opened') as Any).p1.at } }, 'its tab is kept')
+  same(f.asked.find((a: Any) => a[0] === 'send'), ['send', 40, 'From the agent in tab #1:\nlook at it'], 'the prompt, signed, through the gate')
+  same(f.stored.get('opened'), { p1: { tabs: [{ terminal: 40, by: 1, depth: 1 }], at: (f.stored.get('opened') as Any).p1.at } }, 'its tab is kept, with who opened it and how deep')
 
   // The text is delivered: when is kept, so wait takes only a reply newer than it.
   f.on.outcome({ id: 'send-1', terminal: 40, outcome: 'delivered' })

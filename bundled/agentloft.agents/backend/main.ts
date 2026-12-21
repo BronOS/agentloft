@@ -5,7 +5,7 @@
 
 import { definePlugin } from 'agentloft:plugin'
 import type { AgentInfo, Ctx, Json, ProjectId, SendHandle, SendOutcome, TerminalId } from 'agentloft:plugin'
-import { OPENS_A_MINUTE, run } from './commands.js'
+import { newLimits, OPENS_A_MINUTE, run } from './commands.js'
 
 /** The store's keys: when this plugin's last text reached each tab, and the tabs it opened with its recent opens. */
 const DELIVERED = 'delivered'
@@ -13,7 +13,9 @@ const OPENED = 'opened'
 /** Sends whose outcome a command still waits for: at most this many kept. */
 const KEPT_SENDS = 200
 
-type Opened = Record<string, { tabs: number[]; at: number[] }>
+/** A tab this plugin opened: who asked (a tab, or null for the person) and how deep in agents opening agents. */
+type Tab = { terminal: number; by: number | null; depth: number }
+type Opened = Record<string, { tabs: Tab[]; at: number[] }>
 
 export default definePlugin({
   async activate(ctx: Ctx) {
@@ -69,7 +71,7 @@ export default definePlugin({
         count: (project: ProjectId, listed: readonly AgentInfo[]) => {
           const open = new Set(listed.map((a) => a.terminal as number))
           const m = mine(project)
-          m.tabs = m.tabs.filter((t) => open.has(t))
+          m.tabs = m.tabs.filter((t) => open.has(t.terminal))
           return m.tabs.length
         },
         /** One more open now, unless the minute's are used. */
@@ -80,11 +82,14 @@ export default definePlugin({
           m.at.push(now)
           return true
         },
-        record: async (project: ProjectId, terminal: number) => {
-          mine(project).tabs.push(terminal)
+        record: async (project: ProjectId, terminal: number, { by, depth }: { by: number | null; depth: number }) => {
+          mine(project).tabs.push({ terminal, by, depth })
           await ctx.storage.app.set(OPENED, opened as unknown as Json)
         },
+        /** Who opened a tab this plugin opened, and how deep it is; none: not opened this way. */
+        of: (project: ProjectId, terminal: number) => mine(project).tabs.find((t) => t.terminal === terminal),
       },
+      limits: newLimits(),
       now: () => Date.now(),
     }
 

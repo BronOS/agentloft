@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { OPEN_AT_ONCE, OPENS_A_MINUTE, parse, run } from '../backend/commands.js'
+import { MAX_DEPTH, newLimits, OPEN_AT_ONCE, OPENS_A_MINUTE, PING_PONG_ROUNDS, parse, run, SENDS_A_MINUTE } from '../backend/commands.js'
 
 const agentFrom = (terminal, project = 'p1') => ({ principal: { kind: 'agent', terminal }, project })
 const shell = { principal: { kind: 'localShell' }, project: 'p1' }
@@ -34,15 +34,17 @@ function fakeHost({ agents = [], kinds, reply = null, outcome = { outcome: 'deli
     },
     delivered: (t) => state.delivered[t],
     opened: {
-      count: (_p, listed) => state.tabs.filter((t) => listed.some((a) => a.terminal === t)).length,
+      count: (_p, listed) => state.tabs.filter((t) => listed.some((a) => a.terminal === t.terminal)).length,
       allow: (_p, now) => {
         state.at = state.at.filter((t) => now - t < 60_000)
         if (state.at.length >= OPENS_A_MINUTE) return false
         state.at.push(now)
         return true
       },
-      record: async (_p, t) => void state.tabs.push(t),
+      record: async (_p, terminal, { by, depth }) => void state.tabs.push({ terminal, by, depth }),
+      of: (_p, terminal) => state.tabs.find((t) => t.terminal === terminal),
     },
+    limits: newLimits(),
     now: () => state.now,
   }
   return host
@@ -86,10 +88,10 @@ test('open starts the agent in the caller\'s project and sends the prompt throug
   const r = await run(h, call(['open', 'codex', '--prompt', 'review it', '--model', 'm1']))
   assert.equal(r.code, 0, r.stdout)
   assert.match(r.stdout, /opened Codex in tab #50; the prompt is typed when it is ready/)
-  assert.deepEqual(h.asked.filter((a) => a[0] !== 'list'), [['open', 'p1', 'codex', 'm1', undefined], ['send', 50, 'review it']])
+  assert.deepEqual(h.asked.filter((a) => a[0] !== 'list'), [['open', 'p1', 'codex', 'm1', undefined], ['send', 50, 'From the agent in tab #1:\nreview it']])
   const piped = await run(h, call(['open', 'claude', '--json'], agentFrom(1), new TextEncoder().encode('from stdin')))
   assert.deepEqual(JSON.parse(piped.stdout), { tab: 51, send: 's6' })
-  assert.deepEqual(h.asked.at(-1), ['send', 51, 'from stdin'])
+  assert.deepEqual(h.asked.at(-1), ['send', 51, 'From the agent in tab #1:\nfrom stdin'])
 })
 
 test('open refuses an unknown or unready agent, and a prompt given twice', async () => {
@@ -128,7 +130,7 @@ test('open is capped: a minute\'s opens, and tabs open at once', async () => {
 test('send reaches only another agent tab of the project, and says what came of it', async () => {
   const h = fakeHost({ agents: [agent(1), agent(2)] })
   assert.equal((await run(h, call(['send', '#2', 'hello', 'there']))).stdout, 'delivered to tab #2\n')
-  assert.deepEqual(h.asked.at(-1), ['send', 2, 'hello there'])
+  assert.deepEqual(h.asked.at(-1), ['send', 2, 'From the agent in tab #1:\nhello there'], 'signed: never taken for the person')
   assert.match((await run(h, call(['send', '1', 'me']))).stdout, /your own tab/)
   assert.match((await run(h, call(['send', '9', 'x']))).stdout, /no agent in tab #9 of this project/)
   assert.match((await run(h, call(['send', 'two', 'x']))).stdout, /not a tab id: two/)
@@ -155,19 +157,19 @@ test('wait returns the reply once the turn after a delivered text has ended', as
 })
 
 test('wait goes without a reply when a seen turn wrote none in time', async () => {
-  const h = fakeHost({ agents: [agent(2)], reply: { markdown: 'old', at: '2026-12-20T10:00:00Z', turnId: 't1' } })
+  const h = fakeHost({ agents: [agent(1), agent(2)], reply: { markdown: 'old', at: '2026-12-20T10:00:00Z', turnId: 't1' } })
   h.graceMs = 40
   h.state.delivered[2] = Date.parse('2026-12-21T10:00:00Z')
   const waiting = run(h, call(['wait', '2']))
   await new Promise((r) => setTimeout(r, 10))
-  h.push([agent(2, 'busy')])
-  h.push([agent(2, 'waiting')])
+  h.push([agent(1), agent(2, 'busy')])
+  h.push([agent(1), agent(2, 'waiting')])
   const r = await waiting
   assert.deepEqual([r.code, r.stdout], [0, 'tab #2 finished its turn without a new reply\n'])
 })
 
 test('wait does not take the earlier reply before the turn shows', async () => {
-  const h = fakeHost({ agents: [agent(2)], reply: { markdown: 'old', at: '2026-12-20T10:00:00Z', turnId: 't1' } })
+  const h = fakeHost({ agents: [agent(1), agent(2)], reply: { markdown: 'old', at: '2026-12-20T10:00:00Z', turnId: 't1' } })
   h.state.delivered[2] = Date.parse('2026-12-21T10:00:00Z')
   const r = await run(h, call(['wait', '2', '--timeout', '0.05', '--json']))
   assert.equal(r.code, 2)
@@ -175,15 +177,104 @@ test('wait does not take the earlier reply before the turn shows', async () => {
 })
 
 test('wait: needs the person, exited, closed, and no delivery of its own', async () => {
-  const ask = await run(fakeHost({ agents: [agent(2, 'needsYou')] }), call(['wait', '2']))
+  const ask = await run(fakeHost({ agents: [agent(1), agent(2, 'needsYou')] }), call(['wait', '2']))
   assert.deepEqual([ask.code, ask.stdout], [3, 'tab #2 needs the person: it asks something in its tab\n'])
-  assert.equal((await run(fakeHost({ agents: [agent(2, 'exited')] }), call(['wait', '2']))).code, 1)
-  assert.match((await run(fakeHost({ agents: [] }), call(['wait', '2']))).stdout, /is closed/)
-  const now = await run(fakeHost({ agents: [agent(2)], reply: { markdown: 'r', at: '2026-12-20T10:00:00Z', turnId: 't' } }), call(['wait', '2']))
+  assert.equal((await run(fakeHost({ agents: [agent(1), agent(2, 'exited')] }), call(['wait', '2']))).code, 1)
+  assert.match((await run(fakeHost({ agents: [agent(1)] }), call(['wait', '2']))).stdout, /no agent in tab #2 of this project/)
+  const now = await run(fakeHost({ agents: [agent(1), agent(2)], reply: { markdown: 'r', at: '2026-12-20T10:00:00Z', turnId: 't' } }), call(['wait', '2']))
   assert.deepEqual([now.code, now.stdout], [0, 'r\n'])
-  const none = await run(fakeHost({ agents: [agent(2)] }), call(['wait', '2']))
+  const none = await run(fakeHost({ agents: [agent(1), agent(2)] }), call(['wait', '2']))
   assert.equal(none.stdout, 'tab #2 is waiting; its agent keeps no reply\n')
-  assert.match((await run(fakeHost(), call(['wait', '2', '--timeout', '9999']))).stdout, /at most 3600/)
+  assert.match((await run(fakeHost(), call(['wait', '2', '--timeout', '1801']))).stdout, /at most 1800/)
+  assert.match((await run(fakeHost(), call(['wait', '1']))).stdout, /your own tab/)
+})
+
+test('an isolated caller reaches only the tabs it opened; any other caller only tabs that are not isolated', async () => {
+  const h = fakeHost({ agents: [agent(1, 'waiting', { isolated: true }), agent(2), agent(3, 'waiting', { isolated: true })] })
+  // Tab 1 is isolated: it opened tab 3 (isolated too, since it took its opener's origin), not tab 2.
+  h.state.tabs.push({ terminal: 3, by: 1, depth: 1 })
+  const listed = JSON.parse((await run(h, call(['list', '--json']))).stdout).map((r) => r.tab)
+  assert.deepEqual(listed, [1, 3])
+  assert.match((await run(h, call(['send', '2', 'x']))).stdout, /no agent in tab #2 of this project/, 'the same answer as a missing tab')
+  assert.equal((await run(h, call(['send', '3', 'x']))).code, 0)
+  // Tab 2 is not isolated: it reaches no isolated tab.
+  const from2 = JSON.parse((await run(h, call(['list', '--json'], agentFrom(2)))).stdout).map((r) => r.tab)
+  assert.deepEqual(from2, [2])
+  assert.match((await run(h, call(['send', '3', 'x'], agentFrom(2)))).stdout, /no agent in tab #3 of this project/)
+  assert.match((await run(h, call(['wait', '1'], agentFrom(2)))).stdout, /no agent in tab #1 of this project/)
+  // A caller the list does not show (a tab of another project, or one gone) reaches nothing.
+  assert.match((await run(h, call(['send', '2', 'x'], agentFrom(9)))).stdout, /no agent in tab #2 of this project/)
+  // The person in their own shell reaches every one, and signs nothing.
+  assert.equal((await run(h, call(['send', '3', 'hi'], shell))).code, 0)
+  assert.deepEqual(h.asked.at(-1), ['send', 3, 'hi'])
+})
+
+test('agents open agents at most ' + MAX_DEPTH + ' levels deep', async () => {
+  const h = fakeHost({ agents: [agent(1), agent(2), agent(3)] })
+  assert.equal((await run(h, call(['open', 'claude']))).code, 0)
+  assert.deepEqual(h.state.tabs.at(-1), { terminal: 50, by: 1, depth: 1 }, 'a tab opened by tab 1, which no agent opened')
+  h.state.tabs.push({ terminal: 2, by: 1, depth: 1 }, { terminal: 3, by: 2, depth: MAX_DEPTH })
+  assert.equal((await run(h, call(['open', 'claude'], agentFrom(2)))).code, 0)
+  assert.deepEqual(h.state.tabs.at(-1), { terminal: 51, by: 2, depth: 2 })
+  const deep = await run(h, call(['open', 'claude'], agentFrom(3)))
+  assert.equal(deep.code, 1)
+  assert.match(deep.stdout, /opens no more agents/)
+  assert.equal((await run(h, call(['open', 'claude'], shell))).code, 0, 'the person opens at any depth')
+  assert.deepEqual(h.state.tabs.at(-1), { terminal: 52, by: null, depth: 1 })
+})
+
+test('sends a minute from one tab, and two tabs answering each other', async () => {
+  const h = fakeHost({ agents: [agent(1), agent(2), agent(3)] })
+  for (let i = 0; i < SENDS_A_MINUTE; i++) assert.equal((await run(h, call(['send', '2', 'x']))).code, 0, String(i))
+  const over = await run(h, call(['send', '3', 'x']))
+  assert.match(over.stdout, /at most 10 texts are sent a minute from one tab/)
+  assert.equal((await run(h, call(['send', '3', 'x'], agentFrom(2)))).code, 0, 'another tab has its own minute')
+  h.state.now += 60_000
+  assert.equal((await run(h, call(['send', '3', 'x']))).code, 0, 'a minute later')
+
+  const p = fakeHost({ agents: [agent(1), agent(2)] })
+  // A run of sends from one side is one round; each answer from the other side is one more.
+  for (let round = 0; round <= PING_PONG_ROUNDS; round++) {
+    p.state.now += 7_000
+    const [from, to] = round % 2 ? [2, '1'] : [1, '2']
+    assert.equal((await run(p, call(['send', to, 'x'], agentFrom(from)))).code, 0, String(round))
+  }
+  p.state.now += 7_000
+  assert.equal((await run(p, call(['send', '2', 'more'], agentFrom(1)))).code, 0, 'more from the same side is no new round')
+  p.state.now += 7_000
+  const pong = await run(p, call(['send', '1', 'x'], agentFrom(2)))
+  assert.match(pong.stdout, /have answered each other 20 times in 10 minutes: ask the person/)
+  p.state.now += 11 * 60_000
+  assert.equal((await run(p, call(['send', '1', 'x'], agentFrom(2)))).code, 0, 'after a quiet 10 minutes')
+})
+
+test('one wait at a time per caller, and every host call made in the command, not in the watch', async () => {
+  const h = fakeHost({ agents: [agent(1), agent(2, 'busy'), agent(3, 'busy')] })
+  let inWatch = false
+  const watch = h.watch
+  h.watch = async (project, handler) => watch(project, (list) => {
+    inWatch = true
+    try {
+      handler(list)
+    } finally {
+      inWatch = false
+    }
+  })
+  const latestReply = h.latestReply
+  let fromWatch = false
+  h.latestReply = async (t) => {
+    fromWatch ||= inWatch
+    return latestReply(t)
+  }
+  const first = run(h, call(['wait', '2']))
+  await new Promise((r) => setTimeout(r, 10))
+  const second = await run(h, call(['wait', '3']))
+  assert.match(second.stdout, /one wait at a time/)
+  assert.equal((await run(h, call(['wait', '3', '--timeout', '0.02'], agentFrom(2)))).code, 2, 'another caller waits')
+  h.push([agent(1), agent(2), agent(3)])
+  assert.equal((await first).code, 0)
+  assert.equal((await run(h, call(['wait', '3']))).code, 0, 'free again once the first ended')
+  assert.ok(!fromWatch, 'a host call made from the watch would carry no cause')
 })
 
 test('usage', async () => {
