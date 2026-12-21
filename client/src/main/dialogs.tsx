@@ -11,6 +11,7 @@ import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
 import './dialogs.css'
+import { FolderField, type FolderList } from './FolderField.tsx'
 
 export type Hit = { project: ProjectInfo; tab: TabInfo }
 
@@ -119,12 +120,19 @@ export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () =
   )
 }
 
+/** `~/code/` as `~/code`; `/` and `~/` stay. */
+export function withoutLastSlash(folder: string): string {
+  const t = folder.replace(/\/+$/, '')
+  return t === '' ? '/' : t === '~' ? '~/' : t
+}
+
 export function OpenProject({
   open,
   onClose,
   onOpened,
   justOpened,
   choose = bridge ? () => bridge!.chooseFolder('project') : null,
+  list = null,
 }: {
   open: boolean
   onClose: () => void
@@ -132,6 +140,8 @@ export function OpenProject({
   justOpened: readonly string[]
   /** The system's folder picker (the desktop app); a browser types the path. */
   choose?: (() => Promise<string | null>) | null
+  /** The folders under a typed path, from the daemon. */
+  list?: ((path: string) => Promise<FolderList>) | null
 }) {
   const { model, session } = useApp()
   const [folder, setFolder] = useState('~/')
@@ -144,8 +154,9 @@ export function OpenProject({
     setBusy(true)
     setError(null)
     try {
-      // The daemon expands `~/`; a folder already added comes back as that project, reopened.
-      const p = await session.call('project.add', { folder: folder.trim() })
+      // The daemon expands `~/`; a folder already added comes back as that project, reopened. A folder taken from the
+      // completions ends in a slash: the project is the folder, not a second one of the same name.
+      const p = await session.call('project.add', { folder: withoutLastSlash(folder.trim()) })
       setFolder('~/')
       onClose()
       onOpened(p)
@@ -178,14 +189,11 @@ export function OpenProject({
       <form id={`${id}-f`} onSubmit={(e) => void submit(e)} className="al-field">
         <label htmlFor={`${id}-in`}>Folder on this computer</label>
         <div className="pathpick">
-          <input
+          <FolderField
             id={`${id}-in`}
             value={folder}
-            onChange={(e) => setFolder(e.target.value)}
-            spellCheck={false}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
+            onChange={setFolder}
+            list={list}
             aria-invalid={error ? true : undefined}
             aria-describedby={`${id}-h`}
           />
