@@ -224,6 +224,10 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   adds only its send gate's limits. The bundled `aloft agent` refuses `open`, `send` and `wait` to an isolated agent
   (an isolated agent cannot start or drive other agents), keeps its caps in the plugin, and those kept in memory
   (sends, rounds, waits) start over when its backend restarts.
+- **A command has 30 s to answer** (`aloft` gives up at 35 s), so a long wait is a loop of calls. `aloft agent wait`
+  answers within 25 s; exit code 2, "still running", means the agent runs it again, and its `--timeout` counts across
+  those calls (exit code 4 past it). Write your own long commands the same way: answer in time, keep the state
+  between calls in the backend.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).
