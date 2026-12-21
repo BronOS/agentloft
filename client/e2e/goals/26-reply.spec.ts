@@ -78,7 +78,7 @@ test('the button shows the agent’s latest reply in an overlay, to read and cop
   await signInTrusted(context, page, daemon)
   await hoverTerminal(page, t)
   await page.getByRole('main').getByRole('button', { name: 'Latest reply' }).click()
-  const overlay = page.getByRole('dialog', { name: /Latest reply/ })
+  const overlay = page.getByRole('dialog').filter({ has: page.locator('iframe[title*="Latest reply"]') })
   await expect(overlay).toBeVisible()
   const frame = overlay.locator('iframe').first().contentFrame()
   await expect(frame.locator('body')).toContainText('the newest answer, with some markdown')

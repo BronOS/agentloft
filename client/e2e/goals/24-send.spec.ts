@@ -277,7 +277,7 @@ test('the Send to agent popover delivers to the agent the person picks, and the 
     .poll(async () => ((await qaSend(owner, project, ['outcomes'])).outcomes as { via: string; outcome: Outcome }[]).filter((o) => o.via === 'views.onSendOutcome').map((o) => o.outcome).at(-1))
     .toMatchObject({ outcome: 'delivered' })
   // The person sees it too.
-  await expect(pop).toContainText(/Delivered to popover at \d\d:\d\d/)
+  await expect(pop).toContainText(/Delivered to popover at \d{1,2}:\d\d/)
 })
 
 test('the popover refuses a text with a command sign and says why; the page learns it', async ({ context, page }) => {

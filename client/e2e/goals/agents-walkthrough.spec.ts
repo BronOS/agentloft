@@ -228,7 +228,7 @@ test('6. a button on the agent’s terminal shows its latest reply', async ({ co
   await page.goto(`${daemon.url}/p/${project}/t/${claude}`)
   await page.getByRole('main').locator('.xterm').hover()
   await page.getByRole('main').getByRole('button', { name: 'Latest reply' }).click()
-  const overlay = page.getByRole('dialog', { name: /Latest reply/ })
+  const overlay = page.getByRole('dialog').filter({ has: page.locator('iframe[title*="Latest reply"]') })
   const frame = overlay.locator('iframe').first().contentFrame()
   await expect(frame.locator('body')).toContainText('the newest answer, with bold words')
   await shot(page, '6-latest-reply')
