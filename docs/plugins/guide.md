@@ -153,13 +153,20 @@ const state = await view.request({ q: 'state' })
   only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
-- **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they pick
+- **Send to agent**: `view.sendToAgent({ text?, typed?, to? })` opens the person's own "Send to agent" popover, where they pick
   the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
   (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the
   text reaches the backend (`ctx.views.onSendOutcome`, else `ctx.agents.onSendOutcome`; see Agents), never the page's
   promise. Without `text`, the daemon asks the backend's `ctx.views.onSendText(view, …)` for it, under a send id it
   minted, and the popover shows it read only. `to` only picks the first agent shown; one the person cannot pick is
-  ignored.
+  ignored. `typed` (only with `text`; from the backend, `onSendText` answers `{ text, typed }`) is one line the gate
+  types after the pasted text, before its Enter, so the agent reads it as the person's own words about the text ("These
+  are my notes on your reply above; please address each one."); the popover shows it read only. It is one line of at
+  most 200 characters (counted, never cut), with no control or Unicode format character (bidi, zero-width), no `@`
+  (a CLI's file picker), and not starting with a space, `/`, `!`, `#` or `&`: else `badParams` before the window
+  sees it (a backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then
+  refused (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which
+  the person sees before Send, does.
 
 ## Agents
 
@@ -226,10 +233,14 @@ await view.setSendTo(null) // no default: the button goes
   open.
 - Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
   one is checked as at a first open and replaces the default; left out, the default stays.
-- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
-  the notes (`{ quote?, text }`) numbered inside a fence no note can close. Control characters other than tab and
-  newline (a terminal's colour codes in a copied passage, say) are taken out of every part, so the gate never refuses
-  the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
+- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro
+  ("My notes on your last reply." by default), a line saying what the notes are about ("Each note quotes the passage it
+  is about." when every note quotes one, else "Notes that quote a passage are about that passage; the others are about
+  the whole reply."), then the notes (`{ quote?, text }`) numbered: `1. > quoted line` (each quoted line after `> `)
+  then `   Note: text`, or `2. (whole reply)` then `   Note: text` for a note with no quote; a note's later lines are
+  indented under its number. Pair it with a typed line (`onSendText` answering `{ text, typed }`) so the agent reads
+  the notes as the person's own request. Control characters other than tab and newline (a terminal's colour codes in a
+  copied passage, say) are taken out of every part, so the gate never refuses the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
   `tooBig`), as the gate would.
 
 ## Writing an adapter

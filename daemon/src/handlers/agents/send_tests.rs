@@ -84,3 +84,25 @@ async fn a_tab_no_adapter_claims_is_no_agent() {
     assert!(p.agent(TerminalId(1)).is_none());
     assert!(p.agent(TerminalId(404)).is_none());
 }
+
+/// A backend's sendText answer may carry a typed line; one no agent would take fails before the person sees it.
+#[test]
+fn a_send_text_answer_s_typed_line_is_checked_before_the_picker() {
+    use serde_json::json;
+    assert_eq!(typed_of(&json!({"text": "notes"})).unwrap(), None);
+    assert_eq!(typed_of(&json!({"text": "notes", "typed": null})).unwrap(), None);
+    let line = "These are my notes on your reply above; please address each one.";
+    assert_eq!(typed_of(&json!({"text": "notes", "typed": line})).unwrap().as_deref(), Some(line));
+    for bad in [
+        json!(""),
+        json!("/clear"),
+        json!("see @x"),
+        json!("a\nb"),
+        json!("a\u{202e}b"),
+        json!("x".repeat(201)),
+        json!(3),
+    ] {
+        let err = typed_of(&json!({"text": "notes", "typed": bad})).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Failed, "{bad}");
+    }
+}

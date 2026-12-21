@@ -257,8 +257,9 @@ terminal and only for its current run; a hold per running agent keeps the adapte
 keep running as `unknown` and their queued texts drop.
 
 **The send gate** (core, one pure function, one locked step per tab): delivery only at the adapter's `waiting`, with the
-gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF) then
-one Enter; then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
+gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF), then
+the send's typed line if it has one (a view's Send to agent only: one line of at most 200 characters, no control or
+format character, no `@`, no leading space or refused sign; ADR 0040), then one Enter, in one write; then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
 turn. After the person's own submit in the agent's terminal (Enter, or a paste holding a newline) the gate delivers
 nothing until a turn begun after it has ended (an adapter `busy` whose hook arrived after the submit, then a `waiting`),
 or, when none begins, until 3 s after the submit or a later `waiting`; a report of an earlier turn never ends it (ADR

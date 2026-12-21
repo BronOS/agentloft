@@ -189,7 +189,14 @@ fn rig() -> (Arc<Fake>, Gate) {
 const T: TerminalId = TerminalId(7);
 
 fn by_plugin(p: &str, text: &str) -> SendRequest {
-    SendRequest { terminal: T, text: text.into(), origin: SendOrigin::Plugin(key(p)), send: None, placement: None }
+    SendRequest {
+        terminal: T,
+        text: text.into(),
+        origin: SendOrigin::Plugin(key(p)),
+        send: None,
+        placement: None,
+        typed: None,
+    }
 }
 
 fn by_person(text: &str) -> SendRequest {
@@ -199,7 +206,13 @@ fn by_person(text: &str) -> SendRequest {
         origin: SendOrigin::Person { conn: ConnectionId(3) },
         send: None,
         placement: None,
+        typed: None,
     }
+}
+
+/// The person's send from a view's popover, with a typed line.
+fn from_view(text: &str, typed: &str) -> SendRequest {
+    SendRequest { placement: Some(PlacementId(5)), typed: Some(typed.into()), ..by_person(text) }
 }
 
 fn anywhere(_: &ProjectId) -> bool {
@@ -585,6 +598,124 @@ fn the_paste_is_bracketed_then_one_enter() {
     assert_eq!(paste("x"), b"\x1b[200~x\x1b[201~\r");
 }
 
+/// A typed line goes after the paste and before the one Enter, in the same write.
+#[test]
+fn a_typed_line_goes_after_the_paste_then_one_enter() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    line.draft.store(true, Ordering::SeqCst);
+    gate.report(T, 1, adapter(S::Waiting));
+    let sent =
+        gate.send(from_view("1. > quoted\n   Note: fix it", "These are my notes; please address each one."), &anywhere);
+    assert_eq!(sent.unwrap().refused, None);
+    gate.try_deliver(T);
+    assert!(line.writes().is_empty(), "a draft holds the text and its line alike");
+    line.draft.store(false, Ordering::SeqCst);
+    gate.try_deliver(T);
+    let want = b"\x1b[200~1. > quoted\n   Note: fix it\x1b[201~These are my notes; please address each one.\r";
+    assert_eq!(line.writes(), vec![want.to_vec()]);
+    assert_eq!(delivery("x", Some("y")), b"\x1b[200~x\x1b[201~y\r");
+    assert_eq!(delivery("x", None), paste("x"));
+}
+
+/// A typed line the rules refuse refuses its send at once, with its text: nothing is queued, nothing written.
+#[test]
+fn a_refused_typed_line_refuses_the_send() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &["$"]);
+    gate.report(T, 1, adapter(S::Waiting));
+    for (typed, why) in [
+        ("/compact", SendRefusal::Prefix),
+        ("see @notes.md", SendRefusal::Prefix),
+        ("$ run it", SendRefusal::Prefix),
+        ("two\nlines", SendRefusal::Control),
+        ("x".repeat(MAX_TYPED + 1).as_str(), SendRefusal::Limited),
+    ] {
+        let sent = gate.send(from_view("notes", typed), &anywhere).unwrap();
+        assert_eq!(sent.refused, Some(why), "{typed:?}");
+        let last = fake.outcomes().pop().unwrap();
+        assert_eq!(last, (sent.id, SendOutcomeKind::Refused, Some(SendReason::Refused(why))));
+    }
+    assert_eq!(gate.queued(T), 0);
+    assert!(line.writes().is_empty());
+}
+
+/// Only a view's send carries a typed line, and never an empty one: bad params, not a refusal.
+#[test]
+fn a_typed_line_only_on_a_view_s_send() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    let person = SendRequest { typed: Some("go".into()), ..by_person("notes") };
+    assert_eq!(gate.send(person, &anywhere), Err(BadSend::TypedWithoutView));
+    let plugin = SendRequest { typed: Some("go".into()), ..by_plugin("a", "notes") };
+    assert_eq!(gate.send(plugin, &anywhere), Err(BadSend::TypedWithoutView));
+    assert_eq!(gate.send(from_view("notes", ""), &anywhere), Err(BadSend::BlankTyped));
+    assert!(fake.outcomes().is_empty());
+}
+
+/// The adapter's refusals as they are at delivery apply to the line too.
+#[test]
+fn the_adapter_s_refusals_apply_to_a_queued_line() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let refused = gate.send(from_view("notes", "review these"), &anywhere).unwrap().id;
+    gate.send(by_person("and this"), &anywhere).unwrap();
+    fake.agents.lock().unwrap().get_mut(&T).unwrap().refuses = vec!["review".into()];
+    gate.report(T, 1, adapter(S::Waiting));
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == refused).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Refused, Some(SendReason::Refused(SendRefusal::Prefix)))));
+    assert_eq!(line.writes(), vec![paste("and this")]);
+}
+
+/// The typed line's own rules: one line of at most 200 characters (counted as characters, never cut), no control,
+/// separator or format character, no @ anywhere, no space or core first sign, none the adapter refuses.
+#[test]
+fn a_typed_line_s_rules() {
+    let ok = |s: &str| check_typed(s, &["$".to_string()]);
+    assert_eq!(ok("These are my notes on your reply above; please address each one."), Ok(()));
+    assert_eq!(ok(&"é".repeat(MAX_TYPED)), Ok(()), "200 characters, 400 bytes");
+    assert_eq!(ok("a/b #c & d!"), Ok(()), "signs inside the line");
+    assert_eq!(ok(&"a".repeat(MAX_TYPED + 1)), Err(SendRefusal::Limited));
+    assert_eq!(ok(&"é".repeat(MAX_TYPED + 1)), Err(SendRefusal::Limited));
+    for c in ['\n', '\r', '\t', '\u{0}', '\u{1b}', '\u{7f}', '\u{85}', '\u{9f}', '\u{2028}', '\u{2029}'] {
+        assert_eq!(ok(&format!("a{c}b")), Err(SendRefusal::Control), "{c:?}");
+    }
+    // Format characters: bidi embeddings, overrides and isolates, zero-width ones, the BOM, a soft hyphen, tags.
+    for c in [
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{200b}',
+        '\u{200d}',
+        '\u{200e}',
+        '\u{2060}',
+        '\u{feff}',
+        '\u{ad}',
+        '\u{e0041}',
+    ] {
+        assert_eq!(ok(&format!("a{c}b")), Err(SendRefusal::Control), "{c:?}");
+    }
+    for s in ["@a", "a @b", "a@b", "/help", "!ls", "#x", "&x", " a", "\u{a0}a", "\u{3000}a", "$x"] {
+        assert_eq!(ok(s), Err(SendRefusal::Prefix), "{s:?}");
+    }
+}
+
+/// The table of format characters is Unicode's: every character of category Cf, and no other.
+#[test]
+fn the_format_table_is_unicode_s() {
+    let hir = regex_syntax::ParserBuilder::new().build().parse(r"\p{Cf}").unwrap();
+    let regex_syntax::hir::HirKind::Class(regex_syntax::hir::Class::Unicode(class)) = hir.kind() else {
+        panic!("not a class: {hir:?}")
+    };
+    let cf: Vec<(char, char)> = class.ranges().iter().map(|r| (r.start(), r.end())).collect();
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        let unicode = cf.iter().any(|&(a, b)| (a..=b).contains(&c));
+        assert_eq!(is_format(c), unicode, "U+{:04X}", c as u32);
+    }
+}
+
 /// No report, or any status but waiting: nothing is delivered. No agent: refused.
 #[test]
 fn nothing_defaults_to_deliverable() {
@@ -714,6 +845,7 @@ fn an_unsent_minted_id_is_dropped_and_its_plugin_told() {
         origin: SendOrigin::Person { conn: ConnectionId(3) },
         send: Some(id.clone()),
         placement: Some(PlacementId(5)),
+        typed: None,
     };
 
     let by_person = gate.mint(ConnectionId(3), PlacementId(5));
@@ -761,6 +893,7 @@ fn a_text_in_a_tab_the_end_took_away_is_settled() {
         origin: SendOrigin::Person { conn: ConnectionId(3) },
         send: Some(id.clone()),
         placement: Some(placement),
+        typed: None,
     };
     gate.send(s, &anywhere).unwrap();
     assert!(line.writes().is_empty(), "pasted into the next run");
@@ -818,6 +951,7 @@ fn a_view_s_send_tells_its_plugin_after_the_view_closed() {
         origin: SendOrigin::Person { conn: ConnectionId(3) },
         send: Some(id.clone()),
         placement: Some(placement),
+        typed: None,
     };
     gate.send(s, &anywhere).unwrap();
     fake.views_closed.store(true, Ordering::SeqCst);
@@ -1034,6 +1168,7 @@ fn a_minted_id_is_used_once_by_its_own_connection() {
         origin: SendOrigin::Person { conn: ConnectionId(conn) },
         send: Some(id.clone()),
         placement,
+        typed: None,
     };
     assert_eq!(gate.send(with(4, Some(placement)), &anywhere), Err(BadSend::UnknownSend));
     assert_eq!(gate.send(with(3, None), &anywhere), Err(BadSend::UnknownSend));

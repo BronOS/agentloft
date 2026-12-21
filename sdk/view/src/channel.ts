@@ -27,6 +27,21 @@ import type {
 export const MAX_MESSAGE = 1024 * 1024
 /** The most text `sendToAgent` takes, in bytes of UTF-8: what the daemon takes in one send. */
 export const MAX_SEND = 64 * 1024
+/** The most characters a typed line holds: the send gate's own cap. */
+export const MAX_TYPED = 200
+
+/**
+ * Why a typed line is one no agent takes, as the send gate's rules for every agent say, or null: one line, no
+ * control, separator or format character, no `@`, no leading space or core sign, at most 200 characters.
+ */
+function typedFault(typed: string): string | null {
+  if (typed === '') return 'the typed line is empty'
+  if ([...typed].length > MAX_TYPED) return 'the typed line is over 200 characters'
+  if (/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\p{Cf}]/u.test(typed)) return 'the typed line holds a control or format character'
+  if (typed.includes('@')) return 'the typed line holds an @'
+  if (/^[\s/!#&]/u.test(typed)) return 'the typed line starts with a space or a refused sign'
+  return null
+}
 const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
 /**
@@ -107,7 +122,7 @@ type Outgoing =
 type Act =
   | { kind: 'open'; url: string }
   | { kind: 'copy'; text: string }
-  | { kind: 'sendToAgent'; text?: string; to?: number }
+  | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
 
 class Listeners<T extends unknown[]> {
   #all: ((...args: T) => unknown)[] = []
@@ -523,6 +538,7 @@ export function createView(env: Env): View {
     },
     sendToAgent(options?: SendToAgentOptions) {
       const text = options?.text
+      const typed = options?.typed
       const to = options?.to
       if (text !== undefined && typeof text !== 'string') {
         return Promise.reject(new AgentloftError('badParams', 'sendToAgent: text must be a string'))
@@ -533,8 +549,19 @@ export function createView(env: Env): View {
       if (to !== undefined && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError('badParams', "sendToAgent: to is an agent's terminal"))
       }
+      if (typed !== undefined) {
+        if (typeof typed !== 'string') return Promise.reject(new AgentloftError('badParams', 'sendToAgent: typed must be a string'))
+        if (text === undefined) return Promise.reject(new AgentloftError('badParams', 'sendToAgent: a typed line goes with text'))
+        const fault = typedFault(typed)
+        if (fault !== null) return Promise.reject(new AgentloftError('badParams', `sendToAgent: ${fault}`))
+      }
       // The window answers `done` on Send, or `done` with `cancelled` when the person closes the popover.
-      return act({ kind: 'sendToAgent', ...(text === undefined ? {} : { text }), ...(to === undefined ? {} : { to }) })
+      return act({
+        kind: 'sendToAgent',
+        ...(text === undefined ? {} : { text }),
+        ...(typed === undefined ? {} : { typed }),
+        ...(to === undefined ? {} : { to }),
+      })
     },
   }
 

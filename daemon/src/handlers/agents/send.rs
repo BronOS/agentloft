@@ -32,7 +32,14 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<AgentsSend>(|s, caller, p| {
         let origin = SendOrigin::Person { conn: caller.connection };
-        let req = SendRequest { terminal: p.terminal, text: p.text, origin, send: p.send, placement: p.placement };
+        let req = SendRequest {
+            terminal: p.terminal,
+            text: p.text,
+            origin,
+            send: p.send,
+            placement: p.placement,
+            typed: p.typed,
+        };
         // The owner reaches every project.
         let sent = send(s, caller, AgentsSend::NAME, AgentsSend::CAPABILITY, req, &|_| true)?;
         Ok(AgentsSendResult { send: sent.id })
@@ -47,6 +54,12 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<AgentsQueue>(|s, _, p| Ok(AgentsQueueResult { queued: s.gate.queue(p.terminal) }));
     r.add::<HostAgentsSend>(|s, caller, p| {
+        if p.typed.is_some() {
+            return Err(HandlerError(WireError::new(
+                ErrorCode::BadParams,
+                "a backend's send types no line: only a view's Send to agent, which the person sees, carries one",
+            )));
+        }
         let key = backend(caller)?;
         let sender = key.clone();
         let may = |project: &ProjectId| plugin_may_send(&*s.model, &sender, project);
@@ -56,6 +69,7 @@ pub fn register(r: &mut Router<State>) {
             origin: SendOrigin::Plugin(key),
             send: None,
             placement: None,
+            typed: None,
         };
         let sent = send(s, caller, HostAgentsSend::NAME, HostAgentsSend::CAPABILITY, req, &may)?;
         Ok(AgentsSendResult { send: sent.id })
@@ -85,6 +99,8 @@ fn send(
             match e {
                 BadSend::Blank => "the text is empty",
                 BadSend::UnknownSend => "no such send: its id comes from agents.sendText, once",
+                BadSend::TypedWithoutView => "a typed line goes only with a view's Send to agent",
+                BadSend::BlankTyped => "the typed line is empty",
             },
         ))
     })?;
@@ -131,7 +147,25 @@ async fn send_text(
         s.plugins.hosts.call(key, CallPayload::SendText { id: id.clone(), placement }, Some(from), deadline).await?;
     let text = answer.get("text").and_then(|t| t.as_str()).map(str::to_string);
     let text = text.ok_or_else(|| WireError::new(ErrorCode::Failed, "the view's backend gave no text"))?;
-    Ok(AgentsSendTextResult { send: id, text })
+    let typed = typed_of(&answer)?;
+    Ok(AgentsSendTextResult { send: id, text, typed })
+}
+
+/// The line a backend's `sendText` answer asks to type, checked on the rules that hold for every agent before the
+/// person sees it: a line no agent would take fails now, not after their Send.
+fn typed_of(answer: &serde_json::Value) -> Result<Option<String>, WireError> {
+    let bad = |why: &str| WireError::new(ErrorCode::Failed, format!("the view's backend gave a typed line {why}"));
+    match answer.get("typed") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(line)) if line.is_empty() => Err(bad("that is empty")),
+        Some(serde_json::Value::String(line)) => match crate::agents::gate::check_typed(line, &[]) {
+            Ok(()) => Ok(Some(line.clone())),
+            Err(SendRefusal::Limited) => Err(bad("over 200 characters")),
+            Err(SendRefusal::Control) => Err(bad("with a control, line break or format character")),
+            Err(_) => Err(bad("that starts with a space or a refused sign, or holds an @")),
+        },
+        Some(_) => Err(bad("that is not text")),
+    }
 }
 
 /// A placement's backend and its project.
