@@ -1,12 +1,46 @@
-// Latest reply: a button on an agent's terminal that opens its latest reply in an overlay, to read and copy. Only the
-// public plugin API, with `agents.read`: the reply comes from the adapter that claims the terminal, through core.
+// Latest reply: a button on an agent's terminal that opens its latest reply in an overlay, to read, copy and note.
+// Only the public plugin API, with `agents.read`: the reply comes from the adapter that claims the terminal, through
+// core; with `agents.send`: the person's notes on the reply go to an agent through core's Send to agent.
 
-import { definePlugin } from 'agentloft:plugin'
-import type { ActionTarget, AgentInfo, Ctx, From, PlacementId, ProjectId, Registration, ViewHandle, ViewInstance } from 'agentloft:plugin'
+import { AgentloftError, definePlugin } from 'agentloft:plugin'
+import type {
+  ActionTarget,
+  AgentInfo,
+  Ctx,
+  ErrorCode,
+  From,
+  Json,
+  PlacementId,
+  ProjectId,
+  Registration,
+  ViewHandle,
+  ViewInstance,
+} from 'agentloft:plugin'
+import { composeNotes } from './compose.js'
+import { noteKey, Notes } from './notes.js'
 import { Replies } from './replies.js'
 
 const ACTION = 'reply'
 const VIEW = 'reply'
+/** How long a press waits for its terminal's agent to be known. */
+const KNOWN_MS = 3000
+/** Sends whose outcome has not come yet, remembered at most. */
+const SENDS_MAX = 64
+const INTRO = 'My notes on your last reply. Each note quotes the passage it is about.'
+
+/** A plain module's error (its `code` one of the SDK's) as the SDK's own, so the page reads its code and words. */
+async function coded<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (e) {
+    if (AgentloftError.is(e)) throw e
+    const code = (e as { code?: unknown })?.code
+    if (code === 'badParams' || code === 'limited' || code === 'failed') {
+      throw new AgentloftError(code as ErrorCode, (e as Error).message)
+    }
+    throw e
+  }
+}
 
 export default definePlugin({
   async activate(ctx: Ctx) {
@@ -16,6 +50,7 @@ export default definePlugin({
     const handles = new Map<PlacementId, ViewHandle>()
     const replies = new Replies({
       latestReply: (terminal) => ctx.agents.latestReply(terminal),
+      kinds: () => ctx.agents.kinds(),
       show: (terminal, on) => {
         ctx.actions.update(ACTION, { hidden: !on, target: { terminal } }).catch((e) =>
           ctx.log.warn(`button on terminal ${terminal}: ${e}`)
@@ -40,11 +75,8 @@ export default definePlugin({
     await ctx.actions.update(ACTION, { hidden: true })
     replies.setKinds(await ctx.agents.kinds())
 
-    // The running agents of each open project. A press can be what started this backend: it waits for the first list
-    // of each project open at the start, so the agent it was pressed on is known.
+    // The running agents of each open project.
     const watching = new Map<ProjectId, Registration>()
-    const firsts: Promise<void>[] = []
-    let starting = true
     await ctx.projects.watch((projects) => {
       const open = new Set(projects.filter((p) => p.open).map((p) => p.id))
       for (const [id, reg] of watching) {
@@ -55,21 +87,12 @@ export default definePlugin({
       }
       for (const id of open) {
         if (watching.has(id)) continue
-        let first = () => {}
-        if (starting) firsts.push(new Promise<void>((r) => (first = r)))
         ctx.agents
-          .watch((list: readonly AgentInfo[]) => {
-            void replies.onAgents(id, list).finally(first)
-          }, { project: id })
+          .watch((list: readonly AgentInfo[]) => void replies.onAgents(id, list), { project: id })
           .then((reg) => (watching.has(id) || !open.has(id) ? reg.dispose() : watching.set(id, reg)))
-          .catch((e) => {
-            first()
-            ctx.log.warn(`agents of ${id}: ${e}`)
-          })
+          .catch((e) => ctx.log.warn(`agents of ${id}: ${e}`))
       }
-      starting = false
     })
-    const known = Promise.race([Promise.all(firsts), new Promise((r) => setTimeout(r, 3000))])
 
     // Pages opened before this backend started again: each view's key names its terminal.
     for (const v of await ctx.views.list({ view: VIEW }).catch(() => [])) {
@@ -86,16 +109,72 @@ export default definePlugin({
       pages = list
     })
 
-    // A page asks for its reply: the one of the terminal its view was opened for, never one the page names.
+    // The notes on each reply, in its project's store.
+    const notes = new Notes((project) => ctx.storage.project(project))
+    /** The reply a view's pages show, as the key of its notes. */
+    const shown = (placement: PlacementId) => {
+      const s = replies.shownAt(placement)
+      return s ? { ...s, key: noteKey(s.terminal, s.turnId) } : null
+    }
+    /** Tells every page that shows the reply of `key` its notes now. */
+    const tell = (key: string, list: Json) => {
+      for (const p of pages) if (shown(p.placement)?.key === key) p.post({ notes: list }).catch(() => {})
+    }
+
+    // A page asks for its reply: the one of the terminal its view was opened for, never one the page names. And for
+    // the notes on the reply it shows, the same way.
     ctx.views.onMessage(VIEW, async (message, instance) => {
-      if (typeof message !== 'object' || message === null || !('get' in message)) return null
-      const { reply, label } = await replies.forPage(instance.placement)
-      return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
+      if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
+      if ('get' in message) {
+        const { reply, label } = await replies.forPage(instance.placement)
+        return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
+      }
+      if (!('notes' in message)) return null
+      const s = shown(instance.placement)
+      if (message.notes === 'get') return { notes: s ? await notes.get(s.project, s.key) : [] }
+      if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
+      const list = await coded(() => {
+        if (message.notes === 'add') return notes.add(s.project, s.key, { quote: message.quote, text: message.text })
+        if (message.notes === 'remove') return notes.remove(s.project, s.key, message.index)
+        throw new AgentloftError('badParams', 'notes is one of get, add, remove')
+      })
+      tell(s.key, list)
+      return { notes: list }
+    })
+
+    // Send to agent: the notes on the reply the view shows. The send is remembered with the reply it was about, so
+    // the outcome clears those notes even when the page has moved on to a newer reply since.
+    const sends = new Map<string, { project: ProjectId; key: string }>()
+    ctx.views.onSendText(VIEW, (request) =>
+      coded(async () => {
+        const s = shown(request.placement)
+        if (!s) throw new AgentloftError('badParams', 'No reply is shown here: there are no notes to send.')
+        const text = composeNotes({
+          // The tab's own title needs `terminals.read`, which this plugin does not ask for: the agent's label alone.
+          about: `${s.label}'s latest reply`,
+          intro: INTRO,
+          notes: await notes.get(s.project, s.key),
+        })
+        sends.set(request.id, { project: s.project as ProjectId, key: s.key })
+        for (const id of sends.keys()) if (sends.size > SENDS_MAX) sends.delete(id)
+        return text
+      })
+    )
+    ctx.views.onSendOutcome(VIEW, (outcome) => {
+      const sent = sends.get(outcome.id)
+      sends.delete(outcome.id)
+      if (!sent || outcome.outcome !== 'delivered') return
+      notes.clear(sent.project, sent.key).then(
+        () => tell(sent.key, []),
+        (e) => ctx.log.warn(`clearing the notes of a delivered send: ${e}`),
+      )
     })
 
     ctx.actions.on(ACTION, async (target: ActionTarget, from: From) => {
       if (!('terminal' in target)) return
-      await known
+      // A press can be what started this backend: the agent it was pressed on is known once its project's first list
+      // came, a signal of its own after the watches answered.
+      await replies.whenKnown(target.terminal, KNOWN_MS)
       const agent = replies.agents.get(target.terminal) as AgentInfo | undefined
       if (!agent) return
       const view = await ctx.views.open({

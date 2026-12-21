@@ -1,0 +1,113 @@
+// The notes on each reply, in the project's store: one key a reply (`notes:<terminal>:<turnId>`), and an index of
+// those keys, the one written to longest ago first, so the oldest go first past the cap. Each project's changes run one
+// at a time, so notes added at once are all kept.
+import { fail } from './errors.js'
+
+/** @typedef {{ quote?: string, text: string, at: string }} Note */
+/**
+ * The calls of a project's store this needs.
+ * @typedef {{
+ *   get(key: string): Promise<{ value: unknown } | null>,
+ *   set(key: string, value: any): Promise<unknown>,
+ *   delete(key: string): Promise<void>,
+ * }} Store
+ */
+
+/** Characters a note (and the passage it quotes) may have. */
+export const NOTE_MAX = 4000
+/** Notes on one reply. */
+export const NOTES_MAX = 100
+/** Replies with notes in one project. */
+export const KEYS_MAX = 200
+export const INDEX = 'notes-index'
+
+/** The key of one reply's notes. */
+export const noteKey = (terminal, turnId) => `notes:${terminal}:${turnId}`
+
+export class Notes {
+  /** @param {(project: any) => Store} store @param {() => string} [now] */
+  constructor(store, now = () => new Date().toISOString()) {
+    this.store = store
+    this.now = now
+    /** The last change queued in each project. @type {Map<any, Promise<unknown>>} */
+    this.queues = new Map()
+  }
+
+  /** @returns {Promise<Note[]>} */
+  get(project, key) {
+    return this.#one(project, () => this.#read(this.store(project), key))
+  }
+
+  /** @param {{ quote?: unknown, text?: unknown }} note @returns {Promise<Note[]>} */
+  add(project, key, note) {
+    const text = typeof note?.text === 'string' ? note.text.trim() : null
+    if (text === null) return Promise.reject(fail('badParams', 'A note is text.'))
+    if (!text) return Promise.reject(fail('badParams', 'The note is empty.'))
+    if (note.quote !== undefined && typeof note.quote !== 'string') {
+      return Promise.reject(fail('badParams', 'A quote is text.'))
+    }
+    const quote = note.quote?.trim() ?? ''
+    if (text.length > NOTE_MAX) {
+      return Promise.reject(fail('limited', `A note is at most 4,000 characters; this one has ${text.length}.`))
+    }
+    if (quote.length > NOTE_MAX) {
+      return Promise.reject(fail('limited', 'A noted passage is at most 4,000 characters: select a shorter one.'))
+    }
+    return this.#one(project, async () => {
+      const s = this.store(project)
+      const list = await this.#read(s, key)
+      if (list.length >= NOTES_MAX) throw fail('limited', 'A reply takes at most 100 notes: send or remove some first.')
+      const next = [...list, { ...(quote ? { quote } : {}), text, at: this.now() }]
+      await this.#write(s, key, next)
+      return next
+    })
+  }
+
+  /** @returns {Promise<Note[]>} */
+  remove(project, key, index) {
+    return this.#one(project, async () => {
+      const s = this.store(project)
+      const list = await this.#read(s, key)
+      if (!Number.isInteger(index) || index < 0 || index >= list.length) throw fail('badParams', 'That note is not there.')
+      const next = list.filter((_, i) => i !== index)
+      await this.#write(s, key, next)
+      return next
+    })
+  }
+
+  /** Drops a reply's notes. */
+  clear(project, key) {
+    return this.#one(project, () => this.#write(this.store(project), key, []))
+  }
+
+  /** Runs one change in a project after the ones before it, whatever became of them. */
+  #one(project, work) {
+    const run = (this.queues.get(project) ?? Promise.resolve()).then(work, work)
+    const settled = run.catch(() => {})
+    this.queues.set(project, settled)
+    void settled.then(() => this.queues.get(project) === settled && this.queues.delete(project))
+    return run
+  }
+
+  /** @param {Store} s @returns {Promise<Note[]>} */
+  async #read(s, key) {
+    const v = (await s.get(key))?.value
+    return Array.isArray(v) ? v.filter((n) => n && typeof n.text === 'string') : []
+  }
+
+  /** Writes a reply's notes (none: deletes the key) and keeps the index, dropping the oldest past the cap. */
+  async #write(s, key, list) {
+    const entry = await s.get(INDEX)
+    const index = Array.isArray(entry?.value) ? entry.value.filter((k) => typeof k === 'string' && k !== key) : []
+    if (list.length === 0) {
+      await s.delete(key)
+      if (entry) await s.set(INDEX, index)
+      return
+    }
+    index.push(key)
+    const dropped = index.splice(0, Math.max(0, index.length - KEYS_MAX))
+    await s.set(key, list)
+    await s.set(INDEX, index)
+    for (const k of dropped) await s.delete(k)
+  }
+}

@@ -8,8 +8,10 @@
  * @typedef {any} Id
  * @typedef {{ markdown: string, at: string, turnId: string }} Reply
  * @typedef {{ terminal: Id, project: Id, agent: string, label: string, status: string, model?: string }} Agent
+ * @typedef {{ id: string, replies: boolean }} Kind
  * @typedef {{
  *   latestReply(terminal: Id): Promise<Reply | null>,
+ *   kinds?(): Promise<readonly Kind[]>,
  *   show(terminal: Id, on: boolean): void,
  *   post(terminal: Id, message: any): void,
  *   close(placement: Id): void,
@@ -22,18 +24,27 @@ export class Replies {
     this.io = io
     /** @type {Map<Id, Agent>} */
     this.agents = new Map()
-    /** The last reply read, by terminal: its turn, or null for none. @type {Map<Id, string | null>} */
-    this.turns = new Map()
+    /** The time of the latest reply seen, by terminal, in ms: a later one is newer. @type {Map<Id, number>} */
+    this.seen = new Map()
     /** Terminals the button shows on. @type {Set<Id>} */
     this.shown = new Set()
     /** Agents whose adapter keeps a reply. @type {Set<string>} */
     this.keeps = new Set()
+    /** Every agent kind known, with a reply or not: an agent of another kind was approved later. @type {Set<string>} */
+    this.kinds = new Set()
+    /** The kinds being read again, while they are. @type {Promise<void> | undefined} */
+    this.kindsRead = undefined
+    /** Who waits for a terminal to be known, by terminal. @type {Map<Id, Set<(known: boolean) => void>>} */
+    this.waiting = new Map()
     /** The terminal each open view was opened for, by placement. @type {Map<Id, Id>} */
     this.views = new Map()
+    /** The turn of the reply each view's pages were last given, by placement. @type {Map<Id, string>} */
+    this.given = new Map()
   }
 
-  /** @param {readonly { id: string, replies: boolean }[]} kinds */
+  /** @param {readonly Kind[]} kinds */
   setKinds(kinds) {
+    this.kinds = new Set(kinds.map((k) => k.id))
     this.keeps = new Set(kinds.filter((k) => k.replies).map((k) => k.id))
   }
 
@@ -43,19 +54,59 @@ export class Replies {
     for (const [t, a] of this.agents) {
       if (a.project !== project || now.has(t)) continue
       this.agents.delete(t)
-      this.turns.delete(t)
+      this.seen.delete(t)
       this.#show(t, false)
       for (const [placement, of] of this.views) if (of === t) this.io.close(placement)
     }
-    const reads = []
+    // The map is brought up to date before anything is awaited: lists come one after another and are not awaited.
+    const changed = []
+    let unknown = false
     for (const a of list) {
       const before = this.agents.get(a.terminal)
       this.agents.set(a.terminal, a)
-      if (!this.keeps.has(a.agent)) continue
-      if (before && before.status === a.status) continue
-      reads.push(this.#read(a.terminal))
+      const known = this.kinds.has(a.agent)
+      // An agent of a kind not known yet (its adapter approved after the kinds were read) is read once they are.
+      if (!known && (!before || before.agent !== a.agent || before.status !== a.status)) unknown = true
+      if (!before || before.status !== a.status || !known) changed.push(a)
     }
-    await Promise.all(reads)
+    for (const a of list) this.#known(a.terminal)
+    if (unknown) await this.#readKinds()
+    await Promise.all(changed.filter((a) => this.keeps.has(a.agent)).map((a) => this.#read(a.terminal)))
+  }
+
+  /** Reads the kinds again; one read at a time, and a failed one keeps what was known. */
+  #readKinds() {
+    if (!this.io.kinds) return Promise.resolve()
+    this.kindsRead ??= this.io
+      .kinds()
+      .then((k) => this.setKinds(k), () => {})
+      .finally(() => (this.kindsRead = undefined))
+    return this.kindsRead
+  }
+
+  /**
+   * Resolves `true` once the terminal is a known agent, or `false` after `ms`. A press can be what started the
+   * backend: the agents it watches come later, each project's first list as its own signal.
+   * @returns {Promise<boolean>}
+   */
+  whenKnown(terminal, ms) {
+    if (this.agents.has(terminal)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const all = this.waiting.get(terminal) ?? new Set()
+      this.waiting.set(terminal, all)
+      const done = (known) => {
+        clearTimeout(timer)
+        all.delete(done)
+        if (all.size === 0 && this.waiting.get(terminal) === all) this.waiting.delete(terminal)
+        resolve(known)
+      }
+      const timer = setTimeout(() => done(false), ms)
+      all.add(done)
+    })
+  }
+
+  #known(terminal) {
+    for (const done of [...(this.waiting.get(terminal) ?? [])]) done(true)
   }
 
   /** A view was opened for a terminal. */
@@ -65,6 +116,20 @@ export class Replies {
 
   closed(placement) {
     this.views.delete(placement)
+    this.given.delete(placement)
+  }
+
+  /**
+   * The reply a view's pages show: the one they were last given, of the view's own terminal. Its notes are that
+   * reply's, whatever the page names.
+   * @returns {{ terminal: Id, project: Id, turnId: string, label: string } | null}
+   */
+  shownAt(placement) {
+    const t = this.views.get(placement)
+    const a = t === undefined ? undefined : this.agents.get(t)
+    const turnId = this.given.get(placement)
+    if (!a || turnId === undefined) return null
+    return { terminal: t, project: a.project, turnId, label: a.label }
   }
 
   /** What a page of the view at `placement` is given: the reply of its own terminal, read now. */
@@ -73,7 +138,9 @@ export class Replies {
     const a = t === undefined ? undefined : this.agents.get(t)
     if (t === undefined || !a) return { reply: null, label: null }
     const reply = await this.io.latestReply(t)
-    this.turns.set(t, reply?.turnId ?? null)
+    if (reply) this.given.set(placement, reply.turnId)
+    else this.given.delete(placement)
+    if (reply) this.#later(t, reply)
     this.#show(t, !!reply)
     return { reply, label: a.label }
   }
@@ -85,10 +152,20 @@ export class Replies {
     } catch {
       return
     }
-    const had = this.turns.get(terminal)
-    this.turns.set(terminal, reply?.turnId ?? null)
+    const had = this.seen.has(terminal)
     this.#show(terminal, !!reply)
-    if (reply && had && had !== reply.turnId) this.io.post(terminal, { newer: { at: reply.at, turnId: reply.turnId } })
+    // Only a reply later than any seen is newer: a retried hook can bring an older one back under a new turn id.
+    if (reply && this.#later(terminal, reply) && had) {
+      this.io.post(terminal, { newer: { at: reply.at, turnId: reply.turnId } })
+    }
+  }
+
+  /** Records the reply's time when it is later than the latest seen; says whether it was. */
+  #later(terminal, /** @type {Reply} */ reply) {
+    const at = Date.parse(reply.at)
+    if (!Number.isFinite(at) || at <= (this.seen.get(terminal) ?? -Infinity)) return false
+    this.seen.set(terminal, at)
+    return true
   }
 
   #show(terminal, on) {

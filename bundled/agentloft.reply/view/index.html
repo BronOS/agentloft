@@ -9,9 +9,10 @@
   </head>
   <body>
     <header class="bar">
-      <span class="al-muted" id="when">Reading the reply…</span>
-      <span class="sp"></span>
+      <span class="al-muted when" id="when">Reading the reply…</span>
+      <span class="al-subtle said" id="said" role="status"></span>
       <button type="button" class="al-small" id="copy" disabled>Copy as Markdown</button>
+      <button type="button" class="al-small al-ghost notes-btn" id="notes-btn" aria-pressed="false" aria-controls="drawer" disabled>Notes</button>
     </header>
     <div class="al-notice newer" data-tone="info" role="status" hidden>
       <div class="al-notice-text">
@@ -19,6 +20,37 @@
         <div class="al-notice-actions"><button type="button" class="al-small" id="newer">Show it</button></div>
       </div>
     </div>
-    <article class="md" id="reply" aria-label="The reply" tabindex="0"></article>
+    <div class="main" id="main" data-drawer="closed">
+      <div class="doc" id="doc">
+        <article class="md" id="reply" aria-label="The reply" tabindex="0"></article>
+        <div class="selmenu" id="selmenu" role="group" aria-label="Selected passage" hidden>
+          <button type="button" class="al-ghost" id="sel-note"></button>
+          <button type="button" class="al-ghost" id="sel-send"></button>
+        </div>
+        <div class="notebox" id="notebox" role="group" aria-label="New note" hidden>
+          <p class="q" id="nb-quote"></p>
+          <textarea id="nb-text" aria-label="Your note" maxlength="4000" rows="2"></textarea>
+          <div class="row">
+            <span class="k" id="nb-keys">Enter adds · Shift+Enter new line · Esc cancels</span>
+            <button type="button" class="al-ghost al-small" id="nb-cancel">Cancel</button>
+            <button type="button" class="al-primary al-small" id="nb-add" disabled>Add note</button>
+          </div>
+        </div>
+      </div>
+      <aside class="drawer" id="drawer" aria-label="Notes">
+        <div class="dh">
+          <b>Notes</b>
+          <button type="button" class="al-ghost al-small al-icon" id="drawer-close" aria-label="Close notes" title="Close notes"></button>
+        </div>
+        <div class="cards" id="cards"></div>
+        <div class="foot">
+          <textarea id="whole" aria-label="A note on the whole reply" placeholder="A note on the whole reply…" maxlength="4000" rows="2"></textarea>
+          <div class="row">
+            <small id="whole-count">The notes go with Send, then they are cleared.</small>
+            <button type="button" class="al-small" id="whole-add" disabled>Add note</button>
+          </div>
+        </div>
+      </aside>
+    </div>
   </body>
 </html>
