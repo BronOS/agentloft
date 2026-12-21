@@ -475,6 +475,7 @@ registry! {
         crate::plugin::SubResult,
         crate::plugin::Backend,
         crate::plugin::ViewInfo,
+        crate::plugin::SendTo,
         crate::plugin::ViewAttachParams,
         crate::plugin::ViewAttachResult,
         crate::plugin::ViewInstanceParams,

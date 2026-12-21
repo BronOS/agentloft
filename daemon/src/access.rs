@@ -775,6 +775,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         overlay_type: _,
         opener: _,
         keys,
+        send_to: _,
     } = view;
     ViewInfo {
         placement: *placement,
@@ -793,6 +794,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         overlay_type: None,
         opener: None,
         keys: keys.clone(),
+        send_to: None,
     }
 }
 

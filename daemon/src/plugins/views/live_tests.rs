@@ -120,6 +120,7 @@ fn open(w: &World, host: ViewHost, key: Option<&str>) -> HostViewsOpenParams {
         focus: None,
         client: None,
         overlay: None,
+        send_to: None,
     }
 }
 

@@ -1278,7 +1278,13 @@ opener?: PluginId,
 /**
  * The chords its page takes while it has focus (the manifest's `keys`): the client forwards only the others.
  */
-keys?: Array<string>, };
+keys?: Array<string>, 
+/**
+ * Where its notes go by default: the owner's only (a guest's view never carries it).
+ */
+sendTo?: SendTo, };
+
+export type SendTo = { "terminal": { terminal: TerminalId, } } | { "newTab": { agent: string, model?: string, } };
 
 export type ViewAttachParams = { placement: PlacementId, };
 
@@ -1356,7 +1362,11 @@ params?: JsonValue, title?: string,
 /**
  * An overlay's size, percent of the window.
  */
-size?: number, focus?: Focus, client?: number, overlay?: OverlayData, };
+size?: number, focus?: Focus, client?: number, overlay?: OverlayData, 
+/**
+ * Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+ */
+sendTo?: SendTo, };
 
 export type HostViewsOpenResult = { placement: PlacementId, 
 /**
@@ -1372,7 +1382,11 @@ export type HostViewsSetParams = { placement: PlacementId, title?: string,
 /**
  * `""` clears it.
  */
-badge?: string, meta?: string, };
+badge?: string, meta?: string, 
+/**
+ * Where the view's notes go by default; `null` clears it.
+ */
+sendTo?: SendTo | null, };
 
 export type HostViewsListParams = { view?: string, project?: ProjectId, };
 
@@ -2241,7 +2255,7 @@ export type Methods = {
   "host.views.raise": { params: HostPlacementParams; result: Empty };
   /** Show and focus a placement in one client, in answer to a gesture there. Requires `plugin.self`. */
   "host.views.reveal": { params: HostViewsRevealParams; result: Empty };
-  /** Set a placement's title, badge or meta line. Requires `plugin.self`. */
+  /** Set a placement's title, badge, meta line or send default. Requires `plugin.self`. */
   "host.views.set": { params: HostViewsSetParams; result: Empty };
   /** The plugin's placements. Requires `plugin.self`. */
   "host.views.list": { params: HostViewsListParams; result: HostViewsListResult };
