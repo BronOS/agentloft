@@ -524,6 +524,20 @@ pub struct Resumes {
     inner: std::sync::Mutex<std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>>,
     /// Why a Run again of a tab whose run had ended started nothing: shown beside that ended run until one starts.
     failed: std::sync::Mutex<std::collections::HashMap<TerminalId, agentloft_protocol::AgentNote>>,
+    /// The tabs a Run again is starting now: one at a time each.
+    starting: std::sync::Mutex<std::collections::HashSet<TerminalId>>,
+}
+
+/// Tab `id` is starting again until this drops.
+pub struct Starting<'a> {
+    resumes: &'a Resumes,
+    id: TerminalId,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.resumes.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.id);
+    }
 }
 
 impl Resumes {
@@ -561,6 +575,12 @@ impl Resumes {
     /// A Run again of `id` started nothing, for this reason.
     pub fn failed(&self, id: TerminalId, note: agentloft_protocol::AgentNote) {
         self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, note);
+    }
+
+    /// Tab `id` starts again under the answer; `None` while another start of it is under way.
+    pub fn begin(&self, id: TerminalId) -> Option<Starting<'_>> {
+        let fresh = self.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
+        fresh.then_some(Starting { resumes: self, id })
     }
 
     /// Why the last Run again of `id` started nothing, until a run starts.
@@ -616,6 +636,10 @@ pub async fn run_again_with(
     colours: Option<crate::terminal::queries::Colours>,
     end: fn(Option<Leader>, Duration) -> bool,
 ) -> Result<u32, Refused> {
+    // One start of a tab at a time: a second is refused at once and leaves the tab as the first makes it.
+    let Some(_one) = state.resumes.begin(id) else {
+        return Err(Refused::Unavailable("the tab is already starting".into()));
+    };
     let result = run_again_inner(state, id, fresh, colours, end).await;
     if let Err((refused, note)) = &result {
         let record = state.model.terminal_records().into_iter().find(|r| r.id == id);

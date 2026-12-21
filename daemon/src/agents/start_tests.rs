@@ -1019,3 +1019,53 @@ async fn a_failed_run_again_says_the_session_did_not_resume() {
     let agent = r.state.tab(id).unwrap().agent.unwrap();
     assert_eq!(agent.why, None, "a run that started says nothing of the failed one");
 }
+
+/// An `end` that takes a while, as a stuck earlier run's would: the window a second Run again lands in.
+fn slow_end(_: Option<Leader>, _: Duration) -> bool {
+    std::thread::sleep(Duration::from_millis(300));
+    true
+}
+
+/// Two Run agains of one stopped agent tab at once (a double click, two windows): one run starts, the other is
+/// refused at once and leaves the tab as the first makes it, so two programs never write one session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_run_agains_at_once_start_one_run() {
+    for slow in [true, false] {
+        let r = rig(false, Backends::default(), Default::default());
+        let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+        r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+        r.state.restore().await;
+        let end: fn(Option<Leader>, Duration) -> bool = if slow { slow_end } else { end_earlier_run };
+        let (a, b) = tokio::join!(
+            run_again_with(&r.state, id, false, None, end),
+            run_again_with(&r.state, id, false, None, end)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1, "slow {slow}: {a:?} {b:?}");
+        assert_eq!(r.log.spawns().len(), 1, "slow {slow}");
+        let tab = r.state.tab(id).unwrap();
+        assert_eq!(tab.state, agentloft_protocol::TabState::Running, "slow {slow}");
+        assert_eq!(tab.agent.unwrap().why, None, "the refused one leaves no note: slow {slow}");
+    }
+}
+
+/// A run registered while another run of its tab still runs is refused and ended; the running one stays.
+#[tokio::test]
+async fn a_second_live_run_of_a_tab_is_refused() {
+    let r = rig(false, Backends::default(), Default::default());
+    let spawn = |run| {
+        r.state.spawn_program(
+            TerminalId(7),
+            &r.p,
+            None,
+            Vec::new(),
+            r.folder.path().to_path_buf(),
+            ((80, 24), Default::default()),
+            run,
+        )
+    };
+    r.state.register(spawn(1).expect("run 1")).expect("registered");
+    let second = r.state.register(spawn(2).expect("run 2"));
+    assert!(second.is_err(), "{second:?}");
+    assert_eq!(r.state.terminal(TerminalId(7)).map(|l| l.run), Some(1));
+}

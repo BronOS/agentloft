@@ -786,6 +786,16 @@ impl State {
                 self.agent_tokens.forget(live.id, live.run);
                 return Err(CLOSED.into());
             }
+            // Another run of the tab still runs: two programs never share one tab (nor an agent's session).
+            if terminals
+                .get(&live.id)
+                .is_some_and(|old| old.run != live.run && old.exited().is_none() && !old.is_closing())
+            {
+                drop(terminals);
+                live.close();
+                self.agent_tokens.forget(live.id, live.run);
+                return Err("the tab is still running".into());
+            }
             live.report_shown(self.shown.clone());
             terminals.insert(live.id, live.clone());
             // Under the terminals lock: a close finds the tab running or dormant, never neither.
