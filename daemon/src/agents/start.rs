@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agentloft_protocol::{
@@ -28,8 +29,6 @@ pub const LAUNCH_WAIT: Duration = Duration::from_millis(agentloft_protocol::AGEN
 pub const TRUSTED_WAIT: Duration = Duration::from_millis(agentloft_protocol::AGENT_TRUSTED_MS as u64);
 /// How long an earlier run still alive at a resume is given to end, once told to.
 pub const KILL_WAIT: Duration = Duration::from_secs(5);
-/// A resumed run that ends within this offers a new session first.
-pub const FRESH_WINDOW: Duration = Duration::from_secs(10);
 /// The most a whole start takes, as its caller waits for it.
 pub const START_CALL: Duration = Duration::from_secs(15);
 
@@ -328,19 +327,8 @@ pub fn process_start(pid: u32) -> Option<i64> {
     #[cfg(target_os = "linux")]
     {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // The command's name may hold spaces and parentheses: the fields after it start past the last ')'.
-        let rest = &stat[stat.rfind(')')? + 2..];
-        let ticks: i64 = rest.split(' ').nth(19)?.parse().ok()?;
-        let boot: i64 = std::fs::read_to_string("/proc/stat")
-            .ok()?
-            .lines()
-            .find_map(|l| l.strip_prefix("btime "))?
-            .trim()
-            .parse()
-            .ok()?;
-        // SAFETY: sysconf only reads a system constant.
-        let hz = i64::from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as i32).max(1);
-        Some(boot * 1_000_000 + ticks * 1_000_000 / hz)
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        linux_start(&stat, &boot)
     }
     #[cfg(target_os = "macos")]
     {
@@ -351,6 +339,21 @@ pub fn process_start(pid: u32) -> Option<i64> {
             unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
         (n == size).then(|| info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
     }
+}
+
+/// When a Linux process started, from its `/proc/<pid>/stat` and the boot's id: its start in clock ticks since boot,
+/// with the boot's id in the high bits. Neither moves when the wall clock is set (the boot time `/proc/stat` gives is
+/// worked out from the clock, so it does), and a process of another boot never matches. Only compared, never read as
+/// a time.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn linux_start(stat: &str, boot_id: &str) -> Option<i64> {
+    // The command's name may hold spaces and parentheses: the fields after it start past the last ')'.
+    let rest = stat.get(stat.rfind(')')? + 2..)?;
+    let ticks: u64 = rest.split(' ').nth(19)?.parse().ok()?;
+    // FNV-1a over the boot's id, its low 23 bits above 40 bits of ticks (centuries at any tick rate Linux uses).
+    let boot =
+        boot_id.trim().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    i64::try_from(((boot & 0x7f_ffff) << 40) | (ticks & 0xff_ffff_ffff)).ok()
 }
 
 /// A run's session leader as it is now: its pid and start time.
@@ -458,18 +461,35 @@ pub async fn open_as(
     let id = record.id;
     let viewport = size.unwrap_or(crate::state::RESTORED_SIZE);
     state.mark_sizeless(id, size.is_none());
-    match start_run(&state, &adapter, id, &project, &dir, row, None, (viewport, colours), 1).await {
-        Ok(()) => {
-            state.records.opened(id);
-            Ok((id, false))
+    // The start runs on its own, so a caller that stops waiting (its connection closed, it cancelled, its time ran
+    // out) never leaves a half-made tab: given up before its program starts, it is undone like a failed one.
+    let given_up = Arc::new(AtomicBool::new(false));
+    let _waiting = Waiting(given_up.clone());
+    let started = tokio::spawn(async move {
+        let size = (viewport, colours);
+        match start_run(&state, &adapter, id, &project, &dir, row, None, size, 1, Some(&given_up)).await {
+            Ok(()) => {
+                state.records.opened(id);
+                Ok((id, false))
+            }
+            Err(refused) => {
+                state.mark_sizeless(id, false);
+                let _ = state.records.remove_terminal(id);
+                // A home or skill folder made for it goes with it.
+                state.agents.forget(id);
+                Err(refused)
+            }
         }
-        Err(refused) => {
-            state.mark_sizeless(id, false);
-            let _ = state.records.remove_terminal(id);
-            // A home or skill folder made for it goes with it.
-            state.agents.forget(id);
-            Err(refused)
-        }
+    });
+    started.await.unwrap_or_else(|e| Err(Refused::Unavailable(format!("the start: {e}"))))
+}
+
+/// Says a start is given up when its caller's future drops before the start answered.
+struct Waiting(Arc<AtomicBool>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -486,6 +506,7 @@ pub async fn start_run(
     resume: Option<&SessionId>,
     size: ((u16, u16), crate::terminal::queries::Colours),
     run: u32,
+    given_up: Option<&AtomicBool>,
 ) -> Result<(), Refused> {
     row.adapter = Some(adapter.id().clone());
     row.run = run;
@@ -493,6 +514,9 @@ pub async fn start_run(
     // As its adapter declares the agent now: what the tab shows while that adapter is gone.
     (row.label, row.mark) = (Some(adapter.decl.label.clone()), Some(adapter.decl.mark.clone()));
     let prepared = prepare(state, adapter, id, project, dir, &row, resume).await?;
+    if given_up.is_some_and(|g| g.load(Ordering::SeqCst)) {
+        return Err(Refused::Unavailable("the start was given up".into()));
+    }
     if let Some(s) = prepared.session {
         row.session = Some(s);
     }
@@ -501,66 +525,61 @@ pub async fn start_run(
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;
-    if resume.is_some() {
-        // Before its exit is watched, so a run that ends at once is seen.
-        let window = state.plugins.knobs.resume_exit_ms.map_or(FRESH_WINDOW, |ms| Duration::from_millis(ms.into()));
-        state.resumes.resumed(id, run, window);
-    }
     row.leader = leader_of(&live);
-    state.register(live).map_err(Refused::Unavailable)?;
+    // The status hears of the run before its exit is watched (`register`), so a run that ends at once is seen ended.
+    let claim = row.claim();
+    if let Some(claim) = &claim {
+        state.agents.started(id, run, claim);
+    }
+    if let Err(e) = state.register(live) {
+        if claim.is_some() {
+            state.agents.ended(id, run);
+        }
+        return Err(Refused::Unavailable(e));
+    }
     if let Err(e) = state.records.put_agent(id, row.clone()) {
         eprintln!("agents: terminal {}: its run's leader was not kept: {e:?}", id.0);
-    }
-    if let Some(claim) = row.claim() {
-        state.agents.started(id, run, &claim);
     }
     Ok(())
 }
 
-/// The runs that resumed a session, and whether one ended within moments of its start: then "Start a new session"
-/// is offered first (the session may be what fails).
+/// What core keeps of a tab's starts beside its record: why the last Run again started nothing, and which tabs are
+/// starting now.
 #[derive(Default)]
 pub struct Resumes {
-    inner: std::sync::Mutex<std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>>,
     /// Why a Run again of a tab whose run had ended started nothing: shown beside that ended run until one starts.
     failed: std::sync::Mutex<std::collections::HashMap<TerminalId, agentloft_protocol::AgentNote>>,
+    /// The tabs a Run again is starting now: one at a time each.
+    starting: std::sync::Mutex<std::collections::HashSet<TerminalId>>,
+}
+
+/// Tab `id` is starting again until this drops.
+pub struct Starting<'a> {
+    resumes: &'a Resumes,
+    id: TerminalId,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.resumes.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.id);
+    }
 }
 
 impl Resumes {
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Run `run` of `id` resumed a session; an exit within `window` offers a new one.
-    pub fn resumed(&self, id: TerminalId, run: u32, window: Duration) {
-        self.lock().insert(id, (run, std::time::Instant::now() + window, false));
-    }
-
-    /// Run `run` of `id` ended.
-    pub fn exited(&self, id: TerminalId, run: u32) {
-        if let Some((r, until, fresh)) = self.lock().get_mut(&id)
-            && *r == run
-        {
-            *fresh = std::time::Instant::now() <= *until;
-        }
-    }
-
-    /// Whether `id`'s last run was a resume that ended at once.
-    pub fn fresh(&self, id: TerminalId) -> bool {
-        self.lock().get(&id).is_some_and(|(_, _, fresh)| *fresh)
-    }
-
     /// A new run of `id` starts, or the tab closes.
     pub fn forget(&self, id: TerminalId) {
-        self.lock().remove(&id);
         self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
     }
 
     /// A Run again of `id` started nothing, for this reason.
     pub fn failed(&self, id: TerminalId, note: agentloft_protocol::AgentNote) {
         self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, note);
+    }
+
+    /// Tab `id` starts again under the answer; `None` while another start of it is under way.
+    pub fn begin(&self, id: TerminalId) -> Option<Starting<'_>> {
+        let fresh = self.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
+        fresh.then_some(Starting { resumes: self, id })
     }
 
     /// Why the last Run again of `id` started nothing, until a run starts.
@@ -616,6 +635,23 @@ pub async fn run_again_with(
     colours: Option<crate::terminal::queries::Colours>,
     end: fn(Option<Leader>, Duration) -> bool,
 ) -> Result<u32, Refused> {
+    let state = state.clone();
+    // On its own, so a caller that stops waiting never leaves a start half done: it runs to its end.
+    let started = tokio::spawn(async move { run_again_now(&state, id, fresh, colours, end).await });
+    started.await.unwrap_or_else(|e| Err(Refused::Unavailable(format!("the start: {e}"))))
+}
+
+async fn run_again_now(
+    state: &Arc<State>,
+    id: TerminalId,
+    fresh: bool,
+    colours: Option<crate::terminal::queries::Colours>,
+    end: fn(Option<Leader>, Duration) -> bool,
+) -> Result<u32, Refused> {
+    // One start of a tab at a time: a second is refused at once and leaves the tab as the first makes it.
+    let Some(_one) = state.resumes.begin(id) else {
+        return Err(Refused::Unavailable("the tab is already starting".into()));
+    };
     let result = run_again_inner(state, id, fresh, colours, end).await;
     if let Err((refused, note)) = &result {
         let record = state.model.terminal_records().into_iter().find(|r| r.id == id);
@@ -630,7 +666,8 @@ pub async fn run_again_with(
                 state.resumes.failed(id, *note);
                 state.records.changed(id);
             }
-            _ => {}
+            // Closed while it started: what the start made after the close (its home, its skill folder) goes too.
+            (None, _) => state.agents.forget(id),
         }
         eprintln!("agents: terminal {} did not start again: {}", id.0, refused.words());
     }
@@ -654,12 +691,12 @@ async fn run_again_inner(
     }
     let dir = state.dir_of(&record).filter(|d| d.is_dir()).ok_or_else(|| gone("the tab's folder is gone"))?;
     let row = state.records.agent_row(id).ok_or((Refused::NoAdapter(AgentId(String::new())), AgentNote::NoAdapter))?;
-    let adapter = row
-        .adapter
-        .as_ref()
-        .and_then(|a| adapter_of(state, a))
-        .filter(|a| a.record.on.contains(&record.project))
-        .ok_or_else(|| (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter))?;
+    let no_adapter = || (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter);
+    let adapter = match &row.adapter {
+        Some(a) => adapter_of(state, a).filter(|a| a.record.on.contains(&record.project)).ok_or_else(no_adapter)?,
+        // A tab from before agents were plugins: the adapter that offers its agent here now claims it.
+        None => adapter_for(state, &row.agent, &record.project).map_err(|_| no_adapter())?,
+    };
     if let AgentOrigin::Guest { guest, .. } = &row.origin
         && state.model.grant(&Identity::Guest { id: guest.clone() }).is_none()
     {
@@ -689,7 +726,7 @@ async fn run_again_inner(
         row.session = None;
     }
     state.records.clear_program_title(id);
-    start_run(state, &adapter, id, &record.project, &dir, row, resume.as_ref(), (size, colours), next)
+    start_run(state, &adapter, id, &record.project, &dir, row, resume.as_ref(), (size, colours), next, None)
         .await
         .map_err(|r| (r, note))?;
     if let Some(old) = &old {

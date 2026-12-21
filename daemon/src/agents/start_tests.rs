@@ -32,6 +32,8 @@ const CALL_CAP: u32 = 20;
 pub(crate) struct Backends {
     inner: RecordingHosts,
     silent: Vec<&'static str>,
+    /// Calls of these kinds answer only after this long.
+    slow: Vec<(&'static str, Duration)>,
     count: AtomicU32,
     /// The backends' changes a test sends; none: the recording's own (never any).
     changes: Option<tokio::sync::broadcast::Sender<HostChangedData>>,
@@ -56,6 +58,14 @@ impl Hosts for Backends {
         let answer = self.inner.call(key, what, from, deadline);
         if self.silent.contains(&kind.as_str()) {
             return futures_util::future::pending().boxed();
+        }
+        if let Some((_, wait)) = self.slow.iter().find(|(k, _)| *k == kind) {
+            let wait = *wait;
+            return async move {
+                tokio::time::sleep(wait).await;
+                answer.await
+            }
+            .boxed();
         }
         answer
     }
@@ -1018,4 +1028,162 @@ async fn a_failed_run_again_says_the_session_did_not_resume() {
     run_again(&r.state, id, true, None).await.expect("a new session");
     let agent = r.state.tab(id).unwrap().agent.unwrap();
     assert_eq!(agent.why, None, "a run that started says nothing of the failed one");
+}
+
+/// An `end` that takes a while, as a stuck earlier run's would: the window a second Run again lands in.
+fn slow_end(_: Option<Leader>, _: Duration) -> bool {
+    std::thread::sleep(Duration::from_millis(300));
+    true
+}
+
+/// Two Run agains of one stopped agent tab at once (a double click, two windows): one run starts, the other is
+/// refused at once and leaves the tab as the first makes it, so two programs never write one session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_run_agains_at_once_start_one_run() {
+    for slow in [true, false] {
+        let r = rig(false, Backends::default(), Default::default());
+        let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+        r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+        r.state.restore().await;
+        let end: fn(Option<Leader>, Duration) -> bool = if slow { slow_end } else { end_earlier_run };
+        let (a, b) = tokio::join!(
+            run_again_with(&r.state, id, false, None, end),
+            run_again_with(&r.state, id, false, None, end)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1, "slow {slow}: {a:?} {b:?}");
+        assert_eq!(r.log.spawns().len(), 1, "slow {slow}");
+        let tab = r.state.tab(id).unwrap();
+        assert_eq!(tab.state, agentloft_protocol::TabState::Running, "slow {slow}");
+        assert_eq!(tab.agent.unwrap().why, None, "the refused one leaves no note: slow {slow}");
+    }
+}
+
+/// A run registered while another run of its tab still runs is refused and ended; the running one stays.
+#[tokio::test]
+async fn a_second_live_run_of_a_tab_is_refused() {
+    let r = rig(false, Backends::default(), Default::default());
+    let spawn = |run| {
+        r.state.spawn_program(
+            TerminalId(7),
+            &r.p,
+            None,
+            Vec::new(),
+            r.folder.path().to_path_buf(),
+            ((80, 24), Default::default()),
+            run,
+        )
+    };
+    r.state.register(spawn(1).expect("run 1")).expect("registered");
+    let second = r.state.register(spawn(2).expect("run 2"));
+    assert!(second.is_err(), "{second:?}");
+    assert_eq!(r.state.terminal(TerminalId(7)).map(|l| l.run), Some(1));
+}
+
+/// An open whose caller stops waiting (its connection closed, it cancelled, its time ran out) while the adapter is
+/// still asked leaves nothing: no tab, no program, no home.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_open_leaves_nothing() {
+    let hosts = Backends { slow: vec![("agent.launch", Duration::from_millis(400))], ..Default::default() };
+    let r = rig_with(false, hosts, Default::default(), Default::default(), Some(serde_json::json!({"env": "X_HOME"})));
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let opening = open_as(r.state.clone(), AgentOrigin::Owner, Identity::LocalShell, open(&r.p, None, None));
+    assert!(tokio::time::timeout(Duration::from_millis(150), opening).await.is_err(), "the open was cut");
+    let id = r.d.terminal_records().first().map(|t| t.id).expect("the tab was made");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !r.d.terminal_records().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(r.d.terminal_records().is_empty(), "the tab is left");
+    assert!(r.log.spawns().is_empty(), "a program started");
+    assert!(!crate::agents::home::path(&r.data, &adapter_id(), id).exists(), "its home is left");
+}
+
+/// A Run again whose caller stops waiting while the adapter is asked runs to its end: the run starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_run_again_runs_to_its_end() {
+    let hosts = Backends { slow: vec![("agent.resume", Duration::from_millis(300))], ..Default::default() };
+    let r = rig(false, hosts, Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    let again = run_again(&r.state, id, false, None);
+    assert!(tokio::time::timeout(Duration::from_millis(100), again).await.is_err(), "the Run again was cut");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.log.spawns().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(r.log.spawns().len(), 1);
+    assert_eq!(r.state.tab(id).unwrap().state, agentloft_protocol::TabState::Running);
+}
+
+/// A tab closed while its Run again is under way leaves no home behind: what the start made after the close goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tab_closed_while_it_starts_again_leaves_no_home() {
+    let home = serde_json::json!({"env": "X_HOME"});
+    let r = rig_with(false, Backends::default(), Default::default(), Default::default(), Some(home));
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    let s = r.state.clone();
+    let again = tokio::spawn(async move { run_again_with(&s, id, false, None, slow_end).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    r.state.close(id).expect("closed");
+    assert!(again.await.unwrap().is_err(), "a closed tab starts nothing");
+    let path = crate::agents::home::path(&r.data, &adapter_id(), id);
+    assert!(!path.exists(), "the closed tab's home is left: {}", path.display());
+}
+
+/// A run that ends at once, before its start is told to the status, still shows exited (never starting for good).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_ends_at_once_shows_exited() {
+    for i in 0..400 {
+        let script = crate::terminal::fake::FakeScript { exit: Some(Some(1)), ..Default::default() };
+        let r = rig_with(false, Backends::default(), Default::default(), script, None);
+        r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
+        let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut status = None;
+        while Instant::now() < deadline {
+            status = r.state.agents.view(id).map(|v| v.status);
+            if status == Some(agentloft_protocol::AgentStatus::Exited) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(status, Some(agentloft_protocol::AgentStatus::Exited), "iteration {i}");
+    }
+}
+
+/// A tab migrated from before agents were plugins (no adapter claims it yet): Run again starts a fresh session
+/// through the adapter that offers its agent now, which claims it. A tab whose named adapter is gone does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_migrated_tab_runs_again_through_the_adapter_offering_its_agent() {
+    let r = rig(false, Backends::default(), Default::default());
+    let mut row = kept_row(AgentOrigin::Owner, None, 1, None);
+    row.adapter = None;
+    let id = kept_tab(&r, row);
+    let mut gone = kept_row(AgentOrigin::Owner, None, 1, None);
+    gone.adapter = Some(PluginId("dev.gone.adapter".into()));
+    let other = kept_tab(&r, gone);
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    run_again(&r.state, id, true, None).await.expect("started");
+    assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), Some(adapter_id()));
+    assert_eq!(run_again(&r.state, other, true, None).await, Err(Refused::NoAdapter(AgentId(AGENT.into()))));
+}
+
+/// A Linux process's start is its ticks since boot and the boot's id: the same process reads the same whatever the
+/// wall clock did, and the same ticks in another boot do not match.
+#[test]
+fn a_linux_start_is_ticks_and_the_boot() {
+    let stat = |ticks: u64| format!("4242 (a (b) c) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 {ticks} 1 2 3");
+    let boot = "6fa2c4a1-9d0e-4e55-8f3c-1b2a3c4d5e6f\n";
+    let at = linux_start(&stat(123_456), boot).expect("read");
+    assert!(at >= 0);
+    assert_eq!(linux_start(&stat(123_456), boot), Some(at), "the same process, read again");
+    assert_ne!(linux_start(&stat(123_457), boot), Some(at), "a later process");
+    assert_ne!(linux_start(&stat(123_456), "0d9f8e7c-1111-2222-3333-444455556666"), Some(at), "another boot");
+    assert_eq!(linux_start("4242 (sh) S 1", boot), None, "too short");
 }

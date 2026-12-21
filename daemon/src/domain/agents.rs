@@ -157,7 +157,7 @@ pub(super) fn with_agent(
     if let Some(agent) = info.agent.as_mut() {
         // An exited run that had a session offers a new one beside Run again (which resumes it), whatever its exit.
         let had_session = parts.get(&id).is_some_and(|(row, _, _)| row.session.is_some());
-        agent.fresh_offer |= (exited && had_session) || live.is_some_and(|l| l.fresh_offer(id));
+        agent.fresh_offer |= exited && had_session;
         // An ended run whose Run again started nothing says why (its status says only that it ended).
         if ended && agent.why.is_none() {
             agent.why = live.and_then(|l| l.agent_note(id));
