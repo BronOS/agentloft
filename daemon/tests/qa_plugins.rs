@@ -58,14 +58,12 @@ struct World {
 
 impl World {
     async fn new(projects: usize) -> World {
-        World::new_below(projects, "").await
+        World::new_in(projects, Folder::new("qa-plug")).await
     }
 
-    /// [`World::new`], with the data folder, the projects and the plugins in `below` under the test's folder.
-    async fn new_below(projects: usize, below: &str) -> World {
-        let dir = Folder::new("qa-plug");
-        let base = dir.0.join(below);
-        std::fs::create_dir_all(&base).unwrap();
+    /// [`World::new`], with the data folder, the projects and the plugins in `dir`.
+    async fn new_in(projects: usize, dir: Folder) -> World {
+        let base = dir.0.clone();
         let d = plugins::start(&base, knobs());
         let mut ws = plugins::owner(&d).await;
         let mut list = Vec::new();
@@ -701,7 +699,8 @@ async fn a_plugin_child_aloft_runs_commands_and_nothing_else() {
 async fn a_plugin_child_aloft_works_with_a_long_data_folder() {
     let aloft = aloft_bin();
     let aloft = aloft.to_str().unwrap();
-    let w = World::new_below(1, "a-long-data-folder-name-x").await;
+    // About 80 bytes, whatever the process id: the daemon's own socket under it is 95.
+    let w = World::new_in(1, Folder::of_length("qa-plug", 80 - "/data".len())).await;
     let data = w.base.join("data");
     assert!(
         data.as_os_str().len() >= 75,
