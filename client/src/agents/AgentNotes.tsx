@@ -40,6 +40,8 @@ export interface AgentNotesProps {
   queue: readonly QueuedText[] | null
   /** The tab's run had a session, so a new one can be started; with a failed resume it is the first way out. */
   freshOffer: boolean
+  /** The run's exit code, once it exited with one. */
+  code?: number | null
   acts: NoteActs
 }
 
@@ -74,7 +76,7 @@ function why(p: AgentNotesProps): Note | null {
       return {
         tone: 'warn',
         title: `${A}’s plugin stopped`,
-        text: `Until it runs, agentloft cannot tell what ${T} is doing and sends it nothing. The agent itself keeps running.`,
+        text: `It crashed again and again, so agentloft stopped trying. Until it runs, agentloft cannot tell what ${T} is doing and sends it nothing. The agent itself keeps running.`,
         actions: [
           { label: 'Restart plugin', primary: true, onClick: a.restartPlugin },
           { label: 'Show log', ghost: true, onClick: a.showLog },
@@ -88,7 +90,7 @@ function why(p: AgentNotesProps): Note | null {
       return {
         tone: 'error',
         title: 'The session did not resume',
-        text: `${A} exited soon after resuming. Its last output is below.`,
+        text: `${A} exited soon after resuming${p.code !== null && p.code !== undefined ? ` (code ${p.code})` : ''}. Its last output is below.`,
         actions: p.freshOffer
           ? [
               { label: 'Start a new session', primary: true, onClick: a.fresh },

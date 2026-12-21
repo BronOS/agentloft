@@ -1284,7 +1284,7 @@ keys?: Array<string>,
  */
 sendTo?: SendTo, };
 
-export type SendTo = { "terminal": { terminal: TerminalId, } } | { "newTab": { agent: string, model?: string, } };
+export type SendTo = { "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } };
 
 export type ViewAttachParams = { placement: PlacementId, };
 

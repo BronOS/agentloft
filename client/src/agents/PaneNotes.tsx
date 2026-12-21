@@ -13,16 +13,22 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
   const a = tab.agent
   const queued = guest ? 0 : (a?.queued ?? 0)
   const [queue, setQueue] = useState<QueuedText[] | null>(null)
-  // The waiting texts are asked for only while some wait, and again when their number changes.
+  // The waiting texts are asked for only while some wait, again when their number changes, and on each new
+  // connection: a window draws its first model before its connection takes calls, so a first ask can be refused.
+  // The connection's listener only asks (no state is set while the session tells its listeners).
   useEffect(() => {
     if (!queued) return
     let live = true
-    session.call('agents.queue', { terminal: tab.terminal }).then(
-      (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind === 'you' ? 'you' : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
-      () => live && setQueue(null),
-    )
+    const ask = () =>
+      session.call('agents.queue', { terminal: tab.terminal }).then(
+        (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind === 'you' ? 'you' : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
+        () => live && setQueue(null),
+      )
+    const off = session.onClient((c) => void (c && ask()))
+    if (session.client) void ask()
     return () => {
       live = false
+      off()
     }
   }, [session, tab.terminal, queued])
   if (guest || !a) return null
@@ -42,6 +48,7 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
       queued={queued}
       queue={queued ? queue : null}
       freshOffer={a.freshOffer}
+      code={tab.state.kind === 'exited' ? tab.state.code : null}
       acts={{
         restartPlugin: () => adapter && call('plugin.restart', { plugin: adapter }),
         turnOn: () => adapter && call('plugin.enable', { plugin: adapter, project, on: true }),

@@ -20,6 +20,7 @@ struct FakeLine {
     changed: Arc<tokio::sync::Notify>,
     /// What the gate told it of the agent needing the person, in order.
     answering: Mutex<Vec<bool>>,
+    submit: Mutex<Option<crate::agents::Submit>>,
 }
 
 impl FakeLine {
@@ -35,8 +36,11 @@ impl FakeLine {
 
 impl Line for FakeLine {
     fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
-        let view =
-            GateView { bracketed_paste: self.paste.load(Ordering::SeqCst), draft: self.draft.load(Ordering::SeqCst) };
+        let view = GateView {
+            bracketed_paste: self.paste.load(Ordering::SeqCst),
+            draft: self.draft.load(Ordering::SeqCst),
+            submit: *self.submit.lock().unwrap(),
+        };
         if !ok(&view) {
             return Err(Busy);
         }
@@ -54,6 +58,10 @@ impl Line for FakeLine {
 #[derive(Default)]
 struct Fake {
     agents: Mutex<HashMap<TerminalId, AgentLine>>,
+    /// The next lookup finds the agent, then its program ends: every later lookup finds none.
+    ends_after_lookup: AtomicBool,
+    /// The plugins that may no longer send to a project's agents.
+    off_in: Mutex<Vec<(PluginId, ProjectId)>>,
     now: Mutex<Option<Instant>>,
     to_plugin: Mutex<Vec<(HostKey, SendOutcomeData)>>,
     to_person: Mutex<Vec<(ConnectionId, AgentsOutcomeData)>>,
@@ -98,7 +106,11 @@ impl Fake {
 impl GatePorts for Fake {
     fn agent(&self, id: TerminalId) -> Option<AgentLine> {
         self.call();
-        self.agents.lock().unwrap().get(&id).cloned()
+        let mut agents = self.agents.lock().unwrap();
+        if self.ends_after_lookup.swap(false, Ordering::SeqCst) {
+            return agents.remove(&id);
+        }
+        agents.get(&id).cloned()
     }
     fn delivered(&self, id: TerminalId, run: u32) {
         self.call();
@@ -126,6 +138,10 @@ impl GatePorts for Fake {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(work);
         }
+    }
+    fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool {
+        self.call();
+        !self.off_in.lock().unwrap().iter().any(|(p, j)| p == &key.plugin && j == project)
     }
     fn now(&self) -> Instant {
         *self.now.lock().unwrap().get_or_insert_with(Instant::now)
@@ -312,6 +328,16 @@ enum Step {
     Cancel(usize),
     Clear,
     NewRun,
+    /// The person submits (Enter), with or without a draft on the line.
+    Submit(bool),
+    /// A second passes.
+    Later,
+    /// The adapter's backend restarted mid-turn and replays what it missed: core's unknown while it does, then at the
+    /// drain its own busy (when a replayed answer said busy) and its final status.
+    Replay {
+        busy: bool,
+        last: S,
+    },
 }
 
 fn status() -> impl Strategy<Value = S> {
@@ -325,69 +351,96 @@ fn step() -> impl Strategy<Value = Step> {
         2 => status().prop_map(Step::Core),
         1 => any::<bool>().prop_map(Step::Paste),
         1 => any::<bool>().prop_map(Step::Draft),
-        2 => Just(Step::Try),
+        3 => Just(Step::Try),
         1 => (0usize..20).prop_map(Step::Cancel),
         1 => Just(Step::Clear),
         1 => Just(Step::NewRun),
+        2 => any::<bool>().prop_map(Step::Submit),
+        2 => Just(Step::Later),
+        1 => (any::<bool>(), status()).prop_map(|(busy, last)| Step::Replay { busy, last }),
     ]
+}
+
+/// The model's side of the rules: what the gate should know, kept apart from it.
+#[derive(Default)]
+struct Model {
+    /// The last status reported.
+    last: Option<S>,
+    /// The adapter said busy since the last split or delivery.
+    busy_since_split: bool,
+    /// Deliveries since the last split (a run's start counts as one): none means armed.
+    since_split: usize,
+    /// The person's submit no adapter report has followed yet: when, and whether a draft was on the line.
+    turn: Option<(Instant, bool)>,
+}
+
+impl Model {
+    fn adapter(&mut self, st: S) {
+        self.last = Some(st);
+        self.turn = None;
+        if st == S::Busy {
+            self.busy_since_split = true;
+        }
+        if st == S::Waiting && self.busy_since_split {
+            (self.busy_since_split, self.since_split) = (false, 0);
+        }
+    }
+
+    /// The person's own turn holds the gate (D52): after their submit, until the adapter reports, or 3 s with none
+    /// when no draft was on the line.
+    fn persons_turn(&self, now: Instant) -> bool {
+        self.turn.is_some_and(|(at, draft)| draft || now.saturating_duration_since(at) < PERSON_TURN)
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
 
     /// A model of the rules, kept apart from the gate: at most one delivery between two adapter busy→waiting
-    /// transitions (a run's start counts as one), never one outside waiting, with paste off or a draft; texts go in
-    /// order; and every send settles exactly once.
+    /// transitions (a run's start counts as one), never one outside waiting, with paste off or a draft, or in the
+    /// person's own turn; texts go in order; every send settles exactly once. And none is held for nothing: when the
+    /// model says a text may go in, a try delivers it (a replay that ends busy then waiting re-arms the gate).
     #[test]
     fn delivery_property(steps in prop::collection::vec(step(), 1..60)) {
         let (fake, gate) = rig();
         let line = fake.agent_at(T, "p1", &[]);
         let mut run = 1;
-        // The model: the last status reported, whether the adapter said busy since the last split, and how many
-        // deliveries since then.
-        let mut last: Option<S>;
-        let mut busy_since_split = false;
-        let mut since_split = 0usize;
+        let mut m = Model::default();
         let mut sent: Vec<SendId> = Vec::new();
         let mut writes_seen = 0usize;
-        let check_new_writes = |writes_seen: &mut usize, last: Option<S>, since_split: &mut usize| -> Result<(), TestCaseError> {
-            let w = line.writes();
-            for _ in *writes_seen..w.len() {
-                prop_assert_eq!(last, Some(S::Waiting), "a delivery outside waiting");
-                prop_assert!(line.paste.load(Ordering::SeqCst), "a delivery with paste off");
-                prop_assert!(!line.draft.load(Ordering::SeqCst), "a delivery onto a draft");
-                *since_split += 1;
-                prop_assert!(*since_split <= 1, "two deliveries in one turn");
-            }
-            *writes_seen = w.len();
-            Ok(())
-        };
         gate.report(T, run, core(S::Starting));
-        last = Some(S::Starting);
+        m.last = Some(S::Starting);
         for s in steps {
+            // Every step at its own moment, so a report and a submit are never at the same instant.
+            fake.later(Duration::from_millis(1));
+            let now = fake.now();
+            let deliverable_before = |m: &Model| {
+                m.last == Some(S::Waiting)
+                    && m.since_split == 0
+                    && line.paste.load(Ordering::SeqCst)
+                    && !line.draft.load(Ordering::SeqCst)
+                    && !m.persons_turn(now)
+            };
+            let mut must_deliver = false;
             match s {
                 Step::Send => {
                     let got = gate.send(by_plugin("a", "do it"), &anywhere).unwrap();
                     sent.push(got.id);
                 }
                 Step::Adapter(st) => {
-                    last = Some(st);
-                    if st == S::Busy {
-                        busy_since_split = true;
-                    }
-                    if st == S::Waiting && busy_since_split {
-                        busy_since_split = false;
-                        since_split = 0;
-                    }
+                    m.adapter(st);
                     gate.report(T, run, adapter(st));
                 }
                 Step::Core(st) => {
-                    last = Some(st);
+                    m.last = Some(st);
                     gate.report(T, run, core(st));
                 }
                 Step::Paste(on) => line.paste.store(on, Ordering::SeqCst),
                 Step::Draft(on) => line.draft.store(on, Ordering::SeqCst),
-                Step::Try => gate.try_deliver(T),
+                Step::Try => {
+                    must_deliver = deliverable_before(&m) && gate.queued(T) > 0;
+                    gate.try_deliver(T);
+                }
                 Step::Cancel(i) => {
                     if let Some(id) = sent.get(i) {
                         gate.cancel(id, None);
@@ -397,11 +450,44 @@ proptest! {
                 Step::NewRun => {
                     run += 1;
                     fake.set_run(T, run);
-                    (last, busy_since_split, since_split) = (Some(S::Starting), false, 0);
+                    *line.submit.lock().unwrap() = None;
+                    m = Model { last: Some(S::Starting), ..Model::default() };
                     gate.report(T, run, core(S::Starting));
                 }
+                Step::Submit(draft) => {
+                    let draft = draft || line.draft.load(Ordering::SeqCst);
+                    line.draft.store(false, Ordering::SeqCst);
+                    *line.submit.lock().unwrap() = Some(crate::agents::Submit { at: now, draft });
+                    m.turn = Some((now, draft));
+                }
+                Step::Later => fake.later(Duration::from_secs(1)),
+                Step::Replay { busy, last } => {
+                    m.last = Some(S::Unknown);
+                    gate.report(T, run, core(S::Unknown));
+                    if busy && last != S::Busy {
+                        m.adapter(S::Busy);
+                        gate.report(T, run, adapter(S::Busy));
+                    }
+                    m.adapter(last);
+                    gate.report(T, run, adapter(last));
+                }
             }
-            check_new_writes(&mut writes_seen, last, &mut since_split)?;
+            let w = line.writes();
+            let now = fake.now();
+            for _ in writes_seen..w.len() {
+                prop_assert_eq!(m.last, Some(S::Waiting), "a delivery outside waiting");
+                prop_assert!(line.paste.load(Ordering::SeqCst), "a delivery with paste off");
+                prop_assert!(!line.draft.load(Ordering::SeqCst), "a delivery onto a draft");
+                prop_assert!(!m.persons_turn(now), "a delivery in the person's own turn");
+                m.since_split += 1;
+                // Only a busy after the delivery counts toward the next split.
+                m.busy_since_split = false;
+                prop_assert!(m.since_split <= 1, "two deliveries in one turn");
+            }
+            if must_deliver {
+                prop_assert!(w.len() > writes_seen, "a text held for nothing");
+            }
+            writes_seen = w.len();
         }
         gate.drop_all(T, DropReason::Closed);
         let outcomes = fake.outcomes();
@@ -504,6 +590,57 @@ fn drops_carry_their_reason() {
     assert_eq!(gate.queued(T), 2, "only its own texts drop");
     let left: Vec<SendId> = gate.queue(T).into_iter().map(|q| q.send).collect();
     assert_eq!(left, vec![other, mine]);
+}
+
+/// A send that races its agent's end (found alive, queued after the end's drop took the queue) still settles, as
+/// closed, and its tab's tick stops.
+#[tokio::test(start_paused = true)]
+async fn a_send_racing_the_agent_s_end_settles() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    fake.ends_after_lookup.store(true, Ordering::SeqCst);
+    let id = gate.send(by_plugin("a", "late"), &anywhere).unwrap().id;
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
+    assert_eq!(gate.queued(T), 0);
+    tokio::time::sleep(TICK * 3).await;
+    let ticking = gate.tab(T).is_some_and(|t| lock(&t).ticking);
+    assert!(!ticking, "no tick left behind");
+}
+
+/// A plugin that may no longer send to the agent's project (off there, or its right gone) loses its texts there when
+/// they are next tried, as sender gone; the others' texts go on.
+#[test]
+fn a_sender_off_in_the_project_loses_its_texts_there() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let gone = gate.send(by_plugin("a", "from a"), &anywhere).unwrap().id;
+    let kept = gate.send(by_plugin("b", "from b"), &anywhere).unwrap().id;
+    fake.off_in.lock().unwrap().push((PluginId("a".into()), ProjectId("p1".into())));
+    gate.try_deliver(T);
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == gone).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::SenderGone)))));
+    assert_eq!(gate.queued(T), 1);
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes(), vec![paste("from b")]);
+    assert!(fake.outcomes().iter().any(|(i, o, _)| *i == kept && *o == SendOutcomeKind::Delivered));
+}
+
+/// The adapter's refusals as they are at delivery apply: a text it now refuses settles as refused, the next goes in.
+#[test]
+fn the_adapter_s_refusals_apply_at_delivery() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let refused = gate.send(by_plugin("a", "review this"), &anywhere).unwrap().id;
+    gate.send(by_person("and this"), &anywhere).unwrap();
+    fake.agents.lock().unwrap().get_mut(&T).unwrap().refuses = vec!["review".into()];
+    gate.report(T, 1, adapter(S::Waiting));
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == refused).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Refused, Some(SendReason::Refused(SendRefusal::Prefix)))));
+    assert_eq!(line.writes(), vec![paste("and this")]);
 }
 
 /// A draft in the prompt line holds a text; it never drops it. Cleared, the text goes in.
@@ -812,6 +949,64 @@ fn draft_after(chunks: &[&[u8]]) -> Option<bool> {
         }
     }
     draft
+}
+
+/// Enter submits, and so does a paste with a newline; with whether a draft was on the line at the submit.
+#[test]
+fn enter_and_a_paste_with_a_newline_submit() {
+    let mut k = Keys::default();
+    k.feed(b"abc");
+    assert_eq!(k.submitted(false), None, "text alone");
+    k.feed(b"abc\r");
+    assert_eq!(k.submitted(false), Some(true), "text, then Enter on it");
+    k.feed(b"\r");
+    assert_eq!(k.submitted(false), Some(false), "Enter on an empty line");
+    assert_eq!(k.submitted(true), Some(true), "Enter on what an earlier chunk typed");
+    k.feed(b"\x1b[200~one\ntwo\x1b[201~");
+    assert_eq!(k.submitted(false), Some(true), "a paste with a newline");
+    k.feed(b"\x1b[200~one\x1b[201~");
+    assert_eq!(k.submitted(false), None, "a paste without one");
+    k.feed(b"\x03\x1b[A\n");
+    assert_eq!(k.submitted(true), None, "Ctrl-C, an arrow, a line feed");
+    k.feed(b"\x1b[12;40R");
+    assert_eq!(k.submitted(true), None, "a reply ending in R");
+}
+
+/// The person's own submit makes the gate wait for the adapter's next report, or 3 s with none; a text the draft held
+/// goes in only after the adapter's waiting that follows the submit, never by the Enter itself.
+#[test]
+fn the_person_s_submit_makes_the_gate_wait() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: false });
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    assert!(line.writes().is_empty(), "the person's turn has begun");
+    fake.later(PERSON_TURN - Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert!(line.writes().is_empty(), "still within the person's turn");
+    fake.later(Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "no report in 3 s (an Enter on an empty prompt): as it was");
+
+    gate.report(T, 1, adapter(S::Busy));
+    gate.report(T, 1, adapter(S::Waiting));
+    line.draft.store(true, Ordering::SeqCst);
+    gate.send(by_plugin("a", "two"), &anywhere).unwrap();
+    assert!(gate.held_by_draft(T));
+    fake.later(Duration::from_millis(1));
+    line.draft.store(false, Ordering::SeqCst);
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: true });
+    gate.try_deliver(T);
+    fake.later(Duration::from_secs(60));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "never by the Enter itself");
+    assert!(!gate.held_by_draft(T), "the person's turn holds it, not the draft");
+    gate.report(T, 1, adapter(S::Busy));
+    assert_eq!(line.writes().len(), 1);
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes().len(), 2, "the adapter's waiting after the submit");
 }
 
 /// The line hears whether the agent needs the person, from the status the gate acts on, adapter's or core's; a report

@@ -26,6 +26,8 @@ pub const MAX_QUEUED: usize = 16;
 /// Sends a minute from one plugin, across its backends, refused ones included.
 pub const SENDS_PER_MINUTE: u32 = 30;
 const MINUTE: Duration = Duration::from_secs(60);
+/// How long a person's submit holds the gate when no report follows it (an Enter on an empty prompt).
+pub const PERSON_TURN: Duration = Duration::from_secs(3);
 /// A waiting text is tried again this often, besides at each report and draft change.
 pub const TICK: Duration = Duration::from_secs(1);
 /// The characters of a queued text the queue's list shows.
@@ -76,11 +78,14 @@ pub fn paste(text: &str) -> Vec<u8> {
 /// Ctrl-U clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, another control, Alt with a
 /// key) leaves it as it was, as does a terminal's reply (focus, a mouse report, the cursor's position, device
 /// attributes, an OSC or DCS answer). A reply cut across two chunks is kept until it ends; inside a paste every byte
-/// is text.
+/// is text. Enter, and a paste with a newline, submit (see [`Keys::take_submit`]).
 #[derive(Debug, Default)]
 pub struct Keys {
     partial: Vec<u8>,
     in_paste: bool,
+    /// A submit in the latest chunk: whether a key of the chunk had set the draft at one, and whether one came before
+    /// any key of the chunk changed the draft (it found the draft as it was before the chunk).
+    submit: Option<(bool, bool)>,
 }
 
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -103,6 +108,7 @@ impl Keys {
     /// The draft after `data`: `Some(true)` or `Some(false)` when a key in it set or cleared it (the last such key
     /// wins), `None` when nothing in it changes the draft.
     pub fn feed(&mut self, data: &[u8]) -> Option<bool> {
+        self.submit = None;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
         let mut last = None;
@@ -112,6 +118,18 @@ impl Keys {
                 Token::Reply(n) => i += n,
                 Token::Key(n) => {
                     let key = &buf[i..i + n];
+                    let submits = if self.in_paste {
+                        key != PASTE_END && key.iter().any(|b| matches!(b, b'\r' | b'\n'))
+                    } else {
+                        key == b"\r"
+                    };
+                    if submits {
+                        let (set, before) = self.submit.get_or_insert((false, false));
+                        match if self.in_paste { Some(true) } else { last } {
+                            Some(draft) => *set |= draft,
+                            None => *before = true,
+                        }
+                    }
                     if self.in_paste {
                         self.in_paste = key != PASTE_END;
                         last = Some(true);
@@ -198,6 +216,22 @@ fn csi(b: &[u8]) -> Token {
     if reply { Token::Reply(j + 1) } else { Token::Key(j + 1) }
 }
 
+/// Whether the person's own turn holds the gate: they submitted since the adapter last reported, and either a draft
+/// was on the line (only the adapter's next report ends it) or it was less than [`PERSON_TURN`] ago.
+fn persons_turn(submit: Option<crate::agents::Submit>, reported: Option<Instant>, now: Instant) -> bool {
+    submit.is_some_and(|s| {
+        reported.is_none_or(|r| s.at >= r) && (s.draft || now.saturating_duration_since(s.at) < PERSON_TURN)
+    })
+}
+
+impl Keys {
+    /// Whether the latest chunk submitted, and if so whether a draft was on the line at a submit in it; `before` is the
+    /// draft as it was before that chunk.
+    pub fn submitted(&self, before: bool) -> Option<bool> {
+        self.submit.map(|(set, at_before)| set || (at_before && before))
+    }
+}
+
 // ---- the queue -------------------------------------------------------------------------------------------------
 
 /// One agent as the gate reaches it: its project, the adapter's refused first signs, and its terminal.
@@ -244,6 +278,8 @@ pub trait GatePorts: Send + Sync {
     fn sends_per_minute(&self) -> u32 {
         SENDS_PER_MINUTE
     }
+    /// Whether a plugin's backend may send to an agent of `project` now: on there, with the right.
+    fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool;
     fn now(&self) -> Instant;
 }
 
@@ -280,6 +316,8 @@ struct Tab {
     armed: bool,
     /// The adapter reported busy since the last delivery.
     busy_seen: bool,
+    /// When the adapter last reported, by the gate's clock.
+    reported: Option<Instant>,
     queue: VecDeque<Waiting>,
     /// A tick is running for this tab.
     ticking: bool,
@@ -487,6 +525,7 @@ impl Gate {
         self.run(&ports, effects);
         let sent = Sent { id: id.clone(), refused };
         let gate = self.handle();
+        let queued = id.clone();
         let then = match refused {
             Some(r) => {
                 let send = Waiting { id, run, text: String::new(), origin, placement };
@@ -494,7 +533,12 @@ impl Gate {
                 let e = Effect::Outcome { terminal, send, outcome: SendOutcomeKind::Refused, reason };
                 Then(Box::new(move || gate.run(&ports, vec![e])))
             }
-            None => Then(Box::new(move || gate.try_deliver(terminal))),
+            // The agent may have ended between its lookup above and the queueing, after its end's drop took the queue:
+            // looked up again now the text is in, so that drop or this one settles it.
+            None => Then(Box::new(move || match ports.agent(terminal) {
+                Some(_) => gate.try_deliver(terminal),
+                None => gate.drop_send(terminal, &queued, DropReason::Closed),
+            })),
         };
         Ok((sent, then))
     }
@@ -516,6 +560,7 @@ impl Gate {
     /// does. A later run starts armed, and its predecessor's texts drop as closed. The line hears whether the agent
     /// needs the person: their keys then answer it and make no draft.
     pub fn report(&self, id: TerminalId, run: u32, eff: Effective) {
+        let now = self.ports().map_or_else(Instant::now, |p| p.now());
         let tab = lock(&self.inner.core).tab(id);
         let mut effects = Vec::new();
         let queued = {
@@ -537,6 +582,7 @@ impl Gate {
             }
             t.status = Some(eff.status);
             if eff.adapter_report {
+                t.reported = Some(now);
                 match eff.status {
                     AgentStatus::Busy => t.busy_seen = true,
                     AgentStatus::Waiting if t.busy_seen => (t.armed, t.busy_seen) = (true, false),
@@ -559,17 +605,21 @@ impl Gate {
         }
     }
 
-    /// Writes the tab's oldest text if everything lets it: its run, waiting, armed, paste on, no draft. When the draft
-    /// alone holds it, the tab says so (see [`Gate::held_by_draft`]).
+    /// Writes the tab's oldest text if everything lets it: its run, waiting, armed, paste on, no draft, and not the
+    /// person's own turn (see [`persons_turn`]). When the draft alone holds it, the tab says so (see
+    /// [`Gate::held_by_draft`]).
     pub fn try_deliver(&self, id: TerminalId) {
         let Some(ports) = self.ports() else { return };
         // Looked up before the tab's lock: under it, only the viewers lock is taken.
         let Some(agent) = ports.agent(id) else { return };
         let Some(tab) = self.tab(id) else { return };
+        let now = ports.now();
         let mut effects = Vec::new();
+        self.settle_stale_front(&ports, &agent, id, &tab, &mut effects);
         let mut held = false;
         {
             let mut t = lock(&tab);
+            let reported = t.reported;
             if let Some(next) = t.queue.front()
                 && t.status == Some(AgentStatus::Waiting)
                 && t.armed
@@ -579,7 +629,7 @@ impl Gate {
                 let mut draft_only = false;
                 let ok = |v: &GateView| {
                     draft_only = v.bracketed_paste && v.draft;
-                    v.bracketed_paste && !v.draft
+                    v.bracketed_paste && !v.draft && !persons_turn(v.submit, reported, now)
                 };
                 if agent.line.deliver(&bytes, &mut { ok }).is_ok() {
                     let sent = t.queue.pop_front().expect("a front");
@@ -602,6 +652,39 @@ impl Gate {
             effects.push(Effect::Touch(id));
         }
         self.run(&ports, effects);
+    }
+
+    /// Settles the tab's oldest texts that may no longer go in, until one may: a plugin's whose sender may no longer send
+    /// to this agent's project (sender gone), or one the adapter now refuses. The sender is asked outside the tab's
+    /// lock.
+    fn settle_stale_front(
+        &self,
+        ports: &Arc<dyn GatePorts>,
+        agent: &AgentLine,
+        id: TerminalId,
+        tab: &Mutex<Tab>,
+        effects: &mut Vec<Effect>,
+    ) {
+        loop {
+            let front =
+                lock(tab).queue.front().map(|w| (w.id.clone(), w.origin.clone(), check_text(&w.text, &agent.refuses)));
+            let Some((send, origin, words)) = front else { return };
+            let stale = match origin {
+                SendOrigin::Plugin(key) if !ports.may_send(&key, &agent.project) => {
+                    (SendOutcomeKind::Dropped, SendReason::Dropped(DropReason::SenderGone))
+                }
+                _ => match words {
+                    Ok(()) => return,
+                    Err(r) => (SendOutcomeKind::Refused, SendReason::Refused(r)),
+                },
+            };
+            let mut t = lock(tab);
+            if let Some(w) = t.queue.pop_front_if(|w| w.id == send) {
+                self.set_count(id, t.queue.len());
+                effects.push(Effect::Outcome { terminal: id, send: w, outcome: stale.0, reason: Some(stale.1) });
+                effects.push(Effect::Touch(id));
+            }
+        }
     }
 
     /// Whether the tab's oldest text waits only for the person's draft to clear: what it shows as `waitingForDraft`.
@@ -627,6 +710,20 @@ impl Gate {
         }
         if let Some(ports) = self.ports() {
             self.run(&ports, effects);
+        }
+    }
+
+    /// Drops one text queued for terminal `id`, if it still waits there.
+    fn drop_send(&self, id: TerminalId, send: &SendId, why: DropReason) {
+        let Some(tab) = self.tab(id) else { return };
+        let gone = {
+            let mut t = lock(&tab);
+            let gone = t.queue.iter().position(|w| &w.id == send).and_then(|at| t.queue.remove(at));
+            self.set_count(id, t.queue.len());
+            gone
+        };
+        if let (Some(w), Some(ports)) = (gone, self.ports()) {
+            self.run(&ports, vec![settle(id, w, why), Effect::Touch(id)]);
         }
     }
 

@@ -153,6 +153,8 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
       // Text on the wire; `""` clears.
       setBadge: (badge, options) => set({ badge: badge === null ? "" : String(badge) }, options),
       setMeta: (meta, options) => set({ meta: meta ?? "" }, options),
+      // `null` on the wire clears it.
+      setSendTo: (to, options) => set({ sendTo: to }, options),
     };
     return p.key === undefined ? h : { ...h, key: p.key };
   }
@@ -178,6 +180,7 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
           client: options.client ?? host.rpc.current()?.client,
           overlay: options.overlay,
           size: options.size,
+          sendTo: options.sendTo,
         },
         options,
       );

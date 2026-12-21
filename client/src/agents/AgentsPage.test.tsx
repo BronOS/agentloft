@@ -49,6 +49,14 @@ describe('Settings › Agents', () => {
     expect(c.textContent).toContain('claude: not found on your PATH')
   })
 
+  it('not installed: the adapter’s own words show once, under its name, never again in the notice', () => {
+    render(<AgentsPage project="harbor-api" agents={[row({ state: 'notInstalled', note: 'Install Claude Code: claude is not on the PATH.' })]} acts={acts()} />)
+    const c = card('Claude Code')
+    expect(c.textContent!.split('claude is not on the PATH').length - 1).toBe(1)
+    expect(c.textContent).not.toContain('..')
+    expect(c.querySelector('.al-notice')!.textContent).toContain('Install it the way Claude Code says, then Check again.')
+  })
+
   it('not signed in: start it to sign in, in its own tab', () => {
     const a = acts()
     render(<AgentsPage project="harbor-api" agents={[row({ state: 'notSignedIn' })]} acts={a} />)

@@ -890,19 +890,33 @@ impl Hosts for Supervisor {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
         };
         // A backend stopping (idle, say) is waited for, then started again: a trigger is never lost to a stop. So is
-        // one stopped while the call waits for it to start (a restart after a setting is granted), a few times at most.
+        // one stopped while the call waits for it to start (a restart after a setting is granted), or by an idle stop
+        // that lands between the call's looks at it (on another thread), a few times at most. Once it is ready, the
+        // call disarms the idle stop under the lock that stop checks, so it is not stopped before the call is sent.
         async move {
             let deadline_at = on_tokio(deadline);
             let mut stopped = 0;
             loop {
                 me.until_stopped(&host, deadline_at).await?;
-                me.start_fresh(&host, "started", false).await?;
-                match me.until_ready(&host, deadline_at).await {
-                    Ok(()) => break,
-                    Err(_) if stopped < STOPS_A_CALL_WAITS && host.lock().state() == HostState::Stopping => {
-                        stopped += 1
+                let up = match me.start_fresh(&host, "started", false).await {
+                    Ok(()) => me.until_ready(&host, deadline_at).await,
+                    Err(e) => Err(e),
+                };
+                let e = match up {
+                    Ok(()) => {
+                        let mut inner = host.lock();
+                        if inner.state() == HostState::Ready {
+                            inner.idle_epoch += 1;
+                            break;
+                        }
+                        backend_down("the backend is not running")
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => e,
+                };
+                if stopped < STOPS_A_CALL_WAITS && host.lock().state() == HostState::Stopping {
+                    stopped += 1;
+                } else {
+                    return Err(e);
                 }
             }
             me.call_ready(host, what, from, deadline).await
