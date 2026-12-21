@@ -75,7 +75,7 @@ function heldWords(now: SendTarget, T: string, plugin: string): { head: string; 
   return { head: `Waiting: ${T} is ${state}`, why: `The text goes in when ${T} waits for you, never into your typing. ${close}` }
 }
 
-function dropWords(reason: string, title: string): string {
+export function dropWords(reason: string, title: string): string {
   switch (reason as DropReason) {
     case 'closed':
       return `${title} closed before it was waiting.`
@@ -92,7 +92,7 @@ function dropWords(reason: string, title: string): string {
   }
 }
 
-function refuseWords(reason: string, text: string, title: string): { head: string; why: string } {
+export function refuseWords(reason: string, text: string, title: string): { head: string; why: string } {
   switch (reason as SendRefusal) {
     case 'prefix': {
       const first = [...text.trimStart()][0] ?? ''
