@@ -114,10 +114,26 @@ impl Folder {
     /// A new folder, never one that exists: the clock alone does not tell tests that start together apart (macOS gives
     /// it in microseconds), and two daemons on one data folder leave one of them without its own.
     pub fn new(tag: &str) -> Folder {
+        Folder::padded(tag, 0)
+    }
+
+    /// [`Folder::new`], its path exactly `len` bytes as the system spells it (macOS: `/private/tmp/…`), whatever the
+    /// process id and the counter: for the tests that need a path near a limit.
+    pub fn of_length(tag: &str, len: usize) -> Folder {
+        let folder = Folder::padded(tag, len);
+        assert_eq!(folder.0.as_os_str().len(), len, "{}", folder.0.display());
+        folder
+    }
+
+    /// A new folder, its path padded with `x` to `len` bytes when it is shorter.
+    fn padded(tag: &str, len: usize) -> Folder {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         loop {
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = PathBuf::from(format!("/tmp/agentloft-{tag}-{}-{n}", std::process::id()));
+            let name = format!("agentloft-{tag}-{}-{n}", std::process::id());
+            let tmp = Path::new("/tmp").canonicalize().unwrap();
+            let short = tmp.as_os_str().len() + 1 + name.len();
+            let dir = tmp.join(format!("{name}{}", "x".repeat(len.saturating_sub(short))));
             match std::fs::create_dir(&dir) {
                 Ok(()) => return Folder(dir.canonicalize().unwrap()),
                 // Left by an earlier run whose process had this id: take the next.
