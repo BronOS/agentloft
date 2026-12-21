@@ -100,17 +100,40 @@ struct Answer {
     last: Option<std::time::Instant>,
     /// Its Enter came, or a pause ended it.
     done: bool,
+    /// Its Enter came.
+    entered: bool,
+    /// How many of its keys were text, and the draft its last key that counts would have made.
+    texts: usize,
+    draft: Option<bool>,
 }
 
 impl Answer {
     /// Whether a key at `now` is still the answer's; a key after a pause ends it.
     fn takes(&mut self, now: std::time::Instant) -> bool {
-        if self.done || self.last.is_some_and(|t| now.saturating_duration_since(t) >= crate::agents::gate::ANSWER_GAP) {
+        if self.done || self.ended(now) {
             self.done = true;
             return false;
         }
         self.last = Some(now);
         true
+    }
+
+    /// A pause after its last key ended it.
+    fn ended(&self, now: std::time::Instant) -> bool {
+        self.last.is_some_and(|t| now.saturating_duration_since(t) >= crate::agents::gate::ANSWER_GAP)
+    }
+
+    /// It ended without its Enter after more than one text key, leaving them on the line: a draft (a `1` answer, then
+    /// a phrase not sent). `over`: the agent no longer needs the person.
+    fn left_a_draft(&self, now: std::time::Instant, over: bool) -> bool {
+        !self.entered && self.texts > 1 && self.draft == Some(true) && (over || self.done || self.ended(now))
+    }
+}
+
+impl Inner {
+    /// The draft as it is now: an answer a pause ended, leaving text on the line, is one before the next key says so.
+    fn draft_now(&self) -> bool {
+        self.draft || self.answer.as_ref().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), false))
     }
 }
 
@@ -286,7 +309,11 @@ impl crate::agents::Line for Live {
             true => {
                 inner.answer.get_or_insert_with(Answer::default);
             }
-            false => inner.answer = None,
+            false => {
+                if inner.answer.take().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), true)) {
+                    inner.draft = true;
+                }
+            }
         }
     }
 }
@@ -804,7 +831,21 @@ impl Live {
             // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
             let fed = inner.keys.feed(data);
             let now = std::time::Instant::now();
+            // An answer a pause ended, with text left on the line, is a draft before this key counts.
+            if inner.keys.keyed()
+                && let Some(a) = inner.answer.as_mut()
+                && a.left_a_draft(now, false)
+            {
+                // Once: from here the draft bit holds it, and this key may clear it.
+                a.texts = 0;
+                inner.draft = true;
+            }
             let answering = inner.keys.keyed() && inner.answer.as_mut().is_some_and(|a| a.takes(now));
+            let texts = inner.keys.texts();
+            if answering && let Some(a) = inner.answer.as_mut() {
+                a.texts += texts;
+                a.draft = fed.or(a.draft);
+            }
             if let Some(draft) = fed
                 && !answering
             {
@@ -814,7 +855,7 @@ impl Live {
             if inner.keys.submitted() {
                 inner.submit = Some(crate::agents::Submit { at: now });
                 if answering && let Some(a) = inner.answer.as_mut() {
-                    a.done = true;
+                    (a.done, a.entered) = (true, true);
                 }
             }
             inner.draft != before
@@ -827,7 +868,7 @@ impl Live {
 
     /// Whether the person's prompt line holds a draft: keys typed since their last Enter or Ctrl-C.
     pub fn draft(&self) -> bool {
-        self.lock().draft
+        self.lock().draft_now()
     }
 
     /// Writes a send's `bytes` when `ok` says so of the terminal, in one step under the viewers lock: no key of the
@@ -843,7 +884,7 @@ impl Live {
         }
         let view = crate::agents::GateView {
             bracketed_paste: self.terminal.bracketed_paste(),
-            draft: inner.draft,
+            draft: inner.draft_now(),
             submit: inner.submit,
         };
         if !ok(&view) {
@@ -1671,6 +1712,40 @@ mod tests {
         live.answering(true);
         input(&o, &r, &state, "y");
         assert!(live.draft(), "the same prompt reported again opens no second answer");
+    }
+
+    /// An answer that ends without its Enter after more than one text key left text on the line: a draft once a pause
+    /// ends it, or once the agent no longer needs the person. A lone answer key never is.
+    #[tokio::test]
+    async fn an_answer_with_text_after_it_and_no_enter_is_a_draft() {
+        use crate::agents::Line;
+        let pause = crate::agents::gate::ANSWER_GAP + Duration::from_millis(100);
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        tokio::time::sleep(pause).await;
+        assert!(!live.draft(), "a lone answer key");
+        live.answering(false);
+        assert!(!live.draft());
+
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        input(&o, &r, &state, "and then");
+        assert!(!live.draft(), "still the answer's burst");
+        tokio::time::sleep(pause).await;
+        assert!(live.draft(), "a pause ended it with text left unsent");
+        assert_eq!(live.deliver(b"P", |v| !v.draft), Err(crate::agents::Busy), "the gate sees it");
+        input(&o, &r, &state, "\u{15}");
+        assert!(!live.draft(), "Ctrl-U clears it");
+
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "2 more");
+        live.answering(false);
+        assert!(live.draft(), "the agent went on: the text is left on the line");
     }
 
     #[tokio::test]
