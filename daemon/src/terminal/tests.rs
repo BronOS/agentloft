@@ -491,3 +491,56 @@ async fn the_exit_waits_for_the_kill_even_when_the_program_is_reaped_first() {
     assert_eq!(exited(&terminal).await, None);
     assert_eq!(backend.log.jobs_killed(), 1, "the job is gone when the exit is reported");
 }
+
+/// Each write a writer saw, and when.
+type WriteLog = Arc<std::sync::Mutex<Vec<(Instant, Vec<u8>)>>>;
+
+/// A writer that records when each write came, as the pty would see it.
+struct Timed(WriteLog);
+
+impl std::io::Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().push((Instant::now(), buf.to_vec()));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Parts queued together reach the program in order, each after the first a pause after the one before, and what is
+/// queued after them (the person's key) after the last; the caller does not wait for the pause.
+#[test]
+fn parts_go_in_together_a_pause_apart_and_nothing_between() {
+    let q = Arc::new(InputQueue::default());
+    let log: WriteLog = Arc::default();
+    let drainer = {
+        let (q, log) = (q.clone(), log.clone());
+        std::thread::spawn(move || q.drain(Box::new(Timed(log))))
+    };
+    let pause = Duration::from_millis(80);
+    let asked = Instant::now();
+    q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], pause).unwrap();
+    q.push(b"k".to_vec()).unwrap();
+    assert!(asked.elapsed() < pause, "the caller does not wait");
+    let deadline = Instant::now() + WAIT;
+    while log.lock().unwrap().len() < 3 {
+        assert!(Instant::now() < deadline, "all three within the deadline");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let got = log.lock().unwrap().clone();
+    let bytes: Vec<&[u8]> = got.iter().map(|(_, b)| b.as_slice()).collect();
+    assert_eq!(bytes, [&b"paste+line"[..], b"\r", b"k"]);
+    assert!(got[1].0 - got[0].0 >= pause, "the Enter a pause after the line: {:?}", got[1].0 - got[0].0);
+    q.close();
+    drainer.join().unwrap();
+}
+
+/// All or none: parts that would overfill the queue are refused together.
+#[test]
+fn parts_too_big_together_go_in_none() {
+    let q = InputQueue::default();
+    let half = vec![b'x'; INPUT_QUEUE_BYTES / 2 + 1];
+    assert!(q.push_parts(vec![half.clone(), half], Duration::ZERO).is_err());
+    assert!(lock(&q.inner).queue.is_empty());
+}

@@ -396,7 +396,7 @@ pub struct AgentLine {
 /// The terminal side of a delivery.
 pub trait Line: Send + Sync {
     /// Writes `writes`, in order and `pause` apart, when `ok` says so of what the terminal shows, in one step under the
-    /// viewers lock: no key of the person's lands between them. Once the first is written the delivery is made.
+    /// viewers lock: no key of the person's lands between them, and the caller does not wait for the pause.
     fn deliver(&self, writes: &[Vec<u8>], pause: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
     /// Signalled when the person's draft changes.
     fn draft_changed(&self) -> Arc<tokio::sync::Notify>;

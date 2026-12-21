@@ -878,9 +878,8 @@ impl Live {
     }
 
     /// Writes a send's `writes`, `pause` apart, when `ok` says so of the terminal, in one step under the viewers lock:
-    /// no key of the person's lands between the check and the writes, nor between the writes. The gate's own delivery
-    /// never sets the draft. Once the first is written the text is in: a later write that fails (the terminal ending)
-    /// does not make it a second delivery.
+    /// no key of the person's lands between the check and the writes, nor between the writes (they are queued together,
+    /// and the terminal's own writer waits the pause). The gate's own delivery never sets the draft.
     pub fn deliver(
         &self,
         writes: &[Vec<u8>],
@@ -899,17 +898,9 @@ impl Live {
         if !ok(&view) {
             return Err(crate::agents::Busy);
         }
-        let mut writes = writes.iter();
-        if let Some(first) = writes.next() {
-            self.terminal.write(first).map_err(|_| crate::agents::Busy)?;
-        }
-        for next in writes {
-            std::thread::sleep(pause);
-            if self.terminal.write(next).is_err() {
-                break;
-            }
-        }
-        Ok(())
+        // Queued together under the lock: the terminal's writer waits the pause, so no key lands between the parts
+        // and no caller waits.
+        self.terminal.write_parts(writes, pause).map_err(|_| crate::agents::Busy)
     }
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
