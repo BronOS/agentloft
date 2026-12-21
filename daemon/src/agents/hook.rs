@@ -77,6 +77,8 @@ pub(super) struct Queued {
     run: u32,
     hook: HookIn,
     tries: u8,
+    /// When it reached the daemon: its answer's report counts from then, however late it is applied or replayed.
+    at: Instant,
 }
 
 /// One terminal's hooks waiting for its adapter.
@@ -112,7 +114,7 @@ impl Queue {
     pub(super) fn push(&mut self, run: u32, hook: HookIn) -> bool {
         self.bytes += cost(&hook);
         let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.items.push_back(Queued { seq, run, hook, tries: 0 });
+        self.items.push_back(Queued { seq, run, hook, tries: 0, at: Instant::now() });
         let mut over = false;
         while self.items.len() > MAX_HOOKS || self.bytes > MAX_QUEUED_BYTES {
             over = true;
@@ -161,7 +163,8 @@ struct Applied {
     notes: Vec<String>,
     /// The run the answer was applied to.
     run: Option<u32>,
-    report: Option<(u32, Effective)>,
+    /// The run, the status for the gate, and when the hook arrived.
+    report: Option<(u32, Effective, Instant)>,
     changed: bool,
 }
 
@@ -238,15 +241,15 @@ impl Agents {
                         tab.queue.working = false;
                         // Drained: a replay is over.
                         let replayed = tab.queue.is_empty() && std::mem::take(&mut tab.replaying);
-                        Err(replayed.then(|| (tab.run, std::mem::take(&mut tab.replay_busy))))
+                        Err(replayed.then(|| (tab.run, std::mem::take(&mut tab.replay_busy), tab.report_at)))
                     }
                 }
             };
             let (key, seq, call) = match next {
                 Ok(next) => next,
                 Err(replayed) => {
-                    if let Some((run, busy)) = replayed {
-                        self.replayed(id, run, busy);
+                    if let Some((run, busy, last)) = replayed {
+                        self.replayed(id, run, busy, last);
                         self.changed(id);
                     }
                     return;
@@ -309,7 +312,10 @@ impl Agents {
                     out.changed |= tab.report != Some(status) || tab.core_busy;
                     tab.report = Some(status);
                     tab.core_busy = false;
-                    tab.replay_busy |= tab.replaying && status == AgentStatus::Busy;
+                    tab.report_at = Some(q.at);
+                    if tab.replaying && status == AgentStatus::Busy {
+                        tab.replay_busy = Some(q.at);
+                    }
                     reported = true;
                 }
                 None => {
@@ -341,7 +347,8 @@ impl Agents {
         }
         if reported && let Some(facts) = inner.facts(id) {
             let shown = precedence(&facts);
-            out.report = Some((q.run, Effective { status: shown.status, adapter_report: shown.adapter_report }));
+            let eff = Effective { status: shown.status, adapter_report: shown.adapter_report };
+            out.report = Some((q.run, eff, q.at));
         }
         out
     }
@@ -358,8 +365,8 @@ impl Agents {
         if let Some(title) = applied.title {
             w.tabs.set_title(id, title);
         }
-        if let Some((run, eff)) = applied.report {
-            w.gate.report(id, run, eff);
+        if let Some((run, eff, at)) = applied.report {
+            w.gate.report_at(id, run, eff, Some(at));
         }
         if applied.changed || applied.report.is_some() {
             self.changed(id);
@@ -367,9 +374,10 @@ impl Agents {
     }
 
     /// A replay is over: tells the gate what the tab shows now. Answers replayed reached it as `Replaying`, so when the
-    /// tab shows the adapter's own report the gate hears it as one, after a busy when the replay had one (`busy`): it
-    /// re-arms on that order, as on answers that came live, and never from mid-replay.
-    fn replayed(&self, id: TerminalId, run: u32, busy: bool) {
+    /// tab shows the adapter's own report the gate hears it as one, after a busy when the replay had one (`busy`, when
+    /// its hook arrived): it re-arms on that order, as on answers that came live, and never from mid-replay. Each counts
+    /// from when its hook arrived (`last`: the one that gave the tab's report), not from the drain.
+    fn replayed(&self, id: TerminalId, run: u32, busy: Option<Instant>, last: Option<Instant>) {
         let Some(w) = self.w() else { return };
         let facts = {
             let inner = self.lock();
@@ -380,10 +388,14 @@ impl Agents {
         };
         if let Some(facts) = facts {
             let shown = precedence(&facts);
-            if busy && shown.adapter_report && shown.status != AgentStatus::Busy {
-                w.gate.report(id, run, Effective { status: AgentStatus::Busy, adapter_report: true });
+            if let Some(busy) = busy
+                && shown.adapter_report
+                && shown.status != AgentStatus::Busy
+            {
+                w.gate.report_at(id, run, Effective { status: AgentStatus::Busy, adapter_report: true }, Some(busy));
             }
-            w.gate.report(id, run, Effective { status: shown.status, adapter_report: shown.adapter_report });
+            let eff = Effective { status: shown.status, adapter_report: shown.adapter_report };
+            w.gate.report_at(id, run, eff, if shown.adapter_report { last } else { None });
         }
     }
 }

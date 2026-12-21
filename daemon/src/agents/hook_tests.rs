@@ -207,6 +207,36 @@ async fn a_replay_re_arms_the_gate() {
     }
 }
 
+/// The gate hears each adapter report with the time its hook reached the daemon, when a replay drains it later too:
+/// a turn whose hooks came before the person's Enter is never taken for theirs.
+#[tokio::test(start_paused = true)]
+async fn reports_carry_their_hook_s_arrival() {
+    let r = rig();
+    r.agents.started(T, 1, &claim("a.one", "one"));
+    let crashed = Arc::new(AtomicBool::new(false));
+    let c = crashed.clone();
+    r.on(move |g| {
+        if g.event == "submit" && !c.swap(true, Ordering::SeqCst) {
+            return Act::Exit(1);
+        }
+        let status = if g.event == "submit" { "busy" } else { "waiting" };
+        Act::Reply(Ok(json!({ "status": status })))
+    });
+    r.agents.hook(T, None, hook("submit", None));
+    r.agents.hook(T, None, hook("stop", None));
+    let sent = std::time::Instant::now();
+    r.until("replayed", |r| r.events().len() == 3 && r.shows(1).0 == AgentStatus::Waiting).await;
+    r.settle().await;
+    let reports = r.gate.reports.lock().unwrap().clone();
+    let stamps = r.gate.stamps.lock().unwrap().clone();
+    let heard: Vec<_> = reports.iter().zip(&stamps).filter(|((_, _, e), _)| e.adapter_report).collect();
+    assert!(heard.iter().any(|((_, _, e), _)| e.status == AgentStatus::Busy), "{reports:?}");
+    for ((_, _, e), at) in heard {
+        let at = at.unwrap_or_else(|| panic!("{e:?} without its hook's arrival"));
+        assert!(at <= sent, "{e:?} stamped when the replay drained, not when its hook arrived");
+    }
+}
+
 /// `aloft hook` is answered at once: an adapter that never answers holds up nothing but its own queue, one hook at a
 /// time, each tried twice within core's limit and then dropped with a line in its log.
 #[tokio::test(start_paused = true)]

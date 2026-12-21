@@ -87,11 +87,18 @@ pub struct FakeGate {
     pub senders: Mutex<Vec<PluginId>>,
     /// The tabs whose text the draft holds.
     pub held: Mutex<std::collections::HashSet<TerminalId>>,
+    /// Each report's hook arrival, as given (none: by the gate's clock), in the order of `reports`.
+    pub stamps: Mutex<Vec<Option<std::time::Instant>>>,
 }
 
 impl GatePort for FakeGate {
     fn report(&self, id: TerminalId, run: u32, eff: Effective) {
-        self.reports.lock().unwrap().push((id, run, eff));
+        self.report_at(id, run, eff, None);
+    }
+    fn report_at(&self, id: TerminalId, run: u32, eff: Effective, at: Option<std::time::Instant>) {
+        let mut reports = self.reports.lock().unwrap();
+        reports.push((id, run, eff));
+        self.stamps.lock().unwrap().push(at);
     }
     fn drop_all(&self, id: TerminalId, why: DropReason) {
         self.drops.lock().unwrap().push((id, why));
