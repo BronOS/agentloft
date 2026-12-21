@@ -201,6 +201,9 @@ pub(super) struct Tab {
     pub(super) replaying: bool,
     /// A replayed answer said busy: the replay's end tells the gate so, before what the tab shows.
     pub(super) replay_busy: bool,
+    /// A hook was dropped (its adapter never took it) since the adapter last reported `waiting`: it may have been the
+    /// new prompt that clears the adapter's reply, so that reply is not shown until the next `waiting`.
+    pub(super) reply_stale: bool,
     pub(super) queue: Queue,
     pub(super) hold: Option<HoldGuard>,
 }
@@ -404,6 +407,7 @@ impl Agents {
             timed_out: false,
             replaying: false,
             replay_busy: false,
+            reply_stale: false,
             queue: Queue::default(),
             hold,
         };

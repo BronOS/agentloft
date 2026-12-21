@@ -232,10 +232,11 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         _ => None,
     };
     let offered = |a: &str| a == "qa";
+    let listed = |_: &str, m: &str| m == "qa-model-b" || m == "default";
     let tab = |n| SendTo::Terminal(TerminalId(n));
     let new = |a: &str, m: Option<&str>| SendTo::NewTab { agent: a.into(), model: m.map(String::from) };
-    let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered);
-    for ok in [tab(1), new("qa", None), new("qa", Some("qa-model-b"))] {
+    let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered, listed);
+    for ok in [tab(1), new("qa", None), new("qa", Some("qa-model-b")), new("qa", Some("default"))] {
         assert!(check(&ok, true).is_ok(), "{ok:?}");
     }
     let long = "q".repeat(129);
@@ -249,6 +250,7 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         (new(&long, None), true, "1 to 128"),
         (new("qa", Some("")), true, "1 to 128"),
         (new("qa", Some(&long)), true, "1 to 128"),
+        (new("qa", Some("qa-model-z")), true, "does not list the model"),
     ];
     for (to, may, why) in refused {
         let e = check(&to, may).expect_err(why);

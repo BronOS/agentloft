@@ -379,6 +379,30 @@ async fn a_call_waiting_on_its_start_is_not_idle_stopped() {
     assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "started once, never stopped under the call");
 }
 
+/// A call waiting on a start, when that start is stopped and the stop is over before the call looks again (nothing
+/// holds the backend, so nothing starts it): the call starts it again, as for a stop it saw.
+#[tokio::test(start_paused = true)]
+async fn a_call_outlives_a_stop_that_ended_before_it_looked() {
+    use futures_util::FutureExt as _;
+    let r = rig(Script { ready: false, ..Script::default() });
+    // The call is polled by hand: once it waits for the start, the stop runs to its end before it is polled again.
+    let mut call = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30));
+    for _ in 0..100 {
+        assert!((&mut call).now_or_never().is_none());
+        if state(&r) == HostState::Starting {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(state(&r), HostState::Starting);
+    *r.launch.script.lock().unwrap() = Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))));
+    r.sup.stop(&r.key.plugin, None, StopReason::Restart).await;
+    assert_eq!(state(&r), HostState::Absent, "stopped, and nothing started it");
+    let answer = call.await.map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
 /// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
 /// for the stop and starts the backend again: it is answered, never told the backend is not running.
 #[tokio::test(start_paused = true)]

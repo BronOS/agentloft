@@ -834,6 +834,7 @@ impl Views for Live {
                 e
             })?;
         }
+        let again = p.send_to.clone();
         let new = NewPlacement {
             project,
             plugin: by.plugin.clone(),
@@ -853,11 +854,20 @@ impl Views for Live {
         if placed && !matches!(opened, Ok(Opened::New(_))) {
             self.inner().placed.give_back(&by.plugin);
         }
-        let id = match opened.map_err(|e| HandlerError::from(e).0)? {
-            Opened::Existing(id) | Opened::New(id) => id,
+        let (id, applied) = match opened.map_err(|e| HandlerError::from(e).0)? {
+            Opened::New(id) => (id, false),
+            // A keyed re-open changes nothing of the view but a send default it names (checked as at a first open).
+            Opened::Existing(id) => match again {
+                Some(to) => {
+                    let change = PlacementChange { send_to: Some(Some(to)), ..Default::default() };
+                    self.placements.set_placement(id, change).map_err(|_| refused("no such placement"))?;
+                    (id, true)
+                }
+                None => (id, false),
+            },
         };
         let (sub, taken) = self.handle(by, id)?;
-        if taken {
+        if taken || applied {
             self.changed(id);
         }
         Ok(HostViewsOpenResult { placement: id, sub })

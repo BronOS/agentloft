@@ -169,6 +169,8 @@ struct Inner {
     subs: Arc<Subs>,
     /// Bumped whenever the holds change, so an idle timer knows it is stale.
     idle_epoch: u64,
+    /// Stops begun, so a call that waited knows one came (and maybe went) meanwhile.
+    stops: u64,
     restart_scheduled: bool,
     /// The stop under way: one task a run, owned here, which every caller awaits (a dropped caller drops only its
     /// wait).
@@ -652,6 +654,7 @@ impl Supervisor {
             return futures_util::future::ready(()).boxed();
         }
         let ready = inner.state() == HostState::Ready;
+        inner.stops += 1;
         self.set_state(&host, &mut inner, HostState::Stopping);
         let (process, run) = (inner.process.clone(), inner.run);
         let (me, task_host) = (self.me.clone(), host.clone());
@@ -903,16 +906,19 @@ impl Hosts for Supervisor {
             let mut stopped = 0;
             loop {
                 me.until_stopped(&host, deadline_at).await?;
-                let up = match me.start_fresh(&host, "started", false).await {
-                    Ok(()) => me.until_ready(&host, deadline_at).await,
-                    Err(e) => Err(e),
-                };
-                let e = match up {
-                    Ok(()) if host.lock().state() == HostState::Ready => break,
-                    Ok(()) => backend_down("the backend is not running"),
+                // A stop begun from here on, under way or already over when the call looks, is waited out and the
+                // backend started again; a refused start, a crash or the deadline is the answer.
+                let stops = host.lock().stops;
+                let e = match me.start_fresh(&host, "started", false).await {
+                    Ok(()) => match me.until_ready(&host, deadline_at).await {
+                        Ok(()) if host.lock().state() == HostState::Ready => break,
+                        Ok(()) => backend_down("the backend is not running"),
+                        Err(e) => e,
+                    },
                     Err(e) => e,
                 };
-                if stopped < STOPS_A_CALL_WAITS && host.lock().state() == HostState::Stopping {
+                let stopped_since = host.lock().stops != stops;
+                if stopped < STOPS_A_CALL_WAITS && stopped_since && e.code != ErrorCode::Timeout {
                     stopped += 1;
                 } else {
                     return Err(e);

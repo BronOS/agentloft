@@ -634,6 +634,29 @@ fn a_views_send_default_reaches_the_client() {
     assert!(w.views.infos().iter().any(|i| i.placement == id), "the view stays");
 }
 
+/// A keyed re-open that names a send default applies it (it was checked as at a first open); its title and the rest
+/// stay as they were, and a re-open that names none leaves the default.
+#[test]
+fn a_keyed_re_open_applies_its_send_default() {
+    use agentloft_protocol::{ProtocolRight, SendTo, TerminalId};
+    let w = world();
+    let may = crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
+    record_with(&w.d, &[&w.p], may);
+    let first = SendTo::Terminal(TerminalId(3));
+    let again = SendTo::Terminal(TerminalId(4));
+    let keyed = |send_to: Option<SendTo>, title: Option<&str>| HostViewsOpenParams {
+        send_to,
+        title: title.map(String::from),
+        ..open(&w, ViewHost::Tab, Some("k"))
+    };
+    let id = w.views.open(&key(), keyed(Some(first), Some("First"))).unwrap().placement;
+    let info = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    assert_eq!(w.views.open(&key(), keyed(Some(again.clone()), Some("Again"))).unwrap().placement, id);
+    assert_eq!((info().send_to, info().title), (Some(again.clone()), "First".to_string()));
+    w.views.open(&key(), keyed(None, None)).unwrap();
+    assert_eq!(info().send_to, Some(again), "a re-open naming none leaves it");
+}
+
 #[test]
 fn a_views_declared_keys_reach_the_client() {
     let w = world();
