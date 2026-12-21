@@ -324,13 +324,24 @@ pub async fn prepare(
     Ok(Prepared { argv: checked.argv, env, session })
 }
 
-/// When the process `pid` started, in microseconds since the Unix epoch; `None` when there is no such process.
-pub fn process_start(pid: u32) -> Option<i64> {
+/// What the process table says of a pid's start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Started {
+    /// No process has that pid.
+    Gone,
+    /// A process with that pid started then (only compared, never read as a time).
+    At(i64),
+    /// A process may have that pid, but when it started cannot be read: it cannot be told apart from another.
+    Unknown,
+}
+
+/// When the process `pid` started: on macOS in microseconds since the Unix epoch, on Linux [`linux_start`].
+pub fn probe(pid: u32) -> Started {
     #[cfg(target_os = "linux")]
     {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-        linux_start(&stat, &boot)
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
+        linux_probe(stat.as_deref(), boot.as_deref())
     }
     #[cfg(target_os = "macos")]
     {
@@ -339,7 +350,29 @@ pub fn process_start(pid: u32) -> Option<i64> {
         // SAFETY: proc_pidinfo writes at most `size` bytes into `info`, which is that big.
         let n =
             unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-        (n == size).then(|| info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
+        if n == size {
+            Started::At(info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
+        } else {
+            Started::Gone
+        }
+    }
+}
+
+/// When the process `pid` started ([`probe`]); `None` when there is no such process or its start cannot be read.
+pub fn process_start(pid: u32) -> Option<i64> {
+    match probe(pid) {
+        Started::At(at) => Some(at),
+        Started::Gone | Started::Unknown => None,
+    }
+}
+
+/// [`probe`] on Linux, from what `/proc/<pid>/stat` and the boot's id read (none: unreadable).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn linux_probe(stat: Option<&str>, boot_id: Option<&str>) -> Started {
+    match (stat, boot_id) {
+        (None, _) => Started::Gone,
+        (Some(stat), Some(boot)) => linux_start(stat, boot).map_or(Started::Unknown, Started::At),
+        (Some(_), None) => Started::Unknown,
     }
 }
 
@@ -367,24 +400,29 @@ pub fn leader_of(live: &Live) -> Option<Leader> {
 /// Ends an earlier run of the tab still alive (the daemon was killed, not stopped, so its programs may outlive it),
 /// so two runs never write one session. Its leader alive with the start time kept: its session is ended. A process
 /// with that pid that started at another time is someone else's: nothing is touched. No leader: what is left of its
-/// session is ended (a pid is not given out again while a process of its session lives). `true` when nothing of the
-/// earlier run is left within `wait`.
+/// session is ended (a pid is not given out again while a process of its session lives). A process whose start cannot
+/// be read is left. `true` when nothing of the earlier run is left within `wait`.
 pub fn end_earlier_run(leader: Option<Leader>, wait: Duration) -> bool {
-    end_earlier_run_with(leader, wait, process_start, crate::terminal::pty::kill_session)
+    end_earlier_run_with(leader, wait, probe, crate::terminal::pty::kill_session)
 }
 
 /// [`end_earlier_run`] over a probe and a killer of its own (tests).
 pub fn end_earlier_run_with(
     leader: Option<Leader>,
     wait: Duration,
-    started: impl Fn(u32) -> Option<i64>,
+    started: impl Fn(u32) -> Started,
     kill: impl Fn(i32, Duration) -> bool,
 ) -> bool {
     let Some(leader) = leader else { return true };
     let Ok(sid) = i32::try_from(leader.pid) else { return true };
     match started(leader.pid) {
-        Some(at) if at != leader.started_at => true,
-        _ => kill(sid, wait),
+        Started::At(at) if at != leader.started_at => true,
+        // With no start to tell it by, the pid may be another program's now: it is never killed.
+        Started::Unknown => {
+            eprintln!("agents: process {} of an earlier run cannot be told apart from another; it is left", leader.pid);
+            true
+        }
+        Started::At(_) | Started::Gone => kill(sid, wait),
     }
 }
 

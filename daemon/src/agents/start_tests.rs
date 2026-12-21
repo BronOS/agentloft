@@ -433,12 +433,13 @@ fn only_the_kept_leader_is_ended() {
         killed.borrow_mut().push(sid);
         true
     };
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(77), kill));
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(78), kill), "someone else's");
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| None, kill), "gone: what is left of it");
-    assert!(end_earlier_run_with(None, Duration::ZERO, |_| Some(77), kill));
-    assert_eq!(*killed.borrow(), [4242, 4242]);
-    assert!(!end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(77), |_, _| false), "it will not stop");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(77), kill));
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(78), kill), "someone else's");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::Gone, kill), "gone: what is left of it");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::Unknown, kill), "not told: left");
+    assert!(end_earlier_run_with(None, Duration::ZERO, |_| Started::At(77), kill));
+    assert_eq!(*killed.borrow(), [4242, 4242], "a process whose start cannot be told is never killed");
+    assert!(!end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(77), |_, _| false), "it will not stop");
 }
 
 /// The start time is read from the real process table: this process's own, and none for a pid that is not one.
@@ -1209,4 +1210,16 @@ fn a_linux_start_is_ticks_and_the_boot() {
     assert_ne!(linux_start(&stat(123_457), boot), Some(at), "a later process");
     assert_ne!(linux_start(&stat(123_456), "0d9f8e7c-1111-2222-3333-444455556666"), Some(at), "another boot");
     assert_eq!(linux_start("4242 (sh) S 1", boot), None, "too short");
+}
+
+/// On Linux, no process at the pid is gone; a process whose start cannot be read (the boot's id unreadable, its stat
+/// not as expected) cannot be told apart from another, so it is unknown, never gone.
+#[test]
+fn a_linux_start_that_cannot_be_read_is_unknown() {
+    let stat = "4242 (sh) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 99 1 2 3";
+    let boot = "6fa2c4a1-9d0e-4e55-8f3c-1b2a3c4d5e6f";
+    assert_eq!(linux_probe(None, Some(boot)), Started::Gone);
+    assert_eq!(linux_probe(Some(stat), None), Started::Unknown, "no boot id");
+    assert_eq!(linux_probe(Some("4242 (sh) S"), Some(boot)), Started::Unknown, "a stat cut short");
+    assert_eq!(linux_probe(Some(stat), Some(boot)), Started::At(linux_start(stat, boot).unwrap()));
 }
