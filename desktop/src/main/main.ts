@@ -13,7 +13,7 @@ import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } f
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
-import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
+import { EVENTS, folderDialog, linkTarget, serve, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { lastPress } from './presses.ts'
@@ -396,11 +396,12 @@ const handlers: Handlers = {
     if (target) await electron.shell.openExternal(target)
   },
   windows: async (e) => windowList(e.sender.id),
-  // The system's folder picker, for adding a plugin from a folder: only on a click or a key, one at a time per window.
-  chooseFolder: async (e, ...[active]: [boolean]) => {
+  // The system's folder picker, for adding a plugin or opening a project: only on a click or a key, one at a time per
+  // window.
+  chooseFolder: async (e, ...[active, purpose]: [boolean, FolderPurpose]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('the folder picker opens only on a click or a key')
     const w = Windows.fromWebContents(e.sender)
-    const opts = { title: 'Add a plugin from a folder', buttonLabel: 'Choose', properties: ['openDirectory' as const] }
+    const opts = { ...folderDialog(purpose), properties: ['openDirectory' as const] }
     const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },

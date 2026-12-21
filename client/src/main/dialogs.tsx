@@ -2,6 +2,7 @@
 // question before a split or group closes.
 
 import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -9,6 +10,7 @@ import { label, tabStatus } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
+import './dialogs.css'
 
 export type Hit = { project: ProjectInfo; tab: TabInfo }
 
@@ -122,11 +124,14 @@ export function OpenProject({
   onClose,
   onOpened,
   justOpened,
+  choose = bridge ? () => bridge!.chooseFolder('project') : null,
 }: {
   open: boolean
   onClose: () => void
   onOpened: (p: ProjectInfo) => void
   justOpened: readonly string[]
+  /** The system's folder picker (the desktop app); a browser types the path. */
+  choose?: (() => Promise<string | null>) | null
 }) {
   const { model, session } = useApp()
   const [folder, setFolder] = useState('~/')
@@ -172,15 +177,24 @@ export function OpenProject({
     >
       <form id={`${id}-f`} onSubmit={(e) => void submit(e)} className="al-field">
         <label htmlFor={`${id}-in`}>Folder on this computer</label>
-        <input
-          id={`${id}-in`}
-          value={folder}
-          onChange={(e) => setFolder(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={`${id}-h`}
-        />
+        <div className="pathpick">
+          <input
+            id={`${id}-in`}
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={`${id}-h`}
+          />
+          {choose ? (
+            <button type="button" onClick={() => void choose().then((p) => p && setFolder(p), () => {})}>
+              Choose…
+            </button>
+          ) : null}
+        </div>
         <span className="al-help" id={`${id}-h`}>
           {error ?? (recent.length ? `Recent: ${recent.join(', ')}` : 'A folder path, such as ~/code/my-project.')}
         </span>

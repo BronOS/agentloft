@@ -1,0 +1,10 @@
+/* The folder field of Open a project: the path, and in the desktop app the system's folder picker beside it. */
+.pathpick {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.pathpick > input {
+  flex: 1;
+  min-width: 0;
+}

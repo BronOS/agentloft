@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, approveOf, argsOf, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
+import { allowed, approveOf, argsOf, folderDialog, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
 
 const ORIGIN = 'http://localhost:7433'
 const page = (over: Partial<Sender> = {}): Sender => ({ top: true, url: `${ORIGIN}/p/p1`, kind: 'project', ...over })
@@ -102,8 +102,12 @@ test('arguments must have the exact shape', () => {
   assert.equal(argsOf('openWindow', ['p1', 'yes']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])
   assert.equal(argsOf('setLoginItem', ['true']), null)
-  // The folder picker carries whether a click or a key is behind it, and nothing else.
-  assert.deepEqual(argsOf('chooseFolder', [true]), [true])
+  // The folder picker carries whether a click or a key is behind it, and what the folder is for: nothing else.
+  assert.deepEqual(argsOf('chooseFolder', [true, 'plugin']), [true, 'plugin'])
+  assert.deepEqual(argsOf('chooseFolder', [false, 'project']), [false, 'project'])
+  assert.equal(argsOf('chooseFolder', [true]), null, 'the preload always says what the folder is for')
+  assert.equal(argsOf('chooseFolder', [true, '/etc']), null)
+  assert.equal(argsOf('chooseFolder', [true, 'project', '/etc']), null)
   assert.deepEqual(argsOf('lastPress', []), [])
   assert.equal(argsOf('lastPress', [1]), null)
   assert.equal(argsOf('chooseFolder', []), null)
@@ -130,4 +134,9 @@ test('serve refuses before the handler runs', async () => {
   await assert.rejects(call('agentloft:ticket'), /refused/)
   await assert.rejects(call('agentloft-first-run:start', 'login'), /refused/)
   assert.equal(ran, 1)
+})
+
+test('the folder picker says what the folder is for, in the system dialog’s own words', () => {
+  assert.deepEqual(folderDialog('plugin'), { title: 'Add a plugin from a folder', buttonLabel: 'Choose' })
+  assert.deepEqual(folderDialog('project'), { title: 'Open a project', buttonLabel: 'Open' })
 })
