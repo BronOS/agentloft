@@ -142,6 +142,10 @@ impl Records for SqlDomains {
         self.set_agent_session(id, run, session);
     }
 
+    fn run_exited(&self, id: TerminalId, run: u32) {
+        self.forget_agent_leader(id, run);
+    }
+
     fn agent_row(&self, id: TerminalId) -> Option<AgentRow> {
         self.agent_row_of(id)
     }

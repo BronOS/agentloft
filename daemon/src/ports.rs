@@ -571,6 +571,8 @@ pub trait Records: Send + Sync {
     }
     /// The session an agent's run reported; kept nowhere until claims are stored.
     fn set_session(&self, _id: TerminalId, _run: u32, _session: agentloft_protocol::SessionId) {}
+    /// Run `run` of an agent's tab exited: its leader is no longer kept (while it is the tab's current run).
+    fn run_exited(&self, _id: TerminalId, _run: u32) {}
     /// An agent tab's record; none where agents are not kept.
     fn agent_row(&self, _id: TerminalId) -> Option<AgentRow> {
         None

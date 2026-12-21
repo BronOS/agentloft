@@ -236,6 +236,30 @@ async fn a_refused_resume_on_run_again_says_so() {
     d.stop();
 }
 
+/// A run that exited keeps no leader: once it is gone its pid may be another program's, never to be ended for it.
+#[tokio::test]
+async fn an_exited_run_keeps_no_leader() {
+    let (_folder, mut d, project) = with_adapter("agents-leader").await;
+    let terminal = open_running(&d, &project, json!({"kind": "agent", "agent": "qa"})).await;
+    let db = rusqlite::Connection::open(d.data.join("agentloft.db")).unwrap();
+    let leader = |db: &rusqlite::Connection| -> Option<i64> {
+        db.query_row("SELECT pid FROM agents WHERE terminal_id = ?1", [terminal], |r| r.get(0)).unwrap()
+    };
+    assert!(leader(&db).is_some(), "a running run's leader is kept");
+    let mut owner = plugins::owner(&d).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    owner.call("terminal.input", json!({"terminal": terminal, "data": "exit 5\r"})).await;
+    let exited = tab_when(&d, terminal, |t| t["state"]["kind"] == "exited").await;
+    assert_eq!(exited["state"]["code"], 5, "{exited}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while leader(&db).is_some() {
+        assert!(Instant::now() < deadline, "the exited run's leader is still kept");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    d.stop();
+}
+
 /// A program in any terminal finds the daemon's own `aloft` by its bare name: `<data>/bin` holds only a link to the
 /// `aloft` beside the daemon, and leads the terminal's PATH.
 #[tokio::test]

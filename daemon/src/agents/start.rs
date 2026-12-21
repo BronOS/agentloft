@@ -335,7 +335,8 @@ pub enum Started {
     Unknown,
 }
 
-/// When the process `pid` started: on macOS in microseconds since the Unix epoch, on Linux [`linux_start`].
+/// When the process `pid` started: on macOS in microseconds since the Unix epoch, on Linux [`linux_start`]. Only a pid
+/// no process has is [`Started::Gone`]; one whose start this user cannot read (another user's) is unknown.
 pub fn probe(pid: u32) -> Started {
     #[cfg(target_os = "linux")]
     {
@@ -352,8 +353,11 @@ pub fn probe(pid: u32) -> Started {
             unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
         if n == size {
             Started::At(info.pbi_start_tvsec as i64 * 1_000_000 + info.pbi_start_tvusec as i64)
-        } else {
+        } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
             Started::Gone
+        } else {
+            // Another user's process (EPERM), or a start that could not be read: there may be a process.
+            Started::Unknown
         }
     }
 }
