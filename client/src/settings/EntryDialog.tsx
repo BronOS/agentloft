@@ -8,6 +8,8 @@ import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
 import { commandLine, splitArgv } from '../main/argv.ts'
 import { Dialog } from '../ui/dialog.tsx'
+import { Notice } from '../ui/kit.tsx'
+import { navigate } from '../router.ts'
 import { whereFrom } from './Keyboard.tsx'
 import { OVERLAY_SIZES } from './pages.tsx'
 import { ShortcutField, verdict } from './ShortcutField.tsx'
@@ -255,6 +257,23 @@ export function EntryDialog({
             <span className={`al-help${reset ? ' reset' : ''}`} id={`${id}-eh`} role={reset ? 'status' : undefined}>
               {reset ?? (info ? `Default: ${info.label}’s own.` : agents === null ? 'Reading the agents…' : 'No agent is known.')}
             </span>
+            {info?.state === 'notInstalled' ? (
+              <Notice
+                tone="warn"
+                title={`${info.label} is not installed on this computer`}
+                actions={[
+                  {
+                    label: 'Open Settings › Agents',
+                    onClick: () => {
+                      onClose()
+                      navigate({ page: 'settings', section: 'agents', sub: info.id })
+                    },
+                  },
+                ]}
+              >
+                You can save the entry: it says “not installed” in the + menu until you install it. Its models show once it is found.
+              </Notice>
+            ) : null}
           </>
         ) : null}
         <div className={kind === 'command' ? 'two' : undefined}>
