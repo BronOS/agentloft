@@ -62,7 +62,9 @@ pub fn register(r: &mut Router<State>) {
         }
         let key = backend(caller)?;
         let sender = key.clone();
-        let may = |project: &ProjectId| plugin_may_send(&*s.model, &sender, project);
+        // An agent's act reaches only another agent tab of its own project's main area: anything else is not an agent.
+        let reached = crate::handlers::plugin::host_agents::agent_reaches(s, caller.cause().as_ref(), p.terminal);
+        let may = |project: &ProjectId| reached && plugin_may_send(&*s.model, &sender, project);
         let req = SendRequest {
             terminal: p.terminal,
             text: p.text,
