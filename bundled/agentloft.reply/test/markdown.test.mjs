@@ -34,6 +34,20 @@ test('lists, bulleted and numbered', () => {
   ])
 })
 
+test('a loose list, with blank lines between its items, is still one list', () => {
+  const li = (x) => ({ t: 'li', c: [t(x)] })
+  assert.deepEqual(parse('1. one\n\n2. two\n\n\n3. three'), [{ t: 'ol', c: [li('one'), li('two'), li('three')] }])
+  assert.deepEqual(parse('- a\n\n- b'), [{ t: 'ul', c: [li('a'), li('b')] }])
+  // A line indented under an item, after a blank line, is more of that item; one not indented ends the list.
+  assert.deepEqual(parse('1. a\n\n   more\n2. b\n\nafter'), [{ t: 'ol', c: [li('a more'), li('b')] }, { t: 'p', c: [t('after')] }])
+})
+
+test('a numbered list keeps the number it starts at', () => {
+  const li = (x) => ({ t: 'li', c: [t(x)] })
+  assert.deepEqual(parse('3. three\n4. four'), [{ t: 'ol', start: 3, c: [li('three'), li('four')] }])
+  assert.deepEqual(parse('0. zero'), [{ t: 'ol', start: 0, c: [li('zero')] }])
+})
+
 test('inline code, bold and emphasis', () => {
   assert.deepEqual(parse('run `npm test` **now**, *please*'), [
     { t: 'p', c: [t('run '), { t: 'code', text: 'npm test' }, t(' '), { t: 'strong', c: [t('now')] }, t(', '), { t: 'em', c: [t('please')] }] },

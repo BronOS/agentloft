@@ -34,6 +34,12 @@ test('blocks and inline marks become elements; markup in the text stays text', {
   ])
 })
 
+test('a numbered list starts at its own number', { timeout: 2000 }, () => {
+  const d = doc()
+  assert.deepEqual(draw(d, parse('3. a\n\n4. b')).map(html), ['<ol start="3"><li>a</li><li>b</li></ol>'])
+  assert.deepEqual(draw(d, parse('1. a')).map(html), ['<ol><li>a</li></ol>'])
+})
+
 test('a link opens outside, with its address as its title', { timeout: 2000 }, () => {
   const d = doc()
   const [p] = draw(d, parse('see [the docs](https://example.com/a)'))
