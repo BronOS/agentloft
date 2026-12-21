@@ -48,10 +48,8 @@ pub fn register(r: &mut Router<State>) {
     r.add::<AgentsQueue>(|s, _, p| Ok(AgentsQueueResult { queued: s.gate.queue(p.terminal) }));
     r.add::<HostAgentsSend>(|s, caller, p| {
         let key = backend(caller)?;
-        let grant = s.model.grant(&caller.identity);
-        let may = |project: &ProjectId| {
-            grant.as_ref().is_some_and(|g| allows(g, Capability::HostAgentsSend, &Resolved::Project(project.clone())))
-        };
+        let sender = key.clone();
+        let may = |project: &ProjectId| plugin_may_send(&*s.model, &sender, project);
         let req = SendRequest {
             terminal: p.terminal,
             text: p.text,
@@ -96,6 +94,13 @@ fn send(
     // The outcome follows the answer: the sender knows the id before anything comes under it.
     caller.after_response(move || then.run());
     Ok(sent)
+}
+
+/// Whether a plugin's backend may send to an agent of `project`: its grant (on there, with the right) allows it. Asked
+/// at the send and again at each try to deliver.
+fn plugin_may_send(model: &dyn crate::ports::Model, key: &HostKey, project: &ProjectId) -> bool {
+    let who = Identity::Plugin { id: key.plugin.clone(), project: key.project.clone() };
+    model.grant(&who).is_some_and(|g| allows(&g, Capability::HostAgentsSend, &Resolved::Project(project.clone())))
 }
 
 /// The calling backend's key.
@@ -242,6 +247,10 @@ impl GatePorts for StatePorts {
         if let Some(rt) = &self.rt {
             rt.spawn(work);
         }
+    }
+
+    fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool {
+        plugin_may_send(&*self.model, key, project)
     }
 
     fn sends_per_minute(&self) -> u32 {

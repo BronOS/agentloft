@@ -60,6 +60,8 @@ struct Fake {
     agents: Mutex<HashMap<TerminalId, AgentLine>>,
     /// The next lookup finds the agent, then its program ends: every later lookup finds none.
     ends_after_lookup: AtomicBool,
+    /// The plugins that may no longer send to a project's agents.
+    off_in: Mutex<Vec<(PluginId, ProjectId)>>,
     now: Mutex<Option<Instant>>,
     to_plugin: Mutex<Vec<(HostKey, SendOutcomeData)>>,
     to_person: Mutex<Vec<(ConnectionId, AgentsOutcomeData)>>,
@@ -136,6 +138,10 @@ impl GatePorts for Fake {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(work);
         }
+    }
+    fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool {
+        self.call();
+        !self.off_in.lock().unwrap().iter().any(|(p, j)| p == &key.plugin && j == project)
     }
     fn now(&self) -> Instant {
         *self.now.lock().unwrap().get_or_insert_with(Instant::now)
@@ -531,6 +537,40 @@ async fn a_send_racing_the_agent_s_end_settles() {
     tokio::time::sleep(TICK * 3).await;
     let ticking = gate.tab(T).is_some_and(|t| lock(&t).ticking);
     assert!(!ticking, "no tick left behind");
+}
+
+/// A plugin that may no longer send to the agent's project (off there, or its right gone) loses its texts there when
+/// they are next tried, as sender gone; the others' texts go on.
+#[test]
+fn a_sender_off_in_the_project_loses_its_texts_there() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let gone = gate.send(by_plugin("a", "from a"), &anywhere).unwrap().id;
+    let kept = gate.send(by_plugin("b", "from b"), &anywhere).unwrap().id;
+    fake.off_in.lock().unwrap().push((PluginId("a".into()), ProjectId("p1".into())));
+    gate.try_deliver(T);
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == gone).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::SenderGone)))));
+    assert_eq!(gate.queued(T), 1);
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes(), vec![paste("from b")]);
+    assert!(fake.outcomes().iter().any(|(i, o, _)| *i == kept && *o == SendOutcomeKind::Delivered));
+}
+
+/// The adapter's refusals as they are at delivery apply: a text it now refuses settles as refused, the next goes in.
+#[test]
+fn the_adapter_s_refusals_apply_at_delivery() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let refused = gate.send(by_plugin("a", "review this"), &anywhere).unwrap().id;
+    gate.send(by_person("and this"), &anywhere).unwrap();
+    fake.agents.lock().unwrap().get_mut(&T).unwrap().refuses = vec!["review".into()];
+    gate.report(T, 1, adapter(S::Waiting));
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == refused).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Refused, Some(SendReason::Refused(SendRefusal::Prefix)))));
+    assert_eq!(line.writes(), vec![paste("and this")]);
 }
 
 /// A draft in the prompt line holds a text; it never drops it. Cleared, the text goes in.

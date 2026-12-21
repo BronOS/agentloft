@@ -278,6 +278,8 @@ pub trait GatePorts: Send + Sync {
     fn sends_per_minute(&self) -> u32 {
         SENDS_PER_MINUTE
     }
+    /// Whether a plugin's backend may send to an agent of `project` now: on there, with the right.
+    fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool;
     fn now(&self) -> Instant;
 }
 
@@ -613,6 +615,7 @@ impl Gate {
         let Some(tab) = self.tab(id) else { return };
         let now = ports.now();
         let mut effects = Vec::new();
+        self.settle_stale_front(&ports, &agent, id, &tab, &mut effects);
         let mut held = false;
         {
             let mut t = lock(&tab);
@@ -649,6 +652,40 @@ impl Gate {
             effects.push(Effect::Touch(id));
         }
         self.run(&ports, effects);
+    }
+
+    /// Settles the tab's oldest texts that may no longer go in, until one may: a plugin's whose sender may no longer send
+    /// to this agent's project (sender gone), or one the adapter now refuses. The sender is asked outside the tab's
+    /// lock.
+    fn settle_stale_front(
+        &self,
+        ports: &Arc<dyn GatePorts>,
+        agent: &AgentLine,
+        id: TerminalId,
+        tab: &Mutex<Tab>,
+        effects: &mut Vec<Effect>,
+    ) {
+        loop {
+            let front =
+                lock(tab).queue.front().map(|w| (w.id.clone(), w.origin.clone(), check_text(&w.text, &agent.refuses)));
+            let Some((send, origin, words)) = front else { return };
+            let stale = match origin {
+                SendOrigin::Plugin(key) if !ports.may_send(&key, &agent.project) => {
+                    (SendOutcomeKind::Dropped, SendReason::Dropped(DropReason::SenderGone))
+                }
+                _ => match words {
+                    Ok(()) => return,
+                    Err(r) => (SendOutcomeKind::Refused, SendReason::Refused(r)),
+                },
+            };
+            let mut t = lock(tab);
+            if t.queue.front().is_some_and(|w| w.id == send) {
+                let w = t.queue.pop_front().expect("a front");
+                self.set_count(id, t.queue.len());
+                effects.push(Effect::Outcome { terminal: id, send: w, outcome: stale.0, reason: Some(stale.1) });
+                effects.push(Effect::Touch(id));
+            }
+        }
     }
 
     /// Whether the tab's oldest text waits only for the person's draft to clear: what it shows as `waitingForDraft`.
