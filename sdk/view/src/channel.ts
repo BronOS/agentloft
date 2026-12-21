@@ -29,6 +29,9 @@ export const MAX_MESSAGE = 1024 * 1024
 export const MAX_SEND = 64 * 1024
 const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
+/** How long the window has to answer an act: open a page or copy at once; a send once the person sends or closes it. */
+const ACT_TIMEOUT = DEFAULT_TIMEOUT
+const SEND_ACT_TIMEOUT = 30 * 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
 /** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
@@ -354,12 +357,30 @@ export function createView(env: Env): View {
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
 
-  const act = (a: Act): Promise<void> => {
+  /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
+  const act = (a: Act, ms = ACT_TIMEOUT): Promise<void> => {
     const id = nextId++
     return new Promise<void>((resolve, reject) => {
-      acts.set(id, { resolve, reject })
-      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+      const timer = setTimeout(() => {
         acts.delete(id)
+        reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
+      }, ms)
+      const end = () => {
+        acts.delete(id)
+        clearTimeout(timer)
+      }
+      acts.set(id, {
+        resolve: () => {
+          end()
+          resolve()
+        },
+        reject: (e) => {
+          end()
+          reject(e)
+        },
+      })
+      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+        end()
         reject(e)
       })
     })
@@ -501,7 +522,7 @@ export function createView(env: Env): View {
         return Promise.reject(new AgentloftError('badParams', "sendToAgent: to is an agent's terminal"))
       }
       // The window answers `done` on Send, or `done` with `cancelled` when the person closes the popover.
-      return act({ kind: 'sendToAgent', ...(text === undefined ? {} : { text }), ...(to === undefined ? {} : { to }) })
+      return act({ kind: 'sendToAgent', ...(text === undefined ? {} : { text }), ...(to === undefined ? {} : { to }) }, SEND_ACT_TIMEOUT)
     },
   }
 

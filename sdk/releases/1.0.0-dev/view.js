@@ -117,6 +117,8 @@ var MAX_MESSAGE = 1024 * 1024;
 var MAX_SEND = 64 * 1024;
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
+var ACT_TIMEOUT = DEFAULT_TIMEOUT;
+var SEND_ACT_TIMEOUT = 30 * 6e4;
 var EARLY_MESSAGES = 256;
 var MAX_HEIGHT = 1e5;
 var Listeners = class {
@@ -356,12 +358,29 @@ function createView(env) {
     const declared = find(keys.declared, e);
     if (declared !== void 0) keyHandlers.emit(declared, e);
   });
-  const act = (a) => {
+  const act = (a, ms = ACT_TIMEOUT) => {
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      acts.set(id, { resolve, reject });
-      out({ t: "act", id, act: a }, 0).catch((e) => {
+      const timer = setTimeout(() => {
         acts.delete(id);
+        reject(new AgentloftError("timeout", `${a.kind} had no answer in ${ms} ms`));
+      }, ms);
+      const end = () => {
+        acts.delete(id);
+        clearTimeout(timer);
+      };
+      acts.set(id, {
+        resolve: () => {
+          end();
+          resolve();
+        },
+        reject: (e) => {
+          end();
+          reject(e);
+        }
+      });
+      out({ t: "act", id, act: a }, 0).catch((e) => {
+        end();
         reject(e);
       });
     });
@@ -496,7 +515,7 @@ function createView(env) {
       if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));
       }
-      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } });
+      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } }, SEND_ACT_TIMEOUT);
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");
