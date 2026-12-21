@@ -419,10 +419,10 @@ async fn a_call_racing_restarts_is_answered() {
     let mut stopping = Vec::new();
     for _ in 0..3000 {
         let call = r.sup.call(r.key.clone(), action(), None, soon());
-        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time") {
-            if e.message.contains("stopping") {
-                stopping.push(e.message);
-            }
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time")
+            && e.message.contains("stopping")
+        {
+            stopping.push(e.message);
         }
     }
     done.store(true, Ordering::Relaxed);
