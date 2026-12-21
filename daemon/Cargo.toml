@@ -35,5 +35,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 
 [dev-dependencies]
 proptest = "1"
+# Only to check the gate's table of Unicode format characters against Unicode's own.
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-gencat"] }
 tempfile = "3"
 tokio = { version = "1.54.2", features = ["test-util"] }

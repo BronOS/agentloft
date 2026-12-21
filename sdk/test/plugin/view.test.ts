@@ -399,6 +399,47 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('sendToAgent carries one typed line with its text, and refuses a line no agent takes before the window sees it', async () => {
+    const h = harness()
+    await ready(h)
+    const line = 'These are my notes on your reply above; please address each one.'
+    const sent = h.view.sendToAgent({ text: 'the notes', typed: line })
+    const act = await h.next()
+    assert.deepEqual(act['act'], { kind: 'sendToAgent', text: 'the notes', typed: line })
+    h.send({ t: 'done', id: act['id'] })
+    await sent
+    const wide = h.view.sendToAgent({ text: 'x', typed: 'é'.repeat(200) })
+    const act2 = await h.next()
+    assert.equal((act2['act'] as { typed: string }).typed.length, 200, '200 characters, not bytes')
+    h.send({ t: 'done', id: act2['id'] })
+    await wide
+    const bad = (e: unknown) => AgentloftError.is(e) && e.code === 'badParams'
+    for (const typed of [
+      5 as unknown as string,
+      '',
+      'x'.repeat(201),
+      '😀'.repeat(201),
+      'two\nlines',
+      'a\tb',
+      'a\u{7f}b',
+      'a\u{85}b',
+      'a\u{2028}b',
+      'a\u{202e}b',
+      'a\u{200b}b',
+      'a\u{feff}b',
+      'see @notes.md',
+      '/compact',
+      '!ls',
+      '#x',
+      '&x',
+      ' lead',
+    ]) {
+      await assert.rejects(h.view.sendToAgent({ text: 'x', typed }), bad, JSON.stringify(typed))
+    }
+    await assert.rejects(h.view.sendToAgent({ typed: line }), bad, 'a line goes with the page own text')
+    assert.equal(h.pending(), 0, 'a refused send sends nothing')
+  })
+
   it('sendToAgent refuses what is not text or a terminal before the window sees it', async () => {
     const h = harness()
     await ready(h)

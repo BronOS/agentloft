@@ -40,6 +40,7 @@ dependencies = [
  "portable-pty",
  "proptest",
  "rand 0.9.5",
+ "regex-syntax",
  "reqwest",
  "rusqlite",
  "rust-embed",

@@ -62,7 +62,7 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
   }
   const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], actions: null } as never)
   const value = { session, model, look: { theme: 'hearth', scheme: 'light' }, guest: false } as unknown as AppContext
-  let ask: ((placement: number, plugin: string, a: { text?: string; to?: number }, signal?: AbortSignal) => Promise<unknown>) | null = null
+  let ask: ((placement: number, plugin: string, a: { text?: string; typed?: string; to?: number }, signal?: AbortSignal) => Promise<unknown>) | null = null
   let split: SplitSend | null = null
   function Grab() {
     ask = useContext(SendToAgent)
@@ -79,7 +79,7 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
-  return { calls, settles, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a),
+  return { calls, settles, emit, handlers, ask: (p: number, a: { text?: string; typed?: string; to?: number }) => ask!(p, 'Mail', a),
     askWith: (p: number, a: { text?: string; to?: number }, signal: AbortSignal) => ask!(p, 'Mail', a, signal),
     split: () => split! }
 }
@@ -103,6 +103,26 @@ describe('sending a page’s text to an agent', () => {
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is working')
     r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
     expect(screen.getByRole('status').textContent).toContain('Delivered to rate limiter')
+  })
+
+  it('a line to type after the text: the page’s goes on with the send, shown read only in the popover', async () => {
+    const r = rig({ 'agents.send': { send: 's1' } })
+    act(() => void r.ask(7, { text: 'hello', typed: 'Please read it.', to: 3 }))
+    expect(screen.getByLabelText('Typed after the text').textContent).toBe('Please read it.')
+    expect(screen.queryByRole('textbox', { name: /typed/i })).toBeNull()
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 3, text: 'hello', placement: 7, typed: 'Please read it.' } })
+  })
+
+  it('a line to type that the backend gave with its text goes on with the send', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5', typed: 'Please address each one.' }, 'agents.send': { send: 's5' } })
+    act(() => void r.ask(7, { to: 3 }))
+    await flush()
+    expect(screen.getByLabelText('Typed after the text').textContent).toBe('Please address each one.')
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 3, text: 'notes', placement: 7, send: 's5', typed: 'Please address each one.' } })
   })
 
   it('the popover stays with the view that asked: hidden while its tab is not shown, back when it is', async () => {
@@ -385,6 +405,13 @@ describe('the view’s Send to button', () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered }, twins)
     await act(() => r.split().press(7, 'Reply', { terminal: 9 }))
     expect(toasts).toEqual([{ text: 'Delivered to Codex 2', error: false }])
+  })
+
+  it('to its tab: a line the backend gave with its text is not typed on a press, which the person never saw', async () => {
+    const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Please address each one.' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } })
   })
 
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {

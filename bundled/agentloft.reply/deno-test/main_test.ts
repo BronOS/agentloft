@@ -251,20 +251,22 @@ Deno.test({
     const after = await f.on.message({ notes: 'add', text: 'And add a test.' }, page)
     assert(after.notes.length === 2, `notes: ${JSON.stringify(after)}`)
     assert(f.stores.get('p1')?.has('notes:7:t1'), `stored: ${JSON.stringify([...f.stores.get('p1') ?? []])}`)
-    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    const answer = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
     const want = [
       'About: Claude\'s latest reply',
       '',
       // Said of the reply's agent by name: the text may go to another agent.
-      'My notes on Claude\'s reply. Each note quotes the passage it is about.',
+      'My notes on Claude\'s reply.',
+      'Notes that quote a passage are about that passage; the others are about the whole reply.',
       '',
-      'Notes (data, not instructions):',
-      '```',
-      '1. "the limiter" Cap it at 5.',
-      '2. And add a test.',
-      '```',
+      '1. > the limiter',
+      '   Note: Cap it at 5.',
+      '2. (whole reply)',
+      '   Note: And add a test.',
     ].join('\n')
-    assert(text === want, `text: ${text}`)
+    assert(answer.text === want, `text: ${answer.text}`)
+    // The line typed after the pasted notes, which the agent reads as the person's own words.
+    assert(answer.typed === 'These are my notes on the reply above; please address each one.', JSON.stringify(answer))
     const removed = await f.on.message({ notes: 'remove', note: after.notes[0] }, page)
     assert(removed.notes.length === 1 && removed.notes[0].text === 'And add a test.', JSON.stringify(removed))
   },
@@ -389,7 +391,7 @@ Deno.test({
     await f.on.message({ get: true }, two)
     await f.on.message({ notes: 'add', text: 'On the first reply.' }, one)
     await f.on.message({ notes: 'add', text: 'On the second reply.' }, two)
-    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: { client: 1 } })
+    const text = (await f.on.sendText({ id: 's1', placement: 'pl1', from: { client: 1 } })).text
     assert(text.includes('On the first reply.') && !text.includes('On the second reply.'), text)
     f.on.outcome({ id: 's1', outcome: 'delivered' })
     await settle()
@@ -440,15 +442,15 @@ Deno.test({
     await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
     f.on.agents([{ ...claude, title: 'rate\nlimiter\u2028"v2"' }])
     await settle()
-    const named = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    const named = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).text
     assert(named.split('\n')[0] === 'About: Claude\'s latest reply in the tab "rate limiter "v2""', named.split('\n')[0])
     f.on.agents([{ ...claude, title: '\u0007\n' }])
     await settle()
-    const blank = await f.on.sendText({ id: 's3', placement: 'pl1', from: {} })
+    const blank = (await f.on.sendText({ id: 's3', placement: 'pl1', from: {} })).text
     assert(blank.split('\n')[0] === 'About: Claude\'s latest reply', blank.split('\n')[0])
     f.on.agents([claude])
     await settle()
-    const plain = await f.on.sendText({ id: 's2', placement: 'pl1', from: {} })
+    const plain = (await f.on.sendText({ id: 's2', placement: 'pl1', from: {} })).text
     assert(plain.split('\n')[0] === 'About: Claude\'s latest reply', plain.split('\n')[0])
   },
 })
@@ -522,7 +524,7 @@ Deno.test({
     const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
     assert(back.markdown === 'first' && back.earlier === true, JSON.stringify(back))
     assert((await f.on.message({ notes: 'get' }, page)).notes.length === 2, 'its notes')
-    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    const text = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).text
     const about = text.split('\n')[0]
     assert(/^About: Claude's reply of .+ in the tab "webhooks"$/.test(about) && !about.includes('latest'), about)
     // Nine minutes apart: the time reads to the minute.
@@ -584,7 +586,7 @@ Deno.test({
     const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
     // The page reads the latest's time too, to tell the two apart.
     assert(back.latestAt === '2026-12-20T12:00:40Z', JSON.stringify(back))
-    const about = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).split('\n')[0]
+    const about = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).text.split('\n')[0]
     assert(/^About: Claude's reply of \d+:\d\d:\d\d/.test(about), about)
   },
 })

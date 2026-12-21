@@ -1,6 +1,7 @@
 import type { CallOptions, Json, Registration, ViewHost } from "../../../sdk/src/plugin/base.ts";
 import type {
   SendOutcome,
+  SendTextAnswer,
   SendTextRequest,
   ViewListOptions,
   ViewOpenOptions,
@@ -19,13 +20,15 @@ type Placed = { placement: PlacementId; view: string; host: ViewHost; project?: 
 
 type Live = { instance: InstanceId; placement: PlacementId; view: string; from: From; shown: boolean };
 
+type SendTextHandler = (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>;
+
 type MessageHandler = (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>;
 
 export function views(host: Host, router: Router, outcomes: OutcomeRoutes): Views {
   const live = new Map<InstanceId, Live>();
   const placementView = new Map<PlacementId, string>();
   const onMessage = new Map<string, MessageHandler>();
-  const onSendText = new Map<string, (request: SendTextRequest) => string | Promise<string>>();
+  const onSendText = new Map<string, SendTextHandler>();
 
   const post = (placement: PlacementId, instance: InstanceId) => async (message: Json, options?: CallOptions) => {
     checkMessage(message);
@@ -116,9 +119,16 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
     if (handler === undefined) {
       throw new AgentloftError("unavailable", "this view sends no text", { reason: "noHandler" });
     }
-    const text = await handler({ id: String(p["id"] ?? ""), placement, from: needFrom(from, "sendText") });
-    if (typeof text !== "string") throw bad("onSendText answers a string");
-    return { text };
+    const answer: unknown = await handler({ id: String(p["id"] ?? ""), placement, from: needFrom(from, "sendText") });
+    if (typeof answer === "string") return { text: answer };
+    const a = answer as Partial<Record<keyof SendTextAnswer, unknown>> | null;
+    if (
+      a === null || typeof a !== "object" || typeof a.text !== "string" ||
+      !["undefined", "string"].includes(typeof a.typed)
+    ) {
+      throw bad("onSendText answers a string, or { text, typed? } with both strings");
+    }
+    return a.typed === undefined ? { text: a.text } : { text: a.text, typed: a.typed };
   });
 
   function handle(p: Placed): ViewHandle {
@@ -229,7 +239,7 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
         handler,
       );
     },
-    onSendText(view: string, handler: (request: SendTextRequest) => string | Promise<string>): Registration {
+    onSendText(view: string, handler: SendTextHandler): Registration {
       if (onSendText.has(view)) throw bad(`the view ${view} has a send handler already: dispose it first`);
       onSendText.set(view, handler);
       return host.register(() => onSendText.delete(view));

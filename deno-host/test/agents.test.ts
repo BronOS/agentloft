@@ -351,6 +351,43 @@ test("on_send_text_gets_the_send_id", async () => {
   assertEquals([r.result, seen], [{ text: "the text" }, ["send-41"]]);
 });
 
+test("on_send_text_may_give_a_typed_line", async () => {
+  const h = ctxHost();
+  const line = "These are my notes on your reply above; please address each one.";
+  h.ctx.views.onSendText("panel", () => ({ text: "the notes", typed: line }));
+  h.ctx.views.onSendText("plain", () => ({ text: "just text" }));
+  await h.reply(h.call("view.connect", { instance: 11, placement: 12, view: "panel", host: "tab" }));
+  await h.reply(h.call("view.connect", { instance: 13, placement: 14, view: "plain", host: "tab" }));
+  const r = await h.reply(h.call("sendText", { id: "send-1", placement: 12 }));
+  assertEquals(r.result, { text: "the notes", typed: line });
+  const plain = await h.reply(h.call("sendText", { id: "send-2", placement: 14 }));
+  assertEquals(plain.result, { text: "just text" });
+});
+
+test("on_send_text_answers_text_or_text_and_a_line", async () => {
+  const h = ctxHost();
+  const answers: unknown[] = [{ typed: "x" }, { text: "t", typed: 3 }, 7, null];
+  let i = 0;
+  h.ctx.views.onSendText("panel", () => answers[i++] as string);
+  await h.reply(h.call("view.connect", { instance: 11, placement: 12, view: "panel", host: "tab" }));
+  for (const _ of answers) {
+    const r = await h.reply(h.call("sendText", { id: "send-1", placement: 12 }));
+    assertEquals((r.error as { code: string }).code, "badParams", JSON.stringify(r));
+  }
+});
+
+test("a_backend_s_send_types_no_line", async () => {
+  const h = ctxHost();
+  let code = "";
+  try {
+    const options = { typed: "please" } as unknown as Parameters<typeof h.ctx.agents.send>[2];
+    await h.ctx.agents.send(9 as TerminalId, "hello", options);
+  } catch (e) {
+    code = (e as { code: string }).code;
+  }
+  assertEquals([code, h.sent.some((s) => s.method === "host.agents.send")], ["badParams", false]);
+});
+
 // the real host ----------------------------------------------------------------------------------------------------
 
 test("an adapter plugin answers through the real host", async () => {

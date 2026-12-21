@@ -3678,6 +3678,26 @@
       ],
       "open": true
     },
+    "SendTextAnswer": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "typed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
     "SendTextRequest": {
       "kind": "interface",
       "typeParams": "",
@@ -5418,8 +5438,8 @@
                   "rest": false
                 },
                 {
-                  "text": "handler: (request: SendTextRequest) => string | Promise<string>",
-                  "type": "(request: SendTextRequest) => string | Promise<string>",
+                  "text": "handler: (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>",
+                  "type": "(request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>",
                   "optional": false,
                   "rest": false
                 }
@@ -5885,6 +5905,12 @@
           "optional": true,
           "readonly": true,
           "type": "number"
+        },
+        "typed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
         }
       }
     },

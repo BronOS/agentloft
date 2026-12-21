@@ -338,6 +338,21 @@ export interface SendTextRequest {
 }
 
 /**
+ * A view's text for its "Send to agent", with one line to type after it.
+ * @input
+ */
+export interface SendTextAnswer {
+  readonly text: string
+  /**
+   * One line typed after the text, before its Enter, so the agent reads it as the person's own words about the text;
+   * the person sees it in the popover before Send. One line of at most 200 characters, with no control or Unicode
+   * format character, no `@`, and not starting with a space, `/`, `!`, `#` or `&` (the popover's ask fails
+   * otherwise); the agent's adapter may refuse more starts, which the send's outcome says.
+   */
+  readonly typed?: string
+}
+
+/**
  * What became of a sent text.
  * @open
  */
@@ -384,8 +399,14 @@ export interface Views {
   onMessage(view: string, handler: (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>): Registration
   /** The view's instances (one a window), then the list again on every change. */
   watch(view: string, handler: (instances: readonly ViewInstance[]) => void, options?: CallOptions): Promise<Registration>
-  /** The text a page's "Send to agent" sends, when the page gives none. */
-  onSendText(view: string, handler: (request: SendTextRequest) => string | Promise<string>): Registration
+  /**
+   * The text a page's "Send to agent" sends, when the page gives none: a string, or the text with a line to type
+   * after it.
+   */
+  onSendText(
+    view: string,
+    handler: (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>,
+  ): Registration
   /** What became of a text this view's "Send to agent" sent. */
   onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration
 }
@@ -882,7 +903,8 @@ export interface Agents {
   open(options: AgentOpenOptions): Promise<TerminalHandle>
   /**
    * Sends text to an agent: delivered when it waits for input and the person's prompt line is empty, queued until
-   * then. A refusal is an outcome too: `send` itself rejects only when the call fails.
+   * then. A refusal is an outcome too: `send` itself rejects only when the call fails. It never types a line after the
+   * text: only a view's "Send to agent", which the person sees before Send, does (`SendTextAnswer.typed`).
    */
   send(terminal: TerminalId, text: string, options?: CallOptions): Promise<SendHandle>
   /** The agent's latest reply, or `null` when it has none or its adapter keeps none. */
