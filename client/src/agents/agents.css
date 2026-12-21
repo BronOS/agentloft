@@ -82,3 +82,11 @@
 .sp-row .w:has(select, .sp-dflt) { display: inline-flex; align-items: center; gap: 6px; }
 .sp-row .sp-dflt { font-size: 10.5px; padding: 0 6px; height: 17px; }
 .sp-row select { height: 24px; font-size: 11.5px; padding-block: 0; }
+.splitb { display: inline-flex; align-items: stretch; height: 28px; border-radius: var(--al-radius-m); flex: 0 1 auto; min-width: 0; }
+.splitb button { height: 28px; border-radius: 0; }
+.splitb .main { border-radius: var(--al-radius-m) 0 0 var(--al-radius-m); padding-inline: 10px 12px; gap: 6px; max-width: 34ch; min-width: 0; }
+.splitb .main .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.splitb .main .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.splitb .more svg.al-i { width: 14px; height: 14px; }
+.splitb [aria-disabled='true'] { opacity: .55; cursor: default; }

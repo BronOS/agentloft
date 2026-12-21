@@ -19,6 +19,8 @@ import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
 import { entriesFor } from './entries.ts'
 import { useAgents } from './agents.ts'
 import { firstReady } from '../agents/menuAgents.ts'
+import { readiness } from '../agents/readiness.ts'
+import type { SendKind } from '../agents/SendPanel.tsx'
 import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
@@ -384,11 +386,22 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     ? { label: `Start ${firstAgent.label}`, run: () => void (listed ? win.actions.openEntry(firstAgent.id) : win.actions.open(firstAgent.launch, { title: firstAgent.label })) }
     : null
 
+  // A new tab for a text: the agents that can start in this project now.
+  const kinds: SendKind[] = useMemo(
+    () =>
+      !project || guest
+        ? []
+        : (agents ?? [])
+            .filter((a) => readiness(a, model.plugins?.find((p) => p.id === a.plugin)?.on.includes(project.id) ?? true).way === 'start')
+            .map((a) => ({ agent: a.id, label: a.label, mark: a.mark, models: a.models })),
+    [agents, model.plugins, project, guest],
+  )
+
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
         <HostsContext.Provider value={hosts}>
-          <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest}>
+          <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest} kinds={kinds}>
           <div className="window" data-guest={guest ? '' : undefined}>
             <Bar />
             <Centre />

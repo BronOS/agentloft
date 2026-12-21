@@ -10,7 +10,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
-import { SendToAgent } from '../agents/SendHost.tsx'
+import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
 import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
@@ -415,5 +415,26 @@ describe('the theme a page is given', () => {
         expect(v).not.toContain('light-dark(')
       }
     }
+  })
+})
+
+describe('a view’s Send to button', () => {
+  const split: SplitSend = { targets: [{ terminal: 1, title: 'webhooks', mark: 'C', status: 'waiting' }], kinds: [], press: async () => {}, pick: () => {} }
+  const ui = (
+    <SendSplit.Provider value={split}>
+      <ViewHost placement={5} />
+    </SendSplit.Provider>
+  )
+  it('is in the header when the view has a default', () => {
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: { terminal: 1 } } })] })
+    expect(screen.getByRole('button', { name: 'Choose where to send' })).toBeTruthy()
+  })
+  it('is not there without a default', () => {
+    inWindow(ui, { views: [view(5)] })
+    expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
+  })
+  it('is never in a guest’s window', () => {
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: { terminal: 1 } } })], guest: true })
+    expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
   })
 })
