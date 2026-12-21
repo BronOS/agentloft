@@ -6,10 +6,12 @@ body { display: flex; flex-direction: column; background: var(--al-bg); color: v
 .bar .when { flex: none; white-space: nowrap; }
 .bar .said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--al-text-s); }
 .notes-btn[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
-.newer { margin: 8px 12px 0; }
+.callout { margin: 8px 12px 0; }
 
 /* The document and the drawer. */
-.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; }
+/* Clipped: the closed drawer's track is 0 wide but its border is not, and the page would scroll sideways by it. The
+ * reply scrolls in .doc. */
+.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; overflow: hidden; }
 .main[data-drawer='open'] { grid-template-columns: minmax(0, 1fr) min(360px, 42%); }
 @media (prefers-reduced-motion: no-preference) { .main { transition: grid-template-columns 0.16s ease-out; } }
 .doc { position: relative; overflow: auto; }

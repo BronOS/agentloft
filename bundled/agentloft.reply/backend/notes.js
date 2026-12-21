@@ -1,9 +1,11 @@
 // The notes on each reply, in the project's store: one key a reply (`notes:<terminal>:<turnId>`), and an index of
-// those keys, the one written to longest ago first, so the oldest go first past the cap. Each project's changes run one
-// at a time, so notes added at once are all kept.
+// those keys, the one written to longest ago first, so the oldest go first past the cap. A noted reply's own text is
+// kept beside its notes (`reply:<terminal>:<turnId>`) for as long as it has any: once a newer reply came, the person can
+// still go back to it and send them. Each project's changes run one at a time, so notes added at once are all kept.
 import { fail } from './errors.js'
 
 /** @typedef {{ quote?: string, pos?: number, text: string, at: string }} Note */
+/** @typedef {{ markdown: string, at: string, turnId: string }} Reply */
 /**
  * The calls of a project's store this needs.
  * @typedef {{
@@ -33,6 +35,8 @@ const same = (/** @type {Partial<Note>} */ a, /** @type {Partial<Note>} */ b) =>
 
 /** The key of one reply's notes. */
 export const noteKey = (terminal, turnId) => `notes:${terminal}:${turnId}`
+/** The key of a noted reply's own text, beside its notes'. */
+const replyKey = (key) => `reply:${key.slice('notes:'.length)}`
 
 export class Notes {
   /** @param {(project: any) => Store} store @param {() => string} [now] */
@@ -48,11 +52,44 @@ export class Notes {
     return this.#one(project, () => this.#read(this.store(project), key))
   }
 
+  /** A noted reply's text, while it has notes. @returns {Promise<Reply | null>} */
+  reply(project, key) {
+    return this.#one(project, async () => {
+      const v = /** @type {any} */ ((await this.store(project).get(replyKey(key)))?.value)
+      return v && typeof v.markdown === 'string' && typeof v.at === 'string' && typeof v.turnId === 'string' ? v : null
+    })
+  }
+
   /**
-   * `pos`: where the passage was selected in the reply, so its mark goes there and not on an earlier match.
-   * @param {{ quote?: unknown, pos?: unknown, text?: unknown }} note @returns {Promise<Note[]>}
+   * The replies of a terminal that have notes, but the one under `except`: their turn, their time (the first note's,
+   * when the reply's own was not kept), how many notes, and whether the reply's text was kept to go back to. The newest
+   * first.
+   * @returns {Promise<{ turnId: string, at: string, count: number, kept: boolean }[]>}
    */
-  add(project, key, note) {
+  earlier(project, terminal, except) {
+    return this.#one(project, async () => {
+      const s = this.store(project)
+      const prefix = noteKey(terminal, '')
+      const index = (await s.get(INDEX))?.value
+      const keys = Array.isArray(index) ? index.filter((k) => typeof k === 'string' && k.startsWith(prefix) && k !== except) : []
+      const out = []
+      for (const k of keys) {
+        const list = await this.#read(s, k)
+        if (!list.length) continue
+        const r = /** @type {any} */ ((await s.get(replyKey(k)))?.value)
+        const kept = typeof r?.at === 'string'
+        out.push({ turnId: k.slice(prefix.length), at: kept ? r.at : list[0].at, count: list.length, kept })
+      }
+      return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    })
+  }
+
+  /**
+   * `pos`: where the passage was selected in the reply, so its mark goes there and not on an earlier match. `reply`: the
+   * reply noted, kept beside its notes.
+   * @param {{ quote?: unknown, pos?: unknown, text?: unknown }} note @param {Reply} [reply] @returns {Promise<Note[]>}
+   */
+  add(project, key, note, reply) {
     const text = typeof note?.text === 'string' ? clean(note.text).trim() : null
     if (text === null) return Promise.reject(fail('badParams', 'A note is text.'))
     if (!text) return Promise.reject(fail('badParams', 'The note is empty.'))
@@ -76,6 +113,10 @@ export class Notes {
       if (list.length >= NOTES_MAX) throw fail('limited', 'A reply takes at most 100 notes: send or remove some first.')
       const next = [...list, { ...(quote ? { quote } : {}), ...(quote && pos !== undefined ? { pos } : {}), text, at: this.now() }]
       await this.#write(s, key, next)
+      // A reply past what one value takes is not kept: its notes still are, and the time of the first stands for it.
+      if (reply && !(await s.get(replyKey(key)))) {
+        await s.set(replyKey(key), { markdown: reply.markdown, at: reply.at, turnId: reply.turnId }).catch(() => {})
+      }
       return next
     })
   }
@@ -142,6 +183,7 @@ export class Notes {
     const index = Array.isArray(entry?.value) ? entry.value.filter((k) => typeof k === 'string' && k !== key) : []
     if (list.length === 0) {
       await s.delete(key)
+      await s.delete(replyKey(key))
       if (entry) await s.set(INDEX, index)
       return
     }
@@ -149,6 +191,9 @@ export class Notes {
     const dropped = index.splice(0, Math.max(0, index.length - KEYS_MAX))
     await s.set(key, list)
     await s.set(INDEX, index)
-    for (const k of dropped) await s.delete(k)
+    for (const k of dropped) {
+      await s.delete(k)
+      await s.delete(replyKey(k))
+    }
   }
 }

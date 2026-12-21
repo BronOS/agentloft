@@ -179,3 +179,41 @@ test('a view’s notes belong to the reply its pages were last given', { timeout
   r.closed(40)
   assert.equal(r.shownAt(40), null)
 })
+
+test('while its agent works the button stays, and a page gets the last finished reply', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  // A new turn: the adapter has no reply for it yet.
+  delete replies[1]
+  await r.onAgents('p1', [agent(1, 'busy')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
+  r.opened('v1', 1)
+  assert.deepEqual((await r.forPage('v1', 4)).reply, reply('a'))
+  assert.equal(r.latestTurn(1), 'a')
+  await r.onAgents('p1', [agent(1, 'needsYou')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true]])
+  // The turn ended with a reply: that one is the latest.
+  replies[1] = reply('b', '2026-12-20T12:09:00Z')
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.equal(r.latestTurn(1), 'b')
+})
+
+test('a turn that ended with no reply hides the button', { timeout: 2000 }, async () => {
+  const { r, log, replies } = rig({ 1: reply('a') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  delete replies[1]
+  await r.onAgents('p1', [agent(1, 'busy')])
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  assert.deepEqual(log.filter((x) => x[0] === 'show'), [['show', 1, true], ['show', 1, false]])
+  assert.equal(r.latestTurn(1), undefined)
+})
+
+test('a page can be given an earlier reply of its own terminal, by its turn', { timeout: 2000 }, async () => {
+  const { r } = rig({ 1: reply('b') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  r.opened('v1', 1)
+  await r.forPage('v1', 4)
+  assert.deepEqual(r.give('v1', 4, 'a'), { terminal: 1, project: 'p1', label: 'Claude Code' })
+  assert.equal(r.shownAt('v1', 4)?.turnId, 'a')
+  assert.equal(r.give('nope', 4, 'a'), null)
+})

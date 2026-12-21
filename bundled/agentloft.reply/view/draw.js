@@ -43,6 +43,7 @@ export function draw(doc, blocks) {
       case 'ol':
       case 'quote': {
         const el = doc.createElement(b.t === 'quote' ? 'blockquote' : b.t)
+        if (b.t === 'ol' && b.start !== undefined) el.setAttribute('start', String(b.start))
         el.append(...draw(doc, b.c))
         return el
       }

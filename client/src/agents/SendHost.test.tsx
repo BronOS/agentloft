@@ -553,6 +553,8 @@ describe('what a page may ask', () => {
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
       await flush()
       expect(hidden.n).toBe(1)
+      // The view is closed, not sent out of sight: the next press opens it afresh.
+      expect(r.calls.filter((c) => c.method === 'view.close')).toEqual([{ method: 'view.close', params: { project: 'p1', placement: 7 } }])
       expect(picks).toEqual([['p1', 1]])
       expect(toasts.map((t) => t.text)).toEqual(['Delivered to webhooks'])
     } finally {
@@ -625,6 +627,8 @@ describe('what a page may ask', () => {
       const r = rig(answers)
       await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
       expect(hidden.n).toBe(1)
+      // The view is closed, not sent out of sight: the next press opens it afresh.
+      expect(r.calls.filter((c) => c.method === 'view.close')).toEqual([{ method: 'view.close', params: { project: 'p1', placement: 7 } }])
       expect(picks).toEqual([['p1', 1]])
       // Pressed for a working agent: its delivery comes later, and leaves the windows alone.
       delete answers['agents.queue']

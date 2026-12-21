@@ -5,7 +5,7 @@
 // anyone wrote, so a hostile reply must parse as quickly as any other.
 
 /** @typedef {{ t: 'text', text: string } | { t: 'code', text: string } | { t: 'strong' | 'em', c: Inline[] } | { t: 'a', href: string, c: Inline[] }} Inline */
-/** @typedef {{ t: 'p' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'li', c: Inline[] } | { t: 'pre', lang: string, text: string } | { t: 'ul' | 'ol', c: Block[] } | { t: 'quote', c: Block[] } | { t: 'hr' }} Block */
+/** @typedef {{ t: 'p' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'li', c: Inline[] } | { t: 'pre', lang: string, text: string } | { t: 'ul', c: Block[] } | { t: 'ol', start?: number, c: Block[] } | { t: 'quote', c: Block[] } | { t: 'hr' }} Block */
 
 const SAFE_HREF = /^(https?:\/\/|mailto:)/i
 
@@ -129,7 +129,9 @@ function headingText(text) {
 const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/
 const QUOTE = /^ {0,3}>\s?(.*)$/
 const BULLET = /^\s*[-*+]\s+(.*)$/
-const NUMBER = /^\s*\d{1,9}[.)]\s+(.*)$/
+const NUMBER = /^\s*(\d{1,9})[.)]\s+(.*)$/
+/** A line indented under a list item: more of that item, after a blank line too. */
+const INDENTED = /^(?: {2}|\t)/
 const TABLE = /^\s*\|/
 
 /**
@@ -145,14 +147,21 @@ export function parse(src, depth = 0) {
   const out = []
   /** @type {string[]} */
   let para = []
-  /** @type {{ t: 'ul' | 'ol', items: string[] } | null} */
+  /**
+   * The list being read; `gap`: a blank line came after its last item, which a next item or an indented line still
+   * joins (a loose list), and anything else ends.
+   * @type {{ t: 'ul' | 'ol', start: number, items: string[], gap: boolean } | null}
+   */
   let list = null
   const endPara = () => {
     if (para.length) out.push({ t: 'p', c: inline(para.join(' ')) })
     para = []
   }
   const endList = () => {
-    if (list) out.push({ t: list.t, c: list.items.map((x) => ({ t: 'li', c: inline(x) })) })
+    if (list) {
+      const c = list.items.map((x) => ({ t: /** @type {'li'} */ ('li'), c: inline(x) }))
+      out.push(list.t === 'ol' && list.start !== 1 ? { t: 'ol', start: list.start, c } : { t: list.t, c })
+    }
     list = null
   }
   const end = () => {
@@ -172,9 +181,12 @@ export function parse(src, depth = 0) {
       continue
     }
     if (!line.trim()) {
-      end()
+      endPara()
+      if (list) list.gap = true
       continue
     }
+    // After a blank line, only an item or an indented line keeps a list open.
+    if (list?.gap && !INDENTED.test(line) && !BULLET.test(line) && !NUMBER.test(line)) endList()
     if ((m = HEADING.exec(line))) {
       end()
       const level = Math.min(6, m[1].length + 1)
@@ -211,12 +223,14 @@ export function parse(src, depth = 0) {
       endPara()
       const kind = bullet ? 'ul' : 'ol'
       if (list && list.t !== kind) endList()
-      if (!list) list = { t: kind, items: [] }
-      list.items.push((bullet ?? number)[1])
+      if (!list) list = { t: kind, start: number ? Number(number[1]) : 1, items: [], gap: false }
+      list.items.push(bullet ? bullet[1] : number[2])
+      list.gap = false
       continue
     }
     if (list) {
       list.items[list.items.length - 1] += ` ${line.trim()}`
+      list.gap = false
       continue
     }
     para.push(line.trim())

@@ -7,6 +7,11 @@ import plugin from '../backend/main.ts'
 function assert(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
+async function assertRejects(work: () => Promise<unknown>) {
+  let threw = false
+  await work().catch(() => (threw = true))
+  assert(threw, 'it should have been refused')
+}
 
 // deno-lint-ignore no-explicit-any -- the fake plays every handler's host side
 type Handler = (...args: any[]) => any
@@ -27,14 +32,18 @@ type Options = {
   stores?: Map<string, Map<string, unknown>>
   /** The host calls past which the backend is taken to loop. */
   maxCalls?: number
+  /** The placement `views.open` answers: an open view's, when its key matches one. */
+  openAt?: string
 }
 
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new Map(), maxCalls = 400 }: Options = {}) {
+function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new Map(), maxCalls = 400, openAt = 'pl9' }: Options = {}) {
   const opened: unknown[] = []
   const read: unknown[] = []
   const holds: string[] = []
   const updates: unknown[] = []
+  /** The titles set on views, by placement, in order. */
+  const titled: [string, string][] = []
   const on: Record<string, Handler> = {}
   let calls = 0
   const counted = <T>(v: T) => {
@@ -52,6 +61,10 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new M
       delete: (key: string) => counted((m.delete(key), Promise.resolve())),
     }
   }
+  const handle = (placement: string) => ({
+    setMeta: () => Promise.resolve(),
+    setTitle: (t: string) => (titled.push([placement, t]), Promise.resolve()),
+  })
   const ctx = {
     log: { warn() {}, info() {} },
     storage: { project: (id: string) => store(id), app: store('app') },
@@ -85,7 +98,7 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new M
     views: {
       list: () =>
         counted(
-          Promise.resolve(open.map((v) => ({ ...v, view: 'reply', project: 'p1', closed: new Promise(() => {}) }))),
+          Promise.resolve(open.map((v) => ({ ...v, view: 'reply', project: 'p1', closed: new Promise(() => {}), ...handle(v.placement) }))),
         ),
       watch: (_v: string, h: Handler) => counted(((on.views = h), Promise.resolve(reg))),
       onMessage: (_v: string, h: Handler) => ((on.message = h), reg),
@@ -94,11 +107,11 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new M
       open: (o: unknown) =>
         counted(
           (opened.push(o),
-            Promise.resolve({ placement: 'pl9', setMeta: () => Promise.resolve(), closed: new Promise(() => {}) })),
+            Promise.resolve({ placement: openAt, closed: new Promise(() => {}), ...handle(openAt) })),
         ),
     },
   }
-  return { ctx, holds, updates, on, opened, read, stores }
+  return { ctx, holds, updates, on, opened, read, stores, titled }
 }
 
 const claude = { terminal: 7, project: 'p1', agent: 'claude', label: 'Claude', status: 'waiting' }
@@ -436,5 +449,112 @@ Deno.test({
     await settle()
     const plain = await f.on.sendText({ id: 's2', placement: 'pl1', from: {} })
     assert(plain.split('\n')[0] === 'About: Claude\'s latest reply', plain.split('\n')[0])
+  },
+})
+
+Deno.test({
+  name: 'the overlay is titled with the tab’s name, else the agent’s label, and follows a rename',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx()
+    await plugin.activate(f.ctx as never)
+    f.on.agents([{ ...claude, title: 'webhooks', model: 'opus' }])
+    await settle()
+    await f.on.press({ terminal: 7 }, {})
+    assert((f.opened[0] as { title?: string }).title === 'webhooks', JSON.stringify(f.opened[0]))
+    f.on.agents([{ ...claude, title: 'hooks v2', model: 'opus' }])
+    await settle()
+    assert(JSON.stringify(f.titled) === '[["pl9","hooks v2"]]', JSON.stringify(f.titled))
+    const g = fakeCtx()
+    await plugin.activate(g.ctx as never)
+    g.on.agents([claude])
+    await settle()
+    await g.on.press({ terminal: 7 }, {})
+    assert((g.opened[0] as { title?: string }).title === 'Claude', JSON.stringify(g.opened[0]))
+  },
+})
+
+Deno.test({
+  name: 'pressed again for a view already open, its pages are told to show the latest reply',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], openAt: 'pl1' })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    const posts: unknown[] = []
+    f.on.views([{ placement: 'pl1', post: (m: unknown) => (posts.push(m), Promise.resolve()) }])
+    await f.on.press({ terminal: 7 }, {})
+    assert(posts.some((m) => JSON.stringify(m) === '{"show":"latest"}'), JSON.stringify(posts))
+  },
+})
+
+Deno.test({
+  name: 'notes left on an earlier reply are listed for the page on the latest, which can go back to it and send them',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T12:00:00Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([{ ...claude, title: 'webhooks' }])
+    await settle()
+    const posts: unknown[] = []
+    f.on.views([{ placement: 'pl1', post: (m: unknown) => (posts.push(m), Promise.resolve()) }])
+    const page = { placement: 'pl1' }
+    const first = await f.on.message({ get: true }, page)
+    assert(JSON.stringify(first.unsent) === '[]', JSON.stringify(first))
+    await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
+    await f.on.message({ notes: 'add', text: 'And log it.' }, page)
+    // A newer reply comes, and the page moves to it.
+    latest = { markdown: 'second', at: '2026-12-20T12:09:00Z', turnId: 't2' }
+    f.on.agents([{ ...claude, title: 'webhooks', status: 'busy' }])
+    f.on.agents([{ ...claude, title: 'webhooks' }])
+    await settle()
+    const now = await f.on.message({ get: true }, page)
+    assert(now.turnId === 't2', JSON.stringify(now))
+    assert(JSON.stringify(now.unsent) === '[{"turnId":"t1","at":"2026-12-20T12:00:00Z","count":2,"kept":true}]', JSON.stringify(now.unsent))
+    assert((await f.on.message({ notes: 'get' }, page)).notes.length === 0, 'the latest has none')
+    // Back to the earlier one: its text and notes, and a send says which reply they are about.
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    assert(back.markdown === 'first' && back.earlier === true, JSON.stringify(back))
+    assert((await f.on.message({ notes: 'get' }, page)).notes.length === 2, 'its notes')
+    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    const about = text.split('\n')[0]
+    assert(/^About: Claude's reply of .+ in the tab "webhooks"$/.test(about) && !about.includes('latest'), about)
+    // Delivered: its notes, and the reply kept for them, are gone; the page on the latest hears none wait.
+    f.on.outcome({ id: 's1', terminal: 7, outcome: 'delivered', placement: 'pl1', view: 'reply' })
+    await settle()
+    await settle()
+    assert(posts.some((m) => JSON.stringify(m) === '{"unsent":[]}'), JSON.stringify(posts))
+    await assertRejects(() => f.on.message({ get: 'earlier', turnId: 't1' }, page))
+  },
+})
+
+Deno.test({
+  name: 'a note added to a reply the page still shows, after a newer one came, keeps that reply for going back to',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T12:00:00Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await f.on.message({ get: true }, page)
+    // A newer reply comes while the person is mid-note: the page stays on the first one, and the note goes there.
+    latest = { markdown: 'second', at: '2026-12-20T12:09:00Z', turnId: 't2' }
+    f.on.agents([{ ...claude, status: 'busy' }])
+    f.on.agents([claude])
+    await settle()
+    await f.on.message({ notes: 'add', text: 'On the first.' }, page)
+    const now = await f.on.message({ get: true }, page)
+    assert(now.turnId === 't2' && now.unsent.length === 1, JSON.stringify(now))
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    assert(back.markdown === 'first', JSON.stringify(back))
   },
 })

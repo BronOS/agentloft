@@ -157,3 +157,21 @@ test('a note keeps where its passage starts, a whole number, and only with a pas
     await assert.rejects(n.add('p1', k, { quote: 'x', pos, text: 'y' }), { code: 'badParams' }, JSON.stringify(pos))
   }
 })
+
+test('a noted reply keeps its text while it has notes, and the earlier ones of a terminal are listed with their counts', { timeout: 2000 }, async () => {
+  const s = stores()
+  const n = new Notes(s.of, at)
+  const r1 = { markdown: 'one', at: '2026-12-20T12:01:00Z', turnId: 't1' }
+  await n.add('p1', noteKey(7, 't1'), { text: 'a' }, r1)
+  await n.add('p1', noteKey(7, 't1'), { text: 'b' }, r1)
+  await n.add('p1', noteKey(7, 't2'), { text: 'c' }, { markdown: 'two', at: '2026-12-20T12:02:00Z', turnId: 't2' })
+  await n.add('p1', noteKey(8, 't9'), { text: 'other tab' }, { markdown: 'x', at: '2026-12-20T12:03:00Z', turnId: 't9' })
+  assert.deepEqual(await n.reply('p1', noteKey(7, 't1')), r1)
+  assert.deepEqual(await n.earlier('p1', 7, noteKey(7, 't2')), [{ turnId: 't1', at: '2026-12-20T12:01:00Z', count: 2, kept: true }])
+  assert.deepEqual((await n.earlier('p1', 7)).map((e) => e.turnId), ['t2', 't1'])
+  // The last note gone, its reply goes too.
+  await n.remove('p1', noteKey(7, 't1'), { at: at(), text: 'a' })
+  await n.remove('p1', noteKey(7, 't1'), { at: at(), text: 'b' })
+  assert.equal(await n.reply('p1', noteKey(7, 't1')), null)
+  assert.deepEqual(await n.earlier('p1', 7, noteKey(7, 't2')), [])
+})

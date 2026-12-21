@@ -106,9 +106,9 @@ test('a page in an overlay: its popover can be used over the modal overlay, and 
   expect(await page.evaluate(() => !!document.querySelector('dialog.sendpop')?.closest('dialog.ovl'))).toBe(true)
   await pop.getByRole('radio', { name: /rate limiter/ }).check()
   await pop.getByRole('button', { name: 'Send to rate limiter' }).click({ timeout: 5_000 })
-  // Delivered: the overlay closes and the agent's tab is shown, the outcome told in a toast.
+  // Delivered: the overlay's view closes and the agent's tab is shown, the outcome told in a toast.
   await expect(page.getByText('Delivered to rate limiter')).toBeVisible({ timeout: 15_000 })
-  await expect(v.page.getByLabel('Result')).toHaveText('sent')
+  await expect(box).toHaveCount(0)
   await expect(page.locator('dialog.ovl')).toBeHidden()
   await expect(pop).toBeHidden()
   await expect(page.getByRole('tab', { name: /rate limiter/ })).toHaveAttribute('aria-selected', 'true')
