@@ -324,6 +324,14 @@ describe('new tab rows', () => {
     expect(onSendNew).toHaveBeenLastCalledWith({ agent: 'claude', model: 'opus' })
   })
 
+  it('no agent tab open here: it says so, and offers only new tabs, under their own heading', () => {
+    render(<SendPanel {...base} targets={[]} kinds={kinds} />)
+    expect(screen.getByText(`New tab in ${base.project}`)).toBeTruthy()
+    expect(screen.queryByText('Or a new tab')).toBeNull()
+    expect(screen.getByText(/No agent tab is open in harbor-api: start one with a new tab\./)).toBeTruthy()
+    expect(screen.queryByText(/No agent here can take it now/)).toBeNull()
+  })
+
   it('with nothing chosen for the person, no row is checked and Send waits for a pick', () => {
     const onSend = vi.fn()
     render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} none onSend={onSend} />)

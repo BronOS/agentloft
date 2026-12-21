@@ -296,7 +296,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   ) : null
   const newCap = kinds.length ? (
     <div key="nc" className="sp-cap">
-      {dfltNew ? `New tab in ${p.project}` : 'Or a new tab'}
+      {dfltNew || !ordered.length ? `New tab in ${p.project}` : 'Or a new tab'}
     </div>
   ) : null
 
@@ -371,7 +371,13 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         </fieldset>
         {chosen ? null : (
           <p id={`${id}-pick`} className="al-help sp-pick">
-            {gone ? `${gone.title} can no longer take it. ` : p.none ? 'This view’s tab is closed. ' : 'No agent here can take it now. '}Pick an agent to send to.
+            {gone
+              ? `${gone.title} can no longer take it. Pick an agent to send to.`
+              : p.none
+                ? 'This view’s tab is closed. Pick an agent to send to.'
+                : !p.targets.length
+                  ? `No agent tab is open in ${p.project}: start one with a new tab.`
+                  : 'No agent here can take it now. Pick an agent to send to.'}
           </p>
         )}
         <div className="sp-foot">
