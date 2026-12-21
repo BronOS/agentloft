@@ -38,6 +38,8 @@ export class Replies {
     this.waiting = new Map()
     /** The terminal each open view was opened for, by placement. @type {Map<Id, Id>} */
     this.views = new Map()
+    /** The turn of the reply each view's pages were last given, by placement. @type {Map<Id, string>} */
+    this.given = new Map()
   }
 
   /** @param {readonly Kind[]} kinds */
@@ -114,6 +116,20 @@ export class Replies {
 
   closed(placement) {
     this.views.delete(placement)
+    this.given.delete(placement)
+  }
+
+  /**
+   * The reply a view's pages show: the one they were last given, of the view's own terminal. Its notes are that
+   * reply's, whatever the page names.
+   * @returns {{ terminal: Id, project: Id, turnId: string, label: string } | null}
+   */
+  shownAt(placement) {
+    const t = this.views.get(placement)
+    const a = t === undefined ? undefined : this.agents.get(t)
+    const turnId = this.given.get(placement)
+    if (!a || turnId === undefined) return null
+    return { terminal: t, project: a.project, turnId, label: a.label }
   }
 
   /** What a page of the view at `placement` is given: the reply of its own terminal, read now. */
@@ -122,6 +138,8 @@ export class Replies {
     const a = t === undefined ? undefined : this.agents.get(t)
     if (t === undefined || !a) return { reply: null, label: null }
     const reply = await this.io.latestReply(t)
+    if (reply) this.given.set(placement, reply.turnId)
+    else this.given.delete(placement)
     if (reply) this.#later(t, reply)
     this.#show(t, !!reply)
     return { reply, label: a.label }

@@ -156,3 +156,20 @@ test('the reply a page was given counts as seen', { timeout: 2000 }, async () =>
   await r.onAgents('p1', [agent(1, 'busy')])
   assert.deepEqual(log.filter((x) => x[0] === 'post'), [])
 })
+
+test('a view’s notes belong to the reply its pages were last given', { timeout: 2000 }, async () => {
+  const { r, replies } = rig({ 1: reply('a', '2026-12-20T12:00:00Z') })
+  await r.onAgents('p1', [agent(1, 'waiting')])
+  r.opened(40, 1)
+  assert.equal(r.shownAt(40), null)
+  await r.forPage(40)
+  // A newer reply read by the backend does not move what the page shows.
+  replies[1] = reply('b', '2026-12-20T12:09:00Z')
+  await r.onAgents('p1', [agent(1, 'busy')])
+  assert.deepEqual(r.shownAt(40), { terminal: 1, project: 'p1', turnId: 'a', label: 'Claude Code' })
+  await r.forPage(40)
+  assert.equal(r.shownAt(40).turnId, 'b')
+  assert.equal(r.shownAt(41), null)
+  r.closed(40)
+  assert.equal(r.shownAt(40), null)
+})

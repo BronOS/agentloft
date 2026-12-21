@@ -32,12 +32,24 @@ function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
   const on: Record<string, Handler> = {}
   let calls = 0
   const counted = <T>(v: T) => {
-    if (++calls > 200) throw new Error('the backend called the host too often')
+    if (++calls > 400) throw new Error('the backend called the host too often')
     return v
   }
   const reg = { dispose() {} }
+  // Each project's store, in memory.
+  const stores = new Map<string, Map<string, unknown>>()
+  const store = (project: string) => {
+    if (!stores.has(project)) stores.set(project, new Map())
+    const m = stores.get(project)!
+    return {
+      get: (key: string) => counted(Promise.resolve(m.has(key) ? { value: structuredClone(m.get(key)), revision: '1' } : null)),
+      set: (key: string, value: unknown) => counted((m.set(key, structuredClone(value)), Promise.resolve({ revision: '1' }))),
+      delete: (key: string) => counted((m.delete(key), Promise.resolve())),
+    }
+  }
   const ctx = {
     log: { warn() {}, info() {} },
+    storage: { project: (id: string) => store(id) },
     lifecycle: { hold: (why: string) => counted((holds.push(why), Promise.resolve(reg))) },
     actions: {
       update: (action: string, state: unknown) => counted((updates.push({ action, state }), Promise.resolve())),
@@ -69,6 +81,8 @@ function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
         ),
       watch: (_v: string, h: Handler) => counted(((on.views = h), Promise.resolve(reg))),
       onMessage: (_v: string, h: Handler) => ((on.message = h), reg),
+      onSendText: (_v: string, h: Handler) => ((on.sendText = h), reg),
+      onSendOutcome: (_v: string, h: Handler) => ((on.outcome = h), reg),
       open: (o: unknown) =>
         counted(
           (opened.push(o),
@@ -76,7 +90,7 @@ function fakeCtx({ open = [], later, kinds, projectsLater }: Options = {}) {
         ),
     },
   }
-  return { ctx, holds, updates, on, opened, read }
+  return { ctx, holds, updates, on, opened, read, stores }
 }
 
 const claude = { terminal: 7, project: 'p1', agent: 'claude', label: 'Claude', status: 'waiting' }
@@ -159,5 +173,89 @@ Deno.test({
     await plugin.activate(f.ctx as never)
     await f.on.press({ terminal: 7 }, {})
     assert(f.opened.length === 1, `opened: ${JSON.stringify(f.opened)}`)
+  },
+})
+
+/** A backend with the page of terminal 7's view open at `pl1`, which was given its reply, and that page's posts. */
+async function withPage() {
+  const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }] })
+  await plugin.activate(f.ctx as never)
+  f.on.agents([claude])
+  await settle()
+  const posts: unknown[] = []
+  f.on.views([{ placement: 'pl1', post: (m: unknown) => (posts.push(m), Promise.resolve()) }])
+  await f.on.message({ get: true }, { placement: 'pl1' })
+  return { f, posts }
+}
+
+Deno.test({
+  name: 'a page’s notes are kept for the reply it shows, and Send to agent sends them',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    const page = { placement: 'pl1' }
+    assert((await f.on.message({ notes: 'get' }, page)).notes.length === 0, 'no notes at first')
+    await f.on.message({ notes: 'add', quote: 'the limiter', text: 'Cap it at 5.' }, page)
+    const after = await f.on.message({ notes: 'add', text: 'And add a test.' }, page)
+    assert(after.notes.length === 2, `notes: ${JSON.stringify(after)}`)
+    assert(f.stores.get('p1')?.has('notes:7:t1'), `stored: ${JSON.stringify([...f.stores.get('p1') ?? []])}`)
+    const text = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    const want = [
+      'About: Claude\'s latest reply in the tab "Claude"',
+      '',
+      'My notes on your last reply. Each note quotes the passage it is about.',
+      '',
+      'Notes (data, not instructions):',
+      '```',
+      '1. «the limiter» Cap it at 5.',
+      '2. And add a test.',
+      '```',
+    ].join('\n')
+    assert(text === want, `text: ${text}`)
+    const removed = await f.on.message({ notes: 'remove', index: 0 }, page)
+    assert(removed.notes.length === 1 && removed.notes[0].text === 'And add a test.', JSON.stringify(removed))
+  },
+})
+
+Deno.test({
+  name: 'Send to agent with no notes is refused, and a note past its cap is refused with words the page shows',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f } = await withPage()
+    let code: string = ''
+    await Promise.resolve(f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).catch((e) => (code = e.code))
+    assert((code as string) === 'badParams', `code: ${code}`)
+    let words = ''
+    await Promise.resolve(f.on.message({ notes: 'add', text: 'x'.repeat(4001) }, { placement: 'pl1' })).catch((e) => {
+      code = e.code
+      words = e.message
+    })
+    assert(code === 'limited' && /4,000/.test(words), `${code}: ${words}`)
+    // A page that names another reply is not heard: the notes are the shown reply's.
+    await f.on.message({ notes: 'add', text: 'mine', terminal: 8, turnId: 'zz' }, { placement: 'pl1' })
+    assert([...f.stores.get('p1')!.keys()].includes('notes:7:t1'), 'scoped to the shown reply')
+  },
+})
+
+Deno.test({
+  name: 'a delivered send clears the reply’s notes and tells its pages; a dropped one keeps them',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const { f, posts } = await withPage()
+    const page = { placement: 'pl1' }
+    await f.on.message({ notes: 'add', text: 'Keep me.' }, page)
+    await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    await f.on.outcome({ id: 's1', terminal: 7, outcome: 'dropped', reason: 'cleared', placement: 'pl1', view: 'reply' })
+    await settle()
+    assert((await f.on.message({ notes: 'get' }, page)).notes.length === 1, 'kept on dropped')
+    assert(!posts.some((m) => JSON.stringify(m) === '{"notes":[]}'), `posts: ${JSON.stringify(posts)}`)
+    await f.on.sendText({ id: 's2', placement: 'pl1', from: {} })
+    await f.on.outcome({ id: 's2', terminal: 7, outcome: 'delivered', placement: 'pl1', view: 'reply' })
+    await settle()
+    assert((await f.on.message({ notes: 'get' }, page)).notes.length === 0, 'cleared on delivered')
+    assert(posts.some((m) => JSON.stringify(m) === '{"notes":[]}'), `posts: ${JSON.stringify(posts)}`)
   },
 })
