@@ -2,7 +2,7 @@
 
 Status: accepted (2026-12-21, Step 3.4 review; the lead's D55 and D56, from security-chloe's and reviewer-uma's first
 round; D61, from a dry run). Amends ADR 0036: its `needsYou` rule and its "person's own submit" rule are replaced by
-the two below, and Ctrl-U no longer clears the draft bit.
+the two below, and Ctrl-U no longer clears the draft bit. A delivery may type one line after its paste: ADR 0040.
 
 ## Context
 ADR 0036 held the gate from the person's submit until the adapter's next report (3 s with none when no draft was on
