@@ -1,7 +1,7 @@
 // The project dropdown at the start of the bar: the open projects, each with how many of its tabs need the person;
 // then Open a folder…, Open in a new window, Search all tabs…, Settings, and Close project (its sessions keep running).
-// Picking a project switches this window to it; in the desktop app a project open in another window says so, and
-// picking it brings that window to the front. On Linux the app's dropdown ends with Quit agentloft. A guest's is the
+// Picking a project switches this window to it in a browser; in the desktop app it opens in its own window, or brings
+// that window to the front (a project open in another window says so). On Linux the app's dropdown ends with Quit agentloft. A guest's is the
 // project's name only.
 
 import { bridge as appBridge, type Bridge, type OpenWindow } from '@agentloft/sdk/bridge.ts'
@@ -55,10 +55,7 @@ export function ProjectMenu({ bridge = appBridge, needs = needsYou }: { bridge?:
   const open = openProjects(model)
   const needing = (p: ProjectInfo) => (model.tabs[p.id] ?? []).filter(needs).length
   const others = open.filter((p) => p.id !== project?.id).reduce((n, p) => n + needing(p), 0)
-  const pick = (p: ProjectInfo) => {
-    if (bridge && elsewhere.has(p.id)) void bridge.openProject(p.id)
-    else actions.openProject(p.id)
-  }
+  const pick = (p: ProjectInfo) => actions.openProject(p.id)
   const close = (p: ProjectInfo) =>
     void session
       .call('project.update', { project: p.id, open: false })

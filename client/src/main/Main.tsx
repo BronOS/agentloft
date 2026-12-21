@@ -22,7 +22,7 @@ import { useAgents } from './agents.ts'
 import { firstReady } from '../agents/menuAgents.ts'
 import { readiness } from '../agents/readiness.ts'
 import type { SendKind } from '../agents/SendPanel.tsx'
-import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
+import { createActions, openOwn, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
@@ -182,7 +182,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
       else goNow(p?.id)
     },
-    openProject: (id: ProjectId, newWindow: boolean) => (newWindow ? projectWindow(id) : now.current.go(id)),
+    openProject: (id: ProjectId, newWindow: boolean) => {
+      if (newWindow) return projectWindow(id)
+      openOwn(id, now.current.project?.id ?? null, now.current.go).catch((e: unknown) => notice(`The project did not open: ${why(e)}`, { error: true }))
+    },
   }
   // oxlint-disable-next-line react/refs -- the deps read the refs when an action runs, never while drawing
   const [actions] = useState<Actions>(() => createActions(deps))

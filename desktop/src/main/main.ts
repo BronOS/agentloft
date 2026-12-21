@@ -160,6 +160,16 @@ function openProject(id: ProjectId | null, another = false): void {
   open({ kind: 'project', project: id, port: main.port })
 }
 
+/** A window's ask to open a project: one it has just added may not have reached main's model yet, so the daemon is
+ * asked before it is refused. */
+async function openAsked(id: ProjectId, another: boolean): Promise<void> {
+  if (main && !model.projects.some((p) => p.id === id)) {
+    const p = (await main.client.call('state.sync', {})).projects.find((q) => q.id === id)
+    if (p) model.projects = [...model.projects.filter((q) => q.id !== id), p]
+  }
+  openProject(id, another)
+}
+
 function focused(): BrowserWindow | null {
   return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
 }
@@ -387,11 +397,11 @@ const handlers: Handlers = {
   },
   openProject: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id)
+    await openAsked(id, false)
   },
   openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id, true)
+    await openAsked(id, true)
   },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
