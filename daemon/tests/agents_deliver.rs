@@ -116,6 +116,46 @@ async fn outcome_of(
     }
 }
 
+/// The order the client counts on: an outcome known at once (a refusal, a delivery into a waiting agent) reaches the
+/// sender's connection after the send's answer and before the answer to its next call, even when that call was sent
+/// before the send was answered.
+#[tokio::test]
+async fn an_at_once_outcome_comes_before_the_next_call_s_answer() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let folder = Folder::new("gate-order");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let cases = [
+        ("refused", json!({"terminal": 999_999, "text": "nobody"})),
+        ("delivered", json!({"terminal": terminal, "text": "hello"})),
+    ];
+    for (n, (outcome, params)) in (0u32..).zip(cases) {
+        let (send_id, next_id) = (9000 + 2 * n, 9001 + 2 * n);
+        let send = json!({"type": "request", "id": send_id, "method": "agents.send", "params": params});
+        let next =
+            json!({"type": "request", "id": next_id, "method": "agents.queue", "params": {"terminal": terminal}});
+        owner.ws.send(Message::text(send.to_string())).await.unwrap();
+        owner.ws.send(Message::text(next.to_string())).await.unwrap();
+        let mut order = Vec::new();
+        let mut send = None;
+        while !order.contains(&"next") {
+            let v = owner.next_text().await.expect("the daemon answers");
+            if v["id"] == send_id {
+                send = v["result"]["send"].as_str().map(str::to_string);
+                order.push("send");
+            } else if v["id"] == next_id {
+                order.push("next");
+            } else if v["topic"] == "agents.outcome" && send.is_some() && v["data"]["send"].as_str() == send.as_deref()
+            {
+                assert_eq!(v["data"]["outcome"], outcome, "{v}");
+                order.push("outcome");
+            }
+        }
+        assert_eq!(order, ["send", "outcome", "next"], "{outcome}");
+    }
+    d.stop();
+}
+
 /// A text sent to a waiting agent is delivered, and the agent takes it as its next turn.
 #[tokio::test]
 async fn a_text_for_a_waiting_agent_is_delivered() {
