@@ -157,6 +157,29 @@ fn an_agent_s_act_reaches_its_own_project_s_main_area_only() {
     assert!(super::agent_reaches(&r.state, None, overlay));
 }
 
+/// Isolation holds between agents too: an isolated agent's act reaches only the tabs its own act opened, and an agent
+/// that is not isolated never reaches an isolated tab it did not open.
+#[test]
+fn an_agent_s_act_never_crosses_isolation() {
+    let r = rig(false, Default::default(), Default::default());
+    let with = |origin: AgentOrigin, isolated: bool| crate::ports::AgentRow {
+        isolated,
+        ..kept_row(origin, Some("s-1"), 1, None)
+    };
+    let me = kept_tab(&r, with(AgentOrigin::Owner, false));
+    let plain = kept_tab(&r, with(AgentOrigin::Owner, false));
+    let guest = AgentOrigin::Guest { guest: agentloft_protocol::GuestId("g1".into()), access: GuestAccess::Read };
+    let shut = kept_tab(&r, with(guest.clone(), true));
+    let mine = kept_tab(&r, with(AgentOrigin::Agent(me), false));
+    let theirs = kept_tab(&r, with(AgentOrigin::Agent(shut), true));
+    let from = |t| agent_cause(t, &r.p);
+    let reaches = |by, t| super::agent_reaches(&r.state, Some(&from(by)), t);
+    assert!(reaches(me, plain) && reaches(me, mine), "an unbound agent: tabs that are not isolated");
+    assert!(!reaches(me, shut) && !reaches(me, theirs), "never an isolated tab it did not open");
+    assert!(reaches(shut, theirs), "an isolated agent: the tab its act opened");
+    assert!(!reaches(shut, plain) && !reaches(shut, mine) && !reaches(shut, me), "and nothing else");
+}
+
 /// The name its opener gave an agent is carried to a plugin, never for a guest's act.
 #[test]
 fn an_agent_carries_its_opener_s_name_but_not_to_a_guest_s_act() {
