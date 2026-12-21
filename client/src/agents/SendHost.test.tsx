@@ -86,6 +86,8 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
 /** A text in a tab's queue, as the queue's list gives it. */
 const q = (send: string) => ({ send, from: { kind: 'you' }, preview: 'x' })
 const flush = () => act(async () => {})
+/** A rectangle for `getBoundingClientRect`: happy-dom lays nothing out. */
+const rect = (r: Partial<DOMRect>) => () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}), ...r }) as DOMRect
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
 
 describe('sending a page’s text to an agent', () => {
@@ -462,6 +464,43 @@ describe('the view’s Send to button', () => {
     await flush()
     expect((screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByRole('radio', { name: /rate limiter/ }).closest('label')!.textContent).toContain('this view’s tab')
+  })
+
+  it('▾ opens the picker under itself, its right edge on the ▾’s; a page’s ask opens beside the view', async () => {
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    frame.getBoundingClientRect = rect({ left: 100, top: 80, right: 1400, bottom: 700, width: 1300, height: 620 })
+    const split = document.createElement('div')
+    split.className = 'splitb'
+    split.dataset.placement = '7'
+    const more = document.createElement('button')
+    more.className = 'more'
+    more.getBoundingClientRect = rect({ left: 1372, top: 34, right: 1400, bottom: 62, width: 28, height: 28 })
+    split.append(more)
+    document.body.append(frame, split)
+    vi.stubGlobal('innerWidth', 1568)
+    vi.stubGlobal('innerHeight', 753)
+    const popRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.matches('dialog.sendpop') ? rect({ width: 240, height: 300 })() : popRect.call(this)
+    }
+    try {
+      const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' } })
+      act(() => r.split().pick(7, 'Reply', { terminal: 3 }))
+      await flush()
+      const pop = document.querySelector<HTMLElement>('dialog.sendpop')!
+      expect([pop.style.left, pop.style.top]).toEqual(['1160px', '66px'])
+      act(() => void r.ask(7, { text: 'hello' }))
+      await flush()
+      const again = document.querySelector<HTMLElement>('dialog.sendpop')!
+      expect([again.style.left, again.style.top]).toEqual(['112px', '116px'])
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = popRect
+      frame.remove()
+      split.remove()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('its default tab gone: the picker opens with nothing checked', async () => {

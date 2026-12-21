@@ -262,6 +262,11 @@ export function SendPanel(p: SendPanelProps): ReactNode {
     </>
   )
 
+  // Two tabs of one name (two Codex tabs, say) get a number each, in the order they opened.
+  const nth = (x: SendTarget): number | null => {
+    const same = p.targets.filter((y) => y.title === x.title)
+    return same.length > 1 ? same.filter((y) => y.terminal <= x.terminal).length : null
+  }
   const tabRows = ordered.map((x) => (
     <label key={`tab:${x.terminal}`} className="sp-row">
       <input type="radio" name={`${id}-to`} value={`tab:${x.terminal}`} checked={x.terminal === chosenTab?.terminal} disabled={!canTake(x.status)} onChange={() => setPicked(`tab:${x.terminal}`)} />
@@ -269,6 +274,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
       <AgentMark glyph={x.mark} />
       <span className="t">
         {x.title}
+        {nth(x) === null ? null : <span className="n"> {nth(x)}</span>}
         {x.model ? <span className="m"> {x.model}</span> : null}
       </span>
       <span className="w">{x.terminal === dfltTab ? <span className="al-chip sp-dflt">this view’s tab</span> : WHEN[x.status]}</span>
@@ -373,7 +379,8 @@ export function SendPanel(p: SendPanelProps): ReactNode {
         {head(`${p.plugin} asks to send this text. Nothing goes until you press Send.`)}
         {text}
         <fieldset className="sp-to">
-          <legend>To an agent in {p.project}</legend>
+          {/* The groups' own headings show; the list's name stays for screen readers, not as a second heading. */}
+          <legend className={tabCap || newCap ? 'al-sr' : undefined}>To an agent in {p.project}</legend>
           <div className="sp-list">{dfltNew ? [newCap, newRows, tabCap, tabRows] : [tabCap, tabRows, newCap, newRows]}</div>
         </fieldset>
         {chosen ? null : (

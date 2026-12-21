@@ -32,6 +32,11 @@ describe('the view’s Send to button', () => {
     expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1 })
   })
 
+  it('names the view it sends for, so the picker can open under its ▾', () => {
+    rig({ terminal: 1 })
+    expect(screen.getByRole('group', { name: 'Send the view’s text' }).dataset.placement).toBe('7')
+  })
+
   it('to a new tab: names the agent, and a press sends there', () => {
     const s = rig({ newTab: { agent: 'codex' } })
     expect(main().textContent).toContain('Send to a new Codex tab')
