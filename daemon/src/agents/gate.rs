@@ -99,6 +99,20 @@ pub fn check_typed(line: &str, refuses: &[String]) -> Result<(), SendRefusal> {
     Ok(())
 }
 
+/// Why a typed line breaks the rules every agent holds to (an empty one too), in words, or none.
+pub fn typed_fault(line: &str) -> Option<&'static str> {
+    if line.is_empty() {
+        return Some("the typed line is empty");
+    }
+    match check_typed(line, &[]) {
+        Ok(()) => None,
+        Err(SendRefusal::Limited) => Some("the typed line is over 200 characters"),
+        Err(SendRefusal::Control) => Some("the typed line holds a control, line break or format character"),
+        Err(_) if line.contains('@') => Some("the typed line holds an @"),
+        Err(_) => Some("the typed line starts with a space or a refused sign"),
+    }
+}
+
 /// Unicode's format characters (category Cf): bidi marks, embeddings, overrides and isolates, zero-width ones, the
 /// BOM, tags. Std has no table of categories; `the_format_table_is_unicode_s` checks this one against Unicode's.
 const FORMAT: [(char, char); 21] = [

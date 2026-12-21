@@ -641,7 +641,13 @@ export type HostActionsWatchParams = { action: string, };
 
 export type SubResult = { sub: SubId, };
 
-export type SendTo = { "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } };
+export type SendTo = { 
+/**
+ * The line the button's direct press types after the text, before its Enter (shown beside the button): one line
+ * of at most 200 characters, no control or format character, no `@`, not starting with a space or a refused
+ * sign. A press types exactly this line, or none when it is absent.
+ */
+typed?: string, } & ({ "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } });
 
 export type NoticeLevel = "info" | "warn" | "error";
 

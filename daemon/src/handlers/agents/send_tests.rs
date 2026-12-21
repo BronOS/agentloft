@@ -85,6 +85,42 @@ async fn a_tab_no_adapter_claims_is_no_agent() {
     assert!(p.agent(TerminalId(404)).is_none());
 }
 
+/// A direct press types the line the view declared, and only when the window showed that very line: one that changed
+/// after it showed is refused (`changed`), never the new one typed; no declared line, no line.
+#[test]
+fn a_press_types_the_declared_line_the_window_showed() {
+    use agentloft_protocol::{ErrorCode, SendPress};
+
+    use super::pressed_line;
+    let held = Some("please address each one.".to_string());
+    let press = |typed: Option<&str>| SendPress { typed: typed.map(str::to_string) };
+    assert_eq!(pressed_line(&press(held.as_deref()), held.clone()).unwrap(), held);
+    assert_eq!(pressed_line(&press(None), None).unwrap(), None);
+    for (shown, now) in [(Some("an older line"), held.clone()), (None, held.clone()), (held.as_deref(), None)] {
+        let e = pressed_line(&press(shown), now.clone()).expect_err("changed");
+        assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("changed")), "{shown:?} {now:?}");
+    }
+}
+
+/// On a press the backend's sendText cannot change the line: it gives none or the declared one; any other fails. Off a
+/// press (the picker) its line is the one typed.
+#[test]
+fn a_press_s_line_is_not_the_backend_s_to_change() {
+    use agentloft_protocol::ErrorCode;
+
+    use super::line_for;
+    let held = Some("please address each one.".to_string());
+    let other = Some("another line".to_string());
+    assert_eq!(line_for(Some(held.clone()), None).unwrap(), held);
+    assert_eq!(line_for(Some(held.clone()), held.clone()).unwrap(), held);
+    assert_eq!(line_for(Some(None), None).unwrap(), None);
+    for (pressed, given) in [(Some(held.clone()), other.clone()), (Some(None), other.clone())] {
+        assert_eq!(line_for(pressed, given).expect_err("another line").code, ErrorCode::Failed);
+    }
+    assert_eq!(line_for(None, other.clone()).unwrap(), other);
+    assert_eq!(line_for(None, None).unwrap(), None);
+}
+
 /// A backend's sendText answer may carry a typed line; one no agent would take fails before the person sees it.
 #[test]
 fn a_send_text_answer_s_typed_line_is_checked_before_the_picker() {

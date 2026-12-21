@@ -228,6 +228,11 @@ await view.setSendTo(null) // no default: the button goes
 - `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model its
   adapter lists, or the agent's own default) in the view's project. When that tab has closed, the button opens the
   picker instead.
+- `sendTo` may carry `typed`, the line the button's direct press types after the text (`{ terminal, typed }`, same
+  rules as `sendToAgent`'s `typed`, checked when you set it). The window shows it beside the button, and a press
+  types exactly that line, or none without it: an `onSendText` answer on a press may repeat it but not change it
+  (another line fails the press). Change it with `setSendTo`; a press of a line that changed after the window showed
+  it is refused and sends nothing.
 - A send from a view in an overlay that its agent takes at once (the agent waiting, no draft of the person's) closes
   the overlay and shows the agent's tab: the person's work there is done. A text that has to wait leaves the overlay
   open.
