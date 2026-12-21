@@ -770,8 +770,8 @@ async fn no_session_is_stopped_and_a_guest_started_tab_waits() {
     assert!(r.log.spawns().is_empty());
 }
 
-/// A resume the adapter refuses leaves the tab stopped with `resumeFailed`; "Start a new session" (`fresh`) then
-/// launches anew.
+/// A resume the adapter refuses leaves the tab stopped with `resumeFailed`, its agent no longer resuming; "Start a new
+/// session" (`fresh`) then launches anew.
 #[tokio::test]
 async fn a_failed_resume_is_stopped_and_fresh_starts_anew() {
     use agentloft_protocol::{AgentNote as N, TabState as S};
@@ -779,8 +779,10 @@ async fn a_failed_resume_is_stopped_and_fresh_starts_anew() {
     let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
     r.hosts.inner.reply("agent.resume", Err(WireError::new(agentloft_protocol::ErrorCode::Refused, "gone")));
     r.state.restore().await;
+    assert_eq!(r.state.agents.view(id).unwrap().status, agentloft_protocol::AgentStatus::Starting, "resuming");
     after_listen(r.state.clone()).await;
     assert_eq!(why(&r, id), (S::Stopped, Some(N::ResumeFailed)));
+    assert_eq!(r.state.agents.view(id).unwrap().status, agentloft_protocol::AgentStatus::Exited, "no longer resuming");
     r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
     let run = run_again(&r.state, id, true, None).await.expect("a new session");
     assert_eq!(run, 2);
