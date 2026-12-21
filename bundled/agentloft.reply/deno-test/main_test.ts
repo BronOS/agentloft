@@ -266,7 +266,7 @@ Deno.test({
     ].join('\n')
     assert(answer.text === want, `text: ${answer.text}`)
     // The line typed after the pasted notes, which the agent reads as the person's own words.
-    assert(answer.typed === 'These are my notes on your reply above; please address each one.', JSON.stringify(answer))
+    assert(answer.typed === 'These are my notes on the reply above; please address each one.', JSON.stringify(answer))
     const removed = await f.on.message({ notes: 'remove', note: after.notes[0] }, page)
     assert(removed.notes.length === 1 && removed.notes[0].text === 'And add a test.', JSON.stringify(removed))
   },

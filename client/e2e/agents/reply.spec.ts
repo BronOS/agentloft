@@ -126,7 +126,7 @@ test('closing an agent’s tab keeps its open Latest reply, which sends its note
   await expect(pop).toBeVisible()
   await expect(pop.getByRole('radio', { checked: true })).toHaveCount(0)
   // The notes go pasted, then a line typed as the person's own request, which the popover shows as it is.
-  await expect(pop.getByLabel('Typed after the text')).toHaveText('These are my notes on your reply above; please address each one.')
+  await expect(pop.getByLabel('Typed after the text')).toHaveText('These are my notes on the reply above; please address each one.')
   await expect(pop.getByRole('region', { name: 'The text from Latest reply' })).toContainText('1. (whole reply)')
   await pop.getByRole('button', { name: 'Cancel: send nothing' }).click()
   await ovl.getByRole('button', { name: /^Close/ }).click()

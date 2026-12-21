@@ -50,7 +50,7 @@ const oneLine = (title: string) =>
 /** A reply's time as the page and the picker show it: the system's own format. */
 /** The overlay's title: the tab's, as the person named it, else the agent's label. */
 /** The line typed after the notes: the person's own request, which the pasted notes are about. */
-const TYPED = 'These are my notes on your reply above; please address each one.'
+const TYPED = 'These are my notes on the reply above; please address each one.'
 
 const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
 
