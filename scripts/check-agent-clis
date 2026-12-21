@@ -27,6 +27,9 @@ What it touches outside <out>:
     codex out (then run codex login). At the end the links are removed.
   - Answering a permission prompt: only the script's own probe command is approved; any other is refused (Esc)
     and reported as a FAIL.
+  - Commands the CLIs run themselves: Claude's /help, /model and (last in its first session) /clear, Codex's
+    /status, /model and /compact in its resumed session, each reported with the hooks it sent. Claude also starts a
+    background subagent whose permission question is held open 20 s while the agent itself goes on.
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -360,6 +363,9 @@ class Session:
         self.trust_mark = 0
         self.trust_downs = 0
         self.answered = set()
+        # A permission prompt is answered this many seconds after its hook: the dialog draws first, and a step may
+        # hold a question open longer.
+        self.answer_after = 0.8
         self.closed = False
         self.log = open(os.path.join(screens, name + ".log"), "wb")
         master, slave = os.openpty()
@@ -531,12 +537,13 @@ class Session:
                 self.write(key)
         for stamp, name, path in self.event_list():
             if name == "PermissionRequest" and stamp not in self.answered:
+                if time.time_ns() - stamp < self.answer_after * 1e9:
+                    continue
                 self.answered.add(stamp)
                 payload, _ = self.load(path)
                 verdict = permission_verdict(payload)
                 if verdict == "leave":
                     continue
-                time.sleep(0.8)
                 if verdict == "allow":
                     self.write(b"\r")
                 else:
@@ -610,11 +617,12 @@ def compact_trace(events):
     adapter's rule (a SessionStart of source compact changes no status): how many there were, how many came inside a
     turn (after a prompt, before its Stop), the sources of any other SessionStart inside a turn, and the status the
     events leave. A subagent's events are left out, as the adapter leaves them."""
-    status, compacts, in_turn, other = "waiting", 0, 0, []
+    status, compacts, in_turn, other, sources = "waiting", 0, 0, [], []
     for event, p in events:
         if p.get("agent_id"):
             continue
         if event == "SessionStart":
+            sources.append(p.get("source"))
             if p.get("source") == "compact":
                 compacts += 1
                 in_turn += status != "waiting"
@@ -626,7 +634,7 @@ def compact_trace(events):
             status = "busy"
         elif event in ("Stop", "StopFailure", "Interrupt"):
             status = "waiting"
-    return {"compacts": compacts, "inTurn": in_turn, "otherInTurn": other, "status": status}
+    return {"compacts": compacts, "inTurn": in_turn, "otherInTurn": other, "status": status, "sources": sources}
 
 
 def compact_status(trace):
@@ -655,6 +663,60 @@ def subagent_ask_status(events):
     after = any(e == "PostToolUse" and p.get("agent_id") == agent for e, p in events[i + 1:])
     return "PASS", "PermissionRequest carries agent_id; that subagent's PostToolUse %s" % (
         "follows" if after else "did not come")
+
+
+def events_since(s, mark):
+    """A session's hook events after mark, in order, with their payloads."""
+    return [(e, s.load(path)[0]) for _, e, path in s.event_list(mark)]
+
+
+def local_command_detail(events):
+    """What a command the CLI runs itself sent, from its hook events in order: no hook, or the hooks by name (and a
+    SessionStart's source)."""
+    if not events:
+        return "INFO", "no hook"
+    return "INFO", "hooks: " + ", ".join(e + ("(%s)" % p["source"] if e == "SessionStart" and p.get("source") else "")
+                                         for e, p in events)
+
+
+def background_ask_trace(events):
+    """A subagent's question while the agent itself works or waits, from hook events in order: whether a subagent
+    asked, whether the agent's own turn had ended before it (it waited), the agent's own events while the question
+    was open (before that subagent's next PostToolUse), and whether that PostToolUse came."""
+    in_turn = False
+    for i, (event, p) in enumerate(events):
+        sub = p.get("agent_id")
+        if not sub:
+            if event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest"):
+                in_turn = True
+            elif event in ("Stop", "StopFailure", "Interrupt"):
+                in_turn = False
+            continue
+        if event != "PermissionRequest":
+            continue
+        end = next((j for j in range(i + 1, len(events))
+                    if events[j][0] == "PostToolUse" and events[j][1].get("agent_id") == sub), len(events))
+        return {"asked": True, "agentWaited": not in_turn,
+                "agentWhileOpen": [e for e, q in events[i + 1:end] if not q.get("agent_id")],
+                "answered": end < len(events)}
+    return {"asked": False, "agentWaited": None, "agentWhileOpen": [], "answered": False}
+
+
+def local_commands(s, commands, rep, prefix):
+    """Types each command at the prompt, waits, records the hooks it sent, then Esc closes whatever it opened."""
+    for cmd in commands:
+        s.settle()
+        mark = time.time_ns()
+        s.type_keys(cmd)
+        time.sleep(0.5)
+        s.write(b"\r")
+        time.sleep(4)
+        s.tick()
+        events = events_since(s, mark)
+        s.write(ESC)
+        st, d = local_command_detail(events)
+        rep.fact("%s.local%s" % (prefix, cmd.replace("/", ".")), [e for e, _ in events])
+        rep.step("%s_local_%s_hooks" % (prefix, cmd.strip("/")), st, d)
 
 
 def peer_pid(conn):
@@ -916,6 +978,29 @@ def claude_checks(kit, rep, args):
         rep.step("claude_subagent_ask_names_it", st, "%s; events %s" % (
             d, ["%s%s" % (e, "(sub)" if p.get("agent_id") else "") for e, p in events]))
 
+        # 3c. A background subagent asks while the agent itself goes on: its question is held open 20 s.
+        cmd, probe = kit.probe_prompt("claude-background")
+        s.answer_after = 20
+        try:
+            t = turn(s, "Use the Agent tool with run_in_background set to true to start one general-purpose subagent, "
+                        "and tell it to run this exact shell command with the Bash tool: %s\nDo not wait for it: right "
+                        "after starting it, read the file README.md with the Read tool three times, one call at a "
+                        "time, then reply with exactly: DONE-BG" % cmd, "DONE-BG", rep, "claude.turn.background", 180)
+            s.wait(lambda: background_ask_trace(events_since(s, t["mark"]))["answered"], 60)
+        finally:
+            s.answer_after = 0.8
+        events = events_since(s, t["mark"])
+        tr = background_ask_trace(events)
+        rep.fact("claude.backgroundAsk", dict(tr, events=["%s%s" % (e, "(sub)" if p.get("agent_id") else "")
+                                                           for e, p in events]))
+        rep.step("claude_background_subagent_asks", "INFO",
+                 ("asked while the agent %s; the agent's own events while it was open: %s; answered: %s" % (
+                     "waited" if tr["agentWaited"] else "worked", tr["agentWhileOpen"], tr["answered"]))
+                 if tr["asked"] else "no subagent's PermissionRequest; events %s" % [e for e, _ in events])
+
+        # 3d. Commands Claude runs itself: which send a hook.
+        local_commands(s, ["/help", "/model"], rep, "claude")
+
         # 4. A dialog tool, then Esc on it.
         s.settle()
         mark = time.time_ns()
@@ -945,6 +1030,8 @@ def claude_checks(kit, rep, args):
         time.sleep(1)
         rep.step("interrupt_on_esc_reports.claude", "PASS" if intr else "FAIL",
                  "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
+        # 5b. /clear, last: it starts a new session in this one.
+        local_commands(s, ["/clear"], rep, "claude")
         s.settle()
         s.type_keys("/exit")
         s.close([0.5, b"\r"], 10)
@@ -1622,6 +1709,21 @@ def codex_checks(kit, rep, args):
             rep.step("codex_resume_same_session", "PASS" if got_sid == sid else "FAIL",
                      "session %s, source %s" % (got_sid, (got.get("payload") or {}).get("source")))
             rep.step("codex_resume_turn", "PASS" if t["ok"] else "FAIL", "reply %r" % t["reply"][:60])
+
+            # Commands Codex runs itself: which send a hook. Then /compact: does it fire SessionStart, and how?
+            local_commands(s, ["/status", "/model"], rep, "codex")
+            s.settle()
+            mark = time.time_ns()
+            s.type_keys("/compact")
+            time.sleep(0.5)
+            s.write(b"\r")
+            s.wait(lambda: s.find("Stop", mark) or s.find("SessionStart", mark), 120)
+            s.settle(3, 20)
+            events = events_since(s, mark)
+            tr = compact_trace(events)
+            rep.fact("codex.compact.idle", dict(tr, events=[e for e, _ in events]))
+            rep.step("codex_compact_session_start", "INFO", "SessionStart sources %s, %d inside a turn; events %s" % (
+                tr["sources"], tr["inTurn"], [e for e, _ in events]))
             s.settle()
             s.close([b"\x03", 0.6, b"\x03"], 10)
         except SkipSession:
