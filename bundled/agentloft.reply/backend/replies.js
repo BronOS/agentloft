@@ -1,7 +1,7 @@
 // What the backend knows of the running agents and their latest replies, apart from the daemon: the button is shown
 // only on an agent's terminal that has a reply, an open page is told when a newer turn's reply comes, a page is given
-// only the reply of the terminal its view was opened for, and the pages of an agent that leaves (its tab closed) close
-// with it.
+// only the reply of the terminal its view was opened for, and the pages of an agent that leaves (its tab closed) stay
+// open with its last reply and notes, which the person can still send to another agent.
 
 // The ids are the SDK's (branded in its types); here they are only compared and handed back.
 /**
@@ -14,7 +14,6 @@
  *   kinds?(): Promise<readonly Kind[]>,
  *   show(terminal: Id, on: boolean): void,
  *   post(terminal: Id, message: any): void,
- *   close(placement: Id): void,
  * }} Io
  */
 
@@ -45,6 +44,10 @@ export class Replies {
     this.given = new Map()
     /** The turn last given to any page of each view, by placement. @type {Map<Id, string>} */
     this.last = new Map()
+    /** Agents that left while a view of theirs is open, by terminal, until its last view closes. @type {Map<Id, Agent>} */
+    this.left = new Map()
+    /** The reply last given to a page of each terminal, while a view of it is open. @type {Map<Id, Reply>} */
+    this.kept = new Map()
   }
 
   /** @param {readonly Kind[]} kinds */
@@ -61,7 +64,7 @@ export class Replies {
       this.agents.delete(t)
       this.seen.delete(t)
       this.#show(t, false)
-      for (const [placement, of] of this.views) if (of === t) this.io.close(placement)
+      if ([...this.views.values()].includes(t)) this.left.set(t, a)
     }
     // The map is brought up to date before anything is awaited: lists come one after another and are not awaited.
     const changed = []
@@ -120,9 +123,19 @@ export class Replies {
   }
 
   closed(placement) {
+    const t = this.views.get(placement)
     this.views.delete(placement)
     this.given.delete(placement)
     this.last.delete(placement)
+    if (t !== undefined && ![...this.views.values()].includes(t)) {
+      this.left.delete(t)
+      this.kept.delete(t)
+    }
+  }
+
+  /** The agent of a terminal: running, or left with a view of it still open. */
+  #agentOf(/** @type {Id} */ t) {
+    return t === undefined ? undefined : (this.agents.get(t) ?? this.left.get(t))
   }
 
   /**
@@ -133,7 +146,7 @@ export class Replies {
    */
   shownAt(placement, client) {
     const t = this.views.get(placement)
-    const a = t === undefined ? undefined : this.agents.get(t)
+    const a = this.#agentOf(t)
     const turnId = client === undefined ? this.last.get(placement) : this.given.get(placement)?.get(String(client))
     if (!a || turnId === undefined) return null
     return { terminal: t, project: a.project, turnId, label: a.label }
@@ -147,10 +160,13 @@ export class Replies {
    */
   async forPage(placement, client, waitMs = 0) {
     const t = this.views.get(placement)
-    if (t !== undefined && !this.agents.has(t) && waitMs > 0) await this.whenKnown(t, waitMs)
-    const a = t === undefined ? undefined : this.agents.get(t)
+    if (t !== undefined && !this.#agentOf(t) && waitMs > 0) await this.whenKnown(t, waitMs)
+    const a = this.#agentOf(t)
     if (t === undefined || !a) return { reply: null, label: null }
-    const reply = await this.io.latestReply(t)
+    // An agent that left has no reply to read: its pages keep the one they were given.
+    const gone = this.left.has(t)
+    const reply = gone ? (this.kept.get(t) ?? null) : await this.io.latestReply(t)
+    if (reply) this.kept.set(t, reply)
     const byWindow = this.given.get(placement) ?? new Map()
     this.given.set(placement, byWindow)
     if (reply) {
@@ -160,6 +176,7 @@ export class Replies {
       byWindow.delete(String(client ?? ''))
       this.last.delete(placement)
     }
+    if (gone) return { reply, label: a.label }
     if (reply) this.#later(t, reply)
     this.#show(t, !!reply)
     return { reply, label: a.label }

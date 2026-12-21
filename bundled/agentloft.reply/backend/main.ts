@@ -13,7 +13,6 @@ import type {
   PlacementId,
   ProjectId,
   Registration,
-  ViewHandle,
   ViewInstance,
 } from 'agentloft:plugin'
 import { noteKey, Notes } from './notes.js'
@@ -43,8 +42,6 @@ export default definePlugin({
   async activate(ctx: Ctx) {
     /** The pages of the view, by placement: a newer reply is posted to each. */
     let pages: readonly ViewInstance[] = []
-    /** The open views, by placement: an agent that leaves closes its own. */
-    const handles = new Map<PlacementId, ViewHandle>()
     const replies = new Replies({
       latestReply: (terminal) => ctx.agents.latestReply(terminal),
       kinds: () => ctx.agents.kinds(),
@@ -52,10 +49,6 @@ export default definePlugin({
         ctx.actions.update(ACTION, { hidden: !on, target: { terminal } }).catch((e) =>
           ctx.log.warn(`button on terminal ${terminal}: ${e}`)
         )
-      },
-      close: (placement) => {
-        const v = handles.get(placement)
-        if (v) v.close().catch((e) => ctx.log.warn(`closing the reply of a closed tab: ${e}`))
       },
       post: (terminal, message) => {
         for (const p of pages) {
@@ -96,8 +89,7 @@ export default definePlugin({
       const terminal = Number(/^terminal-(\d+)$/.exec(v.key ?? '')?.[1])
       if (!Number.isInteger(terminal)) continue
       replies.opened(v.placement, terminal)
-      handles.set(v.placement, v)
-      void v.closed.then(() => (replies.closed(v.placement), handles.delete(v.placement)))
+      void v.closed.then(() => replies.closed(v.placement))
     }
 
     // The windows' pages, for posting a newer reply. A placement is forgotten only when its view closes: a list
@@ -199,9 +191,8 @@ export default definePlugin({
         ...(from.client ? { client: from.client } : {}),
       })
       replies.opened(view.placement, target.terminal)
-      handles.set(view.placement, view)
       void view.setMeta(agent.model ? `${agent.label} · ${agent.model}` : agent.label).catch(() => {})
-      void view.closed.then(() => (replies.closed(view.placement), handles.delete(view.placement)))
+      void view.closed.then(() => replies.closed(view.placement))
     })
   },
 })
