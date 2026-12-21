@@ -129,6 +129,10 @@ test('a script cannot open windows by itself: only a click or a key does', async
     expect(await count()).toBe(1)
     await openProject(r.page, p.id)
     expect(await count()).toBe(2)
+    // A project agentloft does not have opens nothing, and the page is told why.
+    const unknown = await asClick(r.page, (i) => (window as unknown as Opens).agentloft.openProject(i).then(() => 'opened', (e: Error) => e.message), 'p-none')
+    expect(unknown).toContain('no such project')
+    expect(await count()).toBe(2)
   } finally {
     await r.done()
   }

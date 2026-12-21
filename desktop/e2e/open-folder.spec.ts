@@ -1,6 +1,7 @@
 // Opening a project from the project menu's Open a folder…, with the folder from the system's picker (Choose…) or
-// typed, then Open: the project is added and the window goes to it. The presses are a person's: the button goes down,
-// a moment passes, and it comes up. The field's folder list is showing when they start, as it is when the dialog opens.
+// typed, then Open: the project is added and opens in a window of its own, and the window it was opened from keeps its
+// project; so does picking another project from the menu's list. The presses are a person's: the button goes down, a
+// moment passes, and it comes up. The field's folder list is showing when they start, as it is when the dialog opens.
 
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { expect, test, type ElectronApplication, type Locator, type Page } from 
 import type { Client } from '@agentloft/sdk/client.ts'
 import { daemon, exited, freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
 
-type Ready = { sb: Sandbox; app: ElectronApplication; page: Page; local: Client; chosen: string; done(): Promise<void> }
+type Ready = { sb: Sandbox; app: ElectronApplication; port: number; page: Page; local: Client; first: string; chosen: string; done(): Promise<void> }
 
 /** A daemon with one project, the app's window on it, and a folder to open (with a sibling its path is a prefix of,
  * so the field lists both). */
@@ -27,8 +28,10 @@ async function ready(): Promise<Ready> {
   return {
     sb,
     app,
+    port,
     page,
     local,
+    first: project,
     chosen,
     done: async () => {
       local.close()
@@ -60,11 +63,19 @@ async function openFolderDialog(page: Page): Promise<Locator> {
 /** The daemon keeps the folder's real path (`/tmp` is `/private/tmp` on a Mac): the project is found by its name. */
 const added = async (local: Client) => (await local.call('state.sync', {})).projects.find((p) => p.name === 'webhooks')?.id ?? null
 
+/** The project's own window shows it, and the window it was opened from is as it was. */
+async function inItsOwnWindow(r: Ready, id: string, name: string): Promise<void> {
+  const own = await windowAt(r.app, `http://localhost:${r.port}/p/${id}`)
+  await expect(own.getByRole('button', { name: new RegExp(`^Project: ${name}`) })).toBeVisible()
+  expect(r.app.windows()).toHaveLength(2)
+  await expect(r.page).toHaveURL(new RegExp(`/p/${r.first}$`))
+  await expect(r.page.getByRole('button', { name: /^Project: harbor/ })).toBeVisible()
+}
+
 async function opened(r: Ready, ask: Locator): Promise<void> {
   await expect(ask).toBeHidden()
   await expect.poll(() => added(r.local)).not.toBeNull()
-  await expect(r.page).toHaveURL(new RegExp(`/p/${(await added(r.local))!}`))
-  await expect(r.page.getByRole('button', { name: /^Project: webhooks/ })).toBeVisible()
+  await inItsOwnWindow(r, (await added(r.local))!, 'webhooks')
 }
 
 test('Choose… opens the system picker on a press, and its folder opens as a project', async () => {
@@ -91,6 +102,24 @@ test('a typed folder opens as a project on a press of Open, with its completions
     await expect(ask.getByRole('option', { name: 'webhooks-old' })).toBeVisible()
     await press(r.page, ask.getByRole('button', { name: 'Open', exact: true }))
     await opened(r, ask)
+  } finally {
+    await r.done()
+  }
+})
+
+test("a project picked from the project menu's list opens in its own window, and a second pick brings it forward", async () => {
+  const r = await ready()
+  try {
+    const other = (await r.local.call('project.add', { folder: r.chosen })).id
+    const menu = r.page.getByRole('button', { name: /^Project: harbor/ })
+    await press(r.page, menu)
+    await press(r.page, r.page.getByRole('menuitemradio', { name: /^webhooks/ }))
+    await inItsOwnWindow(r, other, 'webhooks')
+    await r.page.bringToFront()
+    await press(r.page, menu)
+    await press(r.page, r.page.getByRole('menuitemradio', { name: /^webhooks/ }))
+    await expect.poll(() => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')).toContain(`/p/${other}`)
+    expect(r.app.windows()).toHaveLength(2)
   } finally {
     await r.done()
   }

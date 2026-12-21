@@ -1,10 +1,11 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
+import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
 import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
-import { closesSent, createActions, downNotice, refusalWords, type Call } from './actions.ts'
+import { closesSent, createActions, downNotice, openOwn, refusalWords, type Call } from './actions.ts'
 
 const tab = (terminal: number): TabInfo => ({
   terminal,
@@ -283,5 +284,41 @@ describe('closing one tab asks first', () => {
     const w = win([])
     w.actions.close([1], { asked: true })
     expect(w.asked).toEqual([])
+  })
+})
+
+/** A desktop app whose other windows show `others`; what it was asked to open, and where this window went. */
+const app = (others: (string | null)[]) => {
+  const opened: string[] = []
+  const went: string[] = []
+  const windows: OpenWindow[] = [{ window: 1, project: null, here: true }, ...others.map((project, i) => ({ window: i + 2, project, here: false }))]
+  const bridge = { windows: async () => windows, openProject: async (id: string) => void opened.push(id) } as unknown as Bridge
+  return { bridge, opened, went, go: (id: string) => void went.push(id) }
+}
+
+describe('opening a project', () => {
+  it('in the desktop app opens it in its own window, and this window keeps its project', async () => {
+    const a = app([])
+    await openOwn('p2', 'p1', a.go, a.bridge)
+    expect([a.opened, a.went]).toEqual([['p2'], []])
+  })
+
+  it("picking this window's own project stays here", async () => {
+    const a = app([])
+    await openOwn('p1', 'p1', a.go, a.bridge)
+    expect([a.opened, a.went]).toEqual([[], ['p1']])
+  })
+
+  it('a window with no project shows it, unless another window does', async () => {
+    const a = app(['p3'])
+    await openOwn('p2', null, a.go, a.bridge)
+    await openOwn('p3', null, a.go, a.bridge)
+    expect([a.opened, a.went]).toEqual([['p3'], ['p2']])
+  })
+
+  it('in a browser this window goes to it', async () => {
+    const a = app([])
+    await openOwn('p2', 'p1', a.go, null)
+    expect([a.opened, a.went]).toEqual([[], ['p2']])
   })
 })

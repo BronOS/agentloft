@@ -1,7 +1,7 @@
 // Every call to the daemon the main window makes, and what the person is told about it: a refusal becomes a sentence
 // here ("A group holds 16 tabs at most."), so no part of the window words one itself.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { bridge, type Bridge } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
@@ -72,7 +72,7 @@ export interface ActionDeps {
   opened(terminal: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
-  /** Shows another project here, or in a window of its own. */
+  /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
   openProject(id: ProjectId, newWindow: boolean): void
 }
 
@@ -332,6 +332,15 @@ export function createActions(d: ActionDeps): Actions {
     panel: (which, open) => d.panel(which, open),
     openProject: (id, newWindow = false) => d.openProject(id, newWindow),
   }
+}
+
+/** Opening a project. In the desktop app it opens in its own window, or brings that window forward if one is open,
+ * and this window keeps its project; a window with no project yet shows it here, unless another window does. In a
+ * browser there are no windows to open: this window goes to it. */
+export async function openOwn(id: ProjectId, here: ProjectId | null, go: (id: ProjectId) => void, b: Bridge | null = bridge): Promise<void> {
+  if (!b || id === here) return go(id)
+  if (here === null && !(await b.windows()).some((w) => !w.here && w.project === id)) return go(id)
+  await b.openProject(id)
 }
 
 /** "Open in a new window": one more window onto the project, beside this one; in a browser, a new tab at its address. */

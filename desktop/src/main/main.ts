@@ -145,19 +145,33 @@ async function savedWindows(): Promise<Saved[]> {
   return readSaved(join(userData(), 'windows.json'))
 }
 
-/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */
-function openProject(id: ProjectId | null, another = false): void {
-  if (!main) return
+/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). False
+ * when nothing was shown. */
+function openProject(id: ProjectId | null, another = false): boolean {
+  if (!main) return false
   // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
-  if (id !== null && !model.projects.some((p) => p.id === id)) return
+  if (id !== null && !model.projects.some((p) => p.id === id)) return false
   const found = another ? undefined : projectWindows().find((w) => w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
-    return
+    return true
   }
-  if (projectWindows().length >= MAX_WINDOWS) return
+  if (projectWindows().length >= MAX_WINDOWS) return false
   open({ kind: 'project', project: id, port: main.port })
+  return true
+}
+
+/** A window's ask to open a project: one it has just added may not have reached main's model yet, so the daemon is
+ * asked before it is refused. A window that cannot open says why: the page shows it. */
+async function openAsked(id: ProjectId, another: boolean): Promise<void> {
+  if (!main) throw new Error('agentloft is not connected')
+  if (!model.projects.some((p) => p.id === id)) {
+    const p = (await main.client.call('state.sync', {})).projects.find((q) => q.id === id)
+    if (!p) throw new Error('agentloft has no such project')
+    model.projects = [...model.projects.filter((q) => q.id !== id), p]
+  }
+  if (!openProject(id, another)) throw new Error(`agentloft opens at most ${MAX_WINDOWS} windows: close one first`)
 }
 
 function focused(): BrowserWindow | null {
@@ -387,11 +401,11 @@ const handlers: Handlers = {
   },
   openProject: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id)
+    await openAsked(id, false)
   },
   openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id, true)
+    await openAsked(id, true)
   },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
