@@ -60,12 +60,15 @@ only.
 **What core owns**, the same for every agent:
 - **The record**: the claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the latest session id,
   the run, and the run's leader pid with its start time. Never the adapter's argv or env: each start asks again.
-- **The launch checks**: argv[0] in the approved `run` (resolved on the login shell's PATH to a real path), at most
-  256 arguments and 128 KiB, no NUL; env names refused as for a plugin's programs (`PATH`, `LD_*`, `DYLD_*`,
-  `AGENTLOFT_*`) plus the home's own variable, at most 64 and 32 KiB; the off switches refused anywhere: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config` setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too). Core adds
-  PATH (`<data>/bin` first, holding only the daemon's own `aloft`), the home's variable and the terminal's token
-  after the checks. A session id must match
-  `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+- **The launch checks**: argv[0] in the approved `run` (resolved on the login shell's PATH to a real path), at most 256
+  arguments and 128 KiB, no NUL; env names refused as for a plugin's programs (`PATH`, `LD_*`, `DYLD_*`, `AGENTLOFT_*`)
+  plus the home's own variable, at most 64 and 32 KiB; the off switches refused anywhere:
+  `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`,
+  `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s
+  danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config`
+  setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too). Core
+  adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`), the home's variable and the terminal's token
+  after the checks. A session id must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
 - **The status**, one precedence, first match wins: the run ended → `exited`; resuming → `starting`; no adapter
   claims it → `unknown`; the adapter off, restarting or failed → `unknown`; held hooks still replaying → `unknown`;
   no report 30 s after the start → `unknown`; core's own `busy` after a delivery, until the adapter reports again;
