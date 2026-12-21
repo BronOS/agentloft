@@ -14,7 +14,8 @@ there. It starts with a line saying it came from you, by your tab's name as the 
 ## Commands
 
 - `aloft agent list`: the project's agent tabs, one a line:
-  `#<tab>  <agent>  <status>  "<title>"` (or the agent's label when the person gave no title), then `<N> queued` when
+  `#<tab>  <agent>  <status>  "<name>"`, the tab's name as the window shows it (the person's title, else the name it was
+  opened with; the agent's label, unquoted, when it has neither), then `<N> queued` when
   texts wait for it. Yours is marked `(you)`. Status is `starting`, `busy`, `waiting` (at its prompt), `needsYou`
   (asking the person something), `exited` or `unknown`.
 - `aloft agent open <agent> [--prompt "<text>"] [--name <name>] [--model <id>] [--effort <id>]`: a new tab with that

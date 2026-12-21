@@ -169,6 +169,7 @@ async function list(host, caller, { words, opts }) {
       tab: a.terminal,
       agent: a.agent,
       label: a.label,
+      ...(a.name ? { name: oneLine(a.name) } : {}),
       ...(a.title ? { title: oneLine(a.title) } : {}),
       status: a.status,
       ...(a.queued ? { queued: a.queued } : {}),
@@ -177,11 +178,14 @@ async function list(host, caller, { words, opts }) {
   if (opts.json) return out(true, rows)
   if (!rows.length) return out(false, null, 'no agent tabs in this project')
   const line = (r) =>
-    [`#${r.tab}`, r.agent, r.status, r.title ? `"${r.title}"` : r.label, r.queued ? `${r.queued} queued` : '', r.you ? '(you)' : '']
+    [`#${r.tab}`, r.agent, r.status, named(r), r.queued ? `${r.queued} queued` : '', r.you ? '(you)' : '']
       .filter(Boolean)
       .join('  ')
   return out(false, null, rows.map(line).join('\n'))
 }
+
+/** A list row's name as the window shows it (see `tabName`), quoted when the person or its opener gave it. */
+const named = (r) => (r.title ?? r.name) ? `"${r.title ?? r.name}"` : r.label
 
 /** A tab's name as the person's window shows it: their title, else its opener's name, else the agent's label. */
 const tabName = (a) => Array.from(oneLine(a.title ?? a.name ?? a.label)).slice(0, SIGN_MAX).join('')

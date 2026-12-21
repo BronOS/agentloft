@@ -85,6 +85,14 @@ test('list marks the caller and keeps a title on one line', async () => {
   assert.equal((await run(fakeHost(), call(['list']))).stdout, 'no agent tabs in this project\n')
 })
 
+test('list names each tab as the window does: the person\'s title, else its opener\'s name, else the label', async () => {
+  const agents = [agent(1), agent(2, 'busy', { agent: 'codex', label: 'Codex', name: 'reviewer' }), agent(3, 'waiting', { agent: 'codex', label: 'Codex', name: 'reviewer', title: 'webhooks' })]
+  const r = await run(fakeHost({ agents }), call(['list']))
+  assert.equal(r.stdout, '#1  claude  waiting  Claude  (you)\n#2  codex  busy  "reviewer"\n#3  codex  waiting  "webhooks"\n')
+  const j = JSON.parse((await run(fakeHost({ agents }), call(['list', '--json']))).stdout)
+  assert.deepEqual(j[1], { tab: 2, agent: 'codex', label: 'Codex', name: 'reviewer', status: 'busy' })
+})
+
 test('open starts the agent in the caller\'s project and sends the prompt through the gate', async () => {
   const h = fakeHost({ agents: [agent(1)] })
   const r = await run(h, call(['open', 'codex', '--prompt', 'review it', '--model', 'm1', '--name', 'reviewer']))

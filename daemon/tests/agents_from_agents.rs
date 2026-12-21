@@ -103,6 +103,8 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     let out = agent_runs(&d, second, "list", &folder.0.join("list.txt")).await;
     assert!(out.contains(&format!("#{first}  qa")) && out.contains(&format!("#{second}  qa")), "{out}");
     assert!(out.contains("(you)") && out.contains("EXIT 0"), "{out}");
+    let own = out.lines().find(|l| l.starts_with(&format!("#{second} "))).unwrap_or_default();
+    assert!(own.contains("\"reviewer\""), "named as its tab shows it, not by its adapter's label: {out}");
 
     // Never its own tab; never an agent of another project, answered as a tab that is not there.
     let out = agent_runs(&d, second, &format!("send {second} hi"), &folder.0.join("self.txt")).await;
