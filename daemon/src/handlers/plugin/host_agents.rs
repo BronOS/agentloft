@@ -42,12 +42,19 @@ fn reach(
     reached
 }
 
-/// The agents running in `projects`, in tab order, each with its tab's title; as a guest sees them when `guest`: no title,
+/// The agents running in `projects`, in tab order, each with the title the person gave its tab; as a guest sees them when
+/// `guest`: no title,
 /// and only those of the main area
 /// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
 /// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
     let tabs = s.model.snapshot(s.live_status().as_ref(), &mut || 0).tabs;
+    // The person's own titles: a program's (or its adapter's) and the default are never given, as a plugin may quote it.
+    let named: std::collections::HashMap<_, _> = if guest {
+        Default::default()
+    } else {
+        s.model.terminal_records().into_iter().filter_map(|r| Some((r.id, r.title?))).collect()
+    };
     let shown = |t: &agentloft_protocol::TabInfo| {
         !guest
             || matches!(
@@ -65,7 +72,7 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
                 agent: a.agent,
                 label: a.label,
                 mark: a.mark,
-                title: (!guest).then_some(t.title),
+                title: named.get(&t.terminal).cloned(),
                 model: a.model,
                 effort: if guest { None } else { a.effort },
                 status: a.status,

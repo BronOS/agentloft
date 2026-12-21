@@ -961,7 +961,10 @@ export interface AgentInfo {
     readonly agent: string;
     readonly label: string;
     readonly mark: string;
-    /** The tab's title as the person's windows show it, kept current when it changes; absent for a guest's act. */
+    /**
+     * The title the person gave the tab, kept current when they rename it. Absent when they gave none (never a title
+     * the program or its adapter set) and for a guest's act.
+     */
     readonly title?: string;
     readonly model?: string;
     readonly effort?: string;
