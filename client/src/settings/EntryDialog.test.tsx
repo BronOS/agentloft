@@ -3,6 +3,7 @@ import { parse, type Where } from '@agentloft/sdk/keymap.ts'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
+import { currentRoute } from '../router.ts'
 import { setWhere, where } from '../keys.ts'
 import { EntryDialog } from './EntryDialog.tsx'
 import { ShortcutField, verdict } from './ShortcutField.tsx'
@@ -184,6 +185,25 @@ describe('the entry dialog', () => {
     await waitFor(() => expect(pick.options.length).toBe(4))
     expect([...pick.options].map((o) => o.textContent)).toEqual(['Claude', 'Codex (not installed)', 'Pi (not approved yet)', 'kite (no plugin)'])
     expect(pick.value).toBe('kite')
+  })
+
+  it('an agent not installed: it can be saved, and the dialog says so with the way to Settings › Agents', async () => {
+    const more: AgentInfo[] = [agents[0]!, { ...agents[0]!, id: 'codex', label: 'Codex', state: 'notInstalled' }]
+    const entry: MenuEntry = { id: 'c', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' }
+    let closed = 0
+    renderInApp(<EntryDialog entry={entry} onClose={() => void closed++} onSave={() => {}} />, { settings, answer: (m: string) => (m === 'agents.list' ? { agents: more } : undefined) })
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.textContent).toContain('Codex is not installed on this computer'))
+    expect(dialog.textContent).toContain('You can save the entry: it says “not installed” in the + menu until you install it. Its models show once it is found.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open Settings › Agents' }))
+    expect(closed).toBe(1)
+    expect(currentRoute()).toEqual({ page: 'settings', section: 'agents', sub: 'codex' })
+  })
+
+  it('a ready agent has no such notice', async () => {
+    const { dialog } = dialogFor({ id: 'c', label: 'Claude', launch: { kind: 'agent', agent: 'claude' }, scope: 'all', place: 'tab' })
+    await screen.findByRole('combobox', { name: 'Agent' })
+    expect(dialog.textContent).not.toContain('is not installed')
   })
 
   it('size belongs to overlays', async () => {

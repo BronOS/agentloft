@@ -81,7 +81,8 @@ function fix(a: AgentRow, project: string, acts: AgentsActs): ReactNode {
     case 'notInstalled':
       return (
         <Notice quiet tone="warn" title={`${A} is not installed on this computer`} actions={[{ label: 'Check again', primary: true, onClick: () => acts.check(a.id) }]}>
-          {a.note ? `${a.note}. ` : ''}Install it the way {A} says, then Check again. Its entries stay in the + menu, saying “not installed”.
+          {/* The adapter's own words are the line under its name already. */}
+          Install it the way {A} says, then Check again. Its entries stay in the + menu, saying “not installed”.
         </Notice>
       )
     case 'notSignedIn':

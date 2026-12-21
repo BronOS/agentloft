@@ -27,6 +27,8 @@ describe('agent notices', () => {
     const p = base({ why: 'adapterFailed' })
     render(<AgentNotes {...p} />)
     expect(text()).toContain('Claude Code’s plugin stopped')
+    // Why, in the words of the plugin's own page: the supervisor stopped trying after it crashed again and again.
+    expect(text()).toContain('It crashed again and again, so agentloft stopped trying. Until it runs, agentloft cannot tell what webhooks is doing and sends it nothing.')
     expect(text()).toContain('The agent itself keeps running.')
     fireEvent.click(screen.getByRole('button', { name: 'Restart plugin' }))
     expect(p.acts.restartPlugin).toHaveBeenCalled()
@@ -58,8 +60,9 @@ describe('agent notices', () => {
     expect(text()).toContain('Resuming the session from before the restart')
     fireEvent.click(screen.getByRole('button', { name: 'Start a new session' }))
     expect(p.acts.fresh).toHaveBeenCalled()
-    rerender(<AgentNotes {...p} why="resumeFailed" freshOffer />)
+    rerender(<AgentNotes {...p} why="resumeFailed" freshOffer code={1} />)
     expect(text()).toContain('The session did not resume')
+    expect(text()).toContain('Claude Code exited soon after resuming (code 1). Its last output is below.')
     const buttons = screen.getAllByRole('button').map((b) => [b.textContent, b.classList.contains('al-primary')])
     expect(buttons).toEqual([
       ['Start a new session', true],
