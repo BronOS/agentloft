@@ -178,8 +178,8 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **Statuses** are `starting`, `busy`, `waiting`, `needsYou`, `exited` and `unknown`, and the list may grow: read a
   status you do not know as `unknown`.
 - **A send goes through core's gate.** It goes in only while the agent is `waiting`, its prompt holds no text the person
-  is typing (what they type to answer a `needsYou` does not count), the person has not submitted a line of their own
-  since the agent last reported (an Enter on an empty line holds it 3 s at most), and its terminal takes a bracketed
+  is typing (their answer to a `needsYou` does not count), no turn the person started with their own submit is still
+  to begin or end (a submit that starts no turn holds it 3 s at most), and its terminal takes a bracketed
   paste; until then it waits, at most 16 texts a terminal from every sender together. It is refused at once when the
   terminal is not an agent you reach (`notAnAgent`, the one answer for unknown, unreachable and unclaimed), when its
   first character after spaces is `/`, `!`, `#`, `&` or one the adapter adds (`prefix`), when it holds a control
