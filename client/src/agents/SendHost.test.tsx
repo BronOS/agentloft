@@ -407,11 +407,11 @@ describe('the view’s Send to button', () => {
     expect(toasts).toEqual([{ text: 'Delivered to Codex 2', error: false }])
   })
 
-  it('to its tab: a line the backend gave to type after the text goes with it', async () => {
+  it('to its tab: a line the backend gave with its text is not typed on a press, which the person never saw', async () => {
     const delivered = atOnce({ send: 's8', terminal: 1, outcome: 'delivered' })
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8', typed: 'Please address each one.' }, 'agents.send': { send: 's8' }, 'agents.queue': delivered })
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
-    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8', typed: 'Please address each one.' } })
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 1, text: 'notes', placement: 7, send: 's8' } })
   })
 
   it('to its tab: asks the backend for the text, sends it there with the minted id, and toasts the delivery', async () => {

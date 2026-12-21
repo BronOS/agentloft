@@ -419,7 +419,7 @@ export function SendHost({
   const press = async (placement: number, plugin: string, to: SendTo) => {
     const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal) : undefined
     if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
-    let got: { text: string; send: string; typed?: string }
+    let got: { text: string; send: string }
     try {
       got = await session.call('agents.sendText', { placement })
     } catch (e) {
@@ -441,7 +441,8 @@ export function SendHost({
 
       // Its outcomes are told from here on, by the outcomes' listener.
       keepEarly(pressed.current, got.send, p)
-      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send, ...(got.typed !== undefined ? { typed: got.typed } : {}) })
+      // No typed line on a press: the person saw none (the backend's goes only with the picker, which shows it).
+      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
       const queue = await settled(terminal)
       p.settling = false
       if (p.told) return
