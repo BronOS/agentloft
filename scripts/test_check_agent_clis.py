@@ -280,6 +280,47 @@ class MidLinePickers(unittest.TestCase):
         self.assertEqual(seen, [])
 
 
+# A stand-in for an agent that takes a CR only in a read of its own: a CR in the same read as the paste's end is
+# dropped (the text stays). A submit writes the hook events a logger hook would, with the reply TYPED-OUTSIDE.
+SUBMITTER = r'''
+import json, os, sys, time, tty
+tty.setraw(0)
+events, text, end = sys.argv[1], "", time.time() + 60
+def hook(name, payload):
+    with open(os.path.join(events, "%d-%s.json" % (time.time_ns(), name)), "w") as f:
+        json.dump(payload, f)
+while time.time() < end:
+    k = os.read(0, 65536).decode()
+    if k == "\r" and text:
+        hook("UserPromptSubmit", {"prompt": text})
+        hook("Stop", {"last_assistant_message": "TYPED-OUTSIDE"})
+        text = ""
+        continue
+    text += k.replace("\x1b[200~", "").replace("\x1b[201~", "").replace("\r", "")
+    os.write(1, b".")
+'''
+
+
+class PasteTypedVariants(unittest.TestCase):
+    def test_a_cr_of_its_own_submits_where_one_write_does_not(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        prog, events = os.path.join(tmp, "submitter.py"), os.path.join(tmp, "events")
+        with open(prog, "w") as f:
+            f.write(SUBMITTER)
+        s = check.Session("submitter", [sys.executable, "-I", prog, events], {"PATH": "/usr/bin:/bin"}, tmp, events,
+                          tmp)
+        self.addCleanup(TrustDialog.stop, s)
+        os.mkdir(os.path.join(tmp, "out"))
+        rep = check.Report(os.path.join(tmp, "out"))
+        check.paste_typed_variants(s, rep, "x")
+        got = {st["name"]: (st["status"], st["detail"]) for st in rep.steps}
+        self.assertEqual(got["x_paste_typed_one_write_submits"][0], "INFO", got)
+        self.assertIn("does not submit", got["x_paste_typed_one_write_submits"][1])
+        self.assertEqual(got["x_paste_typed_cr_after_50ms_submits"][0], "PASS", got)
+        self.assertIn("the line is: outside", got["x_paste_typed_cr_after_50ms_submits"][1])
+
+
 class TypedInput(unittest.TestCase):
     LINE = "the typed line"
 
@@ -290,7 +331,14 @@ class TypedInput(unittest.TestCase):
         st, d = check.paste_typed_status([("UserPromptSubmit", {"prompt": "notes\nmore\n" + self.LINE}),
                                           ("Stop", {})], self.LINE, "notes")
         self.assertEqual(st, "PASS")
+        self.assertIn("submits, once", d)
         self.assertIn("the line last: True", d)
+
+    def test_a_second_enter_says_it_does_not_submit(self):
+        st, d = check.paste_typed_status([("UserPromptSubmit", {"prompt": "notes " + self.LINE})], self.LINE, "notes",
+                                         second=True)
+        self.assertEqual(st, "INFO")
+        self.assertIn("does not submit", d)
 
     def test_twice_or_never_fails(self):
         ups = ("UserPromptSubmit", {"prompt": "notes " + self.LINE})
