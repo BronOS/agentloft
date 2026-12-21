@@ -203,7 +203,7 @@ export function SendHost({
     if (before && !before.sent) drop(before, { code: 'cancelled' })
     const key = ++keys.current
     return new Promise<SendAnswer>((settle) => {
-      const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal.terminal : undefined
+      const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal : undefined
       const none = dfltTab !== undefined && valid(dfltTab) === null
       const preselect = req.dflt ? valid(dfltTab) : (valid(req.to) ?? valid(lastTo.current ?? undefined))
       const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, outcome: null, settle }
@@ -293,7 +293,7 @@ export function SendHost({
   }
 
   const press = async (placement: number, plugin: string, to: SendTo) => {
-    const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal.terminal) : undefined
+    const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal) : undefined
     if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
     let got: { text: string; send: string }
     try {

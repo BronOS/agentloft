@@ -292,7 +292,7 @@ describe('new tab rows', () => {
   })
 
   it('with a tab as the view’s default, that tab is checked with its chip', () => {
-    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} preselect={2} dflt={{ terminal: { terminal: 2 } }} />)
+    render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} preselect={2} dflt={{ terminal: 2 }} />)
     const r = screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement
     expect(r.checked).toBe(true)
     expect(r.closest('label')!.textContent).toContain('this view’s tab')
