@@ -35,7 +35,7 @@ impl FakeLine {
 }
 
 impl Line for FakeLine {
-    fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+    fn deliver(&self, writes: &[Vec<u8>], _: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
         let view = GateView {
             bracketed_paste: self.paste.load(Ordering::SeqCst),
             draft: self.draft.load(Ordering::SeqCst),
@@ -44,7 +44,7 @@ impl Line for FakeLine {
         if !ok(&view) {
             return Err(Busy);
         }
-        self.writes.lock().unwrap().push(bytes.to_vec());
+        self.writes.lock().unwrap().extend(writes.iter().cloned());
         Ok(())
     }
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
@@ -612,14 +612,15 @@ fn a_typed_line_goes_after_the_paste_then_one_enter() {
     assert!(line.writes().is_empty(), "a draft holds the text and its line alike");
     line.draft.store(false, Ordering::SeqCst);
     gate.try_deliver(T);
-    let want = b"\x1b[200~1. > quoted\n   Note: fix it\n\n\x1b[201~These are my notes; please address each one.\r";
-    assert_eq!(line.writes(), vec![want.to_vec()]);
+    // The Enter goes in a write of its own (a CLI reads a CR in the same read as typed text as a newline).
+    let want = b"\x1b[200~1. > quoted\n   Note: fix it\n\n\x1b[201~These are my notes; please address each one.";
+    assert_eq!(line.writes(), vec![want.to_vec(), b"\r".to_vec()]);
     // The line starts on its own after a blank line, which the paste ends with (once, whatever the text ends with).
     for text in ["x", "x\n", "x\n\n", "x\r\n", "x\r"] {
-        assert_eq!(delivery(text, Some("y")), b"\x1b[200~x\n\n\x1b[201~y\r", "{text:?}");
+        assert_eq!(delivery(text, Some("y")), [b"\x1b[200~x\n\n\x1b[201~y".to_vec(), b"\r".to_vec()], "{text:?}");
     }
-    assert_eq!(delivery("x\n\n\n", Some("y")), b"\x1b[200~x\n\n\n\x1b[201~y\r", "more is left as it is");
-    assert_eq!(delivery("x", None), paste("x"));
+    assert_eq!(delivery("x\n\n\n", Some("y")).concat(), b"\x1b[200~x\n\n\n\x1b[201~y\r", "more is left as it is");
+    assert_eq!(delivery("x", None), [paste("x")], "no line: one write");
     assert_eq!(paste("x"), b"\x1b[200~x\x1b[201~\r", "no line, no blank line");
 }
 
@@ -1301,7 +1302,7 @@ struct HeldLine {
 }
 
 impl Line for HeldLine {
-    fn deliver(&self, _: &[u8], _: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+    fn deliver(&self, _: &[Vec<u8>], _: Duration, _: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
         self.entered.wait();
         self.release.wait();
         Ok(())

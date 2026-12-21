@@ -292,10 +292,11 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
 impl crate::agents::Line for Live {
     fn deliver(
         &self,
-        bytes: &[u8],
+        writes: &[Vec<u8>],
+        pause: std::time::Duration,
         ok: &mut dyn FnMut(&crate::agents::GateView) -> bool,
     ) -> Result<(), crate::agents::Busy> {
-        Live::deliver(self, bytes, ok)
+        Live::deliver(self, writes, pause, ok)
     }
 
     fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
@@ -876,11 +877,14 @@ impl Live {
         self.lock().draft_now()
     }
 
-    /// Writes a send's `bytes` when `ok` says so of the terminal, in one step under the viewers lock: no key of the
-    /// person's lands between the check and the write. The gate's own delivery never sets the draft.
+    /// Writes a send's `writes`, `pause` apart, when `ok` says so of the terminal, in one step under the viewers lock:
+    /// no key of the person's lands between the check and the writes, nor between the writes. The gate's own delivery
+    /// never sets the draft. Once the first is written the text is in: a later write that fails (the terminal ending)
+    /// does not make it a second delivery.
     pub fn deliver(
         &self,
-        bytes: &[u8],
+        writes: &[Vec<u8>],
+        pause: std::time::Duration,
         ok: impl FnOnce(&crate::agents::GateView) -> bool,
     ) -> Result<(), crate::agents::Busy> {
         let inner = self.lock();
@@ -895,7 +899,17 @@ impl Live {
         if !ok(&view) {
             return Err(crate::agents::Busy);
         }
-        self.terminal.write(bytes).map_err(|_| crate::agents::Busy)
+        let mut writes = writes.iter();
+        if let Some(first) = writes.next() {
+            self.terminal.write(first).map_err(|_| crate::agents::Busy)?;
+        }
+        for next in writes {
+            std::thread::sleep(pause);
+            if self.terminal.write(next).is_err() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
@@ -1598,11 +1612,15 @@ mod tests {
         };
         let gate = {
             let live = live.clone();
-            std::thread::spawn(move || (0..KEYS * 4).filter(|_| live.deliver(b"P", |v| !v.draft).is_ok()).count())
+            std::thread::spawn(move || {
+                // A delivery in two writes, its Enter apart: no key of the person's lands between them either.
+                let parts = [b"P".to_vec(), b"Q".to_vec()];
+                (0..KEYS * 4).filter(|_| live.deliver(&parts, Duration::from_millis(1), |v| !v.draft).is_ok()).count()
+            })
         };
         typist.join().unwrap();
         let delivered = gate.join().unwrap();
-        let total = KEYS * 2 + delivered;
+        let total = KEYS * 2 + delivered * 2;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while log.writes().len() < total {
             assert!(std::time::Instant::now() < deadline, "every write reaches the program within 10 s");
@@ -1610,7 +1628,11 @@ mod tests {
         }
         assert!(delivered > 0, "the gate got its turns");
         let mut draft = false;
-        for (i, b) in log.writes().into_iter().enumerate() {
+        let writes = log.writes();
+        for (i, b) in writes.iter().copied().enumerate() {
+            if b == b'P' {
+                assert_eq!(writes.get(i + 1), Some(&b'Q'), "a key landed inside a delivery (byte {i})");
+            }
             match b {
                 b'x' => draft = true,
                 b'\r' => draft = false,
@@ -1631,10 +1653,10 @@ mod tests {
         assert!(!live.draft(), "replies change nothing");
         input(&o, &r, &state, "half a line");
         assert!(live.draft());
-        assert_eq!(live.deliver(b"P", |v| !v.draft), Err(crate::agents::Busy));
+        assert_eq!(live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft), Err(crate::agents::Busy));
         input(&o, &r, &state, "\r");
         assert!(!live.draft());
-        assert_eq!(live.deliver(b"P", |v| !v.draft), Ok(()));
+        assert_eq!(live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft), Ok(()));
         assert!(!live.draft(), "the gate's own delivery never sets it");
     }
 
@@ -1647,7 +1669,7 @@ mod tests {
         let live = state.terminal(TerminalId(1)).expect("open");
         let submit = || {
             let mut got = None;
-            let _ = live.deliver(b"", |v| {
+            let _ = live.deliver(&[Vec::new()], Duration::ZERO, |v| {
                 got = v.submit;
                 false
             });
@@ -1753,7 +1775,11 @@ mod tests {
         assert!(!live.draft(), "still the answer's burst");
         tokio::time::sleep(pause).await;
         assert!(live.draft(), "a pause ended it with text left unsent");
-        assert_eq!(live.deliver(b"P", |v| !v.draft), Err(crate::agents::Busy), "the gate sees it");
+        assert_eq!(
+            live.deliver(&[b"P".to_vec()], Duration::ZERO, |v| !v.draft),
+            Err(crate::agents::Busy),
+            "the gate sees it"
+        );
         input(&o, &r, &state, "\u{15}");
         assert!(live.draft(), "Ctrl-U may leave text: it clears nothing");
         input(&o, &r, &state, "\u{3}");
