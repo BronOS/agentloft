@@ -64,6 +64,11 @@ struct Agent {
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    // For the daemon's tests: which sources this binary was built from (`build.rs`).
+    if raw.len() == 1 && raw[0] == "--stand-in-sources" {
+        println!("{}", env!("STAND_IN_SOURCES"));
+        return;
+    }
     let a = match args::parse(raw) {
         Ok(a) => a,
         Err(r) => {

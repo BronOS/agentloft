@@ -26,39 +26,36 @@ pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 pub fn stand_in() -> PathBuf {
     let path = Path::new(env!("CARGO_BIN_EXE_agentloft-daemon")).with_file_name("stand-in-agent");
     assert!(path.is_file(), "{} is missing: run `cargo build -p stand-in-agent`", path.display());
-    // Cargo builds it only when asked: a binary older than its sources answers as the old stand-in did.
-    let built = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap();
-    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testkit/stand-in-agent");
-    let newest = newest_file(&sources);
-    assert!(
-        newest.as_ref().is_none_or(|(_, at)| *at <= built),
-        "{} is older than {}: run `cargo build -p stand-in-agent`",
-        path.display(),
-        newest.map(|(p, _)| p.display().to_string()).unwrap_or_default(),
-    );
+    if let Err(e) = stand_in_from(&path, &stand_in_sources()) {
+        panic!("{e}");
+    }
     path
 }
 
-/// The most recently changed file under `dir` (its `target` folder, if any, left out), and when.
-fn newest_file(dir: &Path) -> Option<(PathBuf, std::time::SystemTime)> {
-    let mut newest: Option<(PathBuf, std::time::SystemTime)> = None;
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = e.path();
-        let found = if p.is_dir() {
-            if e.file_name() == "target" {
-                continue;
-            }
-            newest_file(&p)
-        } else {
-            e.metadata().and_then(|m| m.modified()).ok().map(|at| (p, at))
-        };
-        if let Some(f) = found
-            && newest.as_ref().is_none_or(|n| f.1 > n.1)
-        {
-            newest = Some(f);
-        }
+/// The stand-in's own folder in the repository.
+pub fn stand_in_sources() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../testkit/stand-in-agent")
+}
+
+/// What the stand-in is built from, as one hash: the build script's own function.
+mod stand_in_sources {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/stand-in-agent/sources.rs"));
+}
+
+/// Whether the stand-in at `binary` was built from the sources in `sources`. Cargo builds it only when asked: one
+/// built from other sources answers as that stand-in did. By the hash its build stamped into it, never by the files'
+/// times: a checkout or a file cargo does not build from (its README, its own tests) changes those.
+pub fn stand_in_from(binary: &Path, sources: &Path) -> Result<(), String> {
+    let out = Command::new(binary).arg("--stand-in-sources").stdin(Stdio::null()).output().unwrap();
+    let built = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let tree = stand_in_sources::hash(sources);
+    if out.status.success() && built == tree {
+        return Ok(());
     }
-    newest
+    Err(format!(
+        "{} was built from other sources ({built:?}, these are {tree}): run `cargo build -p stand-in-agent`",
+        binary.display()
+    ))
 }
 
 /// Writes `<dir>/shims/claude` and `<dir>/shims/codex` (and `aloft`): wrapper scripts (never links, which a lookup by real path would

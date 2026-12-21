@@ -36,3 +36,33 @@ fn a_folder_has_the_length_asked() {
         assert!(folder.0.is_dir());
     }
 }
+
+/// The stand-in is judged by what cargo builds it from, never by when files changed: a file cargo does not build
+/// from (its README, its own tests) changed after the build leaves it current; a changed source does not.
+#[test]
+fn the_stand_in_is_judged_by_what_it_is_built_from() {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            if e.file_name() == "target" {
+                continue;
+            }
+            let (from, to) = (e.path(), to.join(e.file_name()));
+            if from.is_dir() { copy(&from, &to) } else { std::fs::copy(&from, &to).map(|_| ()).unwrap() }
+        }
+    }
+    let binary = stand_in();
+    let folder = Folder::new("sources");
+    let sources = folder.0.join("stand-in-agent");
+    copy(&stand_in_sources(), &sources);
+
+    std::fs::write(sources.join("README.md"), "changed after the build").unwrap();
+    std::fs::create_dir_all(sources.join("tests")).unwrap();
+    std::fs::write(sources.join("tests/later.rs"), "// a test written after the build").unwrap();
+    assert_eq!(stand_in_from(&binary, &sources), Ok(()), "a file it is not built from made it stale");
+
+    let main = sources.join("src/main.rs");
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(&main, format!("{text}\n// a change\n")).unwrap();
+    assert!(stand_in_from(&binary, &sources).is_err(), "a changed source left it current");
+}

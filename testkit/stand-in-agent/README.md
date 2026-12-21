@@ -32,6 +32,7 @@ wrapper scripts (`exec <stand-in> --as claude --state <dir> "$@"`), never links.
 | `--ignore-hup` | outlives its terminal (a daemon killed hard), until killed or its time cap |
 | `--no-paste-mode` | never turns bracketed paste on |
 | `--max-turns N`, `--max-hooks N`, `--max-secs N` | the caps (defaults 200, 500, 900): past one it exits 3 with `cap: <name>` on stderr |
+| `--stand-in-sources` (alone) | prints the hash of the sources it was built from (`build.rs` stamps it, `sources.rs` computes it); the daemon's tests compare it with the tree's and fail with `cargo build -p stand-in-agent` when they differ |
 
 ## On screen
 
