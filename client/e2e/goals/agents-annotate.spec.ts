@@ -20,6 +20,7 @@ import {
   openQa,
   qaSend,
   seedHome,
+  selectText,
   setAdapter,
   standInLog,
   standInSessions,
@@ -111,43 +112,9 @@ async function replyFrame(page: Page): Promise<Frame> {
   return frame
 }
 
-/** Drags the mouse across `text` in the page, as a person selects a passage. */
-async function select(page: Page, frame: Frame, text: string) {
-  // Past the overlay's opening motion: the frame stays put between two reads.
-  const element = await frame.frameElement()
-  await expect
-    .poll(async () => {
-      const a = JSON.stringify(await element.boundingBox())
-      await page.waitForTimeout(150)
-      return a === JSON.stringify(await element.boundingBox())
-    })
-    .toBe(true)
-  const r = await frame.evaluate((t) => {
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      const i = n.textContent!.indexOf(t)
-      if (i < 0) continue
-      const range = document.createRange()
-      range.setStart(n, i)
-      range.setEnd(n, i + t.length)
-      const rects = range.getClientRects()
-      const a = rects[0]!
-      const b = rects[rects.length - 1]!
-      return { x1: a.left + 1, y1: a.top + a.height / 2, x2: b.right - 1, y2: b.top + b.height / 2 }
-    }
-    return null
-  }, text)
-  if (!r) throw new Error(`no "${text}" in the page`)
-  const box = (await element.boundingBox())!
-  await page.mouse.move(box.x + r.x1, box.y + r.y1)
-  await page.mouse.down()
-  await page.mouse.move(box.x + r.x2, box.y + r.y2, { steps: 8 })
-  await page.mouse.up()
-}
-
 /** Selects `quote`, presses Note, types `text` and Enter. */
 async function note(page: Page, frame: Frame, quote: string, text: string) {
-  await select(page, frame, quote)
+  await selectText(page, frame, quote)
   await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Note', exact: true }).click()
   await frame.getByRole('textbox', { name: 'Your note' }).fill(text)
   await frame.getByRole('textbox', { name: 'Your note' }).press('Enter')
@@ -213,7 +180,7 @@ test('a selected passage offers Note and Send…; a note is marked, numbered and
   // Control: nothing is selected yet, so there is no menu.
   await expect(frame.getByRole('group', { name: 'Selected passage' })).toHaveCount(0)
 
-  await select(page, frame, 'exponential backoff from 2 s up to 10 minutes')
+  await selectText(page, frame, 'exponential backoff from 2 s up to 10 minutes')
   const menu = frame.getByRole('group', { name: 'Selected passage' })
   await expect(menu.getByRole('button', { name: 'Note', exact: true })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'Send…' })).toBeVisible()
@@ -246,7 +213,7 @@ test('Esc closes the note box first, then the selection menu, and only then the 
   const { overlay, frame } = await openReply(page, 'webhooks')
   await expect(notesButton(frame)).toHaveText(/Notes\s*2/)
 
-  await select(page, frame, 'does not retry in lockstep')
+  await selectText(page, frame, 'does not retry in lockstep')
   await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Note', exact: true }).click()
   await page.keyboard.type('never added')
   await page.keyboard.press('Escape')
@@ -256,7 +223,7 @@ test('Esc closes the note box first, then the selection menu, and only then the 
   await expect(notesButton(frame)).toHaveText(/Notes\s*2/)
   await expect(frame.locator('mark').filter({ hasText: 'does not retry in lockstep' })).toHaveCount(0)
 
-  await select(page, frame, 'does not retry in lockstep')
+  await selectText(page, frame, 'does not retry in lockstep')
   await expect(frame.getByRole('group', { name: 'Selected passage' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(frame.getByRole('group', { name: 'Selected passage' })).toHaveCount(0)
@@ -342,7 +309,7 @@ test('Send… from a passage notes it and opens the picker; another open tab get
   const before = pastes(review!.session).length
   const { frame } = await openReply(page, 'webhooks')
   const quote = (await frame.getByRole('article').innerText()).split(/\s+/).slice(0, 3).join(' ')
-  await select(page, frame, quote)
+  await selectText(page, frame, quote)
   await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Send…' }).click()
   await frame.getByRole('textbox', { name: 'Your note' }).fill('Look at this in the review.')
   await frame.getByRole('textbox', { name: 'Your note' }).press('Enter')
