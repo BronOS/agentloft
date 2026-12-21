@@ -199,13 +199,17 @@ export default definePlugin({
           if (t !== undefined) await replies.whenKnown(t, KNOWN_MS)
           const a = replies.at(instance.placement)
           if (!a) throw new AgentloftError('failed', 'No reply is shown here.')
-          const kept = await notes.reply(a.project, noteKey(a.terminal, turnId))
-          if (!kept) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
-          replies.give(instance.placement, client, turnId)
+          const key = noteKey(a.terminal, turnId)
+          const kept = await notes.reply(a.project, key)
+          // A reply too long to keep beside its notes is still gone back to, for its notes: to send or remove them.
+          const left = kept ? null : await notes.get(a.project, key)
+          if (!kept && !left?.length) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
+          replies.give(instance.placement, client, turnId, kept)
           const s = shown(instance.placement, client)!
           // The latest's time, for the page to tell two replies of one minute apart.
           const latestAt = replies.kept.get(a.terminal)?.at
-          return { ...kept, label: a.label, earlier: true, ...(latestAt ? { latestAt } : {}), unsent: await unsent(s) }
+          const reply = kept ?? { markdown: '', at: left![0]!.at, turnId, gone: true }
+          return { ...reply, label: a.label, earlier: true, ...(latestAt ? { latestAt } : {}), unsent: await unsent(s) }
         }
         const { reply, label } = await replies.forPage(instance.placement, client, KNOWN_MS)
         const s = shown(instance.placement, client)

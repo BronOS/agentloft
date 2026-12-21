@@ -67,6 +67,11 @@ const why = (e) => e?.message ?? String(e)
 function paint() {
   const out = $('reply')
   if (!shown) return
+  if (shown.gone) {
+    // Too long to keep beside its notes: only they are, to send or remove.
+    out.replaceChildren(el('p', { class: 'empty' }, 'This reply was too long to keep, so it can’t be shown again. Its notes are kept: send them, or remove them in Notes.'))
+    return []
+  }
   out.replaceChildren(...draw(document, parse(shown.markdown)))
   const nodes = []
   const walk = document.createTreeWalker(out, NodeFilter.SHOW_TEXT)
@@ -104,8 +109,9 @@ function render(r) {
     $('when').textContent = `The reply of ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)], WHERE)}`
     $('said').textContent = HINT
   }
-  $('copy').disabled = !shown
+  $('copy').disabled = !shown || !!shown.gone
   $('notes-btn').disabled = !shown
+  if (shown?.gone) openDrawer(true)
   setUnsent(r.unsent)
   drawNotes()
 }
@@ -132,10 +138,10 @@ function setUnsent(list) {
   box.hidden = !u
   if (!u) return
   const many = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'}`
-  // A reply too long to keep beside its notes cannot be shown again: the line still says the notes are there.
+  // A reply too long to keep beside its notes cannot be shown again: its notes still can, to send or remove.
   $('callout-text').textContent = u.kept ? `${many} on the reply of ${clock(u.at, [shown?.at, ...unsent.map((x) => x.at)], WHERE)}` : `${many} on an earlier reply too long to show again`
-  act.textContent = 'Show it'
-  act.hidden = !u.kept
+  act.textContent = u.kept ? 'Show it' : 'Show its notes'
+  act.hidden = false
 }
 $('callout-act').addEventListener('click', () => {
   if (shown?.earlier) void load()
