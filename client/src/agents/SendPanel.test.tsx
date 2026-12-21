@@ -311,6 +311,20 @@ describe('new tab rows', () => {
     ])
   })
 
+  it('one heading per group: the list’s own name is for screen readers only', () => {
+    const { container } = render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} />)
+    expect(screen.getByRole('group', { name: 'To an agent in harbor-api' })).toBeTruthy()
+    expect(container.querySelector('legend')!.classList.contains('al-sr')).toBe(true)
+    expect([...container.querySelectorAll('.sp-cap')].map((c) => c.textContent)).toEqual(['Open in harbor-api', 'Or a new tab'])
+  })
+
+  it('two tabs of one name are told apart by a number, in the order they opened; other rows have none', () => {
+    const two = [t(7, 'Codex', 'waiting'), t(4, 'Codex', 'waiting'), t(5, 'webhooks', 'waiting')]
+    render(<SendPanel {...base} targets={two} kinds={kinds} />)
+    expect(rows().slice(0, 3)).toEqual([expect.stringMatching(/Codex 2 Opus/), expect.stringMatching(/Codex 1 Opus/), expect.not.stringMatching(/webhooks \d/)])
+    expect(screen.getByRole('radio', { name: /Codex 1/ })).toBeTruthy()
+  })
+
   it('with a tab as the view’s default, that tab is checked with its chip', () => {
     render(<SendPanel {...base} targets={targets.slice(0, 2)} kinds={kinds} preselect={2} dflt={{ terminal: 2 }} />)
     const r = screen.getByRole('radio', { name: /rate limiter/ }) as HTMLInputElement

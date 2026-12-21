@@ -69,6 +69,8 @@ interface Asking {
   dflt: SendTo | null
   /** Its default tab is gone: nothing is checked for the person. */
   none: boolean
+  /** Opened by the view's ▾ (the person's click), not asked by its page: the picker opens under that ▾. */
+  fromButton: boolean
   sent: SendTarget | null
   /** Sent, and what the daemon did with it at once has not reached this window yet (see `settled`). */
   settling: boolean
@@ -275,7 +277,7 @@ export function SendHost({
       const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal : undefined
       const none = dfltTab !== undefined && valid(dfltTab) === null
       const preselect = req.dflt ? valid(dfltTab) : (valid(req.to) ?? valid(lastTo.current ?? undefined))
-      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, settling: false, outcome: null, settle }
+      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, fromButton: !!req.own, sent: null, settling: false, outcome: null, settle }
       now.current = a
       setAsking(a)
       // The page gave up on it: before Send the ask ends as a Cancel; after it, the text has gone and stays.
@@ -472,9 +474,18 @@ export function SendHost({
     const a = now.current
     const frame = a ? document.querySelector(`.vframe[data-placement="${a.placement}"]`) : null
     if (!frame) return
-    // Beside the asking view: to its left when the view is narrow (a panel), else over its top.
-    const r = frame.getBoundingClientRect()
     const m = el.getBoundingClientRect()
+    // Opened from the view's ▾: under it, right edges in line, as a menu opens from its button.
+    const more = a?.fromButton ? document.querySelector(`.splitb[data-placement="${a.placement}"] .more`) : null
+    if (more) {
+      const b = more.getBoundingClientRect()
+      const left = Math.max(8, Math.min(b.right - m.width, innerWidth - m.width - 8))
+      const top = Math.max(8, Math.min(b.bottom + 4, innerHeight - m.height - 8))
+      Object.assign(el.style, { position: 'fixed', inset: 'auto', left: `${left}px`, top: `${top}px` })
+      return
+    }
+    // A page's ask: beside the asking view, to its left when the view is narrow (a panel), else over its top.
+    const r = frame.getBoundingClientRect()
     const left = r.width < m.width + 24 ? Math.max(8, r.left - m.width - 8) : r.left + 12
     const top = Math.max(8, Math.min(r.top + 36, innerHeight - m.height - 8))
     Object.assign(el.style, { position: 'fixed', inset: 'auto', left: `${left}px`, top: `${top}px` })

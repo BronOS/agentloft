@@ -27,7 +27,7 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
   }
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two buttons that act as one, not a form's fieldset
-    <div className="splitb" role="group" aria-label="Send the view’s text">
+    <div className="splitb" role="group" aria-label="Send the view’s text" data-placement={placement}>
       <button type="button" className="al-primary main" title={title} aria-disabled={busy || undefined} onClick={onMain}>
         <Icon name="send" />
         {mark ? <AgentMark glyph={mark} /> : null}
