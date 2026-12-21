@@ -37,7 +37,7 @@ export function keepEarly<T>(m: Map<string, T>, send: string, outcome: T): void 
 }
 
 /** `signal`: the page gave up on the ask (its deadline passed); the popover closes then, unless it was sent. */
-export type AskSend = (placement: number, plugin: string, ask: { text?: string; to?: number }, signal?: AbortSignal) => Promise<SendAnswer>
+export type AskSend = (placement: number, plugin: string, ask: { text?: string; typed?: string; to?: number }, signal?: AbortSignal) => Promise<SendAnswer>
 
 /** How a view frame asks; null where there is no popover (a guest's window, Settings). */
 export const SendToAgent = createContext<AskSend | null>(null)
@@ -62,6 +62,8 @@ interface Asking {
   placement: number
   plugin: string
   text: string | null
+  /** The line typed after the text, as the person's own words: the page's or the backend's, shown read only. */
+  typed: string | null
   /** The send's id: minted by `agents.sendText` for the plugin's text, else given by `agents.send`. */
   send: string | null
   preselect: number | null
@@ -268,7 +270,7 @@ export function SendHost({
   const ask = (
     placement: number,
     plugin: string,
-    req: { text?: string; to?: number; dflt?: SendTo; own?: boolean },
+    req: { text?: string; typed?: string; to?: number; dflt?: SendTo; own?: boolean },
     signal?: AbortSignal,
   ): Promise<SendAnswer> => {
     if (signal?.aborted) return Promise.resolve({ code: 'cancelled' })
@@ -281,7 +283,7 @@ export function SendHost({
       const dfltTab = req.dflt && 'terminal' in req.dflt ? req.dflt.terminal : undefined
       const none = dfltTab !== undefined && valid(dfltTab) === null
       const preselect = req.dflt ? valid(dfltTab) : (valid(req.to) ?? valid(lastTo.current ?? undefined))
-      const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, fromButton: !!req.own, sent: null, settling: false, outcome: null, settle }
+      const a: Asking = { key, placement, plugin, text: req.text ?? null, typed: req.typed ?? null, send: null, preselect, dflt: req.dflt ?? null, none, fromButton: !!req.own, sent: null, settling: false, outcome: null, settle }
       now.current = a
       setAsking(a)
       // The page gave up on it: before Send the ask ends as a Cancel; after it, the text has gone and stays.
@@ -301,7 +303,8 @@ export function SendHost({
         (r) => {
           // The ask ended while the backend gave its text: the minted send is nobody's.
           if (now.current?.key !== key) void session.call('agents.cancel', { send: r.send }).catch(() => {})
-          else update(key, (x) => ({ ...x, text: r.text, send: r.send }))
+          // The page's own line, when it gave one, else the backend's.
+          else update(key, (x) => ({ ...x, text: r.text, typed: x.typed ?? r.typed ?? null, send: r.send }))
         },
         (e: unknown) => {
           settle(failure(e, 'unavailable'))
@@ -330,7 +333,7 @@ export function SendHost({
     const sent = { ...a, sent: target, settling: true }
     now.current = sent
     setAsking(sent)
-    session.call('agents.send', { terminal, text: a.text, placement: a.placement, ...(a.send ? { send: a.send } : {}) }).then(
+    session.call('agents.send', { terminal, text: a.text, placement: a.placement, ...(a.send ? { send: a.send } : {}), ...(a.typed !== null ? { typed: a.typed } : {}) }).then(
       (r) => {
         a.settle?.(null)
         // The id is the ask's at once: its outcome may come before the popover draws again.
@@ -395,7 +398,7 @@ export function SendHost({
     }
     openTab(to).then((terminal) => {
       update(a.key, (x) => ({ ...x, sent: { ...target, terminal } }))
-      session.call('agents.send', { terminal, text: a.text!, placement: a.placement, ...(a.send ? { send: a.send } : {}) }).then(
+      session.call('agents.send', { terminal, text: a.text!, placement: a.placement, ...(a.send ? { send: a.send } : {}), ...(a.typed !== null ? { typed: a.typed } : {}) }).then(
         (r) => {
           a.settle?.(null)
           if (now.current?.key === a.key) now.current = { ...now.current, send: r.send }
@@ -416,7 +419,7 @@ export function SendHost({
   const press = async (placement: number, plugin: string, to: SendTo) => {
     const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal) : undefined
     if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
-    let got: { text: string; send: string }
+    let got: { text: string; send: string; typed?: string }
     try {
       got = await session.call('agents.sendText', { placement })
     } catch (e) {
@@ -438,7 +441,7 @@ export function SendHost({
 
       // Its outcomes are told from here on, by the outcomes' listener.
       keepEarly(pressed.current, got.send, p)
-      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
+      await session.call('agents.send', { terminal, text: got.text, placement, send: got.send, ...(got.typed !== undefined ? { typed: got.typed } : {}) })
       const queue = await settled(terminal)
       p.settling = false
       if (p.told) return
@@ -462,7 +465,7 @@ export function SendHost({
 
   /** A page's ask: only its text and agent reach `ask`, so a page cannot pass for the person's own click. */
   const pageAsk: AskSend = (placement, plugin, r, signal) =>
-    ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.to !== undefined ? { to: r.to } : {}) }, signal)
+    ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.typed !== undefined ? { typed: r.typed } : {}), ...(r.to !== undefined ? { to: r.to } : {}) }, signal)
 
   const split: SplitSend | null = off
     ? null
@@ -505,6 +508,7 @@ export function SendHost({
           plugin={asking.plugin}
           project={project?.name ?? ''}
           text={asking.text}
+          typed={asking.typed}
           targets={targets}
           preselect={asking.preselect}
           sent={asking.sent}

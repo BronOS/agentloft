@@ -346,7 +346,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       // Only a settings view sizes to its page; anywhere else the place decides.
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
-      {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
+      {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)

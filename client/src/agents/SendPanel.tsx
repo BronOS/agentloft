@@ -135,6 +135,8 @@ export interface SendPanelProps {
   project: string
   /** The text, read only; null while the plugin's backend is asked for it. */
   text: string | null
+  /** A line typed after the text, before its Enter, as the person's own words: shown, never edited. */
+  typed?: string | null
   targets: readonly SendTarget[]
   /** The page's `to`, or the agent this window sent to last: only a preselection the person can change. */
   preselect?: number | null
@@ -271,7 +273,12 @@ export function SendPanel(p: SendPanelProps): ReactNode {
       <section className="sp-text" tabIndex={0} aria-label={`The text from ${p.plugin}`}>
         {p.text ?? <span className="sp-wait">Asking {p.plugin} for the text…</span>}
       </section>
-      {p.text !== null ? <div className="sp-meta">From {p.plugin} · {p.text.length} characters, sent as typed text</div> : null}
+      {p.text !== null && p.typed ? (
+        <div className="sp-typed">
+          <span className="cap">Typed after it, as your own words:</span> <q aria-label="Typed after the text">{p.typed}</q>
+        </div>
+      ) : null}
+      {p.text !== null ? <div className="sp-meta">From {p.plugin} · {p.text.length} characters, pasted</div> : null}
     </>
   )
 

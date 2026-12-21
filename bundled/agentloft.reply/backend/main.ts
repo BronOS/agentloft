@@ -49,6 +49,9 @@ const oneLine = (title: string) =>
 
 /** A reply's time as the page and the picker show it: the system's own format. */
 /** The overlay's title: the tab's, as the person named it, else the agent's label. */
+/** The line typed after the notes: the person's own request, which the pasted notes are about. */
+const TYPED = 'These are my notes on your reply above; please address each one.'
+
 const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
 
 export default definePlugin({
@@ -227,7 +230,7 @@ export default definePlugin({
             // The tab's title as the person names it, when the agent's info has it (not for a guest's act).
             about: `About: ${s.label}'s ${which}${tab ? ` in the tab "${tab}"` : ''}`,
             // The text may go to another agent than the reply's: "your last reply" would be about the wrong one.
-            intro: `My notes on ${s.label}'s reply. Each note quotes the passage it is about.`,
+            intro: `My notes on ${s.label}'s reply.`,
             notes: list,
           })
         } catch (e) {
@@ -239,7 +242,8 @@ export default definePlugin({
           throw e
         }
         await sends.remember(request.id, { project: s.project, key: s.key, sent: list })
-        return text
+        // Typed after the pasted notes, so the agent reads the request as the person's own words.
+        return { text, typed: TYPED }
       })
     )
     ctx.views.onSendOutcome(VIEW, (outcome) => {

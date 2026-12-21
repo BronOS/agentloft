@@ -90,3 +90,7 @@
 .splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
 .splitb .more svg.al-i { width: 14px; height: 14px; }
 .splitb [aria-disabled='true'] { opacity: .55; cursor: default; }
+/* The line typed after the text, as the person's own words: read only, under the text it is about. */
+.sp-typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
+.sp-typed .cap { color: var(--al-fg-subtle); }
+.sp-typed q { quotes: '“' '”'; color: var(--al-fg); }

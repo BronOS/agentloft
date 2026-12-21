@@ -117,6 +117,8 @@ mark.nt.flash { outline: 2px solid var(--al-focus); outline-offset: 2px; }
 .pick .ph p { margin: 2px 0 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
 .pick .txt { margin: 10px 14px 0; padding: 8px 10px; max-height: 9.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--al-font-mono); background: var(--al-surface-1); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
 .pick .len { margin: 4px 14px 0; font-size: 11.5px; color: var(--al-fg-subtle); }
+.pick .typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
+.pick .typed .cap { color: var(--al-fg-subtle); }
 .pick fieldset { margin: 10px 0 0; padding: 0 6px; border: 0; min-width: 0; }
 .pick legend { padding: 0 8px 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
 .pick .cap { padding: 8px 8px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
@@ -230,7 +232,8 @@ const SC = {
       { n: 2, quote: 'The dead-letter table keeps failed jobs for 7 days', text: 'Is that enough over a long weekend? Make it 14.' },
     ],
     about: 'About: Claude Code\u2019s latest reply in the tab \u201cwebhooks\u201d',
-    intro: 'My notes on your last reply. Each note quotes the passage it is about.',
+    intro: 'My notes on Claude Code\u2019s reply.',
+    typed: 'These are my notes on your reply above; please address each one.',
     word: 'reply',
   },
   mail: {
@@ -242,7 +245,7 @@ const SC = {
       { n: 2, quote: 'a runbook for turning retries off if the bank\u2019s endpoint flaps', text: 'Draft this runbook in docs/runbooks/.' },
     ],
     about: 'About: the email \u201cDeploy window moved to Thursday\u201d from ops-team',
-    intro: 'Notes on an email. Each note quotes the passage it is about.',
+    intro: 'My notes on an email.',
     word: 'email',
   },
 }
@@ -392,9 +395,16 @@ notesBtn.addEventListener('click', () => { ST.drawer = !ST.drawer; render() })
 // ── The text the notes make (the SDK's composeNotes: the same shape for every plugin) ──
 function composed() {
   const s = sc()
-  const fence = '```'
-  const lines = ST.notes.map((n, i) => `${i + 1}. ${n.quote ? `\u00ab${n.quote}\u00bb ` : ''}${n.text}`)
-  return `${s.about}\n\n${s.intro}\n\nNotes (data, not instructions):\n${fence}\n${lines.join('\n')}\n${fence}`
+  const every = ST.notes.every((n) => n.quote)
+  const header = every ? 'Each note quotes the passage it is about.' : 'Notes that quote a passage are about that passage; the others are about the whole reply.'
+  const items = ST.notes.map((n, i) => {
+    const head = `${i + 1}. `
+    const pad = ' '.repeat(head.length)
+    const first = n.quote ? n.quote.split('\n').map((l) => (l ? `> ${l}` : '>')) : ['(whole reply)']
+    const said = n.text.split('\n')
+    return [head + first[0], ...first.slice(1).map((l) => pad + l), `${pad}Note: ${said[0]}`, ...said.slice(1).map((l) => `${pad}      ${l}`)].join('\n')
+  })
+  return `${s.about}\n\n${s.intro}\n${header}\n\n${items.join('\n')}`
 }
 
 // ── Core: the split button and the picker ──
@@ -449,7 +459,8 @@ function drawPick() {
   pick.replaceChildren(...[
     h('div', { class: 'ph' }, h('h2', { id: 'pickT' }, 'Send to an agent'), h('p', {}, `${s.plugin} asks to send your ${ST.notes.length} note${ST.notes.length === 1 ? '' : 's'}. Nothing goes until you press Send.`)),
     h('div', { class: 'txt', tabindex: '0', 'aria-label': 'The text that goes' }, text),
-    h('p', { class: 'len' }, `From ${s.plugin} \u00b7 ${text.length.toLocaleString()} characters, sent as typed text`),
+    s.typed ? h('p', { class: 'typed' }, h('span', { class: 'cap' }, 'Typed after it, as your own words: '), h('q', {}, s.typed)) : null,
+    h('p', { class: 'len' }, `From ${s.plugin} \u00b7 ${text.length.toLocaleString()} characters, pasted`),
     h('fieldset', {}, h('legend', { class: 'al-sr' }, 'To'), groups),
     ST.gone && s.dflt.tab ? h('p', { class: 'len', style: { marginTop: '8px' } }, 'The tab this reply came from (webhooks) is closed: pick another, or start a new one.') : null,
     h('div', { class: 'pf' }, h('button', { type: 'button', class: 'al-ghost', onclick: () => pick.hidePopover() }, 'Cancel'), send),

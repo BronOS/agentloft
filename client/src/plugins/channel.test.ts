@@ -152,6 +152,13 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'é'.repeat(32 * 1024 + 1) } })).toEqual({ t: 'refused', id: 3, error: { code: 'limited', reason: 'tooBig' } })
     const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 7 } })).toEqual(bad)
+    // The line typed after the text goes on to the window as the page gave it; one that is no text is bad.
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', typed: 'Please read it.' } })).toEqual({
+      t: 'act',
+      id: 3,
+      act: { kind: 'sendToAgent', text: 'hi', typed: 'Please read it.' },
+    })
+    expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', typed: 7 } })).toEqual(bad)
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: 'webhooks' } })).toEqual(bad)
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', to: -1 } })).toEqual(bad)
   })

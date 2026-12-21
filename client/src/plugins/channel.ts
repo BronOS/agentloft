@@ -54,7 +54,7 @@ export type ToPage =
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
-export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string } | { kind: 'sendToAgent'; text?: string; to?: number }
+export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string } | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
 
 /** An effect the daemon rules on and sends back to this window: every act but sending to an agent. */
 export type EffectAct = Exclude<Act, { kind: 'sendToAgent' }>
@@ -137,10 +137,17 @@ export function readPage(x: unknown): FromPage | null {
       }
       if (a.kind === 'sendToAgent') {
         if (a.text !== undefined && typeof a.text !== 'string') return bad
+        // The line typed after the text: its rules are the daemon's, which refuses the send for a bad one.
+        if (a.typed !== undefined && typeof a.typed !== 'string') return bad
         if (a.to !== undefined && !wireId(a.to)) return bad
         const text = a.text as string | undefined
         if (text !== undefined && (text.length > MAX_SEND || utf8.encode(text).length > MAX_SEND)) return tooBig
-        return { t: 'act', id, act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(a.to !== undefined ? { to: a.to as number } : {}) } }
+        const typed = a.typed as string | undefined
+        return {
+          t: 'act',
+          id,
+          act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(typed !== undefined ? { typed } : {}), ...(a.to !== undefined ? { to: a.to as number } : {}) },
+        }
       }
       return bad
     }
