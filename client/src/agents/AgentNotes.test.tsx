@@ -76,7 +76,7 @@ describe('agent notices', () => {
   })
 
   it('every reason the daemon gives has words, and one it does not know shows nothing', () => {
-    for (const why of ['noAdapter', 'replaying', 'adapterOff', 'adapterRestarting', 'adapterFailed', 'noStatusYet', 'resuming', 'resumeFailed', 'noSession', 'startFailed', 'guestStarted']) {
+    for (const why of ['noAdapter', 'replaying', 'adapterOff', 'adapterRestarting', 'adapterFailed', 'noStatusYet', 'resuming', 'resumeFailed', 'noSession', 'startFailed', 'guestStarted', 'deliveryNotStarted']) {
       const { container, unmount } = render(<AgentNotes {...base({ why })} />)
       expect(container.textContent, why).not.toBe('')
       unmount()
@@ -106,6 +106,19 @@ describe('agent notices', () => {
     render(<AgentNotes {...base({ queued: 1, why: 'waitingForDraft' })} />)
     expect(text()).toContain('1 text waits for webhooks: waiting for your draft')
     expect(text()).toContain('Enter or Ctrl-C')
+  })
+
+  it('a text the agent did not start on: press Enter in its tab, or Ctrl-C', () => {
+    render(<AgentNotes {...base({ why: 'deliveryNotStarted' })} />)
+    expect(text()).toContain('Claude Code did not start on the text')
+    expect(text()).toContain('Press Enter in webhooks to send it, or Ctrl-C to clear it.')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('texts waiting behind a text the agent did not start on wait for it, not for the person', () => {
+    render(<AgentNotes {...base({ queued: 2, why: 'deliveryNotStarted' })} />)
+    expect(text()).toContain('2 texts wait for webhooks: waiting for the text before them')
+    expect(text()).not.toContain('each when it waits for you')
   })
 
   it('texts waiting for the turn the person started say so', () => {
