@@ -221,18 +221,18 @@ fn csi(b: &[u8]) -> Token {
 }
 
 /// Whether the person's own turn holds the gate. After their submit, until a turn begun after it (an adapter's busy
-/// whose hook arrived later) has ended (a waiting that arrived after that busy); while no such turn has begun, until
+/// whose hook arrived later) has ended (a waiting reported after that busy); while no such turn has begun, until
 /// [`PERSON_TURN`] has passed since the submit or since a waiting that arrived after it, whichever came last. A report
 /// of an earlier turn (its Stop, replayed or late) never ends it.
 fn persons_turn(
     submit: Option<crate::agents::Submit>,
-    busy_at: Option<Instant>,
+    busy: Option<(Instant, bool)>,
     waiting_at: Option<Instant>,
     now: Instant,
 ) -> bool {
     let Some(s) = submit else { return false };
-    match busy_at.filter(|b| *b >= s.at) {
-        Some(began) => waiting_at.is_none_or(|w| w < began),
+    match busy.filter(|(began, _)| *began >= s.at) {
+        Some((_, ended)) => !ended,
         None => now.saturating_duration_since(waiting_at.map_or(s.at, |w| w.max(s.at))) < PERSON_TURN,
     }
 }
@@ -336,8 +336,10 @@ struct Tab {
     armed: bool,
     /// The adapter reported busy since the last delivery.
     busy_seen: bool,
-    /// When the hooks of the adapter's latest busy and latest waiting arrived (by the gate's clock when none is given).
-    busy_at: Option<Instant>,
+    /// The adapter's latest busy: when its hook arrived (by the gate's clock when none is given), and whether a waiting
+    /// was reported after it (its turn ended). Hooks are reported in the order they arrived.
+    busy: Option<(Instant, bool)>,
+    /// When the hook of the adapter's latest waiting arrived.
     waiting_at: Option<Instant>,
     queue: VecDeque<Waiting>,
     /// A tick is running for this tab.
@@ -620,14 +622,17 @@ impl Gate {
                     self.set_count(id, t.queue.len());
                     effects.push(Effect::Touch(id));
                 }
-                (t.run, t.armed, t.busy_seen, t.busy_at, t.waiting_at) = (run, true, false, None, None);
+                (t.run, t.armed, t.busy_seen, t.busy, t.waiting_at) = (run, true, false, None, None);
             }
             t.status = Some(eff.status);
             if eff.adapter_report {
                 match eff.status {
-                    AgentStatus::Busy => (t.busy_seen, t.busy_at) = (true, Some(at)),
+                    AgentStatus::Busy => (t.busy_seen, t.busy) = (true, Some((at, false))),
                     AgentStatus::Waiting => {
                         t.waiting_at = Some(at);
+                        if let Some((_, ended)) = t.busy.as_mut() {
+                            *ended = true;
+                        }
                         if t.busy_seen {
                             (t.armed, t.busy_seen) = (true, false);
                         }
@@ -670,7 +675,7 @@ impl Gate {
             if t.queue.front().map(|w| &w.id) != checked.as_ref() {
                 continue;
             }
-            let (busy_at, waiting_at) = (t.busy_at, t.waiting_at);
+            let (busy, waiting_at) = (t.busy, t.waiting_at);
             if let Some(next) = t.queue.front()
                 && t.status == Some(AgentStatus::Waiting)
                 && t.armed
@@ -679,7 +684,7 @@ impl Gate {
                 let bytes = paste(&next.text);
                 let mut hold = None;
                 let ok = |v: &GateView| {
-                    let turn = persons_turn(v.submit, busy_at, waiting_at, now);
+                    let turn = persons_turn(v.submit, busy, waiting_at, now);
                     hold = match (v.bracketed_paste, v.draft, turn) {
                         (true, true, _) => Some(AgentNote::WaitingForDraft),
                         (true, false, true) => Some(AgentNote::WaitingForTurn),
