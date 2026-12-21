@@ -53,7 +53,7 @@ async function sendPage(page: Page) {
   await palette.getByRole('option', { name: /Send page › Open the send page/ }).click()
   // The press starts the backend; its view opens as a tab of this project.
   await page.getByRole('tab', { name: /Send page/ }).click()
-  const box = page.locator('[data-placement]').filter({ has: page.locator('iframe[title*="Send page"]') }).first()
+  const box = page.locator('.vframe[data-placement]').filter({ has: page.locator('iframe[title*="Send page"]') }).first()
   await expect(box).toBeVisible()
   const placement = Number(await box.getAttribute('data-placement'))
   const v = viewFrame(page, placement)
