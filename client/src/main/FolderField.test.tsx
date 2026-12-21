@@ -110,6 +110,45 @@ describe('the folder field', () => {
     expect(field.value).toBe('~/Prototypes/')
   })
 
+  it('with the list closed by Esc, Tab moves on and fills in nothing hidden', async () => {
+    const { field } = rig(answer(['~/code']))
+    await pause()
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(fireEvent.keyDown(field, { key: 'Tab' })).toBe(true)
+    expect(field.value).toBe('~/')
+  })
+
+  it('an answer that still holds the active folder keeps it active: Enter takes it, not what was typed', async () => {
+    const answers: Record<string, (r: FolderList) => void> = {}
+    const list = (path: string) => new Promise<FolderList>((r) => (answers[path] = r))
+    const { field, submitted } = rig(list, '~/P')
+    await pause()
+    await act(async () => answers['~/P']!({ folders: ['~/Pictures', '~/Projects', '~/Prototypes'], more: false }))
+    fireEvent.change(field, { target: { value: '~/Pr' } })
+    // On the narrowed list, before the daemon's answer to "~/Pr".
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    expect(field.getAttribute('aria-activedescendant')).not.toBeNull()
+    await pause()
+    await act(async () => answers['~/Pr']!({ folders: ['~/Projects', '~/Prototypes'], more: false }))
+    expect(screen.getByRole('option', { selected: true }).textContent).toBe('Projects')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(field.value).toBe('~/Projects/')
+    expect(submitted).toEqual([])
+  })
+
+  it('an answer without the active folder leaves none active', async () => {
+    const answers: Record<string, (r: FolderList) => void> = {}
+    const list = (path: string) => new Promise<FolderList>((r) => (answers[path] = r))
+    const { field } = rig(list, '~/P')
+    await pause()
+    await act(async () => answers['~/P']!({ folders: ['~/Projects', '~/Prototypes'], more: false }))
+    fireEvent.change(field, { target: { value: '~/Pr' } })
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    await pause()
+    await act(async () => answers['~/Pr']!({ folders: ['~/Prototypes'], more: false }))
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
+  })
+
   it('Esc closes the list and goes no further; with the list closed, Esc is the dialog’s', async () => {
     const { field } = rig(answer(['~/code']))
     await pause()
