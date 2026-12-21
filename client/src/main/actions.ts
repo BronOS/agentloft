@@ -53,6 +53,8 @@ export interface Actions {
   /** Opens, hides or (without `open`) toggles a panel of this window. */
   panel(which: Zone, open?: boolean): void
   openProject(id: ProjectId, newWindow?: boolean): void
+  /** Shows a tab of any project: here when it is this window's project (or in a browser), else in its own window. */
+  showTab(project: ProjectId, terminal: number): void
 }
 
 /** The session's `call`, or a fake with its signature. */
@@ -74,6 +76,7 @@ export interface ActionDeps {
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
   openProject(id: ProjectId, newWindow: boolean): void
+  showTab(project: ProjectId, terminal: number): void
 }
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
@@ -331,16 +334,22 @@ export function createActions(d: ActionDeps): Actions {
     },
     panel: (which, open) => d.panel(which, open),
     openProject: (id, newWindow = false) => d.openProject(id, newWindow),
+    showTab: (project, terminal) => d.showTab(project, terminal),
   }
 }
 
-/** Opening a project. In the desktop app it opens in its own window, or brings that window forward if one is open,
- * and this window keeps its project; a window with no project yet shows it here, unless another window does. In a
- * browser there are no windows to open: this window goes to it. */
-export async function openOwn(id: ProjectId, here: ProjectId | null, go: (id: ProjectId) => void, b: Bridge | null = bridge): Promise<void> {
-  if (!b || id === here) return go(id)
-  if (here === null && !(await b.windows()).some((w) => !w.here && w.project === id)) return go(id)
-  await b.openProject(id)
+/** Opening a project, or one of its tabs. In the desktop app it opens in its own window, or brings that window forward
+ * if one is open (showing the tab there), and this window keeps its project; a window with no project yet shows it here,
+ * unless another window does. In a browser there are no windows to open: `show` shows it here. */
+export async function openOwn(
+  to: { project: ProjectId; terminal?: number },
+  here: ProjectId | null,
+  show: () => void,
+  b: Bridge | null = bridge,
+): Promise<void> {
+  if (!b || to.project === here) return show()
+  if (here === null && !(await b.windows()).some((w) => !w.here && w.project === to.project)) return show()
+  await b.openProject(to.project, to.terminal)
 }
 
 /** "Open in a new window": one more window onto the project, beside this one; in a browser, a new tab at its address. */

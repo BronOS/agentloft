@@ -2,6 +2,7 @@
 // typed, then Open: the project is added and opens in a window of its own, and the window it was opened from keeps its
 // project; so does picking another project from the menu's list. The presses are a person's: the button goes down, a
 // moment passes, and it comes up. The field's folder list is showing when they start, as it is when the dialog opens.
+// A tab of another project found by Search all tabs… is shown in that project's window too.
 
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -120,6 +121,40 @@ test("a project picked from the project menu's list opens in its own window, and
     await press(r.page, r.page.getByRole('menuitemradio', { name: /^webhooks/ }))
     await expect.poll(() => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')).toContain(`/p/${other}`)
     expect(r.app.windows()).toHaveLength(2)
+  } finally {
+    await r.done()
+  }
+})
+
+/** Search all tabs… for `title`, and a press on the hit. */
+async function searchAndPick(page: Page, title: string): Promise<void> {
+  await press(page, page.getByRole('button', { name: /^Project: harbor/ }))
+  await press(page, page.getByRole('menuitem', { name: 'Search all tabs…' }))
+  const find = page.getByRole('dialog', { name: 'Search tabs' })
+  await find.getByRole('combobox', { name: 'Search tabs' }).fill(title)
+  await press(page, find.getByRole('option', { name: new RegExp(title) }))
+  await expect(find).toBeHidden()
+}
+
+const focusedUrl = (r: Ready) => r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? '')
+
+test("a tab of another project found by Search all tabs… opens in that project's window, and this window stays", async () => {
+  const r = await ready()
+  try {
+    const other = (await r.local.call('project.add', { folder: r.chosen })).id
+    const tab = async (title: string) =>
+      (await r.local.call('terminal.open', { project: other, launch: { kind: 'command', argv: ['sleep', '600'] }, title, cols: 80, rows: 24 })).terminal
+    const [first, second] = [await tab('alpha-log'), await tab('beta-log')]
+    // No window shows the project: one opens on the tab.
+    await searchAndPick(r.page, 'beta-log')
+    await inItsOwnWindow(r, other, 'webhooks')
+    await expect.poll(() => focusedUrl(r)).toContain(`/p/${other}/t/${second}`)
+    // Its window is open: it comes forward and shows the tab; no third window.
+    await r.page.bringToFront()
+    await searchAndPick(r.page, 'alpha-log')
+    await expect.poll(() => focusedUrl(r)).toContain(`/p/${other}/t/${first}`)
+    expect(r.app.windows()).toHaveLength(2)
+    await expect(r.page).toHaveURL(new RegExp(`/p/${r.first}$`))
   } finally {
     await r.done()
   }

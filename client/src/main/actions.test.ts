@@ -75,6 +75,7 @@ function win(guests: GuestInfo[]) {
     opened: () => {},
     closed: () => {},
     openProject: () => {},
+    showTab: () => {},
   })
   return { actions, notices, asked }
 }
@@ -194,6 +195,7 @@ function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBe
     opened: () => {},
     closed: () => {},
     openProject: () => {},
+    showTab: () => {},
   })
   actions.close(ts.map((x) => x.terminal))
   return { asked: asked.length > 0, closed: closed.length > 0, here: ts.map((x) => closesSent.has(x.terminal)) }
@@ -222,6 +224,7 @@ function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?
     opened: () => {},
     closed: () => {},
     openProject: () => {},
+    showTab: () => {},
   })
   actions.closeView(7, o.asked ? { asked: true } : undefined)
   return { asked, closed: closed.length > 0 }
@@ -287,38 +290,45 @@ describe('closing one tab asks first', () => {
   })
 })
 
-/** A desktop app whose other windows show `others`; what it was asked to open, and where this window went. */
+/** A desktop app whose other windows show `others`; what it was asked to open, and what was shown here. */
 const app = (others: (string | null)[]) => {
-  const opened: string[] = []
-  const went: string[] = []
+  const opened: [string, number | undefined][] = []
+  const shown: string[] = []
   const windows: OpenWindow[] = [{ window: 1, project: null, here: true }, ...others.map((project, i) => ({ window: i + 2, project, here: false }))]
-  const bridge = { windows: async () => windows, openProject: async (id: string) => void opened.push(id) } as unknown as Bridge
-  return { bridge, opened, went, go: (id: string) => void went.push(id) }
+  const bridge = { windows: async () => windows, openProject: async (id: string, terminal?: number) => void opened.push([id, terminal]) } as unknown as Bridge
+  return { bridge, opened, shown, show: (what: string) => () => void shown.push(what) }
 }
 
 describe('opening a project', () => {
   it('in the desktop app opens it in its own window, and this window keeps its project', async () => {
     const a = app([])
-    await openOwn('p2', 'p1', a.go, a.bridge)
-    expect([a.opened, a.went]).toEqual([['p2'], []])
+    await openOwn({ project: 'p2' }, 'p1', a.show('p2'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p2', undefined]], []])
   })
 
   it("picking this window's own project stays here", async () => {
     const a = app([])
-    await openOwn('p1', 'p1', a.go, a.bridge)
-    expect([a.opened, a.went]).toEqual([[], ['p1']])
+    await openOwn({ project: 'p1' }, 'p1', a.show('p1'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[], ['p1']])
   })
 
   it('a window with no project shows it, unless another window does', async () => {
     const a = app(['p3'])
-    await openOwn('p2', null, a.go, a.bridge)
-    await openOwn('p3', null, a.go, a.bridge)
-    expect([a.opened, a.went]).toEqual([['p3'], ['p2']])
+    await openOwn({ project: 'p2' }, null, a.show('p2'), a.bridge)
+    await openOwn({ project: 'p3' }, null, a.show('p3'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p3', undefined]], ['p2']])
   })
 
   it('in a browser this window goes to it', async () => {
     const a = app([])
-    await openOwn('p2', 'p1', a.go, null)
-    expect([a.opened, a.went]).toEqual([[], ['p2']])
+    await openOwn({ project: 'p2' }, 'p1', a.show('p2'), null)
+    expect([a.opened, a.shown]).toEqual([[], ['p2']])
+  })
+
+  it("a tab of another project is shown in that project's window; one of this project's, here", async () => {
+    const a = app(['p2'])
+    await openOwn({ project: 'p2', terminal: 7 }, 'p1', a.show('p2 t7'), a.bridge)
+    await openOwn({ project: 'p1', terminal: 3 }, 'p1', a.show('p1 t3'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p2', 7]], ['p1 t3']])
   })
 })

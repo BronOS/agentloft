@@ -28,7 +28,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', fullScreen: 'agentloft:fullScreen', progress: 'agentloft-first-run:progress' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', fullScreen: 'agentloft:fullScreen', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -69,6 +69,11 @@ export function linkTarget(url: string): string | null {
 /** A project id as the daemon mints them. */
 export function projectId(v: unknown): v is ProjectId {
   return typeof v === 'string' && PROJECT.test(v)
+}
+
+/** A terminal's id: a whole number from 1 to 2^32 - 1, as the daemon gives them. */
+export function terminalId(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 0xffff_ffff
 }
 
 /** What `confirmWiden` may ask for: exactly `{ kind: 'pair' }` or `{ kind: 'invite', project }`. */
@@ -128,6 +133,10 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return what ? [what] : null
     }
     case 'openProject':
+      // The preload adds whether the person's click or key is behind it, then the tab to show, or null.
+      return args.length === 3 && projectId(args[0]) && typeof args[1] === 'boolean' && (args[2] === null || terminalId(args[2]))
+        ? [args[0], args[1], args[2]]
+        : null
     case 'openWindow':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null

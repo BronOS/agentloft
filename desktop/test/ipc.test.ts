@@ -95,9 +95,12 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
-  assert.deepEqual(argsOf('openProject', ['p1', true]), ['p1', true])
+  assert.deepEqual(argsOf('openProject', ['p1', true, null]), ['p1', true, null])
+  assert.deepEqual(argsOf('openProject', ['p1', true, 7]), ['p1', true, 7], 'with the tab to show')
+  assert.equal(argsOf('openProject', ['p1', true]), null, 'the preload always says which tab, or none')
   assert.equal(argsOf('openProject', ['p1']), null, 'the preload always says whether a click is behind it')
-  assert.equal(argsOf('openProject', ['p 1']), null)
+  assert.equal(argsOf('openProject', ['p 1', true, null]), null)
+  for (const t of [0, -1, 1.5, 2 ** 32, '7']) assert.equal(argsOf('openProject', ['p1', true, t]), null, `terminal ${String(t)}`)
   assert.deepEqual(argsOf('openWindow', ['p1', false]), ['p1', false])
   assert.equal(argsOf('openWindow', ['p1', 'yes']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])

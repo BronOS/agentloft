@@ -2,6 +2,7 @@
 // actions), and each part draws in a file of its own: the bar, the centre, the panels, the overlays and the dialogs.
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
@@ -184,11 +185,25 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     },
     openProject: (id: ProjectId, newWindow: boolean) => {
       if (newWindow) return projectWindow(id)
-      openOwn(id, now.current.project?.id ?? null, now.current.go).catch((e: unknown) => notice(`The project did not open: ${why(e)}`, { error: true }))
+      openOwn({ project: id }, now.current.project?.id ?? null, () => now.current.go(id)).catch((e: unknown) => notice(`The project did not open: ${why(e)}`, { error: true }))
     },
+    showTab: (id: ProjectId, terminal: number) =>
+      void openOwn({ project: id, terminal }, now.current.project?.id ?? null, () => now.current.pick(id, terminal)).catch((e: unknown) =>
+        notice(`The tab was not shown: ${why(e)}`, { error: true }),
+      ),
   }
   // oxlint-disable-next-line react/refs -- the deps read the refs when an action runs, never while drawing
   const [actions] = useState<Actions>(() => createActions(deps))
+
+  // Another window showed one of this project's tabs here (Search all tabs…): main brought this window forward.
+  useEffect(
+    () =>
+      bridge?.onShow((terminal) => {
+        const p = now.current.project
+        if (p && (now.current.model.tabs[p.id] ?? []).some((t) => t.terminal === terminal)) now.current.pick(p.id, terminal)
+      }),
+    [],
+  )
 
   // The tab on screen went away without a close from here (its program exited and the tab closes then, or another
   // window closed it): the next tab below, else above, is shown in its place. The keys are the focus controller's: they

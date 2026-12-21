@@ -20,12 +20,15 @@ export interface Bridge {
   /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
    * link loses its query). */
   openLink(url: string): Promise<void>
-  /** Brings the project's window to the front, opening one when there is none. */
-  openProject(id: ProjectId): Promise<void>
+  /** Brings the project's window to the front, opening one when there is none; with `terminal`, showing that tab of the
+   * project. */
+  openProject(id: ProjectId, terminal?: number): Promise<void>
   /** Opens one more window onto the project, beside any it has already ("Open in a new window"). */
   openWindow(id: ProjectId): Promise<void>
   windows(): Promise<OpenWindow[]>
   onWindows(cb: (w: OpenWindow[]) => void): () => void
+  /** Another window opened one of this window's project's tabs here: the page shows it. */
+  onShow(cb: (terminal: number) => void): () => void
   quit(): Promise<void>
   /** A command chosen in the app's menu. */
   onCommand(cb: (id: CommandId) => void): () => void
