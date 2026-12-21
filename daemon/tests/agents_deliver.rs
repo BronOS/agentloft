@@ -165,6 +165,31 @@ async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
     d.stop();
 }
 
+/// An agent whose adapter is turned off in its own project is no agent to send to, though the adapter is on in another.
+#[tokio::test]
+async fn an_adapter_off_in_the_agent_s_project_makes_it_no_agent() {
+    let folder = Folder::new("gate-adapter-off");
+    let (mut d, mut owner, terminal, project) = waiting_agent(&folder).await;
+    let other_dir = folder.0.join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let other = owner.call("project.add", json!({"folder": other_dir})).await;
+    let other = other["result"]["id"].as_str().unwrap_or_else(|| panic!("{other}")).to_string();
+    for (p, on) in [(&other, true), (&project, false)] {
+        let set = owner.call("plugin.enable", json!({"plugin": "test.agent", "project": p, "on": on})).await;
+        assert!(set.get("result").is_some(), "{set}");
+    }
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "to no agent"})).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !outcomes(&owner).iter().any(|o| o["send"] == id.as_str()) {
+        owner.drain(Duration::from_millis(200)).await;
+    }
+    let got = outcomes(&owner).into_iter().find(|o| o["send"] == id.as_str());
+    let got = got.map(|o| (o["outcome"].clone(), o["reason"].clone()));
+    assert_eq!(got, Some((json!("refused"), json!("notAnAgent"))));
+    d.stop();
+}
+
 /// The first thing the daemon's gate hears is the agent needing the person: a text sent then waits, the person's
 /// key answers the prompt and makes no draft, and the text goes in once the agent waits again. No send came before
 /// this one, in any tab.

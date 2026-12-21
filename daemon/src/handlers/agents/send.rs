@@ -184,7 +184,8 @@ impl GatePorts for StatePorts {
         }
         let claim = self.records.claim(id)?;
         let adapter = self.hub.registry.record(&claim.adapter)?;
-        if adapter.on.is_empty() {
+        // On in the terminal's own project: on elsewhere only, the agent here has no adapter.
+        if !adapter.on.contains(&live.project) {
             return None;
         }
         let refuses = adapter.manifest.contributes.agent.as_ref()?.refuses.clone();
