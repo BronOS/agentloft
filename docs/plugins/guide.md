@@ -81,19 +81,19 @@ The conventions of `ctx`:
 - **Everything you register ends at stop**: handlers, watches, holds and handles. Dispose a registration earlier to end
   it sooner.
 - **Ids are opaque**: compare, store and pass them back; never parse or build one. Timestamps are ISO 8601.
-
-**Who asked.** Every handler gets a `From` (the person, a guest, an agent's `aloft`, another plugin), set by the
-daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its
-cause, so the daemon can treat a click-driven `links.open` as the person's. **The cause ends when the handler
-answers**: work it leaves behind (a timer, a promise, a listener that fires later) acts as the plugin itself, with
-the plugin's own grants, and `ctx.origin()` there is `null`. **A guest's call ends outright**: work left behind by a
-call a guest caused (theirs, or another plugin's made for them) has its `ctx` calls rejected with `cancelled` (reason
-`callEnded`), so a guest's act never reaches the plugin's own grants, and `ctx.timers.every` in a guest's call is refused
-(`refused`, reason `guestCause`): a guest's act cannot keep a timer. Do what was asked before you return. Once a
-call is aborted (its caller cancelled, or its deadline passed), the handler's further `ctx` calls reject with
-`cancelled`. `ctx.origin()` returns the handler's `From`, or `null` for the plugin's own work. A service call another plugin makes for a guest arrives with that plugin as the
-principal and `from.guest` set to the guest's access: your calls for it are narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it
-is no fence against a hostile one, and the daemon never trusts it for access.
+ **Who asked.** Every handler gets a `From` (the person, a guest, an agent's `aloft`, another plugin), set by the
+daemon. While a handler runs, every `ctx` call it makes, across `await`, timers and promise chains, carries its cause,
+so the daemon can treat a click-driven `links.open` as the person's. **The cause ends when the handler answers**: work
+it leaves behind (a timer, a promise, a listener that fires later) acts as the plugin itself, with the plugin's own
+grants, and `ctx.origin()` there is `null`. **A guest's call ends outright**: work left behind by a call a guest caused
+(theirs, or another plugin's made for them) has its `ctx` calls rejected with `cancelled` (reason `callEnded`), so a
+guest's act never reaches the plugin's own grants, and `ctx.timers.every` in a guest's call is refused (`refused`,
+reason `guestCause`): a guest's act cannot keep a timer. Do what was asked before you return. Once a call is aborted
+(its caller cancelled, or its deadline passed), the handler's further `ctx` calls reject with `cancelled`.
+`ctx.origin()` returns the handler's `From`, or `null` for the plugin's own work. A service call another plugin makes
+for a guest arrives with that plugin as the principal and `from.guest` set to the guest's access: your calls for it are
+narrowed as for that guest. **This is cooperative**: it helps a well-meaning plugin act as the person asked; it is no
+fence against a hostile one, and the daemon never trusts it for access.
 
 **Open enums.** Types marked `@open` (`Principal`, `StopReason`, `ActionTarget`, `CloseHow`, …) may gain members in a
 minor version. Always handle the unknown case:
@@ -129,9 +129,9 @@ const state = await view.request({ q: 'state' })
   with `view.request`. The page fetches only its own blobs, never another site.
 - **Messages**: `post` and `request` go to the backend's `ctx.views.onMessage`, each with a deadline (10 s by default,
   60 s at most). What the handler returns answers the `request`; a `post` resolves once the message is delivered and
-  rejects with the daemon's refusal (the page gone, the backend down, a limit). At most 1 MiB; a top-level key starting with `$` is core's and refused. Before the
-  window connects the page, up to 256 messages or 4 MiB wait; past that a post is refused. Messages from the backend
-  that arrive before your first `onMessage` are kept for it.
+  rejects with the daemon's refusal (the page gone, the backend down, a limit). At most 1 MiB; a top-level key starting
+  with `$` is core's and refused. Before the window connects the page, up to 256 messages or 4 MiB wait; past that a
+  post is refused. Messages from the backend that arrive before your first `onMessage` are kept for it.
 - **Backend down**: while it restarts, `view.backend` is `down` and posts reject with `unavailable`; `onReconnect`
   fires when it is back. The page is not reloaded: its state is its own.
 - **Guests**: `view.params` is `undefined` in a guest's window, always. Have the backend tell the page what it needs,
@@ -153,12 +153,13 @@ const state = await view.request({ q: 'state' })
   only on the person's click there.
 - **Bytes**: `view.blobs.put` uploads up to 64 MiB for the backend's `ctx.blobs.get`; `view.blobUrl(ref)` is a URL an
   `<img>` can show.
-- **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they
-  pick the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
-  (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the text reaches the backend (`ctx.views.onSendOutcome`, else
-  `ctx.agents.onSendOutcome`; see Agents), never the page's promise. Without `text`, the daemon asks the backend's
-  `ctx.views.onSendText(view, …)` for it, under a send id it minted, and the popover shows it read only. `to` only
-  picks the first agent shown; one the person cannot pick is ignored.
+- **Send to agent**: `view.sendToAgent({ text?, to? })` opens the person's own "Send to agent" popover, where they pick
+  the agent and press Send. It resolves when they press it and rejects `cancelled` when they close the popover
+  (`limited` past 5 opens a minute, or for a text over 64 KiB, what the daemon takes in one send). What became of the
+  text reaches the backend (`ctx.views.onSendOutcome`, else `ctx.agents.onSendOutcome`; see Agents), never the page's
+  promise. Without `text`, the daemon asks the backend's `ctx.views.onSendText(view, …)` for it, under a send id it
+  minted, and the popover shows it read only. `to` only picks the first agent shown; one the person cannot pick is
+  ignored.
 
 ## Agents
 
@@ -254,13 +255,17 @@ export default definePlugin({
   optionally `env`, `sessionId`, `title` and `homeFiles`. The input names the project, folder, terminal, `model`,
   `effort`, `isolated`, `skills` (a folder to give the CLI, absent when isolated or empty), `home` (the folder core is
   about to build) and `hook`, the argv of `aloft hook`: wire your CLI's hooks to run it with the event name appended,
-  each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the CLI runs hooks
-  through one. A resume is never told a model or an effort. Core refuses, naming what it refused: a program not in
-  `run`; more than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set (`PATH`, `LD_*`,
-  `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused anywhere: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config` setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too); a session id that is
-  not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the store or a log.
-  Core adds `PATH` (`<data>/bin`, which holds only agentloft's own `aloft`, then the login shell's), the home's
-  variable and the terminal's token.
+  each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the CLI runs hooks through
+  one. A resume is never told a model or an effort. Core refuses, naming what it refused: a program not in `run`; more
+  than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set (`PATH`, `LD_*`, `DYLD_*`,
+  `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused anywhere:
+  `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`,
+  `--yolo` and `--allow-dangerously-skip-permissions`; `--permission-mode bypassPermissions`, `--sandbox`/`-s
+  danger-full-access` and `--ask-for-approval`/`-a never` (the value next to it, after `=` or joined); `-c`/`--config`
+  setting `sandbox_mode` to `danger-full-access` or `approval_policy` to `never` (quoted or not, a profile's too); a
+  session id that is not `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. Your env goes to the agent's terminal only, never to the
+  store or a log. Core adds `PATH` (`<data>/bin`, which holds only agentloft's own `aloft`, then the login shell's), the
+  home's variable and the terminal's token.
 - **`onHook`** gets `{ event, payload?, cut?, terminal, sessionId?, project }` and answers `{ status?, sessionId?,
   title? }`, in 1.5 s; a throw or a timeout answers nothing. Report only `busy`, `waiting` or `needsYou`: `starting`,
   `exited` and `unknown` are core's. There is no text in the answer, and `aloft hook` prints nothing, so a hook is never
@@ -318,6 +323,6 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
 ## Versions
 
 Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
-`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and a released version never
-disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev release `1.0.0-dev`,
-which may still change.
+`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and
+a released version never disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev
+release `1.0.0-dev`, which may still change.
