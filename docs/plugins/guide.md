@@ -174,18 +174,19 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 ```
 
 - **`list` and `watch`** show the agents in the projects the plugin reaches: agent, label, mark, model, effort,
-  status, how many texts wait, and whether it is isolated. Never a session id.
+  status, how many texts wait, whether it is isolated, and its tab's title as the person's windows show it (a rename
+  is seen), so you can name the tab without `terminals.read`. Never a session id.
 - **Statuses** are `starting`, `busy`, `waiting`, `needsYou`, `exited` and `unknown`, and the list may grow: read a
   status you do not know as `unknown`.
 - **A send goes through core's gate.** It goes in only while the agent is `waiting`, its prompt holds no text the person
-  is typing (their answer to a `needsYou` does not count), no turn the person started with their own submit is still
-  to begin or end (a submit that starts no turn holds it 3 s at most), and its terminal takes a bracketed
-  paste; until then it waits, at most 16 texts a terminal from every sender together. It is refused at once when the
-  terminal is not an agent you reach (`notAnAgent`, the one answer for unknown, unreachable and unclaimed), when its
-  first character after spaces is `/`, `!`, `#`, `&` or one the adapter adds (`prefix`), when it holds a control
-  character other than tab, LF and CR (`control`), or when it is over 64 KiB, the queue is full or the plugin sent 30 in
-  the last minute, refusals counted (`limited`). An empty text is `badParams`. `send` rejects only when the call itself
-  fails: a refusal is an outcome, with an id like any other.
+  is typing (their answer to a `needsYou` does not count), no turn the person started with their own submit is still to
+  begin or end (a submit that starts no turn holds it 3 s at most), and its terminal takes a bracketed paste; until then
+  it waits, at most 16 texts a terminal from every sender together. It is refused at once when the terminal is not an
+  agent you reach (`notAnAgent`, the one answer for unknown, unreachable and unclaimed), when its first character after
+  spaces is `/`, `!`, `#`, `&` or one the adapter adds (`prefix`), when it holds a control character other than tab, LF
+  and CR (`control`), or when it is over 64 KiB, the queue is full or the plugin sent 30 in the last minute, refusals
+  counted (`limited`). An empty text is `badParams`. `send` rejects only when the call itself fails: a refusal is an
+  outcome, with an id like any other.
 - **Dropped** texts say why: `closed` (the tab closed or the program ended), `cleared` (the person cleared the queue),
   `cancelled` (`handle.cancel()` or the person's "Don't send"), `adapterOff` (the agent's adapter was turned off),
   `senderGone` (your plugin was turned off or lost `agents.send`).
@@ -218,6 +219,9 @@ await view.setSendTo(null) // no default: the button goes
 - `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model its
   adapter lists, or the agent's own default) in the view's project. When that tab has closed, the button opens the
   picker instead.
+- A send from a view in an overlay that its agent takes at once (the agent waiting, no draft of the person's) closes
+  the overlay and shows the agent's tab: the person's work there is done. A text that has to wait leaves the overlay
+  open.
 - Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
   one is checked as at a first open and replaces the default; left out, the default stays.
 - `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
