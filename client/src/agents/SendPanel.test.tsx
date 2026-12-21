@@ -133,6 +133,15 @@ describe('the outcome', () => {
     expect(s).not.toContain('is working')
   })
 
+  it('held for the person’s own turn, it says so', () => {
+    const turn = { ...targets[1]!, why: 'waitingForTurn' }
+    render(<SendPanel {...sent} sent={turn} targets={[turn]} outcome={{ kind: 'waiting' }} />)
+    const s = screen.getByRole('status').textContent
+    expect(s).toContain('Waiting for your turn in rate limiter')
+    expect(s).toContain('You just sent rate limiter something. The text goes in once the turn it starts has ended.')
+    expect(s).not.toContain('about to take it')
+  })
+
   it('waiting for its turn while the agent waits too: never “is working”', () => {
     render(<SendPanel {...sent} sent={targets[1]!} targets={[targets[1]!]} outcome={{ kind: 'waiting' }} />)
     expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is about to take it')
