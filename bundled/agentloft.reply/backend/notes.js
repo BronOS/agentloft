@@ -27,6 +27,10 @@ export const INDEX = 'notes-index'
  */
 const clean = (s) => s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
 
+/** Whether two notes are one: the same time, text and quote. */
+const same = (/** @type {Partial<Note>} */ a, /** @type {Partial<Note>} */ b) =>
+  a.at === b.at && a.text === b.text && (a.quote ?? '') === (b.quote ?? '')
+
 /** The key of one reply's notes. */
 export const noteKey = (terminal, turnId) => `notes:${terminal}:${turnId}`
 
@@ -76,13 +80,22 @@ export class Notes {
     })
   }
 
-  /** @returns {Promise<Note[]>} */
-  remove(project, key, index) {
+  /**
+   * Removes one note, named by what it is (its time, text and quote), never by its place: another window may have
+   * changed the list. One already gone leaves the rest as they are.
+   * @param {unknown} named @returns {Promise<Note[]>}
+   */
+  remove(project, key, named) {
+    const note = /** @type {{ at?: unknown, text?: unknown, quote?: unknown } | null} */ (named)
+    if (typeof note?.at !== 'string' || typeof note.text !== 'string') {
+      return Promise.reject(fail('badParams', 'A note is named by its time and text.'))
+    }
     return this.#one(project, async () => {
       const s = this.store(project)
       const list = await this.#read(s, key)
-      if (!Number.isInteger(index) || index < 0 || index >= list.length) throw fail('badParams', 'That note is not there.')
-      const next = list.filter((_, i) => i !== index)
+      const i = list.findIndex((n) => same(n, note))
+      if (i < 0) return list
+      const next = list.filter((_, j) => j !== i)
       await this.#write(s, key, next)
       return next
     })
@@ -94,8 +107,6 @@ export class Notes {
    * @param {readonly Note[]} sent @returns {Promise<Note[]>}
    */
   drop(project, key, sent) {
-    const same = (/** @type {Note} */ a, /** @type {Note} */ b) =>
-      a.at === b.at && a.text === b.text && (a.quote ?? '') === (b.quote ?? '')
     return this.#one(project, async () => {
       const s = this.store(project)
       const gone = [...sent]

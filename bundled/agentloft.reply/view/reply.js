@@ -122,7 +122,9 @@ function drawNotes() {
     ...notes.map((n, i) => {
       const number = String(i + 1)
       const remove = el('button', { type: 'button', class: 'al-ghost al-small al-icon', 'aria-label': `Remove note ${number}`, title: 'Remove' }, icon('close'))
-      remove.addEventListener('click', () => void change({ notes: 'remove', index: i }, `Note ${number} removed`))
+      // The note as this page shows it, not its place: another window may have changed the list.
+      const note = { at: n.at, text: n.text, ...(n.quote ? { quote: n.quote } : {}) }
+      remove.addEventListener('click', () => void change({ notes: 'remove', note }, `Note ${number} removed`))
       let quote
       if (!n.quote) quote = el('p', { class: 'q whole' }, 'On the whole reply')
       else if (found[i]) {

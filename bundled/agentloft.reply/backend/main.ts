@@ -135,7 +135,7 @@ export default definePlugin({
         if (message.notes === 'add') {
           return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text })
         }
-        if (message.notes === 'remove') return notes.remove(s.project, s.key, message.index)
+        if (message.notes === 'remove') return notes.remove(s.project, s.key, message.note)
         throw new AgentloftError('badParams', 'notes is one of get, add, remove')
       })
       tell(s.key, list)

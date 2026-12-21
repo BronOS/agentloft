@@ -221,7 +221,7 @@ Deno.test({
       '```',
     ].join('\n')
     assert(text === want, `text: ${text}`)
-    const removed = await f.on.message({ notes: 'remove', index: 0 }, page)
+    const removed = await f.on.message({ notes: 'remove', note: after.notes[0] }, page)
     assert(removed.notes.length === 1 && removed.notes[0].text === 'And add a test.', JSON.stringify(removed))
   },
 })
