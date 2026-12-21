@@ -18,7 +18,6 @@ let daemon: Daemon
 let owner: Client
 let project: ProjectId
 let shell: TerminalId
-let agent: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
@@ -31,7 +30,7 @@ test.beforeAll(async () => {
   await linkAndApprove(daemon, dir, [project])
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), [project])
   await owner.call('plugin.settings.grant', { plugin: 'test.agent', key: 'agent', value: STAND_IN })
-  agent = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'rate limiter', cols: 100, rows: 30 })).terminal
+  await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'rate limiter', cols: 100, rows: 30 })
 })
 test.afterAll(() => daemon?.stop())
 test.beforeEach(async ({ context, page }) => {
@@ -83,16 +82,12 @@ test('a new-tab default: pressing it opens a new QA tab, queued then delivered',
 
 test('a default tab that is closed: the main part reads Send to… and opens the picker with nothing checked', async ({ page }) => {
   const gone = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'doomed', cols: 100, rows: 30 })).terminal
-  // The page follows the first running qa agent: close the others' precedence by closing 'rate limiter' last.
-  await owner.call('terminal.close', { terminal: agent })
-  try {
-    const ovl = await run(page, /Send page › Show the page for the agent's tab/, 'for the agent', /doomed/)
-    await owner.call('terminal.close', { terminal: gone })
-    await ovl.getByRole('button', { name: 'Send to…' }).click()
-    const pop = page.getByRole('dialog', { name: 'Send to an agent' })
-    await expect(pop).toBeVisible()
-    await expect(pop.getByRole('radio', { checked: true })).toHaveCount(0)
-  } finally {
-    agent = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'rate limiter', cols: 100, rows: 30 })).terminal
-  }
+  // The page follows the newest QA agent: this one.
+  const ovl = await run(page, /Send page › Show the page for the agent's tab/, 'for the agent', /doomed/)
+  await expect(ovl.getByRole('button', { name: 'Send to doomed' })).toBeVisible()
+  await owner.call('terminal.close', { terminal: gone })
+  await ovl.getByRole('button', { name: 'Send to…' }).click()
+  const pop = page.getByRole('dialog', { name: 'Send to an agent' })
+  await expect(pop).toBeVisible()
+  await expect(pop.getByRole('radio', { checked: true })).toHaveCount(0)
 })

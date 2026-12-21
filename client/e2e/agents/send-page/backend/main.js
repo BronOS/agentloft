@@ -13,9 +13,10 @@ export default definePlugin({
       await ctx.views.open({ view: 'page', host: 'overlay', key: 'mail', focus: 'take', sendTo: { newTab: { agent: 'qa' } }, ...(from.client ? { client: from.client } : {}) })
     })
     ctx.actions.on('follow', async (_target, from) => {
-      const running = (await ctx.agents.list({ project: from.project })).find((a) => a.agent === 'qa')
+      // The newest QA agent, and a page of its own: a test's earlier page follows the agent it was opened for.
+      const running = (await ctx.agents.list({ project: from.project })).filter((a) => a.agent === 'qa').toSorted((a, b) => b.terminal - a.terminal)[0]
       if (!running) return
-      await ctx.views.open({ view: 'page', host: 'overlay', key: 'follow', focus: 'take', sendTo: { terminal: running.terminal }, ...(from.client ? { client: from.client } : {}) })
+      await ctx.views.open({ view: 'page', host: 'overlay', key: `follow-${running.terminal}`, focus: 'take', sendTo: { terminal: running.terminal }, ...(from.client ? { client: from.client } : {}) })
     })
     ctx.views.onSendText('page', () => 'text from the backend')
   },

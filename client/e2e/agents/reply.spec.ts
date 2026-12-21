@@ -125,9 +125,10 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   await reply.locator('p').first().click({ clickCount: 3 })
   await v.page.getByRole('button', { name: 'Note', exact: true }).click()
   await v.page.getByRole('textbox', { name: 'Your note' }).fill('Use a smaller refill.')
-  await v.page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
   await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
-  await box.getByRole('button', { name: 'Send to annotated' }).click()
+  // The header with the view's Send to is the overlay's, around the frame.
+  await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: 'Send to annotated' }).click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
   await expect(v.page.getByRole('button', { name: 'Notes', exact: true })).toBeVisible({ timeout: 10_000 })
 })
