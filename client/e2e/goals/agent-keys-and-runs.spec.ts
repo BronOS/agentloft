@@ -1,6 +1,6 @@
 // An agent tab as a person uses it, with the bundled Claude Code and Codex adapters over the stand-in:
-// - which keys hold a sent text as a draft (printable text and a paste do; Enter, Ctrl-C and Ctrl-U clear it; Esc,
-//   arrows and function keys leave it), and that keys answering a permission ask never make one;
+// - which keys hold a sent text as a draft (printable text and a paste do; Enter and Ctrl-C clear it; Esc, arrows,
+//   function keys and Ctrl-U leave it), and that keys answering a permission ask never make one;
 // - every terminal finds agentloft's own `aloft` first on its PATH, and only `aloft`;
 // - an exited agent run that had a session offers Run again (resumes) and Start a new session (fresh), after a clean
 //   exit too; a shell offers only Run again;
@@ -171,7 +171,7 @@ test.describe('which keys make a draft', () => {
     await delivered(id, session, 'after keys that insert nothing')
   })
 
-  test('typed text holds a send; Esc and arrows keep it held; Ctrl-U lets it go', async ({ context, page }) => {
+  test('typed text holds a send; Esc, arrows and Ctrl-U keep it held; Ctrl-C lets it go', async ({ context, page }) => {
     await signInTrusted(context, page, daemon)
     const { t, session } = await opened(page, 'claude', 'typed draft')
     await page.keyboard.type('half a thought')
@@ -181,7 +181,10 @@ test.describe('which keys make a draft', () => {
     await shot(page, 'draft-held')
     for (const key of ['Escape', 'ArrowLeft', 'F2']) await page.keyboard.press(key)
     await stillHeld(t, id, session, 'after a typed draft', 500)
+    // Ctrl-U clears only to the line's start in a CLI, so the draft may remain: it holds the text too.
     await page.keyboard.press('Control+u')
+    await stillHeld(t, id, session, 'after a typed draft', 500)
+    await page.keyboard.press('Control+c')
     await delivered(id, session, 'after a typed draft')
   })
 
