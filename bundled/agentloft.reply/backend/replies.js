@@ -7,7 +7,7 @@
 /**
  * @typedef {any} Id
  * @typedef {{ markdown: string, at: string, turnId: string }} Reply
- * @typedef {{ terminal: Id, project: Id, agent: string, label: string, status: string, model?: string }} Agent
+ * @typedef {{ terminal: Id, project: Id, agent: string, label: string, status: string, model?: string, title?: string }} Agent
  * @typedef {{ id: string, replies: boolean }} Kind
  * @typedef {{
  *   latestReply(terminal: Id): Promise<Reply | null>,
@@ -142,14 +142,14 @@ export class Replies {
    * The reply a window's page of a view shows: the one it was last given, of the view's own terminal. Its notes are
    * that reply's, whatever the page names. With no window known, the reply last given to any of the view's pages.
    * @param {Id} placement @param {number} [client]
-   * @returns {{ terminal: Id, project: Id, turnId: string, label: string } | null}
+   * @returns {{ terminal: Id, project: Id, turnId: string, label: string, title?: string } | null}
    */
   shownAt(placement, client) {
     const t = this.views.get(placement)
     const a = this.#agentOf(t)
     const turnId = client === undefined ? this.last.get(placement) : this.given.get(placement)?.get(String(client))
     if (!a || turnId === undefined) return null
-    return { terminal: t, project: a.project, turnId, label: a.label }
+    return { terminal: t, project: a.project, turnId, label: a.label, ...(a.title ? { title: a.title } : {}) }
   }
 
   /**
