@@ -97,7 +97,10 @@ type Outgoing =
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
-  /** An act past its deadline: the window drops it (closes its popover or notice), so it never goes through after. */
+  /**
+   * An act past its deadline: the window drops it (closes a Send to agent popover still open), so it never goes
+   * through after.
+   */
   | { t: 'cancel'; id: number }
 
 /** What the window does for the page: open a link, copy text, or open the "Send to agent" popover. */
