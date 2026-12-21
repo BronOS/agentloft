@@ -453,6 +453,28 @@ fn a_process_start_time_is_read() {
     assert_eq!(process_start(u32::MAX - 1), None);
 }
 
+/// On macOS a pid held by another user's process gives no start time: that process is unknown, never taken for gone, so
+/// an earlier run's leader kept at that pid is left. A pid no process has is gone.
+#[cfg(target_os = "macos")]
+#[test]
+fn another_user_s_process_is_unknown_and_left() {
+    // Process 1 (launchd) is the system's: this user cannot read it.
+    assert!(matches!(probe(1), Started::Unknown), "another user's process is unknown");
+    assert!(matches!(probe(std::process::id()), Started::At(_)), "this process");
+    let mut ended = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = ended.id();
+    ended.wait().unwrap();
+    assert!(matches!(probe(pid), Started::Gone), "a pid with no process");
+    let killed = std::cell::Cell::new(false);
+    let kill = |_: i32, _: Duration| {
+        killed.set(true);
+        false
+    };
+    let kept = Leader { pid: 1, started_at: 1 };
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, probe, kill), "the start goes on");
+    assert!(!killed.get(), "another user's process is never signalled");
+}
+
 /// `terminal.open` of an agent answers through its adapter: later, with the adapter's refusal as the call's answer;
 /// a shell still answers at once.
 #[tokio::test]

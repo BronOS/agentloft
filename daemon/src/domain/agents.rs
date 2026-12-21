@@ -262,6 +262,29 @@ impl SqlDomains {
             eprintln!("agents: terminal {}: its session was not kept: {e:?}", id.0);
         }
     }
+
+    /// Run `run` of tab `id` exited: its leader is no longer kept, as its pid may be given to another program. Only
+    /// while it is the tab's current run (a newer run's leader stays), under the lock every row write takes.
+    pub(crate) fn forget_agent_leader(&self, id: TerminalId, run: u32) {
+        let _emit = self.emitting();
+        if !self.read().agents.get(&id).is_some_and(|r| r.run == run && r.leader.is_some()) {
+            return;
+        }
+        let cleared = self.store.transact(|tx| {
+            tx.execute(
+                "UPDATE agents SET pid = NULL, started_at = NULL WHERE terminal_id = ?1 AND run = ?2",
+                params![id.0, run],
+            )?;
+            Ok::<_, DomainError>(())
+        });
+        if let Err(e) = cleared {
+            eprintln!("agents: terminal {}: its exited run's leader is still kept: {e:?}", id.0);
+            return;
+        }
+        if let Some(row) = self.write().agents.get_mut(&id).filter(|r| r.run == run) {
+            row.leader = None;
+        }
+    }
 }
 
 #[cfg(test)]

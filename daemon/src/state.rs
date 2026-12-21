@@ -808,8 +808,9 @@ impl State {
             let id = live.id;
             // This run's token, whether or not a newer run holds the tab by now: that one has its own.
             tokens.forget(id, live.run);
-            // An agent's run ended: its status.
+            // An agent's run ended: its status, and its leader is no longer kept (its pid may be another's later).
             agents.ended(id, live.run);
+            records.run_exited(id, live.run);
             // A close had begun: its end tells the clients (`finish_close`), once.
             if live.is_closing() {
                 return;
