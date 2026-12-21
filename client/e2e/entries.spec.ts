@@ -98,13 +98,14 @@ test('a left panel entry’s key shows its program there, with the keys', async 
   await expect(left).toContainText('west-here')
   await page.keyboard.press('Control+Alt+KeyH')
   await expect(left).toContainText('west2-here')
-  // Pressed again with another program on show there: its own is picked, and what is typed reaches it.
+  // Pressed again with another program on show there: its own is picked, and what is typed at once reaches it, every
+  // key (its view is the panel's one view, shown anew: the keys never leave it).
   await page.keyboard.press('Control+Alt+KeyP')
-  await expect(left.locator('textarea.xterm-helper-textarea')).toBeFocused()
   await expect(left.getByRole('tab', { name: /^west$/ })).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.type('typed-west')
   await page.keyboard.press('Enter')
   await expect(left.locator('.xterm-rows')).toContainText('typed-west')
+  await expect(left.locator('textarea.xterm-helper-textarea')).toBeFocused()
   await expect(page.getByRole('main')).not.toContainText('typed-west')
 })
 

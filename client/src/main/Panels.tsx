@@ -291,7 +291,9 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <>
               {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
               <TerminalView
-                key={sel.tab.terminal}
+                // One view while the person goes from tab to tab, as the centre's lone tab has: a view made anew would
+                // drop the focus until it is drawn, and keys typed meanwhile would reach nothing.
+                key="terminal"
                 session={session}
                 tab={sel.tab}
                 owner
