@@ -25,10 +25,12 @@ type Options = {
   reply?: () => { markdown: string; at: string; turnId: string }
   /** The stores, by project and `app`: another backend's, to play this one started again. */
   stores?: Map<string, Map<string, unknown>>
+  /** The host calls past which the backend is taken to loop. */
+  maxCalls?: number
 }
 
 /** A ctx that records what the backend asks and keeps its handlers, so a test can play the host. */
-function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new Map() }: Options = {}) {
+function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new Map(), maxCalls = 400 }: Options = {}) {
   const opened: unknown[] = []
   const read: unknown[] = []
   const holds: string[] = []
@@ -36,7 +38,7 @@ function fakeCtx({ open = [], later, kinds, projectsLater, reply, stores = new M
   const on: Record<string, Handler> = {}
   let calls = 0
   const counted = <T>(v: T) => {
-    if (++calls > 400) throw new Error('the backend called the host too often')
+    if (++calls > maxCalls) throw new Error('the backend called the host too often')
     return v
   }
   const reg = { dispose() {} }
@@ -213,8 +215,8 @@ Deno.test({
 })
 
 /** A backend with the page of terminal 7's view open at `pl1`, which was given its reply, and that page's posts. */
-async function withPage() {
-  const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }] })
+async function withPage(options: Options = {}) {
+  const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], ...options })
   await plugin.activate(f.ctx as never)
   f.on.agents([claude])
   await settle()
@@ -327,6 +329,30 @@ Deno.test({
     await settle()
     const left = (await f.on.message({ notes: 'get' }, page)).notes
     assert(left.length === 1 && left[0].text === 'Added while it waited.', JSON.stringify(left))
+  },
+})
+
+Deno.test({
+  name: 'texts given for popovers never sent are forgotten at their cancel, so they do not push out a send still held',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    // Each text given reads the reply's notes and writes its send: more host calls than a test usually makes.
+    const { f } = await withPage({ maxCalls: 2000 })
+    const page = { placement: 'pl1' }
+    await f.on.message({ notes: 'add', text: 'Held.' }, page)
+    await f.on.sendText({ id: 'held', placement: 'pl1', from: {} })
+    // The person opens the popover again and again and closes it: each text given is dropped, cancelled, with no
+    // terminal, as it never went to an agent.
+    for (let i = 0; i < 70; i++) {
+      await f.on.sendText({ id: `c${i}`, placement: 'pl1', from: {} })
+      f.on.outcome({ id: `c${i}`, outcome: 'dropped', reason: 'cancelled', placement: 'pl1', view: 'reply' })
+    }
+    await settle()
+    f.on.outcome({ id: 'held', terminal: 7, outcome: 'delivered', placement: 'pl1', view: 'reply' })
+    await settle()
+    const left = (await f.on.message({ notes: 'get' }, page)).notes
+    assert(left.length === 0, `cleared on delivered: ${JSON.stringify(left)}`)
   },
 })
 
