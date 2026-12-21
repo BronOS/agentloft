@@ -185,10 +185,10 @@ export function statusOf(event: string, payload: unknown): HookAnswer {
     return event === "PermissionRequest" ? { status: "needsYou" } : {};
   }
   switch (event) {
-    case "SessionStart": {
-      const sessionId = typeof p.session_id === "string" ? p.session_id : undefined;
-      return sessionId === undefined ? { status: "waiting" } : { status: "waiting", sessionId };
-    }
+    // Codex runs it with the first prompt, right before that prompt's UserPromptSubmit (at launch and at resume
+    // alike): it only names the session. A waiting from it would end core's own busy after the first text went in.
+    case "SessionStart":
+      return typeof p.session_id === "string" ? { sessionId: p.session_id } : {};
     case "UserPromptSubmit":
     case "PreToolUse":
     case "PostToolUse":

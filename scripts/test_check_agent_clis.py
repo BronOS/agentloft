@@ -371,6 +371,19 @@ class TypedInput(unittest.TestCase):
         self.assertFalse(check.picker_opened(45, 10), "within the letter's noise plus a little")
 
 
+class QuietStart(unittest.TestCase):
+    def test_submitted_at_paste_on(self):
+        self.assertEqual(check.first_prompt_at_paste_on(True, True, False, None)[0], "PASS")
+
+    def test_a_second_enter_is_info(self):
+        self.assertEqual(check.first_prompt_at_paste_on(True, True, True, None)[0], "INFO")
+
+    def test_lost_review_or_no_paste_fails(self):
+        self.assertIn("lost", check.first_prompt_at_paste_on(True, False, True, None)[1])
+        self.assertIn("review", check.first_prompt_at_paste_on(True, True, False, "Hooks need review")[1])
+        self.assertIn("never came on", check.first_prompt_at_paste_on(False, False, False, None)[1])
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",

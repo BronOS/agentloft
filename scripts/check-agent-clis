@@ -34,6 +34,8 @@ What it touches outside <out>:
     its own write 50 ms later: which submits, and does the agent read the line as typed, outside the paste? In
     Codex's resumed session, "x " and then each of @ $ / ! # % & * ? ~ : ^ + is typed, to see which opens a picker
     mid-line (each erased with backspaces).
+  - A quiet start: whether Codex's resumed session fires SessionStart before its first prompt, and whether an isolated
+    session's first prompt, pasted the moment Codex turns bracketed paste on, goes in (as agentloft sends it).
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -596,9 +598,11 @@ class Session:
         self.log.close()
 
 
-def turn(s, prompt, word, rep, label, timeout=120):
-    """Pastes a prompt and waits for its turn: whether one write of paste plus CR submitted it, or a second CR."""
-    s.settle()
+def turn(s, prompt, word, rep, label, timeout=120, settle=True):
+    """Pastes a prompt and waits for its turn: whether one write of paste plus CR submitted it, or a second CR. Without
+    settle, it pastes at once."""
+    if settle:
+        s.settle()
     mark = time.time_ns()
     s.paste(prompt)
     ups = s.wait_event("UserPromptSubmit", mark, 10)
@@ -614,6 +618,20 @@ def turn(s, prompt, word, rep, label, timeout=120):
                      "reply": reply[:300], "events": events})
     return {"mark": mark, "ups": ups, "second": second, "stop": stop, "reply": reply, "events": events,
             "ok": stop is not None and word in reply}
+
+
+def first_prompt_at_paste_on(paste_on, submitted, second, review):
+    """Whether a first prompt pasted the moment the CLI turned bracketed paste on went in, as agentloft sends a text
+    that waited for the prompt of an agent that runs no hook before it."""
+    if not paste_on:
+        return "FAIL", "bracketed paste never came on in 30 s"
+    if review:
+        return "FAIL", "a hooks review picker was up: " + review
+    if not submitted:
+        return "FAIL", "the prompt was lost: not submitted, not even by a second Enter"
+    if second:
+        return "INFO", "it landed, but the Enter in the same write did not submit it (a second Enter did)"
+    return "PASS", "submitted by one write the moment paste came on"
 
 
 def compact_trace(events):
@@ -1807,7 +1825,11 @@ def codex_checks(kit, rep, args):
         try:
             s.settle(2, 20)
             no_review(s, rep, "codex_no_hooks_review_on_resume")
+            early = s.find("SessionStart", 0)
             t = turn(s, "Reply with exactly: DONE-THREE", "DONE-THREE", rep, "codex.turn.resume", 120)
+            rep.step("codex_session_start_at_resume", "INFO", "SessionStart %s" % (
+                "fired before the first prompt" if early else
+                "came with the first prompt" if s.find("SessionStart", 0) else "never came"))
             got = s.find("SessionStart", 0) or t["ups"] or {}
             got_sid = (got.get("payload") or {}).get("session_id")
             rep.step("codex_resume_same_session", "PASS" if got_sid == sid else "FAIL",
@@ -1867,9 +1889,14 @@ def codex_checks(kit, rep, args):
             "on-request"] + base
     s = Session("codex-isolated", argv, dict(kit.base_env, CODEX_HOME=iso), kit.proj, ev, kit.screens)
     try:
-        s.settle(2, 20)
+        # The first prompt the moment Codex turns bracketed paste on: agentloft sends a text that waited for its prompt
+        # then (Codex runs no hook before its first prompt).
+        on = s.wait(lambda: s.paste_mode, 30)
+        t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "codex.turn.isolated", 120, settle=False)
+        st, d = first_prompt_at_paste_on(bool(on), t["ups"] is not None, t["second"],
+                                         hooks_review_on(s.text(max(0, s.size() - 20000))))
+        rep.step("codex_first_prompt_at_paste_on", st, d)
         no_review(s, rep, "codex_no_hooks_review_isolated")
-        t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "codex.turn.isolated", 120)
         rep.step("codex_isolated_hooks_fire", "PASS" if t["ok"] else "FAIL",
                  "events %s, reply %r" % (t["events"], t["reply"][:60]))
         s.settle()

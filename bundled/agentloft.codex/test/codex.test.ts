@@ -141,7 +141,7 @@ const P = (event: string, extra: Record<string, unknown> = {}) => ({
 
 Deno.test("the status map", () => {
   const cases: [string, Record<string, unknown>, string | undefined][] = [
-    ["SessionStart", { source: "startup" }, "waiting"],
+    ["SessionStart", { source: "startup" }, undefined],
     ["UserPromptSubmit", { prompt: "hi" }, "busy"],
     ["PreToolUse", { tool_name: "shell" }, "busy"],
     ["PostToolUse", { tool_name: "shell" }, "busy"],
@@ -155,7 +155,10 @@ Deno.test("the status map", () => {
   eq(statusOf("Stop", P("Stop", { agent_id: "sub" })), {}, "a subagent's event");
   eq(statusOf("PreToolUse", P("PreToolUse", { agent_id: "sub", tool_name: "shell" })), {}, "a subagent's tool");
   eq(statusOf("PermissionRequest", P("PermissionRequest", { agent_id: "sub" })), { status: "needsYou" }, "its ask");
-  eq(statusOf("SessionStart", P("SessionStart")).sessionId, "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b");
+  // Codex runs SessionStart with the first prompt, right before its UserPromptSubmit: it names the session only, so
+  // it never ends core's own busy after the first text went in.
+  eq(statusOf("SessionStart", P("SessionStart")), { sessionId: "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b" });
+  eq(statusOf("SessionStart", P("SessionStart", { session_id: 7 })), {});
   eq(statusOf("Stop", P("Stop")).sessionId, undefined);
 });
 

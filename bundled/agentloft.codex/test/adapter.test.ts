@@ -166,6 +166,7 @@ Deno.test("launch: the argv, no token through config, and the home's files keyed
   const r = await a.resume({ ...INPUT, sessionId: "019a-uuid" });
   eq(r.argv, ["codex", "resume", "--no-daemon", "019a-uuid"]);
   eq(r.homeFiles?.map((f) => f.name), ["hooks.json", "config.toml"], "a resume's home is made again");
+  eq([l.quietUntilPrompt, r.quietUntilPrompt], [true, true], "Codex runs no hook before its first prompt");
   eq(await a.trusted("/work/app"), false);
 });
 
@@ -301,7 +302,7 @@ Deno.test("the manifest: the home, and a dollar refused", () => {
   const m = manifest;
   eq(m.contributes.agent.home, {
     env: "CODEX_HOME",
-    link: ["~/.codex/auth.json"],
+    link: ["~/.codex/auth.json", "~/.codex/plugins"],
     copy: ["~/.codex/config.toml"],
     skills: "skills",
   });

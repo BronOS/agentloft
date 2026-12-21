@@ -16,7 +16,8 @@ It runs in one of three ways:
   `resume <id>`, `-m`, `-c`, `-s`, `-a` and their long forms, `--no-daemon`; its help lists the sandbox and approval
   values, as the real one does), runs the hook commands from `$CODEX_HOME/hooks.json`, lists `$CODEX_HOME/skills/`, keeps its
   session as `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`, and, as Codex does by default, runs hooks
-  and tool commands without any variable whose name holds `TOKEN`.
+  and tool commands without any variable whose name holds `TOKEN`. As the real one does, it runs its SessionStart hook
+  only with the first prompt, never at launch (at resume too).
 
 A flag it does not know stops it with exit 2, as the real CLIs do. The tests reach `claude` and `codex` through
 wrapper scripts (`exec <stand-in> --as claude --state <dir> "$@"`), never links.

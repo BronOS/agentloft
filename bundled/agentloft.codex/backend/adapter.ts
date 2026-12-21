@@ -140,7 +140,8 @@ export function codexAdapter(ctxOf: () => Ctx): AgentAdapter {
     const argv = argvFor(input, resume);
     gate(f, argv, resume !== null);
     // No env: the token never goes through Codex's config; the daemon knows its aloft by its terminal.
-    return { argv, homeFiles: await homeFiles(input) };
+    // Codex runs no hook before its first prompt: core shows it waiting once its prompt is up.
+    return { argv, homeFiles: await homeFiles(input), quietUntilPrompt: true };
   }
 
   return {

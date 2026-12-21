@@ -1026,6 +1026,7 @@ impl State {
         let Ok(data) = self.plugins.work.data_dir() else { return };
         let ms = |knob: Option<u32>, default: u64| Duration::from_millis(knob.map_or(default, u64::from));
         let records = self.records.clone();
+        let terminals = self.terminals.clone();
         self.agents.wire(crate::agents::AgentsWiring {
             data: data.to_path_buf(),
             tabs: Arc::new(crate::agents::ModelTabs { records: self.records.clone(), model: self.model.clone() }),
@@ -1036,6 +1037,10 @@ impl State {
             note: adapter_note(data, self.clock.clone()),
             no_status: ms(self.plugins.knobs.no_status_ms, 30_000),
             hook_wait: ms(self.plugins.knobs.hook_ms, 2_000),
+            paste_on: Arc::new(move |id, run| {
+                let live = terminals.lock().expect("terminals lock").get(&id).cloned();
+                live.is_some_and(|l| l.run == run && l.terminal.bracketed_paste())
+            }),
         });
     }
 

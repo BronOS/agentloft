@@ -10,8 +10,7 @@
       "model": "gpt-6.2-sol",
       "permission_mode": "default",
       "source": "startup"
-    },
-    "status": "waiting"
+    }
   },
   {
     "run": "main",
@@ -196,8 +195,7 @@
       "model": "gpt-6.2-sol",
       "permission_mode": "default",
       "source": "resume"
-    },
-    "status": "waiting"
+    }
   },
   {
     "run": "resume",
@@ -252,8 +250,7 @@
       "model": "gpt-6.2-sol",
       "permission_mode": "default",
       "source": "startup"
-    },
-    "status": "waiting"
+    }
   },
   {
     "run": "isolated",
