@@ -17,6 +17,7 @@ const settings: Settings = {
   switchToOpened: true,
   closeOnExit: 'success',
   askBeforeClose: 'whenRunning',
+  closeButton: 'left',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
@@ -66,6 +67,34 @@ describe('Ask before closing a tab', () => {
   it('shows the saved choice', () => {
     renderInApp(<Appearance />, { settings: { ...settings, askBeforeClose: 'never' } })
     expect(ask().value).toBe('never')
+  })
+})
+
+const side = () => screen.getByRole('combobox', { name: 'Close button' }) as HTMLSelectElement
+
+describe('Close button', () => {
+  it('Left or Right, Left by default, and sends the one picked', async () => {
+    const { calls } = renderInApp(<Appearance />, { settings })
+    expect([...side().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['left', 'Left'],
+      ['right', 'Right'],
+    ])
+    expect(side().value).toBe('left')
+    await act(async () => fireEvent.change(side(), { target: { value: 'right' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'closeButton', value: 'right' } })
+  })
+
+  it('shows the saved choice, and sends Left back', async () => {
+    const { calls } = renderInApp(<Appearance />, { settings: { ...settings, closeButton: 'right' } })
+    expect(side().value).toBe('right')
+    await act(async () => fireEvent.change(side(), { target: { value: 'left' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'closeButton', value: 'left' } })
+  })
+
+  it('sits right after "Ask before closing a tab"', () => {
+    renderInApp(<Appearance />, { settings })
+    const all = screen.getAllByRole('combobox')
+    expect(all.indexOf(side())).toBe(all.indexOf(ask()) + 1)
   })
 })
 

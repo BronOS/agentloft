@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AgentId, AskBeforeClose, CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme, SettingChange,
-    Settings, SettingsChanged, Shortcut, Theme, WhenAppQuits,
+    AgentId, AskBeforeClose, CloseButton, CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme,
+    SettingChange, Settings, SettingsChanged, Shortcut, Theme, WhenAppQuits,
 };
 use rusqlite::{Connection, params};
 
@@ -59,6 +59,7 @@ pub fn defaults() -> Settings {
         switch_to_opened: true,
         close_on_exit: CloseOnExit::Success,
         ask_before_close: AskBeforeClose::WhenRunning,
+        close_button: CloseButton::Left,
         overlay_size: 90,
         key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
         when_app_quits: WhenAppQuits::Keep,
@@ -203,6 +204,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("switchToOpened", v(&s.switch_to_opened)),
         ("closeOnExit", v(&s.close_on_exit)),
         ("askBeforeClose", v(&s.ask_before_close)),
+        ("closeButton", v(&s.close_button)),
         ("overlaySize", v(&s.overlay_size)),
         ("keyPreset", v(&s.key_preset)),
         ("whenAppQuits", v(&s.when_app_quits)),
@@ -258,6 +260,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
         SettingChange::CloseOnExit(v) => s.close_on_exit = v,
         SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
+        SettingChange::CloseButton(v) => s.close_button = v,
         SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
@@ -322,6 +325,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::SwitchToOpened(_)
         | SettingChange::CloseOnExit(_)
         | SettingChange::AskBeforeClose(_)
+        | SettingChange::CloseButton(_)
         | SettingChange::OverlaySize(_)
         | SettingChange::KeyPreset(_)
         | SettingChange::WhenAppQuits(_) => Ok(()),
@@ -491,6 +495,7 @@ mod tests {
             d.set(SettingChange::TermSize(16)).unwrap();
             d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
             d.set(SettingChange::AskBeforeClose(agentloft_protocol::AskBeforeClose::Always)).unwrap();
+            d.set(SettingChange::CloseButton(CloseButton::Right)).unwrap();
             d.set(menu(vec![entry("vim", "Vim", Launch::Command { argv: vec!["vim".into()] }, MenuScope::All)]))
                 .unwrap();
             let s = d.set(SettingChange::NewTabDefault("vim".into())).unwrap();
@@ -533,6 +538,7 @@ mod tests {
             let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
             assert_eq!((s.close_on_exit, s.term_size), (CloseOnExit::Success, 16), "{old:?}");
             assert_eq!(s.ask_before_close, agentloft_protocol::AskBeforeClose::WhenRunning, "a store from before it");
+            assert_eq!(s.close_button, CloseButton::Left, "a store from before it");
         }
     }
 

@@ -29,6 +29,7 @@ const settings: Settings = {
   switchToOpened: true,
   closeOnExit: 'success',
   askBeforeClose: 'whenRunning',
+  closeButton: 'left',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',

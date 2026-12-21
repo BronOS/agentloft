@@ -65,6 +65,12 @@
 .tw .x svg { width: 12px; height: 12px; }
 .tw:hover .x, .tw:has(.tab[aria-selected='true']) .x, .tw .x:focus-visible { opacity: 1; }
 .tw .x:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+/* Close button: Left (the default; data-close on the root, look.ts). The ✕ is drawn before the title; in the page it
+   stays after the tab, so the keys and a screen reader meet it where they always did. A guest's tabs have no ✕. */
+:root[data-close='left'] .tw .x { right: auto; left: 4px; }
+:root[data-close='left'] .tw:has(> .x) > .tab { padding: 0 10px 0 26px; }
+:root[data-close='left'] .tw.multi:has(> .x) { padding: 0 4px 0 22px; }
+:root[data-close='left'] .tw.multi:has(> .x) > .tab { padding: 0 4px 0 6px; }
 .window[data-guest] .tab { padding-right: 10px; }
 .window[data-guest] .tw.multi { padding-right: 4px; }
 /* Reordering by drag: a line where the tab will land; the tab picked up is faded. Dragging only reorders. */

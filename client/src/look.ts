@@ -3,7 +3,7 @@
 // colours, which a computed custom property does not give (an unregistered property keeps its `light-dark(…)` text),
 // so they are read from the theme data with the scheme resolved here.
 
-import type { ClientAppearanceParams, Scheme } from '@agentloft/sdk/protocol.gen.ts'
+import type { ClientAppearanceParams, CloseButton, Scheme } from '@agentloft/sdk/protocol.gen.ts'
 import data from '../theme/themes.json'
 import type { Palette, Themes } from '../theme/theme-css.ts'
 
@@ -54,6 +54,13 @@ export function applyLook(look: Look, storage: Pick<Storage, 'setItem' | 'remove
   } catch {
     // A browser that refuses storage still shows the look; only the next load's first paint may differ.
   }
+}
+
+/** Which side the ✕ sits on, on every tab and in every frame's header (bar.css, frame.css): only where it is drawn,
+ * never where it is in the page, so the keyboard and a screen reader meet it after what it closes either way. A
+ * daemon without the setting: the left. */
+export function applyCloseButton(root: HTMLElement, side: CloseButton | undefined): void {
+  root.dataset.close = side ?? 'left'
 }
 
 /** Calls `onChange` when the system's light or dark changes. */

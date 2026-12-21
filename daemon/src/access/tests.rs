@@ -704,6 +704,7 @@ fn full_snapshot() -> StateSnapshot {
             switch_to_opened: true,
             close_on_exit: agentloft_protocol::CloseOnExit::Success,
             ask_before_close: agentloft_protocol::AskBeforeClose::WhenRunning,
+            close_button: agentloft_protocol::CloseButton::Left,
             overlay_size: 90,
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
