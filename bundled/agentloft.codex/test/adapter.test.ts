@@ -256,6 +256,47 @@ Deno.test("a subagent's tool after its own question is busy, once", async () => 
   eq(await a.onHook(sub("PostToolUse", "sub-3")), { status: "busy" });
 });
 
+Deno.test("a background subagent's answered question goes back to waiting while the agent waits", async () => {
+  const s = standIn();
+  const a = codexAdapter(() => s.ctx);
+  const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+  eq(await a.onHook(hook("UserPromptSubmit", { prompt: "go" })), { status: "busy" });
+  eq(await a.onHook(hook("Stop", { last_assistant_message: "started it" })), { status: "waiting" });
+  eq(await a.onHook(sub("PermissionRequest", "bg-1")), { status: "needsYou" });
+  eq(await a.onHook(sub("PostToolUse", "bg-1")), { status: "waiting" });
+});
+
+Deno.test("busy again only once no subagent's question is open", async () => {
+  const s = standIn();
+  const a = codexAdapter(() => s.ctx);
+  const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+  await a.onHook(hook("UserPromptSubmit", { prompt: "go" }));
+  eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
+  eq(await a.onHook(sub("PermissionRequest", "sub-2")), { status: "needsYou" });
+  eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, "sub-2's question is still open");
+  eq(await a.onHook(sub("PostToolUse", "sub-2")), { status: "busy" });
+});
+
+Deno.test("the agent's Stop, Interrupt or next prompt closes its subagents' questions", async () => {
+  for (const end of ["Stop", "Interrupt", "UserPromptSubmit"]) {
+    const s = standIn();
+    const a = codexAdapter(() => s.ctx);
+    const sub = (event: string, agent: string) => hook(event, { agent_id: agent, tool_name: "Bash" });
+    await a.onHook(hook("UserPromptSubmit", { prompt: "go" }));
+    eq(await a.onHook(sub("PermissionRequest", "sub-1")), { status: "needsYou" });
+    await a.onHook(hook(end, {}));
+    await a.onHook(hook("UserPromptSubmit", { prompt: "again" }));
+    eq(await a.onHook(sub("PostToolUse", "sub-1")), {}, end);
+  }
+});
+
+Deno.test("the latest reply is read after the writes before it", async () => {
+  const s = standIn();
+  const a = codexAdapter(() => s.ctx);
+  a.onHook(hook("Stop", { last_assistant_message: "just now" }));
+  eq((await a.latestReply!(AT_7))?.markdown, "just now");
+});
+
 Deno.test("the manifest: the home, and a dollar refused", () => {
   const m = manifest;
   eq(m.contributes.agent.home, {

@@ -216,6 +216,38 @@ class SubagentAsk(unittest.TestCase):
         self.assertEqual(check.subagent_ask_status([("PermissionRequest", {}), ("Stop", {})])[0], "INFO")
 
 
+class LocalCommands(unittest.TestCase):
+    def test_no_hook(self):
+        self.assertEqual(check.local_command_detail([]), ("INFO", "no hook"))
+
+    def test_hooks_by_name_and_source(self):
+        st, d = check.local_command_detail([("SessionEnd", {"reason": "clear"}), ("SessionStart", {"source": "clear"})])
+        self.assertEqual((st, d), ("INFO", "hooks: SessionEnd, SessionStart(clear)"))
+
+    def test_compaction_names_every_session_start_source(self):
+        t = check.compact_trace([("SessionStart", {"source": "compact"}), ("SessionStart", {"source": "startup"}),
+                                 ("SessionStart", {"source": "x", "agent_id": "a"})])
+        self.assertEqual(t["sources"], ["compact", "startup"])
+
+
+class BackgroundAsk(unittest.TestCase):
+    def test_the_agent_works_on_while_the_question_is_open(self):
+        t = check.background_ask_trace([
+            ("UserPromptSubmit", {}), ("PreToolUse", {"tool_name": "Agent"}), ("PostToolUse", {}),
+            ("PermissionRequest", {"agent_id": "bg"}), ("PreToolUse", {"tool_name": "Read"}), ("PostToolUse", {}),
+            ("PostToolUse", {"agent_id": "bg"}), ("Stop", {})])
+        self.assertEqual(t, {"asked": True, "agentWaited": False, "agentWhileOpen": ["PreToolUse", "PostToolUse"],
+                             "answered": True})
+
+    def test_a_question_after_the_agent_stopped(self):
+        t = check.background_ask_trace([("UserPromptSubmit", {}), ("Stop", {}),
+                                        ("PermissionRequest", {"agent_id": "bg"})])
+        self.assertEqual(t, {"asked": True, "agentWaited": True, "agentWhileOpen": [], "answered": False})
+
+    def test_no_question(self):
+        self.assertEqual(check.background_ask_trace([("UserPromptSubmit", {}), ("Stop", {})])["asked"], False)
+
+
 class Scrub(unittest.TestCase):
     def test_machine_names_and_the_run_folder_are_cut(self):
         got = check.machine_scrubbed([{"got": {"result": {"serverName": "m", "installationId": "i", "userAgent": "u",
