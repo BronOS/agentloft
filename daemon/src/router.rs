@@ -639,6 +639,7 @@ mod tests {
             "frame.set" => json!({"terminal": 1, "title": "x"}),
             "frame.press" => json!({"terminal": 1, "button": "b"}),
             "project.add" => json!({"folder": "/"}),
+            "folders.list" => json!({"path": "/"}),
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),
             "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
@@ -709,6 +710,41 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Refused);
         let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused, "a guest's input");
+    }
+
+    /// Listing folders reads the owner's disk: a guest, an agent, a plugin's backend and a program it started are
+    /// refused before the handler runs, so before any folder is read.
+    #[tokio::test]
+    async fn listing_folders_is_refused_before_any_read() {
+        let (s, _) = plugin_world();
+        let mut r: Router<State> = Router::default();
+        r.add_later::<agentloft_protocol::FoldersList>(Limit::DEFAULT, |_, _, _| {
+            panic!("the handler ran for a refused caller")
+        });
+        let refused = [
+            guest(1),
+            Identity::Agent { terminal: TerminalId(1) },
+            app("a"),
+            Identity::PluginChild { id: PluginId("a".into()), project: None, child: ChildId(1) },
+        ];
+        for who in refused {
+            let c = caller(&s, who.clone());
+            let err = r.dispatch(&s, &c, "folders.list", json!({"path": "/"})).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{who:?}");
+        }
+        // Every owner reaches it, and the daemon's handler answers from the disk.
+        let r = crate::router();
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("inside")).unwrap();
+        let path = format!("{}/", tmp.path().display());
+        for who in [owner(), Identity::LocalShell] {
+            let c = caller(&s, who.clone());
+            let answer = match r.handle(&s, &c, "folders.list", json!({"path": path}), Ask::default()).answer {
+                Answer::Now(answer) => answer,
+                Answer::Later { future, .. } => future.await.0,
+            };
+            assert_eq!(answer.unwrap(), json!({"folders": [format!("{path}inside")], "more": false}), "{who:?}");
+        }
     }
 
     #[tokio::test]

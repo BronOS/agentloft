@@ -240,6 +240,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::AccessNarrow
         | Capability::AccessWiden
         | Capability::DaemonStop
+        | Capability::FoldersRead
         | Capability::PluginLink
         | Capability::CommandRun
         | Capability::AgentsSend
@@ -541,6 +542,21 @@ fn the_new_capabilities_are_the_owners_and_never_a_guest_s() {
     for target in every_target() {
         for cap in [Capability::LayoutEdit, Capability::DaemonStop] {
             assert!(!allows(&agent(1, "p1"), cap, &target), "an agent {cap:?} on {target:?}");
+        }
+    }
+}
+
+/// Listing the machine's folders is every owner's, as adding a project is; a guest, an agent and a plugin are refused
+/// it on every target, whatever they were granted.
+#[test]
+fn only_an_owner_lists_folders() {
+    for who in [Grant::Owner { trusted: true }, Grant::Owner { trusted: false }, Grant::LocalShell] {
+        assert!(allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
+    for who in every_grant() {
+        for target in every_target() {
+            let owner = matches!(who, Grant::Owner { .. } | Grant::LocalShell) && matches!(target, Resolved::None);
+            assert_eq!(allows(&who, Capability::FoldersRead, &target), owner, "{who:?} on {target:?}");
         }
     }
 }

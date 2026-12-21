@@ -441,6 +441,12 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::None => owner(who),
             R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
         },
+        // Listing the machine's folders, to complete a project's folder: any owner, as adding a project is. A guest, an
+        // agent and a plugin never: it reads the owner's disk outside every project.
+        Capability::FoldersRead => match target {
+            R::None => owner(who),
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+        },
         // The plugins page: the owner's, on the list or one plugin.
         Capability::PluginRead | Capability::PluginInstall => match target {
             R::None | R::Plugin(_) => owner(who),
