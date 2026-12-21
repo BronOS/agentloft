@@ -508,32 +508,69 @@ impl std::io::Write for Timed {
     }
 }
 
-/// Parts queued together reach the program in order, each after the first a pause after the one before, and what is
-/// queued after them (the person's key) after the last; the caller does not wait for the pause.
-#[test]
-fn parts_go_in_together_a_pause_apart_and_nothing_between() {
+/// A drained queue whose writes are recorded with their times.
+fn drained() -> (Arc<InputQueue>, WriteLog, std::thread::JoinHandle<()>) {
     let q = Arc::new(InputQueue::default());
     let log: WriteLog = Arc::default();
     let drainer = {
         let (q, log) = (q.clone(), log.clone());
         std::thread::spawn(move || q.drain(Box::new(Timed(log))))
     };
-    let pause = Duration::from_millis(80);
-    let asked = Instant::now();
-    q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], pause).unwrap();
-    q.push(b"k".to_vec()).unwrap();
-    assert!(asked.elapsed() < pause, "the caller does not wait");
+    (q, log, drainer)
+}
+
+/// Waits for `n` writes and gives them.
+fn writes_of(log: &WriteLog, n: usize) -> Vec<(Instant, Vec<u8>)> {
     let deadline = Instant::now() + WAIT;
-    while log.lock().unwrap().len() < 3 {
-        assert!(Instant::now() < deadline, "all three within the deadline");
+    while log.lock().unwrap().len() < n {
+        assert!(Instant::now() < deadline, "{n} writes within the deadline");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let got = log.lock().unwrap().clone();
+    log.lock().unwrap().clone()
+}
+
+const AFTER: AfterOutput = AfterOutput { quiet: Duration::from_millis(50), cap: Duration::from_millis(600) };
+
+/// Parts queued together reach the program in order, and what is queued after them (the person's key) after the last;
+/// the caller does not wait. A program that shows nothing (not reading) gets the next part only at the cap.
+#[test]
+fn parts_go_in_together_and_nothing_between() {
+    let (q, log, drainer) = drained();
+    let asked = Instant::now();
+    q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+    q.push(b"k".to_vec()).unwrap();
+    assert!(asked.elapsed() < AFTER.quiet, "the caller does not wait");
+    let got = writes_of(&log, 3);
     let bytes: Vec<&[u8]> = got.iter().map(|(_, b)| b.as_slice()).collect();
     assert_eq!(bytes, [&b"paste+line"[..], b"\r", b"k"]);
-    assert!(got[1].0 - got[0].0 >= pause, "the Enter a pause after the line: {:?}", got[1].0 - got[0].0);
+    assert!(got[1].0 - got[0].0 >= AFTER.cap, "no output: the Enter at the cap, {:?}", got[1].0 - got[0].0);
     q.close();
     drainer.join().unwrap();
+}
+
+/// The next part waits for the program to show it read the part before (its output), then for that output to stop
+/// for `quiet`: a program that is slow to read, or redraws in bursts, gets the Enter only after it settles.
+#[test]
+fn the_next_part_waits_for_the_program_to_read_and_settle() {
+    for bursts in [1u32, 6] {
+        let (q, log, drainer) = drained();
+        q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+        let first = writes_of(&log, 1)[0].0;
+        // It reads 100 ms late, then draws `bursts` times, 30 ms apart.
+        std::thread::sleep(Duration::from_millis(100));
+        let mut last = Instant::now();
+        for _ in 0..bursts {
+            q.output_seen();
+            last = Instant::now();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let got = writes_of(&log, 2);
+        let gap = got[1].0 - first;
+        assert!(got[1].0 >= last + AFTER.quiet, "{bursts}: after the output settled ({gap:?})");
+        assert!(gap < AFTER.cap, "{bursts}: before the cap ({gap:?})");
+        q.close();
+        drainer.join().unwrap();
+    }
 }
 
 /// All or none: parts that would overfill the queue are refused together.
@@ -541,6 +578,6 @@ fn parts_go_in_together_a_pause_apart_and_nothing_between() {
 fn parts_too_big_together_go_in_none() {
     let q = InputQueue::default();
     let half = vec![b'x'; INPUT_QUEUE_BYTES / 2 + 1];
-    assert!(q.push_parts(vec![half.clone(), half], Duration::ZERO).is_err());
+    assert!(q.push_parts(vec![half.clone(), half], AFTER).is_err());
     assert!(lock(&q.inner).queue.is_empty());
 }

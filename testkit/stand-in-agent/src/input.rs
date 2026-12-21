@@ -98,6 +98,7 @@ impl Parser {
                 bytes.push(b);
                 if bytes.len() == need {
                     out.push(Key::Text(String::from_utf8_lossy(&bytes).into_owned()));
+                    self.typed_after_paste = self.typed_after_paste.map(|_| true);
                 } else {
                     self.state = State::Utf8(bytes, need);
                 }
@@ -161,6 +162,9 @@ mod tests {
         assert_eq!(p.feed(b"\x1b[200~notes\x1b[201~ok"), want);
         assert_eq!(p.feed(b"\r"), [Key::Enter], "the next read");
         assert_eq!(p.feed(b"\x1b[200~x\x1b[201~\r"), [Key::Paste(b"x".to_vec()), Key::Enter]);
+        let mut want = vec![Key::Paste(b"x".to_vec())];
+        want.extend(text("é\n"));
+        assert_eq!(p.feed("\x1b[200~x\x1b[201~é\r".as_bytes()), want, "a line of other characters too");
         let mut want = text("ls");
         want.push(Key::Enter);
         assert_eq!(p.feed(b"ls\r"), want, "no paste");

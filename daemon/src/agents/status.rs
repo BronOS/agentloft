@@ -559,6 +559,19 @@ impl Agents {
         self.tell(id);
     }
 
+    /// The agent did not start on a delivery: core's own busy ends, and the tab shows the adapter's status again (with
+    /// the gate's note).
+    pub fn not_started(&self, id: TerminalId, run: u32) {
+        {
+            let mut inner = self.lock();
+            match inner.tabs.get_mut(&id) {
+                Some(tab) if tab.run == run && !tab.ended && tab.core_busy => tab.core_busy = false,
+                _ => return,
+            }
+        }
+        self.tell(id);
+    }
+
     /// Something the tab shows changed (its queue): tell its viewers.
     pub fn touch(&self, id: TerminalId) {
         self.changed(id);

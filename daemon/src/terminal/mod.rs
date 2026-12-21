@@ -284,10 +284,11 @@ impl Terminal {
         });
         let input = terminal.input.clone();
         thread::Builder::new().name("pty-writer".into()).spawn(move || input.drain(writer))?;
+        let seen = terminal.input.clone();
         // One thread reads, another feeds the grid: the reads that pile up while a chunk is fed become one chunk, so a
         // program writing many small pieces does not overrun its subscribers with tiny chunks.
         let (reads, queued) = std::sync::mpsc::sync_channel(READ_QUEUE);
-        thread::Builder::new().name("pty-reader".into()).spawn(move || read_loop(reader, reads))?;
+        thread::Builder::new().name("pty-reader".into()).spawn(move || read_loop(reader, reads, &seen))?;
         let feeding = terminal.clone();
         thread::Builder::new().name("pty-output".into()).spawn(move || feeding.output_loop(queued, waiter))?;
         Ok(terminal)
@@ -336,11 +337,11 @@ impl Terminal {
         self.input.push(data.to_vec())
     }
 
-    /// Queues `parts` together, the writer waiting `pause` before each after the first: whatever is written after
-    /// this call goes in after the last part, never between them, and no caller waits for the pause. All or none: a
-    /// queue too full for them all takes none.
-    pub fn write_parts(&self, parts: &[Vec<u8>], pause: std::time::Duration) -> io::Result<()> {
-        self.input.push_parts(parts.to_vec(), pause)
+    /// Queues `parts` together, the writer waiting before each after the first as `wait` says (the program read the
+    /// part before and settled): whatever is written after this call goes in after the last part, never between them,
+    /// and no caller waits. All or none: a queue too full for them all takes none.
+    pub fn write_parts(&self, parts: &[Vec<u8>], wait: AfterOutput) -> io::Result<()> {
+        self.input.push_parts(parts.to_vec(), wait)
     }
 
     /// Resizes the pty and the grid (to [`MIN_COLS`] at least); every subscription gets [`Next::Resized`] in its
@@ -537,12 +538,14 @@ impl Terminal {
 }
 
 /// Reads the program's output until it ends (EOF, or EIO once the last holder of the pty's other side closed it).
-fn read_loop(mut reader: Box<dyn Read + Send>, reads: std::sync::mpsc::SyncSender<Vec<u8>>) {
+/// Each read tells the input queue the program wrote (a part waiting on its output goes by it).
+fn read_loop(mut reader: Box<dyn Read + Send>, reads: std::sync::mpsc::SyncSender<Vec<u8>>, input: &InputQueue) {
     let mut buf = vec![0u8; READ_BUFFER_BYTES];
     loop {
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
+                input.output_seen();
                 if reads.send(buf[..n].to_vec()).is_err() {
                     break;
                 }
@@ -581,17 +584,27 @@ fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How a part queued after another waits for the program: until it has written output since the part before (it
+/// read it and redrew) and then been quiet for `quiet`, or `cap` after the part before was written at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AfterOutput {
+    pub quiet: std::time::Duration,
+    pub cap: std::time::Duration,
+}
+
 /// The program's pending input, drained by one writer thread so no caller waits on the pty.
 #[derive(Default)]
 struct InputQueue {
     inner: Mutex<InputInner>,
     ready: Condvar,
+    /// How many reads of the program's output so far, and when the latest came.
+    output: Mutex<(u64, Option<std::time::Instant>)>,
 }
 
 #[derive(Default)]
 struct InputInner {
-    /// Each part, with how long the writer waits before writing it (a delivery's Enter, after its text).
-    queue: VecDeque<(Vec<u8>, std::time::Duration)>,
+    /// Each part, with how the writer waits before writing it (a delivery's Enter, after its text).
+    queue: VecDeque<(Vec<u8>, Option<AfterOutput>)>,
     /// Queued plus being written.
     bytes: usize,
     closed: bool,
@@ -607,13 +620,13 @@ impl InputQueue {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "the program is not reading its input"));
         }
         inner.bytes += data.len();
-        inner.queue.push_back((data, std::time::Duration::ZERO));
+        inner.queue.push_back((data, None));
         self.ready.notify_one();
         Ok(())
     }
 
-    /// Queues `parts` in one step (all or none), the writer waiting `pause` before each after the first.
-    fn push_parts(&self, parts: Vec<Vec<u8>>, pause: std::time::Duration) -> io::Result<()> {
+    /// Queues `parts` in one step (all or none), the writer waiting as `wait` says before each after the first.
+    fn push_parts(&self, parts: Vec<Vec<u8>>, wait: AfterOutput) -> io::Result<()> {
         let mut inner = lock(&self.inner);
         if inner.closed {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal closed"));
@@ -624,10 +637,36 @@ impl InputQueue {
         }
         inner.bytes += size;
         for (i, part) in parts.into_iter().enumerate() {
-            inner.queue.push_back((part, if i == 0 { std::time::Duration::ZERO } else { pause }));
+            inner.queue.push_back((part, (i > 0).then_some(wait)));
         }
         self.ready.notify_one();
         Ok(())
+    }
+
+    /// Waits until the program has shown output since the part before (written at `before`) and then been quiet for
+    /// `wait.quiet`, or `wait.cap` after that part. False when the queue closed meanwhile.
+    fn settled(&self, wait: AfterOutput, before: (u64, std::time::Instant)) -> bool {
+        const POLL: std::time::Duration = std::time::Duration::from_millis(5);
+        loop {
+            if lock(&self.inner).closed {
+                return false;
+            }
+            let now = std::time::Instant::now();
+            if now.saturating_duration_since(before.1) >= wait.cap {
+                return true;
+            }
+            let (count, latest) = *lock(&self.output);
+            if count > before.0 && latest.is_some_and(|at| now.saturating_duration_since(at) >= wait.quiet) {
+                return true;
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// The program wrote output (one read of it).
+    fn output_seen(&self) {
+        let mut output = lock(&self.output);
+        *output = (output.0 + 1, Some(std::time::Instant::now()));
     }
 
     fn close(&self) {
@@ -638,6 +677,8 @@ impl InputQueue {
     }
 
     fn drain(&self, mut writer: Box<dyn Write + Send>) {
+        // The output count when the part before was written, and when it was.
+        let mut before = (0, std::time::Instant::now());
         loop {
             let (data, wait) = {
                 let mut inner = lock(&self.inner);
@@ -652,13 +693,14 @@ impl InputQueue {
                 }
             };
             // Only this thread waits: what is queued meanwhile stays behind this part.
-            if !wait.is_zero() {
-                thread::sleep(wait);
-                if lock(&self.inner).closed {
-                    return;
-                }
+            if let Some(wait) = wait
+                && !self.settled(wait, before)
+            {
+                return;
             }
+            let seen = lock(&self.output).0;
             let written = writer.write_all(&data).and_then(|()| writer.flush());
+            before = (seen, std::time::Instant::now());
             let mut inner = lock(&self.inner);
             inner.bytes -= data.len();
             if written.is_err() {

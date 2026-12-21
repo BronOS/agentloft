@@ -55,7 +55,7 @@ interface Note {
 
 /** Every reason the daemon names has a notice here (waiting for a draft is said with the queue): a reason added or
  * renamed there fails to compile. */
-const NOTES = { noAdapter: 1, adapterOff: 1, adapterRestarting: 1, adapterFailed: 1, replaying: 1, noStatusYet: 1, resuming: 1, resumeFailed: 1, noSession: 1, startFailed: 1, guestStarted: 1, waitingForDraft: 1, waitingForTurn: 1 } as const satisfies Record<AgentNote, 1>
+const NOTES = { noAdapter: 1, adapterOff: 1, adapterRestarting: 1, adapterFailed: 1, replaying: 1, noStatusYet: 1, resuming: 1, resumeFailed: 1, noSession: 1, startFailed: 1, guestStarted: 1, waitingForDraft: 1, waitingForTurn: 1, deliveryNotStarted: 1 } as const satisfies Record<AgentNote, 1>
 void NOTES
 
 function why(p: AgentNotesProps): Note | null {
@@ -115,6 +115,9 @@ function why(p: AgentNotesProps): Note | null {
       }
     case 'guestStarted':
       return { tone: 'info', title: 'Started from a guest’s work', text: 'It does not resume on its own after a restart.', actions: [{ label: 'Resume it', primary: true, onClick: a.resume }] }
+    case 'deliveryNotStarted':
+      // The keys are the way out, typed into the terminal below: a button could not tell sending from clearing.
+      return { tone: 'warn', icon: 'send', title: `${A} did not start on the text`, text: `It may still sit in its prompt, not sent. Press Enter in ${T} to send it, or Ctrl-C to clear it.` }
     default:
       return null
   }
@@ -143,6 +146,14 @@ function queued(p: AgentNotesProps): Note | null {
       icon: 'send',
       title: `${head}: waiting for your turn to start`,
       text: `You just sent ${p.title} something. They go in once the turn it starts has ended.`,
+      actions: [{ label: n > 1 ? 'Don’t send them' : 'Don’t send it', onClick: p.acts.clearQueue }],
+    }
+  if (p.why === 'deliveryNotStarted')
+    return {
+      tone: 'info',
+      icon: 'send',
+      title: `${head}: waiting for the text before them`,
+      text: `They go in once ${p.agent} starts on it.`,
       actions: [{ label: n > 1 ? 'Don’t send them' : 'Don’t send it', onClick: p.acts.clearQueue }],
     }
   return {
