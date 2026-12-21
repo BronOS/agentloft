@@ -96,12 +96,11 @@ pub struct GateView {
     pub submit: Option<Submit>,
 }
 
-/// The person's submit (their Enter, or a paste with a newline): when, and whether a draft was on the line then. Their
-/// own turn has begun before the adapter's busy arrives.
+/// The person's submit (their Enter, or a paste with a newline): when. Their own turn has begun before the adapter's
+/// busy arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Submit {
     pub at: std::time::Instant,
-    pub draft: bool,
 }
 
 /// A delivery that could not be written now.

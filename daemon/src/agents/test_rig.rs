@@ -102,8 +102,8 @@ impl GatePort for FakeGate {
     fn queued(&self, _: TerminalId) -> u16 {
         0
     }
-    fn held_by_draft(&self, id: TerminalId) -> bool {
-        self.held.lock().unwrap().contains(&id)
+    fn held(&self, id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        self.held.lock().unwrap().contains(&id).then_some(agentloft_protocol::AgentNote::WaitingForDraft)
     }
 }
 

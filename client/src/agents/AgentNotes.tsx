@@ -55,7 +55,7 @@ interface Note {
 
 /** Every reason the daemon names has a notice here (waiting for a draft is said with the queue): a reason added or
  * renamed there fails to compile. */
-const NOTES = { noAdapter: 1, adapterOff: 1, adapterRestarting: 1, adapterFailed: 1, replaying: 1, noStatusYet: 1, resuming: 1, resumeFailed: 1, noSession: 1, startFailed: 1, guestStarted: 1, waitingForDraft: 1 } as const satisfies Record<AgentNote, 1>
+const NOTES = { noAdapter: 1, adapterOff: 1, adapterRestarting: 1, adapterFailed: 1, replaying: 1, noStatusYet: 1, resuming: 1, resumeFailed: 1, noSession: 1, startFailed: 1, guestStarted: 1, waitingForDraft: 1, waitingForTurn: 1 } as const satisfies Record<AgentNote, 1>
 void NOTES
 
 function why(p: AgentNotesProps): Note | null {
@@ -135,6 +135,14 @@ function queued(p: AgentNotesProps): Note | null {
       icon: 'send',
       title: `${head}: waiting for your draft`,
       text: `You typed in ${p.title} and have not sent it. They go in once you send it or clear it (Enter or Ctrl-C).`,
+      actions: [{ label: n > 1 ? 'Don’t send them' : 'Don’t send it', onClick: p.acts.clearQueue }],
+    }
+  if (p.why === 'waitingForTurn')
+    return {
+      tone: 'info',
+      icon: 'send',
+      title: `${head}: waiting for your turn to start`,
+      text: `You just sent ${p.title} something. They go in once the turn it starts has ended.`,
       actions: [{ label: n > 1 ? 'Don’t send them' : 'Don’t send it', onClick: p.acts.clearQueue }],
     }
   return {

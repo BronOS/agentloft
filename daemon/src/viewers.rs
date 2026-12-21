@@ -810,10 +810,9 @@ impl Live {
             {
                 inner.draft = draft;
             }
-            // The person's own turn begins here, before the adapter says busy: the gate waits for its report.
-            if let Some(draft) = inner.keys.submitted(before) {
-                let draft = if answering { before } else { draft };
-                inner.submit = Some(crate::agents::Submit { at: now, draft });
+            // The person's own turn begins here, before the adapter says busy: the gate waits for a turn of theirs.
+            if inner.keys.submitted() {
+                inner.submit = Some(crate::agents::Submit { at: now });
                 if answering && let Some(a) = inner.answer.as_mut() {
                     a.done = true;
                 }
@@ -1593,7 +1592,7 @@ mod tests {
         assert!(!live.draft(), "the gate's own delivery never sets it");
     }
 
-    /// The person's Enter is a submit the gate sees, with whether a draft was on the line; text alone is not.
+    /// The person's Enter is a submit the gate sees, a later one replacing it; text alone is not.
     #[tokio::test]
     async fn the_person_s_enter_is_a_submit() {
         let (state, r) = setup();
@@ -1606,14 +1605,16 @@ mod tests {
                 got = v.submit;
                 false
             });
-            got.map(|s| s.draft)
+            got.map(|s| s.at)
         };
         input(&o, &r, &state, "half");
         assert_eq!(submit(), None);
         input(&o, &r, &state, " a line\r");
-        assert_eq!(submit(), Some(true));
+        let first = submit().expect("a submit");
+        input(&o, &r, &state, "more");
+        assert_eq!(submit(), Some(first), "text alone");
         input(&o, &r, &state, "\r");
-        assert_eq!(submit(), Some(false));
+        assert!(submit().expect("a submit") > first, "the later Enter");
     }
 
     /// While the agent needs the person, their keys answer it: a lone number key makes no draft, and neither key nor
