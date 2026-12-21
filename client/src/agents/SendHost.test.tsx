@@ -544,6 +544,27 @@ describe('what a page may ask', () => {
     expect(toasts.map((t) => t.text)).toEqual(['Waiting for your draft in webhooks: the text goes in once you send it or clear it'])
   })
 
+  it('a tab held for the person’s own turn is told it waits for that turn, and its later delivery leaves an overlay open', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const turn = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForTurn' } as TabAgent })]
+      const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, turn)
+      await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+      expect(toasts.map((t) => t.text)).toEqual(['Waiting for your turn in webhooks: the text goes in once the turn you started has ended'])
+      r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+      expect(hidden.n).toBe(0)
+      expect(picks).toEqual([])
+    } finally {
+      ovl.remove()
+    }
+  })
+
   it('a new tab whose send fails is named in the toast and left open', async () => {
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
     await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))

@@ -12,7 +12,7 @@ import { hideOverlays } from '../main/Overlays.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
 import { viewportHint } from '../terminal/TerminalView.tsx'
-import { dropWords, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
+import { dropWords, heldByPerson, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
 import { statusFromWire } from './status.ts'
 
 /** What a page hears: null when the text was sent; else why not. */
@@ -85,8 +85,8 @@ const within = (host: Element | null, node: ReactNode): ReactNode => (host ? cre
 const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
-/** Whether a text sent to this tab goes in at once: its agent waits, with no draft of the person's holding it. */
-const atOnce = (t: SendTarget): boolean => t.status === 'waiting' && t.why !== 'waitingForDraft'
+/** Whether a text sent to this tab goes in at once: its agent waits, and nothing of the person's holds it. */
+const atOnce = (t: SendTarget): boolean => t.status === 'waiting' && !heldByPerson(t)
 
 export function SendHost({
   project,
@@ -359,12 +359,12 @@ export function SendHost({
     try {
       let terminal: number
       let waiting = false
-      let draft = false
+      let held: SendTarget['why'] = null
       if (tab) {
         terminal = tab.terminal
         p.title = tab.title
-        // A tab with the person's draft holds the text until they send or clear it.
-        draft = tab.status === 'waiting' && tab.why === 'waitingForDraft'
+        // The person's draft, or the turn they just started, holds the text until it is sent or cleared, or ends.
+        held = tab.status === 'waiting' && heldByPerson(tab) ? tab.why : null
         waiting = tab.status === 'waiting'
         p.atOnce = atOnce(tab)
       } else if ('newTab' in to) {
@@ -385,8 +385,9 @@ export function SendHost({
           if (p.atOnce) leave(placement, terminal)
         } else toast(`Not sent to ${p.title}`, { error: true })
       } else if (!p.told) {
-        // A waiting tab says its outcome soon; the tab with the person's draft holds the text; the rest queue it.
-        if (draft) toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
+        // A waiting tab says its outcome soon; the person's draft or turn holds the text; the rest queue it.
+        if (held === 'waitingForDraft') toast(`Waiting for your draft in ${p.title}: the text goes in once you send it or clear it`)
+        else if (held === 'waitingForTurn') toast(`Waiting for your turn in ${p.title}: the text goes in once the turn you started has ended`)
         else if (!waiting) toast(`Queued for ${p.title}: it goes in once the agent waits`)
       }
     } catch (e) {

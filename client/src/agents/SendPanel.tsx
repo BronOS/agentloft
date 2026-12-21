@@ -16,7 +16,7 @@ export interface SendTarget {
   mark: string
   model?: string | null
   status: StatusName
-  /** What the tab says holds its texts (`waitingForDraft`: the person's own typing). */
+  /** What the tab says holds its texts (`waitingForDraft`: the person's own typing; `waitingForTurn`: the turn they just started). */
   why?: string | null
 }
 
@@ -66,11 +66,16 @@ const REFUSALS = { prefix: 1, control: 1, limited: 1, notAnAgent: 1 } as const s
 void DROPS
 void REFUSALS
 
-/** Why a sent text waits, from what the tab says now: the person's draft, an answer it needs, or its turn. */
+/** Whether the person holds the tab's texts: their draft, or the turn they just started. */
+export const heldByPerson = (t: SendTarget): boolean => t.why === 'waitingForDraft' || t.why === 'waitingForTurn'
+
+/** Why a sent text waits, from what the tab says now: the person's draft or turn, an answer it needs, or its turn. */
 function heldWords(now: SendTarget, T: string, plugin: string): { head: string; why: string } {
   const close = `You can close this: ${plugin} hears what happens.`
   if (now.why === 'waitingForDraft')
     return { head: `Waiting for your draft in ${T}`, why: `You typed in ${T} and have not sent it. The text goes in once you send it or clear it (Enter or Ctrl-C). ${close}` }
+  if (now.why === 'waitingForTurn')
+    return { head: `Waiting for your turn in ${T}`, why: `You just sent ${T} something. The text goes in once the turn it starts has ended. ${close}` }
   const state = now.status === 'needs-you' ? 'waiting for an answer from you' : now.status === 'waiting' ? 'about to take it' : 'working'
   return { head: `Waiting: ${T} is ${state}`, why: `The text goes in when ${T} waits for you, never into your typing. ${close}` }
 }
