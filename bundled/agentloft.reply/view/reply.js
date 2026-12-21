@@ -80,11 +80,12 @@ function paint() {
 }
 
 function render(r) {
+  // Another reply's notes are never drawn on this one, even while its own are read.
+  if (r.markdown === null || r.turnId !== shown?.turnId) notes = []
   shown = r.markdown === null ? null : r
   const out = $('reply')
   closeMenus()
   if (!shown) {
-    notes = []
     out.replaceChildren(el('p', { class: 'empty' }, `${r.label ?? 'This agent'} has no reply to show yet.`))
     $('when').textContent = 'No reply yet'
     $('said').textContent = ''
