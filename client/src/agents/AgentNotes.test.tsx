@@ -107,4 +107,9 @@ describe('agent notices', () => {
     expect(text()).toContain('1 text waits for webhooks: waiting for your draft')
     expect(text()).toContain('Enter or Ctrl-C')
   })
+
+  it('texts waiting for the turn the person started say so', () => {
+    render(<AgentNotes {...base({ queued: 1, why: 'waitingForTurn' })} />)
+    expect(text()).toContain('1 text waits for webhooks: waiting for your turn to start')
+  })
 })

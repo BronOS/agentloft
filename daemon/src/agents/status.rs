@@ -97,16 +97,21 @@ pub fn precedence(f: &Facts) -> Shown {
 /// What the status needs of the gate.
 pub trait GatePort: Send + Sync {
     fn report(&self, id: TerminalId, run: u32, eff: Effective);
+    /// A report whose hook arrived at `at`.
+    fn report_at(&self, id: TerminalId, run: u32, eff: Effective, at: Option<std::time::Instant>);
     fn drop_all(&self, id: TerminalId, why: DropReason);
     fn drop_sender(&self, plugin: &PluginId, why: DropReason);
     fn queued(&self, id: TerminalId) -> u16;
-    /// The tab's oldest text waits only for the person's draft.
-    fn held_by_draft(&self, id: TerminalId) -> bool;
+    /// What alone holds the tab's oldest text, when it is the person: their draft or their own turn.
+    fn held(&self, id: TerminalId) -> Option<AgentNote>;
 }
 
 impl GatePort for Gate {
     fn report(&self, id: TerminalId, run: u32, eff: Effective) {
         Gate::report(self, id, run, eff)
+    }
+    fn report_at(&self, id: TerminalId, run: u32, eff: Effective, at: Option<std::time::Instant>) {
+        Gate::report_at(self, id, run, eff, at)
     }
     fn drop_all(&self, id: TerminalId, why: DropReason) {
         Gate::drop_all(self, id, why)
@@ -117,8 +122,8 @@ impl GatePort for Gate {
     fn queued(&self, id: TerminalId) -> u16 {
         Gate::queued(self, id)
     }
-    fn held_by_draft(&self, id: TerminalId) -> bool {
-        Gate::held_by_draft(self, id)
+    fn held(&self, id: TerminalId) -> Option<AgentNote> {
+        Gate::held(self, id)
     }
 }
 
@@ -199,8 +204,11 @@ pub(super) struct Tab {
     pub(super) ended: bool,
     pub(super) timed_out: bool,
     pub(super) replaying: bool,
-    /// A replayed answer said busy: the replay's end tells the gate so, before what the tab shows.
-    pub(super) replay_busy: bool,
+    /// A replayed answer said busy: when its hook arrived. The replay's end tells the gate so, before what the tab
+    /// shows.
+    pub(super) replay_busy: Option<std::time::Instant>,
+    /// When the hook whose answer gave `report` arrived: the gate reads the agent's turns by their hooks' arrival.
+    pub(super) report_at: Option<std::time::Instant>,
     /// A hook was dropped (its adapter never took it) since the adapter last reported `waiting`: it may have been the
     /// new prompt that clears the adapter's reply, so that reply is not shown until the next `waiting`.
     pub(super) reply_stale: bool,
@@ -380,8 +388,8 @@ impl Agents {
             isolated: claim.isolated,
             adapter: Some(claim.adapter.clone()),
             effort: claim.effort.clone(),
-            // A status note wins; else a text the draft alone holds says so.
-            why: shown.why.or_else(|| w.gate.held_by_draft(id).then_some(AgentNote::WaitingForDraft)),
+            // A status note wins; else a text the person alone holds (their draft, their turn) says so.
+            why: shown.why.or_else(|| w.gate.held(id)),
             queued: w.gate.queued(id),
             fresh_offer: false,
         })
@@ -406,7 +414,8 @@ impl Agents {
             ended: false,
             timed_out: false,
             replaying: false,
-            replay_busy: false,
+            replay_busy: None,
+            report_at: None,
             reply_stale: false,
             queue: Queue::default(),
             hold,
@@ -571,7 +580,7 @@ impl Agents {
                 match ready {
                     Readiness::Off if moved => {
                         tab.queue.clear();
-                        (tab.replaying, tab.replay_busy) = (false, false);
+                        (tab.replaying, tab.replay_busy) = (false, None);
                         holds.extend(tab.hold.take());
                         off.push(*id);
                     }

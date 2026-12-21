@@ -68,11 +68,29 @@ struct Fake {
     delivered: Mutex<Vec<(TerminalId, u32)>>,
     touched: Mutex<Vec<TerminalId>>,
     calls: AtomicUsize,
+    /// Every view is closed: none resolves.
+    views_closed: AtomicBool,
+    /// Work done once, right after the named port ("agent", "maySend") answers, no lock of the gate's held.
+    after: Mutex<Option<(&'static str, Hook)>>,
 }
+
+type Hook = Box<dyn FnOnce(&Fake) + Send>;
 
 impl Fake {
     fn call(&self) {
         assert!(self.calls.fetch_add(1, Ordering::SeqCst) < CALL_CAP, "the gate calls its ports without end");
+    }
+    fn after(&self, port: &'static str, work: impl FnOnce(&Fake) + Send + 'static) {
+        *self.after.lock().unwrap() = Some((port, Box::new(work)));
+    }
+    fn fire(&self, port: &'static str) {
+        let work = {
+            let mut after = self.after.lock().unwrap();
+            if after.as_ref().is_some_and(|(p, _)| *p == port) { after.take() } else { None }
+        };
+        if let Some((_, work)) = work {
+            work(self);
+        }
     }
     fn agent_at(&self, id: TerminalId, project: &str, refuses: &[&str]) -> Arc<FakeLine> {
         let line = FakeLine::on();
@@ -106,11 +124,15 @@ impl Fake {
 impl GatePorts for Fake {
     fn agent(&self, id: TerminalId) -> Option<AgentLine> {
         self.call();
-        let mut agents = self.agents.lock().unwrap();
-        if self.ends_after_lookup.swap(false, Ordering::SeqCst) {
-            return agents.remove(&id);
-        }
-        agents.get(&id).cloned()
+        let found = {
+            let mut agents = self.agents.lock().unwrap();
+            if self.ends_after_lookup.swap(false, Ordering::SeqCst) {
+                return agents.remove(&id);
+            }
+            agents.get(&id).cloned()
+        };
+        self.fire("agent");
+        found
     }
     fn delivered(&self, id: TerminalId, run: u32) {
         self.call();
@@ -129,6 +151,9 @@ impl GatePorts for Fake {
         self.to_person.lock().unwrap().push((connection, data));
     }
     fn view_of(&self, placement: PlacementId) -> Option<(HostKey, String)> {
+        if self.views_closed.load(Ordering::SeqCst) {
+            return None;
+        }
         Some((key("viewer"), format!("view-{}", placement.0)))
     }
     fn plugin_name(&self, plugin: &PluginId) -> String {
@@ -141,7 +166,9 @@ impl GatePorts for Fake {
     }
     fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool {
         self.call();
-        !self.off_in.lock().unwrap().iter().any(|(p, j)| p == &key.plugin && j == project)
+        let may = !self.off_in.lock().unwrap().iter().any(|(p, j)| p == &key.plugin && j == project);
+        self.fire("maySend");
+        may
     }
     fn now(&self) -> Instant {
         *self.now.lock().unwrap().get_or_insert_with(Instant::now)
@@ -328,15 +355,17 @@ enum Step {
     Cancel(usize),
     Clear,
     NewRun,
-    /// The person submits (Enter), with or without a draft on the line.
-    Submit(bool),
+    /// The person submits (Enter), which clears their draft.
+    Submit,
     /// A second passes.
     Later,
     /// The adapter's backend restarted mid-turn and replays what it missed: core's unknown while it does, then at the
-    /// drain its own busy (when a replayed answer said busy) and its final status.
+    /// drain its own busy (when a replayed answer said busy) and its final status. `old`: their hooks arrived before
+    /// the step before this one (a submit then came after them).
     Replay {
         busy: bool,
         last: S,
+        old: bool,
     },
 }
 
@@ -355,10 +384,20 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (0usize..20).prop_map(Step::Cancel),
         1 => Just(Step::Clear),
         1 => Just(Step::NewRun),
-        2 => any::<bool>().prop_map(Step::Submit),
+        2 => Just(Step::Submit),
         2 => Just(Step::Later),
-        1 => (any::<bool>(), status()).prop_map(|(busy, last)| Step::Replay { busy, last }),
+        1 => (any::<bool>(), status(), any::<bool>()).prop_map(|(busy, last, old)| Step::Replay { busy, last, old }),
     ]
+}
+
+/// The person's turn as the model follows it.
+#[derive(Clone, Copy)]
+enum Turn {
+    /// They submitted at `at`, and no turn of theirs has begun: held until 3 s after `from` (the submit, or a later
+    /// waiting).
+    Submitted { at: Instant, from: Instant },
+    /// A turn begun after the submit, by a busy whose hook arrived at `at`, runs.
+    Began { at: Instant },
 }
 
 /// The model's side of the rules: what the gate should know, kept apart from it.
@@ -370,14 +409,25 @@ struct Model {
     busy_since_split: bool,
     /// Deliveries since the last split (a run's start counts as one): none means armed.
     since_split: usize,
-    /// The person's submit no adapter report has followed yet: when, and whether a draft was on the line.
-    turn: Option<(Instant, bool)>,
+    /// The person's turn, while it holds.
+    turn: Option<Turn>,
+    /// When the latest adapter report's hook arrived: hooks arrive in order, a replayed one too.
+    stamp: Option<Instant>,
 }
 
 impl Model {
-    fn adapter(&mut self, st: S) {
+    /// The adapter's report whose hook arrived at `at`.
+    fn adapter(&mut self, st: S, at: Instant) {
         self.last = Some(st);
-        self.turn = None;
+        self.stamp = Some(at);
+        self.turn = match (self.turn, st) {
+            (Some(Turn::Submitted { at: submit, .. }), S::Busy) if at >= submit => Some(Turn::Began { at }),
+            (Some(Turn::Submitted { at: submit, from }), S::Waiting) if at > submit => {
+                Some(Turn::Submitted { at: submit, from: from.max(at) })
+            }
+            (Some(Turn::Began { at: began }), S::Waiting) if at >= began => None,
+            (turn, _) => turn,
+        };
         if st == S::Busy {
             self.busy_since_split = true;
         }
@@ -386,10 +436,14 @@ impl Model {
         }
     }
 
-    /// The person's own turn holds the gate (D52): after their submit, until the adapter reports, or 3 s with none
-    /// when no draft was on the line.
+    /// The person's own turn holds the gate: after their submit, until a turn begun after it ends, or while none has
+    /// begun, 3 s from the submit or a later waiting.
     fn persons_turn(&self, now: Instant) -> bool {
-        self.turn.is_some_and(|(at, draft)| draft || now.saturating_duration_since(at) < PERSON_TURN)
+        match self.turn {
+            None => false,
+            Some(Turn::Began { .. }) => true,
+            Some(Turn::Submitted { from, .. }) => now.saturating_duration_since(from) < PERSON_TURN,
+        }
     }
 }
 
@@ -428,7 +482,7 @@ proptest! {
                     sent.push(got.id);
                 }
                 Step::Adapter(st) => {
-                    m.adapter(st);
+                    m.adapter(st, now);
                     gate.report(T, run, adapter(st));
                 }
                 Step::Core(st) => {
@@ -454,22 +508,23 @@ proptest! {
                     m = Model { last: Some(S::Starting), ..Model::default() };
                     gate.report(T, run, core(S::Starting));
                 }
-                Step::Submit(draft) => {
-                    let draft = draft || line.draft.load(Ordering::SeqCst);
+                Step::Submit => {
                     line.draft.store(false, Ordering::SeqCst);
-                    *line.submit.lock().unwrap() = Some(crate::agents::Submit { at: now, draft });
-                    m.turn = Some((now, draft));
+                    *line.submit.lock().unwrap() = Some(crate::agents::Submit { at: now });
+                    m.turn = Some(Turn::Submitted { at: now, from: now });
                 }
                 Step::Later => fake.later(Duration::from_secs(1)),
-                Step::Replay { busy, last } => {
+                Step::Replay { busy, last, old } => {
                     m.last = Some(S::Unknown);
                     gate.report(T, run, core(S::Unknown));
+                    let back = now - Duration::from_micros(1500);
+                    let at = if old { m.stamp.map_or(back, |s| s.max(back)) } else { now };
                     if busy && last != S::Busy {
-                        m.adapter(S::Busy);
-                        gate.report(T, run, adapter(S::Busy));
+                        m.adapter(S::Busy, at);
+                        gate.report_at(T, run, adapter(S::Busy), Some(at));
                     }
-                    m.adapter(last);
-                    gate.report(T, run, adapter(last));
+                    m.adapter(last, at);
+                    gate.report_at(T, run, adapter(last), Some(at));
                 }
             }
             let w = line.writes();
@@ -607,6 +662,88 @@ async fn a_send_racing_the_agent_s_end_settles() {
     tokio::time::sleep(TICK * 3).await;
     let ticking = gate.tab(T).is_some_and(|t| lock(&t).ticking);
     assert!(!ticking, "no tick left behind");
+}
+
+/// The racing send leaves no tab behind once the agent's end took the tab away.
+#[test]
+fn a_send_racing_the_end_leaves_no_tab() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let g = gate.handle();
+    fake.after("agent", move |f| {
+        f.agents.lock().unwrap().remove(&T);
+        g.drop_all(T, DropReason::Closed);
+    });
+    let id = gate.send(by_plugin("a", "late"), &anywhere).unwrap().id;
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
+    assert!(gate.tab(T).is_none(), "an empty tab left in the gate");
+}
+
+/// A text sent to a run that ended, and whose next run reported, before the text was in never goes into that run.
+#[test]
+fn a_text_for_an_ended_run_never_goes_into_the_next() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let g = gate.handle();
+    fake.after("agent", move |f| {
+        f.set_run(T, 2);
+        g.report(T, 2, adapter(S::Waiting));
+    });
+    let id = gate.send(by_plugin("a", "for run 1"), &anywhere).unwrap().id;
+    assert!(line.writes().is_empty(), "pasted into the next run");
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == id).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::Closed)))));
+}
+
+/// A cancel while the front is checked brings another text to the front: that one is checked too before it goes in.
+#[test]
+fn a_front_a_cancel_brought_up_is_checked() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let first = gate.send(by_plugin("a", "first"), &anywhere).unwrap().id;
+    let second = gate.send(by_plugin("b", "second"), &anywhere).unwrap().id;
+    fake.off_in.lock().unwrap().push((PluginId("b".into()), ProjectId("p1".into())));
+    let g = gate.handle();
+    fake.after("maySend", move |_| {
+        g.cancel(&first, None);
+    });
+    gate.report(T, 1, adapter(S::Waiting));
+    assert!(line.writes().is_empty(), "b may no longer send");
+    let got = fake.outcomes().into_iter().find(|(i, _, _)| *i == second).map(|(_, o, r)| (o, r));
+    assert_eq!(got, Some((SendOutcomeKind::Dropped, Some(SendReason::Dropped(DropReason::SenderGone)))));
+}
+
+/// A person's send from a view tells that view's plugin its outcome, though the view closed before it settled.
+#[test]
+fn a_view_s_send_tells_its_plugin_after_the_view_closed() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Busy));
+    let placement = PlacementId(5);
+    let id = gate.mint(ConnectionId(3), placement);
+    let s = SendRequest {
+        terminal: T,
+        text: "notes".into(),
+        origin: SendOrigin::Person { conn: ConnectionId(3) },
+        send: Some(id.clone()),
+        placement: Some(placement),
+    };
+    gate.send(s, &anywhere).unwrap();
+    fake.views_closed.store(true, Ordering::SeqCst);
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes().len(), 1);
+    let told = fake
+        .to_plugin
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, d)| d.id == id)
+        .map(|(k, d)| (k.plugin.clone(), d.view.clone()));
+    assert_eq!(told, Some((PluginId("viewer".into()), Some("view-5".into()))));
 }
 
 /// A plugin that may no longer send to the agent's project (off there, or its right gone) loses its texts there when
@@ -951,62 +1088,124 @@ fn draft_after(chunks: &[&[u8]]) -> Option<bool> {
     draft
 }
 
-/// Enter submits, and so does a paste with a newline; with whether a draft was on the line at the submit.
+/// Enter submits, and so does a paste with a newline.
 #[test]
 fn enter_and_a_paste_with_a_newline_submit() {
     let mut k = Keys::default();
     k.feed(b"abc");
-    assert_eq!(k.submitted(false), None, "text alone");
+    assert!(!k.submitted(), "text alone");
     k.feed(b"abc\r");
-    assert_eq!(k.submitted(false), Some(true), "text, then Enter on it");
+    assert!(k.submitted(), "text, then Enter on it");
     k.feed(b"\r");
-    assert_eq!(k.submitted(false), Some(false), "Enter on an empty line");
-    assert_eq!(k.submitted(true), Some(true), "Enter on what an earlier chunk typed");
+    assert!(k.submitted(), "Enter on an empty line");
     k.feed(b"\x1b[200~one\ntwo\x1b[201~");
-    assert_eq!(k.submitted(false), Some(true), "a paste with a newline");
+    assert!(k.submitted(), "a paste with a newline");
     k.feed(b"\x1b[200~one\x1b[201~");
-    assert_eq!(k.submitted(false), None, "a paste without one");
+    assert!(!k.submitted(), "a paste without one");
     k.feed(b"\x03\x1b[A\n");
-    assert_eq!(k.submitted(true), None, "Ctrl-C, an arrow, a line feed");
+    assert!(!k.submitted(), "Ctrl-C, an arrow, a line feed");
     k.feed(b"\x1b[12;40R");
-    assert_eq!(k.submitted(true), None, "a reply ending in R");
+    assert!(!k.submitted(), "a reply ending in R");
 }
-
-/// The person's own submit makes the gate wait for the adapter's next report, or 3 s with none; a text the draft held
-/// goes in only after the adapter's waiting that follows the submit, never by the Enter itself.
+/// The person's own submit makes the gate wait: 3 s when no turn of theirs begins (an Enter on an empty prompt), and
+/// once one begins, until it ends. The tab says what holds the text.
 #[test]
 fn the_person_s_submit_makes_the_gate_wait() {
     use crate::agents::Submit;
     let (fake, gate) = rig();
     let line = fake.agent_at(T, "p1", &[]);
     gate.report(T, 1, adapter(S::Waiting));
-    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: false });
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
     gate.send(by_plugin("a", "one"), &anywhere).unwrap();
     assert!(line.writes().is_empty(), "the person's turn has begun");
+    assert_eq!(gate.held(T), Some(AgentNote::WaitingForTurn));
     fake.later(PERSON_TURN - Duration::from_millis(1));
     gate.try_deliver(T);
     assert!(line.writes().is_empty(), "still within the person's turn");
     fake.later(Duration::from_millis(1));
     gate.try_deliver(T);
-    assert_eq!(line.writes().len(), 1, "no report in 3 s (an Enter on an empty prompt): as it was");
+    assert_eq!(line.writes().len(), 1, "no turn began in 3 s (an Enter on an empty prompt): as it was");
+    assert_eq!(gate.held(T), None);
 
     gate.report(T, 1, adapter(S::Busy));
     gate.report(T, 1, adapter(S::Waiting));
-    line.draft.store(true, Ordering::SeqCst);
-    gate.send(by_plugin("a", "two"), &anywhere).unwrap();
-    assert!(gate.held_by_draft(T));
     fake.later(Duration::from_millis(1));
-    line.draft.store(false, Ordering::SeqCst);
-    *line.submit.lock().unwrap() = Some(Submit { at: fake.now(), draft: true });
-    gate.try_deliver(T);
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
+    fake.later(Duration::from_millis(1));
+    gate.report(T, 1, adapter(S::Busy));
+    gate.send(by_plugin("a", "two"), &anywhere).unwrap();
     fake.later(Duration::from_secs(60));
     gate.try_deliver(T);
-    assert_eq!(line.writes().len(), 1, "never by the Enter itself");
-    assert!(!gate.held_by_draft(T), "the person's turn holds it, not the draft");
-    gate.report(T, 1, adapter(S::Busy));
     assert_eq!(line.writes().len(), 1);
     gate.report(T, 1, adapter(S::Waiting));
-    assert_eq!(line.writes().len(), 2, "the adapter's waiting after the submit");
+    assert_eq!(line.writes().len(), 2, "the person's turn ended");
+}
+
+/// A report of a turn before the person's submit never ends their turn: the turn they submitted during ends after
+/// it (its Stop), and the CLI starts theirs; the text waits for that one's end.
+#[test]
+fn an_earlier_turn_s_end_never_ends_the_person_s_turn() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.report(T, 1, adapter(S::Busy));
+    fake.later(Duration::from_millis(5));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    fake.later(Duration::from_millis(5));
+    gate.report(T, 1, adapter(S::Waiting));
+    assert!(line.writes().is_empty(), "the earlier turn's end");
+    assert_eq!(gate.held(T), Some(AgentNote::WaitingForTurn));
+    fake.later(Duration::from_millis(100));
+    gate.report(T, 1, adapter(S::Busy));
+    fake.later(PERSON_TURN * 2);
+    gate.try_deliver(T);
+    assert!(line.writes().is_empty(), "the person's turn runs");
+    gate.report(T, 1, adapter(S::Waiting));
+    assert_eq!(line.writes().len(), 1, "after the person's turn");
+}
+
+/// Reports count from when their hooks arrived: a replay that drains after the submit, of hooks that came before it,
+/// is an earlier turn's.
+#[test]
+fn a_replayed_turn_counts_from_its_hooks_arrival() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    let came = fake.now();
+    fake.later(Duration::from_millis(5));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
+    gate.report(T, 1, core(S::Unknown));
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    fake.later(Duration::from_millis(500));
+    gate.report_at(T, 1, adapter(S::Busy), Some(came));
+    gate.report_at(T, 1, adapter(S::Waiting), Some(came + Duration::from_millis(1)));
+    assert!(line.writes().is_empty(), "a turn before the submit");
+    fake.later(PERSON_TURN);
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1, "no turn of the person's began in 3 s");
+}
+
+/// A submit that starts no turn (a command the CLI runs itself, a pasted newline it only inserts) holds the gate for
+/// 3 s from the agent's next waiting, if one comes, then no longer.
+#[test]
+fn a_submit_that_starts_no_turn_holds_3_s_after_the_next_waiting() {
+    use crate::agents::Submit;
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    *line.submit.lock().unwrap() = Some(Submit { at: fake.now() });
+    gate.send(by_plugin("a", "one"), &anywhere).unwrap();
+    fake.later(Duration::from_secs(2));
+    gate.report(T, 1, adapter(S::Waiting));
+    fake.later(PERSON_TURN - Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert!(line.writes().is_empty(), "within 3 s of the waiting");
+    fake.later(Duration::from_millis(1));
+    gate.try_deliver(T);
+    assert_eq!(line.writes().len(), 1);
 }
 
 /// The line hears whether the agent needs the person, from the status the gate acts on, adapter's or core's; a report

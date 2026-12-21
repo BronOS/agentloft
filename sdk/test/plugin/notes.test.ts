@@ -77,6 +77,23 @@ describe('composeNotes', () => {
     rejects(() => composeNotes({ about: '', notes: [{ text: 'x' }] }), 'badParams')
   })
 
+  it('takes control characters out of every part, a terminal colour sequence whole, keeping tabs', T, () => {
+    const text = composeNotes({
+      about: 'About\x07: it',
+      intro: 'Mine\x9b.',
+      notes: [{ quote: '\x1b[31mred\x1b[0m\tcode\x00', text: 'why\x7f?' }],
+    })
+    const lines = text.split('\n')
+    assert.deepEqual([lines[0], lines[2], lines[6]], ['About: it', 'Mine.', '1. "red\tcode" why?'])
+    assert.ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text), 'a control left')
+    rejects(() => composeNotes({ about: 'a', notes: [{ text: '\x1b[2J\x07' }] }), 'badParams')
+  })
+
+  it('counts any number of backtick runs, and refuses too many by size', T, () => {
+    const notes = Array.from({ length: 100 }, () => ({ text: '`a'.repeat(2000) }))
+    rejects(() => composeNotes({ about: 'a', notes }), 'limited', 'tooBig')
+  })
+
   it('refuses past 64 KiB of UTF-8, as the gate would', T, () => {
     const about = 'a'
     const fits = composeNotes({ about, notes: [{ text: 'x' }] })

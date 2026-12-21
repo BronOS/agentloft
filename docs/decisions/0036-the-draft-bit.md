@@ -2,6 +2,7 @@
 
 Status: accepted (2026-12-20, Step 3.4 design; Oleg's D5, with the lead's D39 as amended by D44, D48 and D52). Replaces
 the `typed` rule of foundations §4 for agent tabs, and amends ADR 0016: no send is dropped because the person typed.
+Amended by ADR 0039: the `needsYou` rule and the person's own submit below are replaced there.
 
 ## Context
 v1's `typed` mark was set by a person's keystroke and sticky for the terminal's life; plugin text to a typed

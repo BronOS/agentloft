@@ -29,6 +29,11 @@ export const MAX_MESSAGE = 1024 * 1024
 export const MAX_SEND = 64 * 1024
 const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
+/**
+ * How long the window has to answer an act. Each may wait on the person (an open or a copy without their click asks
+ * first; a send waits for their Send or their closing the popover), so only a window that never answers runs it out.
+ */
+const ACT_TIMEOUT = 30 * 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
 /** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
@@ -354,12 +359,31 @@ export function createView(env: Env): View {
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
 
+  /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
   const act = (a: Act): Promise<void> => {
+    const ms = ACT_TIMEOUT
     const id = nextId++
     return new Promise<void>((resolve, reject) => {
-      acts.set(id, { resolve, reject })
-      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+      const timer = setTimeout(() => {
         acts.delete(id)
+        reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
+      }, ms)
+      const end = () => {
+        acts.delete(id)
+        clearTimeout(timer)
+      }
+      acts.set(id, {
+        resolve: () => {
+          end()
+          resolve()
+        },
+        reject: (e) => {
+          end()
+          reject(e)
+        },
+      })
+      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+        end()
         reject(e)
       })
     })

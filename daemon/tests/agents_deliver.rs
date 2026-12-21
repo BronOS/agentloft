@@ -103,7 +103,7 @@ async fn outcome_of(
     terminal: u64,
     id: &str,
 ) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline && !outcomes(owner).iter().any(|o| o["send"] == id) {
         owner.drain(Duration::from_millis(200)).await;
     }
@@ -146,7 +146,12 @@ async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
     let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "after the person"})).await;
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    // The stand-in's own record: each submit says whether a turn was running then.
+    assert_eq!(submitted(&folder, "after the person")["busy"], false, "pasted into the person's turn");
+    d.stop();
+}
+
+/// The stand-in's own record of the submit of `text`: whether a turn was running then (`busy`).
+fn submitted(folder: &Folder, text: &str) -> Value {
     let state = folder.0.join("stand-in-state");
     let session = std::fs::read_dir(&state)
         .unwrap()
@@ -160,8 +165,65 @@ async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|v| v.get("submit").is_some())
         .collect();
-    let ours = submits.iter().find(|v| v["submit"] == "after the person").unwrap_or_else(|| panic!("{log}"));
-    assert_eq!(ours["busy"], false, "pasted into the person's turn: {log}");
+    submits.into_iter().find(|v| v["submit"] == text).unwrap_or_else(|| panic!("{log}"))
+}
+
+/// The person types a follow-up while the agent is busy: the CLI keeps it and starts it once the turn ends. The end
+/// of the turn before it (its Stop, after the person's Enter) does not end their turn: a text sent meanwhile goes in
+/// after theirs.
+#[tokio::test]
+async fn a_text_waits_for_the_follow_up_the_person_typed_during_a_turn() {
+    let folder = Folder::new("gate-follow-up");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    assert!(
+        owner
+            .call("terminal.input", json!({"terminal": terminal, "data": "sleep 2500\r"}))
+            .await
+            .get("result")
+            .is_some()
+    );
+    let busy = tab_when(&d, terminal, |t| t["agent"]["status"] == "busy").await;
+    assert_eq!(busy["agent"]["status"], "busy", "{busy}");
+    assert!(
+        owner
+            .call("terminal.input", json!({"terminal": terminal, "data": "sleep 4000\r"}))
+            .await
+            .get("result")
+            .is_some()
+    );
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "gate text"})).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    assert_eq!(submitted(&folder, "sleep 4000")["busy"], true, "the stand-in kept the follow-up");
+    assert_eq!(submitted(&folder, "gate text")["busy"], false, "pasted into the person's follow-up");
+    d.stop();
+}
+
+/// A submit that starts no turn holds a text only a moment: a command the CLI runs itself (one hook, no status), and
+/// a pasted newline the CLI only inserts, then cleared.
+#[tokio::test]
+async fn a_submit_that_starts_no_turn_holds_a_text_only_a_moment() {
+    let folder = Folder::new("gate-no-turn");
+    let (mut d, mut owner, terminal, _) = waiting_agent(&folder).await;
+    let attached = owner.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    assert!(attached.get("result").is_some(), "{attached}");
+    for (keys, text) in [
+        (vec!["hook local {}\r"], "after a local command"),
+        (vec!["\u{1b}[200~first line\nsecond line\u{1b}[201~", "\u{3}"], "after a pasted newline"),
+    ] {
+        for data in keys {
+            assert!(
+                owner.call("terminal.input", json!({"terminal": terminal, "data": data})).await.get("result").is_some()
+            );
+        }
+        let sent = owner.call("agents.send", json!({"terminal": terminal, "text": text})).await;
+        let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+        assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered", "{text}");
+        let waiting = tab_when(&d, terminal, |t| t["agent"]["status"] == "waiting").await;
+        assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
+    }
     d.stop();
 }
 

@@ -7,3 +7,4 @@
 cc 5099bfa2f991d45dac8735a312f62d14da81027c64827586c58313a886e55062 # shrinks to steps = [Adapter(Waiting), Submit(false), Send]
 cc 33d06fb087a4ae53e5f2c0a4238181d3a0920f1fb6f4361774c9fa61b80d6d11 # shrinks to steps = [Send, Submit(false), Replay { busy: false, last: Waiting }, Try]
 cc 0b4c47d4ac035d7503d6c71875e7ade40b6a4815736598f4fa0e951144820a7a # shrinks to steps = [Send, Adapter(Busy), Core(Waiting), Send, Replay { busy: false, last: Waiting }, Try]
+cc b02f1dd1e3a0fe78573a42b1ef2063fee33465b0fec7cf05b2e3e0adf9bb3439 # shrinks to steps = [Send, Submit, Adapter(Waiting), Replay { busy: true, last: NeedsYou, old: true }, Core(Waiting)]

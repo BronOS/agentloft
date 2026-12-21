@@ -178,8 +178,8 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **Statuses** are `starting`, `busy`, `waiting`, `needsYou`, `exited` and `unknown`, and the list may grow: read a
   status you do not know as `unknown`.
 - **A send goes through core's gate.** It goes in only while the agent is `waiting`, its prompt holds no text the person
-  is typing (what they type to answer a `needsYou` does not count), the person has not submitted a line of their own
-  since the agent last reported (an Enter on an empty line holds it 3 s at most), and its terminal takes a bracketed
+  is typing (their answer to a `needsYou` does not count), no turn the person started with their own submit is still
+  to begin or end (a submit that starts no turn holds it 3 s at most), and its terminal takes a bracketed
   paste; until then it waits, at most 16 texts a terminal from every sender together. It is refused at once when the
   terminal is not an agent you reach (`notAnAgent`, the one answer for unknown, unreachable and unclaimed), when its
   first character after spaces is `/`, `!`, `#`, `&` or one the adapter adds (`prefix`), when it holds a control
@@ -221,8 +221,10 @@ await view.setSendTo(null) // no default: the button goes
 - Opening a view again under its `key` changes nothing of it (its title included) but a `sendTo` the open names: that
   one is checked as at a first open and replaces the default; left out, the default stays.
 - `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
-  the notes (`{ quote?, text }`) numbered inside a fence no note can close. It refuses no notes or an empty one
-  (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
+  the notes (`{ quote?, text }`) numbered inside a fence no note can close. Control characters other than tab and
+  newline (a terminal's colour codes in a copied passage, say) are taken out of every part, so the gate never refuses
+  the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
+  `tooBig`), as the gate would.
 
 ## Writing an adapter
 

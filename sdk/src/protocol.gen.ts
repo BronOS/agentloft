@@ -581,7 +581,7 @@ agent?: AgentId, };
 
 export type AgentStatus = "starting" | "busy" | "waiting" | "needsYou" | "exited" | "unknown";
 
-export type AgentNote = "noAdapter" | "adapterOff" | "adapterRestarting" | "adapterFailed" | "replaying" | "noStatusYet" | "resuming" | "resumeFailed" | "noSession" | "startFailed" | "guestStarted" | "waitingForDraft";
+export type AgentNote = "noAdapter" | "adapterOff" | "adapterRestarting" | "adapterFailed" | "replaying" | "noStatusYet" | "resuming" | "resumeFailed" | "noSession" | "startFailed" | "guestStarted" | "waitingForDraft" | "waitingForTurn";
 
 export type TabAgent = { agent: AgentId, label: string, mark: string, 
 /**

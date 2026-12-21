@@ -165,6 +165,7 @@ pub enum AgentNote {
     StartFailed,
     GuestStarted,
     WaitingForDraft,
+    WaitingForTurn,
 }
 
 /// The agent a tab runs. A guest gets only `agent`, `label`, `mark`, `model` and `status`.
