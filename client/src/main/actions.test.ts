@@ -1,5 +1,5 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { ErrorCode, GuestInfo, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
@@ -157,5 +157,70 @@ describe('why an agent did not open', () => {
     expect(said('homeSourceBroken')).toBe('The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.')
     // A reason it does not know falls back to the code's words.
     expect(said('somethingNew')).toBe('This window may not do that, or what it names is gone.')
+  })
+})
+
+const agent = (terminal: number, status: AgentStatus): TabInfo => ({
+  ...tab(terminal),
+  kind: 'agent',
+  argv: ['claude'],
+  agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status, isolated: false, queued: 0, freshOffer: false },
+})
+const command = (terminal: number, state: TabInfo['state']): TabInfo => ({ ...tab(terminal), kind: 'command', argv: ['sleep', '9'], state })
+
+/** Closing `t` alone, under the setting and the project's own value: whether it asked, and what closed at once. */
+function closing(t: TabInfo, setting?: AskBeforeClose, own?: AskBeforeClose) {
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const mm: Model = { ...m, settings, projects: [project], tabs: { p1: [t] } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'terminal.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => t.terminal,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+  })
+  actions.close([t.terminal])
+  return { asked: asked.length > 0, closed: closed.length > 0 }
+}
+
+describe('closing one tab asks first', () => {
+  it('by default, only when it is running something', { timeout: 2000 }, () => {
+    for (const s of ['busy', 'starting', 'needsYou'] as const) expect(closing(agent(1, s)), s).toEqual({ asked: true, closed: false })
+    for (const s of ['waiting', 'exited', 'unknown'] as const) expect(closing(agent(1, s)), s).toEqual({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }))).toEqual({ asked: true, closed: false })
+    expect(closing(command(1, { kind: 'exited', code: 0, closed: false }))).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1)), 'an idle shell').toEqual({ asked: false, closed: true })
+    expect(closing(agent(1, 'busy'), 'whenRunning')).toEqual({ asked: true, closed: false })
+  })
+
+  it('never, or always, as the setting says', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }), 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1), 'always')).toEqual({ asked: true, closed: false })
+    expect(closing(agent(1, 'waiting'), 'always')).toEqual({ asked: true, closed: false })
+  })
+
+  it('the project’s own value wins over the setting', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'always', 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1), 'never', 'always')).toEqual({ asked: true, closed: false })
+    expect(closing(tab(1), 'always', 'whenRunning')).toEqual({ asked: false, closed: true })
+  })
+
+  it('an answered question closes it', { timeout: 2000 }, () => {
+    const w = win([])
+    w.actions.close([1], { asked: true })
+    expect(w.asked).toEqual([])
   })
 })

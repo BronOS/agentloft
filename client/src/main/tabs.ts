@@ -1,7 +1,7 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Item, Layout, Leaf, ProjectInfo, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
 import { STATUS_WORDS, statusFromWire } from '../agents/status.ts'
@@ -23,6 +23,28 @@ export function tabStatus(t: TabInfo): { st: StatusName; label: string } | null 
       return { st: 'exited', label: 'stopped' }
     case 'folderMissing':
       return { st: 'exited', label: 'folder missing' }
+  }
+}
+
+/** Whether a tab is running something closing would stop: an agent busy, starting or needing the person, or a command
+ * still running. An idle shell, and an agent waiting at its prompt, are not. */
+export function runningSomething(t: TabInfo): boolean {
+  if (t.state.kind !== 'running' && t.state.kind !== 'resuming') return false
+  if (t.agent) return t.agent.status === 'busy' || t.agent.status === 'starting' || t.agent.status === 'needsYou'
+  return t.kind === 'command'
+}
+
+/** Whether closing this one tab asks first: the project's own value, else the setting (by default, when it is running
+ * something). */
+export function asksBeforeClose(t: TabInfo, project: ProjectInfo | null, settings: Settings | null): boolean {
+  switch (project?.askBeforeClose ?? settings?.askBeforeClose ?? 'whenRunning') {
+    case 'never':
+      return false
+    case 'always':
+      return true
+    case 'whenRunning':
+    default:
+      return runningSomething(t)
   }
 }
 

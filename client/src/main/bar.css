@@ -78,11 +78,13 @@
 .srow .sb { flex: none; width: 30px; min-width: 0; justify-content: center; padding: 0; }
 .al-mi .al-key.sub { margin-left: auto; display: inline-flex; justify-content: flex-end; }
 .al-key.sub svg { width: 13px; height: 13px; }
-/* The close question for a group or split: the tabs it ends. */
+/* The close question for a tab, a group or a split: the tabs it ends; for one tab, a way not to be asked again. */
 .cdl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .cdl li { display: flex; align-items: center; gap: 8px; }
 .cdl .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .cdw { margin: 12px 0 0; color: var(--al-fg-muted); }
+.cdq { display: flex; align-items: center; gap: 8px; margin-top: 14px; inline-size: fit-content; cursor: pointer; }
+.cdq input { accent-color: var(--al-accent); cursor: pointer; }
 
 /* ── The switcher ── */
 dialog.sw { width: min(460px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l, 10px); background: var(--al-surface-1); color: var(--al-fg); box-shadow: 0 12px 40px var(--al-shadow); }

@@ -13,7 +13,7 @@ import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
-import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { programName } from './tabs.ts'
 
@@ -108,11 +108,18 @@ export function DialogHost() {
             onRun={(argv) => void actions.open({ kind: 'command', argv }, { title: programName(argv) })}
           />
           <RenameDialog tab={renaming} onClose={back} />
-          <CloseRunning
+          <CloseTab
             tab={closing.length === 1 ? closing[0]! : null}
             onCancel={back}
-            onClose={(t) => {
+            onClose={(t, never) => {
               done()
+              // Not asking again is this project's own value from now on; the tab closes either way.
+              if (never && project) {
+                const name = project.name
+                session
+                  .call('project.update', { project: project.id, askBeforeClose: 'never' })
+                  .catch((e: unknown) => notice(`${name} still asks before closing a tab. ${refusalWords(e)}`, { error: true }))
+              }
               actions.close([t.terminal], { asked: true })
             }}
           />

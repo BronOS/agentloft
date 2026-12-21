@@ -37,6 +37,42 @@ pub enum CloseOnExit {
     Never,
 }
 
+/// When closing one tab asks first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AskBeforeClose {
+    /// Never: the tab closes at once.
+    Never,
+    /// When it is running something: an agent busy, starting or needing the person, or a command still running. An
+    /// idle shell, or an agent waiting at its prompt, closes at once.
+    #[default]
+    WhenRunning,
+    /// Every time.
+    Always,
+}
+
+/// A project's own value for [`AskBeforeClose`]; `global` drops it, so the project follows the setting again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectAskBeforeClose {
+    Global,
+    Never,
+    WhenRunning,
+    Always,
+}
+
+impl ProjectAskBeforeClose {
+    /// The project's own value; `None` follows the setting.
+    pub fn own(self) -> Option<AskBeforeClose> {
+        match self {
+            Self::Global => None,
+            Self::Never => Some(AskBeforeClose::Never),
+            Self::WhenRunning => Some(AskBeforeClose::WhenRunning),
+            Self::Always => Some(AskBeforeClose::Always),
+        }
+    }
+}
+
 /// Where a New tab menu entry shows: `"all"` projects, or `{ "project": id }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +178,9 @@ pub struct Settings {
     /// When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
     /// stopped after a daemon restart are not closed.
     pub close_on_exit: CloseOnExit,
+    /// When closing one tab asks first; a project may have its own value (`ProjectInfo.askBeforeClose`).
+    #[serde(default)]
+    pub ask_before_close: AskBeforeClose,
     /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
     pub overlay_size: u8,
     /// The keyboard preset of each kind of device.
@@ -170,6 +209,7 @@ pub enum SettingChange {
     NewTabDefault(String),
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
+    AskBeforeClose(AskBeforeClose),
     OverlaySize(u8),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),

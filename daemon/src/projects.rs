@@ -14,7 +14,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<Ping>(|_, _, _| Ok(PingResult { protocol: PROTOCOL_VERSION }));
     r.add::<ProjectAdd>(|state: &State, _, p| add(state, &p.folder, home().as_deref()));
     r.add::<ProjectUpdate>(|state: &State, _, p| {
-        let change = ProjectChange { name: p.name, color: p.color, open: p.open };
+        let change = ProjectChange { name: p.name, color: p.color, open: p.open, ask_before_close: p.ask_before_close };
         let record = state.project_store.update(&p.project, change)?;
         Ok::<ProjectInfo, HandlerError>(record.info())
     });

@@ -9,7 +9,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `system.fonts` | `settings.read` | The monospace font families installed on the daemon's machine, for the terminal font list. The owner's. |
 | `state.sync` | `connected` | Everything the caller may see, plus this connection's event seq at that moment. |
 | `project.add` | `project.manage` | Add a folder as a project; a folder already added is answered with its project, opened. |
-| `project.update` | `project.edit` | Rename a project, change its colour, or open or close it (its sessions keep running). |
+| `project.update` | `project.edit` | Rename a project, change its colour, open or close it (its sessions keep running), or set when closing one of its tabs asks first. |
 | `project.remove` | `project.manage` | Remove a project: its guests are ended, its terminals killed and its records deleted; the folder stays. |
 | `terminal.open` | `terminal.manage` | Open a terminal in a project, as a tab or where `place` says; the caller is not attached by it. |
 | `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |

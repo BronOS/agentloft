@@ -25,6 +25,7 @@ import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
+import { asksBeforeClose } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -214,10 +215,11 @@ export function createActions(d: ActionDeps): Actions {
     const p = d.project()
     return p ? (d.model().layouts[p.id]?.layout ?? EMPTY) : EMPTY
   }
-  const busy = (terminal: number) => {
+  /** Closing this one tab asks first, as its project or the setting says. */
+  const asks = (terminal: number) => {
     const p = d.project()
     const t = p ? d.model().tabs[p.id]?.find((x) => x.terminal === terminal) : undefined
-    return t?.kind === 'command' && t.state.kind === 'running'
+    return t !== undefined && asksBeforeClose(t, p, d.model().settings)
   }
 
   const opened = (terminal: number) => {
@@ -302,7 +304,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     close(terminals, o = {}) {
       if (terminals.length === 0) return
-      if (!o.asked && (terminals.length > 1 || terminals.some(busy))) return d.ask({ kind: 'close', terminals })
+      if (!o.asked && (terminals.length > 1 || asks(terminals[0]!))) return d.ask({ kind: 'close', terminals })
       for (const t of terminals) closeOne(t)
     },
     closeView(placement) {

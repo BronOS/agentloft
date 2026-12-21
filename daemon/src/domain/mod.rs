@@ -527,14 +527,31 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
         next_placement,
     };
 
-    let mut stmt = c.prepare("SELECT id, name, folder, color, open FROM projects ORDER BY position, created_at")?;
+    let mut stmt = c.prepare(
+        "SELECT id, name, folder, color, open, ask_before_close FROM projects ORDER BY position, created_at",
+    )?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get(4)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get(4)?,
+            r.get::<_, Option<String>>(5)?,
+        ))
     })?;
     for row in rows {
-        let (id, name, folder, color, open) = row?;
+        let (id, name, folder, color, open, ask) = row?;
         let color = color_from(&color).unwrap_or(ProjectColor::Grey);
-        m.projects.push(ProjectRecord { id: ProjectId(id), name, folder: folder.into(), color, open });
+        let ask_before_close = ask.as_deref().and_then(projects::ask_from);
+        m.projects.push(ProjectRecord {
+            id: ProjectId(id),
+            name,
+            folder: folder.into(),
+            color,
+            open,
+            ask_before_close,
+        });
     }
 
     let mut stmt = c.prepare(
