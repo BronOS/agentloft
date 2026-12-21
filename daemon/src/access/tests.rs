@@ -727,7 +727,7 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         opener: Some(pid("b")),
         keys: Vec::new(),
         // Where the owner's notes go: never a guest's.
-        send_to: Some(agentloft_protocol::SendTo::Terminal { terminal: TerminalId(1) }),
+        send_to: Some(agentloft_protocol::SendTo::Terminal(TerminalId(1))),
     }
 }
 

@@ -631,7 +631,7 @@ export type HostActionsWatchParams = { action: string, };
 
 export type SubResult = { sub: SubId, };
 
-export type SendTo = { "terminal": { terminal: TerminalId, } } | { "newTab": { agent: string, model?: string, } };
+export type SendTo = { "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } };
 
 export type NoticeLevel = "info" | "warn" | "error";
 
