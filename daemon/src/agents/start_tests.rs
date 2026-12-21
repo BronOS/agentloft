@@ -32,6 +32,8 @@ const CALL_CAP: u32 = 20;
 pub(crate) struct Backends {
     inner: RecordingHosts,
     silent: Vec<&'static str>,
+    /// Calls of these kinds answer only after this long.
+    slow: Vec<(&'static str, Duration)>,
     count: AtomicU32,
     /// The backends' changes a test sends; none: the recording's own (never any).
     changes: Option<tokio::sync::broadcast::Sender<HostChangedData>>,
@@ -56,6 +58,14 @@ impl Hosts for Backends {
         let answer = self.inner.call(key, what, from, deadline);
         if self.silent.contains(&kind.as_str()) {
             return futures_util::future::pending().boxed();
+        }
+        if let Some((_, wait)) = self.slow.iter().find(|(k, _)| *k == kind) {
+            let wait = *wait;
+            return async move {
+                tokio::time::sleep(wait).await;
+                answer.await
+            }
+            .boxed();
         }
         answer
     }
@@ -1068,4 +1078,42 @@ async fn a_second_live_run_of_a_tab_is_refused() {
     let second = r.state.register(spawn(2).expect("run 2"));
     assert!(second.is_err(), "{second:?}");
     assert_eq!(r.state.terminal(TerminalId(7)).map(|l| l.run), Some(1));
+}
+
+/// An open whose caller stops waiting (its connection closed, it cancelled, its time ran out) while the adapter is
+/// still asked leaves nothing: no tab, no program, no home.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_open_leaves_nothing() {
+    let hosts = Backends { slow: vec![("agent.launch", Duration::from_millis(400))], ..Default::default() };
+    let r = rig_with(false, hosts, Default::default(), Default::default(), Some(serde_json::json!({"env": "X_HOME"})));
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-1"})));
+    let opening = open_as(r.state.clone(), AgentOrigin::Owner, Identity::LocalShell, open(&r.p, None, None));
+    assert!(tokio::time::timeout(Duration::from_millis(150), opening).await.is_err(), "the open was cut");
+    let id = r.d.terminal_records().first().map(|t| t.id).expect("the tab was made");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !r.d.terminal_records().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(r.d.terminal_records().is_empty(), "the tab is left");
+    assert!(r.log.spawns().is_empty(), "a program started");
+    assert!(!crate::agents::home::path(&r.data, &adapter_id(), id).exists(), "its home is left");
+}
+
+/// A Run again whose caller stops waiting while the adapter is asked runs to its end: the run starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_run_again_runs_to_its_end() {
+    let hosts = Backends { slow: vec![("agent.resume", Duration::from_millis(300))], ..Default::default() };
+    let r = rig(false, hosts, Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    r.hosts.inner.reply("agent.resume", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+    r.state.restore().await;
+    let again = run_again(&r.state, id, false, None);
+    assert!(tokio::time::timeout(Duration::from_millis(100), again).await.is_err(), "the Run again was cut");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.log.spawns().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(r.log.spawns().len(), 1);
+    assert_eq!(r.state.tab(id).unwrap().state, agentloft_protocol::TabState::Running);
 }

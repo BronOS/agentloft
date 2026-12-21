@@ -130,13 +130,18 @@ async fn seen(d: &common::Daemon, project: &str, kind: &str) -> Vec<Value> {
 /// A daemon with QA's adapter approved and on in a new project, running the stand-in agent: the folder, the daemon
 /// and the project's id. Waits for the adapter's first check.
 async fn with_adapter(tag: &str) -> (Folder, common::Daemon, String) {
+    with_adapter_knobs(tag, json!({})).await
+}
+
+/// [`with_adapter`] with these test knobs.
+async fn with_adapter_knobs(tag: &str, knobs: Value) -> (Folder, common::Daemon, String) {
     let folder = Folder::new(tag);
     let project_dir = folder.0.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
     std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
     std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
-    let d = plugins::start(&folder.0, json!({}));
+    let d = plugins::start(&folder.0, knobs);
     let mut owner = plugins::owner(&d).await;
     let project = owner.call("project.add", json!({"folder": project_dir})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
@@ -256,6 +261,30 @@ async fn a_terminal_finds_the_daemon_s_aloft_first() {
     assert_eq!(read("target.txt").trim(), beside.to_string_lossy());
     let held: Vec<_> = std::fs::read_dir(&bin).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(held, ["aloft"]);
+    d.stop();
+}
+
+/// An open whose connection closes while the adapter is asked leaves no tab once the start gives up.
+#[tokio::test]
+async fn a_dropped_open_leaves_no_tab() {
+    let (_folder, mut d, project) = with_adapter_knobs("agents-drop", json!({"launchMs": 1500})).await;
+    assert_eq!(qa(&d, &project, &["set", "launch", "\"hang\""]).await["ok"], true);
+    {
+        let mut owner = plugins::owner(&d).await;
+        let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
+        let cut = tokio::time::timeout(Duration::from_millis(700), owner.call("terminal.open", open)).await;
+        assert!(cut.is_err(), "the open answered: {cut:?}");
+    }
+    let agents = || async {
+        let mut ws = plugins::owner(&d).await;
+        let tabs = ws.call("state.sync", json!({})).await["result"]["tabs"].as_array().cloned().unwrap_or_default();
+        tabs.into_iter().filter(|t| t["kind"] == "agent").collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + WAIT;
+    while !agents().await.is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(agents().await, Vec::<Value>::new());
     d.stop();
 }
 

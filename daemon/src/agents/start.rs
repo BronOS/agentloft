@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agentloft_protocol::{
@@ -458,18 +459,35 @@ pub async fn open_as(
     let id = record.id;
     let viewport = size.unwrap_or(crate::state::RESTORED_SIZE);
     state.mark_sizeless(id, size.is_none());
-    match start_run(&state, &adapter, id, &project, &dir, row, None, (viewport, colours), 1).await {
-        Ok(()) => {
-            state.records.opened(id);
-            Ok((id, false))
+    // The start runs on its own, so a caller that stops waiting (its connection closed, it cancelled, its time ran
+    // out) never leaves a half-made tab: given up before its program starts, it is undone like a failed one.
+    let given_up = Arc::new(AtomicBool::new(false));
+    let _waiting = Waiting(given_up.clone());
+    let started = tokio::spawn(async move {
+        let size = (viewport, colours);
+        match start_run(&state, &adapter, id, &project, &dir, row, None, size, 1, Some(&given_up)).await {
+            Ok(()) => {
+                state.records.opened(id);
+                Ok((id, false))
+            }
+            Err(refused) => {
+                state.mark_sizeless(id, false);
+                let _ = state.records.remove_terminal(id);
+                // A home or skill folder made for it goes with it.
+                state.agents.forget(id);
+                Err(refused)
+            }
         }
-        Err(refused) => {
-            state.mark_sizeless(id, false);
-            let _ = state.records.remove_terminal(id);
-            // A home or skill folder made for it goes with it.
-            state.agents.forget(id);
-            Err(refused)
-        }
+    });
+    started.await.unwrap_or_else(|e| Err(Refused::Unavailable(format!("the start: {e}"))))
+}
+
+/// Says a start is given up when its caller's future drops before the start answered.
+struct Waiting(Arc<AtomicBool>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -486,6 +504,7 @@ pub async fn start_run(
     resume: Option<&SessionId>,
     size: ((u16, u16), crate::terminal::queries::Colours),
     run: u32,
+    given_up: Option<&AtomicBool>,
 ) -> Result<(), Refused> {
     row.adapter = Some(adapter.id().clone());
     row.run = run;
@@ -493,6 +512,9 @@ pub async fn start_run(
     // As its adapter declares the agent now: what the tab shows while that adapter is gone.
     (row.label, row.mark) = (Some(adapter.decl.label.clone()), Some(adapter.decl.mark.clone()));
     let prepared = prepare(state, adapter, id, project, dir, &row, resume).await?;
+    if given_up.is_some_and(|g| g.load(Ordering::SeqCst)) {
+        return Err(Refused::Unavailable("the start was given up".into()));
+    }
     if let Some(s) = prepared.session {
         row.session = Some(s);
     }
@@ -636,6 +658,19 @@ pub async fn run_again_with(
     colours: Option<crate::terminal::queries::Colours>,
     end: fn(Option<Leader>, Duration) -> bool,
 ) -> Result<u32, Refused> {
+    let state = state.clone();
+    // On its own, so a caller that stops waiting never leaves a start half done: it runs to its end.
+    let started = tokio::spawn(async move { run_again_now(&state, id, fresh, colours, end).await });
+    started.await.unwrap_or_else(|e| Err(Refused::Unavailable(format!("the start: {e}"))))
+}
+
+async fn run_again_now(
+    state: &Arc<State>,
+    id: TerminalId,
+    fresh: bool,
+    colours: Option<crate::terminal::queries::Colours>,
+    end: fn(Option<Leader>, Duration) -> bool,
+) -> Result<u32, Refused> {
     // One start of a tab at a time: a second is refused at once and leaves the tab as the first makes it.
     let Some(_one) = state.resumes.begin(id) else {
         return Err(Refused::Unavailable("the tab is already starting".into()));
@@ -713,7 +748,7 @@ async fn run_again_inner(
         row.session = None;
     }
     state.records.clear_program_title(id);
-    start_run(state, &adapter, id, &record.project, &dir, row, resume.as_ref(), (size, colours), next)
+    start_run(state, &adapter, id, &record.project, &dir, row, resume.as_ref(), (size, colours), next, None)
         .await
         .map_err(|r| (r, note))?;
     if let Some(old) = &old {
