@@ -16,6 +16,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
+/// How long a test daemon may take to say where it listens.
+pub const START: Duration = Duration::from_secs(30);
+
 /// The folders a test daemon's PATH ends with, after its shims: the system's own, where no agent CLI is installed.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -108,11 +111,20 @@ pub fn test_path(dir: &Path) -> String {
 pub struct Folder(pub PathBuf);
 
 impl Folder {
+    /// A new folder, never one that exists: the clock alone does not tell tests that start together apart (macOS gives
+    /// it in microseconds), and two daemons on one data folder leave one of them without its own.
     pub fn new(tag: &str) -> Folder {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = PathBuf::from(format!("/tmp/agentloft-{tag}-{}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Folder(dir.canonicalize().unwrap())
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = PathBuf::from(format!("/tmp/agentloft-{tag}-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Folder(dir.canonicalize().unwrap()),
+                // Left by an earlier run whose process had this id: take the next.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{}: {e}", dir.display()),
+            }
+        }
     }
 }
 
@@ -191,8 +203,28 @@ impl Daemon {
             let _ = BufReader::new(stdout).read_line(&mut line);
             let _ = tx.send(line);
         });
-        let line = rx.recv_timeout(WAIT).expect("the daemon says where it listens");
-        let port = line.trim().rsplit_once(':').expect("listening <addr>").1.parse().unwrap();
+        // Longer than WAIT: a debug daemon's start, on a machine busy with other suites, has taken more than 10 s.
+        let line = rx.recv_timeout(START);
+        let port = match line
+            .as_deref()
+            .ok()
+            .and_then(|l| l.trim().strip_prefix("listening "))
+            .and_then(|addr| addr.rsplit_once(':'))
+            .and_then(|(_, port)| port.parse().ok())
+        {
+            Some(port) => port,
+            None => {
+                // What the daemon said, and whether it is still there, so the failure reads its cause.
+                std::thread::sleep(Duration::from_millis(200));
+                let exit = child.try_wait().ok().flatten();
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "the daemon did not say where it listens: {line:?}, exit {exit:?}, stderr:\n{}",
+                    stderr.lock().unwrap()
+                );
+            }
+        };
         let token = std::fs::read_to_string(data.join("local-token")).expect("the token file");
         Daemon { child, port, data, token, stderr }
     }
