@@ -392,5 +392,93 @@ class Scrub(unittest.TestCase):
         self.assertNotIn("/home/x", json.dumps(got))
 
 
+# A stand-in for a CLI's start: argv[1] "notice" draws an update notice and turns bracketed paste on over it, then
+# draws the composer a second later; "composer" turns paste on with the composer. Spaces are drawn as cursor moves.
+STARTUP = r'''
+import os, sys, time
+def out(s):
+    os.write(1, s.replace(" ", "\x1b[1C").encode())
+if sys.argv[1] == "notice":
+    out("Update available! 0.1 -> 0.2\r\n1. Update now\r\n2. Skip\r\nPress enter to continue\r\n\x1b[?2004h")
+    time.sleep(1.2)
+out("\x1b[2J\x1b[?2004h> Ask Codex to do anything\r\n? for shortcuts    100% context left\r\n")
+time.sleep(20)
+'''
+
+ON, OFF = check.PASTE_ON, check.PASTE_OFF
+COMPOSER_FRAME = b"> Ask Codex to do anything\n? for shortcuts   100% context left\n"
+
+
+class PasteBeforeComposer(unittest.TestCase):
+    def verdict(self, chunks, signed_out=False):
+        return check.paste_verdict(check.paste_timeline(chunks, 0), signed_out)
+
+    def test_paste_with_the_composer_passes(self):
+        st, d = self.verdict([(0.4, ON + COMPOSER_FRAME)])
+        self.assertEqual(st, "PASS", d)
+
+    def test_the_composer_drawn_through_cursor_moves_is_seen(self):
+        st, d = self.verdict([(0.4, ON + COMPOSER_FRAME.replace(b" ", b"\x1b[1C"))])
+        self.assertEqual(st, "PASS", d)
+
+    def test_paste_over_an_update_notice_fails(self):
+        st, d = self.verdict([(0.2, b"Update available! 0.1 -> 0.2\n1. Update now\nPress enter to continue\n" + ON),
+                              (1.5, COMPOSER_FRAME)])
+        self.assertEqual(st, "FAIL", d)
+        self.assertIn("over: update notice", d)
+
+    def test_paste_long_before_the_composer_fails(self):
+        st, d = self.verdict([(0.2, ON + b"OpenAI Codex\n"), (2.0, COMPOSER_FRAME)])
+        self.assertEqual(st, "FAIL", d)
+        self.assertIn("1.8 s before the composer", d)
+
+    def test_a_screen_drawn_while_paste_is_on_fails(self):
+        st, d = self.verdict([(0.2, ON + COMPOSER_FRAME), (1.0, b"Hooks need review\n6 hooks are new or changed\n")])
+        self.assertEqual(st, "FAIL", d)
+        self.assertIn("over: hooks review", d)
+
+    def test_paste_off_again_before_a_screen_passes(self):
+        st, d = self.verdict([(0.2, ON + COMPOSER_FRAME), (1.0, OFF + b"Do you trust the files in this folder?\n"),
+                              (3.0, ON + COMPOSER_FRAME)])
+        self.assertEqual(st, "PASS", d)
+
+    def test_no_composer_mark_is_info(self):
+        st, d = self.verdict([(0.2, ON + b"something new\n")])
+        self.assertEqual(st, "INFO", d)
+
+    def test_no_paste_fails_but_passes_signed_out(self):
+        self.assertEqual(self.verdict([(0.2, COMPOSER_FRAME)])[0], "FAIL")
+        self.assertEqual(self.verdict([(0.2, b"Sign in with ChatGPT\n")], True)[0], "PASS")
+
+    def test_paste_over_the_sign_in_fails(self):
+        st, d = self.verdict([(0.2, b"Sign in with ChatGPT\nProvide your own API key\n" + ON)], True)
+        self.assertEqual(st, "FAIL", d)
+        self.assertIn("over: sign-in", d)
+
+    def test_the_screen_at_paste_on(self):
+        got = check.paste_on_excerpt([(0.1, b"one two"), (0.2, b"three " + ON + b"four"), (0.3, b"five")], 9)
+        self.assertEqual(got, "threefour")
+
+    def run_startup(self, mode):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        prog = os.path.join(tmp, "startup.py")
+        with open(prog, "w") as f:
+            f.write(STARTUP)
+        s = check.Session("startup-" + mode, [sys.executable, "-I", prog, mode], {"PATH": "/usr/bin:/bin"}, tmp,
+                          os.path.join(tmp, "events"), tmp)
+        self.addCleanup(TrustDialog.stop, s)
+        return check.paste_verdict(check.watch_start(s, most=8, quiet=0.5))
+
+    def test_a_start_watched_with_no_key_over_a_notice(self):
+        st, d = self.run_startup("notice")
+        self.assertEqual(st, "FAIL", d)
+        self.assertIn("over: update notice", d)
+
+    def test_a_start_watched_with_no_key_to_the_composer(self):
+        st, d = self.run_startup("composer")
+        self.assertEqual(st, "PASS", d)
+
+
 if __name__ == "__main__":
     unittest.main()

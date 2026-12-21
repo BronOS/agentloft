@@ -35,7 +35,9 @@ What it touches outside <out>:
     Codex's resumed session, "x " and then each of @ $ / ! # % & * ? ~ : ^ + is typed, to see which opens a picker
     mid-line (each erased with backspaces).
   - A quiet start: whether Codex's resumed session fires SessionStart before its first prompt, and whether an isolated
-    session's first prompt, pasted the moment Codex turns bracketed paste on, goes in (as agentloft sends it).
+    session's first prompt, pasted the moment Codex turns bracketed paste on, goes in (as agentloft sends it). Two
+    more Codex starts, one signed in and one not, are watched with no key sent, the update check on and the folder
+    untrusted as in a real tab: does bracketed paste come on before the composer is drawn, and over which screens?
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -262,6 +264,104 @@ QUERIES = [
 PASTE_ON, PASTE_OFF = b"\x1b[?2004h", b"\x1b[?2004l"
 
 
+# The screens a CLI draws before its composer, by a mark each reads with whitespace taken out (spaces may be drawn as
+# cursor moves). A generic picker counts only when no named screen is in the same read.
+START_SCREENS = [
+    ("hooks review", r"hooksneedreview"),
+    ("update notice", r"updateavailable|updatenow|skipuntilnextversion|newversion(?:of|is)"),
+    ("trust question", r"doyoutrust|trustthe(?:files|contents)|trustthisfolder|workinthisfolder|allowcodextowork"),
+    ("sign-in", r"signinwithchatgpt|provideyourownapikey|loginwith"),
+    ("model notice", r"trynewmodel|introducinggpt"),
+    ("picker", r"pressentertoconfirm|entertoconfirm|entertocontinue|entertoselect|esctogoback"),
+    ("composer", r"forshortcuts|contextleft|⏎send|askcodextodoanything"),
+]
+
+
+def flat_of(data):
+    return re.sub(r"\s+", "", ANSI.sub(b"", data).decode("utf-8", "replace"))
+
+
+def paste_timeline(chunks, t0):
+    """What a start drew, read by read ([(time, bytes)]): [(seconds after t0, label)] in order, each label a screen of
+    START_SCREENS or "paste on" / "paste off", a label the same as the one before it left out."""
+    out = []
+    for t, data in chunks:
+        marks = []
+        for seq, label in ((PASTE_ON, "paste on"), (PASTE_OFF, "paste off")):
+            i = data.find(seq)
+            while i >= 0:
+                marks.append((len(flat_of(data[:i])), label))
+                i = data.find(seq, i + 1)
+        flat = flat_of(data)
+        screens = []
+        for name, pattern in START_SCREENS:
+            m = re.search(pattern, flat, re.I)
+            if m:
+                screens.append((m.start(), name))
+        if len(screens) > 1:
+            screens = [x for x in screens if x[1] != "picker"]
+        for _, label in sorted(marks + screens, key=lambda x: x[0]):
+            if not out or out[-1][1] != label:
+                out.append((round(t - t0, 1), label))
+    return out
+
+
+def paste_verdict(timeline, signed_out=False):
+    """Whether bracketed paste came on only with the composer up, as agentloft's quiet start takes it: a screen drawn
+    while paste was on, or paste on well before the composer, is where a text sent at once would land."""
+    paste, screen, first_on, composer, over = False, None, None, None, []
+    for i, (t, label) in enumerate(timeline):
+        if label == "paste on":
+            paste = True
+            first_on = t if first_on is None else first_on
+            # The composer drawn right after paste comes on (the same frame) replaces the screen before it.
+            soon = [x for x in timeline[i + 1:] if x[0] <= t + 0.5 and x[1] not in ("paste on", "paste off")]
+            with_composer = bool(soon) and soon[0][1] == "composer"
+            if screen not in (None, "composer") and not with_composer and screen not in over:
+                over.append(screen)
+        elif label == "paste off":
+            paste = False
+        else:
+            screen = label
+            if label == "composer":
+                composer = t if composer is None else composer
+            elif paste and label not in over:
+                over.append(label)
+    line = ", ".join("%s %.1fs" % (label, t) for t, label in timeline[:16]) or "nothing drawn"
+    if first_on is None:
+        return ("PASS" if signed_out else "FAIL"), "bracketed paste never came on: " + line
+    if over:
+        return "FAIL", "paste was on over: %s (%s)" % (", ".join(over), line)
+    if composer is None:
+        return "INFO", "paste came on; no composer mark seen (the marks may be out of date): " + line
+    if first_on < composer - 0.5:
+        return "FAIL", "paste came on %.1f s before the composer (%s)" % (composer - first_on, line)
+    return "PASS", "paste came on with the composer: " + line
+
+
+def paste_on_excerpt(chunks, n=240):
+    """The last n characters drawn, whitespace taken out, up to the read that first turned paste on."""
+    flat = ""
+    for _, data in chunks:
+        flat += flat_of(data)
+        if PASTE_ON in data:
+            break
+    return flat[-n:]
+
+
+def watch_start(s, most=20, quiet=3):
+    """Watches a CLI start with no key sent (not even a trust answer): until the composer is drawn and the output is
+    quiet, or `most` seconds. The start's timeline."""
+    end = time.time() + most
+    while time.time() < end and s.alive():
+        time.sleep(0.2)
+        with s.lock:
+            idle = time.time() - s.last_output
+        if idle >= quiet and any(label == "composer" for _, label in paste_timeline(s.reads(), s.started)):
+            break
+    return paste_timeline(s.reads(), s.started)
+
+
 # What a permission prompt was refused for: reported at the end as a FAIL.
 REFUSED = []
 # The tools whose dialog a step drives itself: their prompt is left alone.
@@ -365,6 +465,9 @@ class Session:
         self.tail = b""
         self.paste_mode = False
         self.last_output = time.time()
+        self.started = time.time()
+        # Each read of the output: (time, its end in raw).
+        self.chunks = []
         self.trust_answered = False
         self.trust_mark = 0
         self.trust_downs = 0
@@ -418,6 +521,7 @@ class Session:
             with self.lock:
                 self.raw += chunk
                 self.last_output = time.time()
+                self.chunks.append((self.last_output, len(self.raw)))
                 buf = self.tail + chunk
                 for pattern, reply in QUERIES:
                     for m in pattern.finditer(buf):
@@ -446,6 +550,18 @@ class Session:
     def size(self):
         with self.lock:
             return len(self.raw)
+
+    def reads(self, until=None):
+        """Each read of the output so far, as (time, bytes); with until (a time), those before it only."""
+        with self.lock:
+            ends, raw = list(self.chunks), bytes(self.raw)
+        out, start = [], 0
+        for t, end in ends:
+            if until is not None and t >= until:
+                break
+            out.append((t, raw[start:end]))
+            start = end
+        return out
 
     def text(self, since=0):
         with self.lock:
@@ -1892,6 +2008,7 @@ def codex_checks(kit, rep, args):
         # The first prompt the moment Codex turns bracketed paste on: agentloft sends a text that waited for its prompt
         # then (Codex runs no hook before its first prompt).
         on = s.wait(lambda: s.paste_mode, 30)
+        rep.fact("codex.pasteTimeline.isolated", paste_timeline(s.reads(), s.started))
         t = turn(s, "Reply with exactly: DONE-ISO", "DONE-ISO", rep, "codex.turn.isolated", 120, settle=False)
         st, d = first_prompt_at_paste_on(bool(on), t["ups"] is not None, t["second"],
                                          hooks_review_on(s.text(max(0, s.size() - 20000))))
@@ -1905,6 +2022,27 @@ def codex_checks(kit, rep, args):
         pass
     finally:
         s.close()
+
+    # 4b. Two starts as agentloft launches a tab, watched with no key sent: is bracketed paste on before the composer
+    # is up, and over which screens? The update check stays on and the throwaway folder untrusted, as in a real tab;
+    # the second home is not signed in.
+    for name, link, step in (("watch", True, "codex_paste_before_composer"),
+                             ("watch-signed-out", False, "codex_paste_before_composer_signed_out")):
+        home = make_home(name, link=link)
+        ev = os.path.join(kit.fixtures, "codex", name)
+        write(os.path.join(home, "hooks.json"), codex_hooks_json(kit, ev))
+        entries, _ = hooks_list(exe, home, kit.proj, kit, "hooks-list-" + name)
+        add_config(home, fragment(entries or [], home))
+        s = Session("codex-" + name, [exe, "--no-daemon", "-m", model, "-c", "model_reasoning_effort=low"],
+                    dict(kit.base_env, CODEX_HOME=home), kit.proj, ev, kit.screens)
+        try:
+            timeline = watch_start(s)
+            excerpt = paste_on_excerpt(s.reads())
+        finally:
+            s.close()
+        rep.fact("codex.pasteTimeline." + name, timeline)
+        rep.fact("codex.pasteOnScreen." + name, excerpt.replace(kit.proj, "<project>").replace(kit.work, "<work>"))
+        rep.step(step, *paste_verdict(timeline, signed_out=not link))
 
     # 5. The linked auth.json after all of it.
     link = os.path.join(live, "auth.json")
