@@ -3,7 +3,7 @@
 // at a time, so notes added at once are all kept.
 import { fail } from './errors.js'
 
-/** @typedef {{ quote?: string, text: string, at: string }} Note */
+/** @typedef {{ quote?: string, pos?: number, text: string, at: string }} Note */
 /**
  * The calls of a project's store this needs.
  * @typedef {{
@@ -20,6 +20,16 @@ export const NOTES_MAX = 100
 /** Replies with notes in one project. */
 export const KEYS_MAX = 200
 export const INDEX = 'notes-index'
+
+/**
+ * A note's text as the send gate takes it: a CR or CR LF a newline, then no control character but tab and newline. A
+ * page is not trusted, and one control in a note would get every send of the reply's notes refused.
+ */
+const clean = (s) => s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+
+/** Whether two notes are one: the same time, text and quote. */
+const same = (/** @type {Partial<Note>} */ a, /** @type {Partial<Note>} */ b) =>
+  a.at === b.at && a.text === b.text && (a.quote ?? '') === (b.quote ?? '')
 
 /** The key of one reply's notes. */
 export const noteKey = (terminal, turnId) => `notes:${terminal}:${turnId}`
@@ -38,15 +48,22 @@ export class Notes {
     return this.#one(project, () => this.#read(this.store(project), key))
   }
 
-  /** @param {{ quote?: unknown, text?: unknown }} note @returns {Promise<Note[]>} */
+  /**
+   * `pos`: where the passage was selected in the reply, so its mark goes there and not on an earlier match.
+   * @param {{ quote?: unknown, pos?: unknown, text?: unknown }} note @returns {Promise<Note[]>}
+   */
   add(project, key, note) {
-    const text = typeof note?.text === 'string' ? note.text.trim() : null
+    const text = typeof note?.text === 'string' ? clean(note.text).trim() : null
     if (text === null) return Promise.reject(fail('badParams', 'A note is text.'))
     if (!text) return Promise.reject(fail('badParams', 'The note is empty.'))
     if (note.quote !== undefined && typeof note.quote !== 'string') {
       return Promise.reject(fail('badParams', 'A quote is text.'))
     }
-    const quote = note.quote?.trim() ?? ''
+    const quote = note.quote === undefined ? '' : clean(note.quote).trim()
+    const pos = note.pos
+    if (pos !== undefined && !(Number.isSafeInteger(pos) && pos >= 0)) {
+      return Promise.reject(fail('badParams', 'Where a passage starts is a whole number.'))
+    }
     if (text.length > NOTE_MAX) {
       return Promise.reject(fail('limited', `A note is at most 4,000 characters; this one has ${text.length}.`))
     }
@@ -57,19 +74,28 @@ export class Notes {
       const s = this.store(project)
       const list = await this.#read(s, key)
       if (list.length >= NOTES_MAX) throw fail('limited', 'A reply takes at most 100 notes: send or remove some first.')
-      const next = [...list, { ...(quote ? { quote } : {}), text, at: this.now() }]
+      const next = [...list, { ...(quote ? { quote } : {}), ...(quote && pos !== undefined ? { pos } : {}), text, at: this.now() }]
       await this.#write(s, key, next)
       return next
     })
   }
 
-  /** @returns {Promise<Note[]>} */
-  remove(project, key, index) {
+  /**
+   * Removes one note, named by what it is (its time, text and quote), never by its place: another window may have
+   * changed the list. One already gone leaves the rest as they are.
+   * @param {unknown} named @returns {Promise<Note[]>}
+   */
+  remove(project, key, named) {
+    const note = /** @type {{ at?: unknown, text?: unknown, quote?: unknown } | null} */ (named)
+    if (typeof note?.at !== 'string' || typeof note.text !== 'string') {
+      return Promise.reject(fail('badParams', 'A note is named by its time and text.'))
+    }
     return this.#one(project, async () => {
       const s = this.store(project)
       const list = await this.#read(s, key)
-      if (!Number.isInteger(index) || index < 0 || index >= list.length) throw fail('badParams', 'That note is not there.')
-      const next = list.filter((_, i) => i !== index)
+      const i = list.findIndex((n) => same(n, note))
+      if (i < 0) return list
+      const next = list.filter((_, j) => j !== i)
       await this.#write(s, key, next)
       return next
     })
@@ -81,8 +107,6 @@ export class Notes {
    * @param {readonly Note[]} sent @returns {Promise<Note[]>}
    */
   drop(project, key, sent) {
-    const same = (/** @type {Note} */ a, /** @type {Note} */ b) =>
-      a.at === b.at && a.text === b.text && (a.quote ?? '') === (b.quote ?? '')
     return this.#one(project, async () => {
       const s = this.store(project)
       const gone = [...sent]

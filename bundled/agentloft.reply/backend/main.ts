@@ -18,13 +18,12 @@ import type {
 } from 'agentloft:plugin'
 import { noteKey, Notes } from './notes.js'
 import { Replies } from './replies.js'
+import { Sends } from './sends.js'
 
 const ACTION = 'reply'
 const VIEW = 'reply'
-/** How long a press waits for its terminal's agent to be known. */
+/** How long a press, or a page's first ask, waits for its terminal's agent to be known (well under a request's 10 s). */
 const KNOWN_MS = 3000
-/** Sends whose outcome has not come yet, remembered at most. */
-const SENDS_MAX = 64
 
 /** A plain module's error (its `code` one of the SDK's) as the SDK's own, so the page reads its code and words. */
 async function coded<T>(work: () => Promise<T>): Promise<T> {
@@ -124,7 +123,7 @@ export default definePlugin({
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
       if ('get' in message) {
-        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client)
+        const { reply, label } = await replies.forPage(instance.placement, instance.from?.client, KNOWN_MS)
         return reply ? { markdown: reply.markdown, at: reply.at, turnId: reply.turnId, label } : { markdown: null, label }
       }
       if (!('notes' in message)) return null
@@ -132,8 +131,10 @@ export default definePlugin({
       if (message.notes === 'get') return { notes: s ? await notes.get(s.project, s.key) : [] }
       if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
       const list = await coded(() => {
-        if (message.notes === 'add') return notes.add(s.project, s.key, { quote: message.quote, text: message.text })
-        if (message.notes === 'remove') return notes.remove(s.project, s.key, message.index)
+        if (message.notes === 'add') {
+          return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text })
+        }
+        if (message.notes === 'remove') return notes.remove(s.project, s.key, message.note)
         throw new AgentloftError('badParams', 'notes is one of get, add, remove')
       })
       tell(s.key, list)
@@ -142,8 +143,8 @@ export default definePlugin({
 
     // Send to agent: the notes on the reply the asking window shows. The send is remembered with that reply and the
     // notes it carried, so its delivery clears those: not a note added while it waited, nor another reply's, even when
-    // the page has moved on to a newer reply since.
-    const sends = new Map<string, { project: ProjectId; key: string; sent: Awaited<ReturnType<Notes["get"]>> }>()
+    // the page has moved on to a newer reply since. Kept in the store, so an outcome after a restart still clears them.
+    const sends = new Sends(ctx.storage.app)
     ctx.views.onSendText(VIEW, (request) =>
       coded(async () => {
         const s = shown(request.placement, request.from?.client)
@@ -166,19 +167,15 @@ export default definePlugin({
           }
           throw e
         }
-        sends.set(request.id, { project: s.project as ProjectId, key: s.key, sent: list })
-        for (const id of sends.keys()) if (sends.size > SENDS_MAX) sends.delete(id)
+        await sends.remember(request.id, { project: s.project, key: s.key, sent: list })
         return text
       })
     )
     ctx.views.onSendOutcome(VIEW, (outcome) => {
-      const sent = sends.get(outcome.id)
-      sends.delete(outcome.id)
-      if (!sent || outcome.outcome !== 'delivered') return
-      notes.drop(sent.project, sent.key, sent.sent).then(
-        (left) => tell(sent.key, left),
-        (e) => ctx.log.warn(`clearing the notes of a delivered send: ${e}`),
-      )
+      sends.take(outcome.id).then(async (sent) => {
+        if (!sent || outcome.outcome !== 'delivered') return
+        tell(sent.key, await notes.drop(sent.project, sent.key, sent.sent as Awaited<ReturnType<Notes['get']>>))
+      }).catch((e) => ctx.log.warn(`clearing the notes of a delivered send: ${e}`))
     })
 
     ctx.actions.on(ACTION, async (target: ActionTarget, from: From) => {
@@ -187,7 +184,10 @@ export default definePlugin({
       // came, a signal of its own after the watches answered.
       await replies.whenKnown(target.terminal, KNOWN_MS)
       const agent = replies.agents.get(target.terminal) as AgentInfo | undefined
-      if (!agent) return
+      // The window shows a press's error as a notice: the person reads why nothing opened.
+      if (!agent) {
+        throw new AgentloftError('failed', 'The agent in this tab is not known yet. Try again in a moment.')
+      }
       const view = await ctx.views.open({
         view: VIEW,
         host: 'overlay',

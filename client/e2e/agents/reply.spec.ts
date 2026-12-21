@@ -117,7 +117,7 @@ test('closing an agent’s tab closes its open Latest reply', async ({ page }) =
   await expect(page.getByRole('button', { name: /overlay running out of sight/ })).toHaveCount(0)
 })
 
-test('Annotate: a note on a passage goes with the frame header’s Send to the tab, and the notes are empty after', async ({ page }) => {
+test('Annotate: a note on a passage goes with the frame header’s Send to the tab, which closes the overlay and shows the tab', async ({ page }) => {
   const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'annotated', cols: 100, rows: 30 })).terminal
   const { box, v } = await openReply(page, tab, 'annotated', 'Tighten the **bucket** refill.')
   const reply = v.page.getByRole('article', { name: 'The reply' })
@@ -130,5 +130,7 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   // The header with the view's Send to is the overlay's, around the frame.
   await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: 'Send to annotated' }).click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
-  await expect(v.page.getByRole('button', { name: 'Notes', exact: true })).toBeVisible({ timeout: 10_000 })
+  // The overlay closes and the target tab is the one shown.
+  await expect(box).toBeHidden({ timeout: 10_000 })
+  await expect(page.getByRole('tab', { name: /annotated/ })).toHaveAttribute('aria-selected', 'true')
 })

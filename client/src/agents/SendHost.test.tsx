@@ -3,15 +3,18 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tab } from '../../test/app.tsx'
-import { App, type AppContext } from '../context.ts'
+import { App, HereContext, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { keepEarly, SendHost, SendSplit, SendToAgent, type SplitSend } from './SendHost.tsx'
 import type { SendKind } from './SendPanel.tsx'
 
+const hidden = vi.hoisted(() => ({ n: 0 }))
+vi.mock('../main/Overlays.tsx', () => ({ hideOverlays: () => void hidden.n++ }))
+const picks: [string, unknown][] = []
 const toasts = vi.hoisted(() => [] as { text: string; error: boolean }[])
 vi.mock('../ui/toast.tsx', () => ({ toast: (text: string, o: { error?: boolean } = {}) => toasts.push({ text, error: !!o.error }) }))
-beforeEach(() => void (toasts.length = 0))
+beforeEach(() => void ((toasts.length = 0), (hidden.n = 0), (picks.length = 0)))
 const KINDS: SendKind[] = [{ agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] }]
 
 afterEach(cleanup)
@@ -54,9 +57,11 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
   }
   render(
     <App.Provider value={value}>
-      <SendHost project={project} tabs={tabs} kinds={kinds}>
-        <Grab />
-      </SendHost>
+      <HereContext.Provider value={{ tab: null, fresh: null, pick: (p, l) => void picks.push([p, l]) }}>
+        <SendHost project={project} tabs={tabs} kinds={kinds}>
+          <Grab />
+        </SendHost>
+      </HereContext.Provider>
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
@@ -441,10 +446,129 @@ describe('what a page may ask', () => {
     expect(opened).toBe(1)
   })
 
-  it('a tab with the person’s draft is told as queued', async () => {
+  it('a view in an overlay: a send to a waiting agent, delivered at once, closes the overlay and shows the tab', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 1 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to webhooks' })))
+      await flush()
+      expect(hidden.n).toBe(0)
+      r.emit('agents.outcome', { send: 's1', terminal: 1, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+      expect(toasts.map((t) => t.text)).toEqual(['Delivered to webhooks'])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view in an overlay: a send queued behind a working agent leaves the windows as they are when it is delivered later: the person may be elsewhere by then', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.setAttribute('open', '')
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.send': { send: 's1' } })
+      act(() => void r.ask(7, { text: 'hello', to: 3 }))
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+      await flush()
+      expect(hidden.n).toBe(0)
+      r.emit('agents.outcome', { send: 's1', terminal: 3, outcome: 'delivered' })
+      expect(hidden.n).toBe(0)
+      expect(picks).toEqual([])
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('the split button’s press from a view in an overlay: delivered closes the overlay and shows the tab', async () => {
+    const ovl = document.createElement('dialog')
+    ovl.className = 'ovl'
+    const frame = document.createElement('div')
+    frame.className = 'vframe'
+    frame.dataset.placement = '7'
+    ovl.append(frame)
+    document.body.append(ovl)
+    try {
+      const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+      await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+      r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+      expect(picks).toEqual([['p1', 1]])
+      // Pressed for a working agent: its delivery comes later, and leaves the windows alone.
+      await act(() => r.split().press(7, 'Reply', { terminal: 3 }))
+      r.emit('agents.outcome', { send: 's8', terminal: 3, outcome: 'delivered' })
+      expect(hidden.n).toBe(1)
+    } finally {
+      ovl.remove()
+    }
+  })
+
+  it('a view outside an overlay: delivered leaves the windows as they are', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } })
+    await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
+    r.emit('agents.outcome', { send: 's8', terminal: 1, outcome: 'delivered' })
+    expect(hidden.n).toBe(0)
+    expect(picks).toEqual([])
+  })
+
+  it('a second click on the picker’s Send sends once, until the daemon answers', async () => {
+    const r = rig({ 'agents.send': { send: 's1' } })
+    act(() => void r.ask(7, { text: 'hello', to: 3 }))
+    arm()
+    const send = screen.getByRole('button', { name: 'Send to rate limiter' })
+    fireEvent.click(send)
+    fireEvent.click(send)
+    await flush()
+    expect(r.calls.filter((c) => c.method === 'agents.send')).toHaveLength(1)
+  })
+
+  it('a tab with the person’s draft is told it waits for the draft', async () => {
     const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
     const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
     await act(() => r.split().press(7, 'Reply', { terminal: 1 }))
-    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
+    expect(toasts.map((t) => t.text)).toEqual(['Waiting for your draft in webhooks: the text goes in once you send it or clear it'])
+  })
+
+  it('a new tab whose send fails is named in the toast and left open', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
+    await act(() => r.split().press(7, 'Reply', { newTab: { agent: 'claude' } }))
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
+  })
+
+  it('the picker’s new tab whose send fails cancels the minted send and names the tab', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'terminal.open': { terminal: 42 }, 'agents.send': new ProtocolError('refused', 'no') })
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to a new Claude Code tab' })))
+    await flush()
+    expect(r.calls.map((c) => c.method)).toEqual(['agents.sendText', 'terminal.open', 'agents.send', 'agents.cancel'])
+    expect(toasts).toEqual([{ text: 'Not sent to the new Claude Code tab: no', error: true }])
+  })
+
+  it('an ask closed while the backend is still giving its text cancels the text when it comes', async () => {
+    const late: { resolve: (v: unknown) => void } = { resolve: () => {} }
+    const r = rig({ 'agents.sendText': new Promise((res) => (late.resolve = res)) })
+    act(() => void r.ask(7, {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel: send nothing' }))
+    await act(async () => late.resolve({ text: 'late', send: 's9' }))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.cancel', params: { send: 's9' } })
   })
 })
