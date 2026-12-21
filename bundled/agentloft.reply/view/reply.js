@@ -22,8 +22,8 @@ let notes = []
 /** The other replies of this tab with notes, the newest first. @type {{ turnId: string, at: string, count: number }[]} */
 let unsent = []
 let drawer = false
-/** The latest reply waits to be shown until the person ends their note or selection. */
-let pending = false
+/** A reload held while the person is busy: the latest reply (`{}`) or the earlier one shown (`{ turnId }`). */
+let pending = null
 
 // ── Icons: the design system's strokes, drawn with elements. ──
 const PATHS = {
@@ -148,13 +148,20 @@ function busy() {
 }
 /** Shows the latest reply now, or once the person's note or selection ends. */
 function toLatest() {
-  if (busy()) pending = true
+  if (busy()) pending = {}
   else void load()
+}
+/** The backend came back: the reply shown is read again (an earlier one stays), once the person's note ends. */
+function again() {
+  const at = shown?.earlier ? { turnId: shown.turnId } : {}
+  if (busy()) pending ??= at
+  else void load(at.turnId)
 }
 function caughtUp() {
   if (!pending || busy()) return
-  pending = false
-  void load()
+  const { turnId } = pending
+  pending = null
+  void load(turnId)
 }
 
 /** The notes changed: the marks and the drawer follow. */
@@ -440,7 +447,7 @@ view.onEscape(() => {
 
 /** Shows the latest reply, or the earlier one of `turnId`, with its notes. */
 async function load(turnId) {
-  pending = false
+  pending = null
   try {
     render(await view.request(turnId === undefined ? { get: true } : { get: 'earlier', turnId }))
   } catch (e) {
@@ -458,7 +465,7 @@ async function load(turnId) {
 
 await view.ready
 await load()
-view.onReconnect(() => void load())
+view.onReconnect(again)
 view.onMessage((m) => {
   if (!m || typeof m !== 'object') return
   if ('notes' in m) {
