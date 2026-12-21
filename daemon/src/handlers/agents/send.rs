@@ -101,6 +101,7 @@ fn send(
                 BadSend::UnknownSend => "no such send: its id comes from agents.sendText, once",
                 BadSend::TypedWithoutView => "a typed line goes only with a view's Send to agent",
                 BadSend::BlankTyped => "the typed line is empty",
+                BadSend::TypedNotGiven => "the typed line is not the one the view gave with this send",
             },
         ))
     })?;
@@ -148,6 +149,8 @@ async fn send_text(
     let text = answer.get("text").and_then(|t| t.as_str()).map(str::to_string);
     let text = text.ok_or_else(|| WireError::new(ErrorCode::Failed, "the view's backend gave no text"))?;
     let typed = typed_of(&answer)?;
+    // The send under this id types this line or none: a client cannot type one the backend never gave.
+    s.gate.mint_typed(&id, typed.clone());
     Ok(AgentsSendTextResult { send: id, text, typed })
 }
 

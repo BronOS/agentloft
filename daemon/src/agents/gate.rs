@@ -419,6 +419,8 @@ pub enum BadSend {
     TypedWithoutView,
     /// An empty typed line.
     BlankTyped,
+    /// A minted send whose typed line is not the one its view's backend gave with it (or one where it gave none).
+    TypedNotGiven,
     /// A send id the gate did not mint for this connection and placement, or one already used.
     UnknownSend,
 }
@@ -461,6 +463,8 @@ struct Minted {
     connection: ConnectionId,
     placement: PlacementId,
     at: Instant,
+    /// The line the view's backend gave to type with this text: the send must carry this one, or none if none.
+    typed: Option<String>,
 }
 
 /// What the tabs share: which tabs the gate knows, each plugin's count, the minted ids. Taken briefly and never while
@@ -502,20 +506,28 @@ impl Core {
         gone.into()
     }
 
+    /// Takes a minted id for its send: its connection's, from its placement, in time, and carrying the line its
+    /// view's backend gave (or none when it gave none). A wrong line keeps the id for the right send.
     fn take_minted(
         &mut self,
         id: &SendId,
         connection: ConnectionId,
         placement: Option<PlacementId>,
+        typed: Option<&str>,
         now: Instant,
-    ) -> bool {
+    ) -> Result<(), BadSend> {
         let at = self.minted.iter().position(|m| {
             &m.id == id
                 && m.connection == connection
                 && Some(m.placement) == placement
                 && now.saturating_duration_since(m.at) < MINTED_FOR
         });
-        at.and_then(|at| self.minted.remove(at)).is_some()
+        let at = at.ok_or(BadSend::UnknownSend)?;
+        if self.minted[at].typed.as_deref() != typed {
+            return Err(BadSend::TypedNotGiven);
+        }
+        self.minted.remove(at);
+        Ok(())
     }
 }
 
@@ -643,9 +655,7 @@ impl Gate {
             let id = match send {
                 Some(id) => {
                     let SendOrigin::Person { conn } = &origin else { return Err(BadSend::UnknownSend) };
-                    if !core.take_minted(&id, *conn, placement, now) {
-                        return Err(BadSend::UnknownSend);
-                    }
+                    core.take_minted(&id, *conn, placement, typed.as_deref(), now)?;
                     id
                 }
                 None => core.mint(),
@@ -721,6 +731,15 @@ impl Gate {
 
     /// Mints the id of a view's text before the person sends it: only `connection` may send under it, from
     /// `placement`, once.
+    /// Keeps the line a view's backend gave with a minted id's text: only a send carrying that line, the same, may use
+    /// the id.
+    pub fn mint_typed(&self, id: &SendId, typed: Option<String>) {
+        let mut core = lock(&self.inner.core);
+        if let Some(m) = core.minted.iter_mut().find(|m| &m.id == id) {
+            m.typed = typed;
+        }
+    }
+
     pub fn mint(&self, connection: ConnectionId, placement: PlacementId) -> SendId {
         let ports = self.ports();
         let now = ports.as_ref().map_or_else(Instant::now, |p| p.now());
@@ -732,7 +751,7 @@ impl Gate {
             if core.minted.len() >= MINTED_MAX {
                 unsent.extend(core.minted.pop_front());
             }
-            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now });
+            core.minted.push_back(Minted { id: id.clone(), connection, placement, at: now, typed: None });
             (id, unsent)
         };
         if let Some(ports) = ports {

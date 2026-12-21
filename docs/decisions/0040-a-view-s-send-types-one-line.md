@@ -16,7 +16,9 @@ instructions" label around them said the same. Typing the whole text instead is 
   the paste as what it refers to ("These are my notes on your reply above; please address each one.").
 - **Only a view's Send to agent.** The line comes from the page's `sendToAgent` or the backend's `onSendText` answer,
   and the person sees it in the popover before Send. `agents.send` takes it only with a placement; `host.agents.send`
-  refuses it (bad params), so a backend never speaks as the person unseen.
+  refuses it (bad params), so a backend never speaks as the person unseen. A line the backend gave is kept with the
+  send id the daemon minted for its text: a send under that id carries that line, or none when the backend gave none
+  (bad params otherwise), so a client cannot type a line the backend never gave.
 - **The line's rules.** One line of at most 200 characters, counted as characters and never cut; no C0, DEL or C1
   control, no U+2028 or U+2029, no Unicode format character (bidi controls, zero-width ones, the BOM, tags):
   `control`; no `@` anywhere, and not starting with a space, `/ ! # &` or a start the adapter refuses: `prefix`; over
@@ -33,6 +35,7 @@ instructions" label around them said the same. Typing the whole text instead is 
 A send with a line is still one delivery under every gate rule (the person's turn, the draft, one per turn). The
 queue's preview shows the text only. Tests: `a_typed_line_goes_after_the_paste_then_one_enter`,
 `a_refused_typed_line_refuses_the_send`, `a_typed_line_only_on_a_view_s_send`,
+`a_minted_send_types_only_the_line_its_backend_gave`,
 `the_adapter_s_refusals_apply_to_a_queued_line`, `a_typed_line_s_rules`, `the_format_table_is_unicode_s`
 (`daemon/src/agents/gate_tests.rs`), `a_send_text_answer_s_typed_line_is_checked_before_the_picker` (`send_tests.rs`),
 `a_backend_s_send_carries_no_typed_line` (`router.rs`), `a_typed_line_goes_in_after_the_paste_before_the_enter`
