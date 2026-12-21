@@ -1,10 +1,12 @@
 // The test sender: a project plugin that sends text to agents. Its command `qa-send <terminal> <text> [wait=<ms>]`
 // sends with `ctx.agents.send` (an agent runs it from its terminal: another agent through a plugin's command); its
 // panel's "Send to agent" buttons open core's popover, with the text or without it (then `onSendText` gives it). Every
-// outcome it hears is kept: `qa-send outcomes`. The palette's "Open the sender panel" opens the panel as a tab. Written only against the public plugin API.
+// outcome it hears is kept: `qa-send outcomes`. The palette's "Open the sender panel" opens the panel as a tab, and
+// "Open a made-up mail" opens it as an overlay whose header sends to a new QA tab by default (`qa-send sendto <json>`
+// changes that default, `null` clears it), as a mail plugin would. Written only against the public plugin API.
 
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
-import type { CommandCall, Ctx, SendHandle, SendOutcome, TerminalId } from 'agentloft:plugin'
+import type { CommandCall, Ctx, SendHandle, SendOutcome, SendTo, TerminalId, ViewHandle } from 'agentloft:plugin'
 
 type Out = Record<string, unknown>
 
@@ -26,6 +28,19 @@ export default definePlugin({
     ctx.actions.on('open', async (_target, from) => {
       await ctx.views.open({ view: 'panel', host: 'tab', key: 'panel', focus: 'take', ...(from.client ? { client: from.client } : {}) })
     })
+    // From the palette: a made-up mail as an overlay, its notes going to a new tab of the test agent by default.
+    let mail: ViewHandle | undefined
+    ctx.actions.on('mail', async (_target, from) => {
+      mail = await ctx.views.open({
+        view: 'panel',
+        host: 'overlay',
+        key: 'mail',
+        title: 'Deploy window moved to Thursday',
+        focus: 'take',
+        sendTo: { newTab: { agent: 'qa' } },
+        ...(from.client ? { client: from.client } : {}),
+      })
+    })
     ctx.agents.onSendOutcome((o) => outcomes.push({ via: 'onSendOutcome', outcome: o }))
     ctx.views.onSendOutcome('panel', (o) => outcomes.push({ via: 'views.onSendOutcome', outcome: o }))
     ctx.views.onSendText('panel', (req) => {
@@ -44,6 +59,10 @@ export default definePlugin({
         if (first === 'outcomes') out = { ok: true, outcomes }
         else if (first === 'text') {
           panelText = rest.join(' ')
+          out = { ok: true }
+        } else if (first === 'sendto') {
+          if (!mail) throw new AgentloftError('badParams', 'open the mail first')
+          await mail.setSendTo(JSON.parse(rest[0] ?? 'null') as SendTo | null)
           out = { ok: true }
         } else if (first === 'cancel') {
           const h = handles.get(rest[0] ?? '')
