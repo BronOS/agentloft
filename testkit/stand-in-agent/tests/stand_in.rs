@@ -18,10 +18,18 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Tmp {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let p = PathBuf::from(format!("/tmp/si-{tag}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&p).unwrap();
-        Tmp(p.canonicalize().unwrap())
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        // A counter, not the clock: macOS gives the clock in microseconds, and tests that start together would share it.
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = PathBuf::from(format!("/tmp/si-{tag}-{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Tmp(dir.canonicalize().unwrap()),
+                // Left by an earlier run whose process had this id: take the next.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("{}: {e}", dir.display()),
+            }
+        }
     }
 }
 impl Drop for Tmp {
