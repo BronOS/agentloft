@@ -139,6 +139,24 @@ describe('sending a page’s text to an agent', () => {
     }
   })
 
+  it('a second ask that comes under the person’s click sends nothing they did not see: its text shows, and Send arms again', async () => {
+    const r = rig({ 'agents.send': { send: 's1' } })
+    act(() => void r.ask(7, { text: 'the text shown', to: 3 }))
+    arm()
+    const shown = screen.getByRole('button', { name: 'Send to rate limiter' })
+    // The page asks again, and the click lands before the popover is drawn again: it is the shown text's click.
+    void r.ask(7, { text: 'a text swapped in', to: 3 })
+    fireEvent.click(shown)
+    await flush()
+    expect(r.calls.filter((c) => c.method === 'agents.send')).toEqual([])
+    expect(document.querySelector('dialog.sendpop')!.textContent).toContain('a text swapped in')
+    const now = screen.getByRole('button', { name: 'Send to rate limiter' })
+    expect(now.getAttribute('aria-disabled')).toBe('true')
+    arm()
+    await act(async () => fireEvent.click(now))
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.send', params: { terminal: 3, text: 'a text swapped in', placement: 7 } })
+  })
+
   it('a second ask from the same view goes with it too', async () => {
     const frame = document.createElement('div')
     frame.className = 'vframe'
