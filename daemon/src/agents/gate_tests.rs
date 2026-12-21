@@ -730,6 +730,27 @@ async fn a_delivery_the_agent_does_not_start_holds_the_queue_until_the_person_cl
     assert_eq!(line.writes(), vec![paste("first"), paste("second")], "and the queue goes on");
 }
 
+/// A Ctrl-C (or Enter) the person pressed after the delivery, before the watch ran out, already cleared the text: no
+/// note, core's busy ends, and the queue goes on.
+#[tokio::test(start_paused = true)]
+async fn a_key_pressed_before_the_watch_ran_out_counts() {
+    let (fake, gate) = rig();
+    let line = fake.agent_at(T, "p1", &[]);
+    gate.report(T, 1, adapter(S::Waiting));
+    gate.send(by_person("first"), &anywhere).unwrap();
+    gate.send(by_person("second"), &anywhere).unwrap();
+    // At 3 s (on the gate's clock too) the person presses Ctrl-C.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fake.later(Duration::from_secs(3));
+    *line.cleared.lock().unwrap() = Some(fake.now());
+    fake.later(Duration::from_secs(8));
+    tokio::time::sleep(STARTED_WITHIN - Duration::from_secs(3) + Duration::from_millis(500)).await;
+    assert_eq!(gate.held(T), None, "no note for a prompt the person already cleared");
+    assert_eq!(*fake.not_started.lock().unwrap(), vec![(T, 1)], "core's busy ends");
+    tokio::time::sleep(TICK * 2).await;
+    assert_eq!(line.writes(), vec![paste("first"), paste("second")], "the queue goes on");
+}
+
 /// The adapter's busy, late, clears it too; an agent that starts in time never shows it.
 #[tokio::test(start_paused = true)]
 async fn a_late_busy_clears_it_and_a_timely_one_never_shows_it() {

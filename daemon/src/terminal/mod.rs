@@ -698,9 +698,10 @@ impl InputQueue {
             {
                 return;
             }
-            let seen = lock(&self.output).0;
             let written = writer.write_all(&data).and_then(|()| writer.flush());
-            before = (seen, std::time::Instant::now());
+            // Counted once the part is all written: output drawn while a big part was still going in (before its tail,
+            // which may hold the typed line) does not count as having read it.
+            before = (lock(&self.output).0, std::time::Instant::now());
             let mut inner = lock(&self.inner);
             inner.bytes -= data.len();
             if written.is_err() {
