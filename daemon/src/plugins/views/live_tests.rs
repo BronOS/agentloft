@@ -599,7 +599,7 @@ fn a_persons_close_tells_the_backend() {
 fn a_views_send_default_reaches_the_client() {
     use agentloft_protocol::{HostViewsSetParams, SendTo, TerminalId};
     let w = world();
-    let tab = SendTo::Terminal { terminal: TerminalId(3) };
+    let tab = SendTo::Terminal(TerminalId(3));
     let opened =
         w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
     let id = opened.unwrap().placement;

@@ -160,7 +160,7 @@ pub(crate) fn check_send_to(
         return Err(bad("a send default needs the agents.send right"));
     }
     match to {
-        SendTo::Terminal { terminal } => {
+        SendTo::Terminal(terminal) => {
             if agent_tab(*terminal).as_ref() != Some(project) {
                 return Err(bad(format!("terminal {} is not an agent tab in the view's project", terminal.0)));
             }
