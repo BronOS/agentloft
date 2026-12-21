@@ -529,12 +529,19 @@ pub async fn start_run(
         state.resumes.resumed(id, run, window);
     }
     row.leader = leader_of(&live);
-    state.register(live).map_err(Refused::Unavailable)?;
+    // The status hears of the run before its exit is watched (`register`), so a run that ends at once is seen ended.
+    let claim = row.claim();
+    if let Some(claim) = &claim {
+        state.agents.started(id, run, claim);
+    }
+    if let Err(e) = state.register(live) {
+        if claim.is_some() {
+            state.agents.ended(id, run);
+        }
+        return Err(Refused::Unavailable(e));
+    }
     if let Err(e) = state.records.put_agent(id, row.clone()) {
         eprintln!("agents: terminal {}: its run's leader was not kept: {e:?}", id.0);
-    }
-    if let Some(claim) = row.claim() {
-        state.agents.started(id, run, &claim);
     }
     Ok(())
 }

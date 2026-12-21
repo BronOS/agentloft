@@ -1134,3 +1134,24 @@ async fn a_tab_closed_while_it_starts_again_leaves_no_home() {
     let path = crate::agents::home::path(&r.data, &adapter_id(), id);
     assert!(!path.exists(), "the closed tab's home is left: {}", path.display());
 }
+
+/// A run that ends at once, before its start is told to the status, still shows exited (never starting for good).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_ends_at_once_shows_exited() {
+    for i in 0..400 {
+        let script = crate::terminal::fake::FakeScript { exit: Some(Some(1)), ..Default::default() };
+        let r = rig_with(false, Backends::default(), Default::default(), script, None);
+        r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"]})));
+        let (id, _) = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await.expect("started");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut status = None;
+        while Instant::now() < deadline {
+            status = r.state.agents.view(id).map(|v| v.status);
+            if status == Some(agentloft_protocol::AgentStatus::Exited) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(status, Some(agentloft_protocol::AgentStatus::Exited), "iteration {i}");
+    }
+}
