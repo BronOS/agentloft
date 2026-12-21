@@ -36,7 +36,8 @@ export function keepEarly<T>(m: Map<string, T>, send: string, outcome: T): void 
   }
 }
 
-export type AskSend = (placement: number, plugin: string, ask: { text?: string; to?: number }) => Promise<SendAnswer>
+/** `signal`: the page gave up on the ask (its deadline passed); the popover closes then, unless it was sent. */
+export type AskSend = (placement: number, plugin: string, ask: { text?: string; to?: number }, signal?: AbortSignal) => Promise<SendAnswer>
 
 /** How a view frame asks; null where there is no popover (a guest's window, Settings). */
 export const SendToAgent = createContext<AskSend | null>(null)
@@ -257,7 +258,13 @@ export function SendHost({
     if (a.send && !a.sent) void session.call('agents.cancel', { send: a.send }).catch(() => {})
   }
 
-  const ask = (placement: number, plugin: string, req: { text?: string; to?: number; dflt?: SendTo; own?: boolean }): Promise<SendAnswer> => {
+  const ask = (
+    placement: number,
+    plugin: string,
+    req: { text?: string; to?: number; dflt?: SendTo; own?: boolean },
+    signal?: AbortSignal,
+  ): Promise<SendAnswer> => {
+    if (signal?.aborted) return Promise.resolve({ code: 'cancelled' })
     // A page's asks are limited; the person's own click on a view's button is not.
     if (!req.own && !opens.take(placement, Date.now())) return Promise.resolve({ code: 'limited' })
     const before = now.current
@@ -270,6 +277,18 @@ export function SendHost({
       const a: Asking = { key, placement, plugin, text: req.text ?? null, send: null, preselect, dflt: req.dflt ?? null, none, sent: null, settling: false, outcome: null, settle }
       now.current = a
       setAsking(a)
+      // The page gave up on it: before Send the ask ends as a Cancel; after it, the text has gone and stays.
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const x = now.current
+          if (x?.key !== key || x.sent) return
+          drop(x, { code: 'cancelled' })
+          now.current = null
+          setAsking(null)
+        },
+        { once: true },
+      )
       if (req.text !== undefined) return
       session.call('agents.sendText', { placement }).then(
         (r) => {
@@ -431,7 +450,8 @@ export function SendHost({
   }
 
   /** A page's ask: only its text and agent reach `ask`, so a page cannot pass for the person's own click. */
-  const pageAsk: AskSend = (placement, plugin, r) => ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.to !== undefined ? { to: r.to } : {}) })
+  const pageAsk: AskSend = (placement, plugin, r, signal) =>
+    ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.to !== undefined ? { to: r.to } : {}) }, signal)
 
   const split: SplitSend | null = off
     ? null
