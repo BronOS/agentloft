@@ -147,6 +147,19 @@ fn rig_in(
     home: Option<serde_json::Value>,
     linked: bool,
 ) -> Rig {
+    rig_as(ADAPTER, isolated, hosts, knobs, script, home, linked)
+}
+
+/// [`rig_in`] with the adapter plugin `adapter`.
+fn rig_as(
+    adapter: &str,
+    isolated: bool,
+    hosts: Backends,
+    knobs: crate::plugins::knobs::Knobs,
+    script: crate::terminal::fake::FakeScript,
+    home: Option<serde_json::Value>,
+    linked: bool,
+) -> Rig {
     let d = Arc::new(SqlDomains::memory(Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))))).unwrap());
     let folder = tempfile::tempdir().unwrap();
     let p = d.add(folder.path().canonicalize().unwrap()).unwrap().id;
@@ -161,7 +174,7 @@ fn rig_in(
         data.path().to_path_buf()
     };
     let registry = Arc::new(ManyRecords::new(data_dir.clone()));
-    let mut record = test_record(ADAPTER, PluginScope::App, &[&p.0], Default::default());
+    let mut record = test_record(adapter, PluginScope::App, &[&p.0], Default::default());
     let mut manifest = (*record.manifest).clone();
     manifest.contributes.agent = Some(decl(isolated, home));
     manifest.capabilities.run = vec!["/bin/sh".into()];
@@ -420,12 +433,13 @@ fn only_the_kept_leader_is_ended() {
         killed.borrow_mut().push(sid);
         true
     };
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(77), kill));
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(78), kill), "someone else's");
-    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| None, kill), "gone: what is left of it");
-    assert!(end_earlier_run_with(None, Duration::ZERO, |_| Some(77), kill));
-    assert_eq!(*killed.borrow(), [4242, 4242]);
-    assert!(!end_earlier_run_with(Some(kept), Duration::ZERO, |_| Some(77), |_, _| false), "it will not stop");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(77), kill));
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(78), kill), "someone else's");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::Gone, kill), "gone: what is left of it");
+    assert!(end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::Unknown, kill), "not told: left");
+    assert!(end_earlier_run_with(None, Duration::ZERO, |_| Started::At(77), kill));
+    assert_eq!(*killed.borrow(), [4242, 4242], "a process whose start cannot be told is never killed");
+    assert!(!end_earlier_run_with(Some(kept), Duration::ZERO, |_| Started::At(77), |_, _| false), "it will not stop");
 }
 
 /// The start time is read from the real process table: this process's own, and none for a pid that is not one.
@@ -1159,21 +1173,31 @@ async fn a_run_that_ends_at_once_shows_exited() {
 }
 
 /// A tab migrated from before agents were plugins (no adapter claims it yet): Run again starts a fresh session
-/// through the adapter that offers its agent now, which claims it. A tab whose named adapter is gone does not.
+/// through the bundled adapter that offers its agent now, which claims it; never through another plugin declaring the
+/// same agent. A tab whose named adapter is gone does not start either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_migrated_tab_runs_again_through_the_adapter_offering_its_agent() {
-    let r = rig(false, Backends::default(), Default::default());
-    let mut row = kept_row(AgentOrigin::Owner, None, 1, None);
-    row.adapter = None;
-    let id = kept_tab(&r, row);
-    let mut gone = kept_row(AgentOrigin::Owner, None, 1, None);
-    gone.adapter = Some(PluginId("dev.gone.adapter".into()));
-    let other = kept_tab(&r, gone);
-    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
-    r.state.restore().await;
-    run_again(&r.state, id, true, None).await.expect("started");
-    assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), Some(adapter_id()));
-    assert_eq!(run_again(&r.state, other, true, None).await, Err(Refused::NoAdapter(AgentId(AGENT.into()))));
+async fn a_migrated_tab_runs_again_only_through_the_bundled_adapter() {
+    for (adapter, starts) in [("agentloft.stand", true), (ADAPTER, false)] {
+        let r = rig_as(adapter, false, Backends::default(), Default::default(), Default::default(), None, false);
+        let mut row = kept_row(AgentOrigin::Owner, None, 1, None);
+        row.adapter = None;
+        let id = kept_tab(&r, row);
+        let mut gone = kept_row(AgentOrigin::Owner, None, 1, None);
+        gone.adapter = Some(PluginId("dev.gone.adapter".into()));
+        let other = kept_tab(&r, gone);
+        r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]})));
+        r.state.restore().await;
+        let got = run_again(&r.state, id, true, None).await;
+        let no_adapter = Err(Refused::NoAdapter(AgentId(AGENT.into())));
+        if starts {
+            got.expect("started");
+            assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), Some(PluginId(adapter.into())));
+        } else {
+            assert_eq!(got, no_adapter, "{adapter}");
+            assert_eq!(r.d.agent_row(id).and_then(|row| row.adapter), None);
+        }
+        assert_eq!(run_again(&r.state, other, true, None).await, no_adapter);
+    }
 }
 
 /// A Linux process's start is its ticks since boot and the boot's id: the same process reads the same whatever the
@@ -1188,4 +1212,16 @@ fn a_linux_start_is_ticks_and_the_boot() {
     assert_ne!(linux_start(&stat(123_457), boot), Some(at), "a later process");
     assert_ne!(linux_start(&stat(123_456), "0d9f8e7c-1111-2222-3333-444455556666"), Some(at), "another boot");
     assert_eq!(linux_start("4242 (sh) S 1", boot), None, "too short");
+}
+
+/// On Linux, no process at the pid is gone; a process whose start cannot be read (the boot's id unreadable, its stat
+/// not as expected) cannot be told apart from another, so it is unknown, never gone.
+#[test]
+fn a_linux_start_that_cannot_be_read_is_unknown() {
+    let stat = "4242 (sh) S 1 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 99 1 2 3";
+    let boot = "6fa2c4a1-9d0e-4e55-8f3c-1b2a3c4d5e6f";
+    assert_eq!(linux_probe(None, Some(boot)), Started::Gone);
+    assert_eq!(linux_probe(Some(stat), None), Started::Unknown, "no boot id");
+    assert_eq!(linux_probe(Some("4242 (sh) S"), Some(boot)), Started::Unknown, "a stat cut short");
+    assert_eq!(linux_probe(Some(stat), Some(boot)), Started::At(linux_start(stat, boot).unwrap()));
 }
