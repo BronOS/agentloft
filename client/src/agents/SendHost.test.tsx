@@ -396,3 +396,37 @@ describe('the view’s Send to button', () => {
     expect(screen.getAllByRole('radio').some((x) => (x as HTMLInputElement).checked)).toBe(false)
   })
 })
+
+describe('what a page may ask', () => {
+  it('a page cannot pass for the person: a sixth ask in a minute is limited even when it says it is theirs', async () => {
+    const r = rig({ 'agents.sendText': { text: 'x', send: 's1' } })
+    for (let i = 0; i < 5; i++) act(() => void r.ask(7, { text: 'hi' }))
+    let heard: unknown = 'nothing'
+    act(() => void r.ask(7, { text: 'hi', own: true } as never).then((e) => (heard = e)))
+    await flush()
+    expect(heard).toEqual({ code: 'limited' })
+  })
+
+  it('two clicks on Send to a new tab open one tab', async () => {
+    let opened = 0
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's5' }, 'agents.send': { send: 's5' } })
+    const call = r.calls
+    act(() => void r.ask(7, {}))
+    await flush()
+    fireEvent.click(screen.getByRole('radio', { name: /New Claude Code tab/ }))
+    arm()
+    const send = screen.getByRole('button', { name: 'Send to a new Claude Code tab' })
+    fireEvent.click(send)
+    fireEvent.click(send)
+    await flush()
+    opened = call.filter((c) => c.method === 'terminal.open').length
+    expect(opened).toBe(1)
+  })
+
+  it('a tab with the person’s draft is told as queued', async () => {
+    const draft = [tab(1, 'webhooks', { kind: 'agent', agent: { ...agent('waiting'), why: 'waitingForDraft' } as TabAgent })]
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's8' }, 'agents.send': { send: 's8' } }, draft)
+    await act(() => r.split().press(7, 'Reply', { terminal: { terminal: 1 } }))
+    expect(toasts.map((t) => t.text)).toEqual(['Queued for webhooks: it goes in once the agent waits'])
+  })
+})

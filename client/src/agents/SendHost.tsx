@@ -260,7 +260,8 @@ export function SendHost({
 
   const onSendNew = (to: NewTab) => {
     const a = now.current
-    if (!a || a.text === null) return
+    // Sent already: a second click opens no second tab.
+    if (!a || a.text === null || a.sent) return
     const kind = kinds.find((k) => k.agent === to.agent)
     const target: SendTarget = { terminal: -1, title: `the new ${label(to.agent)} tab`, mark: kind?.mark ?? '', status: 'starting' }
     const sent = { ...a, sent: target }
@@ -292,6 +293,8 @@ export function SendHost({
   }
 
   const press = async (placement: number, plugin: string, to: SendTo) => {
+    const tab = 'terminal' in to ? targets.find((x) => x.terminal === to.terminal.terminal) : undefined
+    if ('terminal' in to && !tab) return void toast('Not sent: the tab is closed.', { error: true })
     let got: { text: string; send: string }
     try {
       got = await session.call('agents.sendText', { placement })
@@ -303,16 +306,17 @@ export function SendHost({
     try {
       let terminal: number
       let waiting = false
-      if ('terminal' in to) {
-        const t = targets.find((x) => x.terminal === to.terminal.terminal)
-        if (!t) throw new Error('The tab is closed.')
-        terminal = t.terminal
-        p.title = t.title
-        waiting = t.status === 'waiting'
-      } else {
-        p.title = `the new ${label(to.newTab.agent)} tab`
-        terminal = await openTab({ agent: to.newTab.agent, ...(to.newTab.model && to.newTab.model !== 'default' ? { model: to.newTab.model } : {}) })
-      }
+      if (tab) {
+        terminal = tab.terminal
+        p.title = tab.title
+        // A tab with the person's draft holds the text until they send or clear it.
+        waiting = tab.status === 'waiting' && tab.why !== 'waitingForDraft'
+      } else if ('newTab' in to) {
+        const n = to.newTab
+        p.title = `the new ${label(n.agent)} tab`
+        terminal = await openTab({ agent: n.agent, ...(n.model && n.model !== 'default' ? { model: n.model } : {}) })
+      } else return
+
       keepEarly(pressed.current, got.send, p)
       await session.call('agents.send', { terminal, text: got.text, placement, send: got.send })
       const early1 = early.current.get(got.send)
@@ -328,6 +332,9 @@ export function SendHost({
       toast(`Not sent: ${why(e)}`, { error: true })
     }
   }
+
+  /** A page's ask: only its text and agent reach `ask`, so a page cannot pass for the person's own click. */
+  const pageAsk: AskSend = (placement, plugin, r) => ask(placement, plugin, { ...(r.text !== undefined ? { text: r.text } : {}), ...(r.to !== undefined ? { to: r.to } : {}) })
 
   const split: SplitSend | null = off
     ? null
@@ -352,7 +359,7 @@ export function SendHost({
   }
 
   return (
-    <SendToAgent.Provider value={off ? null : ask}>
+    <SendToAgent.Provider value={off ? null : pageAsk}>
       <SendSplit.Provider value={split}>{children}</SendSplit.Provider>
       {asking ? within(
         overlay,

@@ -361,3 +361,18 @@ describe('new tab rows', () => {
     expect(screen.getByRole('radio', { name: /New Codex tab/ })).toBeTruthy()
   })
 })
+
+describe('a new tab row checked for the person', () => {
+  it('arms after a second: a click or a model change before then sends nothing', () => {
+    const onSendNew = vi.fn()
+    const kinds = [{ agent: 'claude', label: 'Claude Code', mark: 'C', models: [{ id: 'default', label: 'Default' }, { id: 'opus', label: 'Opus 5.5' }] }]
+    render(<SendPanel {...base} targets={[]} kinds={kinds} dflt={{ newTab: { agent: 'claude' } }} onSendNew={onSendNew} />)
+    const send = screen.getByRole('button', { name: 'Send to a new Claude Code tab' })
+    fireEvent.click(send)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Claude Code model' }), { target: { value: 'opus' } })
+    expect(onSendNew).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.click(send)
+    expect(onSendNew).toHaveBeenCalledWith({ agent: 'claude', model: 'opus' })
+  })
+})
