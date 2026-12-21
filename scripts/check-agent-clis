@@ -30,9 +30,10 @@ What it touches outside <out>:
   - Commands the CLIs run themselves: Claude's /help, /model and (last in its first session) /clear, Codex's
     /status, /model and /compact in its resumed session, each reported with the hooks it sent. Claude also starts a
     background subagent whose permission question is held open 20 s while the agent itself goes on.
-  - Typed input: Claude gets one write of a bracketed paste, a typed line and Enter (is it submitted once, and does
-    the agent read the line as typed, outside the paste?). In Codex's resumed session, "x " and then each of
-    @ $ / ! # % & * ? ~ : ^ + is typed, to see which opens a picker mid-line (each erased with backspaces).
+  - Typed input: each CLI gets a bracketed paste and a typed line, then Enter in the same write and, once more, in
+    its own write 50 ms later: which submits, and does the agent read the line as typed, outside the paste? In
+    Codex's resumed session, "x " and then each of @ $ / ! # % & * ? ~ : ^ + is typed, to see which opens a picker
+    mid-line (each erased with backspaces).
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -721,18 +722,48 @@ def paste_then_typed(pasted, line):
     return b"\x1b[200~" + pasted.encode() + b"\x1b[201~" + line.encode() + b"\r"
 
 
-def paste_typed_status(events, line, first):
-    """Whether one write of paste, line and CR submitted the prompt exactly once, with the line last and the paste
-    in it, from the hook events after the write."""
+def paste_typed_status(events, line, first, second=False):
+    """Whether the paste with its typed line was submitted by its own write (else only by a second Enter), exactly
+    once, with the line last and the paste in it, from the hook events after the write."""
     prompts = [p.get("prompt") or "" for e, p in events if e == "UserPromptSubmit" and not p.get("agent_id")]
     if not prompts:
-        return "FAIL", "never submitted; events %s" % [e for e, _ in events]
+        return "FAIL", "never submitted, not even by a second Enter; events %s" % [e for e, _ in events]
     if len(prompts) > 1:
         return "FAIL", "submitted %d times" % len(prompts)
     p = prompts[0]
-    return ("PASS" if p.rstrip().endswith(line) and first in p else "FAIL",
-            "submitted once; the line last: %s; the paste in the prompt: %s; a paste mark in the hook's prompt: %s" % (
-                p.rstrip().endswith(line), first in p, "pasted" in p.lower()))
+    whole = p.rstrip().endswith(line) and first in p
+    said = "the line last: %s; the paste in the prompt: %s; a paste mark in the hook's prompt: %s" % (
+        p.rstrip().endswith(line), first in p, "pasted" in p.lower())
+    if second:
+        return ("INFO" if whole else "FAIL"), "does not submit: the text stayed until a second Enter; " + said
+    return ("PASS" if whole else "FAIL"), "submits, once; " + said
+
+
+def paste_typed_variants(s, rep, prefix):
+    """The send gate's paste and typed line, two ways: the CR in the same write, and the CR in its own write 50 ms
+    later. For each, whether that write submitted it (else a second Enter does, to go on), and the agent's reading."""
+    for name, split in (("one_write", False), ("cr_after_50ms", True)):
+        s.settle()
+        mark = time.time_ns()
+        data = paste_then_typed(PASTED_NOTES, TYPED_LINE)
+        if split:
+            s.write(data[:-1])
+            time.sleep(0.05)
+            s.write(b"\r")
+        else:
+            s.write(data)
+        second = s.wait_event("UserPromptSubmit", mark, 10) is None and s.alive()
+        if second:
+            s.write(b"\r")
+            s.wait_event("UserPromptSubmit", mark, 10)
+        stop = s.wait_event("Stop", mark, 120)
+        s.settle(2, 6)
+        events = events_since(s, mark)
+        st, d = paste_typed_status(events, TYPED_LINE, PASTED_NOTES.splitlines()[0], second)
+        reading = typed_reading(((stop or {}).get("payload") or {}).get("last_assistant_message") or "")
+        rep.fact("%s.pasteThenTyped.%s" % (prefix, name), {"secondEnter": second, "events": [e for e, _ in events],
+                                                            "reading": reading})
+        rep.step("%s_paste_typed_%s_submits" % (prefix, name), st, "%s; the agent says the line is: %s" % (d, reading))
 
 
 def typed_reading(reply):
@@ -1071,19 +1102,8 @@ def claude_checks(kit, rep, args):
         # 3d. Commands Claude runs itself: which send a hook.
         local_commands(s, ["/help", "/model"], rep, "claude")
 
-        # 3e. A paste and a typed line in one write: submitted once, and does the agent read the line as typed?
-        s.settle()
-        mark = time.time_ns()
-        s.write(paste_then_typed(PASTED_NOTES, TYPED_LINE))
-        s.wait_event("UserPromptSubmit", mark, 10)
-        stop = s.wait_event("Stop", mark, 120)
-        s.settle(2, 6)
-        events = events_since(s, mark)
-        st, d = paste_typed_status(events, TYPED_LINE, PASTED_NOTES.splitlines()[0])
-        reading = typed_reading(((stop or {}).get("payload") or {}).get("last_assistant_message") or "")
-        rep.fact("claude.pasteThenTyped", {"events": [e for e, _ in events], "reading": reading})
-        rep.step("claude_paste_then_typed_submits_once", st, d)
-        rep.step("claude_paste_then_typed_reads_as_typed", "INFO", "the agent says the line is: %s" % reading)
+        # 3e. A paste and a typed line, with the CR in the same write and in its own: which submits?
+        paste_typed_variants(s, rep, "claude")
 
         # 4. A dialog tool, then Esc on it.
         s.settle()
@@ -1796,6 +1816,9 @@ def codex_checks(kit, rep, args):
 
             # Commands Codex runs itself: which send a hook. Then /compact: does it fire SessionStart, and how?
             local_commands(s, ["/status", "/model"], rep, "codex")
+
+            # A paste and a typed line, with the CR in the same write and in its own: which submits?
+            paste_typed_variants(s, rep, "codex")
 
             # Which characters open a picker mid-line, after a space.
             base, counts, seen = mid_line_pickers(s, PICKER_CHARS)
