@@ -548,6 +548,11 @@ pub async fn start_run(
     run: u32,
     given_up: Option<&AtomicBool>,
 ) -> Result<(), Refused> {
+    // Another run of the tab still runs: refused before anything of that run (its status, record, skill folder) is
+    // touched. `register` refuses it too, but by then the status would have taken the new run for the tab's.
+    if state.terminal(id).is_some_and(|l| l.run != run && l.exited().is_none() && !l.is_closing()) {
+        return Err(Refused::Unavailable("the tab is still running".into()));
+    }
     row.adapter = Some(adapter.id().clone());
     row.run = run;
     row.leader = None;
