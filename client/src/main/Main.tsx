@@ -36,7 +36,7 @@ import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overl
 import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
-import { guestSelection, selection, successorOf, viewName } from './tabs.ts'
+import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
@@ -194,6 +194,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   // oxlint-disable-next-line react/refs -- the deps read the refs when an action runs, never while drawing
   const [actions] = useState<Actions>(() => createActions(deps))
+
+  // This window's project was closed and it is the app's last window: it shows the next open project, and its address
+  // names it, so main knows the window as that project's.
+  useEffect(
+    () =>
+      bridge?.onProjectClosed((closed) => {
+        const next = openProjects(now.current.model).find((p) => p.id !== closed)
+        navigate({ page: 'main', ...(next ? { project: next.id } : {}) }, { replace: true })
+      }),
+    [],
+  )
 
   // Another window showed one of this project's tabs here (Search all tabs…): main brought this window forward.
   useEffect(

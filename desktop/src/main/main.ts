@@ -175,6 +175,17 @@ async function openAsked(id: ProjectId, another: boolean, terminal?: number): Pr
   if (!openProject(id, another, terminal)) throw new Error(`agentloft opens at most ${MAX_WINDOWS} windows: close one first`)
 }
 
+/** A project was closed (D68: a project is its window): its windows close while another window remains; the last one
+ * stays, and its page moves on to the next open project. From any window, Settings or `aloft`. */
+function projectClosed(id: ProjectId): void {
+  const all = projectWindows()
+  const on = all.filter((w) => w.project === id)
+  if (on.length === 0) return
+  const keep = on.length === all.length ? (on.find((w) => w.window.isFocused()) ?? on[0]!) : null
+  for (const w of on) if (w !== keep) w.window.close()
+  keep?.window.webContents.send(EVENTS.projectClosed, id)
+}
+
 function focused(): BrowserWindow | null {
   return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
 }
@@ -220,8 +231,10 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     buildMenu()
   }
   c.on('project.changed', (p) => {
+    const was = model.projects.find((q) => q.id === p.id)
     model.projects = [...model.projects.filter((q) => q.id !== p.id), p]
     buildMenu()
+    if (!p.open && was?.open !== false) projectClosed(p.id)
   })
   c.on('project.removed', (p) => void (model.projects = model.projects.filter((q) => q.id !== p.project)))
   c.on('terminal.changed', (t) => void (model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]))

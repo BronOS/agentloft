@@ -29,6 +29,8 @@ export interface Bridge {
   onWindows(cb: (w: OpenWindow[]) => void): () => void
   /** Another window opened one of this window's project's tabs here: the page shows it. */
   onShow(cb: (terminal: number) => void): () => void
+  /** This window's project was closed and no other window is open: the window stays and shows the next open project. */
+  onProjectClosed(cb: (project: ProjectId) => void): () => void
   quit(): Promise<void>
   /** A command chosen in the app's menu. */
   onCommand(cb: (id: CommandId) => void): () => void

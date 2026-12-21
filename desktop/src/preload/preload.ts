@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('agentloft', {
   windows: () => call('windows'),
   onWindows: listen('agentloft:windows'),
   onShow: listen('agentloft:show'),
+  onProjectClosed: listen('agentloft:projectClosed'),
   quit: () => call('quit'),
   onCommand: listen('agentloft:command'),
   loginItem: () => call('loginItem'),
