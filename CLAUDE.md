@@ -63,8 +63,9 @@ findings), and every Step 3 screen follows it.
 - `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent` and the
   sender `test.sender`), written only against the public API and driven through their commands (`probe`, `qa-agent`,
   `qa-send`); see its README. None ships to users.
-- `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`),
-  written only against the public API, each with its own tests. The daemon finds them beside its executable (a debug
+- `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+  `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
+  against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
   under test knobs sees only the `bundledRoots` a test names.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
@@ -134,8 +135,8 @@ findings), and every Step 3 screen follows it.
   `bundled/agentloft.claude` and `bundled/agentloft.codex`:
   `deno test --no-config --no-remote --no-npm --import-map=test/import-map.json test/`,
   `deno check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts`,
-  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply`:
-  `node --test test/` and
+  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply` and
+  `bundled/agentloft.agents`: `node --test test/` and
   `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/`.
   The stand-in's own: `cargo test -p stand-in-agent`.
 - `scripts/check-agent-clis [--only claude|codex] [--out DIR]`: checks, against the real `claude` and `codex`, every

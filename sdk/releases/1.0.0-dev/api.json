@@ -373,6 +373,12 @@
           "readonly": true,
           "type": "string"
         },
+        "name": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
         "project": {
           "kind": "property",
           "optional": false,
@@ -538,6 +544,12 @@
           "type": "string"
         },
         "model": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "name": {
           "kind": "property",
           "optional": true,
           "readonly": true,

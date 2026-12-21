@@ -53,6 +53,8 @@ pub fn unclaimed(agent: &AgentId) -> TabAgent {
         why: Some(AgentNote::NoAdapter),
         queued: 0,
         fresh_offer: false,
+        name: None,
+        opened_by: None,
     }
 }
 

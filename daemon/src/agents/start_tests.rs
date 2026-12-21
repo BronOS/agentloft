@@ -240,6 +240,7 @@ fn open_launch(p: &ProjectId, launch: Launch) -> Open {
         size: Some((80, 24)),
         colours: Default::default(),
         cwd: None,
+        name: None,
     }
 }
 
@@ -364,6 +365,7 @@ fn a_guest_origin_never_launders_into_owner() {
         leader: None,
         label: None,
         mark: None,
+        name: None,
     };
     let tab = |origin| {
         let launch = Launch::Agent { agent: AgentId(AGENT.into()), model: None, effort: None };
@@ -413,6 +415,7 @@ fn resume_input_has_no_model() {
         leader: None,
         label: None,
         mark: None,
+        name: None,
     };
     let (p, dir) = (ProjectId("p".into()), std::path::Path::new("/w"));
     let session = SessionId::parse("s-1").unwrap();
@@ -501,6 +504,32 @@ async fn an_agent_open_answers_through_its_adapter() {
     let shell =
         router.handle(&r.state, &caller, "terminal.open", open(serde_json::json!({"kind": "shell"})), Ask::default());
     assert!(matches!(shell.answer, Answer::Now(_)), "a shell answers at once");
+}
+
+/// A name its opener gives is the agent's (kept in its row, shown with the agent, across a restart), never the tab's
+/// title, which stays the adapter's default and so is never carried as the person's.
+#[tokio::test]
+async fn an_opener_s_name_names_the_agent_not_the_tab() {
+    let r = rig(false, Backends::default(), Default::default());
+    let launch = serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 5"], "sessionId": "s-1"});
+    r.hosts.inner.reply("agent.launch", Ok(launch));
+    let mut o = open(&r.p, None, None);
+    o.name = Some("reviewer".into());
+    let (id, _) = start(&r, AgentOrigin::Agent(TerminalId(7)), o).await.expect("started");
+    assert_eq!(r.d.agent_row(id).and_then(|row| row.name).as_deref(), Some("reviewer"));
+    let agent = r.state.tab(id).and_then(|t| t.agent).expect("its agent");
+    assert_eq!(agent.name.as_deref(), Some("reviewer"), "shown with the agent");
+    assert_eq!(agent.label, "Stand-in", "the adapter's label stays its own");
+    assert_eq!(agent.opened_by, Some(TerminalId(7)), "the agent whose act opened it");
+    // It names the tab, which the person gave no title; a guest still sees the tab's own title.
+    let tab = r.state.tab(id).expect("its tab");
+    assert_eq!(tab.title, "reviewer", "the tab is named by its opener's name");
+    assert_eq!(tab.guest_title, "Stand-in", "never the name, for a guest");
+    r.state.records.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();
+    let tab = r.state.tab(id).expect("its tab");
+    assert_eq!((tab.title.as_str(), tab.guest_title.as_str()), ("webhooks", "webhooks"), "the person's title wins");
+    let record = r.d.terminal_records().into_iter().find(|t| t.id == id).expect("its record");
+    assert_ne!(record.title.as_deref(), Some("reviewer"), "never the person's title");
 }
 
 /// An owner's start: the claim is kept with the adapter's session, the run starts with the adapter's argv in the
@@ -741,6 +770,7 @@ pub(crate) fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, lea
         leader,
         label: None,
         mark: None,
+        name: None,
     }
 }
 

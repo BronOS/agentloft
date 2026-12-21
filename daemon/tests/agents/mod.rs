@@ -51,13 +51,21 @@ pub async fn tab_when(d: &common::Daemon, terminal: u64, done: impl Fn(&Value) -
 /// A daemon with QA's adapter ready in a fresh project, running the stand-in: the folder, the daemon, the owner and the
 /// project.
 pub async fn with_adapter(tag: &str) -> (Folder, common::Daemon, common::Ws<tokio::net::TcpStream>, String) {
+    with_adapter_knobs(tag, json!({})).await
+}
+
+/// [`with_adapter`] on a daemon started with these test knobs.
+pub async fn with_adapter_knobs(
+    tag: &str,
+    knobs: Value,
+) -> (Folder, common::Daemon, common::Ws<tokio::net::TcpStream>, String) {
     let folder = Folder::new(tag);
     let project_dir = folder.0.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
     std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
     std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
-    let d = plugins::start(&folder.0, json!({}));
+    let d = plugins::start(&folder.0, knobs);
     let mut owner = plugins::owner(&d).await;
     let project = owner.call("project.add", json!({"folder": project_dir})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();

@@ -171,7 +171,8 @@ const state = await view.request({ q: 'state' })
 ## Agents
 
 A plugin with the right `agents.read`, `agents.open` or `agents.send` (approved as "See your agents…", "Start agents
-in your projects", "Type instructions into your agents") drives agents through `ctx.agents`:
+in your projects, which use your accounts and act as you", "Type instructions into your agents, which act on them as if
+you asked") drives agents through `ctx.agents`:
 
 ```ts
 const [qa] = await ctx.agents.kinds()                        // what can start: agent, label, mark, state, models
@@ -208,6 +209,20 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **`latestReply(terminal)`** is the agent's last answer as Markdown, from its adapter, or `null`.
 - **An agent running your command** arrives as `From` with principal `agent` and its terminal. When the agent was
   started from a guest's work, `from.guest` is set for the agent's whole life: treat the call as that guest's.
+- **What you do while handling an agent's command is that agent's act.** Every `ctx.agents` call made inside the
+  handler (awaits included) carries it; one made from a watch's callback or after the handler returned is your own.
+  The daemon narrows an agent's act: `list` and `watch` reach only the agent's own project, whatever project you
+  name, and there show the agent itself and the other agent tabs of the main area; `send` and `latestReply` reach
+  only those others (anything else is `notAnAgent`, or no reply); an agent you `open` takes the calling agent's
+  origin, and its tab says which agent opened it.
+- **`open({ name })`** names the agent for the person: one line of plain text, at most 64 characters, kept with the
+  agent and listed as `name`. It names the tab while the person has given it no title of their own (their title
+  always wins), and a guest never sees it.
+- **Limits of an agent's act.** An isolated agent (started from a guest's work, or of no known origin) cannot run a
+  plugin's command at all: a guest's agent arrives with `from.guest` set, and one of no known origin is refused
+  commands. Any cap on what agents do (opens, sends, rounds between two agents, waits) is yours to keep: the daemon
+  adds only its send gate's limits. The bundled `aloft agent` keeps its caps in the plugin, and those kept in memory
+  (sends, rounds, waits) start over when its backend restarts.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).

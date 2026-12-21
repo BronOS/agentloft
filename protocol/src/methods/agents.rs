@@ -196,6 +196,15 @@ pub struct TabAgent {
     pub queued: u16,
     /// A resumed run exited within moments: "Start a new session" is the first action.
     pub fresh_offer: bool,
+    /// The agent's name its opener gave it (a plugin, when it opened the tab); absent when none was given. A tab is
+    /// named by the person's title, else this, else the program's title, else the agent's label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// The agent tab whose act opened this one (an agent that ran a plugin's command), so a window can mark it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opened_by: Option<TerminalId>,
 }
 
 /// A session id an adapter gave: `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` (never a leading `-`: a CLI may take it as a

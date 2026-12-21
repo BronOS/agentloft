@@ -105,6 +105,85 @@ fn a_guest_s_act_lists_only_the_agents_of_the_main_area() {
     assert_eq!(guest, [main], "a guest's act: the main area only");
 }
 
+fn agent_cause(terminal: agentloft_protocol::TerminalId, project: &ProjectId) -> CallFrom {
+    CallFrom {
+        principal: FromPrincipal::Agent { terminal },
+        client: None,
+        project: Some(project.clone()),
+        chain: Vec::new(),
+        guest: None,
+    }
+}
+
+/// An agent's act (a plugin's command an agent ran) reaches the agent's own project alone, whatever project the plugin
+/// names, and there only the other agent tabs of the main area: never the agent itself, a panel's or the overlay
+/// stack's terminal, or a tab of another project. It lists itself, so the plugin knows who asks.
+#[test]
+fn an_agent_s_act_reaches_its_own_project_s_main_area_only() {
+    let r = rig(false, Default::default(), Default::default());
+    let me = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 1, None));
+    let other = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-2"), 1, None));
+    let row = kept_row(AgentOrigin::Owner, Some("s-3"), 1, None);
+    let launch = crate::ports::Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
+    let mut overlay = NewTerminal::tab(&r.p, launch, None, &Identity::LocalShell);
+    overlay.at = At::Overlay { size: None, opener: agentloft_protocol::Opener::Shell };
+    let overlay = match r.d.create_agent_terminal(overlay, row) {
+        Ok(crate::ports::Created::New(t)) => t.id,
+        other => panic!("{other:?}"),
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = r.d.add(folder.path().canonicalize().unwrap()).unwrap().id;
+    let plugin = PluginId(ADAPTER.into());
+    let who = Identity::Plugin { id: plugin.clone(), project: None };
+    let key = HostKey { plugin, project: None };
+    let cause = agent_cause(me, &r.p);
+    assert_eq!(
+        super::reach(&r.state, &who, &key, None, Some(&cause)).into_iter().collect::<Vec<_>>(),
+        std::slice::from_ref(&r.p)
+    );
+    assert!(super::reach(&r.state, &who, &key, Some(elsewhere.clone()), Some(&cause)).is_empty(), "never elsewhere");
+    let projects = [r.p.clone()].into_iter().collect();
+    let listed: Vec<_> =
+        super::summaries_for(&r.state, &projects, false, Some(&cause)).iter().map(|a| a.terminal).collect();
+    assert_eq!(listed, [me, other], "itself and the main area's other agents");
+    assert!(super::agent_reaches(&r.state, Some(&cause), other));
+    assert!(!super::agent_reaches(&r.state, Some(&cause), me), "never itself");
+    assert!(!super::agent_reaches(&r.state, Some(&cause), overlay), "never the overlay stack's");
+    assert!(!super::agent_reaches(&r.state, Some(&cause), agentloft_protocol::TerminalId(999)), "nor one not there");
+    // Another project's agent asks: it reaches nothing here.
+    let theirs = agent_cause(agentloft_protocol::TerminalId(999), &elsewhere);
+    assert!(!super::agent_reaches(&r.state, Some(&theirs), other));
+    // Not an agent's act: everything, as before.
+    assert!(super::agent_reaches(&r.state, None, overlay));
+}
+
+/// The name its opener gave an agent is carried to a plugin, never for a guest's act.
+#[test]
+fn an_agent_carries_its_opener_s_name_but_not_to_a_guest_s_act() {
+    let r = rig(false, Default::default(), Default::default());
+    let row =
+        crate::ports::AgentRow { name: Some("reviewer".into()), ..kept_row(AgentOrigin::Owner, Some("s-1"), 1, None) };
+    kept_tab(&r, row);
+    let projects = [r.p.clone()].into_iter().collect();
+    let owner: Vec<_> = super::summaries(&r.state, &projects, false).into_iter().map(|a| a.name).collect();
+    assert_eq!(owner, [Some("reviewer".to_string())]);
+    let guest: Vec<_> = super::summaries(&r.state, &projects, true).into_iter().map(|a| a.name).collect();
+    assert_eq!(guest, [None]);
+}
+
+/// The name a plugin gives an agent it opens: one line of plain text, at most 64 characters.
+#[test]
+fn an_opened_agent_s_name_is_plain_text() {
+    let ok = |s: Option<&str>| super::agent_name(s.map(String::from)).ok().flatten();
+    assert_eq!(ok(None), None);
+    assert_eq!(ok(Some("reviewer")).as_deref(), Some("reviewer"));
+    assert_eq!(ok(Some("  spaced  ")).as_deref(), Some("spaced"));
+    assert_eq!(ok(Some(&"x".repeat(64))), Some("x".repeat(64)));
+    for bad in ["", "   ", "two\nlines", "tab\there", "rtl\u{202e}x", "zero\u{200b}width", &"x".repeat(65)] {
+        assert!(super::agent_name(Some(bad.to_string())).is_err(), "{bad:?}");
+    }
+}
+
 /// A guest's act opens no agent; a project the plugin is not on in is refused before anything is asked.
 #[tokio::test]
 async fn a_plugin_open_is_refused_for_a_guest_s_act_and_elsewhere() {

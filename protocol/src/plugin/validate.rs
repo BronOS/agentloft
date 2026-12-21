@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    Access, ActionOnly, ActionPlace, ActionTargetKind, AgentDecl, CORE_COMMANDS, Field, FieldType, Manifest,
-    PluginScope, ViewHost, since::since,
+    ALOFT_COMMANDS, Access, ActionOnly, ActionPlace, ActionTargetKind, AgentDecl, Field, FieldType, LATER_COMMANDS,
+    Manifest, PluginScope, ViewHost, since::since,
 };
 
 /// Where the manifest comes from, for the rules that depend on it.
@@ -119,7 +119,7 @@ impl Manifest {
         self.validate_setup(&mut used)?;
         let fields = self.validate_settings(&mut used)?;
         self.validate_capabilities(&fields, &mut used)?;
-        self.validate_contributes(&mut used)?;
+        self.validate_contributes(&mut used, options)?;
         used.check()
     }
 
@@ -273,7 +273,7 @@ impl Manifest {
         Ok(())
     }
 
-    fn validate_contributes(&self, used: &mut Used) -> Result<(), ManifestError> {
+    fn validate_contributes(&self, used: &mut Used, options: &ValidateOptions) -> Result<(), ManifestError> {
         let c = &self.contributes;
         let mut views = BTreeSet::new();
         for (i, v) in c.views.iter().enumerate() {
@@ -339,7 +339,8 @@ impl Manifest {
             if !command_name(&cmd.name) {
                 return err(at, "a name of lowercase letters, digits and dashes, at most 32");
             }
-            if CORE_COMMANDS.contains(&cmd.name.as_str()) {
+            let name = cmd.name.as_str();
+            if ALOFT_COMMANDS.contains(&name) || (LATER_COMMANDS.contains(&name) && !options.bundled) {
                 return err(at, format!("{} is a command of agentloft itself", cmd.name));
             }
             if !commands.insert(cmd.name.as_str()) {

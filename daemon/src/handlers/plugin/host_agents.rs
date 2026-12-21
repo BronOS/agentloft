@@ -39,7 +39,38 @@ fn reach(
     if let Some(from) = cause.filter(|c| c.is_guest()) {
         reached.retain(|p| from.project.as_ref() == Some(p));
     }
+    // An agent's act reaches its own project alone, whatever the plugin asked: the project comes from the agent's tab.
+    if let Some(agent) = agent_of(cause) {
+        let own = match s.model.resolve(&Target::Terminal(agent)) {
+            Some(Resolved::Terminal { project, .. }) => Some(project),
+            _ => None,
+        };
+        reached.retain(|p| own.as_ref() == Some(p));
+    }
     reached
+}
+
+/// The agent whose act a call is, when it is one.
+fn agent_of(cause: Option<&CallFrom>) -> Option<agentloft_protocol::TerminalId> {
+    match cause.map(|c| &c.principal) {
+        Some(agentloft_protocol::FromPrincipal::Agent { terminal }) => Some(*terminal),
+        _ => None,
+    }
+}
+
+/// Whether a call reaches the agent tab `terminal`: always, unless it is an agent's act; then only another agent tab of
+/// the main area of that agent's project (a panel's or the overlay stack's terminal is the owner's alone), never the
+/// agent itself. A tab out of reach is answered as one that is not there.
+pub(crate) fn agent_reaches(s: &State, cause: Option<&CallFrom>, terminal: agentloft_protocol::TerminalId) -> bool {
+    let Some(agent) = agent_of(cause) else { return true };
+    let project_of = |t: agentloft_protocol::TerminalId| match s.model.resolve(&Target::Terminal(t)) {
+        Some(Resolved::Terminal { project, place, .. }) => Some((project, place)),
+        _ => None,
+    };
+    match (project_of(agent), project_of(terminal)) {
+        (Some((own, _)), Some((there, place))) => terminal != agent && own == there && place == Place::Main,
+        _ => false,
+    }
 }
 
 /// The agents running in `projects`, in tab order, each with the title the person gave its tab; as a guest sees them when
@@ -47,7 +78,18 @@ fn reach(
 /// and only those of the main area
 /// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
 /// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
+#[cfg(test)]
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
+    summaries_for(s, projects, guest, None)
+}
+
+/// [`summaries`] for a call's cause: an agent's act lists only the tabs it reaches ([`agent_reaches`]).
+fn summaries_for(
+    s: &State,
+    projects: &BTreeSet<ProjectId>,
+    guest: bool,
+    cause: Option<&CallFrom>,
+) -> Vec<AgentSummary> {
     let tabs = s.model.snapshot(s.live_status().as_ref(), &mut || 0).tabs;
     // The person's own titles: a program's (or its adapter's) and the default are never given, as a plugin may quote it.
     let named: std::collections::HashMap<_, _> = if guest {
@@ -64,6 +106,7 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
     };
     tabs.into_iter()
         .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project) && shown(t))
+        .filter(|t| agent_of(cause).is_none_or(|me| me == t.terminal || agent_reaches(s, cause, t.terminal)))
         .filter_map(|t| {
             let a = t.agent?;
             // A tab started without a title is named by its adapter's label: the adapter's word, never carried.
@@ -76,6 +119,7 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
                 label: a.label,
                 mark: a.mark,
                 title,
+                name: if guest { None } else { a.name },
                 model: a.model,
                 effort: if guest { None } else { a.effort },
                 status: a.status,
@@ -84,6 +128,21 @@ fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<Agen
             })
         })
         .collect()
+}
+
+/// The name a plugin gives an agent it opens, checked as a manifest's label: trimmed, one line of plain text (no
+/// control or invisible character), at most 64 characters.
+fn agent_name(asked: Option<String>) -> Result<Option<String>, HandlerError> {
+    let Some(asked) = asked else { return Ok(None) };
+    let name = asked.trim();
+    let hidden = |c: char| c.is_control() || agentloft_protocol::is_invisible(c);
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(hidden) {
+        return Err(HandlerError(WireError::new(
+            ErrorCode::BadParams,
+            "an agent's name is one line of plain text, at most 64 characters",
+        )));
+    }
+    Ok(Some(name.to_string()))
 }
 
 fn refused(why: &str) -> HandlerError {
@@ -102,8 +161,8 @@ pub fn register(r: &mut Router<State>) {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let cause = caller.cause();
         let projects = reach(s, &caller.identity, &key, p.project, cause.as_ref());
-        let guest = cause.is_some_and(|c| c.is_guest());
-        Ok(HostAgentsListResult { agents: summaries(s, &projects, guest) })
+        let guest = cause.as_ref().is_some_and(|c| c.is_guest());
+        Ok(HostAgentsListResult { agents: summaries_for(s, &projects, guest, cause.as_ref()) })
     });
     // The list first, then again after each change to it.
     r.add_later::<HostAgentsWatch>(Limit::DEFAULT, |s, call, p| {
@@ -118,7 +177,8 @@ pub fn register(r: &mut Router<State>) {
                 )
             })?;
             let mut rx = s.model.terminal_changes();
-            let first = summaries(&s, &projects, guest);
+            let cause = call.cause.clone();
+            let first = summaries_for(&s, &projects, guest, cause.as_ref());
             let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
             let (hosts, k, state) = (s.plugins.hosts.clone(), key.clone(), s.clone());
             let task = tokio::spawn(async move {
@@ -130,7 +190,7 @@ pub fn register(r: &mut Router<State>) {
                 hosts.signal(&k, sub, signal(&first));
                 let mut last = first;
                 while rx.changed().await.is_ok() {
-                    let now = summaries(&state, &projects, guest);
+                    let now = summaries_for(&state, &projects, guest, cause.as_ref());
                     if now != last {
                         hosts.signal(&k, sub, signal(&now));
                         last = now;
@@ -184,6 +244,7 @@ pub fn register(r: &mut Router<State>) {
                 size: None,
                 colours: Default::default(),
                 cwd: None,
+                name: agent_name(p.name)?,
             };
             let (terminal, _) =
                 crate::agents::start::open(s.clone(), &call.identity, call.cause.as_ref(), open).await?;

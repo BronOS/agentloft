@@ -398,14 +398,18 @@ pub struct Clash {
 }
 
 /// The first clash of `commands` with the core names or with `others` (each installed plugin but this one, with its
-/// commands). A clash refuses the install.
+/// commands). A clash refuses the install. A name a later step takes is free to a bundled plugin alone (only those
+/// have an `agentloft.*` id); one `aloft` answers itself, to none.
 pub fn command_clash<'a>(
     plugin: &str,
     commands: impl IntoIterator<Item = &'a str>,
     others: &[(String, Vec<String>)],
 ) -> Option<Clash> {
     for name in commands {
-        if agentloft_protocol::CORE_COMMANDS.contains(&name) {
+        let bundled = plugin.starts_with("agentloft.");
+        if agentloft_protocol::ALOFT_COMMANDS.contains(&name)
+            || (agentloft_protocol::LATER_COMMANDS.contains(&name) && !bundled)
+        {
             return Some(Clash { command: name.to_string(), by: None });
         }
         if let Some((by, _)) = others.iter().find(|(id, cmds)| id != plugin && cmds.iter().any(|c| c == name)) {
@@ -706,6 +710,24 @@ mod tests {
         );
         assert_eq!(command_clash("dev.x.y", ["review"], &others), None, "its own command, on an update");
         assert_eq!(command_clash("dev.a.b", ["mail"], &others), None);
+    }
+
+    /// A later step's name is a bundled plugin's to take, never another's; `aloft`'s own names are nobody's; and two
+    /// bundled plugins never share one.
+    #[test]
+    fn a_later_step_s_name_is_a_bundled_plugin_s_alone() {
+        let none: Vec<(String, Vec<String>)> = Vec::new();
+        assert_eq!(command_clash("agentloft.agents", ["agent"], &none), None);
+        assert_eq!(command_clash("dev.a.b", ["agent"], &none), Some(Clash { command: "agent".into(), by: None }));
+        assert_eq!(
+            command_clash("agentloft.agents", ["open"], &none),
+            Some(Clash { command: "open".into(), by: None })
+        );
+        let bundled = vec![("agentloft.agents".to_string(), vec!["agent".to_string()])];
+        assert_eq!(
+            command_clash("agentloft.other", ["agent"], &bundled),
+            Some(Clash { command: "agent".into(), by: Some("agentloft.agents".into()) })
+        );
     }
 
     fn git(url: &str) -> agentloft_protocol::PluginSource {

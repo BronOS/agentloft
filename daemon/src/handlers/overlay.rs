@@ -184,6 +184,7 @@ pub fn register(r: &mut Router<State>) {
             size: viewport,
             colours: state.appearance(caller.connection).unwrap_or_default(),
             cwd: None,
+            name: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         // Its opener hears its end, and the presses of buttons it sets.
@@ -267,6 +268,7 @@ mod tests {
                 size: None,
                 colours: Default::default(),
                 cwd: None,
+                name: None,
             };
             state.open_at(&c.caller, open)
         };
