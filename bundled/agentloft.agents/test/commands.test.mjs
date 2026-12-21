@@ -90,21 +90,22 @@ test('open starts the agent in the caller\'s project and sends the prompt throug
   assert.match(r.stdout, /opened Codex in tab #50; the prompt is typed when it is ready/)
   assert.deepEqual(h.asked.filter((a) => a[0] !== 'list'), [['open', 'p1', 'codex', 'm1', undefined, 'reviewer'], ['send', 50, 'From the agent in tab #1:\nreview it']])
   const piped = await run(h, call(['open', 'claude', '--json'], agentFrom(1), new TextEncoder().encode('from stdin')))
-  assert.deepEqual(JSON.parse(piped.stdout), { tab: 51, send: 's6' })
+  const pj = JSON.parse(piped.stdout)
+  assert.deepEqual([pj.tab, typeof pj.send], [51, 'string'])
   assert.deepEqual(h.asked.at(-1), ['send', 51, 'From the agent in tab #1:\nfrom stdin'])
 })
 
 test('open refuses an unknown or unready agent, and a prompt given twice', async () => {
-  const h = fakeHost({ kinds: [{ id: 'claude', label: 'Claude', state: 'notSignedIn', note: 'sign in first' }] })
+  const h = fakeHost({ agents: [agent(1)], kinds: [{ id: 'claude', label: 'Claude', state: 'notSignedIn', note: 'sign in first' }] })
   assert.match((await run(h, call(['open', 'kite']))).stdout, /no agent named kite \(these can be opened: claude\)/)
   assert.match((await run(h, call(['open', 'claude']))).stdout, /Claude cannot start now \(notSignedIn: sign in first\)/)
-  const twice = await run(fakeHost(), call(['open', 'claude', '--prompt', 'a'], agentFrom(1), new TextEncoder().encode('b')))
+  const twice = await run(fakeHost({ agents: [agent(1)] }), call(['open', 'claude', '--prompt', 'a'], agentFrom(1), new TextEncoder().encode('b')))
   assert.match(twice.stdout, /once/)
   assert.equal(h.asked.filter((a) => a[0] === 'open').length, 0)
 })
 
 test('open is capped: a minute\'s opens, and tabs open at once', async () => {
-  const h = fakeHost()
+  const h = fakeHost({ agents: [agent(1)] })
   for (let i = 0; i < OPENS_A_MINUTE; i++) {
     const r = await run(h, call(['open', 'claude']))
     assert.equal(r.code, 0, r.stdout)
@@ -123,7 +124,7 @@ test('open is capped: a minute\'s opens, and tabs open at once', async () => {
   const full = await run(h, call(['open', 'claude']))
   assert.match(full.stdout, /10 agent tabs opened this way are open in this project already/)
   // One closed: room for one more.
-  h.state.agents = h.state.agents.slice(1)
+  h.state.agents = h.state.agents.filter((a) => a.terminal !== 50)
   assert.equal((await run(h, call(['open', 'claude']))).code, 0)
 })
 
@@ -189,21 +190,22 @@ test('wait: needs the person, exited, closed, and no delivery of its own', async
   assert.match((await run(fakeHost(), call(['wait', '1']))).stdout, /your own tab/)
 })
 
-test('an isolated caller reaches only the tabs it opened; any other caller only tabs that are not isolated', async () => {
+test('an isolated agent cannot start or drive other agents; any other reaches only tabs that are not isolated', async () => {
   const h = fakeHost({ agents: [agent(1, 'waiting', { isolated: true }), agent(2), agent(3, 'waiting', { isolated: true })] })
-  // Tab 1 is isolated: it opened tab 3 (isolated too, since it took its opener's origin), not tab 2.
-  h.state.tabs.push({ terminal: 3, by: 1, depth: 1 })
-  const listed = JSON.parse((await run(h, call(['list', '--json']))).stdout).map((r) => r.tab)
-  assert.deepEqual(listed, [1, 3])
-  assert.match((await run(h, call(['send', '2', 'x']))).stdout, /no agent in tab #2 of this project/, 'the same answer as a missing tab')
-  assert.equal((await run(h, call(['send', '3', 'x']))).code, 0)
-  // Tab 2 is not isolated: it reaches no isolated tab.
-  const from2 = JSON.parse((await run(h, call(['list', '--json'], agentFrom(2)))).stdout).map((r) => r.tab)
-  assert.deepEqual(from2, [2])
+  for (const argv of [['open', 'claude'], ['send', '2', 'x'], ['wait', '2']]) {
+    const r = await run(h, call(argv))
+    assert.deepEqual([r.code, r.stdout], [1, 'an isolated agent cannot start or drive other agents\n'], argv.join(' '))
+  }
+  assert.equal(h.asked.filter((a) => a[0] === 'open' || a[0] === 'send').length, 0, 'nothing asked of the host')
+  // It may list: itself alone, as it reaches nothing.
+  assert.deepEqual(JSON.parse((await run(h, call(['list', '--json']))).stdout).map((r) => r.tab), [1])
+  // Tab 2 is not isolated: it reaches no isolated tab, answered as a missing one.
+  assert.deepEqual(JSON.parse((await run(h, call(['list', '--json'], agentFrom(2)))).stdout).map((r) => r.tab), [2])
   assert.match((await run(h, call(['send', '3', 'x'], agentFrom(2)))).stdout, /no agent in tab #3 of this project/)
   assert.match((await run(h, call(['wait', '1'], agentFrom(2)))).stdout, /no agent in tab #1 of this project/)
-  // A caller the list does not show (a tab of another project, or one gone) reaches nothing.
-  assert.match((await run(h, call(['send', '2', 'x'], agentFrom(9)))).stdout, /no agent in tab #2 of this project/)
+  // A caller the list does not show is no agent of this project: it drives nothing.
+  assert.match((await run(h, call(['send', '2', 'x'], agentFrom(9)))).stdout, /your tab is not an agent tab of this project/)
+  assert.match((await run(h, call(['open', 'claude'], agentFrom(9)))).stdout, /your tab is not an agent tab of this project/)
   // The person in their own shell reaches every one, and signs nothing.
   assert.equal((await run(h, call(['send', '3', 'hi'], shell))).code, 0)
   assert.deepEqual(h.asked.at(-1), ['send', 3, 'hi'])

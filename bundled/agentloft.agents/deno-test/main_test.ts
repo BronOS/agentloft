@@ -92,6 +92,8 @@ Deno.test('a tab out of the list keeps its depth: an agent at the deepest level 
   // Tab 41 is not listed (moved to a panel): an open by the person no longer counts it, and forgets nothing else.
   const shell = { principal: { kind: 'localShell' }, project: 'p1' }
   same((await f.on.agent({ argv: ['open', 'codex'], stdin: null, from: shell })).code, 0, 'the person opens')
+  // Its own agent's list holds it (the daemon lists the caller wherever its tab is).
+  f.agents.push({ ...f.agents[0], terminal: 41 })
   const r = await f.on.agent({ argv: ['open', 'codex'], stdin: null, from: { principal: { kind: 'agent', terminal: 41 }, project: 'p1' } })
   same(r.code, 1, r.stdout)
   assert(/opens no more agents/.test(r.stdout), r.stdout)

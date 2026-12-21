@@ -221,7 +221,8 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **Limits of an agent's act.** An isolated agent (started from a guest's work, or of no known origin) cannot run a
   plugin's command at all: a guest's agent arrives with `from.guest` set, and one of no known origin is refused
   commands. Any cap on what agents do (opens, sends, rounds between two agents, waits) is yours to keep: the daemon
-  adds only its send gate's limits. The bundled `aloft agent` keeps its caps in the plugin, and those kept in memory
+  adds only its send gate's limits. The bundled `aloft agent` refuses `open`, `send` and `wait` to an isolated agent
+  (an isolated agent cannot start or drive other agents), keeps its caps in the plugin, and those kept in memory
   (sends, rounds, waits) start over when its backend restarts.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the

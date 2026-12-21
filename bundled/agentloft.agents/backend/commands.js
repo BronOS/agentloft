@@ -128,26 +128,30 @@ function work(host, { argv, stdin, from }) {
 const out = (json, value, text, code = 0) => ({ stdout: `${json ? JSON.stringify(value) : text}\n`, code })
 
 /**
- * The tabs the caller reaches, from the project's agents: an isolated caller only the tabs it opened; any other only
- * tabs that are not isolated; never itself. The person in their own shell reaches every one.
+ * The tabs the caller reaches, from the project's agents: for an agent, the tabs that are not isolated, never itself,
+ * and none at all when it is isolated. The person in their own shell reaches every one.
  */
-function reachable(host, caller, agents) {
+function reachable(caller, agents) {
   if (caller.me === undefined) return agents
   const self = agents.find((a) => a.terminal === caller.me)
-  // Not listed (it closed, or the daemon does not see it as this project's agent): it reaches nothing.
-  if (!self) return []
-  return agents.filter((a) => {
-    if (a.terminal === caller.me) return false
-    if (self.isolated) return host.opened.of(caller.project, a.terminal)?.by === caller.me
-    return !a.isolated
-  })
+  // Not listed (it closed, or the daemon does not see it as this project's agent), or isolated: it reaches nothing.
+  if (!self || self.isolated) return []
+  return agents.filter((a) => a.terminal !== caller.me && !a.isolated)
+}
+
+/** An agent that drives others (open, send, wait) is one of this project's agents and not isolated. */
+async function mayDrive(host, caller) {
+  if (caller.me === undefined) return
+  const self = (await host.list(caller.project)).find((a) => a.terminal === caller.me)
+  if (!self) throw new Refusal('your tab is not an agent tab of this project')
+  if (self.isolated) throw new Refusal('an isolated agent cannot start or drive other agents')
 }
 
 async function list(host, caller, { words, opts }) {
   if (words.length) throw new Refusal(`aloft agent list takes no arguments\n\n${USAGE}`)
   const agents = await host.list(caller.project)
   const self = agents.filter((a) => a.terminal === caller.me)
-  const rows = [...self, ...reachable(host, caller, agents)]
+  const rows = [...self, ...reachable(caller, agents)]
     .sort((a, b) => agents.indexOf(a) - agents.indexOf(b))
     .map((a) => ({
       tab: a.terminal,
@@ -177,6 +181,7 @@ async function open(host, caller, { words, opts }, piped) {
   if (extra.length) throw new Refusal('put the prompt in --prompt "<text>", or pipe it with aloft --stdin agent open')
   if (opts.prompt !== undefined && piped !== null) throw new Refusal('give the prompt once: --prompt or stdin, not both')
   const prompt = opts.prompt ?? piped ?? undefined
+  await mayDrive(host, caller)
   const depth = caller.me === undefined ? 0 : (host.opened.of(project, caller.me)?.depth ?? 0)
   if (depth >= MAX_DEPTH) {
     throw new Refusal(`an agent opened by an agent opened by an agent opens no more agents (at most ${MAX_DEPTH} levels)`)
@@ -233,8 +238,9 @@ async function send(host, caller, { words, opts }, piped) {
   const body = piped ?? text.join(' ')
   if (body.trim() === '') throw new Refusal('nothing to send')
   if (terminal === caller.me) throw new Refusal('that is your own tab')
+  await mayDrive(host, caller)
   const agents = await host.list(caller.project)
-  if (!reachable(host, caller, agents).some((a) => a.terminal === terminal)) throw missing(terminal)
+  if (!reachable(caller, agents).some((a) => a.terminal === terminal)) throw missing(terminal)
   countSend(host.limits, host.now(), caller.key, `tab:${terminal}`)
   const sent = await host.send(terminal, signed(caller, body))
   const outcome = await host.outcome(sent.id, SEND_WAIT_MS)
@@ -262,6 +268,7 @@ async function wait(host, caller, { words, opts }) {
     throw new Refusal(`--timeout is a number of seconds, at most ${WAIT_MAX_S}`)
   }
   if (terminal === caller.me) throw new Refusal('that is your own tab')
+  await mayDrive(host, caller)
   if (host.limits.waits.has(caller.key)) throw new Refusal('one wait at a time: the other one is still waiting')
   host.limits.waits.add(caller.key)
   try {
@@ -299,7 +306,7 @@ async function waiting(host, caller, terminal, seconds, json) {
       clearTimeout(timer)
       next = changed()
       if (!latest) continue
-      const a = reachable(host, caller, latest).find((x) => x.terminal === terminal)
+      const a = reachable(caller, latest).find((x) => x.terminal === terminal)
       if (!a) return out(false, null, missing(terminal).message, 1)
       if (a.status === 'exited') return out(false, null, `the agent in tab #${terminal} has exited`, 1)
       if (a.status === 'needsYou') {

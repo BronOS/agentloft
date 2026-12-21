@@ -61,7 +61,9 @@ fn agent_of(cause: Option<&CallFrom>) -> Option<agentloft_protocol::TerminalId> 
 /// Whether a call reaches the agent tab `terminal`: always, unless it is an agent's act; then only another agent tab of
 /// the main area of that agent's project (a panel's or the overlay stack's terminal is the owner's alone), never the
 /// agent itself, and by origin: one its own act opened, else one that is not isolated, from an agent that is not
-/// isolated. A tab out of reach is answered as one that is not there.
+/// isolated. A tab out of reach is answered as one that is not there. This is the backstop under a plugin's own rules:
+/// the bundled `aloft agent` refuses an isolated agent before it asks anything, so no isolated agent opens or drives
+/// another through it.
 pub(crate) fn agent_reaches(s: &State, cause: Option<&CallFrom>, terminal: agentloft_protocol::TerminalId) -> bool {
     let Some(agent) = agent_of(cause) else { return true };
     let project_of = |t: agentloft_protocol::TerminalId| match s.model.resolve(&Target::Terminal(t)) {
