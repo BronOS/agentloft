@@ -160,6 +160,7 @@ fn placement(w: &World, by: &str, view: &str, project: &ProjectId) -> PlacementI
         hosts: vec![ViewHost::Tab],
         spot: Spot::Tab,
         overlay: None,
+        send_to: None,
     };
     match w.d.open_placement(new).unwrap() {
         crate::ports::Opened::New(r) | crate::ports::Opened::Existing(r) => r,
@@ -399,6 +400,7 @@ fn an_action_sees_the_daemons_opener() {
         hosts: vec![ViewHost::Overlay],
         spot: Spot::Overlay { size: None, by: plugin("ed") },
         overlay,
+        send_to: None,
     };
     w.d.open_placement(open(Some(data.clone()), &w.p)).unwrap();
     w.d.open_placement(open(None, &w.p)).unwrap();
@@ -443,6 +445,7 @@ fn an_overlays_state_is_its_projects() {
             hosts: vec![ViewHost::Overlay],
             spot: Spot::Overlay { size: None, by: plugin("ed") },
             overlay: Some(data.clone()),
+            send_to: None,
         })
         .unwrap();
     }

@@ -529,7 +529,7 @@ impl Live {
             overlay_type: r.overlay.clone(),
             opener: None,
             keys: decl.keys.clone(),
-            send_to: None,
+            send_to: r.send_to.clone(),
         })
     }
 
@@ -842,6 +842,7 @@ impl Views for Live {
             hosts: decl.hosts.clone(),
             spot,
             overlay: p.overlay,
+            send_to: p.send_to,
         };
         let opened = self.placements.open_placement(new);
         if overlay && !matches!(opened, Ok(Opened::New(_))) {
@@ -877,6 +878,7 @@ impl Views for Live {
             title: p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?,
             badge: p.badge.as_deref().map(|b| words(b, MAX_BADGE, "a badge")).transpose()?,
             meta: p.meta.as_deref().map(|m| words(m, MAX_META, "a meta line")).transpose()?,
+            send_to: p.send_to,
         };
         self.placements.set_placement(p.placement, change).map_err(|_| refused("no such placement"))?;
         self.changed(p.placement);
