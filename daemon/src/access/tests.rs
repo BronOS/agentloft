@@ -553,6 +553,12 @@ fn only_an_owner_lists_folders() {
     for who in [Grant::Owner { trusted: true }, Grant::Owner { trusted: false }, Grant::LocalShell] {
         assert!(allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
     }
+    // An agent, isolated or not, whoever started it: `aloft` from an agent's tab lists nothing.
+    for who in
+        [agent(1, "p1"), agent_from(1, "p1", true, AgentOrigin::Owner), agent_from(1, "p1", true, AgentOrigin::Unknown)]
+    {
+        assert!(!allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
     for who in every_grant() {
         for target in every_target() {
             let owner = matches!(who, Grant::Owner { .. } | Grant::LocalShell) && matches!(target, Resolved::None);

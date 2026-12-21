@@ -51,9 +51,10 @@ impl Method for SystemFonts {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FoldersListParams {
     /// The path as the person types it: a full path, or one that starts with `~/` (`~` alone is the home folder).
-    /// What follows its last `/` is the start of a folder's name, matched without regard to case. Only directories
-    /// are listed (no files, no links), and a dot-folder only when that start begins with `.`. A missing or
-    /// unreadable folder, or a path that is neither full nor `~/`, answers an empty list.
+    /// What follows its last `/` is the start of a folder's name, matched without regard to case. Only folders are
+    /// listed (no files; a link to a folder by its own name), and a dot-folder only when that start begins with `.`.
+    /// A missing or unreadable folder, a path that is neither full nor `~/`, or one over 4096 bytes answers an empty
+    /// list. A huge folder is read only so far, `more` then set.
     pub path: String,
 }
 
