@@ -26,6 +26,9 @@ pub const MAX_QUEUED: usize = 16;
 /// Sends a minute from one plugin, across its backends, refused ones included.
 pub const SENDS_PER_MINUTE: u32 = 30;
 const MINUTE: Duration = Duration::from_secs(60);
+/// While the agent needs the person, their answer is the first burst of keys: it ends at its Enter, or after this long
+/// with no key.
+pub const ANSWER_GAP: Duration = Duration::from_millis(500);
 /// How long a person's submit holds the gate when no report follows it (an Enter on an empty prompt).
 pub const PERSON_TURN: Duration = Duration::from_secs(3);
 /// A waiting text is tried again this often, besides at each report and draft change.
@@ -86,6 +89,8 @@ pub struct Keys {
     /// A submit in the latest chunk: whether a key of the chunk had set the draft at one, and whether one came before
     /// any key of the chunk changed the draft (it found the draft as it was before the chunk).
     submit: Option<(bool, bool)>,
+    /// The latest chunk held a key of the person's, not only a terminal's replies.
+    keyed: bool,
 }
 
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -109,6 +114,7 @@ impl Keys {
     /// wins), `None` when nothing in it changes the draft.
     pub fn feed(&mut self, data: &[u8]) -> Option<bool> {
         self.submit = None;
+        self.keyed = false;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);
         let mut last = None;
@@ -117,6 +123,7 @@ impl Keys {
             match token(&buf[i..]) {
                 Token::Reply(n) => i += n,
                 Token::Key(n) => {
+                    self.keyed = true;
                     let key = &buf[i..i + n];
                     let submits = if self.in_paste {
                         key != PASTE_END && key.iter().any(|b| matches!(b, b'\r' | b'\n'))
@@ -140,6 +147,7 @@ impl Keys {
                     i += n;
                 }
                 Token::Partial if buf.len() - i > PARTIAL_MAX => {
+                    self.keyed = true;
                     last = Some(true);
                     i = buf.len();
                 }
@@ -225,6 +233,11 @@ fn persons_turn(submit: Option<crate::agents::Submit>, reported: Option<Instant>
 }
 
 impl Keys {
+    /// Whether the latest chunk held a key of the person's (a terminal's replies alone are none).
+    pub fn keyed(&self) -> bool {
+        self.keyed
+    }
+
     /// Whether the latest chunk submitted, and if so whether a draft was on the line at a submit in it; `before` is the
     /// draft as it was before that chunk.
     pub fn submitted(&self, before: bool) -> Option<bool> {
