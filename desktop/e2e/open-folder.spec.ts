@@ -1,0 +1,97 @@
+// Opening a project from the project menu's Open a folder…, with the folder from the system's picker (Choose…) or
+// typed, then Open: the project is added and the window goes to it. The presses are a person's: the button goes down,
+// a moment passes, and it comes up. The field's folder list is showing when they start, as it is when the dialog opens.
+
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import type { Client } from '@agentloft/sdk/client.ts'
+import { daemon, exited, freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
+
+type Ready = { sb: Sandbox; app: ElectronApplication; page: Page; local: Client; chosen: string; done(): Promise<void> }
+
+/** A daemon with one project, the app's window on it, and a folder to open (with a sibling its path is a prefix of,
+ * so the field lists both). */
+async function ready(): Promise<Ready> {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  const local = await shell(sb)
+  const app = await launch(sb)
+  const first = join(sb.home, 'harbor')
+  const chosen = join(sb.home, 'webhooks')
+  for (const f of [first, chosen, `${chosen}-old`]) mkdirSync(f, { recursive: true })
+  const project = (await local.call('project.add', { folder: first })).id
+  const page = await windowAt(app, `http://localhost:${port}/`)
+  await page.goto(`http://localhost:${port}/p/${project}`)
+  return {
+    sb,
+    app,
+    page,
+    local,
+    chosen,
+    done: async () => {
+      local.close()
+      await app.close().catch(() => {})
+      d.stdin?.end()
+      await exited(d)
+      sb.done()
+    },
+  }
+}
+
+/** A person's press on `target`: down, a moment, up, at its centre as it was when the press began. */
+async function press(page: Page, target: Locator): Promise<void> {
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(120)
+  await page.mouse.up()
+}
+
+async function openFolderDialog(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: /^Project: harbor/ }).click()
+  await page.getByRole('menuitem', { name: 'Open a folder…' }).click()
+  const ask = page.getByRole('dialog', { name: 'Open a project' })
+  await expect(ask.getByRole('listbox', { name: 'Folders' })).toBeVisible()
+  return ask
+}
+
+/** The daemon keeps the folder's real path (`/tmp` is `/private/tmp` on a Mac): the project is found by its name. */
+const added = async (local: Client) => (await local.call('state.sync', {})).projects.find((p) => p.name === 'webhooks')?.id ?? null
+
+async function opened(r: Ready, ask: Locator): Promise<void> {
+  await expect(ask).toBeHidden()
+  await expect.poll(() => added(r.local)).not.toBeNull()
+  await expect(r.page).toHaveURL(new RegExp(`/p/${(await added(r.local))!}`))
+  await expect(r.page.getByRole('button', { name: /^Project: webhooks/ })).toBeVisible()
+}
+
+test('Choose… opens the system picker on a press, and its folder opens as a project', async () => {
+  const r = await ready()
+  try {
+    await r.app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog
+    }, r.chosen)
+    const ask = await openFolderDialog(r.page)
+    await press(r.page, ask.getByRole('button', { name: 'Choose…' }))
+    await expect(ask.getByLabel('Folder on this computer')).toHaveValue(r.chosen)
+    await press(r.page, ask.getByRole('button', { name: 'Open', exact: true }))
+    await opened(r, ask)
+  } finally {
+    await r.done()
+  }
+})
+
+test('a typed folder opens as a project on a press of Open, with its completions showing', async () => {
+  const r = await ready()
+  try {
+    const ask = await openFolderDialog(r.page)
+    await ask.getByLabel('Folder on this computer').fill(r.chosen)
+    await expect(ask.getByRole('option', { name: 'webhooks-old' })).toBeVisible()
+    await press(r.page, ask.getByRole('button', { name: 'Open', exact: true }))
+    await opened(r, ask)
+  } finally {
+    await r.done()
+  }
+})

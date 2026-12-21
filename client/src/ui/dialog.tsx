@@ -34,14 +34,29 @@ export function Dialog({
     if (!open && d.open) d.close()
   }, [open])
   useEffect(() => {
-    // A click on the backdrop closes it, for browsers without `closedby`; Esc is the keyboard's way, the dialog's own.
+    // A click on the backdrop closes it, for browsers without `closedby` (Safari); Esc is the keyboard's way, the
+    // dialog's own. Where `closedby` works, the browser does it alone.
     const d = ref.current
-    if (!d) return
-    const onClick = (e: MouseEvent) => {
-      if (e.target === d) d.close()
+    if (!d || 'closedBy' in HTMLDialogElement.prototype) return
+    // Outside the dialog's box: a click on its own padding targets the dialog too.
+    const outside = (e: MouseEvent) => {
+      const r = d.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
     }
+    // Only a press that began there too: one that began inside and ended outside (the content moved under it, or the
+    // pointer did) clicks on the dialog itself, as the element both ends share.
+    let fromBackdrop = false
+    const onDown = (e: PointerEvent) => void (fromBackdrop = e.target === d && outside(e))
+    const onClick = (e: MouseEvent) => {
+      if (e.target === d && fromBackdrop && outside(e)) d.close()
+      fromBackdrop = false
+    }
+    d.addEventListener('pointerdown', onDown)
     d.addEventListener('click', onClick)
-    return () => d.removeEventListener('click', onClick)
+    return () => {
+      d.removeEventListener('pointerdown', onDown)
+      d.removeEventListener('click', onClick)
+    }
   }, [])
   return (
     <dialog
