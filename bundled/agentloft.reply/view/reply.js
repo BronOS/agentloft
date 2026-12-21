@@ -8,11 +8,13 @@ import { draw, toMarkdown } from './draw.js'
 import { counter, flatLength, NOTE_MAX, placeMarks, quoteOf } from './marks.js'
 import { parse } from './markdown.js'
 import { isNewer } from './newer.js'
-import { clock } from './clock.js'
+import { clock, here } from './clock.js'
 
 const $ = (id) => document.getElementById(id)
 /** A time as the window's picker shows it too: the system's own format. */
-const time = (at) => clock(at)
+/** This page's clock, which the backend is told so the notes' times read as here. */
+const WHERE = here()
+const time = (at) => clock(at, [], WHERE)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const HINT = 'Select a passage to note it or send it.'
 /** The reply shown; `earlier`: one before the latest, gone back to for its notes. */
@@ -22,8 +24,8 @@ let notes = []
 /** The other replies of this tab with notes, the newest first. @type {{ turnId: string, at: string, count: number }[]} */
 let unsent = []
 let drawer = false
-/** The latest reply waits to be shown until the person ends their note or selection. */
-let pending = false
+/** A reload held while the person is busy: the latest reply (`{}`) or the earlier one shown (`{ turnId }`). */
+let pending = null
 
 // ── Icons: the design system's strokes, drawn with elements. ──
 const PATHS = {
@@ -57,7 +59,7 @@ let saidTimer = 0
 function say(words) {
   $('said').textContent = words
   clearTimeout(saidTimer)
-  saidTimer = setTimeout(() => ($('said').textContent = shown ? HINT : ''), 6000)
+  saidTimer = setTimeout(() => ($('said').textContent = shown && !shown.gone ? HINT : ''), 6000)
 }
 const why = (e) => e?.message ?? String(e)
 
@@ -65,6 +67,11 @@ const why = (e) => e?.message ?? String(e)
 function paint() {
   const out = $('reply')
   if (!shown) return
+  if (shown.gone) {
+    // Too long to keep beside its notes: only they are, to send or remove.
+    out.replaceChildren(el('p', { class: 'empty' }, 'This reply was too long to keep, so it can’t be shown again. Its notes are kept: send them, or remove them in Notes.'))
+    return []
+  }
   out.replaceChildren(...draw(document, parse(shown.markdown)))
   const nodes = []
   const walk = document.createTreeWalker(out, NodeFilter.SHOW_TEXT)
@@ -98,12 +105,17 @@ function render(r) {
     out.replaceChildren(el('p', { class: 'empty' }, `${r.label ?? 'This agent'} has no reply to show yet.`))
     $('when').textContent = 'No reply yet'
     $('said').textContent = ''
+  } else if (shown.gone) {
+    // Its time is its first note's: the reply's own was not kept.
+    $('when').textContent = `An earlier reply, noted at ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)], WHERE)}`
+    $('said').textContent = ''
   } else {
-    $('when').textContent = `The reply of ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)])}`
+    $('when').textContent = `The reply of ${clock(shown.at, [shown.latestAt, ...unsentAts(r.unsent)], WHERE)}`
     $('said').textContent = HINT
   }
-  $('copy').disabled = !shown
+  $('copy').disabled = !shown || !!shown.gone
   $('notes-btn').disabled = !shown
+  if (shown?.gone) openDrawer(true)
   setUnsent(r.unsent)
   drawNotes()
 }
@@ -130,10 +142,10 @@ function setUnsent(list) {
   box.hidden = !u
   if (!u) return
   const many = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'}`
-  // A reply too long to keep beside its notes cannot be shown again: the line still says the notes are there.
-  $('callout-text').textContent = u.kept ? `${many} on the reply of ${clock(u.at, [shown?.at, ...unsent.map((x) => x.at)])}` : `${many} on an earlier reply too long to show again`
-  act.textContent = 'Show it'
-  act.hidden = !u.kept
+  // A reply too long to keep beside its notes cannot be shown again: its notes still can, to send or remove.
+  $('callout-text').textContent = u.kept ? `${many} on the reply of ${clock(u.at, [shown?.at, ...unsent.map((x) => x.at)], WHERE)}` : `${many} on an earlier reply too long to show again`
+  act.textContent = u.kept ? 'Show it' : 'Show its notes'
+  act.hidden = false
 }
 $('callout-act').addEventListener('click', () => {
   if (shown?.earlier) void load()
@@ -148,13 +160,24 @@ function busy() {
 }
 /** Shows the latest reply now, or once the person's note or selection ends. */
 function toLatest() {
-  if (busy()) pending = true
+  if (busy()) pending = {}
   else void load()
+}
+/**
+ * The backend came back: it hears at once which reply this page shows, so a note being written still goes there; the
+ * reply is read again (an earlier one stays) once the person's note or selection ends.
+ */
+function again() {
+  const at = shown?.earlier ? { turnId: shown.turnId } : {}
+  if (!busy()) return void load(at.turnId)
+  pending ??= at
+  if (shown) view.request({ showing: shown.turnId, where: WHERE }).catch(() => {})
 }
 function caughtUp() {
   if (!pending || busy()) return
-  pending = false
-  void load()
+  const { turnId } = pending
+  pending = null
+  void load(turnId)
 }
 
 /** The notes changed: the marks and the drawer follow. */
@@ -440,9 +463,9 @@ view.onEscape(() => {
 
 /** Shows the latest reply, or the earlier one of `turnId`, with its notes. */
 async function load(turnId) {
-  pending = false
+  pending = null
   try {
-    render(await view.request(turnId === undefined ? { get: true } : { get: 'earlier', turnId }))
+    render(await view.request(turnId === undefined ? { get: true, where: WHERE } : { get: 'earlier', turnId, where: WHERE }))
   } catch (e) {
     if (turnId !== undefined) say(`Can’t show that reply: ${why(e)}`)
     else $('when').textContent = `Can’t read the reply: ${why(e)}`
@@ -458,7 +481,7 @@ async function load(turnId) {
 
 await view.ready
 await load()
-view.onReconnect(() => void load())
+view.onReconnect(again)
 view.onMessage((m) => {
   if (!m || typeof m !== 'object') return
   if ('notes' in m) {

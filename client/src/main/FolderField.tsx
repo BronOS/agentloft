@@ -3,7 +3,7 @@
 // typed; asked again a moment after the typing stops, and an answer to older typing is dropped.
 //
 // Keys: ↓/↑ move through the folders (↑ from the first goes back to what was typed), Enter takes the active one
-// (with none active it submits the form, as a field does), Tab takes the active one, else completes as far as the
+// (with none active it submits the form, as a field does), with the list open Tab takes the active one, else completes as far as the
 // folders agree (one folder: all of it), else moves on as Tab does; Esc closes the list (a second Esc closes the
 // dialog). A folder taken fills the field with a "/" after it, so its own folders come next.
 
@@ -51,7 +51,8 @@ export function FolderField({
   const [found, setFound] = useState<FolderList>({ folders: [], more: false })
   /** The folders answer this typing: shown only while it is still what the field holds. */
   const [foundFor, setFoundFor] = useState<string | null>(null)
-  const [active, setActive] = useState(-1)
+  /** The active folder, by its path: an answer that still lists it keeps it active. */
+  const [active, setActive] = useState<string | null>(null)
   const [closed, setClosed] = useState(false)
   const asked = useRef(0)
   const listId = useId()
@@ -66,7 +67,6 @@ export function FolderField({
           if (n !== asked.current) return
           setFound({ folders: Array.isArray(r.folders) ? r.folders : [], more: r.more === true })
           setFoundFor(value)
-          setActive(-1)
         },
         () => {
           if (n === asked.current) setFound({ folders: [], more: false })
@@ -81,11 +81,11 @@ export function FolderField({
     foundFor !== null && value.toLowerCase().startsWith(foundFor.toLowerCase()) && !value.slice(foundFor.length).includes('/')
   const folders = foundFor === value ? found.folders : narrowed ? found.folders.filter((f) => f.toLowerCase().startsWith(value.toLowerCase())) : []
   const open = focused && !closed && folders.length > 0
-  const at = open && active < folders.length ? active : -1
+  const at = open && active !== null ? folders.indexOf(active) : -1
 
   const type = (v: string) => {
     setClosed(false)
-    setActive(-1)
+    setActive(null)
     onChange(v)
   }
   const take = (folder: string) => type(`${folder}/`)
@@ -112,14 +112,15 @@ export function FolderField({
           if (e.key === 'ArrowDown' && folders.length) {
             e.preventDefault()
             setClosed(false)
-            setActive(open ? Math.min(at + 1, folders.length - 1) : 0)
+            setActive(folders[open ? Math.min(at + 1, folders.length - 1) : 0]!)
           } else if (e.key === 'ArrowUp' && open) {
             e.preventDefault()
-            setActive(Math.max(at - 1, -1))
+            setActive(at > 0 ? folders[at - 1]! : null)
           } else if (e.key === 'Enter' && at >= 0) {
             e.preventDefault()
             take(folders[at]!)
-          } else if (e.key === 'Tab' && !e.shiftKey && folders.length) {
+          } else if (e.key === 'Tab' && !e.shiftKey && open) {
+            // Only the list in sight: with it closed, Tab moves on.
             const one = at >= 0 ? folders[at]! : folders.length === 1 ? folders[0]! : null
             const further = one === null ? sharedStart(folders) : null
             if (one !== null) {

@@ -140,8 +140,9 @@ test('a note and its quote keep no control character but tab and newline: a page
   const s = stores()
   const n = new Notes(s.of, at)
   const k = noteKey(7, 't1')
-  const list = await n.add('p1', k, { quote: 'the \u001b[31mbell\u0007\u009b', text: 'Line one\r\nline\ttwo\u007f\u0000\rthree' })
-  assert.deepEqual(list, [{ quote: 'the [31mbell', text: 'Line one\nline\ttwo\nthree', at: at() }])
+  const list = await n.add('p1', k, { quote: 'the \u001b[31mbell\u001b[0m\u0007\u009b', text: 'Line one\r\nline\ttwo\u007f\u0000\rthree \u009b1;2Hend' })
+  // A terminal's colour or cursor sequence goes whole, not leaving its "[31m" to reach the agent.
+  assert.deepEqual(list, [{ quote: 'the bell', text: 'Line one\nline\ttwo\nthree end', at: at() }])
   await assert.rejects(n.add('p1', k, { text: '\u0007\u001b' }), { code: 'badParams', message: 'The note is empty.' })
 })
 

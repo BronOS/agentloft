@@ -194,11 +194,7 @@ export class Replies {
     if (reply) {
       byWindow.set(String(client ?? ''), reply.turnId)
       this.last.set(placement, reply.turnId)
-      const texts = this.texts.get(t) ?? new Map()
-      this.texts.set(t, texts)
-      texts.delete(reply.turnId)
-      texts.set(reply.turnId, reply)
-      for (const old of texts.keys()) if (texts.size > TEXTS_MAX) texts.delete(old)
+      this.#given(t, reply)
     } else {
       byWindow.delete(String(client ?? ''))
       this.last.delete(placement)
@@ -242,14 +238,25 @@ export class Replies {
     return this.kept.get(terminal)?.turnId
   }
 
+  /** A reply given to a page of terminal `t`, among the newest few kept: a note on it keeps its text. */
+  #given(t, reply) {
+    const texts = this.texts.get(t) ?? new Map()
+    this.texts.set(t, texts)
+    texts.delete(reply.turnId)
+    texts.set(reply.turnId, reply)
+    for (const old of texts.keys()) if (texts.size > TEXTS_MAX) texts.delete(old)
+  }
+
   /**
    * Gives a window's page of a view an earlier reply of the view's own terminal, by its turn: the notes it shows are
-   * that reply's from now on. Null for a placement with no agent.
-   * @param {Id} placement @param {number | undefined} client @param {string} turnId
+   * that reply's from now on. `reply`: its text, when kept, which a note added on it then keeps again. Null for a
+   * placement with no agent.
+   * @param {Id} placement @param {number | undefined} client @param {string} turnId @param {Reply | null} [reply]
    */
-  give(placement, client, turnId) {
+  give(placement, client, turnId, reply = null) {
     const at = this.at(placement)
     if (!at) return null
+    if (reply) this.#given(at.terminal, reply)
     const byWindow = this.given.get(placement) ?? new Map()
     this.given.set(placement, byWindow)
     byWindow.set(String(client ?? ''), turnId)

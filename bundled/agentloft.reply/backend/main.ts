@@ -52,6 +52,22 @@ const oneLine = (title: string) =>
 /** The line typed after the notes: the person's own request, which the pasted notes are about. */
 const TYPED = 'These are my notes on the reply above; please address each one.'
 
+/** A page's clock: its locale, zone and hour cycle, each a short word. */
+type Where = { locale?: string; timeZone?: string; hourCycle?: string }
+/** A page's clock as it gave it: an object of short words, or refused. */
+const whereOf = (w: unknown): Where => {
+  const bad = () => new AgentloftError('badParams', 'where is the page’s locale, timeZone and hourCycle, each a short word.')
+  if (typeof w !== 'object' || w === null || Array.isArray(w)) throw bad()
+  const out: Where = {}
+  for (const k of ['locale', 'timeZone', 'hourCycle'] as const) {
+    const v = (w as Record<string, unknown>)[k]
+    if (v === undefined) continue
+    if (typeof v !== 'string' || v.length > 64) throw bad()
+    out[k] = v
+  }
+  return out
+}
+
 const titleOf = (a: AgentInfo) => oneLine(a.title ?? '') || a.label
 
 export default definePlugin({
@@ -73,10 +89,13 @@ export default definePlugin({
         }
       }
     }
+    /** Each open page's clock (its locale, zone and hour cycle), as it said with its last ask for a reply. */
+    const clocks = new Map<PlacementId, Where>()
     const keep = (h: ViewHandle) => {
       handles.set(h.placement, h)
       void h.closed.then(() => {
         handles.delete(h.placement)
+        clocks.delete(h.placement)
         replies.closed(h.placement)
       })
     }
@@ -167,7 +186,27 @@ export default definePlugin({
     // the notes on the reply it shows, the same way.
     ctx.views.onMessage(VIEW, async (message, instance) => {
       if (typeof message !== 'object' || message === null || Array.isArray(message)) return null
+      // A page back after this backend (re)started says which reply it shows, without asking for it again: the person
+      // may be mid-note on it. Its notes go there from now on, and its text, when this backend has it, is kept for them.
+      if ('showing' in message) {
+        const turnId = (message as { showing?: unknown }).showing
+        if (typeof turnId !== 'string' || !turnId || turnId.length > 200) throw new AgentloftError('badParams', 'showing names a reply by its turn.')
+        const where = (message as { where?: unknown }).where
+        if (where !== undefined) clocks.set(instance.placement, whereOf(where))
+        const client = instance.from?.client
+        const t = replies.views.get(instance.placement)
+        if (t !== undefined) await replies.whenKnown(t, KNOWN_MS)
+        const a = replies.at(instance.placement)
+        if (!a) return { showing: false }
+        const { reply: latest } = await replies.forPage(instance.placement, client, 0)
+        const text = latest?.turnId === turnId ? latest : await notes.reply(a.project, noteKey(a.terminal, turnId))
+        replies.give(instance.placement, client, turnId, text)
+        return { showing: true }
+      }
       if ('get' in message) {
+        // The page's clock, so a time in the notes reads as the page writes it.
+        const where = (message as { where?: unknown }).where
+        if (where !== undefined) clocks.set(instance.placement, whereOf(where))
         const client = instance.from?.client
         // An earlier reply of this view's own terminal, with notes waiting on it.
         if (message.get === 'earlier') {
@@ -177,13 +216,17 @@ export default definePlugin({
           if (t !== undefined) await replies.whenKnown(t, KNOWN_MS)
           const a = replies.at(instance.placement)
           if (!a) throw new AgentloftError('failed', 'No reply is shown here.')
-          const kept = await notes.reply(a.project, noteKey(a.terminal, turnId))
-          if (!kept) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
-          replies.give(instance.placement, client, turnId)
+          const key = noteKey(a.terminal, turnId)
+          const kept = await notes.reply(a.project, key)
+          // A reply too long to keep beside its notes is still gone back to, for its notes: to send or remove them.
+          const left = kept ? null : await notes.get(a.project, key)
+          if (!kept && !left?.length) throw new AgentloftError('failed', 'That reply is no longer kept: its notes were sent or removed.')
+          replies.give(instance.placement, client, turnId, kept)
           const s = shown(instance.placement, client)!
           // The latest's time, for the page to tell two replies of one minute apart.
           const latestAt = replies.kept.get(a.terminal)?.at
-          return { ...kept, label: a.label, earlier: true, ...(latestAt ? { latestAt } : {}), unsent: await unsent(s) }
+          const reply = kept ?? { markdown: '', at: left![0]!.at, turnId, gone: true }
+          return { ...reply, label: a.label, earlier: true, ...(latestAt ? { latestAt } : {}), unsent: await unsent(s) }
         }
         const { reply, label } = await replies.forPage(instance.placement, client, KNOWN_MS)
         const s = shown(instance.placement, client)
@@ -223,7 +266,7 @@ export default definePlugin({
         const latest = replies.latestTurn(s.terminal) === s.turnId
         const at = latest ? undefined : (await notes.reply(s.project, s.key))?.at
         const others = latest || !at ? [] : [replies.kept.get(s.terminal)?.at, ...(await unsent(s)).map((u) => u.at)]
-        const which = latest ? 'latest reply' : at ? `reply of ${clock(at, others)}` : 'earlier reply'
+        const which = latest ? 'latest reply' : at ? `reply of ${clock(at, others, clocks.get(request.placement))}` : 'earlier reply'
         let text: string
         try {
           text = composeNotes({

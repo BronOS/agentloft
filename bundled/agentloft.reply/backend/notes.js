@@ -25,9 +25,15 @@ export const INDEX = 'notes-index'
 
 /**
  * A note's text as the send gate takes it: a CR or CR LF a newline, then no control character but tab and newline. A
- * page is not trusted, and one control in a note would get every send of the reply's notes refused.
+ * terminal's colour or cursor sequence (ESC [ …, or its one-character CSI) goes whole first, so none of it is left to
+ * reach the agent; any other control goes alone. A page is not trusted, and one control in a note would get every send
+ * of the reply's notes refused.
  */
-const clean = (s) => s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+const clean = (s) =>
+  s
+    .replace(/\r\n?/g, '\n')
+    .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
 
 /** Whether two notes are one: the same time, text and quote. */
 const same = (/** @type {Partial<Note>} */ a, /** @type {Partial<Note>} */ b) =>

@@ -594,3 +594,130 @@ Deno.test({
     assert(/^About: Claude's reply of \d+:\d\d:\d\d/.test(about), about)
   },
 })
+
+Deno.test({
+  name: 'the time in the notes is written as the asking page writes it: its locale, zone and hour cycle',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T15:04:10Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    const where = { locale: 'de-DE', timeZone: 'Europe/Berlin', hourCycle: 'h23' }
+    await f.on.message({ get: true, where }, page)
+    await f.on.message({ notes: 'add', text: 'Cap it.' }, page)
+    latest = { markdown: 'second', at: '2026-12-20T15:20:00Z', turnId: 't2' }
+    f.on.agents([{ ...claude, status: 'busy' }])
+    f.on.agents([claude])
+    await settle()
+    await f.on.message({ get: true, where }, page)
+    await f.on.message({ get: 'earlier', turnId: 't1', where }, page)
+    const about = (await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })).text.split('\n')[0]
+    assert(/^About: Claude's reply of 16:04(?![:\d ]?[AP]M|:\d)/.test(about), about)
+    // A page's word the clock cannot take is refused, not kept.
+    await assertRejects(() => f.on.message({ get: true, where: { locale: 7 } }, page))
+  },
+})
+
+/** A newer reply of the agent, which the page is given. */
+async function turn(f: ReturnType<typeof fakeCtx>, page: { placement: string }) {
+  f.on.agents([{ ...claude, status: 'busy' }])
+  f.on.agents([claude])
+  await settle()
+  return await f.on.message({ get: true }, page)
+}
+
+Deno.test({
+  name: 'an earlier reply kept only in the store: its last note removed and another added, it is still kept to go back to',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let n = 1
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => ({ markdown: `reply ${n}`, at: `2026-12-20T12:0${n}:00Z`, turnId: `t${n}` }) })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await f.on.message({ get: true }, page)
+    await f.on.message({ notes: 'add', text: 'One.' }, page)
+    // Enough newer replies that the first is no longer among those given to pages: only the store keeps it.
+    for (n = 2; n <= 6; n++) await turn(f, page)
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    assert(back.markdown === 'reply 1', JSON.stringify(back))
+    const [one] = (await f.on.message({ notes: 'get' }, page)).notes
+    await f.on.message({ notes: 'remove', note: one }, page)
+    await f.on.message({ notes: 'add', text: 'Two.' }, page)
+    const now = await f.on.message({ get: true }, page)
+    assert(JSON.stringify(now.unsent.map((u: { turnId: string; kept: boolean }) => [u.turnId, u.kept])) === '[["t1",true]]', JSON.stringify(now.unsent))
+    assert((await f.on.message({ get: 'earlier', turnId: 't1' }, page)).markdown === 'reply 1', 'kept')
+  },
+})
+
+Deno.test({
+  name: 'notes on an earlier reply whose text was not kept can still be gone back to, sent and removed',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let n = 1
+    const stores = new Map<string, Map<string, unknown>>()
+    const f = fakeCtx({ stores, open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => ({ markdown: `reply ${n}`, at: `2026-12-20T12:0${n}:00Z`, turnId: `t${n}` }) })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await f.on.message({ get: true }, page)
+    await f.on.message({ notes: 'add', text: 'One.' }, page)
+    await f.on.message({ notes: 'add', text: 'Two.' }, page)
+    for (n = 2; n <= 6; n++) await turn(f, page)
+    // Too long to keep beside its notes: only the notes are.
+    stores.get('p1')!.delete('reply:7:t1')
+    const now = await f.on.message({ get: true }, page)
+    assert(now.unsent[0]?.turnId === 't1' && now.unsent[0].kept === false, JSON.stringify(now.unsent))
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    assert(back.earlier === true && back.gone === true && back.turnId === 't1' && back.markdown === '', JSON.stringify(back))
+    const list = (await f.on.message({ notes: 'get' }, page)).notes
+    assert(list.length === 2, JSON.stringify(list))
+    const sent = await f.on.sendText({ id: 's1', placement: 'pl1', from: {} })
+    assert(sent.text.includes('One.') && sent.text.includes('Two.'), sent.text)
+    const left = (await f.on.message({ notes: 'remove', note: list[0] }, page)).notes
+    assert(left.length === 1 && left[0].text === 'Two.', JSON.stringify(left))
+  },
+})
+
+Deno.test({
+  name: 'a page back after a restart says which reply it shows, and a note it adds goes there, its text kept',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let n = 1
+    const stores = new Map<string, Map<string, unknown>>()
+    const reply = () => ({ markdown: `reply ${n}`, at: `2026-12-20T12:0${n}:00Z`, turnId: `t${n}` })
+    const before = fakeCtx({ stores, open: [{ placement: 'pl1', key: 'terminal-7' }], reply })
+    await plugin.activate(before.ctx as never)
+    before.on.agents([claude])
+    await settle()
+    before.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await before.on.message({ get: true }, page)
+    await before.on.message({ notes: 'add', text: 'One.' }, page)
+    n = 2
+    await turn(before, page)
+    await before.on.message({ get: 'earlier', turnId: 't1' }, page)
+    // A new backend, on the same store: it has given this page nothing yet.
+    const after = fakeCtx({ stores, open: [{ placement: 'pl1', key: 'terminal-7' }], reply })
+    await plugin.activate(after.ctx as never)
+    after.on.agents([claude])
+    await settle()
+    after.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    assert((await after.on.message({ showing: 't1' }, page)).showing === true, 'heard')
+    const list = (await after.on.message({ notes: 'add', text: 'Two.' }, page)).notes
+    assert(JSON.stringify(list.map((x: { text: string }) => x.text)) === '["One.","Two."]', JSON.stringify(list))
+    await assertRejects(() => after.on.message({ showing: 7 }, page))
+  },
+})
