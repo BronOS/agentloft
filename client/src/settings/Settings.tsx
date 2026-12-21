@@ -33,7 +33,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits', 'Ask before closing a tab'],
   },
   {
     id: 'keyboard',
@@ -72,7 +72,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     finds: ['Installed plugins', 'Discover plugins', 'Add a plugin from a folder', 'Add a plugin from git', 'Updates'],
     tail: () => <UpdatesBadge />,
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project'] },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
 ]
 
 export function Settings({ section, sub }: { section: string | undefined; sub?: string | undefined }) {

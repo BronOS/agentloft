@@ -589,6 +589,7 @@ mod tests {
                 color: agentloft_protocol::ProjectColor::Blue,
                 open: true,
                 folder: None,
+                ask_before_close: None,
             })
         });
         r.add::<TerminalOpen>(|_, _, _| Ok(TerminalOpenResult { terminal: TerminalId(1) }));

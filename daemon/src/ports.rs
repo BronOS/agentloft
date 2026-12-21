@@ -38,9 +38,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
-    AgentId, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem, LayoutRefusal, MoveTo,
-    NodeId, Opener, PlacementId, PluginId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings,
-    StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
+    AgentId, AskBeforeClose, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem,
+    LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
+    ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -151,6 +151,8 @@ pub struct ProjectRecord {
     pub folder: PathBuf,
     pub color: ProjectColor,
     pub open: bool,
+    /// Its own value for the `askBeforeClose` setting; `None` follows the setting.
+    pub ask_before_close: Option<AskBeforeClose>,
 }
 
 impl ProjectRecord {
@@ -162,6 +164,7 @@ impl ProjectRecord {
             color: self.color,
             open: self.open,
             folder: Some(self.folder.to_string_lossy().into_owned()),
+            ask_before_close: self.ask_before_close,
         }
     }
 }
@@ -171,6 +174,7 @@ pub struct ProjectChange {
     pub name: Option<String>,
     pub color: Option<ProjectColor>,
     pub open: Option<bool>,
+    pub ask_before_close: Option<ProjectAskBeforeClose>,
 }
 
 /// A tab's record. The list's order is the tab order. No state is stored: after a restart every command is stopped

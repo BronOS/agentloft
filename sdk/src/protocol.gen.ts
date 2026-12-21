@@ -84,7 +84,11 @@ open: boolean,
 /**
  * The folder on the daemon's machine; `null` for a guest, who never learns host paths.
  */
-folder: string | null, };
+folder: string | null, 
+/**
+ * This project's own value for the `askBeforeClose` setting; absent, the setting's. Absent for a guest.
+ */
+askBeforeClose?: AskBeforeClose, };
 
 export type ProjectAddParams = { 
 /**
@@ -92,7 +96,11 @@ export type ProjectAddParams = {
  */
 folder: string, };
 
-export type ProjectUpdateParams = { project: ProjectId, name?: string, color?: ProjectColor, open?: boolean, };
+export type ProjectUpdateParams = { project: ProjectId, name?: string, color?: ProjectColor, open?: boolean, 
+/**
+ * Sets this project's own value for the `askBeforeClose` setting; `global` drops it.
+ */
+askBeforeClose?: ProjectAskBeforeClose, };
 
 export type ProjectRemoveParams = { project: ProjectId, };
 
@@ -216,6 +224,10 @@ export type Scheme = "system" | "light" | "dark";
 
 export type CloseOnExit = "always" | "success" | "never";
 
+export type AskBeforeClose = "never" | "whenRunning" | "always";
+
+export type ProjectAskBeforeClose = "global" | "never" | "whenRunning" | "always";
+
 export type MenuScope = "all" | { "project": ProjectId };
 
 export type MenuEntry = { 
@@ -255,6 +267,10 @@ switchToOpened: boolean,
  */
 closeOnExit: CloseOnExit, 
 /**
+ * When closing one tab asks first; a project may have its own value (`ProjectInfo.askBeforeClose`).
+ */
+askBeforeClose: AskBeforeClose, 
+/**
  * An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
  */
 overlaySize: number, 
@@ -279,7 +295,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 
@@ -2113,7 +2129,7 @@ export type Methods = {
   "state.sync": { params: StateSyncParams; result: StateSnapshot };
   /** Add a folder as a project; a folder already added is answered with its project, opened. Requires `project.manage`. */
   "project.add": { params: ProjectAddParams; result: ProjectInfo };
-  /** Rename a project, change its colour, or open or close it (its sessions keep running). Requires `project.edit`. */
+  /** Rename a project, change its colour, open or close it (its sessions keep running), or set when closing one of its tabs asks first. Requires `project.edit`. */
   "project.update": { params: ProjectUpdateParams; result: ProjectInfo };
   /** Remove a project: its guests are ended, its terminals killed and its records deleted; the folder stays. Requires `project.manage`. */
   "project.remove": { params: ProjectRemoveParams; result: Empty };

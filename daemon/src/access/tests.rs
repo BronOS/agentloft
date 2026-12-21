@@ -652,6 +652,7 @@ fn info(id: &str) -> ProjectInfo {
         color: ProjectColor::Blue,
         open: true,
         folder: Some(format!("{FOLDER}/{id}")),
+        ask_before_close: Some(agentloft_protocol::AskBeforeClose::Never),
     }
 }
 
@@ -680,6 +681,7 @@ fn full_snapshot() -> StateSnapshot {
             new_tab_default: "e".into(),
             switch_to_opened: true,
             close_on_exit: agentloft_protocol::CloseOnExit::Success,
+            ask_before_close: agentloft_protocol::AskBeforeClose::WhenRunning,
             overlay_size: 90,
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
@@ -811,6 +813,7 @@ proptest! {
         let seen = view_snapshot(&who, &full);
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
+        prop_assert!(seen.projects.iter().all(|p| p.ask_before_close.is_none()), "a project's setting is not a guest's");
         prop_assert_eq!(seen.projects.len(), full.projects.iter().filter(|p| &p.id == project).count());
         // Its tabs are those of its project's main area: no layout for its project, no tabs.
         let shown: std::collections::BTreeSet<TerminalId> = full
@@ -876,6 +879,18 @@ fn no_projection_leaks_a_folder_string() {
             assert!(!text.contains(FOLDER), "{who:?} was shown {text}");
         }
     }
+}
+
+/// A project's own settings are the owner's: a guest's view of a project, in the snapshot or an event, has none.
+#[test]
+fn a_guest_sees_no_project_setting() {
+    let who = guest("p1", Scope::All);
+    let mut full = full_snapshot();
+    full.projects = vec![info("p1")];
+    assert_eq!(view_snapshot(&who, &full).projects[0].ask_before_close, None);
+    assert_eq!(ProjectChanged::view(&who, &info("p1")).unwrap().ask_before_close, None);
+    let owner = ProjectChanged::view(&Grant::Owner { trusted: true }, &info("p1")).unwrap();
+    assert_eq!(owner.ask_before_close, Some(agentloft_protocol::AskBeforeClose::Never));
 }
 
 #[test]

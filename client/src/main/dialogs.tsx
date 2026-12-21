@@ -6,7 +6,7 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { label, tabStatus } from './tabs.ts'
+import { label, runningSomething, tabStatus } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
@@ -406,26 +406,76 @@ export function CloseGroup({
   )
 }
 
-/** Asked before closing a command that is still running: closing ends it. */
-export function CloseRunning({ tab, onCancel, onClose }: { tab: TabInfo | null; onCancel: () => void; onClose: (tab: TabInfo) => void }) {
+/** What the question before closing one tab names: its title, its row (marks, name, status) and, when it is running
+ * something, what closing stops. */
+export interface CloseOne {
+  title: string
+  row: ReactNode
+  stops: string | null
+}
+
+/** The row and words for a terminal tab. */
+export function closeOneTab(tab: TabInfo): CloseOne {
+  const st = tabStatus(tab)
+  return {
+    title: tab.title,
+    row: (
+      <>
+        <TabMarks tab={tab} />
+        {label(tab)}
+        <span className="m">{st?.label ?? (tab.kind === 'command' ? 'running' : 'shell')}</span>
+      </>
+    ),
+    stops: runningSomething(tab) ? `▲ ${label(tab)} is still running; closing stops it.` : null,
+  }
+}
+
+/** Asked before closing one tab (a terminal or a plugin's view), as its project or the setting says: the tab named,
+ * what closing stops when it is running something, and a way not to be asked again in this project. Cancel is the
+ * safe answer and has the keys. */
+export function CloseTab({ what, onCancel, onClose }: { what: CloseOne | null; onCancel: () => void; onClose: (neverAgain: boolean) => void }) {
+  const [never, setNever] = useState(false)
+  const id = useId()
+  const cancel = () => {
+    setNever(false)
+    onCancel()
+  }
   return (
     <Dialog
-      open={tab !== null}
-      onClose={onCancel}
-      title={`Close ${tab?.title ?? 'tab'}?`}
-      width={380}
+      open={what !== null}
+      onClose={cancel}
+      title={`Close ${what?.title ?? 'tab'}?`}
+      width={420}
       foot={
         <>
-          <button type="button" onClick={onCancel}>
+          <button type="button" data-autofocus onClick={cancel}>
             Cancel
           </button>
-          <button type="button" className="al-primary al-danger" data-autofocus onClick={() => tab && onClose(tab)}>
+          <button
+            type="button"
+            className="al-danger"
+            onClick={() => {
+              setNever(false)
+              onClose(never)
+            }}
+          >
             Close tab
           </button>
         </>
       }
     >
-      <p style={{ margin: 0 }}>It is still running. Closing the tab ends it.</p>
+      {what ? (
+        <>
+          <ul className="cdl">
+            <li>{what.row}</li>
+          </ul>
+          {what.stops ? <p className="cdw">{what.stops}</p> : null}
+          <label className="cdq" htmlFor={`${id}-never`}>
+            <input id={`${id}-never`} type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} />
+            Don’t ask again in this project
+          </label>
+        </>
+      ) : null}
     </Dialog>
   )
 }

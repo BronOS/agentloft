@@ -301,6 +301,8 @@ registry! {
         Theme,
         Scheme,
         CloseOnExit,
+        AskBeforeClose,
+        ProjectAskBeforeClose,
         MenuScope,
         MenuEntry,
         Settings,

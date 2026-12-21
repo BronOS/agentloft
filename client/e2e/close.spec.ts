@@ -50,7 +50,7 @@ test('closing tabs: the x, a middle click, the confirm for a running command, an
   await page.getByRole('button', { name: `Close ${sleeper}` }).click()
   const confirm = page.getByRole('dialog', { name: `Close ${sleeper}?` })
   await expect(confirm).toBeVisible()
-  await expect(confirm.getByText('It is still running.')).toBeVisible()
+  await expect(confirm.getByText(/is still running; closing stops it\.$/)).toBeVisible()
   await confirm.getByRole('button', { name: 'Cancel' }).click()
   await expect(confirm).toBeHidden()
   await expect.poll(async () => (await titles()).length).toBe(2)

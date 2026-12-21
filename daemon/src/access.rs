@@ -646,6 +646,7 @@ impl Visible for ProjectChanged {
             Grant::Guest { project, .. } => (project == &data.id).then(|| {
                 let mut p = data.clone();
                 p.folder = None;
+                p.ask_before_close = None;
                 p
             }),
             Grant::Agent { .. } | Grant::Plugin(_) => None,
@@ -950,6 +951,7 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
                     .map(|p| {
                         let mut p = p.clone();
                         p.folder = None;
+                        p.ask_before_close = None;
                         p
                     })
                     .collect(),

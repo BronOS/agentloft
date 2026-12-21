@@ -130,6 +130,7 @@ const settings: Settings = {
   newTabDefault: 'shell',
   switchToOpened: true,
   closeOnExit: 'success',
+  askBeforeClose: 'whenRunning',
   overlaySize: 80,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',

@@ -263,7 +263,14 @@ impl MemModel {
     pub fn seed_project(&self, id: &str, name: &str, folder: PathBuf) {
         let mut m = self.write();
         let color = next_color(&m.projects);
-        m.projects.push(ProjectRecord { id: ProjectId(id.into()), name: name.into(), folder, color, open: true });
+        m.projects.push(ProjectRecord {
+            id: ProjectId(id.into()),
+            name: name.into(),
+            folder,
+            color,
+            open: true,
+            ask_before_close: None,
+        });
     }
 
     /// Adds a guest of `project` and the hash its credential is found by.
@@ -608,7 +615,14 @@ impl Projects for MemModel {
                 let n = next(&mut m.last_project)?;
                 let name = folder.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
                 let color = next_color(&m.projects);
-                let record = ProjectRecord { id: ProjectId(format!("p{n}")), name, folder, color, open: true };
+                let record = ProjectRecord {
+                    id: ProjectId(format!("p{n}")),
+                    name,
+                    folder,
+                    color,
+                    open: true,
+                    ask_before_close: None,
+                };
                 m.projects.push(record.clone());
                 record
             }
@@ -635,6 +649,9 @@ impl Projects for MemModel {
             }
             if let Some(open) = change.open {
                 p.open = open;
+            }
+            if let Some(ask) = change.ask_before_close {
+                p.ask_before_close = ask.own();
             }
             p.clone()
         };
@@ -764,6 +781,7 @@ impl SettingsStore for MemModel {
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+                SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,

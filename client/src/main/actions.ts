@@ -25,6 +25,7 @@ import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
+import { askValue, asksBeforeClose } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -41,8 +42,11 @@ export interface Actions {
    * `asked`: the person already said yes.
    */
   close(terminals: number[], o?: { asked?: boolean }): void
-  /** Closes a plugin view; one its page marked not saved asks first (the daemon asks the page). */
-  closeView(placement: number): void
+  /**
+   * Closes a plugin view; one its page marked not saved asks first (the daemon asks the page), and under Always every
+   * other one asks here. `asked`: the person already said yes.
+   */
+  closeView(placement: number, o?: { asked?: boolean }): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -214,10 +218,11 @@ export function createActions(d: ActionDeps): Actions {
     const p = d.project()
     return p ? (d.model().layouts[p.id]?.layout ?? EMPTY) : EMPTY
   }
-  const busy = (terminal: number) => {
+  /** Closing this one tab asks first, as its project or the setting says. */
+  const asks = (terminal: number) => {
     const p = d.project()
     const t = p ? d.model().tabs[p.id]?.find((x) => x.terminal === terminal) : undefined
-    return t?.kind === 'command' && t.state.kind === 'running'
+    return t !== undefined && asksBeforeClose(t, p, d.model().settings)
   }
 
   const opened = (terminal: number) => {
@@ -302,11 +307,14 @@ export function createActions(d: ActionDeps): Actions {
     },
     close(terminals, o = {}) {
       if (terminals.length === 0) return
-      if (!o.asked && (terminals.length > 1 || terminals.some(busy))) return d.ask({ kind: 'close', terminals })
+      if (!o.asked && (terminals.length > 1 || asks(terminals[0]!))) return d.ask({ kind: 'close', terminals })
       for (const t of terminals) closeOne(t)
     },
-    closeView(placement) {
+    closeView(placement, o = {}) {
       const p = d.project()
+      // A page with unsaved changes has its own question, from the daemon: never two.
+      const dirty = d.model().views[placement]?.dirty === true
+      if (p && !o.asked && !dirty && askValue(p, d.model().settings) === 'always') return d.ask({ kind: 'closeViewAsk', placement })
       if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
     press(terminal, button) {

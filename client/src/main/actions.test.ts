@@ -1,5 +1,5 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { ErrorCode, GuestInfo, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
@@ -157,5 +157,108 @@ describe('why an agent did not open', () => {
     expect(said('homeSourceBroken')).toBe('The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.')
     // A reason it does not know falls back to the code's words.
     expect(said('somethingNew')).toBe('This window may not do that, or what it names is gone.')
+  })
+})
+
+const agent = (terminal: number, status: AgentStatus): TabInfo => ({
+  ...tab(terminal),
+  kind: 'agent',
+  argv: ['claude'],
+  agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status, isolated: false, queued: 0, freshOffer: false },
+})
+const command = (terminal: number, state: TabInfo['state']): TabInfo => ({ ...tab(terminal), kind: 'command', argv: ['sleep', '9'], state })
+
+/** Closing `t` alone, under the setting and the project's own value: whether it asked, and what closed at once. */
+function closing(t: TabInfo, setting?: AskBeforeClose, own?: AskBeforeClose) {
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const mm: Model = { ...m, settings, projects: [project], tabs: { p1: [t] } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'terminal.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => t.terminal,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+  })
+  actions.close([t.terminal])
+  return { asked: asked.length > 0, closed: closed.length > 0 }
+}
+
+/** Closing plugin view 7 (its page saved, or `dirty`), under the setting and the project's own value. */
+function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?: boolean; asked?: boolean } = {}) {
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const view = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Notes', backend: 'up', dirty: o.dirty ?? false, hosts: ['tab'] } as ViewInfo
+  const mm: Model = { ...m, settings, projects: [project], views: { 7: view } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'view.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => 1,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+  })
+  actions.closeView(7, o.asked ? { asked: true } : undefined)
+  return { asked, closed: closed.length > 0 }
+}
+
+describe('closing one tab asks first', () => {
+  it('by default, only when it is running something', { timeout: 2000 }, () => {
+    for (const s of ['busy', 'starting', 'needsYou'] as const) expect(closing(agent(1, s)), s).toEqual({ asked: true, closed: false })
+    for (const s of ['waiting', 'exited', 'unknown'] as const) expect(closing(agent(1, s)), s).toEqual({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }))).toEqual({ asked: true, closed: false })
+    expect(closing(command(1, { kind: 'exited', code: 0, closed: false }))).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1)), 'an idle shell').toEqual({ asked: false, closed: true })
+    expect(closing(agent(1, 'busy'), 'whenRunning')).toEqual({ asked: true, closed: false })
+  })
+
+  it('never, or always, as the setting says', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }), 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1), 'always')).toEqual({ asked: true, closed: false })
+    expect(closing(agent(1, 'waiting'), 'always')).toEqual({ asked: true, closed: false })
+  })
+
+  it('the project’s own value wins over the setting', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'always', 'never')).toEqual({ asked: false, closed: true })
+    expect(closing(tab(1), 'never', 'always')).toEqual({ asked: true, closed: false })
+    expect(closing(tab(1), 'always', 'whenRunning')).toEqual({ asked: false, closed: true })
+  })
+
+  it('a plugin view asks only under Always, and never when its page asks about unsaved changes', { timeout: 2000 }, () => {
+    expect(closingView('always')).toEqual({ asked: [{ kind: 'closeViewAsk', placement: 7 }], closed: false })
+    expect(closingView('never', 'always').asked).toHaveLength(1)
+    expect(closingView()).toEqual({ asked: [], closed: true })
+    expect(closingView('whenRunning')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', 'never')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { dirty: true }), 'the daemon asks the page instead').toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { asked: true })).toEqual({ asked: [], closed: true })
+  })
+
+  it('an answered question closes it', { timeout: 2000 }, () => {
+    const w = win([])
+    w.actions.close([1], { asked: true })
+    expect(w.asked).toEqual([])
   })
 })
