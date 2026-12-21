@@ -52,7 +52,7 @@ export function composeNotes(input: ComposeNotesInput): string {
       throw new AgentloftError('badParams', `note ${i + 1}: its quote is text`)
     }
     const head = `${i + 1}. `
-    const quote = note.quote !== undefined && note.quote.trim() !== '' ? `«${note.quote}» ` : ''
+    const quote = note.quote !== undefined && note.quote.trim() !== '' ? `"${note.quote}" ` : ''
     const body = (quote + note.text).replace(/\r\n?/g, '\n')
     return head + body.split('\n').join('\n' + ' '.repeat(head.length))
   })
