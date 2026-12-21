@@ -29,7 +29,8 @@
       "home": {
         "env": "CODEX_HOME",
         "link": [
-          "~/.codex/auth.json"
+          "~/.codex/auth.json",
+          "~/.codex/plugins"
         ],
         "copy": [
           "~/.codex/config.toml"

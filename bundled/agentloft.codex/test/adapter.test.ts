@@ -302,7 +302,7 @@ Deno.test("the manifest: the home, and a dollar refused", () => {
   const m = manifest;
   eq(m.contributes.agent.home, {
     env: "CODEX_HOME",
-    link: ["~/.codex/auth.json"],
+    link: ["~/.codex/auth.json", "~/.codex/plugins"],
     copy: ["~/.codex/config.toml"],
     skills: "skills",
   });
