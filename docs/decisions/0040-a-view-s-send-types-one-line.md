@@ -11,8 +11,10 @@ instructions" label around them said the same. Typing the whole text instead is 
 `/` or `!` runs a command, and `@` opens a file picker.
 
 ## Decision
-- **One typed line.** A send may carry `typed`, one line the gate types after the pasted text and before its Enter, in
-  the same write under the viewers lock after the draft check. The paste then ends with a blank line (added unless the
+- **One typed line.** A send may carry `typed`, one line the gate types after the pasted text and before its Enter,
+  under the viewers lock after the draft check: the paste and the line in one write, then the Enter alone, 50 ms
+  later and still under that lock, so no key of the person's lands between them. Claude Code reads the keys after a
+  paste's end in one read as typed text, a CR among them as a newline, so an Enter in the same write is not submitted. The paste then ends with a blank line (added unless the
   text ends so), so the line starts on its own instead of running on from the text's last line. The agent reads the line as the person's own words and
   the paste as what it refers to ("These are my notes on the reply above; please address each one.").
 - **Only a view's Send to agent.** The line comes from the page's `sendToAgent` or the backend's `onSendText` answer,

@@ -33,11 +33,16 @@ enum State {
 #[derive(Debug, Default)]
 pub struct Parser {
     state: State,
+    /// Within one read: a paste ended, then text came after it. As in Claude Code's input, a CR after that, in the
+    /// same read, is part of the typed text (a newline), not Enter: only a CR that comes alone, or right after the
+    /// paste's end, submits.
+    typed_after_paste: Option<bool>,
 }
 
 impl Parser {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Key> {
         let mut out = Vec::new();
+        self.typed_after_paste = None;
         for &b in bytes {
             self.byte(b, &mut out);
         }
@@ -84,6 +89,7 @@ impl Parser {
                 if text.ends_with(PASTE_END) {
                     text.truncate(text.len() - PASTE_END.len());
                     out.push(Key::Paste(text));
+                    self.typed_after_paste = Some(false);
                 } else {
                     self.state = State::Paste(text);
                 }
@@ -102,12 +108,16 @@ impl Parser {
     fn normal(&mut self, b: u8, out: &mut Vec<Key>) {
         match b {
             0x1b => self.state = State::Escape(vec![b]),
+            b'\r' | b'\n' if self.typed_after_paste == Some(true) => out.push(Key::Text("\n".into())),
             b'\r' | b'\n' => out.push(Key::Enter),
             0x7f | 0x08 => out.push(Key::Backspace),
             0x03 => out.push(Key::CtrlC),
             0x04 => out.push(Key::CtrlD),
             0x00..=0x1f => {}
-            0x20..=0x7e => out.push(Key::Text((b as char).to_string())),
+            0x20..=0x7e => {
+                out.push(Key::Text((b as char).to_string()));
+                self.typed_after_paste = self.typed_after_paste.map(|_| true);
+            }
             _ => {
                 let need = match b {
                     0xc0..=0xdf => 2,
@@ -134,6 +144,26 @@ mod tests {
             keys.extend(p.feed(&whole[cut..]));
             assert_eq!(keys, [Key::Paste(b"hello\rworld".to_vec()), Key::Enter], "cut at {cut}");
         }
+    }
+
+    /// Text typed after a paste in the same read takes a CR after it as a newline; a CR in a read of its own, or right
+    /// after the paste's end, or after typed text with no paste, is Enter.
+    #[test]
+    fn a_cr_after_text_typed_behind_a_paste_in_one_read_is_a_newline() {
+        let text = |s: &str| s.chars().map(|c| Key::Text(c.to_string())).collect::<Vec<_>>();
+        let mut p = Parser::default();
+        let mut want = vec![Key::Paste(b"notes".to_vec())];
+        want.extend(text("ok\n"));
+        assert_eq!(p.feed(b"\x1b[200~notes\x1b[201~ok\r"), want);
+        assert_eq!(p.feed(b"\r"), [Key::Enter], "alone");
+        let mut want = vec![Key::Paste(b"notes".to_vec())];
+        want.extend(text("ok"));
+        assert_eq!(p.feed(b"\x1b[200~notes\x1b[201~ok"), want);
+        assert_eq!(p.feed(b"\r"), [Key::Enter], "the next read");
+        assert_eq!(p.feed(b"\x1b[200~x\x1b[201~\r"), [Key::Paste(b"x".to_vec()), Key::Enter]);
+        let mut want = text("ls");
+        want.push(Key::Enter);
+        assert_eq!(p.feed(b"ls\r"), want, "no paste");
     }
 
     #[test]

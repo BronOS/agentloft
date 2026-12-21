@@ -146,7 +146,7 @@ fn is_format(c: char) -> bool {
 /// The bytes one delivery writes: the text as a bracketed paste (a CR, or a CR LF, becomes LF), then the typed line
 /// if any, then one Enter, so the agent reads the line as the person's own words about the text. With a line, the
 /// paste ends with a blank line (added unless the text ends so), so the line starts on its own, not glued to the text.
-pub fn delivery(text: &str, typed: Option<&str>) -> Vec<u8> {
+pub fn delivery(text: &str, typed: Option<&str>) -> Vec<Vec<u8>> {
     let mut body = text.replace("\r\n", "\n").replace('\r', "\n");
     if typed.is_some() {
         while !body.ends_with("\n\n") {
@@ -158,15 +158,23 @@ pub fn delivery(text: &str, typed: Option<&str>) -> Vec<u8> {
     out.extend_from_slice(b"\x1b[200~");
     out.extend_from_slice(body.as_bytes());
     out.extend_from_slice(b"\x1b[201~");
+    if typed.is_empty() {
+        out.push(b'\r');
+        return vec![out];
+    }
     out.extend_from_slice(typed.as_bytes());
-    out.push(b'\r');
-    out
+    // Claude Code's input takes the keys after a paste's end, in one read, as typed text, a CR in them as a newline:
+    // the Enter goes alone, after a pause (`ENTER_PAUSE`).
+    vec![out, b"\r".to_vec()]
 }
 
-/// A delivery with no typed line.
+/// A delivery with no typed line: one write.
 pub fn paste(text: &str) -> Vec<u8> {
-    delivery(text, None)
+    delivery(text, None).concat()
 }
+
+/// Between a delivery's paste and typed line and its Enter, so the CLI reads the Enter as a key of its own.
+pub const ENTER_PAUSE: Duration = Duration::from_millis(50);
 
 /// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter and Ctrl-C
 /// clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, Ctrl-U, another control, Alt with a
@@ -387,8 +395,9 @@ pub struct AgentLine {
 
 /// The terminal side of a delivery.
 pub trait Line: Send + Sync {
-    /// Writes `bytes` when `ok` says so of what the terminal shows, in one step under the viewers lock.
-    fn deliver(&self, bytes: &[u8], ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
+    /// Writes `writes`, in order and `pause` apart, when `ok` says so of what the terminal shows, in one step under the
+    /// viewers lock: no key of the person's lands between them. Once the first is written the delivery is made.
+    fn deliver(&self, writes: &[Vec<u8>], pause: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
     /// Signalled when the person's draft changes.
     fn draft_changed(&self) -> Arc<tokio::sync::Notify>;
     /// Whether the agent needs the person (a permission prompt, a question): what they type then answers it and makes
@@ -904,7 +913,7 @@ impl Gate {
                     };
                     v.bracketed_paste && !v.draft && !turn
                 };
-                if agent.line.deliver(&bytes, &mut { ok }).is_ok() {
+                if agent.line.deliver(&bytes, ENTER_PAUSE, &mut { ok }).is_ok() {
                     let sent = t.queue.pop_front().expect("a front");
                     self.set_count(id, t.queue.len());
                     (t.armed, t.busy_seen) = (false, false);
