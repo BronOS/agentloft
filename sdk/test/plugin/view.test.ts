@@ -356,7 +356,7 @@ describe('the page module', () => {
     h.close()
   })
 
-  it('an act the window never answers times out: at once for a page or a copy, after a long while for a send', { timeout: 5_000 }, async (t) => {
+  it('an act the window never answers times out, after long enough for the person to answer it', { timeout: 5_000 }, async (t) => {
     // Microtasks only: the harness's settle waits on a timer, which is mocked here.
     const flush = async () => {
       for (let i = 0; i < 20; i++) await Promise.resolve()
@@ -366,19 +366,20 @@ describe('the page module', () => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const timedOut = (e: unknown) => AgentloftError.is(e) && e.code === 'timeout'
     const copy = h.view.copy('x')
-    const a = await h.next()
-    const send = h.view.sendToAgent({ text: 'x' })
     await h.next()
-    t.mock.timers.tick(10_000)
-    await assert.rejects(copy, timedOut)
-    h.send({ t: 'done', id: a['id'] })
-    t.mock.timers.tick(30 * 60_000 - 10_001)
-    let done = false
-    void send.catch(() => (done = true))
+    const send = h.view.sendToAgent({ text: 'x' })
+    const s = await h.next()
+    let settled = 0
+    void copy.catch(() => settled++)
+    void send.catch(() => settled++)
+    t.mock.timers.tick(30 * 60_000 - 1)
     await flush()
-    assert.equal(done, false, 'the person may still send')
+    assert.equal(settled, 0, 'the person may still answer a notice or send')
     t.mock.timers.tick(1)
+    await assert.rejects(copy, timedOut)
     await assert.rejects(send, timedOut)
+    h.send({ t: 'done', id: s['id'] })
+    await flush()
     h.close()
   })
 

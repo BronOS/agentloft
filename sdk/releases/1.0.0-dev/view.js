@@ -117,8 +117,7 @@ var MAX_MESSAGE = 1024 * 1024;
 var MAX_SEND = 64 * 1024;
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
-var ACT_TIMEOUT = DEFAULT_TIMEOUT;
-var SEND_ACT_TIMEOUT = 30 * 6e4;
+var ACT_TIMEOUT = 30 * 6e4;
 var EARLY_MESSAGES = 256;
 var MAX_HEIGHT = 1e5;
 var Listeners = class {
@@ -358,7 +357,8 @@ function createView(env) {
     const declared = find(keys.declared, e);
     if (declared !== void 0) keyHandlers.emit(declared, e);
   });
-  const act = (a, ms = ACT_TIMEOUT) => {
+  const act = (a) => {
+    const ms = ACT_TIMEOUT;
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -515,7 +515,7 @@ function createView(env) {
       if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
         return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));
       }
-      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } }, SEND_ACT_TIMEOUT);
+      return act({ kind: "sendToAgent", ...text === void 0 ? {} : { text }, ...to === void 0 ? {} : { to } });
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");
