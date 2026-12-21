@@ -1,16 +1,20 @@
-//! A backend's view placements: open, close, raise, set its words, list, and a message to one page (`post`).
+//! A backend's view placements: open, close, raise, set its words and its send default, list, and a message to one page
+//! (`post`).
 //! `reveal` brings one to the front for an owner's act. `watch` follows their instances (which page, who, in sight):
 //! the list first, then again after each change to it.
 
 use agentloft_protocol::{
-    CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList, HostViewsListResult,
-    HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet, HostViewsWatch, ListSignal,
-    RevealTarget, SubResult, ViewInstanceInfo, WireError, reason,
+    AgentId, CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList,
+    HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet, HostViewsWatch,
+    ListSignal, ProjectId, ProtocolRight, RevealTarget, SendTo, SubResult, Target, TerminalId, ViewInstanceInfo,
+    WireError, reason,
 };
 
 use futures_util::FutureExt;
 
 use super::files::host_of;
+use crate::access::Resolved;
+use crate::plugins::ports::HostKey;
 use crate::router::{ConnectionId, HandlerError, Router};
 use crate::state::State;
 
@@ -21,6 +25,11 @@ mod tests;
 pub fn register(r: &mut Router<State>) {
     r.add::<HostViewsOpen>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
+        if let Some(to) = &p.send_to {
+            let project = p.project.as_ref().or(key.project.as_ref());
+            let project = project.ok_or_else(|| HandlerError(bad("an app plugin names the project")))?;
+            send_to_ok(s, &key, project, to).map_err(HandlerError)?;
+        }
         let (focus, asked) = (p.focus, p.client);
         let opened = s.plugins.views.open(&key, p).map_err(HandlerError)?;
         // Focus only in answer to the owner's act behind the call, in that act's client (the effects' gesture rule
@@ -49,7 +58,20 @@ pub fn register(r: &mut Router<State>) {
         .boxed()
     });
     r.add::<HostViewsRaise>(|s, _, p| s.plugins.views.raise(p.placement).map(|()| Empty {}).map_err(HandlerError));
-    r.add::<HostViewsSet>(|s, _, p| s.plugins.views.set(p).map(|()| Empty {}).map_err(HandlerError));
+    r.add::<HostViewsSet>(|s, caller, p| {
+        if let Some(Some(to)) = &p.send_to {
+            let key = host_of(&caller.identity).map_err(HandlerError)?;
+            let project = match s.model.resolve(&Target::View(p.placement)) {
+                Some(Resolved::View { project: Some(project), .. }) => project,
+                Some(Resolved::View { project: None, .. }) => {
+                    return Err(HandlerError(bad("a settings view has no send default")));
+                }
+                _ => return Err(HandlerError(WireError::new(ErrorCode::Refused, "no such placement"))),
+            };
+            send_to_ok(s, &key, &project, to).map_err(HandlerError)?;
+        }
+        s.plugins.views.set(p).map(|()| Empty {}).map_err(HandlerError)
+    });
     r.add::<HostViewsList>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let project = p.project.as_ref().or(key.project.as_ref());
@@ -106,4 +128,52 @@ pub fn register(r: &mut Router<State>) {
         }
         .boxed()
     });
+}
+
+/// An agent's id or a model's, at most, in characters.
+const MAX_NAME: usize = 128;
+
+fn bad(why: impl Into<String>) -> WireError {
+    WireError::new(ErrorCode::BadParams, why)
+}
+
+/// [`check_send_to`] over the daemon's state: the backend's plugin, the tabs, the adapters on in `project`.
+fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, to: &SendTo) -> Result<(), WireError> {
+    let may_send =
+        s.plugins.registry.record(&key.plugin).is_some_and(|r| r.rights.protocol.contains(&ProtocolRight::AgentsSend));
+    let agent_tab = |t: TerminalId| s.tab(t).filter(|t| t.agent.is_some()).map(|t| t.project);
+    let offered = |agent: &str| crate::agents::start::adapter_for(s, &AgentId(agent.to_string()), project).is_ok();
+    check_send_to(to, may_send, project, agent_tab, offered)
+}
+
+/// A view's send default names only what its plugin may send to: the plugin holds `agents.send`, and the default is an
+/// agent tab in the view's project, or a new tab of an agent an adapter on there offers. Checked when it is set, never
+/// again: a tab that closes later stays named, and the window offers the picker instead.
+pub(crate) fn check_send_to(
+    to: &SendTo,
+    may_send: bool,
+    project: &ProjectId,
+    agent_tab: impl Fn(TerminalId) -> Option<ProjectId>,
+    offered: impl Fn(&str) -> bool,
+) -> Result<(), WireError> {
+    if !may_send {
+        return Err(bad("a send default needs the agents.send right"));
+    }
+    match to {
+        SendTo::Terminal { terminal } => {
+            if agent_tab(*terminal).as_ref() != Some(project) {
+                return Err(bad(format!("terminal {} is not an agent tab in the view's project", terminal.0)));
+            }
+        }
+        SendTo::NewTab { agent, model } => {
+            let long = |n: &str| n.is_empty() || n.chars().count() > MAX_NAME;
+            if long(agent) || model.as_deref().is_some_and(long) {
+                return Err(bad(format!("an agent's or a model's id is 1 to {MAX_NAME} characters")));
+            }
+            if !offered(agent) {
+                return Err(bad("no adapter on in the view's project offers that agent"));
+            }
+        }
+    }
+    Ok(())
 }

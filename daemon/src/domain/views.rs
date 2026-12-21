@@ -1,12 +1,13 @@
 //! View placements as the domain keeps them: one `views` row per placement (its plugin, its view, the dedupe key, the
-//! opener's params, the backend's title and meta, a typed overlay's type and data) and its leaf in the project's
+//! opener's params, the backend's title and meta, a typed overlay's type and data, its send default) and its leaf in the
+//! project's
 //! layout, written in one transaction.
 //! The id comes from the store's counter (`meta.next_placement_id`), never reused. A badge is memory only. The loader
 //! drops a leaf with no row and a row with no leaf.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use agentloft_protocol::{Layout, OverlayData, PlacementId, PluginId, ProjectId, ViewHost};
+use agentloft_protocol::{Layout, OverlayData, PlacementId, PluginId, ProjectId, SendTo, ViewHost};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
@@ -20,17 +21,29 @@ mod tests;
 /// Every readable row; one that cannot be read is left out with a line on stderr (its leaf goes at the repair).
 pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, PlacementRecord>> {
     let mut stmt = c.prepare(
-        "SELECT placement, project, plugin, view, key, params_json, title, meta_json, overlay_json FROM views",
+        "SELECT placement, project, plugin, view, key, params_json, title, meta_json, overlay_json, send_to_json
+         FROM views",
     )?;
-    type Row =
-        (u32, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+    type Text = Option<String>;
+    type Row = (u32, String, String, String, Text, Text, Text, Text, Text, Text);
     let rows: Vec<Row> = stmt
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = BTreeMap::new();
-    for (id, project, plugin, view, key, params, title, meta, overlay) in rows {
+    for (id, project, plugin, view, key, params, title, meta, overlay, send_to) in rows {
         let params = match params.map(|p| serde_json::from_str(&p)).transpose() {
             Ok(p) => p,
             Err(_) => {
@@ -52,6 +65,14 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
                 continue;
             }
         };
+        // A send default this build cannot read is dropped, never the view: the person picks where to send instead.
+        let send_to = send_to.and_then(|s| match serde_json::from_str::<SendTo>(&s) {
+            Ok(to) => Some(to),
+            Err(_) => {
+                eprintln!("store: placement {id} has an unreadable send default; it is left out of the view");
+                None
+            }
+        });
         let id = PlacementId(id);
         let record = PlacementRecord {
             id,
@@ -65,6 +86,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
             badge: None,
             settings: false,
             overlay,
+            send_to,
         };
         out.insert(id, record);
     }
@@ -136,11 +158,13 @@ impl SqlDomains {
 
 impl Placements for SqlDomains {
     fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError> {
-        let NewPlacement { project, plugin, view, key, params, title, hosts, spot, overlay } = new;
+        let NewPlacement { project, plugin, view, key, params, title, hosts, spot, overlay, send_to } = new;
         let params_json =
             params.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
         let overlay_json =
             overlay.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
+        let send_to_json =
+            send_to.as_ref().map(serde_json::to_string).transpose().map_err(|e| DomainError::Invalid(e.to_string()))?;
         let _emit = self.emitting();
         let (id, after) = {
             let m = self.read();
@@ -169,9 +193,9 @@ impl Placements for SqlDomains {
         let title = words(title);
         self.store.transact(|tx| {
             tx.execute(
-                "INSERT INTO views (placement, project, plugin, view, key, params_json, title, overlay_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![id.0, project.0, plugin.0, view, key, params_json, title, overlay_json],
+                "INSERT INTO views (placement, project, plugin, view, key, params_json, title, overlay_json, send_to_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![id.0, project.0, plugin.0, view, key, params_json, title, overlay_json, send_to_json],
             )?;
             layouts::save(tx, &project, &after)?;
             tx.execute(
@@ -195,6 +219,7 @@ impl Placements for SqlDomains {
                 badge: None,
                 settings: false,
                 overlay,
+                send_to,
             };
             m.views.insert(id, record);
             m.layouts.entry(project.clone()).or_default().layout = after;
@@ -301,6 +326,7 @@ impl Placements for SqlDomains {
             badge: None,
             settings: true,
             overlay: None,
+            send_to: None,
         };
         m.views.insert(id, record);
         Ok(id)
@@ -317,7 +343,7 @@ impl Placements for SqlDomains {
     fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError> {
         let _emit = self.emitting();
         let mut r = self.read().views.get(&id).cloned().ok_or(DomainError::NotFound)?;
-        let kept = change.title.is_some() || change.meta.is_some();
+        let kept = change.title.is_some() || change.meta.is_some() || change.send_to.is_some();
         if let Some(t) = change.title {
             r.title = words(Some(t));
         }
@@ -327,12 +353,16 @@ impl Placements for SqlDomains {
         if let Some(b) = change.badge {
             r.badge = words(Some(b));
         }
+        if let Some(to) = change.send_to {
+            r.send_to = to;
+        }
         if kept && !r.settings {
             let meta = r.meta.as_ref().map(|m| serde_json::to_string(m).expect("a string serializes"));
+            let send_to = r.send_to.as_ref().map(|s| serde_json::to_string(s).expect("a send default serializes"));
             self.store.transact(|tx| {
                 tx.execute(
-                    "UPDATE views SET title = ?1, meta_json = ?2 WHERE placement = ?3",
-                    params![r.title, meta, id.0],
+                    "UPDATE views SET title = ?1, meta_json = ?2, send_to_json = ?3 WHERE placement = ?4",
+                    params![r.title, meta, send_to, id.0],
                 )?;
                 Ok::<_, DomainError>(())
             })?;

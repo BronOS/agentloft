@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    LayoutItem, LayoutRefusal, MoveTo, PlacementId, PluginId, PluginScope, ProjectId, Target, Top, ViewHost, Zone,
+    LayoutItem, LayoutRefusal, MoveTo, PlacementId, PluginId, PluginScope, ProjectId, SendTo, Target, TerminalId, Top,
+    ViewHost, Zone,
 };
 
 use super::super::SqlDomains;
@@ -57,6 +58,7 @@ fn new(project: &ProjectId, key: Option<&str>, spot: Spot) -> NewPlacement {
         hosts: vec![ViewHost::Tab, ViewHost::Zone, ViewHost::Overlay],
         spot,
         overlay: None,
+        send_to: None,
     }
 }
 
@@ -115,6 +117,44 @@ fn a_placement_and_its_leaf_survive_a_reopen() {
     install(&d, &[&p], &["zone"]);
     d.close_placement(id).unwrap();
     assert!(opened(d.open_placement(new(&p, None, Spot::Zone(Zone::Left)))) > id);
+}
+
+/// A send default is kept with its placement: set at the open or later, changed, cleared, each as it was over a restart;
+/// a change of words alone leaves it, and one this build cannot read is dropped, never the view.
+#[test]
+fn a_send_default_lives_as_long_as_its_placement() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let tab = SendTo::Terminal { terminal: TerminalId(7) };
+    let new_tab = SendTo::NewTab { agent: "qa".into(), model: Some("m".into()) };
+    let set = |to| PlacementChange { send_to: Some(to), ..Default::default() };
+    let (p, id, later);
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        p = d.add(folder(&root, "a")).unwrap().id;
+        install(&d, &[&p], &["tab"]);
+        id = opened(d.open_placement(NewPlacement { send_to: Some(tab.clone()), ..new(&p, None, Spot::Tab) }));
+        later = opened(d.open_placement(new(&p, None, Spot::Tab)));
+        assert_eq!(d.placement(id).unwrap().send_to, Some(tab.clone()));
+        assert_eq!(d.placement(later).unwrap().send_to, None);
+        d.set_placement(id, PlacementChange { title: Some("T".into()), ..Default::default() }).unwrap();
+        assert_eq!(d.placement(id).unwrap().send_to, Some(tab.clone()), "words alone leave it");
+        d.set_placement(later, set(Some(new_tab.clone()))).unwrap();
+    }
+    {
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        assert_eq!(d.placement(id).unwrap().send_to, Some(tab.clone()));
+        assert_eq!(d.placement(later).unwrap().send_to, Some(new_tab.clone()));
+        d.set_placement(id, set(None)).unwrap();
+        assert_eq!(d.placement(id).unwrap().send_to, None);
+        d.store()
+            .write(|tx| tx.execute("UPDATE views SET send_to_json = '{\"far\":1}' WHERE placement = ?1", [later.0]))
+            .unwrap();
+    }
+    let d = SqlDomains::open(data.path(), clock()).unwrap();
+    assert_eq!(d.placement(id).unwrap().send_to, None, "cleared, over a restart too");
+    let r = d.placement(later).expect("the view stays");
+    assert_eq!(r.send_to, None, "an unreadable default is dropped");
 }
 
 #[test]

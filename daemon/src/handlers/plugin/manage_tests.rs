@@ -577,6 +577,7 @@ async fn a_persons_close_may_wait_minutes() {
         hosts: vec![agentloft_protocol::ViewHost::Tab],
         spot: crate::plugins::views::Spot::Tab,
         overlay: None,
+        send_to: None,
     };
     let (crate::ports::Opened::New(id) | crate::ports::Opened::Existing(id)) = r.d.open_placement(new).unwrap();
     let ask = |ms| crate::router::Ask { cause: None, timeout_ms: Some(ms) };

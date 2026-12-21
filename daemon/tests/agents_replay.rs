@@ -1,5 +1,6 @@
-//! The send gate after the adapter goes away mid-turn: the hooks that came meanwhile are replayed once it is back, and
-//! the gate re-arms on them as on live ones, so the next text is delivered. QA's adapter runs the stand-in agent.
+//! The send gate across an agent's life, with QA's adapter running the stand-in agent: a text sent while the agent
+//! still starts waits for its first waiting; after the adapter goes away mid-turn, the hooks that came meanwhile are
+//! replayed once it is back, and the gate re-arms on them as on live ones, so the next text is delivered.
 
 mod common;
 mod plugins;
@@ -79,17 +80,16 @@ fn adapter_pids(d: &common::Daemon) -> Vec<i32> {
         .collect()
 }
 
-/// The adapter's backend is killed while the agent is busy on a delivered text, the turn ends meanwhile, and once the
-/// adapter is back a second text is delivered.
-#[tokio::test]
-async fn the_gate_re_arms_after_the_adapter_returns_mid_turn() {
-    let folder = Folder::new("gate-replay");
+/// A daemon with QA's adapter ready in a fresh project, running the stand-in: the folder, the daemon, the owner and the
+/// project.
+async fn with_adapter(tag: &str) -> (Folder, common::Daemon, common::Ws<tokio::net::TcpStream>, String) {
+    let folder = Folder::new(tag);
     let project_dir = folder.0.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     std::fs::create_dir_all(folder.0.join(".qa")).unwrap();
     std::fs::write(folder.0.join(".qa/auth.json"), "{}").unwrap();
     std::fs::write(folder.0.join(".qa/config.toml"), "[qa]\n").unwrap();
-    let mut d = plugins::start(&folder.0, json!({}));
+    let d = plugins::start(&folder.0, json!({}));
     let mut owner = plugins::owner(&d).await;
     let project = owner.call("project.add", json!({"folder": project_dir})).await;
     let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
@@ -111,6 +111,14 @@ async fn the_gate_re_arms_after_the_adapter_returns_mid_turn() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
+    (folder, d, owner, project)
+}
+
+/// The adapter's backend is killed while the agent is busy on a delivered text, the turn ends meanwhile, and once the
+/// adapter is back a second text is delivered.
+#[tokio::test]
+async fn the_gate_re_arms_after_the_adapter_returns_mid_turn() {
+    let (_folder, mut d, mut owner, project) = with_adapter("gate-replay").await;
     let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
     let opened = owner.call("terminal.open", open).await;
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
@@ -136,5 +144,39 @@ async fn the_gate_re_arms_after_the_adapter_returns_mid_turn() {
 
     let second = send(&mut owner, terminal, "second text", Duration::from_secs(10)).await;
     assert_eq!(second, "delivered", "{}", tab_when(&d, terminal, |_| true).await);
+    d.stop();
+}
+
+/// A text sent to an agent tab that is still starting (as to a new tab the person just asked for) is queued, then
+/// delivered once the agent first waits.
+#[tokio::test]
+async fn a_text_for_a_starting_agent_waits_for_its_first_waiting() {
+    let (_folder, mut d, mut owner, project) = with_adapter("gate-start").await;
+    // The adapter answers each hook late (within core's wait): the tab stays starting meanwhile.
+    assert_eq!(qa(&d, &project, &["set", "hookMs", "1200"]).await["ok"], true);
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 80, "rows": 24});
+    let opened = owner.call("terminal.open", open).await;
+    let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "hello while starting"})).await;
+    assert!(sent["result"].get("refused").is_none(), "{sent}");
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    let tab = tab_when(&d, terminal, |_| true).await;
+    assert_eq!(tab["agent"]["status"], "starting", "sent while it starts: {tab}");
+    assert_eq!(tab["agent"]["queued"], 1, "{tab}");
+
+    let deadline = Instant::now() + WAIT;
+    let outcome = loop {
+        let got = owner
+            .seen
+            .iter()
+            .filter_map(|t| serde_json::from_str::<Value>(t).ok())
+            .find(|v| v["topic"] == "agents.outcome" && v["data"]["send"] == id.as_str());
+        if let Some(v) = got {
+            break v["data"]["outcome"].clone();
+        }
+        assert!(Instant::now() < deadline, "no outcome: {}", tab_when(&d, terminal, |_| true).await);
+        owner.drain(Duration::from_millis(100)).await;
+    };
+    assert_eq!(outcome, "delivered");
     d.stop();
 }

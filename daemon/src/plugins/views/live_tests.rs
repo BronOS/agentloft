@@ -593,6 +593,34 @@ fn a_persons_close_tells_the_backend() {
     assert!(w.views.close(opened.placement, "person").is_err(), "already closed");
 }
 
+/// A view's send default reaches the owner's windows with the view: set at the open, left by a set of words, set
+/// again, cleared.
+#[test]
+fn a_views_send_default_reaches_the_client() {
+    use agentloft_protocol::{HostViewsSetParams, SendTo, TerminalId};
+    let w = world();
+    let tab = SendTo::Terminal { terminal: TerminalId(3) };
+    let opened =
+        w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
+    let id = opened.unwrap().placement;
+    let info = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap().send_to;
+    assert_eq!(info(), Some(tab.clone()));
+    let set = |title: Option<&str>, send_to| HostViewsSetParams {
+        placement: id,
+        title: title.map(String::from),
+        badge: None,
+        meta: None,
+        send_to,
+    };
+    w.views.set(set(Some("Notes"), None)).unwrap();
+    assert_eq!(info(), Some(tab), "words alone leave it");
+    let new_tab = SendTo::NewTab { agent: "qa".into(), model: None };
+    w.views.set(set(None, Some(Some(new_tab.clone())))).unwrap();
+    assert_eq!(info(), Some(new_tab.clone()));
+    w.views.set(set(None, Some(None))).unwrap();
+    assert_eq!(info(), None, "null clears it");
+}
+
 #[test]
 fn a_views_declared_keys_reach_the_client() {
     let w = world();

@@ -625,6 +625,8 @@ pub struct PlacementRecord {
     pub settings: bool,
     /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
     pub overlay: Option<agentloft_protocol::OverlayData>,
+    /// Where the view's notes go by default, as its backend set it (checked then); the owner's only.
+    pub send_to: Option<agentloft_protocol::SendTo>,
 }
 
 /// A new placement in a project's layout.
@@ -641,6 +643,8 @@ pub struct NewPlacement {
     pub spot: crate::plugins::views::Spot,
     /// A typed overlay's type and data, already checked.
     pub overlay: Option<agentloft_protocol::OverlayData>,
+    /// Its send default, already checked.
+    pub send_to: Option<agentloft_protocol::SendTo>,
 }
 
 /// What opening a placement did.
@@ -651,12 +655,13 @@ pub enum Opened {
     Existing(PlacementId),
 }
 
-/// A placement's backend-set words: each `Some` replaces, `Some("")` clears.
+/// A placement's backend-set words: each `Some` replaces, `Some("")` clears. Its send default: `Some(None)` clears.
 #[derive(Debug, Clone, Default)]
 pub struct PlacementChange {
     pub title: Option<String>,
     pub badge: Option<String>,
     pub meta: Option<String>,
+    pub send_to: Option<Option<agentloft_protocol::SendTo>>,
 }
 
 /// The view placements. Each change commits the row and its leaf in one transaction, updates memory, then emits
