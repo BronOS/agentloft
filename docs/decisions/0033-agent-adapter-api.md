@@ -75,10 +75,11 @@ only.
 - **The status**, one precedence, first match wins: the run ended → `exited`; resuming → `starting`; no adapter claims
   it → `unknown`; the adapter off, restarting or failed → `unknown`; held hooks still replaying → `unknown`; no report
   30 s after the start → `unknown`, unless a quiet run's prompt is up; core's own `busy` after a delivery, until the
-  adapter reports again, or for 10 s when it reports no `busy` (the tab then says `deliveryNotStarted`); else the
-  adapter's last report; before the first, `waiting` once a quiet run's prompt is up, else `starting`. Statuses are
-  camel case on the wire (`needsYou`). The gate alone also holds delivery after the person's own submit until a turn
-  begun after it has ended, or 3 s when none begins (ADR 0039). `TabAgent.why` gives the reason to the owner.
+  adapter reports again, or for 10 s when it reports no `busy` (the tab then says `deliveryNotStarted`, unless the
+  person pressed Enter or Ctrl-C there after the delivery); else the adapter's last report; before the first, `waiting`
+  once a quiet run's prompt is up, else `starting`. Statuses are camel case on the wire (`needsYou`). The gate alone
+  also holds delivery after the person's own submit until a turn begun after it has ended, or 3 s when none begins (ADR
+  0039). `TabAgent.why` gives the reason to the owner.
 - **The hook path**: `aloft hook <event>` reads stdin only when it is not a terminal, sends at most 1 MiB of payload
   (over it, the event alone with `cut`), prints nothing and exits 0 within 2 s whatever happens. The daemon answers it
   once the hook is queued on its terminal's serializer, never after the adapter; the adapter's call has 2 s (the host
