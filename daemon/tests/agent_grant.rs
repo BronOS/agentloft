@@ -121,6 +121,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "frame.set" => json!({"terminal": t, "title": "x"}),
         "frame.press" => json!({"terminal": w.mine, "button": "b"}),
         "project.add" => json!({"folder": "/"}),
+        "folders.list" => json!({"path": "/"}),
         "project.update" => json!({"project": a, "name": "x"}),
         "project.remove" => json!({"project": a}),
         "terminal.open" => json!({"project": a, "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),

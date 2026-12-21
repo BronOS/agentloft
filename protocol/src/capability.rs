@@ -44,6 +44,8 @@ pub enum Capability {
     FrameEdit,
     /// Stop the daemon and every program it runs.
     DaemonStop,
+    /// List the folders on the daemon's machine, to complete a project's folder as the person types it. The owner's.
+    FoldersRead,
     /// See installed plugins, their settings, status, log and the index. The owner's.
     PluginRead,
     /// Turn a plugin on or off, its settings (not grants), guests, picks, restart, uninstall. The owner's.
@@ -99,7 +101,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 42] = [
+    pub const ALL: [Capability; 43] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -117,6 +119,7 @@ impl Capability {
         Capability::OverlayOpen,
         Capability::FrameEdit,
         Capability::DaemonStop,
+        Capability::FoldersRead,
         Capability::PluginRead,
         Capability::PluginManage,
         Capability::PluginInstall,
@@ -164,6 +167,7 @@ impl Capability {
             Capability::OverlayOpen => "overlay.open",
             Capability::FrameEdit => "frame.edit",
             Capability::DaemonStop => "daemon.stop",
+            Capability::FoldersRead => "folders.read",
             Capability::PluginRead => "plugin.read",
             Capability::PluginManage => "plugin.manage",
             Capability::PluginInstall => "plugin.install",

@@ -30,7 +30,7 @@ pub fn register(r: &mut Router<State>) {
 }
 
 /// The daemon's home folder, for `~`.
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute())
 }
 

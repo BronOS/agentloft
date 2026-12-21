@@ -93,6 +93,7 @@ registry! {
     methods: [
         Ping,
         SystemFonts,
+        FoldersList,
         StateSync,
         ProjectAdd,
         ProjectUpdate,
@@ -270,6 +271,8 @@ registry! {
         PingParams,
         PingResult,
         SystemFontsResult,
+        FoldersListParams,
+        FoldersListResult,
         StateSyncParams,
         StateSnapshot,
         ProjectColor,

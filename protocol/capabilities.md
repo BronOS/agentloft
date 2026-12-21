@@ -7,6 +7,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 |---|---|---|
 | `system.ping` | `connected` | Liveness check; answers the daemon's protocol version. |
 | `system.fonts` | `settings.read` | The monospace font families installed on the daemon's machine, for the terminal font list. The owner's. |
+| `folders.list` | `folders.read` | The folders under a path as the person types it, to complete a project's folder; never an error. The owner's. |
 | `state.sync` | `connected` | Everything the caller may see, plus this connection's event seq at that moment. |
 | `project.add` | `project.manage` | Add a folder as a project; a folder already added is answered with its project, opened. |
 | `project.update` | `project.edit` | Rename a project, change its colour, open or close it (its sessions keep running), or set when closing one of its tabs asks first. |
