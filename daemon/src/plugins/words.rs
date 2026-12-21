@@ -276,7 +276,9 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
     }
     for &p in caps.protocol.iter().filter(|p| **p != ProtocolRight::TerminalsOpen) {
         let (icon, text) = right(p);
-        out.push(line(format!("p:{}", p.name()), Tone::Other, icon, text, None));
+        // A right worded as a warning is drawn as one: the wire's icons have no warning, the run tone's is it.
+        let tone = if icon == "warn" { Tone::Run } else { Tone::Other };
+        out.push(line(format!("p:{}", p.name()), tone, icon, text, None));
     }
     for s in &caps.provides {
         out.push(line(
@@ -863,6 +865,24 @@ mod scope_tests {
         assert!(kept_lines(&caps(&one), &caps(&two)).is_empty(), "the new line replaces it");
     }
 
+    /// A right worded as a warning (it acts as the person: types into their agents, starts agents or terminals) is drawn
+    /// as one on the wire: the run tone, whose icon is the warning; the others keep the plain tone.
+    #[test]
+    fn warning_rights_are_drawn_as_warnings() {
+        let caps = Caps { protocol: r(&["agents.read", "agents.open", "agents.send", "notify"]), ..Caps::default() };
+        let drawn: Vec<_> = lines(&caps).into_iter().map(permission).map(|p| (p.key, p.tone)).collect();
+        use agentloft_protocol::Tone as W;
+        assert_eq!(
+            drawn,
+            [
+                ("p:agents.read".to_string(), W::Other),
+                ("p:agents.open".to_string(), W::Run),
+                ("p:agents.send".to_string(), W::Run),
+                ("p:notify".to_string(), W::Other),
+            ]
+        );
+    }
+
     /// The agent rights' words, as the approval shows them.
     #[test]
     fn agent_rights_have_their_words() {
@@ -871,8 +891,8 @@ mod scope_tests {
             render(&lines(&caps)),
             [
                 "Other See your agents, what they are doing and their latest replies",
-                "Other Start agents in your projects",
-                "Other Type instructions into your agents",
+                "Run Start agents in your projects",
+                "Run Type instructions into your agents",
             ]
         );
     }
