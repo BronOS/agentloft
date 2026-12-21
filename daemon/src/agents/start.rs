@@ -575,7 +575,12 @@ pub async fn start_run(
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;
     row.leader = leader_of(&live);
-    // The status hears of the run before its exit is watched (`register`), so a run that ends at once is seen ended.
+    // The leader is kept before the run's exit is watched (`register`): the watch forgets it when the run exits, so a
+    // run that ends at once never leaves it behind.
+    if let Err(e) = state.records.put_agent(id, row.clone()) {
+        eprintln!("agents: terminal {}: its run's leader was not kept: {e:?}", id.0);
+    }
+    // The status hears of the run before its exit is watched, so a run that ends at once is seen ended.
     let claim = row.claim();
     if let Some(claim) = &claim {
         state.agents.started(id, run, claim);
@@ -584,10 +589,8 @@ pub async fn start_run(
         if claim.is_some() {
             state.agents.ended(id, run);
         }
+        state.records.run_exited(id, run);
         return Err(Refused::Unavailable(e));
-    }
-    if let Err(e) = state.records.put_agent(id, row.clone()) {
-        eprintln!("agents: terminal {}: its run's leader was not kept: {e:?}", id.0);
     }
     Ok(())
 }
