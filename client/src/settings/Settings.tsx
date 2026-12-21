@@ -33,7 +33,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits', 'Ask before closing a tab'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits', 'Ask before closing a tab', 'Close button'],
   },
   {
     id: 'keyboard',
