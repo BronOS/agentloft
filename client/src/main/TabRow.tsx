@@ -342,7 +342,7 @@ function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
   const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`
   // An agent another agent opened says so: its mark is drawn only.
-  const by = lone ? openedByWords(lone, tabs) : null
+  const by = lone ? openedByWords(lone, (t) => tabs.get(t)) : null
   return `${r.text}${line}.${by ? ` ${by}.` : ''}${more}`
 }
 

@@ -4,24 +4,27 @@
 
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useContext, type ReactNode } from 'react'
-import { WinContext } from '../context.ts'
+import { App, WinContext } from '../context.ts'
+import { findTab } from '../session/model.ts'
 import { AgentMark, Icon, KindMark, Status } from '../ui/kit.tsx'
 import { tabStatus } from './tabs.ts'
 
 /** Who opened an agent tab, when an agent did (`agent.openedBy`, the owner's alone): that tab named while it is open.
- * `tabs`: the window's tabs, or null outside a window. Null for a tab the person opened. */
-export function openedByWords(tab: TabInfo, tabs: ReadonlyMap<number, TabInfo> | null): string | null {
+ * `find`: a tab by its terminal, in any project (the Finder lists every project's), or null where no tab can be looked
+ * up. Null for a tab the person opened. */
+export function openedByWords(tab: TabInfo, find: ((terminal: number) => TabInfo | undefined) | null): string | null {
   const by = tab.agent?.openedBy
   if (by === undefined) return null
-  if (!tabs) return 'Opened by an agent'
-  const opener = tabs.get(by)
+  if (!find) return 'Opened by an agent'
+  const opener = find(by)
   return opener ? `Opened by the agent in ${opener.title}` : 'Opened by an agent in a tab now closed'
 }
 
 export function TabMarks({ tab }: { tab: TabInfo }): ReactNode {
   const st = tabStatus(tab)
+  const app = useContext(App)
   const win = useContext(WinContext)
-  const by = openedByWords(tab, win?.tabs ?? null)
+  const by = openedByWords(tab, app ? (t) => findTab(app.model, t) : win ? (t) => win.tabs.get(t) : null)
   return (
     <>
       {st ? <Status st={st.st} label={st.label} /> : null}

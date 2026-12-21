@@ -1,7 +1,7 @@
 import type { TabAgent } from '@agentloft/sdk/protocol.gen.ts'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { tab } from '../../test/app.tsx'
+import { renderInApp, tab } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
 import { openedByWords, TabMarks } from './TabMarks.tsx'
 
@@ -43,6 +43,24 @@ describe('a tab’s marks', () => {
     expect(mark.getAttribute('aria-hidden')).toBe('true')
   })
 
+  it('another project’s tab, as the Finder lists it: its opener named from that project', () => {
+    const projects = [
+      { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, folder: null },
+      { id: 'p2', name: 'tidepool', color: 'green' as const, open: true, folder: null },
+    ]
+    const lead = tab(4, 'lead', { project: 'p2', kind: 'agent', agent })
+    const opened = tab(7, 'reviewer', { project: 'p2', kind: 'agent', agent: { ...agent, openedBy: 4 } })
+    // This window shows p1: its own tabs hold neither.
+    const win = { tabs: new Map() } as unknown as Win
+    const { container } = renderInApp(
+      <WinContext.Provider value={win}>
+        <TabMarks tab={opened} />
+      </WinContext.Provider>,
+      { projects, tabs: [lead, opened] },
+    )
+    expect(container.querySelector<HTMLElement>('.opened')!.title).toBe('Opened by the agent in lead')
+  })
+
   it('no mark on a tab the person opened, nor on one that is not an agent', () => {
     const { container } = render(<TabMarks tab={tab(1, 'webhooks', { kind: 'agent', agent })} />)
     expect(container.querySelector('.opened')).toBeNull()
@@ -53,8 +71,8 @@ describe('a tab’s marks', () => {
 
   it('the words when the opening tab is gone, or out of this window’s reach', () => {
     const opened = tab(7, 'reviewer', { kind: 'agent', agent: { ...agent, openedBy: 4 } })
-    expect(openedByWords(opened, new Map())).toBe('Opened by an agent in a tab now closed')
+    expect(openedByWords(opened, () => undefined)).toBe('Opened by an agent in a tab now closed')
     expect(openedByWords(opened, null)).toBe('Opened by an agent')
-    expect(openedByWords(tab(1, 'zsh'), new Map())).toBeNull()
+    expect(openedByWords(tab(1, 'zsh'), () => undefined)).toBeNull()
   })
 })
