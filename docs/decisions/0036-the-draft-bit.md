@@ -21,10 +21,11 @@ holds half a sentence would merge with it and submit both.
     nothing, also when split across reads;
   - while the agent's status is `needsYou` (a permission prompt, a question), the person's keys answer it and leave
     the bit as it is: Claude answers a permission with a lone number key, which must not hold the next send.
-- **The person's own submit makes the gate wait.** Their Enter, or a paste holding a newline, starts a turn before
-  the adapter's busy hook arrives. From that key until the adapter's next report the gate treats the agent as busy and
-  delivers nothing; with no report within 3 s (an Enter on an empty prompt) it goes back to what it last knew. A text
-  held by the draft goes in only after a report of `waiting` that comes after the Enter, never on the Enter itself.
+- **The person's own submit makes the gate wait.** Their Enter, or a paste holding a newline, starts a turn before the
+  adapter's busy hook arrives. From that key the gate delivers nothing until the adapter reports again. If the line held
+  no draft at the submit (an Enter on an empty prompt, which may start no turn), the hold also ends after 3 s with no
+  report; if it held one, only the adapter's report ends it, so a text the draft held goes in after the adapter's
+  `waiting`, never on the Enter that cleared the draft.
 - **A send waits while the bit is set** and goes in once it is clear and the agent is `waiting`; nothing is dropped
   for it. The tab says why to the owner (`TabAgent.why = waitingForDraft`). The gate's own paste never sets it.
 - **One locked step**: the gate checks the bit and bracketed-paste mode and writes the paste under the terminal's
@@ -46,6 +47,8 @@ The bit is judged from bytes, not from the agent's screen: a prompt that clears 
 keeps the texts waiting until the next Enter, Ctrl-C or Ctrl-U. Rooms (Step 3.5) deliver through the same gate, so the
 room mark's paste also waits for an empty line (ADR 0016). Tests: the gate's property tests and
 `reports_never_set_the_draft`, `only_text_and_paste_set_the_draft`, `a_draft_waits`,
-`the_line_hears_when_the_agent_needs_you` (`daemon/src/agents/gate_tests.rs`),
+`the_line_hears_when_the_agent_needs_you`, `enter_and_a_paste_with_a_newline_submit`,
+`the_person_s_submit_makes_the_gate_wait` (`daemon/src/agents/gate_tests.rs`),
+`a_text_right_after_the_person_s_enter_waits_for_their_turn` (`daemon/tests/agents_deliver.rs`),
 `keys_that_answer_the_agent_make_no_draft` and the lock in `daemon/src/viewers.rs` (a key and a delivery never
 interleave), and goal 24.
