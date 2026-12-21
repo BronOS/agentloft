@@ -154,22 +154,66 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   await expect.poll(overlays, { timeout: 10_000 }).toBe(0)
 })
 
-test('the overlay is titled with the tab’s name, and a note added leaves the focus where the person put it', async ({ page }) => {
+test('the overlay is titled with the tab’s name and the agent, not the plugin’s words twice', async ({ page }) => {
   const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'titled', cols: 100, rows: 30 })).terminal
-  const { box, v } = await openReply(page, tab, 'titled', 'Keep the **focus**.')
-  const reply = v.page.getByRole('article', { name: 'The reply' })
-  await expect(reply.locator('strong')).toHaveText('focus', { timeout: 15_000 })
+  const { box, v } = await openReply(page, tab, 'titled', 'A **title**.')
+  await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('title', { timeout: 15_000 })
   const ovl = page.locator('dialog.ovl').filter({ has: box })
   await expect(ovl.locator('.vh').first()).toContainText('titled')
   await expect(ovl.locator('.vh').first()).not.toContainText('Latest reply:')
+  await ovl.getByRole('button', { name: /^Close/ }).click()
+})
+
+test('a note added leaves the focus where the person put it: not on the reply', async ({ page }) => {
+  const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'focused', cols: 100, rows: 30 })).terminal
+  const { box, v } = await openReply(page, tab, 'focused', 'Keep the **focus**.')
+  const reply = v.page.getByRole('article', { name: 'The reply' })
+  await expect(reply.locator('strong')).toHaveText('focus', { timeout: 15_000 })
   await reply.locator('p').first().click({ clickCount: 3 })
   await v.page.getByRole('button', { name: 'Note', exact: true }).click()
   await v.page.getByRole('textbox', { name: 'Your note' }).fill('Mine.')
   await page.keyboard.press('Enter')
   await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
-  // The note box is gone; the page did not move the focus to the reply on its own.
   expect(await v.page.locator('body').evaluate(() => document.activeElement?.id ?? '')).not.toBe('reply')
-  await ovl.getByRole('button', { name: /^Close/ }).click()
+  await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: /^Close/ }).click()
+})
+
+test('a newer reply while the overlay is up: the page follows it, but not while a note is being written', async ({ page }) => {
+  const tab = (await owner.call('terminal.open', { project, launch: { kind: 'agent', agent: 'qa' }, title: 'following', cols: 100, rows: 30 })).terminal
+  const { box, v } = await openReply(page, tab, 'following', 'The **one**.')
+  const reply = v.page.getByRole('article', { name: 'The reply' })
+  await expect(reply.locator('strong')).toHaveText('one', { timeout: 15_000 })
+  // Turns typed from another window, so the overlay stays up here; one is over once the daemon told it busy, then
+  // waiting.
+  await owner.call('terminal.attach', { terminal: tab, cols: 100, rows: 30 })
+  const turn = async (text: string) => {
+    const seen: string[] = []
+    const off = owner.on('terminal.changed', (t) => {
+      if (t.terminal === tab && t.agent) seen.push(t.agent.status)
+    })
+    await owner.call('terminal.input', { terminal: tab, data: `reply ${text}\r` })
+    await expect.poll(() => seen.includes('busy') && seen.lastIndexOf('waiting') > seen.indexOf('busy'), { timeout: 15_000 }).toBe(true)
+    off()
+  }
+  await turn('The **two**.')
+  await expect(reply.locator('strong')).toHaveText('two', { timeout: 15_000 })
+  // Mid-note on a passage: the page stays where it is until the note box closes.
+  await reply.locator('p').first().click({ clickCount: 3 })
+  await v.page.getByRole('button', { name: 'Note', exact: true }).click()
+  await v.page.getByRole('textbox', { name: 'Your note' }).fill('Half a no')
+  await turn('The **three**.')
+  await expect(reply.locator('strong')).toHaveText('two')
+  await expect(v.page.getByRole('textbox', { name: 'Your note' })).toHaveValue('Half a no')
+  await v.page.getByRole('group', { name: 'New note' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(reply.locator('strong')).toHaveText('three', { timeout: 10_000 })
+  // Mid-note on the whole reply, too: until that text is added or cleared.
+  await v.page.getByRole('button', { name: 'Notes', exact: true }).click()
+  await v.page.getByRole('textbox', { name: /whole reply/i }).fill('Half')
+  await turn('The **four**.')
+  await expect(reply.locator('strong')).toHaveText('three')
+  await v.page.getByRole('textbox', { name: /whole reply/i }).fill('')
+  await expect(reply.locator('strong')).toHaveText('four', { timeout: 10_000 })
+  await page.locator('dialog.ovl').filter({ has: box }).getByRole('button', { name: /^Close/ }).click()
 })
 
 test('notes left on an earlier reply: the latest is shown, a line says how many wait, and Show it goes back to them', async ({ page }) => {

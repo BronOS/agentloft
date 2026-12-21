@@ -62,8 +62,9 @@ export class Notes {
 
   /**
    * The replies of a terminal that have notes, but the one under `except`: their turn, their time (the first note's,
-   * when the reply's own was not kept) and how many notes. The newest first.
-   * @returns {Promise<{ turnId: string, at: string, count: number }[]>}
+   * when the reply's own was not kept), how many notes, and whether the reply's text was kept to go back to. The newest
+   * first.
+   * @returns {Promise<{ turnId: string, at: string, count: number, kept: boolean }[]>}
    */
   earlier(project, terminal, except) {
     return this.#one(project, async () => {
@@ -76,7 +77,8 @@ export class Notes {
         const list = await this.#read(s, k)
         if (!list.length) continue
         const r = /** @type {any} */ ((await s.get(replyKey(k)))?.value)
-        out.push({ turnId: k.slice(prefix.length), at: typeof r?.at === 'string' ? r.at : list[0].at, count: list.length })
+        const kept = typeof r?.at === 'string'
+        out.push({ turnId: k.slice(prefix.length), at: kept ? r.at : list[0].at, count: list.length, kept })
       }
       return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     })

@@ -515,7 +515,7 @@ Deno.test({
     await settle()
     const now = await f.on.message({ get: true }, page)
     assert(now.turnId === 't2', JSON.stringify(now))
-    assert(JSON.stringify(now.unsent) === '[{"turnId":"t1","at":"2026-12-20T12:00:00Z","count":2}]', JSON.stringify(now.unsent))
+    assert(JSON.stringify(now.unsent) === '[{"turnId":"t1","at":"2026-12-20T12:00:00Z","count":2,"kept":true}]', JSON.stringify(now.unsent))
     assert((await f.on.message({ notes: 'get' }, page)).notes.length === 0, 'the latest has none')
     // Back to the earlier one: its text and notes, and a send says which reply they are about.
     const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
@@ -530,5 +530,31 @@ Deno.test({
     await settle()
     assert(posts.some((m) => JSON.stringify(m) === '{"unsent":[]}'), JSON.stringify(posts))
     await assertRejects(() => f.on.message({ get: 'earlier', turnId: 't1' }, page))
+  },
+})
+
+Deno.test({
+  name: 'a note added to a reply the page still shows, after a newer one came, keeps that reply for going back to',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    let latest = { markdown: 'first', at: '2026-12-20T12:00:00Z', turnId: 't1' }
+    const f = fakeCtx({ open: [{ placement: 'pl1', key: 'terminal-7' }], reply: () => latest })
+    await plugin.activate(f.ctx as never)
+    f.on.agents([claude])
+    await settle()
+    f.on.views([{ placement: 'pl1', post: () => Promise.resolve() }])
+    const page = { placement: 'pl1' }
+    await f.on.message({ get: true }, page)
+    // A newer reply comes while the person is mid-note: the page stays on the first one, and the note goes there.
+    latest = { markdown: 'second', at: '2026-12-20T12:09:00Z', turnId: 't2' }
+    f.on.agents([{ ...claude, status: 'busy' }])
+    f.on.agents([claude])
+    await settle()
+    await f.on.message({ notes: 'add', text: 'On the first.' }, page)
+    const now = await f.on.message({ get: true }, page)
+    assert(now.turnId === 't2' && now.unsent.length === 1, JSON.stringify(now))
+    const back = await f.on.message({ get: 'earlier', turnId: 't1' }, page)
+    assert(back.markdown === 'first', JSON.stringify(back))
   },
 })

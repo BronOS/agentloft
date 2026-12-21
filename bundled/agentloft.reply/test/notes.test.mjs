@@ -167,7 +167,7 @@ test('a noted reply keeps its text while it has notes, and the earlier ones of a
   await n.add('p1', noteKey(7, 't2'), { text: 'c' }, { markdown: 'two', at: '2026-12-20T12:02:00Z', turnId: 't2' })
   await n.add('p1', noteKey(8, 't9'), { text: 'other tab' }, { markdown: 'x', at: '2026-12-20T12:03:00Z', turnId: 't9' })
   assert.deepEqual(await n.reply('p1', noteKey(7, 't1')), r1)
-  assert.deepEqual(await n.earlier('p1', 7, noteKey(7, 't2')), [{ turnId: 't1', at: '2026-12-20T12:01:00Z', count: 2 }])
+  assert.deepEqual(await n.earlier('p1', 7, noteKey(7, 't2')), [{ turnId: 't1', at: '2026-12-20T12:01:00Z', count: 2, kept: true }])
   assert.deepEqual((await n.earlier('p1', 7)).map((e) => e.turnId), ['t2', 't1'])
   // The last note gone, its reply goes too.
   await n.remove('p1', noteKey(7, 't1'), { at: at(), text: 'a' })

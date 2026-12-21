@@ -192,9 +192,8 @@ export default definePlugin({
       if (!s) throw new AgentloftError('failed', 'No reply is shown here to note.')
       const list = await coded(() => {
         if (message.notes === 'add') {
-          // The reply noted is kept with its notes: the latest one, which a newer one will replace.
-          const latest = replies.kept.get(s.terminal)
-          const reply = latest?.turnId === s.turnId ? latest : undefined
+          // The reply noted is kept with its notes: a newer one will replace it as the latest.
+          const reply = replies.textOf(s.terminal, s.turnId)
           return notes.add(s.project, s.key, { quote: message.quote, pos: message.pos, text: message.text }, reply)
         }
         if (message.notes === 'remove') return notes.remove(s.project, s.key, message.note)

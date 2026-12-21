@@ -118,14 +118,18 @@ function setUnsent(list) {
   if (shown?.earlier) {
     $('callout-text').textContent = `An earlier reply, kept for its notes`
     act.textContent = 'Show the latest'
+    act.hidden = false
     box.hidden = false
     return
   }
   const u = unsent[0]
   box.hidden = !u
   if (!u) return
-  $('callout-text').textContent = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'} on the reply of ${time(u.at)}`
+  const many = `${u.count} unsent ${u.count === 1 ? 'note' : 'notes'}`
+  // A reply too long to keep beside its notes cannot be shown again: the line still says the notes are there.
+  $('callout-text').textContent = u.kept ? `${many} on the reply of ${time(u.at)}` : `${many} on an earlier reply too long to show again`
   act.textContent = 'Show it'
+  act.hidden = !u.kept
 }
 $('callout-act').addEventListener('click', () => {
   if (shown?.earlier) void load()
@@ -134,7 +138,7 @@ $('callout-act').addEventListener('click', () => {
 
 /** Whether the person is in the middle of something here: writing a note, or holding a selection in the reply. */
 function busy() {
-  if (!notebox.hidden) return true
+  if (!notebox.hidden || whole.value.trim()) return true
   const s = getSelection()
   return !!s && !s.isCollapsed && $('reply').contains(s.anchorNode)
 }
@@ -394,6 +398,7 @@ const wholeAdd = $('whole-add')
 whole.addEventListener('input', () => {
   wholeAdd.disabled = !whole.value.trim()
   counted(whole, $('whole-count'), 'The notes go with Send, then they are cleared.')
+  if (!whole.value.trim()) caughtUp()
 })
 async function addWhole() {
   const text = whole.value.trim()
@@ -405,6 +410,7 @@ async function addWhole() {
   whole.value = ''
   wholeAdd.disabled = true
   counted(whole, $('whole-count'), 'The notes go with Send, then they are cleared.')
+  caughtUp()
 }
 wholeAdd.addEventListener('click', () => void addWhole())
 enterAdds(whole, () => void addWhole())

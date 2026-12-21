@@ -20,6 +20,8 @@
 
 /** An agent in a turn: the adapter's reply for it comes once the turn ends. */
 const WORKING = new Set(['busy', 'needsYou'])
+/** Replies given to a terminal's pages that are kept for their notes, at most. */
+const TEXTS_MAX = 4
 
 export class Replies {
   /** @param {Io} io */
@@ -55,6 +57,16 @@ export class Replies {
      * and after it left, it is the one pages get. @type {Map<Id, Reply>}
      */
     this.kept = new Map()
+    /**
+     * The replies given to the pages of each terminal's views, by turn, the newest few: a page may still show one after
+     * a newer came (the person was mid-note), and a note on it keeps its text. @type {Map<Id, Map<string, Reply>>}
+     */
+    this.texts = new Map()
+  }
+
+  /** A reply a page of the terminal was given, by its turn. @returns {Reply | undefined} */
+  textOf(terminal, turnId) {
+    return this.texts.get(terminal)?.get(turnId) ?? (this.kept.get(terminal)?.turnId === turnId ? this.kept.get(terminal) : undefined)
   }
 
   /** @param {readonly Kind[]} kinds */
@@ -135,9 +147,12 @@ export class Replies {
     this.views.delete(placement)
     this.given.delete(placement)
     this.last.delete(placement)
-    if (t !== undefined && ![...this.views.values()].includes(t) && this.left.has(t)) {
-      this.left.delete(t)
-      this.kept.delete(t)
+    if (t !== undefined && ![...this.views.values()].includes(t)) {
+      this.texts.delete(t)
+      if (this.left.has(t)) {
+        this.left.delete(t)
+        this.kept.delete(t)
+      }
     }
   }
 
@@ -179,6 +194,11 @@ export class Replies {
     if (reply) {
       byWindow.set(String(client ?? ''), reply.turnId)
       this.last.set(placement, reply.turnId)
+      const texts = this.texts.get(t) ?? new Map()
+      this.texts.set(t, texts)
+      texts.delete(reply.turnId)
+      texts.set(reply.turnId, reply)
+      for (const old of texts.keys()) if (texts.size > TEXTS_MAX) texts.delete(old)
     } else {
       byWindow.delete(String(client ?? ''))
       this.last.delete(placement)
