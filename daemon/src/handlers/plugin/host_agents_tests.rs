@@ -45,6 +45,26 @@ fn a_plugin_sees_agents_only_where_it_is_on() {
     assert_eq!(projected[0].title, None, "a guest's act gets no title");
 }
 
+/// A tab started without a title is named by its adapter's label (as the + menu starts one): that is the adapter's
+/// word, not the person's, so no title is carried; a title the person gives is.
+#[test]
+fn an_agent_started_without_a_title_carries_none() {
+    let r = rig(false, Default::default(), Default::default());
+    let row = kept_row(AgentOrigin::Owner, Some("s-1"), 1, None);
+    let launch = crate::ports::Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
+    let label = crate::agents::start::adapter_of(&r.state, &PluginId(ADAPTER.into())).expect("the adapter").decl.label;
+    let new = NewTerminal::tab(&r.p, launch, Some(label.clone()), &Identity::LocalShell);
+    let id = match r.d.create_agent_terminal(new, row) {
+        Ok(crate::ports::Created::New(t)) => t.id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(r.state.tab(id).map(|t| t.title), Some(label), "the tab shows the adapter's label");
+    let projects = std::collections::BTreeSet::from([r.p.clone()]);
+    assert_eq!(super::summaries(&r.state, &projects, false)[0].title, None, "never the adapter's label");
+    r.d.update_terminal(id, crate::ports::TerminalChange { title: Some("webhooks".into()) }).unwrap();
+    assert_eq!(super::summaries(&r.state, &projects, false)[0].title.as_deref(), Some("webhooks"));
+}
+
 /// Each agent carries the title the person gave its tab, and a rename is seen: the watch's list is computed again on
 /// each tab change. A title the program (or its adapter) set, or the default, is never carried: a plugin may quote it.
 #[test]
