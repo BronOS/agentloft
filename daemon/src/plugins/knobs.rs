@@ -39,8 +39,6 @@ pub struct Knobs {
     pub bundled_roots: Option<Vec<std::path::PathBuf>>,
     /// The PATH an agent's program is found on, in place of the login shell's.
     pub login_path: Option<String>,
-    /// A resumed agent that exits within this long offers a new session.
-    pub resume_exit_ms: Option<u32>,
     /// How long an earlier run's program is waited for after it is killed, before a resume.
     pub kill_wait_ms: Option<u32>,
     /// An adapter's `trusted` deadline.
@@ -92,7 +90,7 @@ mod tests {
         let all = r#"{"idleMs":1,"backoffMs":[1,2,3],"stopGraceMs":1,"timerMinSeconds":1,"netAllow":["127.0.0.1:9"],
             "indexUrl":"http://127.0.0.1:9/i","denoPath":"/x/deno","heapMb":64,"silenceMs":1,"pingMs":1,"readyMs":1,
             "netNames":{"provider.test:443":"127.0.0.1:5000"},"noStatusMs":1,"hookMs":1,"bundledRoots":["/b"],
-            "loginPath":"/usr/bin","resumeExitMs":1,"killWaitMs":1,"trustedMs":1,"launchMs":1,"sendsPerMinute":2}"#;
+            "loginPath":"/usr/bin","killWaitMs":1,"trustedMs":1,"launchMs":1,"sendsPerMinute":2}"#;
         let k = Knobs::parse(all).unwrap();
         assert_eq!(k.backoff_ms, Some([1, 2, 3]));
         assert_eq!((k.sends_per_minute, k.bundled_roots.as_deref()), (Some(2), Some(&["/b".into()][..])));

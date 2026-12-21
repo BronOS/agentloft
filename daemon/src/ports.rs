@@ -746,10 +746,6 @@ pub trait LiveStatus: Send + Sync {
     fn agent_note(&self, _id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
         None
     }
-    /// Whether an agent's tab offers "Start a new session" first: its resumed run ended at once.
-    fn fresh_offer(&self, _id: TerminalId) -> bool {
-        false
-    }
     /// The terminal left the main area: every guest watching it stops at once. Called under the emit mutex, never
     /// under the model lock.
     fn cut_guests(&self, id: TerminalId);

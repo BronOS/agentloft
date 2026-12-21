@@ -29,8 +29,6 @@ pub const LAUNCH_WAIT: Duration = Duration::from_millis(agentloft_protocol::AGEN
 pub const TRUSTED_WAIT: Duration = Duration::from_millis(agentloft_protocol::AGENT_TRUSTED_MS as u64);
 /// How long an earlier run still alive at a resume is given to end, once told to.
 pub const KILL_WAIT: Duration = Duration::from_secs(5);
-/// A resumed run that ends within this offers a new session first.
-pub const FRESH_WINDOW: Duration = Duration::from_secs(10);
 /// The most a whole start takes, as its caller waits for it.
 pub const START_CALL: Duration = Duration::from_secs(15);
 
@@ -527,11 +525,6 @@ pub async fn start_run(
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;
-    if resume.is_some() {
-        // Before its exit is watched, so a run that ends at once is seen.
-        let window = state.plugins.knobs.resume_exit_ms.map_or(FRESH_WINDOW, |ms| Duration::from_millis(ms.into()));
-        state.resumes.resumed(id, run, window);
-    }
     row.leader = leader_of(&live);
     // The status hears of the run before its exit is watched (`register`), so a run that ends at once is seen ended.
     let claim = row.claim();
@@ -550,11 +543,10 @@ pub async fn start_run(
     Ok(())
 }
 
-/// The runs that resumed a session, and whether one ended within moments of its start: then "Start a new session"
-/// is offered first (the session may be what fails).
+/// What core keeps of a tab's starts beside its record: why the last Run again started nothing, and which tabs are
+/// starting now.
 #[derive(Default)]
 pub struct Resumes {
-    inner: std::sync::Mutex<std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>>,
     /// Why a Run again of a tab whose run had ended started nothing: shown beside that ended run until one starts.
     failed: std::sync::Mutex<std::collections::HashMap<TerminalId, agentloft_protocol::AgentNote>>,
     /// The tabs a Run again is starting now: one at a time each.
@@ -574,34 +566,8 @@ impl Drop for Starting<'_> {
 }
 
 impl Resumes {
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<TerminalId, (u32, std::time::Instant, bool)>> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Run `run` of `id` resumed a session; an exit within `window` offers a new one.
-    pub fn resumed(&self, id: TerminalId, run: u32, window: Duration) {
-        self.lock().insert(id, (run, std::time::Instant::now() + window, false));
-    }
-
-    /// Run `run` of `id` ended.
-    pub fn exited(&self, id: TerminalId, run: u32) {
-        if let Some((r, until, fresh)) = self.lock().get_mut(&id)
-            && *r == run
-        {
-            *fresh = std::time::Instant::now() <= *until;
-        }
-    }
-
-    /// Whether `id`'s last run was a resume that ended at once.
-    pub fn fresh(&self, id: TerminalId) -> bool {
-        self.lock().get(&id).is_some_and(|(_, _, fresh)| *fresh)
-    }
-
     /// A new run of `id` starts, or the tab closes.
     pub fn forget(&self, id: TerminalId) {
-        self.lock().remove(&id);
         self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
     }
 

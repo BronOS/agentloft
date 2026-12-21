@@ -337,10 +337,6 @@ impl LiveStatus for LiveRegistry {
         dormant.or_else(|| self.resumes.note(id))
     }
 
-    fn fresh_offer(&self, id: TerminalId) -> bool {
-        self.resumes.fresh(id)
-    }
-
     fn cut_guests(&self, id: TerminalId) {
         let live = self.terminals.lock().expect("terminals lock").get(&id).cloned();
         if let Some(live) = live {
@@ -805,16 +801,15 @@ impl State {
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
-        let (agents, resumes) = (self.agents.clone(), self.resumes.clone());
+        let agents = self.agents.clone();
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
             let id = live.id;
             // This run's token, whether or not a newer run holds the tab by now: that one has its own.
             tokens.forget(id, live.run);
-            // An agent's run ended: its status, and a resume that ended at once offers a new session.
+            // An agent's run ended: its status.
             agents.ended(id, live.run);
-            resumes.exited(id, live.run);
             // A close had begun: its end tells the clients (`finish_close`), once.
             if live.is_closing() {
                 return;
