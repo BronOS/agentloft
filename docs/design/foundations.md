@@ -258,10 +258,12 @@ keep running as `unknown` and their queued texts drop.
 
 **The send gate** (core, one pure function, one locked step per tab): delivery only at the adapter's `waiting`, with the
 gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste (CR in the text becomes LF), then
-the send's typed line if it has one, on its own after a blank line that ends the paste (a view's Send to agent only: one line of at most 200 characters, no control or
-format character, no `@`, no leading space or refused sign; a view's button types the line it declared with its
-send default, the one the window showed; ADR 0040), then one Enter, in one write (with a typed line, the Enter alone
-50 ms after it, queued with it so nothing lands between); then core's `busy`. The gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
+the send's typed line if it has one, on its own after a blank line that ends the paste (a view's Send to agent only: one
+line of at most 200 characters, no control or format character, no `@`, no leading space or refused sign; a view's
+button types the line it declared with its send default, the one the window showed; ADR 0040), then one Enter: in the
+same write as the paste, or, with a typed line, alone once the agent's output shows it read the paste and the line and
+has been quiet for 50 ms (at most 1 s after them), queued with them so nothing lands between; then core's `busy`. The
+gate re-arms only when the adapter reports `busy` then `waiting`, so one delivery per
 turn. After the person's own submit in the agent's terminal (Enter, or a paste holding a newline) the gate delivers
 nothing until a turn begun after it has ended (an adapter `busy` whose hook arrived after the submit, then a `waiting`),
 or, when none begins, until 3 s after the submit or a later `waiting`; a report of an earlier turn never ends it (ADR

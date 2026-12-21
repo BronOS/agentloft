@@ -164,7 +164,7 @@ pub fn delivery(text: &str, typed: Option<&str>) -> Vec<Vec<u8>> {
     }
     out.extend_from_slice(typed.as_bytes());
     // Claude Code's input takes the keys after a paste's end, in one read, as typed text, a CR in them as a newline:
-    // the Enter goes alone, after a pause (`ENTER_PAUSE`).
+    // the Enter goes alone, once the CLI has read the rest (`ENTER_WAIT`).
     vec![out, b"\r".to_vec()]
 }
 
@@ -173,8 +173,10 @@ pub fn paste(text: &str) -> Vec<u8> {
     delivery(text, None).concat()
 }
 
-/// Between a delivery's paste and typed line and its Enter, so the CLI reads the Enter as a key of its own.
-pub const ENTER_PAUSE: Duration = Duration::from_millis(50);
+/// Before a delivery's Enter, so the CLI reads it as a key of its own: its output shows it read the paste and the
+/// typed line, then 50 ms with none (it settled); at most 1 s after them, when it shows nothing (it is not reading).
+pub const ENTER_WAIT: crate::terminal::AfterOutput =
+    crate::terminal::AfterOutput { quiet: Duration::from_millis(50), cap: Duration::from_secs(1) };
 
 /// The person's input as the draft bit reads it, chunk after chunk. Text and a paste set the draft; Enter and Ctrl-C
 /// clear it; a key that inserts nothing (Esc, an arrow, a function key, backspace, Ctrl-U, another control, Alt with a
@@ -395,9 +397,14 @@ pub struct AgentLine {
 
 /// The terminal side of a delivery.
 pub trait Line: Send + Sync {
-    /// Writes `writes`, in order and `pause` apart, when `ok` says so of what the terminal shows, in one step under the
-    /// viewers lock: no key of the person's lands between them, and the caller does not wait for the pause.
-    fn deliver(&self, writes: &[Vec<u8>], pause: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy>;
+    /// Writes `writes` in order, each after the first as `wait` says, when `ok` says so of what the terminal shows, in
+    /// one step under the viewers lock: no key of the person's lands between them, and the caller does not wait.
+    fn deliver(
+        &self,
+        writes: &[Vec<u8>],
+        wait: crate::terminal::AfterOutput,
+        ok: &mut dyn FnMut(&GateView) -> bool,
+    ) -> Result<(), Busy>;
     /// Signalled when the person's draft changes.
     fn draft_changed(&self) -> Arc<tokio::sync::Notify>;
     /// Whether the agent needs the person (a permission prompt, a question): what they type then answers it and makes
@@ -913,7 +920,7 @@ impl Gate {
                     };
                     v.bracketed_paste && !v.draft && !turn
                 };
-                if agent.line.deliver(&bytes, ENTER_PAUSE, &mut { ok }).is_ok() {
+                if agent.line.deliver(&bytes, ENTER_WAIT, &mut { ok }).is_ok() {
                     let sent = t.queue.pop_front().expect("a front");
                     self.set_count(id, t.queue.len());
                     (t.armed, t.busy_seen) = (false, false);

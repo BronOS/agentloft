@@ -35,7 +35,12 @@ impl FakeLine {
 }
 
 impl Line for FakeLine {
-    fn deliver(&self, writes: &[Vec<u8>], _: Duration, ok: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+    fn deliver(
+        &self,
+        writes: &[Vec<u8>],
+        _: crate::terminal::AfterOutput,
+        ok: &mut dyn FnMut(&GateView) -> bool,
+    ) -> Result<(), Busy> {
         let view = GateView {
             bracketed_paste: self.paste.load(Ordering::SeqCst),
             draft: self.draft.load(Ordering::SeqCst),
@@ -1302,7 +1307,12 @@ struct HeldLine {
 }
 
 impl Line for HeldLine {
-    fn deliver(&self, _: &[Vec<u8>], _: Duration, _: &mut dyn FnMut(&GateView) -> bool) -> Result<(), Busy> {
+    fn deliver(
+        &self,
+        _: &[Vec<u8>],
+        _: crate::terminal::AfterOutput,
+        _: &mut dyn FnMut(&GateView) -> bool,
+    ) -> Result<(), Busy> {
         self.entered.wait();
         self.release.wait();
         Ok(())

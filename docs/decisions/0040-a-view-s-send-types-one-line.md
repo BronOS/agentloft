@@ -12,12 +12,15 @@ instructions" label around them said the same. Typing the whole text instead is 
 
 ## Decision
 - **One typed line.** A send may carry `typed`, one line the gate types after the pasted text and before its Enter,
-  under the viewers lock after the draft check: the paste and the line in one write, then the Enter alone 50 ms later,
-  both queued together on the terminal's input, whose own writer waits the 50 ms, so no key of the person's lands
-  between them and no caller waits. Claude Code reads the keys after a
-  paste's end in one read as typed text, a CR among them as a newline, so an Enter in the same write is not submitted. The paste then ends with a blank line (added unless the
-  text ends so), so the line starts on its own instead of running on from the text's last line. The agent reads the line as the person's own words and
-  the paste as what it refers to ("These are my notes on the reply above; please address each one.").
+  under the viewers lock after the draft check. The paste ends with a blank line (added unless the text ends so), so
+  the line starts on its own instead of running on from the text's last line. The agent reads the line as the person's
+  own words and the paste as what it refers to ("These are my notes on the reply above; please address each one.").
+- **The Enter goes alone, once the agent has read the rest.** Claude Code reads the keys after a paste's end, in one
+  read, as typed text, and a CR among them as a newline: an Enter that reaches it with the line is not submitted. So
+  the paste and the line go in one write, and the Enter in another, after the agent's output shows it read them (it
+  redraws its prompt) and has then been quiet for 50 ms; at most 1 s after them, when it shows nothing (it is not
+  reading). Both are queued together on the terminal's input, whose own writer does the waiting: no key of the
+  person's lands between them, and no caller waits.
 - **Only a view's Send to agent.** The line comes from the page's `sendToAgent` or the backend's `onSendText` answer,
   and the person sees it in the popover before Send. `agents.send` takes it only with a placement; `host.agents.send`
   refuses it (bad params), so a backend never speaks as the person unseen. A line the backend gave is kept with the
@@ -25,8 +28,8 @@ instructions" label around them said the same. Typing the whole text instead is 
   (bad params otherwise), so a client cannot type a line the backend never gave.
 - **The button's direct press.** A view declares the line its send button types with its send default
   (`sendTo.typed`, at the open, a keyed re-open or `setSendTo`), checked then on the rules below and at most 100
-  characters, so the caption shows it whole in two lines (bad params); the window shows it beside the button. A direct press names the line the window showed (`agents.sendText` with
-  `press`): the daemon types the line it holds for that placement, refuses the press (`changed`, nothing sent) when
+  characters, so the caption shows it whole in two lines (bad params); the window shows it beside the button. A
+  direct press names the line the window showed (`agents.sendText` with `press`): the daemon types the line it holds for that placement, refuses the press (`changed`, nothing sent) when
   the two differ, and fails it when the backend's `onSendText` answer gives another line; with no declared line a
   press types none. The picker keeps the backend's line as above.
 - **The line's rules.** One line of at most 200 characters, counted as characters and never cut; no C0, DEL or C1
@@ -50,5 +53,6 @@ queue's preview shows the text only. Tests: `a_typed_line_goes_after_the_paste_t
 (`daemon/src/agents/gate_tests.rs`), `a_send_text_answer_s_typed_line_is_checked_before_the_picker` (`send_tests.rs`),
 `a_press_types_the_declared_line_the_window_showed`, `a_press_s_line_is_not_the_backend_s_to_change` (`send_tests.rs`),
 `a_send_default_names_only_what_its_plugin_may_send_to` (`host_views_tests.rs`),
-`a_backend_s_send_carries_no_typed_line` (`router.rs`), `a_typed_line_goes_in_after_the_paste_before_the_enter`
+`a_backend_s_send_carries_no_typed_line` (`router.rs`), `the_next_part_waits_for_the_program_to_read_and_settle`
+(`daemon/src/terminal/tests.rs`), `a_slow_reader_still_gets_its_enter_alone` (`daemon/tests/agents_deliver.rs`), `a_typed_line_goes_in_after_the_paste_before_the_enter`
 (`daemon/tests/agents_deliver.rs`), and the SDK's view and deno-host tests.
