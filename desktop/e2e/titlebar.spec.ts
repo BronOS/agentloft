@@ -86,6 +86,23 @@ test('the title row is the window’s title bar on macOS, and its buttons click'
     await w.keyboard.press('Escape')
     await row.getByRole('button', { name: 'Share' }).click()
     await expect(w.getByRole('dialog')).toBeVisible()
+    await w.keyboard.press('Escape')
+
+    if (mac) {
+      // An overlay that fills the window keeps the title row clear: its header, and the ✕ at its left, are never under
+      // the window buttons (which take the clicks there, whatever the page draws).
+      const o = await shell(sb)
+      await o.call('overlay.open', { project: p.id, launch: { kind: 'shell' }, title: 'Over', size: 100, cols: 100, rows: 30 })
+      o.close()
+      const header = w.locator('dialog.ovl[open] > .fh')
+      await expect(header).toBeVisible()
+      const fh = (await header.boundingBox())!
+      const top = (await row.boundingBox())!
+      expect(fh.y).toBeGreaterThanOrEqual(top.y + top.height)
+      const x = (await header.getByRole('button', { name: /^Close/ }).first().boundingBox())!
+      expect(x.y).toBeGreaterThanOrEqual(top.height)
+      expect(fh.y + fh.height).toBeLessThanOrEqual(800)
+    }
     await app.close()
   } finally {
     d.stdin?.end()
