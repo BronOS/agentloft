@@ -218,8 +218,10 @@ await view.setSendTo(null) // no default: the button goes
 - `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model or
   the agent's own default) in the view's project. When that tab has closed, the button opens the picker instead.
 - `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
-  the notes (`{ quote?, text }`) numbered inside a fence no note can close. It refuses no notes or an empty one
-  (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
+  the notes (`{ quote?, text }`) numbered inside a fence no note can close. Control characters other than tab and
+  newline (a terminal's colour codes in a copied passage, say) are taken out of every part, so the gate never refuses
+  the text for one. It refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason
+  `tooBig`), as the gate would.
 
 ## Writing an adapter
 
