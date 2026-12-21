@@ -232,7 +232,7 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         _ => None,
     };
     let offered = |a: &str| a == "qa";
-    let tab = |n| SendTo::Terminal { terminal: TerminalId(n) };
+    let tab = |n| SendTo::Terminal(TerminalId(n));
     let new = |a: &str, m: Option<&str>| SendTo::NewTab { agent: a.into(), model: m.map(String::from) };
     let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered);
     for ok in [tab(1), new("qa", None), new("qa", Some("qa-model-b"))] {
@@ -273,10 +273,8 @@ async fn host_views_open_checks_the_send_default_first() {
     let mut may = rights();
     may.protocol.insert(ProtocolRight::AgentsSend);
     let r = rig_with(Default::default(), may);
-    for (to, why) in [
-        (json!({"terminal": {"terminal": 99}}), "not an agent tab"),
-        (json!({"newTab": {"agent": "qa"}}), "no adapter"),
-    ] {
+    for (to, why) in [(json!({"terminal": 99}), "not an agent tab"), (json!({"newTab": {"agent": "qa"}}), "no adapter")]
+    {
         let e = r.call("host.views.open", open(to.clone())).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::BadParams, "{to}");
         assert!(e.message.contains(why), "{to}: {}", e.message);

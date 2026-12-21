@@ -7,11 +7,13 @@ import type { From } from './from.ts'
 export type * from './ctx.ts'
 export type * from './from.ts'
 export type * from './handles.ts'
+export type * from './notes.ts'
 export type * from './services.ts'
 export type * from './well-known.ts'
 export { AgentloftError } from './errors.ts'
 export type { AgentloftErrorInit, ErrorCode } from './errors.ts'
 export { WELL_KNOWN_SERVICES } from './well-known.ts'
+export { composeNotes } from './notes.ts'
 
 /**
  * Why the plugin is stopping.

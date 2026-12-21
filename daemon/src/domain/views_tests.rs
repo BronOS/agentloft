@@ -125,7 +125,7 @@ fn a_placement_and_its_leaf_survive_a_reopen() {
 fn a_send_default_lives_as_long_as_its_placement() {
     let data = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let tab = SendTo::Terminal { terminal: TerminalId(7) };
+    let tab = SendTo::Terminal(TerminalId(7));
     let new_tab = SendTo::NewTab { agent: "qa".into(), model: Some("m".into()) };
     let set = |to| PlacementChange { send_to: Some(to), ..Default::default() };
     let (p, id, later);

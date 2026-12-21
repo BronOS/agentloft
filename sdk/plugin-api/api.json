@@ -1201,6 +1201,32 @@
         }
       }
     },
+    "ComposeNotesInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "about": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "intro": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "notes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly Note[]"
+        }
+      }
+    },
     "Ctx": {
       "kind": "interface",
       "typeParams": "",
@@ -2665,6 +2691,26 @@
         }
       }
     },
+    "Note": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "quote": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
     "NoticeLevel": {
       "kind": "type",
       "typeParams": "",
@@ -3651,6 +3697,16 @@
           "type": "PlacementId"
         }
       }
+    },
+    "SendTo": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "{ readonly terminal: TerminalId } | { readonly newTab: { readonly agent: string; readonly model?: string } }",
+      "union": [
+        "{ readonly terminal: TerminalId }",
+        "{ readonly newTab: { readonly agent: string; readonly model?: string } }"
+      ],
+      "open": false
     },
     "ServiceAvailability": {
       "kind": "interface",
@@ -5019,6 +5075,30 @@
             }
           ]
         },
+        "setSendTo": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "to: SendTo | null",
+                  "type": "SendTo | null",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "setTitle": {
           "kind": "method",
           "optional": false,
@@ -5185,6 +5265,12 @@
           "optional": true,
           "readonly": true,
           "type": "Json"
+        },
+        "sendTo": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "SendTo"
         },
         "size": {
           "kind": "property",
@@ -5411,6 +5497,23 @@
           "type": "boolean"
         }
       }
+    },
+    "composeNotes": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "input: ComposeNotesInput",
+              "type": "ComposeNotesInput",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string"
+        }
+      ]
     },
     "definePlugin": {
       "kind": "function",

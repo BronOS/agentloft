@@ -12,6 +12,7 @@ import type {
   ChildStatus,
   Json,
   Registration,
+  SendTo,
   TerminalHandle,
   ViewHandle,
   ViewHost,
@@ -312,6 +313,8 @@ export interface ViewOpenOptions extends ProjectOptions {
   readonly overlay?: ViewOverlay
   /** An overlay's size, in percent of the window. */
   readonly size?: number
+  /** Where the view's notes go by default: its header's send button sends there. Needs `agents.send`. */
+  readonly sendTo?: SendTo
 }
 
 /**

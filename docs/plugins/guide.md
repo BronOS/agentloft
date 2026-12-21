@@ -202,6 +202,25 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).
 
+### Send a page's notes
+
+A view can name where its notes go by default. Its frame's header then shows a send button: the person's press sends
+the text the backend gives for it.
+
+```ts
+import { composeNotes } from 'agentloft:plugin'
+
+const view = await ctx.views.open({ view: 'notes', host: 'overlay', sendTo: { terminal } }) // or { newTab: { agent } }
+ctx.views.onSendText('notes', () => composeNotes({ about: 'About: the latest reply', notes: kept }))
+await view.setSendTo(null) // no default: the button goes
+```
+
+- `sendTo` needs `agents.send`. It is the agent tab the view came from, or a new tab of an agent (with a model or
+  the agent's own default) in the view's project. When that tab has closed, the button opens the picker instead.
+- `composeNotes({ about, intro?, notes })` gives the one shape a person's notes go in: the about line, an intro, then
+  the notes (`{ quote?, text }`) numbered inside a fence no note can close. It refuses no notes or an empty one
+  (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
+
 ## Writing an adapter
 
 An adapter is an app-scoped plugin that tells agentloft how to start one coding agent's CLI and what its hooks mean.
