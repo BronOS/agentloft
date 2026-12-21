@@ -259,6 +259,21 @@ describe('a view frame', () => {
     port2.close()
   })
 
+  it('a page that gave up on its ask to send to an agent (its deadline passed) takes the ask back from the window', async () => {
+    const signals: (AbortSignal | undefined)[] = []
+    const v = await mount({ onSendToAgent: (_, signal) => (signals.push(signal), new Promise(() => {})) }, attached())
+    const port = await handshake(v.iframe()!)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 9, act: { kind: 'sendToAgent', text: 'hi' } })
+    await act(async () => void (await vi.waitFor(() => expect(signals).toHaveLength(1))))
+    expect(signals[0]!.aborted).toBe(false)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'cancel', id: 9 })
+    await act(async () => void (await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true))))
+    port.close()
+    v.unmount()
+  })
+
   it('an ask to send a text past what the daemon takes is answered limited at once: no popover, no wait', async () => {
     const asked: unknown[] = []
     const v = await mount({ onSendToAgent: async (ask) => (asked.push(ask), null) }, attached())

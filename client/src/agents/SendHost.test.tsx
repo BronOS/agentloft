@@ -62,7 +62,7 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
   }
   const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], actions: null } as never)
   const value = { session, model, look: { theme: 'hearth', scheme: 'light' }, guest: false } as unknown as AppContext
-  let ask: ((placement: number, plugin: string, a: { text?: string; to?: number }) => Promise<unknown>) | null = null
+  let ask: ((placement: number, plugin: string, a: { text?: string; to?: number }, signal?: AbortSignal) => Promise<unknown>) | null = null
   let split: SplitSend | null = null
   function Grab() {
     ask = useContext(SendToAgent)
@@ -79,7 +79,9 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
     </App.Provider>,
   )
   const emit = (topic: string, d: unknown) => act(() => handlers.get(topic)?.(d))
-  return { calls, settles, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a), split: () => split! }
+  return { calls, settles, emit, handlers, ask: (p: number, a: { text?: string; to?: number }) => ask!(p, 'Mail', a),
+    askWith: (p: number, a: { text?: string; to?: number }, signal: AbortSignal) => ask!(p, 'Mail', a, signal),
+    split: () => split! }
 }
 const flush = () => act(async () => {})
 const arm = () => act(() => void vi.advanceTimersByTime(1000))
@@ -677,6 +679,44 @@ describe('what a page may ask', () => {
     await flush()
     expect(r.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 42 } })
     expect(screen.getByRole('status').textContent).toContain('Refused')
+  })
+
+  it('an ask the page gave up on (its deadline passed) closes, cancels the minted text, and a click there sends nothing', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's9' }, 'agents.send': { send: 's9' } })
+    const gaveUp = new AbortController()
+    let heard: unknown = 'nothing'
+    act(() => void r.askWith(7, {}, gaveUp.signal).then((e) => (heard = e)))
+    await flush()
+    arm()
+    const send = screen.getByRole('button', { name: /^Send to/ })
+    await act(async () => gaveUp.abort())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(heard).toEqual({ code: 'cancelled' })
+    expect(r.calls.at(-1)).toEqual({ method: 'agents.cancel', params: { send: 's9' } })
+    await act(async () => fireEvent.click(send))
+    expect(r.calls.filter((c) => c.method === 'agents.send')).toEqual([])
+  })
+
+  it('an ask the page gave up on after its Send changes nothing: the text went', async () => {
+    const r = rig({ 'agents.send': { send: 's1' } })
+    const gaveUp = new AbortController()
+    act(() => void r.askWith(7, { text: 'hello', to: 3 }, gaveUp.signal))
+    arm()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send to rate limiter' })))
+    await act(async () => gaveUp.abort())
+    expect(r.calls.filter((c) => c.method === 'agents.cancel')).toEqual([])
+    expect(screen.getByRole('status').textContent).toContain('Waiting: rate limiter is working')
+  })
+
+  it('an ask whose page had already given up opens nothing', async () => {
+    const r = rig({ 'agents.sendText': { text: 'notes', send: 's9' } })
+    const gaveUp = new AbortController()
+    gaveUp.abort()
+    let heard: unknown = 'nothing'
+    await act(async () => void r.askWith(7, {}, gaveUp.signal).then((e) => (heard = e)))
+    expect(heard).toEqual({ code: 'cancelled' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(r.calls).toEqual([])
   })
 
   it('an ask closed while the backend is still giving its text cancels the text when it comes', async () => {

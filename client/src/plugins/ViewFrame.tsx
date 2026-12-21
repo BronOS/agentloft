@@ -65,7 +65,8 @@ export interface ViewFrameProps {
   guest?: boolean
   /** The page asks to send a text to an agent: the window shows its popover, and the page hears how it ended (null:
    * sent). The page's `to` only preselects an agent there. */
-  onSendToAgent?: (ask: { text?: string; to?: number }) => Promise<{ code: string; reason?: string } | null>
+  /** `signal` aborts when the page gives up on the ask: the window takes it back. */
+  onSendToAgent?: (ask: { text?: string; to?: number }, signal: AbortSignal) => Promise<{ code: string; reason?: string } | null>
   handle?: (h: FrameHandle | null) => void
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
@@ -144,6 +145,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       if (e.target !== el) spent = false
     }
     document.addEventListener('focusin', onFocusIn, true)
+    /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
+    const asks = new Map<number, AbortController>()
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
@@ -191,6 +194,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'refused':
             ch.send({ t: 'done', id: m.id, error: m.error })
             return
+          case 'cancel':
+            // Past its deadline the page has said the ask failed: the window must not still send it.
+            asks.get(m.id)?.abort()
+            asks.delete(m.id)
+            return
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
@@ -198,7 +206,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
               // Not an effect the daemon rules on: core's popover asks the person, who picks the agent and sends.
               const { kind: _, ...ask } = m.act
               if (!q.onSendToAgent) return answer({ code: 'unavailable', reason: 'notBuilt' })
-              q.onSendToAgent(ask).then(answer, () => answer({ code: 'cancelled' }))
+              const ac = new AbortController()
+              asks.set(m.id, ac)
+              const end = () => void (asks.get(m.id) === ac && asks.delete(m.id))
+              q.onSendToAgent(ask, ac.signal).then(
+                (e) => (end(), answer(e)),
+                () => (end(), answer({ code: 'cancelled' })),
+              )
               return
             }
             // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the

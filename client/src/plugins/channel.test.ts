@@ -137,6 +137,12 @@ describe('what a page sends', () => {
     r.ch.close()
   })
 
+  it('reads a page’s word that it gave up on an act, by the act’s id', () => {
+    expect(readPage({ t: 'cancel', id: 6 })).toEqual({ t: 'cancel', id: 6 })
+    expect(readPage({ t: 'cancel', id: -1 })).toBeNull()
+    expect(readPage({ t: 'cancel' })).toBeNull()
+  })
+
   it('reads a page’s ask to send a text to an agent: its text and the agent it suggests, both optional', () => {
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent' } })
     expect(readPage({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })).toEqual({ t: 'act', id: 3, act: { kind: 'sendToAgent', text: 'hi', to: 12 } })
