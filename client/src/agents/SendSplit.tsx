@@ -3,7 +3,7 @@
 // tab gone, the main part opens the picker with nothing checked: a press never sends somewhere the person did not see.
 
 import type { SendTo } from '@agentloft/sdk/protocol.gen.ts'
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AgentMark, Icon } from '../ui/kit.tsx'
 import { SendSplit } from './SendHost.tsx'
 import { nameOf } from './SendPanel.tsx'
@@ -52,73 +52,36 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
   )
 }
 
-const hasAnchor = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area: block-end')
-
 /**
- * The line a press types after the text, beside the button: 'Sends with: "…"'. Cut to fit the header, with the cut in
- * sight (an ellipsis before the closing quote); a click opens the whole line under it. The press carries this line.
+ * The line a press types after the text, beside the button: 'Sends with: "…"', whole and never cut, wrapping to at
+ * most two lines (a declared line is at most 100 characters). Its narrowest is set so that two lines always hold it;
+ * the header's other words give way first. The press carries this line.
  */
 function LineCaption({ line }: { line: string }): ReactNode {
-  const id = useId()
-  const anchor = `--sw${id.replace(/[^a-zA-Z0-9]/g, '')}`
-  const button = useRef<HTMLButtonElement>(null)
-  const full = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
-  /** Open when the button was pressed: the press light-dismisses it, and the click must leave it closed. */
-  const openAtPress = useRef(false)
-  useEffect(() => {
-    const b = button.current
-    const f = full.current
-    if (!b || !f) return
-    b.style.setProperty('anchor-name', anchor)
-    f.style.setProperty('position-anchor', anchor)
-    const onToggle = (e: Event) => {
-      const now = (e as ToggleEvent).newState === 'open'
-      setOpen(now)
-      if (now && !hasAnchor) under(b, f)
-    }
-    f.addEventListener('toggle', onToggle)
-    return () => f.removeEventListener('toggle', onToggle)
-  }, [anchor])
-  useEffect(() => {
-    const f = full.current
-    if (!f || typeof f.showPopover !== 'function') return
-    const shown = f.matches(':popover-open')
-    if (open && !shown) f.showPopover()
-    else if (!open && shown) f.hidePopover()
-  }, [open])
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) el.style.minWidth = `${twoLines(el, `Sends with: “${line}”`)}px`
+  }, [line])
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className="sendwith"
-        // The visible words, whole: the cut is only drawn.
-        aria-label={`Sends with: “${line}”`}
-        aria-expanded={open}
-        aria-controls={id}
-        onPointerDown={() => (openAtPress.current = open)}
-        onClick={() => {
-          const was = openAtPress.current
-          openAtPress.current = false
-          setOpen(!(open || was))
-        }}
-      >
-        Sends with: “<span className="ln">{line}</span>”
-      </button>
-      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a note on the button beside it, not an aside */}
-      <div ref={full} id={id} popover="auto" role="note" aria-label="The line Send to types" className="al-menu sendwith-full">
-        {line}
-      </div>
-    </>
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a note on the button beside it, not an aside
+    <span ref={ref} className="sendwith" role="note" aria-label="The line Send to types after the text">
+      Sends with: “{line}”
+    </span>
   )
 }
 
-/** Without CSS anchor positioning: the whole line under its caption, kept in the window. */
-function under(b: HTMLElement, f: HTMLElement): void {
-  const r = b.getBoundingClientRect()
-  const m = f.getBoundingClientRect()
-  const left = Math.max(8, Math.min(r.left, innerWidth - m.width - 8))
-  const top = Math.max(8, Math.min(r.bottom + 6, innerHeight - m.height - 8))
-  Object.assign(f.style, { position: 'fixed', inset: 'auto', margin: '0', left: `${left}px`, top: `${top}px` })
+/** The narrowest width at which `text` fits in two lines in `el`'s font: the best place to break it, measured. Without
+ * a canvas (tests), by characters, each as wide as a capital M. */
+function twoLines(el: HTMLElement, text: string): number {
+  const style = getComputedStyle(el)
+  const pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) + 2
+  const words = text.split(' ')
+  const ctx = typeof document !== 'undefined' ? document.createElement('canvas').getContext?.('2d') : null
+  const em = parseFloat(style.fontSize) || 11
+  if (ctx) ctx.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  const w = (t: string) => (ctx ? ctx.measureText(t).width : t.length * em)
+  let best = w(text)
+  for (let k = 1; k < words.length; k++) best = Math.min(best, Math.max(w(words.slice(0, k).join(' ')), w(words.slice(k).join(' '))))
+  return Math.ceil(best) + pad
 }
