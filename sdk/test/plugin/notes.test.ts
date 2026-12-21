@@ -51,6 +51,19 @@ describe('composeNotes', () => {
     assert.equal(lines.at(-1), BT.repeat(6))
   })
 
+  it("fences longer than any backtick run in the about line and the intro, which open no fence of their own", T, () => {
+    const about = 'Re: ' + BT.repeat(4) + ' build log'
+    const text = composeNotes({ about: BT.repeat(4) + 'js subject', intro: '~~~ intro\n' + BT.repeat(3), notes: [{ text: 'x' }] })
+    const lines = text.split('\n')
+    assert.equal(lines[0], '\\' + BT.repeat(4) + 'js subject', 'a subject line that would open a fence is escaped')
+    assert.deepEqual(lines.slice(2, 4), ['\\~~~ intro', '\\' + BT.repeat(3)])
+    assert.equal(lines.at(-1), BT.repeat(5), 'longer than the four in the subject')
+    assert.equal(lines.filter((l) => l === BT.repeat(5)).length, 2, 'only the notes are fenced')
+    const mid = composeNotes({ about, notes: [{ text: 'x' }] }).split('\n')
+    assert.equal(mid[0], about, 'backticks inside a line stay as they are')
+    assert.equal(mid.at(-1), BT.repeat(5))
+  })
+
   it('keeps a note over several lines, indented under its number', T, () => {
     const notes = Array.from({ length: 10 }, (_, i) => ({ text: i === 9 ? 'one\r\ntwo' : 'n' }))
     const lines = composeNotes({ about: 'a', notes: [{ quote: 'q1\nq2', text: 't' }, ...notes] }).split('\n')
