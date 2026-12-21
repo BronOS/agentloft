@@ -51,6 +51,9 @@
 .tab[aria-selected='true'] { font-weight: 500; }
 .tab .lbl { overflow: hidden; text-overflow: ellipsis; }
 .tab > svg.al-i { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
+/* An agent another agent opened: a small link after its marks, wherever a tab is listed (TabMarks.tsx). */
+.opened { flex: none; display: inline-flex; align-items: center; color: var(--al-fg-subtle); }
+.opened svg.al-i { width: 11px; height: 11px; }
 .tab.editing { padding-right: 6px; }
 .tab.fresh { animation: flash 1.2s; }
 @keyframes flash { from { background: var(--al-accent-soft); } }

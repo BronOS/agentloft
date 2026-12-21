@@ -19,7 +19,7 @@ import { askGroup, itemOf, TabMenu, ViewMark } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
 import { focusedPane, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
 import { IsoShield } from '../agents/IsoMark.tsx'
-import { TabMarks } from './TabMarks.tsx'
+import { openedByWords, TabMarks } from './TabMarks.tsx'
 
 /** The view's selection as React state: a component drawn from it draws again when it changes. */
 export function useViewState(view: ClientView): Pick<ClientView, 'selected' | 'shown' | 'focused'> {
@@ -223,7 +223,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   aria-controls="centre-panel"
                   tabIndex={selected ? 0 : -1}
                   data-terminal={lone?.terminal}
-                  title={tooltip(top, r, lone, guest, views)}
+                  title={tooltip(top, r, lone, guest, views, tabs)}
                   {...(r.kind === 'tab' || r.kind === 'view' ? {} : { 'aria-description': description(top, r) })}
                   onClick={() => {
                     if (dragged.current) {
@@ -335,12 +335,14 @@ function description(top: Top, r: RowItem): string {
   return `${what} “${r.text}”, ${many}.${needs}`
 }
 
-function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views): string {
+function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views, tabs: ReadonlyMap<number, TabInfo>): string {
   const more = guest ? '' : ' Right-click for more.'
   if (top.kind === 'view') return `${r.text}, a view from ${views.get(top.placement)?.pluginName ?? 'a plugin'}.${more}`
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
   const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`
-  return `${r.text}${line}.${more}`
+  // An agent another agent opened says so: its mark is drawn only.
+  const by = lone ? openedByWords(lone, tabs) : null
+  return `${r.text}${line}.${by ? ` ${by}.` : ''}${more}`
 }
 

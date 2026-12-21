@@ -130,6 +130,18 @@ async function openDropdown(bridge: Bridge | null) {
   await act(() => Promise.resolve())
 }
 
+describe('a tab another agent opened', () => {
+  it('its tooltip names the tab it was opened from; a tab the person opened says nothing of it', () => {
+    const agent = { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'waiting' as const, isolated: false, queued: 0, freshOffer: false }
+    const lead = tab(1, 'lead', { kind: 'agent', agent })
+    const opened = tab(2, 'reviewer', { kind: 'agent', agent: { ...agent, name: 'reviewer', openedBy: 1 } })
+    const w = window(layoutOf(pane(1), pane(2)), [lead, opened], { start: 1 })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs: [lead, opened] })
+    expect(screen.getByRole('tab', { name: /reviewer/ }).title).toContain('reviewer · agent. Opened by the agent in lead.')
+    expect(screen.getByRole('tab', { name: /lead/ }).title).not.toContain('Opened by')
+  })
+})
+
 describe('Split ›', () => {
   it('brings a plugin view beside the terminal, as it brings another terminal', async () => {
     const moved: unknown[] = []
