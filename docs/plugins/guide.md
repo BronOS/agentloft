@@ -209,6 +209,14 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
 - **`latestReply(terminal)`** is the agent's last answer as Markdown, from its adapter, or `null`.
 - **An agent running your command** arrives as `From` with principal `agent` and its terminal. When the agent was
   started from a guest's work, `from.guest` is set for the agent's whole life: treat the call as that guest's.
+- **What you do while handling an agent's command is that agent's act.** Every `ctx.agents` call made inside the
+  handler (awaits included) carries it; one made from a watch's callback or after the handler returned is your own.
+  The daemon narrows an agent's act: `list` and `watch` reach only the agent's own project, whatever project you
+  name, and there show the agent itself and the other agent tabs of the main area; `send` and `latestReply` reach
+  only those others (anything else is `notAnAgent`, or no reply); an agent you `open` takes the calling agent's
+  origin, and its tab says which agent opened it.
+- **`open({ name })`** names the agent for the person: one line of plain text, at most 64 characters, kept with the
+  agent and listed as `name`. It never replaces a title the person gives the tab.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).

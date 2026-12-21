@@ -137,7 +137,10 @@ fn an_agent_s_act_reaches_its_own_project_s_main_area_only() {
     let who = Identity::Plugin { id: plugin.clone(), project: None };
     let key = HostKey { plugin, project: None };
     let cause = agent_cause(me, &r.p);
-    assert_eq!(super::reach(&r.state, &who, &key, None, Some(&cause)).into_iter().collect::<Vec<_>>(), [r.p.clone()]);
+    assert_eq!(
+        super::reach(&r.state, &who, &key, None, Some(&cause)).into_iter().collect::<Vec<_>>(),
+        std::slice::from_ref(&r.p)
+    );
     assert!(super::reach(&r.state, &who, &key, Some(elsewhere.clone()), Some(&cause)).is_empty(), "never elsewhere");
     let projects = [r.p.clone()].into_iter().collect();
     let listed: Vec<_> =
