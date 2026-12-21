@@ -60,17 +60,23 @@ fn agent_of(cause: Option<&CallFrom>) -> Option<agentloft_protocol::TerminalId> 
 
 /// Whether a call reaches the agent tab `terminal`: always, unless it is an agent's act; then only another agent tab of
 /// the main area of that agent's project (a panel's or the overlay stack's terminal is the owner's alone), never the
-/// agent itself. A tab out of reach is answered as one that is not there.
+/// agent itself, and by origin: one its own act opened, else one that is not isolated, from an agent that is not
+/// isolated. A tab out of reach is answered as one that is not there.
 pub(crate) fn agent_reaches(s: &State, cause: Option<&CallFrom>, terminal: agentloft_protocol::TerminalId) -> bool {
     let Some(agent) = agent_of(cause) else { return true };
     let project_of = |t: agentloft_protocol::TerminalId| match s.model.resolve(&Target::Terminal(t)) {
         Some(Resolved::Terminal { project, place, .. }) => Some((project, place)),
         _ => None,
     };
-    match (project_of(agent), project_of(terminal)) {
+    let placed = match (project_of(agent), project_of(terminal)) {
         (Some((own, _)), Some((there, place))) => terminal != agent && own == there && place == Place::Main,
         _ => false,
-    }
+    };
+    // By origin: an agent reaches a tab opened by its own act; otherwise only an agent that is not isolated, a tab that
+    // is not isolated (an isolated agent reaches nothing it did not open, and no isolated tab is reached by another).
+    let (Some(me), Some(them)) = (s.records.agent_row(agent), s.records.agent_row(terminal)) else { return false };
+    let opened_by_me = them.origin == crate::access::AgentOrigin::Agent(agent);
+    placed && (opened_by_me || (!me.isolated && !them.isolated))
 }
 
 /// The agents running in `projects`, in tab order, each with the title the person gave its tab; as a guest sees them when

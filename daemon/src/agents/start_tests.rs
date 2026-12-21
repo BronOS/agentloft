@@ -384,6 +384,8 @@ fn a_guest_origin_never_launders_into_owner() {
     assert_eq!(of(&Identity::Agent { terminal: theirs }, None), Ok(guest()));
     assert_eq!(of(&plugin, Some(cause(FromPrincipal::Agent { terminal: theirs }))), Ok(guest()));
     assert_eq!(of(&Identity::Agent { terminal: lost }, None), Ok(AgentOrigin::Unknown));
+    // A plugin acting for an isolated agent opens isolated work: never the agent's own, unbound origin.
+    assert_eq!(of(&plugin, Some(cause(FromPrincipal::Agent { terminal: lost }))), Ok(AgentOrigin::Unknown));
     assert_eq!(of(&Identity::Agent { terminal: TerminalId(999) }, None), Ok(AgentOrigin::Unknown), "no such tab");
     assert_eq!(of(&Identity::Agent { terminal: mine }, None), Ok(AgentOrigin::Agent(mine)));
     assert_eq!(of(&plugin, Some(cause(FromPrincipal::Agent { terminal: mine }))), Ok(AgentOrigin::Agent(mine)));

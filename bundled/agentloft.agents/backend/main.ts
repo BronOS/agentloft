@@ -10,6 +10,10 @@ import { newLimits, OPENS_A_MINUTE, run } from './commands.js'
 /** The store's keys: when this plugin's last text reached each tab, and the tabs it opened with its recent opens. */
 const DELIVERED = 'delivered'
 const OPENED = 'opened'
+/** Who opened each tab this plugin opened, and how deep it is, by tab id (never used twice): kept while the tab is out
+ * of the list too (moved to a panel), so a move never resets its depth. The newest are kept. */
+const DEPTHS = 'depths'
+const KEPT_DEPTHS = 1000
 /** Sends whose outcome a command still waits for: at most this many kept. */
 const KEPT_SENDS = 200
 
@@ -23,6 +27,7 @@ export default definePlugin({
     /** When this plugin's latest text was delivered to each tab (this machine's clock, ms). */
     const delivered: Record<string, number> = await read(DELIVERED, {})
     const opened: Opened = await read(OPENED, {})
+    const depths: Record<string, { by: number | null; depth: number }> = await read(DEPTHS, {})
     const handles = new Map<string, SendHandle>()
     const outcomes = new Map<string, SendOutcome>()
 
@@ -84,10 +89,14 @@ export default definePlugin({
         },
         record: async (project: ProjectId, terminal: number, { by, depth }: { by: number | null; depth: number }) => {
           mine(project).tabs.push({ terminal, by, depth })
+          depths[String(terminal)] = { by, depth }
+          // Ids only grow, and integer keys keep that order: the first are the oldest.
+          for (const old of Object.keys(depths).slice(0, -KEPT_DEPTHS)) delete depths[old]
           await ctx.storage.app.set(OPENED, opened as unknown as Json)
+          await ctx.storage.app.set(DEPTHS, depths as unknown as Json)
         },
         /** Who opened a tab this plugin opened, and how deep it is; none: not opened this way. */
-        of: (project: ProjectId, terminal: number) => mine(project).tabs.find((t) => t.terminal === terminal),
+        of: (_project: ProjectId, terminal: number) => depths[String(terminal)],
       },
       limits: newLimits(),
       now: () => Date.now(),
