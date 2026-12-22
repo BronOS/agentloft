@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
-import { CLOSE_DAEMON_STOPPED, type Approve, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { BROWSER_PARTITION } from '@agentloft/sdk/bridge.ts'
 import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } from './confirm.ts'
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
@@ -16,6 +17,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, folderDialog, linkTarget, serve, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { lastPress } from './presses.ts'
 import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
@@ -59,7 +61,7 @@ const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : re
 
 let where: Paths | null = null
 let main: { client: Client; port: number } | null = null
-let model: { projects: ProjectInfo[]; tabs: TabInfo[]; settings: Settings | null } = { projects: [], tabs: [], settings: null }
+let model: { projects: ProjectInfo[]; tabs: TabInfo[]; pages: PageInfo[]; settings: Settings | null } = { projects: [], tabs: [], pages: [], settings: null }
 const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
@@ -79,8 +81,14 @@ function sender(e: IpcMainInvokeEvent): Sender | null {
 
 // ── windows ──
 
+/** Whether a window's page (at `url`) may have this webview: a page of its own project's. */
+function pageMayAttach(url: string, params: Record<string, string>): boolean {
+  const project = projectOf(url)
+  return mayAttach(params, model.pages.filter((p) => p.project === project))
+}
+
 function open(kind: WindowKind): BrowserWindow {
-  const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD)
+  const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD, [], pageMayAttach)
   const id = w.webContents.id
   // First run is over once a project window is there.
   if (kind.kind === 'project') for (const r of wins.values()) if (r.kind.kind === 'firstRun') r.window.close()
@@ -227,7 +235,7 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   const c = m.client
   const sync = async () => {
     const s = await c.sync()
-    model = { projects: s.projects, tabs: s.tabs, settings: s.settings }
+    model = { projects: s.projects, tabs: s.tabs, pages: s.pages, settings: s.settings }
     buildMenu()
   }
   c.on('project.changed', (p) => {
@@ -238,6 +246,8 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   })
   c.on('project.removed', (p) => void (model.projects = model.projects.filter((q) => q.id !== p.project)))
   c.on('terminal.changed', (t) => void (model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]))
+  c.on('browser.changed', ({ page }) => void (model.pages = [...model.pages.filter((p) => p.id !== page.id), page]))
+  c.on('browser.closed', ({ page }) => void (model.pages = model.pages.filter((p) => p.id !== page)))
   c.on('settings.changed', (s) => {
     model.settings = s
     buildMenu()
@@ -354,7 +364,7 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
   // The words come from main's own model: the project's name and its tabs' titles, never the page's.
   // What main cannot read is a failure the window shows; null is only the person's no.
   let seen: ProjectSeen | null = null
-  if (what.kind === 'invite') {
+  if (what.kind === 'invite' || what.kind === 'browserFolder') {
     const p = await readForDialog('the project', () => model.projects.find((q) => q.id === what.project) ?? null)
     const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
     seen = { name: p.name, tabs }
@@ -524,8 +534,15 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => focused()?.focus())
 
   app.on('web-contents-created', (_e, wc) => {
-    wc.on('will-attach-webview', (ev) => ev.preventDefault())
+    if (wc.getType() === 'webview') return guardGuest(wc, (url) => void electron.shell.openExternal(url).catch(() => {}))
+    // Its window's own guard lets a page of the Browser through (`windows.ts`).
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  })
+
+  // Never the first certificate the system has: a page that asks for one gets none.
+  app.on('select-client-certificate', (e, _wc, _url, _list, cb) => {
+    e.preventDefault()
+    cb()
   })
 
   app.on('before-quit', (e) => {
@@ -560,6 +577,8 @@ if (!app.requestSingleInstanceLock()) {
       cb({ cancel: !ok })
     })
     s.on('will-download', (e) => e.preventDefault())
+
+    guardSession(session.fromPartition(BROWSER_PARTITION), () => main?.port ?? null)
 
     protocol.handle('agentloft-app', async (req) => {
       const u = new URL(req.url)

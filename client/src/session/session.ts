@@ -14,7 +14,7 @@
 // each connection. There `unauthenticated` is a late ticket, so it asks for another after the usual backoff and never
 // signs out, and a ticket it cannot get is a reconnect.
 
-import { Client, ClosedBeforeWelcome, ProtocolError } from '@agentloft/sdk/client.ts'
+import { Client, ClosedBeforeWelcome, ProtocolError, SNAPSHOT_TOPICS } from '@agentloft/sdk/client.ts'
 import {
   CLOSE_ACCESS_REMOVED,
   CLOSE_DAEMON_STOPPED,
@@ -72,20 +72,6 @@ export const STABLE_MS = 10_000
 export const STOPPED_RETRY_MS = 5000
 
 export const RELOADED_FLAG = 'agentloft.reloadedForVersion'
-
-const TOPICS = [
-  'project.changed',
-  'project.removed',
-  'layout.changed',
-  'terminal.changed',
-  'settings.changed',
-  'access.changed',
-  'plugin.changed',
-  'plugin.removed',
-  'action.changed',
-  'view.changed',
-  'view.removed',
-] as const satisfies readonly (keyof Events)[]
 
 export function backoffMs(attempt: number): number {
   return Math.min(5000, 500 * 2 ** Math.max(0, attempt - 1))
@@ -234,7 +220,8 @@ export class Session {
 
   async #live(client: LiveClient): Promise<void> {
     // Handlers first: the snapshot's own events are held by the client until it has been applied.
-    for (const topic of TOPICS) client.on(topic, (data) => this.#change({ topic, data } as Change))
+    // The model follows what the snapshot covers.
+    for (const topic of SNAPSHOT_TOPICS as ReadonlySet<keyof Events>) client.on(topic, (data) => this.#change({ topic, data } as Change))
     client.onResync(() => void this.#sync(client).catch(() => {}))
     await this.#sync(client)
     this.#client = client

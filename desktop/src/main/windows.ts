@@ -10,13 +10,15 @@ import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
+import { lockGuest } from './pages.ts'
 import { watchPresses } from './presses.ts'
 
 /** `terminal`: the project's tab it opens on. */
 export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle } | { kind: 'firstRun' }
 
-/** What every window's page gets: the sandbox, isolation, no Node anywhere, no webview, web security on. */
-export function preferences(preload: string, args: string[] = []): WebPreferences {
+/** What every window's page gets: the sandbox, isolation, no Node anywhere, web security on. `pages`: a project window,
+ * whose Browser shows its pages in a `<webview>` that main vets (`pages.ts`). */
+export function preferences(preload: string, args: string[] = [], pages = false): WebPreferences {
   return {
     preload,
     ...(args.length ? { additionalArguments: args } : {}),
@@ -25,7 +27,7 @@ export function preferences(preload: string, args: string[] = []): WebPreference
     nodeIntegration: false,
     nodeIntegrationInSubFrames: false,
     nodeIntegrationInWorker: false,
-    webviewTag: false,
+    webviewTag: pages,
     webSecurity: true,
     allowRunningInsecureContent: false,
     navigateOnDragDrop: false,
@@ -97,9 +99,9 @@ export function permitted(permission: string, requestingUrl: string, daemonOrigi
   return daemonOrigin !== null && originOf(requestingUrl) === daemonOrigin
 }
 
-/** Keeps a window's page where it belongs: navigation, redirects and frames elsewhere, webviews and new windows are
- * all refused. */
-export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind): void {
+/** Keeps a window's page where it belongs: navigation, redirects and frames elsewhere and new windows are all refused,
+ * and so is every webview that is not a page of the Browser (`mayAttach`). */
+export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind, attach: (params: Record<string, string>) => boolean = () => false): void {
   const stay = (e: { preventDefault(): void }, url: string) => {
     if (!mayShow(url, o)) e.preventDefault()
   }
@@ -108,7 +110,10 @@ export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: W
   wc.on('will-frame-navigate', (e) => {
     if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o, e.frame?.parent?.url ?? null)) e.preventDefault()
   })
-  wc.on('will-attach-webview', (e) => e.preventDefault())
+  wc.on('will-attach-webview', (e, prefs, params) => {
+    if (o.kind !== 'project' || !attach(params)) return e.preventDefault()
+    lockGuest(prefs)
+  })
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
 }
 
@@ -235,8 +240,8 @@ export function frameOf(o: WindowKind, platform: NodeJS.Platform): Partial<Brows
 }
 
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
- * `process.argv`. */
-export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
+ * `process.argv`; `attach`, whether the window's page may have this webview. */
+export function makeWindow(o: WindowKind, preload: string, args: string[] = [], attach?: (page: string, params: Record<string, string>) => boolean): BrowserWindow {
   // The first run shows its whole page at once (docs/ux/screens/desktop.html), each of its steps; it is a short form, so
   // it may not be made smaller than that.
   const first = o.kind === 'firstRun'
@@ -252,9 +257,10 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
     backgroundColor: '#16161a',
     autoHideMenuBar: true,
     ...frameOf(o, process.platform),
-    webPreferences: preferences(preload, args),
+    webPreferences: preferences(preload, args, o.kind === 'project'),
   })
-  guard(w.webContents, o)
+  guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false)
+  w.webContents.on('did-attach-webview', (_e, guest) => watchPresses(guest, () => w.getContentBounds(), Date.now, w.webContents))
   watchPresses(w.webContents, () => w.getContentBounds())
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)

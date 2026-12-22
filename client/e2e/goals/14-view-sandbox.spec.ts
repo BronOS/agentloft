@@ -4,6 +4,8 @@
 // `data:` image. When the page navigates itself, the instance ends: "This view left its page", and Reload brings it
 // back.
 
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Daemon } from '../fixture.ts'
@@ -62,6 +64,32 @@ test('opened as a top-level URL the page is still opaque', async ({ context, pag
   expect(await top.evaluate(() => origin)).toBe('null')
   expect(await top.evaluate(() => { try { return localStorage.getItem('agentloft.owner') } catch { return 'blocked' } })).toBe('blocked')
   await top.close()
+})
+
+test('a page cannot take what it shows to another site', async ({ page }) => {
+  const hits: string[] = []
+  const elsewhere = createServer((q, r) => {
+    hits.push(q.url ?? '')
+    r.end('taken')
+  })
+  await new Promise<void>((ok) => elsewhere.listen(0, '127.0.0.1', ok))
+  try {
+    const v = await untilReady(page, placement)
+    const to = `http://localhost:${(elsewhere.address() as AddressInfo).port}/?what=secret`
+    await v.page.locator('body').evaluate((_b, u) => void (location.href = u), to)
+    await expect(v.state).toHaveAttribute('data-view-state', 'left')
+    expect(hits).toEqual([])
+    await page.getByRole('button', { name: 'Reload' }).click()
+    await expect(v.state).toHaveAttribute('data-view-state', 'ready')
+    // Nor through the page the Browser's are framed in: it is blank there, and frames nothing by itself.
+    await v.page.locator('body').evaluate((_b, u) => void (location.href = u), `${daemon.url}/page-frame?${to}#${to}`)
+    await expect(v.state).toHaveAttribute('data-view-state', 'left')
+    expect(hits).toEqual([])
+    await page.getByRole('button', { name: 'Reload' }).click()
+    await expect(v.state).toHaveAttribute('data-view-state', 'ready')
+  } finally {
+    elsewhere.close()
+  }
 })
 
 test('a page that navigates itself loses its channel; Reload brings it back', async ({ page }) => {

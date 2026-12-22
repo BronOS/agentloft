@@ -1,10 +1,8 @@
 // The desktop app's `<webview>` for a page of the Browser. The app's main process decides what it may be and do; this
 // only asks for an address in the Browser's own session, and tells what became of it.
 
+import { BROWSER_PARTITION } from '@agentloft/sdk/bridge.ts'
 import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react'
-
-/** The Browser's session, apart from the window's: agentloft's sign-in is not in it. */
-export const PARTITION = 'persist:browser'
 
 export interface WebViewHandle {
   step(by: 1 | -1): void
@@ -74,7 +72,9 @@ export function WebView({
   // Made once and kept: its own history is what Back and Forward go through.
   useEffect(() => {
     const v = document.createElement('webview') as WebViewElement
-    v.setAttribute('partition', PARTITION)
+    v.setAttribute('partition', BROWSER_PARTITION)
+    // A new window reaches the app's main process, which opens it in the system's browser.
+    v.setAttribute('allowpopups', '')
     v.setAttribute('src', wanted.current)
     const say = (r: Parameters<typeof onReport>[0]) => heard.current.onReport(r)
     const can = () => heard.current.onCan({ back: v.canGoBack(), forward: v.canGoForward() })

@@ -9,16 +9,15 @@ import type { PageId, PageInfo, PageLoad, PagePlace } from '@agentloft/sdk/proto
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
+import { onFrameGrab } from '../plugins/frameFocus.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Folders } from './Folders.tsx'
 import { ADDRESS_ICON, addressKind, follow, pageName, refusal, type Trail } from './names.ts'
+import { WebFrame } from './WebFrame.tsx'
 import { WebView, type WebViewHandle } from './WebView.tsx'
-
-/** What a page's frame may do. Never `allow-top-navigation`: it would take this window with it. */
-export const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads'
 
 /** How often a page asks again for a server that did not answer, while it is in sight. */
 const RETRY_MS = 3000
@@ -103,6 +102,17 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
   }, [waits])
 
   const loads = got?.loads ?? 0
+  // ADR 0032: a page that took the keyboard without the person's click gave it back; the second time in one load it is
+  // unloaded until the person shows it again.
+  const area = useRef<HTMLDivElement>(null)
+  const [paused, setPaused] = useState<number | null>(null)
+  useEffect(() => {
+    let grabs = 0
+    return onFrameGrab((f) => {
+      if (area.current?.contains(f) && ++grabs >= 2) setPaused(loads)
+    })
+  }, [loads])
+  const isPaused = paused === loads && load?.kind === 'url'
   const report = useCallback(
     (r: { url?: string; title?: string; failed?: string }) => void session.call('browser.report', { page, loads, ...r }).catch(() => {}),
     [session, page, loads],
@@ -214,6 +224,14 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
         )
       }
       case 'url': {
+        if (isPaused)
+          return (
+            <div className="say">
+              <Notice tone="error" title={`${name} was paused`} actions={[{ label: 'Show it again', primary: true, onClick: reload }]}>
+                It took the keyboard without your click, so agentloft gave the keys back to where you were and paused it.
+              </Notice>
+            </div>
+          )
         if (p.state.kind === 'failed' && bridge) {
           const said = refusal(p.state.reason, p.address)
           return (
@@ -299,22 +317,13 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
           </MenuItem>
         </Menu>
       </div>
-      <div className="pg">
+      <div className="pg" ref={area}>
         {over}
-        {load?.kind === 'url' && (bridge || !load.refusesFraming) ? (
+        {load?.kind === 'url' && !isPaused && (bridge || !load.refusesFraming) ? (
           bridge ? (
             <WebView ref={web} url={load.url} loads={loads} name={name} hidden={over !== null} onReport={report} onCan={setCan} />
           ) : (
-            <iframe
-              // Each load is a new frame: the same address again must load again.
-              key={`${loads}/${got?.retry}`}
-              src={load.url}
-              title={name}
-              sandbox={SANDBOX}
-              allow="fullscreen; autoplay; clipboard-write"
-              hidden={over !== null}
-              onLoad={() => report({})}
-            />
+            <WebFrame url={load.url} load={`${loads}/${got?.retry}`} name={name} hidden={over !== null} onLoad={() => report({})} />
           )
         ) : null}
       </div>

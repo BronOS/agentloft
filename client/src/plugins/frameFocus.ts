@@ -1,5 +1,5 @@
-// Focus enters a plugin's frame, or a page of the Browser, only when the person moved it there: a press with the pointer on that frame, Tab, or
-// this window's own move (a view opened with the keys). A page that focuses itself from its own script would otherwise
+// Focus enters a plugin's frame, or a page of the Browser, only when the person moved it there: a press with the
+// pointer on that frame, Tab, or this window's own move (a view opened with the keys). A page that focuses itself from its own script would otherwise
 // take the keys the person is typing into a terminal; then the focus goes back where it was.
 //
 // This window cannot see a press inside a frame, only that the pointer came over it. A pointer that came over a frame

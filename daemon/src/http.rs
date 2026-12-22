@@ -260,6 +260,7 @@ fn handler<S: Lookup + Connections + 'static>(
             get(move |req: Request| async move { file(&front, req.uri().path()) })
         }
         (HttpMethod::Get, Auth::Static, "/sdk/{*rest}") => get(move |req: Request| async move { plugin::sdk(&req) }),
+        (HttpMethod::Get, Auth::Static, front_door::PAGE_FRAME) => get(|| async { page_frame() }),
         (HttpMethod::Get, Auth::Static, _) => get(move || async move { page(&front) }),
         (HttpMethod::Get, Auth::Ticket, "/v/{ticket}/{*rest}") => {
             get(move |req: Request| async move { plugin::view_get(&front, req).await })
@@ -284,6 +285,12 @@ fn page(front: &Front) -> Response {
         Some(html) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html.into_owned()).into_response(),
         None => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], HOW_TO_BUILD).into_response(),
     }
+}
+
+/// The page the client frames a page of the Browser in: empty, the client adds the frame.
+fn page_frame() -> Response {
+    const HTML: &str = "<!doctype html><title>Page</title><body></body>";
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], HTML).into_response()
 }
 
 fn file(front: &Front, path: &str) -> Response {
@@ -495,6 +502,11 @@ async fn front_door(
     match front_door::class(&path) {
         front_door::Class::App => {
             for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
+                out.insert(name, HeaderValue::from_static(value));
+            }
+        }
+        front_door::Class::PageFrame => {
+            for (name, value) in front_door::page_frame_headers() {
                 out.insert(name, HeaderValue::from_static(value));
             }
         }

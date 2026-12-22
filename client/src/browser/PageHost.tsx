@@ -5,12 +5,12 @@ import { pagesOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PageId } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 import { useWin } from '../context.ts'
-import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from '../plugins/FrameLayer.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { Icon } from '../ui/kit.tsx'
 import { pageName } from './names.ts'
 import { PageFrame } from './PageFrame.tsx'
+import { giveWebFocus } from './WebFrame.tsx'
 import './browser.css'
 
 /** The window's places for pages: the plugin views have their own. */
@@ -104,7 +104,7 @@ export function focusWebPage(page: PageId): void {
     const address = at?.querySelector<HTMLInputElement>('.addr input')
     const frame = at?.querySelector<HTMLElement>('iframe:not([hidden]), webview:not([hidden])')
     if (address && !address.value) address.focus()
-    else if (frame) giveFrameFocus(frame)
+    else if (frame) giveWebFocus(frame)
     else address?.focus()
   }
   requestAnimationFrame(() => requestAnimationFrame(give))

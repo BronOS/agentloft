@@ -209,6 +209,7 @@ the one-time secret in its body, `socket` by the credential in `hello`, `ticket`
 | `GET /open` | `static` | Redeems a pairing link from its fragment (the page; the secret never reaches the server here). |
 | `GET /join` | `static` | Redeems an invite from its fragment (the page; the secret never reaches the server here). |
 | `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
+| `GET /page-frame` | `static` | An empty page the client frames the Browser's pages in: the one page that may frame the web. |
 | `GET /boot.js` | `static` | Sets the theme before the first paint. |
 | `GET /theme/{*rest}` | `static` | The component stylesheet and theme files (readable cross-origin, like `/sdk/`). |
 | `GET /sdk/{*rest}` | `static` | The plugin SDK's released files: `/sdk/<M.m.p>/…` (immutable) or `/sdk/<major>/…`, the newest release of that major this daemon carries (`no-cache`, an ETag). Readable cross-origin, sandboxed when opened. |
