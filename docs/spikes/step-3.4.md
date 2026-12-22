@@ -130,7 +130,21 @@ completion, the typed line, and Agents from agents' limits.
   overlay open, and closing the reply's tab closed its overlay.
 - QA ran a final full round on `1e1b371`, and targeted runs after the later fixes.
 
-The suites' counts on `caa08de` are added here when QA reports them.
+QA's close round on `caa08de`, on the Mac: every command in `CLAUDE.md` passes, and none changed a file.
+
+| Suite | Passed |
+|---|---|
+| `cargo test` | 1688, none failed |
+| SDK (`pnpm -C sdk test`), and the plugin SDK's own tests | 242, and 67 |
+| `deno-host` | 57 |
+| Client unit (`pnpm -C client test`) | 731 |
+| Chromium e2e | 322, none failed, none flaky |
+| Bundled plugins' own tests | Claude Code adapter 41, Codex adapter 34, Latest reply 70 and 27, Agents from agents 23 and 6 |
+| The stand-in (`cargo test -p stand-in-agent`) | 27 |
+| Desktop unit, and desktop e2e | 59, and 41, none failed |
+| Bench (release) | All gates pass; idle 17.8 MB |
+
+WebKit e2e is not among them: it waits for the Linux run (below).
 
 ## The try-out
 

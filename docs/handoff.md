@@ -32,6 +32,21 @@ and what is not verified. In short:
 Plugin API 1.0 grew `ctx.agents`, `view.sendToAgent`, a view's send default and `composeNotes`. The release is still
 `1.0.0-dev`, so the API may still change shape.
 
+The suites as QA counted them at the close, on `caa08de` on the Mac:
+- `cargo test` 1688 passed, none failed;
+- the SDK 242, and the plugin SDK's own 67; `deno-host` 57;
+- client unit 731;
+- Chromium e2e 322, none failed or flaky;
+- the bundled plugins' own tests:
+  - Claude Code 41 and Codex 34;
+  - Latest reply 70 and 27;
+  - Agents from agents 23 and 6;
+- the stand-in 27;
+- desktop unit 59, and its e2e 41;
+- the bench's gates all pass, idle 17.8 MB.
+
+Every command in `CLAUDE.md` passes, and none changed a file. WebKit e2e waits for the Linux run.
+
 ## Open from Step 3.4
 
 Run these before relying on the parts they cover. Until then they are the step's open risks.
@@ -46,7 +61,6 @@ Run these before relying on the parts they cover. Until then they are the step's
   - the peer rule's Linux path (`SO_PEERCRED` and the ancestry from `/proc`).
 
   Step 3.4 ran on the Mac only.
-- **QA's counts on the last commit** are to be added to the step report.
 
 Backlog items filed in Step 3.4:
 - `daemon-stop-inside-the-enter-wait.md`: a daemon stop while a delivery's Enter waits leaves the text unsubmitted.
