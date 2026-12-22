@@ -23,8 +23,18 @@ fn placed(id: u32, project: &str, place: Place, opener: Identity) -> Resolved {
     Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place }
 }
 
+/// An agent the owner started: it may reach out of its terminal.
 fn agent(terminal: u32, project: &str) -> Grant {
-    Grant::Agent { terminal: TerminalId(terminal), project: p(project) }
+    Grant::Agent { terminal: TerminalId(terminal), project: p(project), isolated: false, origin: AgentOrigin::Owner }
+}
+
+/// An agent with this origin, isolated or not.
+fn agent_from(terminal: u32, project: &str, isolated: bool, origin: AgentOrigin) -> Grant {
+    Grant::Agent { terminal: TerminalId(terminal), project: p(project), isolated, origin }
+}
+
+fn a_guest_origin() -> AgentOrigin {
+    AgentOrigin::Guest { guest: GuestId("g1".into()), access: GuestAccess::Read }
 }
 
 fn by_agent(terminal: u32) -> Identity {
@@ -54,6 +64,9 @@ fn all_rights() -> Rights {
             ProtocolRight::FilesOutside,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
+            ProtocolRight::AgentsRead,
+            ProtocolRight::AgentsOpen,
+            ProtocolRight::AgentsSend,
         ]),
         run: true,
         files_read: true,
@@ -102,6 +115,13 @@ fn every_grant() -> Vec<Grant> {
         agent(1, "p1"),
         agent(2, "p1"),
         agent(1, "p2"),
+        agent_from(1, "p1", false, AgentOrigin::Plugin(pid("a"))),
+        agent_from(1, "p1", false, AgentOrigin::Agent(TerminalId(2))),
+        agent_from(1, "p1", true, AgentOrigin::Owner),
+        agent_from(1, "p1", true, a_guest_origin()),
+        agent_from(1, "p1", false, a_guest_origin()),
+        agent_from(1, "p1", true, AgentOrigin::Unknown),
+        agent_from(2, "p1", false, AgentOrigin::Unknown),
         guest_seeing_a("p1", Scope::All),
         guest_seeing_a("p1", only(&[1])),
         app_a(),
@@ -143,7 +163,7 @@ fn every_target() -> Vec<Resolved> {
 }
 
 /// The capabilities only a plugin's backend holds.
-const PLUGIN_ONLY: [Capability; 13] = [
+const PLUGIN_ONLY: [Capability; 16] = [
     Capability::PluginSelf,
     Capability::ProcessSpawn,
     Capability::FilesRead,
@@ -157,10 +177,16 @@ const PLUGIN_ONLY: [Capability; 13] = [
     Capability::HostTerminalsOpen,
     Capability::HostTerminalsRead,
     Capability::HostTerminalsReveal,
+    Capability::HostAgentsRead,
+    Capability::HostAgentsOpen,
+    Capability::HostAgentsSend,
 ];
 
+/// The capabilities only an agent holds.
+const AGENT_ONLY: [Capability; 1] = [Capability::AgentHook];
+
 /// The capabilities a plugin acting for a guest loses.
-const NOT_FOR_A_GUEST: [Capability; 7] = [
+const NOT_FOR_A_GUEST: [Capability; 9] = [
     Capability::ProcessSpawn,
     Capability::FilesWrite,
     Capability::OAuthSignIn,
@@ -168,6 +194,8 @@ const NOT_FOR_A_GUEST: [Capability; 7] = [
     Capability::LinksOpen,
     Capability::HostTerminalsOpen,
     Capability::HostTerminalsReveal,
+    Capability::HostAgentsOpen,
+    Capability::HostAgentsSend,
 ];
 
 /// The grant rule written a second way, as a table of who holds what, for the property test to compare with.
@@ -212,14 +240,18 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::AccessNarrow
         | Capability::AccessWiden
         | Capability::DaemonStop
+        | Capability::FoldersRead
         | Capability::PluginLink
-        | Capability::CommandRun => vec![On::Nothing],
+        | Capability::CommandRun
+        | Capability::AgentsSend
+        | Capability::AgentHook => vec![On::Nothing],
         Capability::PluginRead | Capability::PluginInstall => vec![On::Nothing, On::Plugin],
         Capability::PluginManage => vec![On::Plugin, On::Project],
         Capability::ViewUse => vec![On::View, On::Project],
         Capability::PluginSelf => vec![On::Nothing, On::Project, On::Plugin, On::View],
         Capability::HostTerminalsOpen => vec![On::Nothing, On::Project, On::Terminal],
         Capability::HostTerminalsReveal => vec![On::Terminal],
+        Capability::HostAgentsRead => vec![On::Nothing, On::Project, On::Terminal],
         Capability::ProcessSpawn
         | Capability::FilesRead
         | Capability::FilesWrite
@@ -229,12 +261,14 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::Notify
         | Capability::TransfersOffer
         | Capability::LinksOpen
-        | Capability::HostTerminalsRead => vec![On::Nothing, On::Project],
+        | Capability::HostTerminalsRead
+        | Capability::HostAgentsOpen
+        | Capability::HostAgentsSend => vec![On::Nothing, On::Project],
     };
     if !takes.contains(&on) {
         return false;
     }
-    let plugin_only = PLUGIN_ONLY.contains(&cap);
+    let plugin_only = PLUGIN_ONLY.contains(&cap) || AGENT_ONLY.contains(&cap);
     match who {
         Grant::LocalShell | Grant::Owner { trusted: true } => !plugin_only,
         Grant::Owner { trusted: false } => {
@@ -257,15 +291,24 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             },
             _ => false,
         },
-        Grant::Agent { terminal, project } => match cap {
-            Capability::Connected | Capability::CommandRun => true,
-            Capability::OverlayOpen => target_project == Some(project),
-            Capability::FrameEdit => {
-                target_project == Some(project)
-                    && (id == Some(*terminal) || opener == Some(&Identity::Agent { terminal: *terminal }))
+        Grant::Agent { terminal, project, isolated, origin } => {
+            // Only an agent the owner, a plugin or another agent started, and not isolated, reaches out of its
+            // terminal; a guest's or an unknown origin fails closed.
+            let unbound =
+                !isolated && matches!(origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_));
+            match cap {
+                Capability::Connected | Capability::AgentHook => true,
+                // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
+                Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
+                Capability::OverlayOpen => unbound && target_project == Some(project),
+                Capability::FrameEdit => {
+                    unbound
+                        && target_project == Some(project)
+                        && (id == Some(*terminal) || opener == Some(&Identity::Agent { terminal: *terminal }))
+                }
+                _ => false,
             }
-            _ => false,
-        },
+        }
         Grant::Plugin(g) => {
             let link = g.via == Via::Link;
             // Where it may reach: its home (no project means the home), else any project it is on.
@@ -306,6 +349,9 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::FilesWrite => g.rights.files_write && reach,
                 Capability::NetPublic => g.rights.net_public && reach,
                 Capability::OAuthSignIn => g.rights.oauth && reach,
+                Capability::HostAgentsRead => right(ProtocolRight::AgentsRead) && reach,
+                Capability::HostAgentsOpen => right(ProtocolRight::AgentsOpen) && reach,
+                Capability::HostAgentsSend => right(ProtocolRight::AgentsSend) && reach,
                 _ => false,
             }
         }
@@ -321,12 +367,23 @@ fn any_grant() -> impl Strategy<Value = Grant> {
     prop_oneof![
         any::<bool>().prop_map(|trusted| Grant::Owner { trusted }),
         Just(Grant::LocalShell),
-        (1u32..6, prop_oneof![Just("p1"), Just("p2")])
-            .prop_map(|(t, proj)| Grant::Agent { terminal: TerminalId(t), project: p(proj) }),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")], any::<bool>(), any_origin())
+            .prop_map(|(t, proj, isolated, origin)| agent_from(t, proj, isolated, origin)),
         (prop_oneof![Just("p1"), Just("p2")], scope, any::<bool>()).prop_map(|(proj, scope, sees_a)| {
             if sees_a { guest_seeing_a(proj, scope) } else { guest(proj, scope) }
         }),
         any_plugin(),
+    ]
+}
+
+fn any_origin() -> impl Strategy<Value = AgentOrigin> {
+    prop_oneof![
+        Just(AgentOrigin::Owner),
+        Just(AgentOrigin::Plugin(pid("a"))),
+        (1u32..6).prop_map(|t| AgentOrigin::Agent(TerminalId(t))),
+        Just(a_guest_origin()),
+        Just(AgentOrigin::Guest { guest: GuestId("g2".into()), access: GuestAccess::Write }),
+        Just(AgentOrigin::Unknown),
     ]
 }
 
@@ -339,8 +396,11 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::FilesOutside,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
+            ProtocolRight::AgentsRead,
+            ProtocolRight::AgentsOpen,
+            ProtocolRight::AgentsSend,
         ],
-        0..=6,
+        0..=9,
     );
     (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
         protocol: protocol.into_iter().collect(),
@@ -486,6 +546,27 @@ fn the_new_capabilities_are_the_owners_and_never_a_guest_s() {
     }
 }
 
+/// Listing the machine's folders is every owner's, as adding a project is; a guest, an agent and a plugin are refused
+/// it on every target, whatever they were granted.
+#[test]
+fn only_an_owner_lists_folders() {
+    for who in [Grant::Owner { trusted: true }, Grant::Owner { trusted: false }, Grant::LocalShell] {
+        assert!(allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
+    // An agent, isolated or not, whoever started it: `aloft` from an agent's tab lists nothing.
+    for who in
+        [agent(1, "p1"), agent_from(1, "p1", true, AgentOrigin::Owner), agent_from(1, "p1", true, AgentOrigin::Unknown)]
+    {
+        assert!(!allows(&who, Capability::FoldersRead, &Resolved::None), "{who:?}");
+    }
+    for who in every_grant() {
+        for target in every_target() {
+            let owner = matches!(who, Grant::Owner { .. } | Grant::LocalShell) && matches!(target, Resolved::None);
+            assert_eq!(allows(&who, Capability::FoldersRead, &target), owner, "{who:?} on {target:?}");
+        }
+    }
+}
+
 /// An agent opens overlays only in its own project, and edits only its own frame or one of a terminal it opened
 /// there; nothing else, whoever else opened it, and never the same id in another project.
 #[test]
@@ -593,6 +674,7 @@ fn info(id: &str) -> ProjectInfo {
         color: ProjectColor::Blue,
         open: true,
         folder: Some(format!("{FOLDER}/{id}")),
+        ask_before_close: Some(agentloft_protocol::AskBeforeClose::Never),
     }
 }
 
@@ -621,6 +703,8 @@ fn full_snapshot() -> StateSnapshot {
             new_tab_default: "e".into(),
             switch_to_opened: true,
             close_on_exit: agentloft_protocol::CloseOnExit::Success,
+            ask_before_close: agentloft_protocol::AskBeforeClose::WhenRunning,
+            close_button: agentloft_protocol::CloseButton::Left,
             overlay_size: 90,
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
@@ -629,6 +713,7 @@ fn full_snapshot() -> StateSnapshot {
             when_app_quits: agentloft_protocol::WhenAppQuits::Keep,
             plugin_index: "https://example.dev/index".into(),
             plugin_keys: Vec::new(),
+            new_tab_dismissed: Vec::new(),
         }),
         access: Some(AccessInfo::default()),
         recent: Some(vec![FOLDER.into()]),
@@ -666,6 +751,8 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         }),
         opener: Some(pid("b")),
         keys: Vec::new(),
+        // Where the owner's notes go: never a guest's.
+        send_to: Some(agentloft_protocol::SendTo::terminal(TerminalId(1))),
     }
 }
 
@@ -691,7 +778,7 @@ fn layout_changed_is_projected_to_scope() {
     assert_eq!(all.tabs.len(), 2);
     assert_eq!(LayoutChanged::view(&guest("p2", Scope::All), &data), None, "another project's list");
     assert_eq!(LayoutChanged::view(&Grant::Owner { trusted: false }, &data), Some(data.clone()));
-    assert_eq!(LayoutChanged::view(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &data), None);
+    assert_eq!(LayoutChanged::view(&agent(1, "p1"), &data), None);
     assert_eq!(TerminalChanged::view(&guest("p1", only(&[2])), &tab(1, "p1")), None, "outside the scope");
     // A docked terminal and an overlay are not in a guest's tabs, whatever its scope.
     let mut placed = changed(&[1]);
@@ -749,6 +836,7 @@ proptest! {
         let seen = view_snapshot(&who, &full);
         prop_assert!(seen.projects.len() <= 1);
         prop_assert!(seen.projects.iter().all(|p| &p.id == project && p.folder.is_none()));
+        prop_assert!(seen.projects.iter().all(|p| p.ask_before_close.is_none()), "a project's setting is not a guest's");
         prop_assert_eq!(seen.projects.len(), full.projects.iter().filter(|p| &p.id == project).count());
         // Its tabs are those of its project's main area: no layout for its project, no tabs.
         let shown: std::collections::BTreeSet<TerminalId> = full
@@ -782,7 +870,7 @@ proptest! {
             .map(|v| v.placement)
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
-        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
@@ -790,7 +878,7 @@ proptest! {
 
 #[test]
 fn an_agent_snapshot_is_empty_and_an_owner_s_is_whole() {
-    let agent = view_snapshot(&Grant::Agent { terminal: TerminalId(1), project: p("p1") }, &full_snapshot());
+    let agent = view_snapshot(&agent(1, "p1"), &full_snapshot());
     assert!(agent.projects.is_empty() && agent.tabs.is_empty() && agent.settings.is_none() && agent.recent.is_none());
     assert_eq!(view_snapshot(&Grant::Owner { trusted: false }, &full_snapshot()), full_snapshot());
 }
@@ -798,9 +886,8 @@ fn an_agent_snapshot_is_empty_and_an_owner_s_is_whole() {
 /// Whatever a guest or an agent is shown, serialised, never contains a host folder or a command line.
 #[test]
 fn no_projection_leaks_a_folder_string() {
-    let grants = [guest("p1", Scope::All), guest("p1", only(&[1])), guest("p2", Scope::All)]
-        .into_iter()
-        .chain([Grant::Agent { terminal: TerminalId(1), project: p("p1") }]);
+    let grants =
+        [guest("p1", Scope::All), guest("p1", only(&[1])), guest("p2", Scope::All)].into_iter().chain([agent(1, "p1")]);
     for who in grants {
         let mut shown = vec![serde_json::to_string(&view_snapshot(&who, &full_snapshot())).unwrap()];
         shown.extend(LayoutChanged::view(&who, &changed(&[1, 2])).map(|d| serde_json::to_string(&d).unwrap()));
@@ -815,6 +902,18 @@ fn no_projection_leaks_a_folder_string() {
             assert!(!text.contains(FOLDER), "{who:?} was shown {text}");
         }
     }
+}
+
+/// A project's own settings are the owner's: a guest's view of a project, in the snapshot or an event, has none.
+#[test]
+fn a_guest_sees_no_project_setting() {
+    let who = guest("p1", Scope::All);
+    let mut full = full_snapshot();
+    full.projects = vec![info("p1")];
+    assert_eq!(view_snapshot(&who, &full).projects[0].ask_before_close, None);
+    assert_eq!(ProjectChanged::view(&who, &info("p1")).unwrap().ask_before_close, None);
+    let owner = ProjectChanged::view(&Grant::Owner { trusted: true }, &info("p1")).unwrap();
+    assert_eq!(owner.ask_before_close, Some(agentloft_protocol::AskBeforeClose::Never));
 }
 
 #[test]
@@ -1160,4 +1259,156 @@ fn a_views_removal_reaches_a_guest_only_when_it_saw_the_view() {
     let some = guest_seeing_a("p1", Scope::Only(BTreeSet::new()));
     assert!(GuestViewRemoved::view(&some, &data).is_none(), "it sees no views");
     assert!(GuestViewRemoved::view(&Grant::LocalShell, &data).is_none(), "an owner keeps the view");
+}
+
+/// `aloft hook` is an agent's alone, isolated or not, and only with no target: its terminal comes from its grant.
+#[test]
+fn only_an_agent_calls_agent_hook() {
+    for who in every_grant() {
+        let is_agent = matches!(who, Grant::Agent { .. });
+        assert_eq!(allows(&who, Capability::AgentHook, &Resolved::None), is_agent, "{who:?}");
+        for target in every_target().into_iter().filter(|t| *t != Resolved::None) {
+            assert!(!allows(&who, Capability::AgentHook, &target), "{who:?} {target:?}");
+        }
+    }
+}
+
+/// A tab an adapter claims has its origin in the agent record, which is not read yet: its agent is isolated and of no
+/// known origin, so it gets no overlay, frame or plugin command. An unclaimed tab's agent takes its opener's origin.
+#[test]
+fn a_claimed_tab_without_origin_is_refused() {
+    let claimed = Grant::agent(TerminalId(1), p("p1"), true, &Identity::LocalShell);
+    assert_eq!(claimed, agent_from(1, "p1", true, AgentOrigin::Unknown));
+    let own = placed(1, "p1", Place::Main, Identity::LocalShell);
+    for (cap, target) in [
+        (Capability::OverlayOpen, project("p1")),
+        (Capability::FrameEdit, own.clone()),
+        (Capability::CommandRun, R::None),
+    ] {
+        assert!(!allows(&claimed, cap, &target), "{cap:?}");
+        assert!(allows(&agent(1, "p1"), cap, &target), "the owner's agent: {cap:?}");
+    }
+    assert!(allows(&claimed, Capability::AgentHook, &R::None), "it still reports its status");
+    // An unclaimed tab: by its opener.
+    let by = |opener: Identity| Grant::agent(TerminalId(1), p("p1"), false, &opener);
+    assert_eq!(by(Identity::LocalShell), agent(1, "p1"));
+    assert_eq!(by(Identity::Owner { device: DeviceId::local() }), agent(1, "p1"));
+    assert_eq!(by(by_plugin("a")), agent_from(1, "p1", false, AgentOrigin::Plugin(pid("a"))));
+    assert_eq!(by(by_agent(2)), agent_from(1, "p1", false, AgentOrigin::Agent(TerminalId(2))));
+    let from_guest = by(Identity::Guest { id: GuestId("g1".into()) });
+    assert_eq!(from_guest, agent_from(1, "p1", true, a_guest_origin()));
+    assert!(!allows(&from_guest, Capability::OverlayOpen, &project("p1")));
+}
+
+/// An isolated agent, or one a guest's work started, opens no overlay and edits no frame, even in its own project and
+/// on its own tab: nothing it does reaches past its terminal. A guest's agent runs commands only as that guest (the
+/// handler narrows it); one of no known origin runs none.
+#[test]
+fn an_isolated_agent_opens_no_overlay() {
+    let own = placed(1, "p1", Place::Main, Identity::LocalShell);
+    let opened = placed(5, "p1", Place::Overlay, by_agent(1));
+    for who in [
+        agent_from(1, "p1", true, AgentOrigin::Owner),
+        agent_from(1, "p1", true, AgentOrigin::Plugin(pid("a"))),
+        agent_from(1, "p1", true, AgentOrigin::Agent(TerminalId(2))),
+        agent_from(1, "p1", true, a_guest_origin()),
+        agent_from(1, "p1", false, a_guest_origin()),
+        agent_from(1, "p1", true, AgentOrigin::Unknown),
+        agent_from(1, "p1", false, AgentOrigin::Unknown),
+    ] {
+        assert!(!allows(&who, Capability::OverlayOpen, &project("p1")), "{who:?}");
+        assert!(!allows(&who, Capability::FrameEdit, &own), "{who:?}");
+        assert!(!allows(&who, Capability::FrameEdit, &opened), "{who:?}");
+        assert!(allows(&who, Capability::AgentHook, &R::None), "{who:?} still reports its status");
+        let Grant::Agent { origin, .. } = &who else { unreachable!() };
+        let as_guest = matches!(origin, AgentOrigin::Guest { .. });
+        assert_eq!(allows(&who, Capability::CommandRun, &R::None), as_guest, "{who:?}");
+    }
+    assert!(allows(&agent(1, "p1"), Capability::OverlayOpen, &project("p1")), "the owner's agent");
+    assert!(allows(&agent(1, "p1"), Capability::FrameEdit, &opened), "the owner's agent, on a tab it opened");
+}
+
+fn any_agent() -> impl Strategy<Value = agentloft_protocol::TabAgent> {
+    use agentloft_protocol::{AgentId, AgentNote, AgentStatus, TabAgent};
+    let status = prop_oneof![
+        Just(AgentStatus::Starting),
+        Just(AgentStatus::Busy),
+        Just(AgentStatus::Waiting),
+        Just(AgentStatus::NeedsYou),
+        Just(AgentStatus::Exited),
+        Just(AgentStatus::Unknown),
+    ];
+    let why = prop::option::of(prop_oneof![
+        Just(AgentNote::NoAdapter),
+        Just(AgentNote::AdapterFailed),
+        Just(AgentNote::ResumeFailed),
+        Just(AgentNote::NoSession),
+        Just(AgentNote::GuestStarted),
+        Just(AgentNote::WaitingForDraft),
+    ]);
+    (
+        ("[a-z]{1,8}", "[A-Za-z ]{1,12}", "[A-Z]{1,2}", prop::option::of("[a-z0-9.-]{1,12}"), status),
+        (
+            any::<bool>(),
+            prop::option::of("[a-z.]{1,10}"),
+            prop::option::of("[a-z]{1,6}"),
+            why,
+            any::<u16>(),
+            any::<bool>(),
+        ),
+        (prop::option::of("[A-Za-z -]{1,16}"), prop::option::of(1u32..50)),
+    )
+        .prop_map(
+            |(
+                (agent, label, mark, model, status),
+                (isolated, adapter, effort, why, queued, fresh_offer),
+                (name, opened_by),
+            )| TabAgent {
+                agent: AgentId(agent),
+                label,
+                mark,
+                model,
+                status,
+                isolated,
+                adapter: adapter.map(PluginId),
+                effort,
+                why,
+                queued,
+                fresh_offer,
+                name,
+                opened_by: opened_by.map(agentloft_protocol::TerminalId),
+            },
+        )
+}
+
+proptest! {
+    /// A guest sees which agent a tab runs, its mark, its model and its status, and nothing else of it: never its
+    /// adapter, effort, notes, queue, fresh-start offer, whether it is isolated, its opener's name for it or the agent
+    /// that opened it.
+    #[test]
+    fn a_guest_sees_only_the_agent_s_public_fields(agent in any_agent()) {
+        use agentloft_protocol::TabAgent;
+        let mut owner_s = tab(1, "p1");
+        owner_s.agent = Some(agent.clone());
+        let seen = guest_tab(&owner_s).agent.expect("a guest sees that the tab runs an agent");
+        let public = TabAgent {
+            agent: agent.agent.clone(),
+            label: agent.label.clone(),
+            mark: agent.mark.clone(),
+            model: agent.model.clone(),
+            status: agent.status,
+            isolated: false,
+            adapter: None,
+            effort: None,
+            why: None,
+            queued: 0,
+            fresh_offer: false,
+            name: None,
+            opened_by: None,
+        };
+        prop_assert_eq!(seen, public);
+        let mut plain = tab(1, "p1");
+        plain.agent = None;
+        prop_assert!(guest_tab(&plain).agent.is_none());
+    }
 }

@@ -45,15 +45,36 @@ impl std::fmt::Display for EnvRefusal {
     }
 }
 
-fn reserved(name: &str) -> bool {
+pub(crate) fn reserved(name: &str) -> bool {
     name == "PATH" || name.starts_with("LD_") || name.starts_with("DYLD_") || name.starts_with("AGENTLOFT_")
 }
 
-fn good_name(name: &str) -> bool {
+pub(crate) fn good_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     name.len() <= MAX_NAME
         && bytes.next().is_some_and(|b| b.is_ascii_uppercase() || b == b'_')
         && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The rules a plugin's map of variables meets, for its programs and for the agents an adapter starts: at most
+/// [`MAX_VARS`] names, each `[A-Z_][A-Z0-9_]*` and not reserved, no value over [`MAX_VALUE`] or holding a NUL. A
+/// refusal names the variable, never its value.
+pub(crate) fn check_names(plugin: &BTreeMap<String, String>) -> Result<(), EnvRefusal> {
+    if plugin.len() > MAX_VARS {
+        return Err(EnvRefusal::TooMany);
+    }
+    for (name, value) in plugin {
+        if !good_name(name) {
+            return Err(EnvRefusal::BadName(name.clone()));
+        }
+        if reserved(name) {
+            return Err(EnvRefusal::Reserved(name.clone()));
+        }
+        if value.len() > MAX_VALUE || value.contains('\0') {
+            return Err(EnvRefusal::BadValue(name.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// What every child of a daemon gets, read once at start.
@@ -83,20 +104,7 @@ pub fn child_env(
     token: &str,
     data_dir: &Path,
 ) -> Result<Vec<(OsString, OsString)>, EnvRefusal> {
-    if plugin.len() > MAX_VARS {
-        return Err(EnvRefusal::TooMany);
-    }
-    for (name, value) in plugin {
-        if !good_name(name) {
-            return Err(EnvRefusal::BadName(name.clone()));
-        }
-        if reserved(name) {
-            return Err(EnvRefusal::Reserved(name.clone()));
-        }
-        if value.len() > MAX_VALUE || value.contains('\0') {
-            return Err(EnvRefusal::BadValue(name.clone()));
-        }
-    }
+    check_names(plugin)?;
     let mut env: BTreeMap<OsString, OsString> = base.passed.iter().cloned().collect();
     env.insert("PATH".into(), base.path.clone());
     env.extend(plugin.iter().map(|(k, v)| (k.into(), v.into())));

@@ -39,6 +39,11 @@ fn key() -> HostKey {
 
 /// Plugin "a" (an app plugin) with a view "v" for tab, zone and overlay, on in the projects given.
 fn record(d: &SqlDomains, on: &[&ProjectId]) {
+    record_with(d, on, Default::default());
+}
+
+/// [`record`], with these rights.
+fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights) {
     d.store()
         .write(|tx| {
             tx.execute(
@@ -50,7 +55,7 @@ fn record(d: &SqlDomains, on: &[&ProjectId]) {
         })
         .unwrap();
     let on: Vec<&str> = on.iter().map(|p| p.0.as_str()).collect();
-    let mut r = test_record("a", PluginScope::App, &on, Default::default());
+    let mut r = test_record("a", PluginScope::App, &on, rights);
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
@@ -120,6 +125,7 @@ fn open(w: &World, host: ViewHost, key: Option<&str>) -> HostViewsOpenParams {
         focus: None,
         client: None,
         overlay: None,
+        send_to: None,
     }
 }
 
@@ -590,6 +596,72 @@ fn a_persons_close_tells_the_backend() {
             .any(|c| matches!(c, CallPayload::Signal { sub, data } if *sub == opened.sub && data == &closed("person")))
     );
     assert!(w.views.close(opened.placement, "person").is_err(), "already closed");
+}
+
+/// A view's send default reaches the owner's windows with the view: set at the open, left by a set of words, set
+/// again, cleared. Only while its plugin holds `agents.send`: a plugin whose new manifest dropped it (a linked folder's,
+/// taken at the next start with no approval) keeps its view, but the default is no longer offered; a revoked plugin's
+/// view offers none either.
+#[test]
+fn a_views_send_default_reaches_the_client() {
+    use agentloft_protocol::{HostViewsSetParams, ProtocolRight, SendTo, TerminalId};
+    let w = world();
+    let may = || crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
+    record_with(&w.d, &[&w.p], may());
+    let tab = SendTo::terminal(TerminalId(3));
+    let opened =
+        w.views.open(&key(), HostViewsOpenParams { send_to: Some(tab.clone()), ..open(&w, ViewHost::Tab, None) });
+    let id = opened.unwrap().placement;
+    let info = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap().send_to;
+    assert_eq!(info(), Some(tab.clone()));
+    let set = |title: Option<&str>, send_to| HostViewsSetParams {
+        placement: id,
+        title: title.map(String::from),
+        badge: None,
+        meta: None,
+        send_to,
+    };
+    w.views.set(set(Some("Notes"), None)).unwrap();
+    assert_eq!(info(), Some(tab), "words alone leave it");
+    let new_tab = SendTo::new_tab("qa", None);
+    w.views.set(set(None, Some(Some(new_tab.clone())))).unwrap();
+    assert_eq!(info(), Some(new_tab.clone()));
+    w.views.set(set(None, Some(None))).unwrap();
+    assert_eq!(info(), None, "null clears it");
+
+    w.views.set(set(None, Some(Some(new_tab.clone())))).unwrap();
+    record(&w.d, &[&w.p]);
+    assert_eq!(info(), None, "the right gone, the default is not offered");
+    assert!(w.views.infos().iter().any(|i| i.placement == id), "the view stays");
+
+    // Revoked by its index: the plugin has no record any more, so its view offers nothing, its default included.
+    record_with(&w.d, &[&w.p], may());
+    assert_eq!(info(), Some(new_tab), "the right back, so is the default");
+    crate::plugins::ports::PluginRecords::remove_plugin(&*w.d, &agentloft_protocol::PluginId("a".into()));
+    assert!(w.views.infos().iter().all(|i| i.placement != id || i.send_to.is_none()), "a revoked plugin's view");
+}
+
+/// A keyed re-open that names a send default applies it (it was checked as at a first open); its title and the rest
+/// stay as they were, and a re-open that names none leaves the default.
+#[test]
+fn a_keyed_re_open_applies_its_send_default() {
+    use agentloft_protocol::{ProtocolRight, SendTo, TerminalId};
+    let w = world();
+    let may = crate::access::Rights { protocol: [ProtocolRight::AgentsSend].into(), ..Default::default() };
+    record_with(&w.d, &[&w.p], may);
+    let first = SendTo::terminal(TerminalId(3));
+    let again = SendTo::terminal(TerminalId(4));
+    let keyed = |send_to: Option<SendTo>, title: Option<&str>| HostViewsOpenParams {
+        send_to,
+        title: title.map(String::from),
+        ..open(&w, ViewHost::Tab, Some("k"))
+    };
+    let id = w.views.open(&key(), keyed(Some(first), Some("First"))).unwrap().placement;
+    let info = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    assert_eq!(w.views.open(&key(), keyed(Some(again.clone()), Some("Again"))).unwrap().placement, id);
+    assert_eq!((info().send_to, info().title), (Some(again.clone()), "First".to_string()));
+    w.views.open(&key(), keyed(None, None)).unwrap();
+    assert_eq!(info().send_to, Some(again), "a re-open naming none leaves it");
 }
 
 #[test]

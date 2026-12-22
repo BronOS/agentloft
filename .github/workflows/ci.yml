@@ -48,7 +48,40 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
           echo "AGENTLOFT_REQUIRE_USER_MANAGER=1" >> "$GITHUB_ENV"
+      # The pinned Deno, checked against its pin: the daemon's plugin tests run backends on it, and the Deno suites
+      # below run with it (never a deno from PATH).
+      - run: scripts/fetch-deno
       - run: cargo test --locked --no-fail-fast
+      # What Deno runs for a backend, with the pinned Deno. Never without --no-config, where Deno would rewrite the
+      # root package.json.
+      - name: deno-host
+        working-directory: deno-host
+        run: |
+          deno="$GITHUB_WORKSPACE/target/runtime/deno"
+          "$deno" check --no-config src/main.ts
+          "$deno" fmt --check
+          "$deno" lint
+          "$deno" test --no-config --no-remote --no-npm --allow-read=. test/
+      # The bundled plugins' own tests, from each plugin's folder with the pinned Deno (and node for the reply's
+      # pages).
+      - name: bundled agentloft.claude and agentloft.codex
+        run: |
+          deno="$GITHUB_WORKSPACE/target/runtime/deno"
+          for p in agentloft.claude agentloft.codex; do
+            (
+              cd "bundled/$p"
+              "$deno" test --no-config --no-remote --no-npm --import-map=test/import-map.json test/
+              "$deno" check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts
+              "$deno" fmt --line-width=120 --check backend test
+              "$deno" lint backend test
+            )
+          done
+      - name: bundled agentloft.reply
+        working-directory: bundled/agentloft.reply
+        run: |
+          node --test test/
+          "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
+            --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
       - run: pnpm -C sdk typecheck
       - run: pnpm -C sdk test
       # End to end: the real daemon (the debug build from cargo test, which embeds client/dist) in Chromium, and the

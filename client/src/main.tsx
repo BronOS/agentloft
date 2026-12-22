@@ -17,6 +17,16 @@ const root = createRoot(document.getElementById('app')!)
 
 const app = bridge
 
+// On macOS the app hides the system's title bar: the page's top rows take its place (app.css, main/bar.css), leaving
+// the window buttons room except in full screen, where they hide.
+if (app?.platform === 'mac') {
+  const html = document.documentElement
+  html.dataset.titlebar = 'inset'
+  const full = (on: boolean) => html.toggleAttribute('data-fullscreen', on)
+  app.onFullScreen(full)
+  app.fullScreen().then(full, () => {})
+}
+
 // A plugin's page gets the focus only when the person or this window moves it there. In the desktop app the app reads
 // the mouse too: a press inside the frame, which this page never sees, is the person's.
 guardFrameFocus(document, app ? { pressedIn: (f) => pressedIn(app, f) } : {})

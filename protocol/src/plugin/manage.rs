@@ -57,6 +57,8 @@ pub enum PluginSource {
     Git { url: String, tag: String, commit: String },
     /// An entry of the plugin index, fetched from its repository.
     Index { id: String, url: String, tag: String, commit: String },
+    /// Shipped with agentloft, read from its bundled folder.
+    Bundled { path: String },
 }
 
 /// What a stage names of the plugin.
@@ -363,6 +365,31 @@ method!(PluginList, "plugin.list", "The installed plugins, and the secret store'
     Target::None
 });
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct PluginBundledParams {}
+
+/// A plugin that comes with agentloft and is not approved yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BundledPlugin {
+    pub id: PluginId,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PluginBundledResult {
+    pub plugins: Vec<BundledPlugin>,
+}
+
+method!(
+    PluginBundled,
+    "plugin.bundled",
+    "The plugins that come with agentloft and are not approved yet.",
+    PluginRead,
+    PluginBundledParams => PluginBundledResult,
+    |_p| Target::None
+);
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginLinkParams {
     /// An absolute folder on this machine.
@@ -388,6 +415,8 @@ pub enum StageSource {
     Index { id: PluginId },
     /// The installed plugin's update (its index entry's newer version, or a linked folder's edited manifest).
     Update { plugin: PluginId },
+    /// A plugin shipped with agentloft, approved the first time it is used.
+    Bundled { id: PluginId },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

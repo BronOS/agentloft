@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ApproveDialog } from './Approve.tsx'
 import { fakeApi, PERMS, staged } from './fixtures.ts'
 import type { Staged } from './shapes.ts'
+import { renderInApp } from '../../../test/app.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -127,6 +128,81 @@ describe('approving a staged plugin', () => {
       expect(ok.disabled).toBe(false)
       await act(async () => fireEvent.click(ok))
       expect(o.calls).toEqual([['approve', { stage: 'st1', downgrade: true, oldData: 'keep' }]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a bundled agent’s first start: its own words, and on in every project with no choice to make', async () => {
+    vi.useFakeTimers()
+    try {
+      const done: unknown[] = []
+      const f = fakeApi()
+      const s = staged({ plugin: { id: 'agentloft.claude', name: 'Claude Code', version: '1.0.0' }, source: { kind: 'bundled', path: '/x' } })
+      render(
+        <ApproveDialog
+          staged={s}
+          project={project}
+          projects={projects}
+          api={f.api}
+          confirm={null}
+          firstStart="Claude Code"
+          onDone={(p) => void done.push(p)}
+          onClose={() => {}}
+        />,
+      )
+      expect(screen.getByRole('heading', { name: 'Start Claude Code for the first time?' })).toBeTruthy()
+      expect(screen.queryByRole('radio')).toBeNull()
+      expect(document.body.textContent).toContain('You approve it once; then Claude Code is on in every project.')
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve and start Claude Code' })))
+      expect(f.calls).toEqual([
+        ['approve', { stage: 'st1', enableIn: 'p1' }],
+        ['enable', 'reviewer', 'p2', true],
+        ['enable', 'reviewer', 'p3', true],
+      ])
+      expect(done).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a bundled agent’s plugin is drawn with its agent’s mark, before it is approved too', async () => {
+    const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'notApproved', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
+    const s = staged({ plugin: { id: 'agentloft.codex', name: 'Codex', version: '1.0.0' }, source: { kind: 'bundled', path: '/x' } })
+    renderInApp(<ApproveDialog staged={s} project={project} projects={projects} api={fakeApi().api} confirm={null} firstStart="Codex" onDone={() => {}} onClose={() => {}} />, {
+      settings: {} as never,
+      live: true,
+      answer: (m) => (m === 'agents.list' ? { agents: [agent] } : undefined),
+    })
+    await act(async () => {})
+    expect(document.querySelector('dialog .detail-head .pl-am')?.textContent).toBe('X')
+  })
+
+  it('a first start from Settings, with no project open, still turns it on in every project', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fakeApi()
+      render(
+        <ApproveDialog
+          staged={staged()}
+          project={null}
+          projects={projects}
+          api={f.api}
+          confirm={null}
+          firstStart="Claude Code"
+          onDone={() => {}}
+          onClose={() => {}}
+        />,
+      )
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve and start Claude Code' })))
+      expect(f.calls).toEqual([
+        ['approve', { stage: 'st1' }],
+        ['enable', 'reviewer', 'p1', true],
+        ['enable', 'reviewer', 'p2', true],
+        ['enable', 'reviewer', 'p3', true],
+      ])
     } finally {
       vi.useRealTimers()
     }

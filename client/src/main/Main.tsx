@@ -2,6 +2,7 @@
 // actions), and each part draws in a file of its own: the bar, the centre, the panels, the overlays and the dialogs.
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
@@ -14,7 +15,15 @@ import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
-import { createActions, projectWindow, type ActionDeps, type Actions } from './actions.ts'
+import { SendHost } from '../agents/SendHost.tsx'
+import { WindowNeedsYou } from '../agents/WindowNeedsYou.tsx'
+import { ToastLayer } from './ToastLayer.tsx'
+import { entriesFor } from './entries.ts'
+import { useAgents } from './agents.ts'
+import { firstReady } from '../agents/menuAgents.ts'
+import { readiness } from '../agents/readiness.ts'
+import type { SendKind } from '../agents/SendPanel.tsx'
+import { createActions, openOwn, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
@@ -27,7 +36,7 @@ import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overl
 import { panelCommands, Panels, showDocked } from './Panels.tsx'
 import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
-import { guestSelection, selection, successorOf, viewName } from './tabs.ts'
+import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
@@ -60,6 +69,7 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
 export function Main({ route }: { route: { project?: string; terminal?: number; view?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
+  const agents = useAgents()
   // A guest sees the one project shared with it, whether or not the host has it open.
   const { project, tab } = guest ? guestSelection(model, route.terminal, route.view) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
@@ -173,10 +183,38 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
       else goNow(p?.id)
     },
-    openProject: (id: ProjectId, newWindow: boolean) => (newWindow ? projectWindow(id) : now.current.go(id)),
+    openProject: (id: ProjectId, newWindow: boolean) => {
+      if (newWindow) return projectWindow(id)
+      openOwn({ project: id }, now.current.project?.id ?? null, () => now.current.go(id)).catch((e: unknown) => notice(`The project did not open: ${why(e)}`, { error: true }))
+    },
+    showTab: (id: ProjectId, terminal: number) =>
+      void openOwn({ project: id, terminal }, now.current.project?.id ?? null, () => now.current.pick(id, terminal)).catch((e: unknown) =>
+        notice(`The tab was not shown: ${why(e)}`, { error: true }),
+      ),
   }
   // oxlint-disable-next-line react/refs -- the deps read the refs when an action runs, never while drawing
   const [actions] = useState<Actions>(() => createActions(deps))
+
+  // This window's project was closed and it is the app's last window: it shows the next open project, and its address
+  // names it, so main knows the window as that project's.
+  useEffect(
+    () =>
+      bridge?.onProjectClosed((closed) => {
+        const next = openProjects(now.current.model).find((p) => p.id !== closed)
+        navigate({ page: 'main', ...(next ? { project: next.id } : {}) }, { replace: true })
+      }),
+    [],
+  )
+
+  // Another window showed one of this project's tabs here (Search all tabs…): main brought this window forward.
+  useEffect(
+    () =>
+      bridge?.onShow((terminal) => {
+        const p = now.current.project
+        if (p && (now.current.model.tabs[p.id] ?? []).some((t) => t.terminal === terminal)) now.current.pick(p.id, terminal)
+      }),
+    [],
+  )
 
   // The tab on screen went away without a close from here (its program exited and the tab closes then, or another
   // window closed it): the next tab below, else above, is shown in its place. The keys are the focus controller's: they
@@ -369,11 +407,31 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // One set of places for frames per page; a guest's frames are its tab row's views only.
   const [hosts] = useState(() => new Hosts())
   const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
+  // "Send to agent" with no agent here offers the first agent that can start here (an entry of the New tab menu, or an
+  // installed adapter's agent that has none yet).
+  const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
+  const firstAgent = project && !guest ? firstReady(entries, agents, model.plugins, project.id, model.settings?.newTabDismissed) : undefined
+  const listed = !!firstAgent && entries.some((e) => e.id === firstAgent.id)
+  const startAgent = firstAgent
+    ? { label: `Start ${firstAgent.label}`, run: () => void (listed ? win.actions.openEntry(firstAgent.id) : win.actions.open(firstAgent.launch, { title: firstAgent.label })) }
+    : null
+
+  // A new tab for a text: the agents that can start in this project now.
+  const kinds: SendKind[] = useMemo(
+    () =>
+      !project || guest
+        ? []
+        : (agents ?? [])
+            .filter((a) => readiness(a, model.plugins?.find((p) => p.id === a.plugin)?.on.includes(project.id) ?? true).way === 'start')
+            .map((a) => ({ agent: a.id, label: a.label, mark: a.mark, models: a.models })),
+    [agents, model.plugins, project, guest],
+  )
 
   return (
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
         <HostsContext.Provider value={hosts}>
+          <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest} kinds={kinds}>
           <div className="window" data-guest={guest ? '' : undefined}>
             <Bar />
             <Centre />
@@ -382,11 +440,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             <ViewLayer placements={windowViews} />
             <Overlays />
             <DialogHost />
-            <div className="toast-stack">
+            <ToastLayer>
               <PluginNoticeList notices={notices} />
               <Toasts />
-            </div>
+            </ToastLayer>
+            {/* The one thing said aloud on its own: an agent of this project that comes to need the person. */}
+            <WindowNeedsYou project={project?.id ?? null} tabs={tabs} />
           </div>
+          </SendHost>
         </HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>

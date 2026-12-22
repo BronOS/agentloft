@@ -9,7 +9,7 @@
 .window:has(> .panel.left) > .centre { grid-column: 2; }
 .window:has(> .panel.left) > .panel.right { grid-column: 3; }
 .panel.left { grid-column: 1; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
-.window:has(> .panel.bottom) { grid-template-rows: var(--al-bar-h) minmax(0, 1fr) auto; }
+.window:has(> .panel.bottom) { grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
 .panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
 .panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
 /* The left panel runs the window's full height; the bottom panel starts to its right. */
@@ -32,6 +32,7 @@
 .dtab:is(:hover, :focus-within) .x, .dtab:has([aria-selected='true']) .x { opacity: 1; }
 .dtab .x:hover { color: var(--al-fg); }
 .dtab .x svg { width: 12px; height: 12px; }
+:root[data-close='left'] .dtab .x { order: -1; margin: 0 -4px 0 0; }
 .ch .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
 
 /* An empty panel says what can go there and gives one way to put it there. */
@@ -51,6 +52,8 @@
 .fh .fx { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); border-radius: 4px; }
 .fh .fx:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
 .fh .fx svg { width: 12px; height: 12px; }
+/* Close button: Left puts the ✕ first in the header (drawn only: in the page it stays last, after the buttons). */
+:root[data-close='left'] .fh .fx { order: -1; margin-left: -4px; }
 
 /* ── A splitter: a 1px line with a 9px grip around it, accent on hover, focus and drag. ── */
 .sep { position: relative; flex: none; background: var(--al-border); z-index: 4; touch-action: none; }
@@ -83,7 +86,7 @@ body.resizing.v { cursor: row-resize; }
    docked programs stay reachable. */
 @media (max-width: 760px) {
   /* The shown tab keeps at least half the height; the panels under it share the rest, each a row. */
-  .window { grid-template-rows: var(--al-bar-h) minmax(50dvh, 1fr) !important; grid-auto-rows: minmax(0, 1fr); }
+  .window { grid-template-rows: var(--al-head-h) minmax(50dvh, 1fr) !important; grid-auto-rows: minmax(0, 1fr); }
   .window > .centre { grid-column: 1 !important; }
   .window > .sep { display: none !important; }
   .window > .panel { grid-column: 1 !important; grid-row: auto !important; width: auto !important; height: auto !important; margin: 0 6px 6px !important; }

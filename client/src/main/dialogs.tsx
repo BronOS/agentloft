@@ -2,13 +2,16 @@
 // question before a split or group closes.
 
 import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useId, useState, type FormEvent } from 'react'
+import { bridge } from '@agentloft/sdk/bridge.ts'
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { KindMark, Status } from '../ui/kit.tsx'
-import { label, tabStatus } from './tabs.ts'
+import { label, runningSomething, tabStatus } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
+import './dialogs.css'
+import { FolderField, type FolderList } from './FolderField.tsx'
 
 export type Hit = { project: ProjectInfo; tab: TabInfo }
 
@@ -16,8 +19,28 @@ export type Hit = { project: ProjectInfo; tab: TabInfo }
 export function findTabs(hits: readonly Hit[], query: string): Hit[] {
   const q = query.trim().toLowerCase()
   return hits
-    .filter(({ project, tab }) => !q || `${tab.title} ${project.name} ${tab.argv?.join(' ') ?? ''}`.toLowerCase().includes(q))
+    .filter(({ project, tab }) => !q || haystack(project, tab).toLowerCase().includes(q))
     .slice(0, 40)
+}
+
+/** What a search reads: the tab's title, project and command, and an agent's name and model. */
+function haystack(project: ProjectInfo, tab: TabInfo): string {
+  return [tab.title, project.name, tab.argv?.join(' '), tab.agent?.label, tab.agent?.model].filter(Boolean).join(' ')
+}
+
+/** One found tab: its marks as the tab row draws them, its title (and an agent's model), its project. */
+export function FinderRow({ hit: h }: { hit: Hit }): ReactNode {
+  return (
+    <>
+      <TabMarks tab={h.tab} />
+      {h.tab.title}
+      {h.tab.agent?.model ? <span className="model">{h.tab.agent.model}</span> : null}
+      <span className="m">
+        <span className="pd" style={projectColour(h.project)} />
+        {h.project.name}
+      </span>
+    </>
+  )
 }
 
 export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (h: Hit) => void }) {
@@ -87,12 +110,7 @@ export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () =
                 tabIndex={-1}
                 onClick={() => pick(h)}
               >
-                <KindMark kind={h.tab.kind} />
-                {h.tab.title}
-                <span className="m">
-                  <span className="pd" style={projectColour(h.project)} />
-                  {h.project.name}
-                </span>
+                <FinderRow hit={h} />
               </button>
             </li>
           ))}
@@ -102,18 +120,32 @@ export function Finder({ open, onClose, onPick }: { open: boolean; onClose: () =
   )
 }
 
+/** `~/code/` as `~/code`; `/` and `~/` stay. */
+export function withoutLastSlash(folder: string): string {
+  const t = folder.replace(/\/+$/, '')
+  return t === '' ? '/' : t === '~' ? '~/' : t
+}
+
 export function OpenProject({
   open,
   onClose,
   onOpened,
   justOpened,
+  choose = bridge ? () => bridge!.chooseFolder('project') : null,
+  list,
 }: {
   open: boolean
   onClose: () => void
   onOpened: (p: ProjectInfo) => void
   justOpened: readonly string[]
+  /** The system's folder picker (the desktop app); a browser types the path. */
+  choose?: (() => Promise<string | null>) | null
+  /** The folders under a typed path; the daemon's `folders.list` unless given. */
+  list?: ((path: string) => Promise<FolderList>) | null
 }) {
   const { model, session } = useApp()
+  // One function for the session: the field asks again whenever it changes.
+  const fromDaemon = useMemo(() => (path: string) => session.call('folders.list', { path }), [session])
   const [folder, setFolder] = useState('~/')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -124,8 +156,9 @@ export function OpenProject({
     setBusy(true)
     setError(null)
     try {
-      // The daemon expands `~/`; a folder already added comes back as that project, reopened.
-      const p = await session.call('project.add', { folder: folder.trim() })
+      // The daemon expands `~/`; a folder already added comes back as that project, reopened. A folder taken from the
+      // completions ends in a slash: the project is the folder, not a second one of the same name.
+      const p = await session.call('project.add', { folder: withoutLastSlash(folder.trim()) })
       setFolder('~/')
       onClose()
       onOpened(p)
@@ -157,15 +190,21 @@ export function OpenProject({
     >
       <form id={`${id}-f`} onSubmit={(e) => void submit(e)} className="al-field">
         <label htmlFor={`${id}-in`}>Folder on this computer</label>
-        <input
-          id={`${id}-in`}
-          value={folder}
-          onChange={(e) => setFolder(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={`${id}-h`}
-        />
+        <div className="pathpick">
+          <FolderField
+            id={`${id}-in`}
+            value={folder}
+            onChange={setFolder}
+            list={list === undefined ? fromDaemon : list}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={`${id}-h`}
+          />
+          {choose ? (
+            <button type="button" onClick={() => void choose().then((p) => p && setFolder(p), () => {})}>
+              Choose…
+            </button>
+          ) : null}
+        </div>
         <span className="al-help" id={`${id}-h`}>
           {error ?? (recent.length ? `Recent: ${recent.join(', ')}` : 'A folder path, such as ~/code/my-project.')}
         </span>
@@ -361,7 +400,7 @@ export function CloseGroup({
           const st = tabStatus(t)
           return (
             <li key={t.terminal}>
-              {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+              <TabMarks tab={t} />
               {label(t)}
               <span className="m">{st?.label ?? (t.kind === 'command' ? 'running' : 'shell')}</span>
             </li>
@@ -377,26 +416,76 @@ export function CloseGroup({
   )
 }
 
-/** Asked before closing a command that is still running: closing ends it. */
-export function CloseRunning({ tab, onCancel, onClose }: { tab: TabInfo | null; onCancel: () => void; onClose: (tab: TabInfo) => void }) {
+/** What the question before closing one tab names: its title, its row (marks, name, status) and, when it is running
+ * something, what closing stops. */
+export interface CloseOne {
+  title: string
+  row: ReactNode
+  stops: string | null
+}
+
+/** The row and words for a terminal tab. */
+export function closeOneTab(tab: TabInfo): CloseOne {
+  const st = tabStatus(tab)
+  return {
+    title: tab.title,
+    row: (
+      <>
+        <TabMarks tab={tab} />
+        {label(tab)}
+        <span className="m">{st?.label ?? (tab.kind === 'command' ? 'running' : 'shell')}</span>
+      </>
+    ),
+    stops: runningSomething(tab) ? `▲ ${label(tab)} is still running; closing stops it.` : null,
+  }
+}
+
+/** Asked before closing one tab (a terminal or a plugin's view), as its project or the setting says: the tab named,
+ * what closing stops when it is running something, and a way not to be asked again in this project. Cancel is the
+ * safe answer and has the keys. */
+export function CloseTab({ what, onCancel, onClose }: { what: CloseOne | null; onCancel: () => void; onClose: (neverAgain: boolean) => void }) {
+  const [never, setNever] = useState(false)
+  const id = useId()
+  const cancel = () => {
+    setNever(false)
+    onCancel()
+  }
   return (
     <Dialog
-      open={tab !== null}
-      onClose={onCancel}
-      title={`Close ${tab?.title ?? 'tab'}?`}
-      width={380}
+      open={what !== null}
+      onClose={cancel}
+      title={`Close ${what?.title ?? 'tab'}?`}
+      width={420}
       foot={
         <>
-          <button type="button" onClick={onCancel}>
+          <button type="button" data-autofocus onClick={cancel}>
             Cancel
           </button>
-          <button type="button" className="al-primary al-danger" data-autofocus onClick={() => tab && onClose(tab)}>
+          <button
+            type="button"
+            className="al-danger"
+            onClick={() => {
+              setNever(false)
+              onClose(never)
+            }}
+          >
             Close tab
           </button>
         </>
       }
     >
-      <p style={{ margin: 0 }}>It is still running. Closing the tab ends it.</p>
+      {what ? (
+        <>
+          <ul className="cdl">
+            <li>{what.row}</li>
+          </ul>
+          {what.stops ? <p className="cdw">{what.stops}</p> : null}
+          <label className="cdq" htmlFor={`${id}-never`}>
+            <input id={`${id}-never`} type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} />
+            Don’t ask again in this project
+          </label>
+        </>
+      ) : null}
     </Dialog>
   )
 }

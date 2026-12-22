@@ -172,6 +172,24 @@ pub fn bundled_roots(exe: &Path) -> Vec<PathBuf> {
     vec![dir.join("plugins"), dir.join("../lib/agentloft/plugins"), dir.join("../Resources/plugins")]
 }
 
+/// Where bundled plugins are looked for by this daemon.
+pub fn roots(knobs: &super::knobs::Knobs, exe: Option<&Path>) -> Vec<PathBuf> {
+    roots_for(knobs, exe, knobs.given || cfg!(test), cfg!(debug_assertions))
+}
+
+/// A test daemon looks only where its knob says; a debug build also reads the repository's own `bundled/`, so
+/// `cargo run` finds the adapters without copying them beside the program.
+fn roots_for(knobs: &super::knobs::Knobs, exe: Option<&Path>, under_test: bool, debug: bool) -> Vec<PathBuf> {
+    if under_test {
+        return knobs.bundled_roots.clone().unwrap_or_default();
+    }
+    let mut roots = exe.map(bundled_roots).unwrap_or_default();
+    if debug {
+        roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled"));
+    }
+    roots
+}
+
 /// Whether `folder` is inside one of `roots`, by real path (a link into a bundled root does not count as one).
 pub fn is_bundled(folder: &Path, roots: &[PathBuf]) -> bool {
     let Ok(real) = folder.canonicalize() else { return false };
@@ -380,14 +398,18 @@ pub struct Clash {
 }
 
 /// The first clash of `commands` with the core names or with `others` (each installed plugin but this one, with its
-/// commands). A clash refuses the install.
+/// commands). A clash refuses the install. A name a later step takes is free to a bundled plugin alone (only those
+/// have an `agentloft.*` id); one `aloft` answers itself, to none.
 pub fn command_clash<'a>(
     plugin: &str,
     commands: impl IntoIterator<Item = &'a str>,
     others: &[(String, Vec<String>)],
 ) -> Option<Clash> {
     for name in commands {
-        if agentloft_protocol::CORE_COMMANDS.contains(&name) {
+        let bundled = plugin.starts_with("agentloft.");
+        if agentloft_protocol::ALOFT_COMMANDS.contains(&name)
+            || (agentloft_protocol::LATER_COMMANDS.contains(&name) && !bundled)
+        {
             return Some(Clash { command: name.to_string(), by: None });
         }
         if let Some((by, _)) = others.iter().find(|(id, cmds)| id != plugin && cmds.iter().any(|c| c == name)) {
@@ -408,7 +430,9 @@ pub enum Origin {
 pub fn origin(source: &agentloft_protocol::PluginSource) -> Origin {
     use agentloft_protocol::PluginSource;
     match source {
-        PluginSource::Linked { path } => Origin::Folder(path.trim_end_matches('/').to_string()),
+        PluginSource::Linked { path } | PluginSource::Bundled { path } => {
+            Origin::Folder(path.trim_end_matches('/').to_string())
+        }
         PluginSource::Git { url, .. } | PluginSource::Index { url, .. } => Origin::Repo(repo_key(url)),
     }
 }
@@ -469,6 +493,27 @@ pub fn judge(before: &Before, version: &str, source: &agentloft_protocol::Plugin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test daemon (the flag given) looks only where its knob says, so no bundled plugin shows in a test that did
+    /// not ask; a daemon without the flag looks beside its program, and a debug build also in the repository.
+    #[test]
+    fn bundled_roots_empty_under_test_knobs() {
+        use super::super::knobs::Knobs;
+        let exe = Path::new("/opt/al/bin/agentloft-daemon");
+        let given = Knobs::parse("{}").unwrap();
+        assert!(roots(&given, Some(exe)).is_empty(), "the flag given, no knob: none");
+        assert!(roots_for(&given, Some(exe), true, true).is_empty());
+        let named = Knobs::parse(r#"{"bundledRoots":["/b"]}"#).unwrap();
+        assert_eq!(roots(&named, Some(exe)), [PathBuf::from("/b")]);
+        let plain = Knobs::default();
+        let release = roots_for(&plain, Some(exe), false, false);
+        assert_eq!(release, bundled_roots(exe), "a release build: beside the program only");
+        let debug = roots_for(&plain, Some(exe), false, true);
+        assert_eq!(debug.len(), release.len() + 1);
+        assert!(debug.last().unwrap().ends_with("bundled"), "{debug:?}");
+        let repo = debug.last().unwrap().parent().unwrap();
+        assert!(repo.join("daemon").join("Cargo.toml").exists(), "the repository's own folder: {repo:?}");
+    }
 
     #[test]
     fn a_stage_expires_after_ten_minutes() {
@@ -665,6 +710,24 @@ mod tests {
         );
         assert_eq!(command_clash("dev.x.y", ["review"], &others), None, "its own command, on an update");
         assert_eq!(command_clash("dev.a.b", ["mail"], &others), None);
+    }
+
+    /// A later step's name is a bundled plugin's to take, never another's; `aloft`'s own names are nobody's; and two
+    /// bundled plugins never share one.
+    #[test]
+    fn a_later_step_s_name_is_a_bundled_plugin_s_alone() {
+        let none: Vec<(String, Vec<String>)> = Vec::new();
+        assert_eq!(command_clash("agentloft.agents", ["agent"], &none), None);
+        assert_eq!(command_clash("dev.a.b", ["agent"], &none), Some(Clash { command: "agent".into(), by: None }));
+        assert_eq!(
+            command_clash("agentloft.agents", ["open"], &none),
+            Some(Clash { command: "open".into(), by: None })
+        );
+        let bundled = vec![("agentloft.agents".to_string(), vec!["agent".to_string()])];
+        assert_eq!(
+            command_clash("agentloft.other", ["agent"], &bundled),
+            Some(Clash { command: "agent".into(), by: Some("agentloft.agents".into()) })
+        );
     }
 
     fn git(url: &str) -> agentloft_protocol::PluginSource {

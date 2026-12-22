@@ -47,10 +47,13 @@ export function actionsAt(
   /** The window's project: a target state the daemon gave for another project is not this one (a typed overlay's data
    * can be the same in two projects, each with its own state). */
   project: ProjectId | null,
+  /** Whether the agent in a terminal has replies: an action marked `agentReplies` shows only there. */
+  replies: (terminal: number) => boolean = () => false,
 ): Shown[] {
   const names = new Map((plugins ?? []).map((p) => [p.id, p.name]))
   return actions.flatMap((a) => {
     if (a.place !== place) return []
+    if (a.only === 'agentReplies' && !('terminal' in target && replies(target.terminal))) return []
     const t = a.targets.find((x) => (x.project === undefined || x.project === project) && sameTarget(x.target, target))
     if (!t || t.hidden) return []
     const icon = a.icon ? CORE_ICON[a.icon] : undefined

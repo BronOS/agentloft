@@ -7,6 +7,7 @@ import type { Json } from "../../../sdk/src/plugin/base.ts";
 import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
 import { branded, Host, type HostInfo, Router, type Rpc } from "./host.ts";
 import { actions } from "./actions.ts";
+import { agents, outcomeRoutes } from "./agents.ts";
 import { blobs } from "./blobs.ts";
 import { commands } from "./commands.ts";
 import { files } from "./files.ts";
@@ -71,6 +72,7 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
   const host = new Host(rpc, info);
   const router = new Router(host);
   const plugin = { ...host.info.plugin, sdk: SDK_VERSION };
+  const outcomes = outcomeRoutes();
   const ctx: Ctx = Object.freeze({
     plugin,
     ...(host.info.project === undefined ? {} : { project: host.info.project }),
@@ -83,7 +85,7 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
     settings: settings(host),
     oauth: oauth(host),
     services: services(host, router),
-    views: views(host, router),
+    views: views(host, router, outcomes),
     actions: actions(host, router),
     terminals: terminals(host),
     processes: processes(host),
@@ -95,7 +97,7 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
     net: net(host),
     links: links(host),
     blobs: blobs(host),
-    agents: reserved("agents"),
+    agents: agents(host, router, outcomes),
     rooms: reserved("rooms"),
   });
   return {

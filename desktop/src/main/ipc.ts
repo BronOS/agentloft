@@ -6,7 +6,20 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress'] as const
+/** What a folder from the system's picker is for: a plugin to add, or a project to open. */
+export type FolderPurpose = 'plugin' | 'project'
+const FOLDER_DIALOGS: Record<FolderPurpose, { title: string; buttonLabel: string }> = {
+  plugin: { title: 'Add a plugin from a folder', buttonLabel: 'Choose' },
+  project: { title: 'Open a project', buttonLabel: 'Open' },
+}
+const isFolderPurpose = (x: unknown): x is FolderPurpose => typeof x === 'string' && Object.hasOwn(FOLDER_DIALOGS, x)
+
+/** The system folder dialog's title and button, in the words of the page that asked. */
+export function folderDialog(purpose: FolderPurpose): { title: string; buttonLabel: string } {
+  return { ...FOLDER_DIALOGS[purpose] }
+}
+
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -15,7 +28,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', progress: 'agentloft-first-run:progress' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -56,6 +69,11 @@ export function linkTarget(url: string): string | null {
 /** A project id as the daemon mints them. */
 export function projectId(v: unknown): v is ProjectId {
   return typeof v === 'string' && PROJECT.test(v)
+}
+
+/** A terminal's id: a whole number from 1 to 2^32 - 1, as the daemon gives them. */
+export function terminalId(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 0xffff_ffff
 }
 
 /** What `confirmWiden` may ask for: exactly `{ kind: 'pair' }` or `{ kind: 'invite', project }`. */
@@ -108,21 +126,27 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'quit':
     case 'loginItem':
     case 'lastPress':
+    case 'fullScreen':
       return args.length === 0 ? [] : null
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null
       return what ? [what] : null
     }
     case 'openProject':
+      // The preload adds whether the person's click or key is behind it, then the tab to show, or null.
+      return args.length === 3 && projectId(args[0]) && typeof args[1] === 'boolean' && (args[2] === null || terminalId(args[2]))
+        ? [args[0], args[1], args[2]]
+        : null
     case 'openWindow':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':
-    case 'chooseFolder':
-      // chooseFolder: the preload adds whether the person's click or key is behind it.
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
+    case 'chooseFolder':
+      // The preload adds whether the person's click or key is behind it; then what the folder is for.
+      return args.length === 2 && typeof args[0] === 'boolean' && isFolderPurpose(args[1]) ? [args[0], args[1]] : null
     case 'start':
       return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null
     default:

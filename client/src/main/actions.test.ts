@@ -1,10 +1,11 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { ErrorCode, GuestInfo, LayoutRefusal, Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
+import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
-import { createActions, downNotice, refusalWords, type Call } from './actions.ts'
+import { closesSent, createActions, downNotice, openOwn, refusalWords, type Call } from './actions.ts'
 
 const tab = (terminal: number): TabInfo => ({
   terminal,
@@ -74,6 +75,7 @@ function win(guests: GuestInfo[]) {
     opened: () => {},
     closed: () => {},
     openProject: () => {},
+    showTab: () => {},
   })
   return { actions, notices, asked }
 }
@@ -140,5 +142,193 @@ describe('actions', () => {
     for (const [i, cap] of [16, 8, 4, 2, 64].entries()) expect(said[3 + i]).toContain(String(cap))
     expect(sentence(new ProtocolError('limited', 'slow down', 3000))).toContain('3 s')
     expect(sentence(new Error('socket closed'))).toBe('Socket closed.')
+  })
+})
+
+const said = (reason: string, code: ErrorCode = 'refused') => refusalWords(new ProtocolError(code, 'x', undefined, undefined, reason))
+
+describe('why an agent did not open', () => {
+  it('each reason the daemon gives says what to do, whatever code carries it', () => {
+    expect(said('agentNotInstalled')).toBe('The agent is not installed on this computer. Settings › Agents says how to install it.')
+    expect(said('agentNotApproved', 'failed')).toBe('Its plugin is not approved yet: choose the agent in the + menu to review it.')
+    expect(said('agentOff')).toBe('Its plugin is off in this project. Turn it on in Settings › Agents.')
+    expect(said('adapterFailed')).toBe('Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.')
+    expect(said('modelNotListed')).toBe('That model is no longer offered. Pick another in the entry’s dialog in Settings › New tab menu.')
+    expect(said('noIsolatedMode')).toBe('This agent has no isolated mode.')
+    expect(said('untrustedFolder')).toBe('The agent does not trust this project’s folder yet. Start it once in a terminal here and accept the folder.')
+    expect(said('homeSourceBroken')).toBe('The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.')
+    // A reason it does not know falls back to the code's words.
+    expect(said('somethingNew')).toBe('This window may not do that, or what it names is gone.')
+  })
+})
+
+const agent = (terminal: number, status: AgentStatus): TabInfo => ({
+  ...tab(terminal),
+  kind: 'agent',
+  argv: ['claude'],
+  agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status, isolated: false, queued: 0, freshOffer: false },
+})
+const command = (terminal: number, state: TabInfo['state']): TabInfo => ({ ...tab(terminal), kind: 'command', argv: ['sleep', '9'], state })
+
+/** Closing `t` (one tab, or several at once), under the setting and the project's own value: whether it asked, and
+ * what closed at once. */
+function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBeforeClose) {
+  const ts = Array.isArray(one) ? one : [one]
+  const t = ts[0]!
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const mm: Model = { ...m, settings, projects: [project], tabs: { p1: ts } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'terminal.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => t.terminal,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+    showTab: () => {},
+  })
+  actions.close(ts.map((x) => x.terminal))
+  return { asked: asked.length > 0, closed: closed.length > 0, here: ts.map((x) => closesSent.has(x.terminal)) }
+}
+
+/** Closing plugin view 7 (its page saved, or `dirty`), under the setting and the project's own value. */
+function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?: boolean; asked?: boolean } = {}) {
+  const asked: Ask[] = []
+  const closed: unknown[] = []
+  const m = model([])
+  const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
+  const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
+  const view = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Notes', backend: 'up', dirty: o.dirty ?? false, hosts: ['tab'] } as ViewInfo
+  const mm: Model = { ...m, settings, projects: [project], views: { 7: view } }
+  const actions = createActions({
+    call: ((method: keyof Methods, params: unknown) => {
+      if (method === 'view.close') closed.push(params)
+      return Promise.resolve({})
+    }) as Call,
+    project: () => project,
+    model: () => mm,
+    shown: () => 1,
+    notice: () => {},
+    ask: (d) => asked.push(d),
+    panel: () => {},
+    opened: () => {},
+    closed: () => {},
+    openProject: () => {},
+    showTab: () => {},
+  })
+  actions.closeView(7, o.asked ? { asked: true } : undefined)
+  return { asked, closed: closed.length > 0 }
+}
+
+describe('closing several tabs at once (a split, a group)', () => {
+  it('asks first, unless the project says never', { timeout: 2000 }, () => {
+    const two = [tab(1), agent(2, 'waiting')]
+    expect(closing(two)).toMatchObject({ asked: true, closed: false })
+    expect(closing(two, 'always')).toMatchObject({ asked: true, closed: false })
+    expect(closing(two, 'never')).toMatchObject({ asked: false, closed: true })
+    expect(closing(two, 'always', 'never')).toMatchObject({ asked: false, closed: true })
+  })
+})
+
+describe('a close from here', () => {
+  it('is marked as this window’s once it is sent, not while it asks (it may be cancelled)', { timeout: 2000 }, () => {
+    closesSent.clear()
+    expect(closing(agent(11, 'busy')).here).toEqual([false])
+    expect(closing(agent(12, 'waiting')).here).toEqual([true])
+    expect(closing([agent(13, 'busy'), tab(14)], 'never').here).toEqual([true, true])
+    closesSent.clear()
+  })
+})
+
+describe('closing one tab asks first', () => {
+  it('by default, only when it is running something', { timeout: 2000 }, () => {
+    for (const s of ['busy', 'starting', 'needsYou'] as const) expect(closing(agent(1, s)), s).toMatchObject({ asked: true, closed: false })
+    for (const s of ['waiting', 'exited', 'unknown'] as const) expect(closing(agent(1, s)), s).toMatchObject({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }))).toMatchObject({ asked: true, closed: false })
+    expect(closing(command(1, { kind: 'exited', code: 0, closed: false }))).toMatchObject({ asked: false, closed: true })
+    expect(closing(tab(1)), 'an idle shell').toMatchObject({ asked: false, closed: true })
+    expect(closing(agent(1, 'busy'), 'whenRunning')).toMatchObject({ asked: true, closed: false })
+  })
+
+  it('never, or always, as the setting says', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'never')).toMatchObject({ asked: false, closed: true })
+    expect(closing(command(1, { kind: 'running' }), 'never')).toMatchObject({ asked: false, closed: true })
+    expect(closing(tab(1), 'always')).toMatchObject({ asked: true, closed: false })
+    expect(closing(agent(1, 'waiting'), 'always')).toMatchObject({ asked: true, closed: false })
+  })
+
+  it('the project’s own value wins over the setting', { timeout: 2000 }, () => {
+    expect(closing(agent(1, 'busy'), 'always', 'never')).toMatchObject({ asked: false, closed: true })
+    expect(closing(tab(1), 'never', 'always')).toMatchObject({ asked: true, closed: false })
+    expect(closing(tab(1), 'always', 'whenRunning')).toMatchObject({ asked: false, closed: true })
+  })
+
+  it('a plugin view asks only under Always, and never when its page asks about unsaved changes', { timeout: 2000 }, () => {
+    expect(closingView('always')).toEqual({ asked: [{ kind: 'closeViewAsk', placement: 7 }], closed: false })
+    expect(closingView('never', 'always').asked).toHaveLength(1)
+    expect(closingView()).toEqual({ asked: [], closed: true })
+    expect(closingView('whenRunning')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', 'never')).toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { dirty: true }), 'the daemon asks the page instead').toEqual({ asked: [], closed: true })
+    expect(closingView('always', undefined, { asked: true })).toEqual({ asked: [], closed: true })
+  })
+
+  it('an answered question closes it', { timeout: 2000 }, () => {
+    const w = win([])
+    w.actions.close([1], { asked: true })
+    expect(w.asked).toEqual([])
+  })
+})
+
+/** A desktop app whose other windows show `others`; what it was asked to open, and what was shown here. */
+const app = (others: (string | null)[]) => {
+  const opened: [string, number | undefined][] = []
+  const shown: string[] = []
+  const windows: OpenWindow[] = [{ window: 1, project: null, here: true }, ...others.map((project, i) => ({ window: i + 2, project, here: false }))]
+  const bridge = { windows: async () => windows, openProject: async (id: string, terminal?: number) => void opened.push([id, terminal]) } as unknown as Bridge
+  return { bridge, opened, shown, show: (what: string) => () => void shown.push(what) }
+}
+
+describe('opening a project', () => {
+  it('in the desktop app opens it in its own window, and this window keeps its project', async () => {
+    const a = app([])
+    await openOwn({ project: 'p2' }, 'p1', a.show('p2'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p2', undefined]], []])
+  })
+
+  it("picking this window's own project stays here", async () => {
+    const a = app([])
+    await openOwn({ project: 'p1' }, 'p1', a.show('p1'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[], ['p1']])
+  })
+
+  it('a window with no project shows it, unless another window does', async () => {
+    const a = app(['p3'])
+    await openOwn({ project: 'p2' }, null, a.show('p2'), a.bridge)
+    await openOwn({ project: 'p3' }, null, a.show('p3'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p3', undefined]], ['p2']])
+  })
+
+  it('in a browser this window goes to it', async () => {
+    const a = app([])
+    await openOwn({ project: 'p2' }, 'p1', a.show('p2'), null)
+    expect([a.opened, a.shown]).toEqual([[], ['p2']])
+  })
+
+  it("a tab of another project is shown in that project's window; one of this project's, here", async () => {
+    const a = app(['p2'])
+    await openOwn({ project: 'p2', terminal: 7 }, 'p1', a.show('p2 t7'), a.bridge)
+    await openOwn({ project: 'p1', terminal: 3 }, 'p1', a.show('p1 t3'), a.bridge)
+    expect([a.opened, a.shown]).toEqual([[['p2', 7]], ['p1 t3']])
   })
 })

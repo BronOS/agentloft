@@ -44,13 +44,23 @@ impl World {
     fn reopen(&self) -> Arc<Plugins> {
         Plugins::open(&deps(&self.domains, self._data.path())).unwrap()
     }
+
+    /// Opened again with these bundled roots, as a daemon given them by its test knob.
+    fn reopen_with_roots(&self, roots: &[&Path]) -> Arc<Plugins> {
+        let knobs = Knobs { bundled_roots: Some(roots.iter().map(|r| r.to_path_buf()).collect()), ..Knobs::default() };
+        Plugins::open(&deps_with(&self.domains, self._data.path(), knobs)).unwrap()
+    }
 }
 
 fn deps(domains: &Arc<SqlDomains>, data: &Path) -> Deps {
+    deps_with(domains, data, Knobs::default())
+}
+
+fn deps_with(domains: &Arc<SqlDomains>, data: &Path, knobs: Knobs) -> Deps {
     Deps {
         data: data.to_path_buf(),
         clock: Arc::new(SystemClock),
-        knobs: Arc::new(Knobs::default()),
+        knobs: Arc::new(knobs),
         records: domains.clone(),
         store: domains.plugin_store(),
         model: domains.clone(),
@@ -603,4 +613,160 @@ fn a_data_delete_happens_with_the_edit_lock_free() {
     assert!(!free.is_empty() && free.iter().all(|f| *f), "deleted with the lock free: {free:?}");
     let trash = w.plugins.dirs().staging.with_file_name("trash");
     assert_eq!(std::fs::read_dir(&trash).map(|d| d.count()).unwrap_or(0), 0, "nothing left in the trash");
+}
+
+fn adapter(id_: &str, agent: &str) -> Value {
+    manifest(id_, json!({ "contributes": { "agent": { "id": agent, "label": "Agent", "mark": "A" } } }))
+}
+
+/// Two adapters on at once never answer to one agent id: the second is refused at its install, at enable and when
+/// its change is approved, and the refusal names the plugin holding the id. Once that one is off, the id is free.
+#[test]
+fn a_second_adapter_with_that_id_is_refused() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let a = folder(&adapter("dev.a.one", "claude"));
+    link(&w, a.path(), Some(p1.clone()));
+    let b = folder(&adapter("dev.b.two", "claude"));
+    let (manifest, hash) = read_manifest(b.path(), false).unwrap();
+    let source = PluginSource::Linked { path: b.path().to_str().unwrap().into() };
+    let on_at_once = Install {
+        manifest: manifest.clone(),
+        hash: hash.clone(),
+        source: source.clone(),
+        package: None,
+        enable_in: Some(p1.clone()),
+        delete_old_data: false,
+    };
+    let e = w.plugins.install(on_at_once).unwrap_err();
+    assert!(e.message.contains("claude") && e.message.contains("dev.a.one"), "{}", e.message);
+    // Installed off it may be; turned on it is refused, in a project or everywhere.
+    let off = Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false };
+    w.plugins.install(off).unwrap();
+    let e = w.plugins.enable(&id("dev.b.two"), Some(&p1), true).unwrap_err();
+    assert!(e.message.contains("dev.a.one"), "{}", e.message);
+    assert!(w.plugins.enable(&id("dev.b.two"), None, true).is_err());
+    assert!(w.plugins.record(&id("dev.b.two")).unwrap().on.is_empty(), "nothing changed");
+    // A third, on, whose edit takes the id waits for approval and is refused it.
+    let c = folder(&adapter("dev.c.three", "codex"));
+    link(&w, c.path(), Some(p1.clone()));
+    write(c.path(), &adapter("dev.c.three", "claude"));
+    let e = w.plugins.reload_linked(&id("dev.c.three")).unwrap_err();
+    assert!(e.message.contains("dev.a.one"), "{}", e.message);
+    // The first turned off frees the id.
+    w.plugins.enable(&id("dev.a.one"), None, false).unwrap();
+    w.plugins.enable(&id("dev.b.two"), Some(&p1), true).unwrap();
+    assert!(w.plugins.enable(&id("dev.a.one"), Some(&p1), true).is_err(), "now the first is the second");
+}
+
+/// A bundled plugin's folder, as the daemon ships it.
+fn bundled_folder(root: &Path, id_: &str, m: &Value) -> PathBuf {
+    let dir = root.join(id_);
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, m);
+    std::fs::write(dir.join("main.ts"), "export default {}").unwrap();
+    dir.canonicalize().unwrap()
+}
+
+/// The bundled roots are read at start: what is there is offered before its first use, its own id reserved; a folder
+/// that is not a plugin, or names an id outside `agentloft.`, is left out.
+#[test]
+fn bundled_plugins_are_found_at_start() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    bundled_folder(root.path(), "dev.not.ours", &manifest("dev.not.ours", json!({})));
+    std::fs::create_dir(root.path().join("agentloft.empty")).unwrap();
+    let p = w.reopen_with_roots(&[root.path()]);
+    let found: Vec<_> = p.bundled().into_iter().map(|b| b.id.0).collect();
+    assert_eq!(found, ["agentloft.claude"]);
+    assert!(p.row(&id("agentloft.claude")).is_none(), "found is not installed");
+    assert!(w.plugins.bundled().is_empty(), "a test daemon with no roots sees none");
+}
+
+/// A bundled plugin is installed from its folder and read there at each start as a bundled one; it is never
+/// uninstalled (it ships with agentloft: it is turned off).
+#[test]
+fn a_bundled_plugin_reads_as_bundled_and_is_never_uninstalled() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let b = p.bundled().into_iter().next().unwrap();
+    let source = PluginSource::Bundled { path: dir.to_str().unwrap().into() };
+    let i = Install {
+        manifest: (*b.manifest).clone(),
+        hash: b.hash.clone(),
+        source,
+        package: None,
+        enable_in: Some(w.project("p1")),
+        delete_old_data: false,
+    };
+    p.install(i).unwrap();
+    assert_eq!(p.reload_linked(&id("agentloft.claude")).unwrap(), Reloaded::Current, "read as a bundled one");
+    let e = p.uninstall(&id("agentloft.claude"), false).unwrap_err();
+    assert!(e.message.contains("bundled"), "{}", e.message);
+    assert!(p.row(&id("agentloft.claude")).is_some_and(|r| r.state == RowState::Ok));
+}
+
+/// A developer may link a bundled folder: it is read as a bundled one at each start too, not refused for its id.
+#[test]
+fn a_bundled_folder_that_is_also_linked_starts() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    let dir = bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let (manifest, hash) = read_manifest(&dir, true).unwrap();
+    let source = PluginSource::Linked { path: dir.to_str().unwrap().into() };
+    let i = Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false };
+    p.install(i).unwrap();
+    assert_eq!(p.reload_linked(&id("agentloft.claude")).unwrap(), Reloaded::Current);
+}
+
+/// A bundled plugin's first use installs it from its folder, on in every project; staging it again is refused, and an
+/// id agentloft does not ship is a bad parameter.
+#[test]
+fn the_bundled_plugins_waiting_are_those_not_approved() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    bundled_folder(root.path(), "agentloft.codex", &adapter("agentloft.codex", "codex"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let waiting = |p: &Plugins| p.bundled_waiting().into_iter().map(|b| b.id.0).collect::<Vec<_>>();
+    assert_eq!(waiting(&p), ["agentloft.claude", "agentloft.codex"]);
+    p.install(p.bundled_install(&id("agentloft.claude")).unwrap()).unwrap();
+    assert_eq!(waiting(&p), ["agentloft.codex"]);
+}
+
+#[test]
+fn a_bundled_plugin_is_installed_on_everywhere() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let nope = p.bundled_install(&id("agentloft.nope")).map(|_| ()).unwrap_err();
+    assert_eq!(nope.code, agentloft_protocol::ErrorCode::BadParams);
+    let i = p.bundled_install(&id("agentloft.claude")).unwrap();
+    assert!(matches!(i.source, PluginSource::Bundled { .. }));
+    p.install(i).unwrap();
+    let folder = root.path().join("agentloft.claude").canonicalize().unwrap();
+    assert_eq!(p.package_dir(&id("agentloft.claude")), Some(folder), "its backend runs from the bundled folder");
+    let on = p.row(&id("agentloft.claude")).unwrap().on;
+    assert_eq!(on, [w.project("p1"), w.project("p2")].into_iter().collect(), "on in every project");
+    assert!(p.bundled_install(&id("agentloft.claude")).is_err(), "installed already");
+}
+
+/// Every plugin that ships with agentloft reads as a bundled manifest, so none is refused at start.
+#[test]
+fn every_bundled_manifest_is_valid() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&root).expect("the bundled folder") {
+        let dir = entry.unwrap().path();
+        let Ok(bytes) = std::fs::read(dir.join("plugin.json")) else { continue };
+        let (m, _) = manifest_of(&bytes, true).unwrap_or_else(|e| panic!("{}: {}", dir.display(), e.message));
+        assert_eq!(Some(m.id.0.as_str()), dir.file_name().and_then(|n| n.to_str()), "the folder is named by its id");
+        seen += 1;
+    }
+    assert!(seen >= 1, "agentloft ships plugins");
 }

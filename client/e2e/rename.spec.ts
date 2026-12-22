@@ -176,8 +176,7 @@ test('cancelling the confirm for a running command puts the keys back in the ter
 
   await row(page, 'sleeper').click({ button: 'right' })
   await page.getByRole('menu', { name: 'sleeper: tab' }).getByRole('menuitem', { name: 'Close', exact: true }).click()
-  await expect(confirm.getByRole('button', { name: 'Close tab' })).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
+  // Cancel, the safe answer, has the keys.
   await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(confirm).toBeHidden()

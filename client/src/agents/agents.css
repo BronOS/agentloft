@@ -1,0 +1,99 @@
+/* Agents: the Send to agent popover. As drawn in docs/ux/screens/main.html. */
+.sendpop { width: min(390px, calc(100vw - 16px)); margin: 0; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow), 0 2px 6px var(--al-shadow); }
+.sendpop:popover-open { display: flex; flex-direction: column; }
+.sp-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 8px 0 14px; }
+.sp-h { flex: 1; min-width: 0; }
+.sp-head h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; }
+.sp-head p { margin: 2px 0 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-text { margin: 10px 14px 0; padding: 8px 10px; max-height: 7.6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--al-text-s); line-height: 1.5; background: var(--al-surface-1); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.sp-text:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.sp-wait { color: var(--al-fg-subtle); }
+.sp-meta { margin: 4px 14px 0; font-size: 11.5px; color: var(--al-fg-subtle); }
+.sp-to { margin: 12px 0 0; padding: 0 6px; border: 0; min-width: 0; }
+.sp-to legend { padding: 0 8px 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-list { max-height: 228px; overflow: auto; display: grid; gap: 1px; }
+.sp-row { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 32px; padding: 0 8px; border-radius: var(--al-radius-s); font-size: var(--al-text-s); cursor: pointer; }
+.sp-row input { margin: 0; accent-color: var(--al-accent); }
+.sp-row .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-row .m { color: var(--al-fg-subtle); }
+.sp-row .w { font-size: 11.5px; color: var(--al-fg-subtle); white-space: nowrap; }
+.sp-row:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.sp-row:has(input:checked) { background: var(--al-accent-soft); }
+.sp-row:has(input:disabled) { cursor: default; color: var(--al-fg-subtle); }
+.sp-row:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.sp-out { margin: 12px 14px 0; display: grid; gap: 4px; }
+/* Why Send waits when the checked agent can no longer take the text. */
+.sp-pick { margin: 8px 14px 0; }
+.sp-out b { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.sp-out b svg.al-i { width: 15px; height: 15px; }
+.sp-out .ok { display: inline-flex; color: var(--al-status-waiting); }
+.sp-out .bad { display: inline-flex; color: var(--al-status-needs-you); }
+.sp-out p { margin: 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.sp-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--al-border); }
+.sp-send { position: relative; overflow: hidden; max-width: 100%; }
+.sp-send.arming { opacity: 0.62; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .sp-send.arming::after { content: ''; position: absolute; inset: 0; background: rgb(255 255 255 / 0.24); transform-origin: left; animation: sp-arm 1s linear forwards; }
+}
+@keyframes sp-arm { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* The notices above an agent's terminal: what, why, the way out. */
+.tstrips { flex: none; display: grid; gap: 6px; padding: 8px 8px 0; }
+.tstrip .al-notice-text b { font-weight: 600; }
+.tstrip .q { display: block; font-family: var(--al-font-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* An agent row in the + menu that cannot start as it is: its reason in place of its hint. */
+.al-mi.ag-held .al-am { opacity: 0.55; }
+.al-mi.ag-held .al-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--al-fg-muted); }
+.al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
+.al-mi.ag-held .al-hint[data-icon='power'] svg { color: var(--al-fg-subtle); }
+.al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
+
+/* Settings › Agents. */
+.ag-card .ag-row + .ag-row { border-top: 1px solid var(--al-border); }
+.ag-row.focus { outline: none; background: var(--al-accent-soft); }
+.ag-row .dev-row { flex-wrap: wrap; }
+.ag-row .dev-row .t b { display: inline-flex; align-items: center; }
+.ag-plink { padding: 0 4px; height: auto; }
+.ag-fix { padding: 0 14px 14px 58px; }
+.ag-on { display: inline-flex; align-items: center; gap: 6px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.ag-help { margin: 8px 2px 0; }
+.ag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ag-list li { display: flex; align-items: center; gap: 8px; }
+.ag-list small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.al-chip[data-tone='off'] { color: var(--al-fg-muted); }
+.al-chip[data-tone='info'] { color: var(--al-fg-muted); }
+.al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+.ag-p { margin: 0; }
+
+/* The isolated mark: a chip above a lone tab's text or in a pane's header, a shield after the tab's title. */
+.tstrip-row { flex: none; padding: 6px 10px 0; }
+.al-chip.iso { height: 18px; padding: 0 7px; gap: 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.al-chip.iso svg { width: 11px; height: 11px; }
+.iso-shield { display: inline-flex; flex: none; color: var(--al-fg-subtle); }
+.iso-shield svg { width: 12px; height: 12px; }
+
+/* Agent and model…: model and effort side by side. */
+.start-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--al-space-3); }
+.al-am.more { background: none; border: 1px dashed var(--al-border-strong); }
+.sp-cap { padding: 8px 8px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.sp-row .plus { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--al-fg-subtle); }
+.sp-row .plus svg.al-i { width: 12px; height: 12px; }
+.sp-row .w:has(select, .sp-dflt) { display: inline-flex; align-items: center; gap: 6px; }
+.sp-row .sp-dflt { font-size: 10.5px; padding: 0 6px; height: 17px; }
+.sp-row select { height: 24px; font-size: 11.5px; padding-block: 0; }
+.splitb { display: inline-flex; align-items: stretch; height: 28px; border-radius: var(--al-radius-m); flex: 0 1 auto; }
+.splitb button { height: 28px; border-radius: 0; }
+.splitb .main { border-radius: var(--al-radius-m) 0 0 var(--al-radius-m); padding-inline: 10px 12px; gap: 6px; max-width: 34ch; }
+.splitb .main .lbl { min-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.splitb .main .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.splitb .more svg.al-i { width: 14px; height: 14px; }
+.splitb [aria-disabled='true'] { opacity: .55; cursor: default; }
+/* The line typed after the text, as the person's own words: read only, under the text it is about. */
+.sp-typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
+.sp-typed .cap { color: var(--al-fg-subtle); }
+.sp-typed q { quotes: '“' '”'; color: var(--al-fg); }
+/* The line a press types, beside the view's Send to: whole, never cut, in at most two lines. Its narrowest is set from
+   the line (SendSplit's twoLines); the title and the other header words give way first. */
+.sendwith { flex: 0 1 auto; max-width: 52ch; font-size: var(--al-text-s); line-height: 12px; color: var(--al-fg-subtle); white-space: normal; text-wrap: balance; overflow-wrap: normal; padding: 0 4px; }

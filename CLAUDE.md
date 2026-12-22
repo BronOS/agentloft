@@ -4,25 +4,36 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: Step 3.4 (agents), starting with Shape: read `docs/handoff.md`.
+Next: Step 3.5 (messaging and the Browser), starting with Shape: read `docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
-pairing, read-only guests by invite link, revoke), terminal tabs that survive a daemon restart, and the web client
-with the main window, settings and the guest view, served by the daemon on `http://localhost:7433`; its report is
+pairing, read-only guests by invite link, revoke), terminal tabs that survive a daemon restart, and the web client with
+the main window, settings and the guest view, served by the daemon on `http://localhost:7433`; its report is
 `docs/spikes/step-3.1.md`. Step 3.2 (layout and desktop) added the layout per project (splits, tab groups, the left,
 right and bottom panels, a stack of overlays, frames with buttons), New tab menu entries and `aloft overlay`, the
 keyboard schemes, project windows, the Electron app in `desktop/` (ADRs 0022, 0023) and `aloft service` (launchd and
-systemd); its machine checks are in `docs/spikes/step-3.2.md`. Step 3.3 (plugin runtime) added plugins (ADRs 0024
-to 0032): a manifest approved in plain words, backends on a bundled, pinned Deno behind the daemon's fences, views
-in tabs, panels, overlays and bar slots, actions and the command palette, the Plugins settings pages, installs from
-a git tag, the index or a linked folder, `aloft plugin` and plugins' own `aloft` commands, guests seeing only
-guest-aware plugins the owner made visible, and the SDK the daemon serves (API 1.0, still the `1.0.0-dev` release).
-Its Deno measurements and build checks are `docs/spikes/step-3.3-deno.md`; writing a plugin is
-`docs/plugins/guide.md`. It first ran on macOS on 2026-12-18 (the Mac checks are in that spike report). Open items
-are in `docs/backlog/`. Not built yet: agent adapters, rooms, the Browser, transfers, remote access (later Step 3 runs),
-and no plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable
-mock-ups, the design system, the v1 findings), and every Step 3 screen follows it.
+systemd); its machine checks are in `docs/spikes/step-3.2.md`. Step 3.3 (plugin runtime) added plugins (ADRs 0024 to
+0032): a manifest approved in plain words, backends on a bundled, pinned Deno behind the daemon's fences, views in tabs,
+panels, overlays and bar slots, actions and the command palette, the Plugins settings pages, installs from a git tag,
+the index or a linked folder, `aloft plugin` and plugins' own `aloft` commands, guests seeing only guest-aware plugins
+the owner made visible, and the SDK the daemon serves (API 1.0, still the `1.0.0-dev` release). Its Deno measurements
+and build checks are `docs/spikes/step-3.3-deno.md`; writing a plugin is `docs/plugins/guide.md`. It first ran on macOS
+on 2026-12-18 (the Mac checks are in that spike report). Step 3.4 (agents) added agent adapters as plugins (ADRs 0033 to
+0040): the adapter API in plugin API 1.0 (`contributes.agent`, a backend's `agent`, `ctx.agents`, `view.sendToAgent`);
+the bundled Claude Code and Codex adapters, the Latest reply plugin (a reply's notes sent back to an agent) and Agents
+from agents (`aloft agent`) in `bundled/`; one status core computes for every agent tab; the send gate with its draft
+bit, the person's turn (ADR 0039), a view's typed line (ADR 0040) and an outcome for every send; `aloft hook`; skill
+folders and a home per agent terminal built by core; agents resuming their session after a daemon restart; an agent
+keeping its origin for the terminal's life, and a token-less `aloft` inside a terminal read as that terminal's agent;
+the + menu and Settings › Agents from the adapters; and, from the owner's try-out, ask before closing a tab, a folder
+picker and completion in New project, the title bar with the project menu and Share, the close button's side and, in the
+desktop app, a project in its own window. No providers: the agent's own config decides (ADR 0037). The owner tried it on
+the Mac with the real Claude Code and Codex; its report, with what is not verified yet (the last by-hand CLI probes, the
+Linux half), is `docs/spikes/step-3.4.md`. Open items are in `docs/backlog/`. Not built yet: rooms, the Browser,
+transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
+screen follows it.
 
 ## Layout
 
@@ -36,6 +47,13 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
   migrations, a backup first), `auth/` the credentials, pairing links and invites; `access.rs` also holds
   the guest projection. The data folder (`AGENTLOFT_DATA_DIR` in tests, else the platform's) must be 0700; it holds
   the store (credentials only as hashes), `access.log` and the `local-token` file, this Mac's credential.
+  `auth/peer.rs` places a token-less `aloft` by its process (ADR 0034).
+- `daemon/src/agents/`: agents (ADR 0033), by part: `status` (the claim's view and the one precedence), `gate` (the
+  send gate and the draft's keys), `hook` (the per-terminal hook queues), `start` and `checks` (launch, resume, restart,
+  the launch checks), `home` and `skills` (the folders core builds), `detect` (the adapters' cached answers), `reply`,
+  `bin` (`<data>/bin/`, first on every terminal's PATH, holding only the daemon's own `aloft`).
+  `daemon/src/handlers/agents/` are their methods. On disk: `<data>/agents/<adapter>/homes/<terminal>/` and
+  `<data>/agents/<adapter>/skills/<project>/<hash>/`.
 - `daemon/src/layout/`: a project's layout as pure functions (the invariants and caps; a refusal changes nothing).
 - `daemon/src/plugins/`: the plugin runtime, by area (`mod.rs` lists them): backends (`supervisor`, `link`, `deno`,
   `procs`), installs and data (`registry`, `install`, `index`, `words` for the approval's text, `storage`,
@@ -47,12 +65,23 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
 - `deno-host/`: what Deno runs for a backend (the link's frames, calls both ways, `src/ctx/` the plugin API); the
   daemon embeds it. See its README. `runtime/deno.toml` pins the Deno version and its sha256 per platform; the daemon
   never runs a `deno` from PATH.
-- `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`), written only against the public
-  API and driven through their `probe` command; see its README. None ships to users.
+- `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent` and the
+  sender `test.sender`), written only against the public API and driven through their commands (`probe`, `qa-agent`,
+  `qa-send`); see its README. None ships to users.
+- `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+  `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
+  against the public API, each with its own tests. The daemon finds them beside its executable (a debug
+  build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
+  under test knobs sees only the `bundledRoots` a test names.
+- `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
+  the tests, so no test runs a real CLI; see its README.
+- `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
+  (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
   `aloft overlay` opens a program over the project's windows, `aloft service` installs the login service,
-  `aloft plugin` links, installs and manages plugins, and `aloft [--stdin] <name>` runs a plugin's own command
-  (stdin is sent only with `--stdin`).
+  `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
+  (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
+  exit 0, at most 2 s).
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
   web client and `desktop/` share. For plugins: `sdk/src/plugin/` (the backend's module, `agentloft:plugin`, over the
   generated `plugin.gen.ts`), `sdk/view/` (the page module, `view.js`), `sdk/plugin-api/` (the API as data:
@@ -60,9 +89,10 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
   and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12) and 3.3 (13 to 20), in Chromium and WebKit. `client/src/plugins/` shows
-  views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
-  `client/src/settings/plugins/` are the Plugins pages.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20) and 3.4 (21 to 27), in Chromium and WebKit.
+  `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
+  `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
+  the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover).
 - `desktop/`: the Electron app (ADR 0022): project windows onto the local daemon's web client, signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
   See its README.
@@ -75,7 +105,10 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
 - `scripts/fetch-deno` once (again after `runtime/deno.toml` changes): puts the pinned Deno at
   `target/runtime/deno`, checked against the pin. The tests that need it fail with this command when it is missing;
   they never skip.
-- `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all` (width 120, `rustfmt.toml`).
+- `cargo test` (at the root it also builds `testkit/stand-in-agent`, which the daemon's tests run; for
+  `cargo test -p agentloft-daemon` alone, `cargo build -p stand-in-agent` first: they fail, never skip, when it is
+  missing or built from other sources), `cargo clippy --all-targets -- -D warnings`,
+  `cargo fmt --all` (width 120, `rustfmt.toml`).
 - `cargo run -p agentloft-protocol --bin gen`: regenerate `sdk/src/protocol.gen.ts`, `sdk/src/plugin.gen.ts`,
   `protocol/capabilities.md`, `sdk/plugin-api/since.json` and `sdk/plugin-api/manifest.schema.json` after any
   protocol change, and commit them (tests compare the bytes).
@@ -91,16 +124,33 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
 - `pnpm -C client typecheck`, `pnpm -C client lint`, `pnpm -C client test` (builds, then Vitest), `pnpm -C client e2e`
   (builds the client, then the daemon embedding it, then Playwright in Chromium and WebKit; once:
   `pnpm -C client exec playwright install chromium webkit`; Playwright's WebKit runs only on Ubuntu-like systems, so
-  elsewhere run one engine: `pnpm -C client build`, `cargo build -p agentloft-daemon -p aloft`, then
+  elsewhere run one engine: `pnpm -C client build`, `cargo build -p agentloft-daemon -p aloft -p stand-in-agent`,
+  then
   `pnpm -C client exec playwright test --project=chromium`; `pnpm -C client e2e -- --project=chromium` does not pass
   the flag on). Build the client before a release daemon: without `client/dist` the daemon serves a "how to build"
   page.
 - WebKit off Ubuntu: run Playwright's server in its own image and point the tests at it. Once per session:
   `podman run -d --rm --name pw-webkit --network host --init mcr.microsoft.com/playwright:v1.66.0-noble /bin/sh -c
   "cd /tmp && npx -y playwright@1.66.0 run-server --port 39123 --host 127.0.0.1"` (the versions match
-  `@playwright/test`); then, after `pnpm -C client build` and `cargo build -p agentloft-daemon -p aloft`,
+  `@playwright/test`); then, after `pnpm -C client build` and
+  `cargo build -p agentloft-daemon -p aloft -p stand-in-agent`,
   `PW_TEST_CONNECT_WS_ENDPOINT=ws://127.0.0.1:39123/ pnpm -C client exec playwright test --project=webkit`; stop it
   with `podman stop pw-webkit`. The Chromium project sends a Windows user agent everywhere (`client/README.md`).
+- The bundled plugins' own tests, from each plugin's folder with the pinned Deno (no suite above runs them):
+  `bundled/agentloft.claude` and `bundled/agentloft.codex`:
+  `deno test --no-config --no-remote --no-npm --import-map=test/import-map.json test/`,
+  `deno check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts`,
+  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply` and
+  `bundled/agentloft.agents`: `node --test test/` and
+  `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
+  --allow-read=.,../../sdk deno-test/`.
+  The stand-in's own: `cargo test -p stand-in-agent`.
+- `scripts/check-agent-clis [--only claude|codex] [--out DIR]`: checks, against the real `claude` and `codex`, every
+  fact the bundled adapters rest on (flags, hook events and payloads, resume, the Codex home and its trust hash),
+  writing a report, facts and recorded fixtures to `--out` (its screens are private: never commit them). It is the one
+  exception to "never run `claude` or `codex`": run by hand, in an ordinary terminal on the Mac and on
+  Linux, never from an agentloft tab, a member's tab, a test or CI. It asks before it starts, and again before the
+  step that signs Codex in through a link to `~/.codex/auth.json` (your own `codex` may need `codex login` after it).
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
   the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;
@@ -108,9 +158,12 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
 - Try it: `cargo run -p agentloft-daemon --bin agentloft-daemon` (port 7433, the real data folder), then
   `cargo run -p aloft -- open` prints a one-time link and opens it (`--print` only prints). For a throwaway run, set
   `AGENTLOFT_DATA_DIR` to a new folder under `/tmp` (mode 0700; the socket path must stay short), `HOME` inside it and
-  `--port` to a free port. Never run `claude` or `codex` in a tab of a test daemon. A plugin to try:
-  `cargo run -p aloft -- plugin link plugins/test.runtime --project <an open project's folder>` (it prints what the
-  plugin may do and asks before approving), then `aloft probe who` from that folder; `aloft plugin` lists the rest.
+  `--port` to a free port. Never run `claude` or `codex` in a tab of a test daemon (tests use the stand-in; the one
+  exception to running the real CLIs is `scripts/check-agent-clis`, above). A plugin to try:
+  `cargo run -p aloft -- plugin link plugins/test.runtime --project <a project's folder>`. The project must be open
+  in the page first, since `aloft` cannot add a project. At a terminal it prints what the plugin may do and asks
+  before approving; anywhere else it says to approve at a terminal or add `--yes`. Then `aloft probe who` from that
+  folder; `aloft plugin` lists the rest.
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.
@@ -148,3 +201,15 @@ mock-ups, the design system, the v1 findings), and every Step 3 screen follows i
 - A released SDK folder never changes (`a_release_never_changes`, `sdk/test/plugin/releases.test.ts`).
 - The manifest refuses unknown fields, and its committed schema and the table of API versions are current
   (`the_schema_closes_every_object`, `committed_manifest_schema_is_current`, `committed_since_table_is_current`).
+- `agent.hook` is an agent's alone, about its own terminal; a claimed tab with no known origin is isolated and refused
+  overlays, frames and commands (`only_an_agent_calls_agent_hook`, `a_claimed_tab_without_origin_is_refused`,
+  `daemon/src/access/tests.rs`).
+- A guest sees an agent tab's agent, label, mark, model and status only (`a_guest_sees_only_the_agent_s_public_fields`).
+- The send gate is a property test against a model: at most one delivery per adapter busy→waiting turn, never one
+  outside `waiting`, with paste mode off or a draft, and every send settles exactly once (`delivery_property`,
+  `refusals_property`, `daemon/src/agents/gate_tests.rs`).
+- No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
+  environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).
+- Tests never reach the real `claude` or `codex`: a test daemon finds programs on a system-only PATH with the
+  stand-in's shims first (`loginPath`, `daemon/tests/common/mod.rs`), and an e2e run fails unless both names resolve
+  to the shims (`guardShims`, `client/e2e/fixture.ts`).

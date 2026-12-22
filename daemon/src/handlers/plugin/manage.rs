@@ -39,6 +39,20 @@ use crate::state::State;
 const ANSWER: Duration = Duration::from_secs(10);
 
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
+    // The bundled plugins not approved yet, for the Plugins page's offer.
+    r.add::<agentloft_protocol::PluginBundled>(|s, _, _| {
+        let m = manager(s).map_err(HandlerError)?;
+        let plugins = m
+            .bundled_waiting()
+            .into_iter()
+            .map(|b| agentloft_protocol::BundledPlugin {
+                id: b.id,
+                name: b.manifest.name.clone(),
+                version: b.manifest.version.clone(),
+            })
+            .collect();
+        Ok(agentloft_protocol::PluginBundledResult { plugins })
+    });
     r.add::<PluginList>(|s, _, p| {
         // The project only picks settings views; an unknown one is refused, as an unknown target is.
         if p.project.as_ref().is_some_and(|id| s.model.project(id).is_none()) {
@@ -67,6 +81,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
             }
             changed_info(&s, &m, &p.plugin);
+            crate::agents::detect::ask(&s, &p.plugin);
             Ok(Empty {})
         });
         async move {
@@ -164,8 +179,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         async move {
             let m = manager(&s).map_err(HandlerError)?;
             let (manifest, hash, source) = {
-                let data = m.daemon_data().to_path_buf();
-                blocking(move || read_folder(&p.path, home::home().as_deref(), &data)).await.map_err(HandlerError)?
+                let (data, roots) = (m.daemon_data().to_path_buf(), m.bundled_roots().to_vec());
+                blocking(move || read_folder(&p.path, home::home().as_deref(), &data, &roots))
+                    .await
+                    .map_err(HandlerError)?
             };
             let approving = match m.pending(&manifest.id) {
                 Some((_, h)) if h == hash && m.row(&manifest.id).is_some_and(|r| r.source == source) => {
@@ -211,7 +228,13 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let (l, s) = (l.clone(), s.clone());
         // Its own task, as enable's is: a caller that goes away mid-stop never leaves an update stopped but not
         // recorded.
-        let change = tokio::spawn(async move { approve(&l, &s, &call, p).await });
+        let change = tokio::spawn(async move {
+            let approved = approve(&l, &s, &call, p).await;
+            if let Ok(done) = &approved {
+                crate::agents::detect::ask(&s, &done.plugin.id);
+            }
+            approved
+        });
         async move { change.await.unwrap_or_else(|_| Err(HandlerError::failed("the approval stopped"))) }.boxed()
     });
     r.add_later::<PluginIndexList>(Limit::taking(STAGE_SECS), |s, _call, p| {
@@ -255,6 +278,7 @@ fn read_folder(
     path: &str,
     home: Option<&std::path::Path>,
     data: &std::path::Path,
+    roots: &[std::path::PathBuf],
 ) -> Result<(Manifest, String, PluginSource), WireError> {
     let path = home::expand(path, home).map_err(|why| WireError::new(ErrorCode::BadParams, why))?;
     let given = std::path::Path::new(&path);
@@ -264,8 +288,7 @@ fn read_folder(
     }
     // A backend reads its package folder: never the home folder, one holding it, or one holding the data folder.
     crate::plugins::registry::too_wide(&real, home, data)?;
-    let roots = std::env::current_exe().map(|exe| install::bundled_roots(&exe)).unwrap_or_default();
-    let bundled = install::is_bundled(&real, &roots);
+    let bundled = install::is_bundled(&real, roots);
     let (manifest, hash) = read_manifest(&real, bundled)?;
     let text = real.to_str().ok_or_else(|| WireError::new(ErrorCode::BadParams, "the folder's path is not UTF-8"))?;
     Ok((manifest, hash, PluginSource::Linked { path: text.to_string() }))
@@ -335,6 +358,12 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
     let deadline = Instant::now() + FETCH_LIMIT;
     let (url, tag, index_id) = match source {
         StageSource::Git { url, tag } => (url, tag, None),
+        // Bundled plugins are staged from the folder shipped beside the daemon, not fetched.
+        StageSource::Bundled { id } => {
+            let install = m.bundled_install(&id)?;
+            let (manifest, hash, source) = (install.manifest.clone(), install.hash.clone(), install.source.clone());
+            return stage(&m, owner, &manifest, hash, source, Approving::Install(Box::new(install)));
+        }
         StageSource::Index { id } => {
             let cache = index(s, &m, false).await?;
             let entry = cache.index.entries.iter().find(|e| e.id == id.0).cloned();
@@ -367,6 +396,9 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
                 }
                 PluginSource::Git { .. } => {
                     return Err(WireError::new(ErrorCode::BadParams, "stage the git plugin's new tag to update it"));
+                }
+                PluginSource::Bundled { .. } => {
+                    return Err(WireError::new(ErrorCode::Refused, "a bundled plugin updates with agentloft"));
                 }
                 PluginSource::Index { id, .. } => {
                     let cache = index(s, &m, false).await?;

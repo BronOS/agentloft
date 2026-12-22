@@ -18,6 +18,8 @@ pub struct RestoreReport {
     pub stopped: u32,
     /// Tabs whose project folder is gone.
     pub missing: u32,
+    /// Agents that resume their session once the daemon serves.
+    pub resuming: u32,
 }
 
 impl State {
@@ -45,9 +47,25 @@ impl State {
                     report.missing += 1;
                     TabState::FolderMissing
                 }
-                (Some(_), Launch::Command { .. } | Launch::Agent { .. }) => {
+                (Some(_), Launch::Command { .. }) => {
                     report.stopped += 1;
                     TabState::Stopped
+                }
+                (Some(_), Launch::Agent { .. }) => {
+                    // An agent resumes its session once the daemon serves (`agents::start::after_listen`); one
+                    // that cannot waits stopped, and says why.
+                    let row = self.records.agent_row(record.id);
+                    let on = row.as_ref().is_some_and(|r| crate::agents::start::adapter_on(self, r, &record.project));
+                    let (state, why) = crate::agents::start::restored(row.as_ref(), on);
+                    if state == TabState::Resuming {
+                        report.resuming += 1;
+                        self.agents.resuming(record.id, row.as_ref().map_or(1, |r| r.run + 1));
+                    } else {
+                        report.stopped += 1;
+                    }
+                    let run = row.map_or(1, |r| r.run);
+                    self.set_dormant_why(record.id, &record.project, run, state, Some(why));
+                    continue;
                 }
                 (Some(dir), Launch::Shell) => {
                     let (state, gate) = (self.clone(), gate.clone());

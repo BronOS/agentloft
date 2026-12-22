@@ -31,7 +31,8 @@ export interface TriggerProps {
   'aria-haspopup': 'menu'
   'aria-expanded': boolean
   'aria-controls': string
-  onClick: () => void
+  onClick: (e?: MouseEvent<HTMLButtonElement>) => void
+  onPointerDown: () => void
   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void
 }
 
@@ -69,6 +70,9 @@ export function Menu({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const byKeyboard = useRef(false)
+  /** The menu was open when the trigger was pressed: the release light-dismisses it (the trigger is outside it), and
+   * the click that follows must leave it closed, not open it again. */
+  const openAtPress = useRef(false)
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -98,7 +102,18 @@ export function Menu({
     'aria-haspopup': 'menu',
     'aria-expanded': open,
     'aria-controls': id,
-    onClick: () => menuRef.current?.togglePopover(),
+    onPointerDown: () => {
+      openAtPress.current = menuRef.current?.matches(':popover-open') ?? false
+    },
+    onClick: (e) => {
+      const menu = menuRef.current
+      // A keyboard click (Enter or Space: no press, detail 0) toggles; a pointer's closes a menu open at its press.
+      const wasOpen = e?.detail !== 0 && openAtPress.current
+      openAtPress.current = false
+      if (!menu) return
+      if (!wasOpen) menu.togglePopover()
+      else if (menu.matches(':popover-open')) menu.hidePopover()
+    },
     onKeyDown: (e) => {
       if (e.key === 'Enter' || e.key === ' ') byKeyboard.current = true
       if (e.key === 'ArrowDown') {

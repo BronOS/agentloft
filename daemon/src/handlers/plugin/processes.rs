@@ -75,7 +75,7 @@ fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
 
 /// Where no program may run from: every project's folder, the plugin's data folders and every folder a setting lets
 /// it write (ADR 0026: never a folder the plugin may write).
-fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
+pub(crate) fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
     let registry = &s.plugins.registry;
     let mut out: Vec<PathBuf> = s
         .model
@@ -99,7 +99,7 @@ fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
 
 /// The programs a plugin's `program` and `argv` settings grant in `project` (its own value, else the app's), by key:
 /// what the owner saved with `plugin.settings.grant`. None while the registry has no manager.
-fn setting_programs(s: &State, key: &HostKey, project: Option<&ProjectId>) -> Vec<(String, String)> {
+pub(crate) fn setting_programs(s: &State, key: &HostKey, project: Option<&ProjectId>) -> Vec<(String, String)> {
     let Some(manager) = s.plugins.registry.manager() else { return Vec::new() };
     let project = project.or(key.project.as_ref()).map(|p| p.0.as_str());
     manager

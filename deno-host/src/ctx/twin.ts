@@ -44,10 +44,24 @@ export const projectState: Same<Plain<P.ProjectState>, W.ProjectSummary> = true;
 export const terminalInfo: Same<Plain<P.TerminalInfo>, W.TerminalSummary> = true;
 export const storeKey: Same<Plain<P.StoreKey>, W.StorageKey> = true;
 export const oauthFailure: Same<P.OAuthFailure, W.OAuthReason> = true;
+export const agentKind: Same<Plain<P.AgentKind>, W.AgentInfo> = true;
+export const agentInfo: Same<Plain<P.AgentInfo>, W.AgentSummary> = true;
+export const agentStatus: Same<P.AgentStatus, W.AgentStatus> = true;
+export const agentState: Same<P.AgentState, W.AgentState> = true;
+export const sendOutcome: Same<Plain<P.SendOutcome>, W.SendOutcomeData> = true;
+export const launchInput: Same<Plain<P.LaunchInput>, W.LaunchInput> = true;
+export const resumeInput: Same<Plain<P.ResumeInput>, W.ResumeInput> = true;
+// An optional Json field reads as Json or undefined, which Plain does not map: the payload is the wire's JSON.
+export const hookInput: Same<Plain<Omit<P.HookInput, "payload">>, Omit<W.HookInput, "payload">> = true;
+export const replyInput: Same<Plain<P.ReplyInput>, W.ReplyInput> = true;
+export const latestReply: Same<Plain<P.LatestReply>, W.LatestReply> = true;
 // The wire's words for a closed placement are a subset of the SDK's (which adds its own: stopped, sent).
 export const closeHow: Is<"person" | "plugin" | "project", P.CloseHow> = true;
 
 // What a plugin passes must be something the wire takes.
+export const detected: Is<Plain<P.Detected>, W.Detected> = true;
+export const adapterLaunch: Is<Plain<P.AdapterLaunch>, W.AdapterLaunch> = true;
+export const hookAnswer: Is<Plain<P.HookAnswer>, W.HookAnswer> = true;
 export const actionState: Is<Omit<Plain<P.ActionState>, "badge">, Omit<W.ActionState, "badge">> = true;
 export const plugin: Is<Plain<Omit<P.PluginInfo, "sdk">>, W.HostPlugin> = true;
 export const project: Same<Plain<P.ProjectInfo>, W.HostProject> = true;

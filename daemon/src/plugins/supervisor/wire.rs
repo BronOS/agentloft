@@ -37,7 +37,7 @@ impl Wire for DaemonWire {
         let daemon = self.daemon().ok_or_else(|| down("the daemon is not serving yet"))?;
         let who = who(key);
         let grant = daemon.state.grant(&who).ok_or_else(|| down("the plugin is not on there"))?;
-        let known = Known { who, by: SignInBy::Credential, grant, token: None, port: None };
+        let known = Known { who, by: SignInBy::Credential, grant, run: None, port: None };
         let Wired { tx, rx, streams, .. } = link;
         self.links.add(key, streams.clone());
         let (links, key) = (self.links.clone(), key.clone());

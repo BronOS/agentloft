@@ -1,0 +1,74 @@
+/* The reply as a page to read and note: one column, the notes drawer beside it (never over it), the theme's colours
+   (light and dark come from al.css). */
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1.5 var(--al-font-ui); }
+.bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--al-border); min-width: 0; }
+.bar .when { flex: none; white-space: nowrap; }
+.bar .said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--al-text-s); }
+.notes-btn[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+.callout { margin: 8px 12px 0; }
+
+/* The document and the drawer. */
+/* Clipped: the closed drawer's track is 0 wide but its border is not, and the page would scroll sideways by it. The
+ * reply scrolls in .doc. */
+.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; overflow: hidden; }
+.main[data-drawer='open'] { grid-template-columns: minmax(0, 1fr) min(360px, 42%); }
+@media (prefers-reduced-motion: no-preference) { .main { transition: grid-template-columns 0.16s ease-out; } }
+.doc { position: relative; overflow: auto; }
+
+.md { padding: 18px 32px 48px; line-height: 1.6; overflow-wrap: anywhere; }
+.md > * { max-width: 70ch; margin-inline: auto; }
+.md p, .md ol, .md ul, .md blockquote { margin-block: 0 12px; }
+.md h2, .md h3, .md h4, .md h5, .md h6 { font-size: var(--al-text-m); font-weight: 600; margin-block: 20px 8px; }
+.md ol, .md ul { padding-left: 22px; }
+.md blockquote { border-left: 3px solid var(--al-border); padding-left: 12px; color: var(--al-fg-muted); }
+.md code { font-family: var(--al-font-mono); font-size: 12.5px; background: var(--al-surface-2); padding: 1px 4px; border-radius: 4px; }
+.md pre { font: 12.5px/1.5 var(--al-font-mono); background: var(--al-term-bg); color: var(--al-term-fg); padding: 12px; border-radius: var(--al-radius-m); overflow: auto; overflow-wrap: normal; }
+.md pre code { background: none; padding: 0; }
+.md a { color: var(--al-accent); }
+.md hr { border: 0; border-top: 1px solid var(--al-border); }
+.md .empty { color: var(--al-fg-muted); }
+.md { outline: none; }
+.md:focus-visible { box-shadow: inset 0 0 0 2px var(--al-focus); }
+
+/* A noted passage: a mark (the person chose it), its number after it, so it is never colour alone. */
+mark.nt { background: var(--al-accent-soft); color: inherit; border-bottom: 2px solid var(--al-accent); border-radius: 2px; padding: 0 1px; cursor: pointer; }
+mark.nt sup { font: 700 10px/1 var(--al-font-ui); color: var(--al-accent); margin-left: 2px; }
+mark.nt.flash { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+
+/* The selection menu above the selected text: it takes no focus. */
+.selmenu { position: absolute; z-index: 5; display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); }
+.selmenu[hidden] { display: none; }
+.selmenu button { height: 26px; gap: 5px; font-size: var(--al-text-s); }
+.selmenu svg.al-i, .cards svg.al-i, .dh svg.al-i, .notes-btn svg.al-i { width: 13px; height: 13px; }
+
+/* The note box, under the passage. */
+.notebox { position: absolute; z-index: 5; display: grid; gap: 8px; width: min(380px, calc(100% - 32px)); box-sizing: border-box; padding: 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 12px 32px var(--al-shadow); }
+.notebox[hidden] { display: none; }
+.q { margin: 0; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); overflow-wrap: anywhere; }
+.notebox .q { max-height: 3.2em; overflow: hidden; }
+.notebox textarea, .drawer textarea { width: 100%; box-sizing: border-box; min-block-size: 3lh; max-block-size: 10lh; field-sizing: content; resize: vertical; font: inherit; }
+.notebox .row, .drawer .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.notebox .row .k { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; }
+
+/* The notes drawer. Closed, it is out of sight and out of the tab order. */
+.drawer { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--al-border); background: var(--al-surface-1); overflow: hidden; }
+.main:not([data-drawer='open']) .drawer { visibility: hidden; }
+.dh { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.dh b { flex: 1; }
+.cards { flex: 1; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 0 12px 12px; }
+.card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); min-width: 0; }
+.card.flash { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.card .top { display: flex; align-items: center; gap: 6px; }
+.card .n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; background: var(--al-accent-soft); color: var(--al-accent); }
+.card .by { flex: 1; color: var(--al-fg-subtle); font-size: 11.5px; }
+/* The quote is a button: it shows its passage. */
+.card button.q { all: unset; display: block; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); cursor: pointer; overflow-wrap: anywhere; white-space: pre-wrap; }
+.card button.q:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.card .q.whole { border-left-color: var(--al-border-strong); font-style: italic; }
+.card .q.lost { border-left-style: dashed; }
+.card p.t { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.foot { display: grid; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); }
+.foot .row { justify-content: space-between; }
+.foot small { color: var(--al-fg-subtle); min-width: 0; }
+.cards .empty { color: var(--al-fg-subtle); font-size: var(--al-text-s); padding: 4px 2px; margin: 0; }

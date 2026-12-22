@@ -19,10 +19,10 @@ export function Status({ st, label }: { st: StatusName; label: string }) {
   return <span className="al-st" data-st={st} role="img" aria-label={label} title={label} />
 }
 
-const KIND_GLYPH = { shell: '$', command: '▸' } as const
+const KIND_GLYPH = { shell: '$', command: '▸', agent: '▸' } as const
 
 /** The kind mark: shell or command. Core never names an agent, so `claude` is a command like any other. */
-export function KindMark({ kind }: { kind: 'shell' | 'command' }) {
+export function KindMark({ kind }: { kind: 'shell' | 'command' | 'agent' }) {
   return (
     <span className="al-am" data-kind={kind} aria-hidden="true">
       {KIND_GLYPH[kind]}
@@ -56,15 +56,19 @@ export function Notice({
   title,
   children,
   actions = [],
+  quiet = false,
 }: {
   tone?: Tone
   icon?: IconName
   title: ReactNode
   children?: ReactNode
   actions?: NoticeAction[]
+  /** Not announced: for a notice that stands beside something already said, or that is shown again on each visit. */
+  quiet?: boolean
 }) {
+  const role = quiet ? undefined : tone === 'error' || tone === 'warn' ? 'alert' : 'status'
   return (
-    <div className="al-notice" data-tone={tone} role={tone === 'error' || tone === 'warn' ? 'alert' : 'status'}>
+    <div className="al-notice" data-tone={tone} role={role}>
       <Icon name={icon ?? TONE_ICON[tone]} />
       <div className="al-notice-text">
         <b>{title}</b>

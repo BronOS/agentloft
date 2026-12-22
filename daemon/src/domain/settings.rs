@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AgentId, CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme, SettingChange, Settings,
-    SettingsChanged, Shortcut, Theme, WhenAppQuits,
+    AgentId, AskBeforeClose, CloseButton, CloseOnExit, EntryPlace, KeyPreset, MenuEntry, MenuScope, Preset, Scheme,
+    SettingChange, Settings, SettingsChanged, Shortcut, Theme, WhenAppQuits,
 };
 use rusqlite::{Connection, params};
 
@@ -51,18 +51,21 @@ pub fn defaults() -> Settings {
         cursor_blink: false,
         new_tab_menu: vec![
             entry(SHELL, "Shell", Launch::Shell),
-            entry("claude", "claude", agent("claude")),
-            entry("codex", "codex", agent("codex")),
+            entry("claude", "Claude Code", agent("claude")),
+            entry("codex", "Codex", agent("codex")),
             quick_entry(),
         ],
         new_tab_default: SHELL.into(),
         switch_to_opened: true,
         close_on_exit: CloseOnExit::Success,
+        ask_before_close: AskBeforeClose::WhenRunning,
+        close_button: CloseButton::Left,
         overlay_size: 90,
         key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
         when_app_quits: WhenAppQuits::Keep,
         plugin_index: PLUGIN_INDEX.into(),
         plugin_keys: Vec::new(),
+        new_tab_dismissed: Vec::new(),
     }
 }
 
@@ -200,9 +203,12 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("newTabDefault", v(&s.new_tab_default)),
         ("switchToOpened", v(&s.switch_to_opened)),
         ("closeOnExit", v(&s.close_on_exit)),
+        ("askBeforeClose", v(&s.ask_before_close)),
+        ("closeButton", v(&s.close_button)),
         ("overlaySize", v(&s.overlay_size)),
         ("keyPreset", v(&s.key_preset)),
         ("whenAppQuits", v(&s.when_app_quits)),
+        ("newTabDismissed", v(&s.new_tab_dismissed)),
     ]
 }
 
@@ -253,11 +259,14 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
         SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+        SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
+        SettingChange::CloseButton(v) => s.close_button = v,
         SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
         SettingChange::PluginIndex(v) => s.plugin_index = v,
         SettingChange::PluginKeys(v) => s.plugin_keys = v,
+        SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
     }
 }
 
@@ -269,6 +278,26 @@ pub(super) fn keep_default(s: &mut Settings) {
 }
 
 /// The checks serde cannot make: ranges, lengths and references.
+/// The most agents the + menu keeps as removed: more than any person has adapters for.
+pub const DISMISSED_MAX: usize = 64;
+
+/// The agents removed from the + menu: at most [`DISMISSED_MAX`], each an agent's id as a manifest declares one
+/// (`[a-z][a-z0-9-]{0,31}`).
+fn dismissed_ok(ids: &[String]) -> Result<(), DomainError> {
+    let agent_id = |s: &str| {
+        s.len() <= 32
+            && s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    if ids.len() > DISMISSED_MAX {
+        return Err(DomainError::Invalid(format!("newTabDismissed holds at most {DISMISSED_MAX} agents")));
+    }
+    match ids.iter().find(|id| !agent_id(id)) {
+        Some(bad) => Err(DomainError::Invalid(format!("newTabDismissed: {bad:?} is not an agent's id"))),
+        None => Ok(()),
+    }
+}
+
 fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
     let invalid = |why: String| Err(DomainError::Invalid(why));
     match change {
@@ -282,6 +311,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         SettingChange::NewTabMenu(entries) => menu_ok(entries, &|p| m.project(p).is_some()),
         SettingChange::PluginIndex(url) => plugin_index_ok(url),
         SettingChange::PluginKeys(keys) => plugin_keys_ok(keys),
+        SettingChange::NewTabDismissed(ids) => dismissed_ok(ids),
         SettingChange::NewTabDefault(id) => {
             if id != SHELL && !m.settings.new_tab_menu.iter().any(|e| &e.id == id) {
                 return invalid(format!("no menu entry {id}"));
@@ -294,6 +324,8 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::CursorBlink(_)
         | SettingChange::SwitchToOpened(_)
         | SettingChange::CloseOnExit(_)
+        | SettingChange::AskBeforeClose(_)
+        | SettingChange::CloseButton(_)
         | SettingChange::OverlaySize(_)
         | SettingChange::KeyPreset(_)
         | SettingChange::WhenAppQuits(_) => Ok(()),
@@ -379,6 +411,20 @@ mod tests {
         assert_eq!(s.new_tab_default, "shell");
     }
 
+    /// A default agent entry is titled as its bundled adapter labels the agent, so one name shows everywhere.
+    #[test]
+    fn default_agent_entries_are_titled_by_the_bundled_labels() {
+        let s = domains().snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
+        for agent in ["claude", "codex"] {
+            let path = format!("{}/../bundled/agentloft.{agent}/plugin.json", env!("CARGO_MANIFEST_DIR"));
+            let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let label =
+                manifest["contributes"]["agent"]["label"].as_str().unwrap_or_else(|| panic!("{path} has no label"));
+            let entry = s.new_tab_menu.iter().find(|e| e.id == agent).unwrap();
+            assert_eq!(entry.label, label, "{agent}");
+        }
+    }
+
     #[test]
     fn out_of_range_and_dangling_values_are_bad_params() {
         let d = domains();
@@ -417,6 +463,28 @@ mod tests {
         d.set(SettingChange::NewTabDefault(SHELL.into())).expect("the shell is always a default");
     }
 
+    /// The agents removed from the + menu are kept across a reopen; too many, or one that is not an agent's id, is
+    /// refused and changes nothing.
+    #[test]
+    fn dismissed_agents_are_kept_and_bounded() {
+        let data = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
+        {
+            let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
+            assert!(d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_dismissed.is_empty());
+            d.set(SettingChange::NewTabDismissed(vec!["claude".into(), "qa-2".into()])).unwrap();
+            let many = (0..=DISMISSED_MAX).map(|i| format!("a{i}")).collect();
+            assert!(matches!(d.set(SettingChange::NewTabDismissed(many)), Err(DomainError::Invalid(_))));
+            for bad in ["Claude", "", "1x", "a/b", &"a".repeat(33)] {
+                let refused = d.set(SettingChange::NewTabDismissed(vec![bad.to_string()]));
+                assert!(matches!(refused, Err(DomainError::Invalid(_))), "{bad:?}");
+            }
+        }
+        let d = SqlDomains::open(data.path(), clock).unwrap();
+        let kept = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap().new_tab_dismissed;
+        assert_eq!(kept, ["claude", "qa-2"]);
+    }
+
     #[test]
     fn settings_survive_a_reopen_and_an_unknown_key_is_ignored() {
         let data = tempfile::tempdir().unwrap();
@@ -426,6 +494,8 @@ mod tests {
             d.set(SettingChange::Theme(Theme::Sage)).unwrap();
             d.set(SettingChange::TermSize(16)).unwrap();
             d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
+            d.set(SettingChange::AskBeforeClose(agentloft_protocol::AskBeforeClose::Always)).unwrap();
+            d.set(SettingChange::CloseButton(CloseButton::Right)).unwrap();
             d.set(menu(vec![entry("vim", "Vim", Launch::Command { argv: vec!["vim".into()] }, MenuScope::All)]))
                 .unwrap();
             let s = d.set(SettingChange::NewTabDefault("vim".into())).unwrap();
@@ -467,6 +537,8 @@ mod tests {
             let d = SqlDomains::open(data.path(), clock).unwrap();
             let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
             assert_eq!((s.close_on_exit, s.term_size), (CloseOnExit::Success, 16), "{old:?}");
+            assert_eq!(s.ask_before_close, agentloft_protocol::AskBeforeClose::WhenRunning, "a store from before it");
+            assert_eq!(s.close_button, CloseButton::Left, "a store from before it");
         }
     }
 

@@ -38,9 +38,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use agentloft_protocol::{
-    AgentId, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem, LayoutRefusal, MoveTo,
-    NodeId, Opener, PlacementId, PluginId, ProjectColor, ProjectId, ProjectInfo, SettingChange, Settings,
-    StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
+    AgentId, AskBeforeClose, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem,
+    LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
+    ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -66,6 +66,66 @@ impl Time {
     pub fn plus_ms(self, ms: i64) -> Time {
         Time(self.0.saturating_add(ms))
     }
+
+    /// `YYYY-MM-DDTHH:MM:SS`, any fraction of a second, then `Z` or `±HH:MM`; none for anything else.
+    pub fn parse_rfc3339(s: &str) -> Option<Time> {
+        let b = s.as_bytes();
+        let num = |r: std::ops::Range<usize>| -> Option<i64> {
+            let part = s.get(r)?;
+            part.bytes().all(|c| c.is_ascii_digit()).then(|| part.parse().ok())?
+        };
+        if b.len() < 20
+            || b[4] != b'-'
+            || b[7] != b'-'
+            || !matches!(b[10], b'T' | b't')
+            || b[13] != b':'
+            || b[16] != b':'
+        {
+            return None;
+        }
+        let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+        let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+        if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 {
+            return None;
+        }
+        let mut i = 19;
+        let mut ms = 0;
+        if b[i] == b'.' {
+            let start = i + 1;
+            i = start;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == start {
+                return None;
+            }
+            let digits = &s[start..i.min(start + 3)];
+            ms = digits.parse::<i64>().ok()? * 10_i64.pow(3 - digits.len() as u32);
+        }
+        let offset = match s.get(i..)? {
+            "Z" | "z" => 0,
+            rest if rest.len() == 6 && matches!(rest.as_bytes()[0], b'+' | b'-') && rest.as_bytes()[3] == b':' => {
+                let (oh, om) = (num(i + 1..i + 3)?, num(i + 4..i + 6)?);
+                let sign = if rest.as_bytes()[0] == b'-' { -1 } else { 1 };
+                sign * (oh * 3600 + om * 60)
+            }
+            _ => return None,
+        };
+        let days = days_from_civil(y, mo as u32, d as u32);
+        let secs = days * 86_400 + h * 3600 + mi * 60 + sec - offset;
+        Some(Time(secs * 1000 + ms))
+    }
+}
+
+/// A proleptic Gregorian date to days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// Days since 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `civil_from_days`).
@@ -91,6 +151,8 @@ pub struct ProjectRecord {
     pub folder: PathBuf,
     pub color: ProjectColor,
     pub open: bool,
+    /// Its own value for the `askBeforeClose` setting; `None` follows the setting.
+    pub ask_before_close: Option<AskBeforeClose>,
 }
 
 impl ProjectRecord {
@@ -102,6 +164,7 @@ impl ProjectRecord {
             color: self.color,
             open: self.open,
             folder: Some(self.folder.to_string_lossy().into_owned()),
+            ask_before_close: self.ask_before_close,
         }
     }
 }
@@ -111,6 +174,7 @@ pub struct ProjectChange {
     pub name: Option<String>,
     pub color: Option<ProjectColor>,
     pub open: Option<bool>,
+    pub ask_before_close: Option<ProjectAskBeforeClose>,
 }
 
 /// A tab's record. The list's order is the tab order. No state is stored: after a restart every command is stopped
@@ -130,6 +194,64 @@ pub struct TerminalRecord {
     pub frame: Option<Frame>,
     /// The folder it runs in, when its opener named one inside a grant; none: its project's folder.
     pub cwd: Option<std::path::PathBuf>,
+}
+
+/// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
+/// argv or env: each start asks the adapter again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    /// The adapter plugin that claims the tab; none for a tab no adapter claimed yet (one opened as an agent before
+    /// agents were plugins): it never resumes, and a fresh start finds the adapter by its agent id.
+    pub adapter: Option<PluginId>,
+    pub agent: AgentId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub origin: crate::access::AgentOrigin,
+    /// Sticky for the tab's life and across restarts.
+    pub isolated: bool,
+    /// The latest session its agent reported.
+    pub session: Option<agentloft_protocol::SessionId>,
+    /// Its latest run's number: a run number is never used twice for one tab, across restarts too.
+    pub run: u32,
+    /// Its latest run's session leader, to end an earlier run still alive before a resume.
+    pub leader: Option<Leader>,
+    /// The agent's name and mark as its adapter last declared them: shown while that adapter is gone.
+    pub label: Option<String>,
+    pub mark: Option<String>,
+    /// The name its opener gave the agent (a plugin's, at open): never the person's title.
+    pub name: Option<String>,
+}
+
+/// A run's session leader: its pid and that process's start time, so a pid used again is never taken for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leader {
+    pub pid: u32,
+    /// Microseconds since the Unix epoch, as the system reports the process's start.
+    pub started_at: i64,
+}
+
+impl AgentRow {
+    /// The row as it is kept: an origin that may not reach outside its terminal (a guest's, or one not known) is
+    /// isolated, whatever the row said.
+    pub fn fail_closed(mut self) -> AgentRow {
+        use crate::access::AgentOrigin;
+        self.isolated |= !matches!(self.origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_));
+        self
+    }
+
+    /// The claim, when an adapter made one.
+    pub fn claim(&self) -> Option<crate::agents::AgentClaim> {
+        Some(crate::agents::AgentClaim {
+            adapter: self.adapter.clone()?,
+            agent: self.agent.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            origin: self.origin.clone(),
+            isolated: self.isolated,
+            session: self.session.clone(),
+            run: self.run,
+        })
+    }
 }
 
 /// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
@@ -168,8 +290,8 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
     let (kind, argv) = match &record.launch {
         Launch::Shell => (TabKind::Shell, None),
         Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
-        // Never stored: an agent's launch becomes its command before the record is made.
-        Launch::Agent { .. } => (TabKind::Command, None),
+        // The adapter's command line is never kept or shown.
+        Launch::Agent { .. } => (TabKind::Agent, None),
     };
     let guest_title = record.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| default_title(record));
     TabInfo {
@@ -181,7 +303,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         run,
         state,
         frame: record.frame.clone(),
-        agent: record.agent.clone(),
+        agent: record.agent.as_ref().map(crate::agents::unclaimed),
         guest_title,
     }
 }
@@ -509,6 +631,39 @@ pub trait Records: Send + Sync {
     /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
     /// own `terminal.changed` follows).
     fn clear_program_title(&self, id: TerminalId);
+    /// The agent claim of a tab; none until claims are stored.
+    fn claim(&self, _id: TerminalId) -> Option<crate::agents::AgentClaim> {
+        None
+    }
+    /// The session an agent's run reported; kept nowhere until claims are stored.
+    fn set_session(&self, _id: TerminalId, _run: u32, _session: agentloft_protocol::SessionId) {}
+    /// Run `run` of an agent's tab exited: its leader is no longer kept (while it is the tab's current run).
+    fn run_exited(&self, _id: TerminalId, _run: u32) {}
+    /// An agent tab's record; none where agents are not kept.
+    fn agent_row(&self, _id: TerminalId) -> Option<AgentRow> {
+        None
+    }
+    /// [`Records::create_terminal`] for an agent's tab: its record and its agent row in one step.
+    fn create_agent_terminal(&self, _new: NewTerminal, _row: AgentRow) -> Result<Created, LayoutError> {
+        Err(DomainError::Invalid("agents are not kept here".into()).into())
+    }
+    /// Replaces an agent tab's row (its isolation stays once set).
+    fn put_agent(&self, _id: TerminalId, _row: AgentRow) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
+    /// An adapter's last `detect` answer and when it came (milliseconds since the Unix epoch); none until one is kept.
+    fn detected(&self, _adapter: &PluginId) -> Option<(agentloft_protocol::Detected, i64)> {
+        None
+    }
+    /// Keeps an adapter's `detect` answer.
+    fn set_detected(
+        &self,
+        _adapter: &PluginId,
+        _detected: &agentloft_protocol::Detected,
+        _at: i64,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
 }
 
 /// The projects' layouts. Each change commits, updates memory, then emits `layout.changed`, under the emit mutex.
@@ -538,6 +693,8 @@ pub struct PlacementRecord {
     pub settings: bool,
     /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
     pub overlay: Option<agentloft_protocol::OverlayData>,
+    /// Where the view's notes go by default, as its backend set it (checked then); the owner's only.
+    pub send_to: Option<agentloft_protocol::SendTo>,
 }
 
 /// A new placement in a project's layout.
@@ -554,6 +711,8 @@ pub struct NewPlacement {
     pub spot: crate::plugins::views::Spot,
     /// A typed overlay's type and data, already checked.
     pub overlay: Option<agentloft_protocol::OverlayData>,
+    /// Its send default, already checked.
+    pub send_to: Option<agentloft_protocol::SendTo>,
 }
 
 /// What opening a placement did.
@@ -564,12 +723,13 @@ pub enum Opened {
     Existing(PlacementId),
 }
 
-/// A placement's backend-set words: each `Some` replaces, `Some("")` clears.
+/// A placement's backend-set words: each `Some` replaces, `Some("")` clears. Its send default: `Some(None)` clears.
 #[derive(Debug, Clone, Default)]
 pub struct PlacementChange {
     pub title: Option<String>,
     pub badge: Option<String>,
     pub meta: Option<String>,
+    pub send_to: Option<Option<agentloft_protocol::SendTo>>,
 }
 
 /// The view placements. Each change commits the row and its leaf in one transaction, updates memory, then emits
@@ -651,6 +811,14 @@ pub struct Ended {
 pub trait LiveStatus: Send + Sync {
     /// `(run, state)`. An id not registered yet (created, not yet spawned) answers `(1, Running)`.
     fn status(&self, id: TerminalId) -> (u32, TabState);
+    /// What an agent's tab shows while its run is watched (status, queue, model): none, built from its record.
+    fn agent(&self, _id: TerminalId) -> Option<agentloft_protocol::TabAgent> {
+        None
+    }
+    /// Why an agent's tab has no live run, as core last found (a resume that failed, a start that did not happen).
+    fn agent_note(&self, _id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        None
+    }
     /// The terminal left the main area: every guest watching it stops at once. Called under the emit mutex, never
     /// under the model lock.
     fn cut_guests(&self, id: TerminalId);
@@ -701,6 +869,9 @@ pub trait AgentTokens: Send + Sync {
     fn mint(&self, terminal: TerminalId, run: u32) -> Result<String, String>;
     /// Forgets that run's token only: a later run of the tab keeps its own.
     fn forget(&self, terminal: TerminalId, run: u32);
+    /// Where a run's program is, once spawned (its session leader and its pty), for finding a token-less `aloft`
+    /// inside it; nothing is kept until that is built.
+    fn placed(&self, _terminal: TerminalId, _run: u32, _session_pid: u32, _tty: Option<std::path::PathBuf>) {}
 }
 
 #[cfg(test)]

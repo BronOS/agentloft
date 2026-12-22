@@ -20,12 +20,17 @@ export interface Bridge {
   /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
    * link loses its query). */
   openLink(url: string): Promise<void>
-  /** Brings the project's window to the front, opening one when there is none. */
-  openProject(id: ProjectId): Promise<void>
+  /** Brings the project's window to the front, opening one when there is none; with `terminal`, showing that tab of the
+   * project. */
+  openProject(id: ProjectId, terminal?: number): Promise<void>
   /** Opens one more window onto the project, beside any it has already ("Open in a new window"). */
   openWindow(id: ProjectId): Promise<void>
   windows(): Promise<OpenWindow[]>
   onWindows(cb: (w: OpenWindow[]) => void): () => void
+  /** Another window opened one of this window's project's tabs here: the page shows it. */
+  onShow(cb: (terminal: number) => void): () => void
+  /** This window's project was closed and no other window is open: the window stays and shows the next open project. */
+  onProjectClosed(cb: (project: ProjectId) => void): () => void
   quit(): Promise<void>
   /** A command chosen in the app's menu. */
   onCommand(cb: (id: CommandId) => void): () => void
@@ -33,11 +38,16 @@ export interface Bridge {
   loginItem(): Promise<'on' | 'off' | 'foreign'>
   /** Turning it on asks with a system dialog first; `denied`: the person said no. */
   setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
-  /** The system's folder picker; the folder chosen, or null. For adding a plugin from a folder on this computer. */
-  chooseFolder(): Promise<string | null>
+  /** The system's folder picker, titled for what the folder is for: a plugin to add from this computer, or a project
+   * to open. The folder chosen, or null. */
+  chooseFolder(purpose: 'plugin' | 'project'): Promise<string | null>
   /** The window's last mouse press, in the page's pixels, if it was a moment ago: a press inside a frame from another
    * origin never reaches the page, so the page asks main, which sees it first. */
   lastPress(): Promise<{ x: number; y: number } | null>
+  /** Whether the window is in full screen, where macOS hides its window buttons: the page's title row leaves them room
+   * only while they show. */
+  fullScreen(): Promise<boolean>
+  onFullScreen(cb: (full: boolean) => void): () => void
 }
 
 export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

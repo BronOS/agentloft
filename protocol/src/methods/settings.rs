@@ -37,6 +37,53 @@ pub enum CloseOnExit {
     Never,
 }
 
+/// When closing one tab asks first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AskBeforeClose {
+    /// Never: the tab closes at once.
+    Never,
+    /// When it is running something: an agent busy, starting or needing the person, or a command still running. An
+    /// idle shell, or an agent waiting at its prompt, closes at once.
+    #[default]
+    WhenRunning,
+    /// Every time.
+    Always,
+}
+
+/// Which side of a tab, and of a frame's header, its ✕ sits on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseButton {
+    /// Before the tab's title, and first in a frame's header.
+    #[default]
+    Left,
+    /// After the tab's title, and last in a frame's header.
+    Right,
+}
+
+/// A project's own value for [`AskBeforeClose`]; `global` drops it, so the project follows the setting again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectAskBeforeClose {
+    Global,
+    Never,
+    WhenRunning,
+    Always,
+}
+
+impl ProjectAskBeforeClose {
+    /// The project's own value; `None` follows the setting.
+    pub fn own(self) -> Option<AskBeforeClose> {
+        match self {
+            Self::Global => None,
+            Self::Never => Some(AskBeforeClose::Never),
+            Self::WhenRunning => Some(AskBeforeClose::WhenRunning),
+            Self::Always => Some(AskBeforeClose::Always),
+        }
+    }
+}
+
 /// Where a New tab menu entry shows: `"all"` projects, or `{ "project": id }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +189,13 @@ pub struct Settings {
     /// When a tab closes as its program exits; a tab not closed keeps its exited view with Run again. Tabs restored as
     /// stopped after a daemon restart are not closed.
     pub close_on_exit: CloseOnExit,
+    /// When closing one tab asks first; a project may have its own value (`ProjectInfo.askBeforeClose`).
+    #[serde(default)]
+    pub ask_before_close: AskBeforeClose,
+    /// Which side the ✕ sits on: on every tab, and in the header of every frame (an overlay's, a split's pane, a
+    /// panel's, a view's).
+    #[serde(default)]
+    pub close_button: CloseButton,
     /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
     pub overlay_size: u8,
     /// The keyboard preset of each kind of device.
@@ -152,6 +206,9 @@ pub struct Settings {
     pub plugin_index: String,
     /// The person's own keys for plugins' palette actions.
     pub plugin_keys: Vec<crate::plugin::PluginKey>,
+    /// The agents whose offer in the New tab menu the person dismissed, by agent id.
+    #[serde(default)]
+    pub new_tab_dismissed: Vec<String>,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -167,11 +224,15 @@ pub enum SettingChange {
     NewTabDefault(String),
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
+    AskBeforeClose(AskBeforeClose),
+    CloseButton(CloseButton),
     OverlaySize(u8),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),
     PluginIndex(String),
     PluginKeys(Vec<crate::plugin::PluginKey>),
+    /// Replaces the whole list.
+    NewTabDismissed(Vec<String>),
 }
 
 pub struct SettingsSet;

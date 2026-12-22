@@ -7,9 +7,10 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 |---|---|---|
 | `system.ping` | `connected` | Liveness check; answers the daemon's protocol version. |
 | `system.fonts` | `settings.read` | The monospace font families installed on the daemon's machine, for the terminal font list. The owner's. |
+| `folders.list` | `folders.read` | The folders under a path as the person types it, to complete a project's folder; never an error. The owner's. |
 | `state.sync` | `connected` | Everything the caller may see, plus this connection's event seq at that moment. |
 | `project.add` | `project.manage` | Add a folder as a project; a folder already added is answered with its project, opened. |
-| `project.update` | `project.edit` | Rename a project, change its colour, or open or close it (its sessions keep running). |
+| `project.update` | `project.edit` | Rename a project, change its colour, open or close it (its sessions keep running), or set when closing one of its tabs asks first. |
 | `project.remove` | `project.manage` | Remove a project: its guests are ended, its terminals killed and its records deleted; the folder stays. |
 | `terminal.open` | `terminal.manage` | Open a terminal in a project, as a tab or where `place` says; the caller is not attached by it. |
 | `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |
@@ -38,8 +39,16 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `frame.set` | `frame.edit` | Set a frame's title or buttons; the buttons last as long as this connection. |
 | `frame.press` | `terminal.write` | A person pressed a frame's button: told to whoever set it, and nothing else. |
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
+| `agents.check` | `settings.edit` | "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. |
+| `agents.sendText` | `agents.send` | The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. |
+| `agents.send` | `agents.send` | The person's own send to an agent, through the send gate; its outcome follows as `agents.outcome`. |
+| `agents.cancel` | `agents.send` | Take back one queued send ("Don't send"): it is dropped, `cancelled`. |
+| `agents.clear` | `agents.send` | Drop every text queued for an agent (`cleared`). |
+| `agents.queue` | `agents.send` | The texts queued for an agent, oldest first, with their senders. The owner's. |
+| `agent.hook` | `agent.hook` | `aloft hook <event>`: an agent's CLI reports a hook; only that terminal's agent, for its own terminal. |
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 | `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
+| `plugin.bundled` | `plugin.read` | The plugins that come with agentloft and are not approved yet. |
 | `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
 | `plugin.stage` | `plugin.install` | Fetch and check a plugin from git or the index, ready for approval; installs nothing. |
 | `plugin.staged` | `plugin.read` | Read a stage back (the desktop words its own dialog from it). |
@@ -77,7 +86,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.views.close` | `plugin.self` | Close one of the plugin's placements. |
 | `host.views.raise` | `plugin.self` | Bring one of the plugin's overlays to the top of its stack. |
 | `host.views.reveal` | `plugin.self` | Show and focus a placement in one client, in answer to a gesture there. |
-| `host.views.set` | `plugin.self` | Set a placement's title, badge or meta line. |
+| `host.views.set` | `plugin.self` | Set a placement's title, badge, meta line or send default. |
 | `host.views.list` | `plugin.self` | The plugin's placements. |
 | `host.views.post` | `plugin.self` | A message to one instance of one of the plugin's views. |
 | `host.views.watch` | `plugin.self` | Watch the instances of the plugin's views (who, shown): a snapshot of every ViewInstanceInfo first, then again after each change. |
@@ -86,6 +95,13 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.terminals.list` | `host.terminals.read` | The project's terminals: names and states, never content. |
 | `host.terminals.watch` | `host.terminals.read` | Watch the project's terminals (names and states); the first signal is the snapshot. |
 | `host.terminals.reveal` | `host.terminals.reveal` | Bring a terminal to the front in one client, in answer to an owner's gesture there. |
+| `host.agents.kinds` | `host.agents.read` | The agents that can be started, as the + menu lists them. |
+| `host.agents.list` | `host.agents.read` | The agents running in the projects the plugin reaches, with their status. |
+| `host.agents.watch` | `host.agents.read` | Watch the agents running in the projects the plugin reaches; the first signal is the snapshot. |
+| `host.agents.open` | `host.agents.open` | Start an agent in a project, as the person would from the + menu. |
+| `host.agents.send` | `host.agents.send` | Send text to an agent through the send gate; the outcome comes back as a `sendOutcome` call. |
+| `host.agents.cancel` | `host.agents.send` | Take back one of the plugin's queued sends: it is dropped, `cancelled`. |
+| `host.agents.latestReply` | `host.agents.read` | An agent's latest reply, from its adapter. |
 | `host.links.open` | `links.open` | Open an http(s) address in the person's browser, on one client. |
 | `host.ready` | `plugin.self` | The backend's first call: who it is and where. |
 | `host.reply` | `plugin.self` | Answer a call the daemon made (`plugin.call`). |
@@ -148,6 +164,8 @@ A connection receives an event only if its principal holds the capability on the
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
+| `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
+| `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
 | `view.changed` | `view.use` | A placement was opened or changed (never its params). |
 | `view.removed` | `view.use` | A placement was closed. |

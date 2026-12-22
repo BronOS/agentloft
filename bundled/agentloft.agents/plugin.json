@@ -1,0 +1,33 @@
+{
+  "api": 2,
+  "id": "agentloft.agents",
+  "name": "Agents from agents",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Lets your agents start other agents in a project, type instructions into their tabs and wait for their replies, with the aloft agent command. Teaches Claude and Codex the command.",
+  "author": "agentloft",
+  "capabilities": {
+    "protocol": [
+      "agents.read",
+      "agents.open",
+      "agents.send"
+    ]
+  },
+  "contributes": {
+    "commands": [
+      {
+        "name": "agent",
+        "summary": "List, start, send to and wait for the agents of this project",
+        "usage": "aloft agent list | open <agent> [--prompt <text>] | send <tab> <text> | wait <tab> [--timeout <s>]",
+        "stdin": true
+      }
+    ],
+    "skills": [
+      {
+        "dir": "skills/agents"
+      }
+    ]
+  }
+}

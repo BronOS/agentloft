@@ -18,6 +18,13 @@ dialog.ovl {
 }
 dialog.ovl[open] { display: flex; flex-direction: column; }
 dialog.ovl[data-pct='100'] { border-radius: 0; border: 0; }
+/* The desktop app on macOS, in a window: the system's window buttons sit in the title row's left, over anything the
+   page draws there. An overlay keeps that row clear, so its header (and its ✕) is never under them: one that fills the
+   window starts below the row, a smaller one is never so tall that it reaches into it. Full screen has no buttons. */
+:root[data-titlebar='inset']:not([data-fullscreen]) dialog.ovl { max-height: calc(100dvh - 2 * var(--al-bar-h)); }
+:root[data-titlebar='inset']:not([data-fullscreen]) dialog.ovl[data-pct='100'] {
+  inset: var(--al-bar-h) 0 0; height: calc(100dvh - var(--al-bar-h)); max-height: none;
+}
 dialog.ovl::backdrop { background: rgb(0 0 0 / 0.42); }
 /* The dialog holds the focus only to keep the keys from any program: no ring, it would say the opposite. */
 dialog.ovl:focus { outline: none; }

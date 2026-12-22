@@ -1,7 +1,7 @@
 # 0018. The adapter provides an agent's latest reply
 
-Status: accepted (2026-12-15, Oleg, UX open questions)
-
+Status: accepted (2026-12-15, Oleg, UX open questions). Amended by ADR 0033: the reply is the Stop hook's last
+message, kept by the adapter; no adapter reads the transcript.
 
 ## Context
 Oleg uses a button on an agent's terminal that opens the agent's latest reply in an overlay, where he selects text,

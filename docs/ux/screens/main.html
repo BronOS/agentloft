@@ -40,6 +40,30 @@ body { overflow: hidden; }
 .proj .elsewhere { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-muted); }
 .proj .elsewhere[hidden] { display: none; }
 .bar-sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
+/* One row today: the tab line is part of the bar (display: contents). */
+.tabline { display: contents; }
+
+/* Two rows. The top row is the window's title bar (the desktop app hides the system's, keeping macOS's window
+   buttons inset): the project menu on the left after them, Share and the other buttons on the right, and the empty
+   middle drags the window (double-click zooms, as the system's title bar does). The tabs get a row of their own.
+   ?bar=two, with ?chrome=mac (windowed), full (macOS full screen: no window buttons), linux (Hyprland: no system
+   title bar at all, no window buttons) or ?client=web (a browser tab). ?drag=1 shades what drags the window. */
+.window[data-bar='two'] { --tabs-h: 36px; grid-template-rows: calc(var(--al-bar-h) + var(--tabs-h)) minmax(0, 1fr) var(--bottom-h); }
+.window[data-bar='two'][data-bottom='closed'] { grid-template-rows: calc(var(--al-bar-h) + var(--tabs-h)) minmax(0, 1fr) 0; }
+.window[data-bar='two'] .bar { flex-wrap: wrap; align-content: stretch; row-gap: 0; padding-right: 8px; }
+/* The title row's height, held by a strut, so its buttons centre in it. */
+.window[data-bar='two'] .bar::before { content: ''; order: -1; flex: none; width: 0; height: var(--al-bar-h); margin-right: -6px; }
+.window[data-bar='two'] .bar-sep { display: none; }
+.window[data-bar='two'] .tabline { order: 1; flex: 0 0 calc(100% + 22px); margin-left: -14px; display: flex; align-items: center; gap: 6px; height: var(--tabs-h); padding: 0 8px 2px 10px; min-width: 0; }
+/* macOS keeps its three window buttons, inset in the title row (titleBarStyle hiddenInset); they sit where ours are drawn. */
+.window[data-bar='two'] .traffic { margin: 0 14px 0 4px; }
+.window[data-bar='two']:is([data-chrome='full'], [data-chrome='linux']) .traffic { display: none; }
+/* What drags the window: the title row's empty part. Every button in it stays a button (no-drag). */
+.window[data-drag][data-bar='two'] .bar::after { content: 'drags the window · double-click zooms'; position: absolute; left: 50%; top: calc(var(--al-bar-h) / 2); translate: -50% -50%; pointer-events: none; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
+.window[data-drag][data-bar='two'] .bar { position: relative; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--al-accent) 16%, transparent) 0 6px, transparent 6px 12px) top / 100% var(--al-bar-h) no-repeat, var(--al-bg-bar); }
+.window[data-drag][data-bar='two'] .bar > :not(.tabline, .grow, .traffic, .bar-sep) { background: var(--al-bg-bar); outline: 1px dashed var(--al-border-strong); outline-offset: 1px; }
+.window[data-drag][data-bar='two'][data-chrome='linux'] .bar, .window[data-drag][data-bar='two'][data-client='web'] .bar { background: var(--al-bg-bar); }
+.window[data-drag][data-bar='two']:is([data-chrome='linux'], [data-client='web']) .bar::after { content: 'nothing drags here: no window to move'; }
 
 /* The tab row: tabs shrink to a minimum, then the row scrolls; the selected tab is raised like a card. */
 .tabrow { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); padding: 3px 2px; }
@@ -420,9 +444,11 @@ dialog.pal::backdrop { background: rgb(0 0 0 / .25); }
     <button class="proj" id="projBtn"></button>
     <span class="guestbar al-chip" data-tone="accent">Guest · read only</span>
     <span class="bar-sep" aria-hidden="true"></span>
-    <div class="tabrow" id="tabrow" role="tablist" aria-label="Tabs"></div>
-    <button class="plus host-only" id="plusBtn" aria-label="New tab" title="New tab (⌘T) · the menu (⇧⌘T)"></button>
-    <button class="alltabs" id="allBtn" hidden title="All tabs (⇧⌘A)"></button>
+    <div class="tabline">
+      <div class="tabrow" id="tabrow" role="tablist" aria-label="Tabs"></div>
+      <button class="plus host-only" id="plusBtn" aria-label="New tab" title="New tab (⌘T) · the menu (⇧⌘T)"></button>
+      <button class="alltabs" id="allBtn" hidden title="All tabs (⇧⌘A)"></button>
+    </div>
     <span class="grow"></span>
     <div class="slot host-only wide-only" id="slot"></div>
     <button class="tb ovhint host-only" id="ovhint" hidden></button>
@@ -448,6 +474,13 @@ const root = document.documentElement
 const GUEST = params.has('guest')
 if (GUEST) win.dataset.guest = '1'
 if (params.get('client') === 'web' || GUEST) win.dataset.client = 'web'
+// Two rows, the top one the title bar (see the CSS).
+const TWO = params.get('bar') === 'two'
+if (TWO) win.dataset.bar = 'two'
+if (TWO && ['mac', 'full', 'linux'].includes(params.get('chrome'))) win.dataset.chrome = params.get('chrome')
+if (TWO && params.get('drag')) win.dataset.drag = ''
+const TWO_ROWS = (q) => `main.html?bar=two&${q}${params.get('drag') && !q.includes('drag') ? '&drag=1' : ''}`
+const P_TWO = [['macOS', TWO_ROWS('chrome=mac')], ['Full screen', TWO_ROWS('chrome=full')], ['Linux', TWO_ROWS('chrome=linux')], ['Browser', TWO_ROWS('client=web')], ['Guest', TWO_ROWS('client=web&guest=sam')]]
 
 const flows = h('span', { class: 'rv-links' }, [
   ['Desktop', 'main.html'], ['Web', 'main.html?client=web'], ['Members', 'main.html?open=list'], ['Menu', 'main.html?open=tabmenu'], ['Split menu', 'main.html?open=split'], ['Ctrl+Tab', 'main.html?open=switcher'],
@@ -462,7 +495,9 @@ const P34 = [['Send: pick', 'main.html?send=pick'], ['Waiting', 'main.html?send=
   ['Plugin stopped', 'main.html?note=unknown'], ['Plugin off', 'main.html?note=off'], ['No status yet', 'main.html?note=nostatus'], ['Queued', 'main.html?note=queued'], ['Resuming', 'main.html?note=resuming'], ['Did not resume', 'main.html?note=resumefail'], ['Isolated', 'main.html?note=isolated'], ['Latest reply', 'main.html?open=reply'], ['Newer reply', 'main.html?open=reply&newer=1'],
   ['+ menu', 'main.html?open=plus&a34=1'], ['Not installed, not signed in', 'main.html?open=plus&claude=missing&codex=signin'], ['Off here', 'main.html?open=plus&codex=off'], ['A third agent', 'main.html?open=plus&kite=new'], ['First start', 'main.html?open=approve&codex=approve'], ['Agent and model…', 'main.html?open=start'], ['Settings › Agents', 'settings.html?reset=1#agents']]
 const IS34 = ['send', 'note', 'a34', 'claude', 'codex', 'kite', 'signin'].some((k) => params.has(k)) || ['reply', 'start', 'approve'].includes(params.get('open'))
-document.getElementById('review').replaceWith(IS34
+document.getElementById('review').replaceWith(TWO
+  ? reviewStrip({ page: 'Title bar', note: '', extra: h('span', { class: 'rv-links' }, [['All four', 'titlebar.html'], ...P_TWO, [params.get('drag') ? 'Hide drag areas' : 'Show drag areas', location.search.includes('drag=1') ? location.search.replace(/&drag=1/, '') || '?' : `${location.search}&drag=1`], ['Today: one row', 'main.html']].map(([l, u]) => h('a', { href: u, 'aria-current': u.endsWith(location.search) && location.search ? 'page' : null }, l))) })
+  : IS34
   ? reviewStrip({ page: 'Agents (3.4)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P34].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })
   : IS33
   ? reviewStrip({ page: 'Plugin views (3.3)', note: '', extra: h('span', { class: 'rv-links' }, [['3.2 window', 'main.html'], ...P33].map(([l, u]) => h('a', { href: u, 'aria-current': location.search === u.slice(9) ? 'page' : null }, l))) })

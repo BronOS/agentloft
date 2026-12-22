@@ -1,22 +1,55 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { Item, Layout, Leaf, ProjectInfo, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AskBeforeClose, Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
+import { STATUS_WORDS, statusFromWire } from '../agents/status.ts'
 import type { StatusName } from '../ui/kit.tsx'
 
-/** A running terminal shows its kind mark only: without agents, nothing more is known about it. */
+/** A running shell or command shows its kind mark only; an agent shows what it is doing, as the daemon says. An ended
+ * terminal says how it ended, whatever ran in it. */
 export function tabStatus(t: TabInfo): { st: StatusName; label: string } | null {
   switch (t.state.kind) {
     case 'running':
-      return null
+    case 'resuming': {
+      if (!t.agent) return null
+      const st = statusFromWire(t.agent.status)
+      return { st, label: t.agent.why === 'resuming' ? 'resuming' : STATUS_WORDS[st] }
+    }
     case 'exited':
       return { st: 'exited', label: t.state.code === null ? 'exited' : `exited with code ${t.state.code}` }
     case 'stopped':
       return { st: 'exited', label: 'stopped' }
     case 'folderMissing':
       return { st: 'exited', label: 'folder missing' }
+  }
+}
+
+/** Whether a tab is running something closing would stop: an agent busy, starting or needing the person, or a command
+ * still running. An idle shell, and an agent waiting at its prompt, are not. */
+export function runningSomething(t: TabInfo): boolean {
+  if (t.state.kind !== 'running' && t.state.kind !== 'resuming') return false
+  if (t.agent) return t.agent.status === 'busy' || t.agent.status === 'starting' || t.agent.status === 'needsYou'
+  return t.kind === 'command'
+}
+
+/** When closing one tab asks first here: the project's own value, else the setting (by default, when it is running
+ * something). */
+export function askValue(project: ProjectInfo | null, settings: Settings | null): AskBeforeClose {
+  return project?.askBeforeClose ?? settings?.askBeforeClose ?? 'whenRunning'
+}
+
+/** Whether closing this one terminal tab asks first. */
+export function asksBeforeClose(t: TabInfo, project: ProjectInfo | null, settings: Settings | null): boolean {
+  switch (askValue(project, settings)) {
+    case 'never':
+      return false
+    case 'always':
+      return true
+    case 'whenRunning':
+    default:
+      return runningSomething(t)
   }
 }
 
@@ -63,11 +96,10 @@ export function programName(argv: readonly string[]): string {
   return argv[0]?.split('/').findLast((part) => part !== '') ?? 'command'
 }
 
-/** The tab needs its person (a question, a failure): the one source of a tab's `!` and ▲. Nothing tells that yet, so
- * no tab does; components take it as an argument that defaults to this, so a test can pass its own. */
+/** The tab needs its person: its agent asks something. The one source of a tab's `!` and ▲; components take it as an
+ * argument that defaults to this, so a test can pass its own. */
 export function needsYou(tab: TabInfo): boolean {
-  void tab
-  return false
+  return tab.agent?.status === 'needsYou' && (tab.state.kind === 'running' || tab.state.kind === 'resuming')
 }
 
 /**

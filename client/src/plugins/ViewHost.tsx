@@ -8,7 +8,7 @@ import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
-import { resolvedScheme } from '../look.ts'
+import { palette, resolvedScheme } from '../look.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -20,6 +20,8 @@ import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
+import { SendToAgent } from '../agents/SendHost.tsx'
+import { SendSplitButton } from '../agents/SendSplit.tsx'
 import { fontFamily } from '../terminal/fonts.ts'
 import { giveFrameFocus } from './frameFocus.ts'
 
@@ -74,7 +76,7 @@ export function ViewHeader({
     <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
       <span className="by" title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
-        {name}
+        <span className="nm">{name}</span>
       </span>
       <span className="t" id={titleId}>
         {title}
@@ -92,6 +94,7 @@ export function ViewHeader({
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
       {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
+      {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} /> : null}
       {extra}
       {closable && !guest ? (
         <button
@@ -124,15 +127,11 @@ export function ViewHost({ placement, header = true, closable = true, focused = 
   )
 }
 
-/** The design system's colour tokens as the page is given them, and the terminal's font. */
-function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' }, mono: { family: string; size: number }): PageTheme {
-  const cs = getComputedStyle(document.documentElement)
-  const colors: Record<string, string> = {}
-  for (let i = 0; i < cs.length; i++) {
-    const n = cs.item(i)
-    if (n.startsWith('--al-')) colors[n] = cs.getPropertyValue(n).trim()
-  }
-  return { name: look.theme, scheme: resolvedScheme(look.scheme), colors, mono }
+/** The design system's colour tokens as the page is given them, and the terminal's font. The colours are the theme's
+ * own for the scheme shown, under their plain names (the page adds `--al-`): the window's computed `--al-*` values
+ * are `light-dark(…)` text, which a page in a frame cannot resolve (WebKit gives a frame no scheme). */
+export function pageTheme(look: { theme: string; scheme: 'system' | 'light' | 'dark' }, mono: { family: string; size: number }): PageTheme {
+  return { name: look.theme, scheme: resolvedScheme(look.scheme), colors: { ...palette(look) }, mono }
 }
 
 /** The daemon asks this window about closing a view its page marked not saved: close it anyway, or go back to it. */
@@ -227,6 +226,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // In a project's window, or on a settings page (no layout there; its notices are the page's toasts).
   const win = useContext(WinContext)
   const hosts = useContext(HostsContext)
+  const sendToAgent = useContext(SendToAgent)
   const layout = win?.layout
   const notice = win?.notice ?? toast
   const v = model.views[placement]
@@ -346,6 +346,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       // Only a settings view sizes to its page; anywhere else the place decides.
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
+      {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)

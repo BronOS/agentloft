@@ -154,15 +154,26 @@ const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null
 /**
  * Who a key belongs to: the terminal that had the keys at keydown, if this pane showed it then and still does. A key
  * whose pane was remounted with another terminal (or another run) before its input arrived is dropped, never sent to
- * what is there now. Input without a key (a paste from a menu, a mouse report) goes to what the pane shows.
+ * what is there now. Input without a key (a paste from a menu, a mouse report) goes to what the pane shows. A key down
+ * while the keys had just moved to another terminal, before its view took the focus, is that terminal's (`elsewhere`).
  */
 export class KeyOwner {
-  /** undefined: no key is down. null: the key down belongs to nobody. */
+  /** undefined: no key is down. null: the key down belongs to nobody here. */
   #at: Target | null | undefined = undefined
+  /** The terminal with the keys at the last keydown. */
+  #owner: number | null = null
 
   /** `focused`: the terminal with the keys; `shown`: the run this pane shows. */
   down(focused: number | null, shown: Target | null): void {
     this.#at = shown !== null && shown.terminal === focused ? { ...shown } : null
+    this.#owner = focused
+  }
+
+  /** The terminal input that arrives now belongs to when it is not the one this pane shows (`shown`): the keys moved
+   * there at the keydown, and its view has not taken the focus yet. Null: it is this pane's, or nobody's. */
+  elsewhere(shown: Target | null): number | null {
+    if (this.#at !== null || this.#owner === null) return null
+    return this.#owner === shown?.terminal ? null : this.#owner
   }
 
   up(): void {

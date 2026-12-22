@@ -13,7 +13,7 @@ import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } f
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
-import { EVENTS, linkTarget, serve, type Handlers, type Sender } from './ipc.ts'
+import { EVENTS, folderDialog, linkTarget, serve, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { lastPress } from './presses.ts'
@@ -93,6 +93,9 @@ function open(kind: WindowKind): BrowserWindow {
   w.webContents.on('did-navigate', changed)
   w.on('moved', changed)
   w.on('resized', changed)
+  // The page's title row leaves the window buttons room only while they show: not in full screen.
+  w.on('enter-full-screen', () => w.webContents.send(EVENTS.fullScreen, true))
+  w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
     // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
@@ -142,19 +145,45 @@ async function savedWindows(): Promise<Saved[]> {
   return readSaved(join(userData(), 'windows.json'))
 }
 
-/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window"). */
-function openProject(id: ProjectId | null, another = false): void {
-  if (!main) return
+/** Brings the project's window forward, else opens one; `another`: always one more ("Open in a new window");
+ * `terminal`: the project's tab to show there. False when nothing was shown. */
+function openProject(id: ProjectId | null, another = false, terminal?: number): boolean {
+  if (!main) return false
   // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
-  if (id !== null && !model.projects.some((p) => p.id === id)) return
+  if (id !== null && !model.projects.some((p) => p.id === id)) return false
   const found = another ? undefined : projectWindows().find((w) => w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
-    return
+    if (terminal !== undefined) found.window.webContents.send(EVENTS.show, terminal)
+    return true
   }
-  if (projectWindows().length >= MAX_WINDOWS) return
-  open({ kind: 'project', project: id, port: main.port })
+  if (projectWindows().length >= MAX_WINDOWS) return false
+  open({ kind: 'project', project: id, port: main.port, ...(terminal === undefined ? {} : { terminal }) })
+  return true
+}
+
+/** A window's ask to open a project: one it has just added may not have reached main's model yet, so the daemon is
+ * asked before it is refused. A window that cannot open says why: the page shows it. */
+async function openAsked(id: ProjectId, another: boolean, terminal?: number): Promise<void> {
+  if (!main) throw new Error('agentloft is not connected')
+  if (!model.projects.some((p) => p.id === id)) {
+    const p = (await main.client.call('state.sync', {})).projects.find((q) => q.id === id)
+    if (!p) throw new Error('agentloft has no such project')
+    model.projects = [...model.projects.filter((q) => q.id !== id), p]
+  }
+  if (!openProject(id, another, terminal)) throw new Error(`agentloft opens at most ${MAX_WINDOWS} windows: close one first`)
+}
+
+/** A project was closed (D68: a project is its window): its windows close while another window remains; the last one
+ * stays, and its page moves on to the next open project. From any window, Settings or `aloft`. */
+function projectClosed(id: ProjectId): void {
+  const all = projectWindows()
+  const on = all.filter((w) => w.project === id)
+  if (on.length === 0) return
+  const keep = on.length === all.length ? (on.find((w) => w.window.isFocused()) ?? on[0]!) : null
+  for (const w of on) if (w !== keep) w.window.close()
+  keep?.window.webContents.send(EVENTS.projectClosed, id)
 }
 
 function focused(): BrowserWindow | null {
@@ -202,8 +231,10 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     buildMenu()
   }
   c.on('project.changed', (p) => {
+    const was = model.projects.find((q) => q.id === p.id)
     model.projects = [...model.projects.filter((q) => q.id !== p.id), p]
     buildMenu()
+    if (!p.open && was?.open !== false) projectClosed(p.id)
   })
   c.on('project.removed', (p) => void (model.projects = model.projects.filter((q) => q.id !== p.project)))
   c.on('terminal.changed', (t) => void (model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]))
@@ -382,13 +413,13 @@ const handlers: Handlers = {
       confirming.delete(e.sender.id)
     }
   },
-  openProject: async (e, ...[id, active]: [ProjectId, boolean]) => {
+  openProject: async (e, ...[id, active, terminal]: [ProjectId, boolean, number | null]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id)
+    await openAsked(id, false, terminal ?? undefined)
   },
   openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
-    openProject(id, true)
+    await openAsked(id, true)
   },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
   openLink: async (_e, ...[url]: [string]) => {
@@ -396,16 +427,18 @@ const handlers: Handlers = {
     if (target) await electron.shell.openExternal(target)
   },
   windows: async (e) => windowList(e.sender.id),
-  // The system's folder picker, for adding a plugin from a folder: only on a click or a key, one at a time per window.
-  chooseFolder: async (e, ...[active]: [boolean]) => {
+  // The system's folder picker, for adding a plugin or opening a project: only on a click or a key, one at a time per
+  // window.
+  chooseFolder: async (e, ...[active, purpose]: [boolean, FolderPurpose]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('the folder picker opens only on a click or a key')
     const w = Windows.fromWebContents(e.sender)
-    const opts = { title: 'Add a plugin from a folder', buttonLabel: 'Choose', properties: ['openDirectory' as const] }
+    const opts = { ...folderDialog(purpose), properties: ['openDirectory' as const] }
     const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
   quit: async () => void explicitQuit(),
   lastPress: async (e) => lastPress(e.sender),
+  fullScreen: async (e) => Windows.fromWebContents(e.sender)?.isFullScreen() ?? false,
   loginItem: async () => loginItem(),
   setLoginItem: async (e, ...[on]: [boolean]) => {
     if (scratch) throw new Error('no login item for a throwaway data folder')

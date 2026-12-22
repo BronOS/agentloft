@@ -21,7 +21,7 @@ import {
 } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
-import { refusalWords } from './actions.ts'
+import { closesSent, refusalWords } from './actions.ts'
 import { FrameButtons } from './Frame.tsx'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
@@ -29,6 +29,7 @@ import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
 import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
 import './overlays.css'
 
 type FocusCommand = 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
@@ -42,7 +43,7 @@ const state = {
   stack: EMPTY as Stack,
   /** Overlays this window's person opened or raised here: shown with the keys when the daemon's stack says so. */
   mine: new Set<number>(),
-  /** Closes asked here (✕), so the overlay's end reads as this window's. */
+  /** Views closed here (✕), so the overlay's end reads as this window's. A terminal's close is `closesSent`. */
   closing: new Set<number>(),
   /** How each overlay's program ended, as each change arrives (closed: ended for it, not by itself). A render can see
    * the end and the tab's removal at once, so the tabs it had before may never show the end. */
@@ -85,6 +86,11 @@ function hideKey(): string | null {
 function hideStack(shown: number | null): void {
   set(hide(state.stack))
   if (shown !== null) focusTerminal(shown)
+}
+
+/** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
+export function hideOverlays(): void {
+  hideStack(state.shown)
 }
 
 /** Shows the top overlay again, with the keys: the overlay key, the mark. */
@@ -221,7 +227,7 @@ export function noteExits(m: Pick<Model, 'layouts' | 'tabs'>): void {
 
 export function endedOf(terminal: number | null, was: ReadonlyMap<number, TabInfo>, now: ReadonlyMap<number, TabInfo>): Ended | null {
   if (terminal === null) return null
-  const here = state.closing.delete(terminal)
+  const here = closesSent.delete(terminal) || state.closing.delete(terminal)
   const t = now.get(terminal) ?? was.get(terminal)
   const closed = t?.state.kind === 'exited' ? t.state.closed : state.exits.get(terminal)
   state.exits.delete(terminal)
@@ -235,7 +241,7 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   switch (o.opener.kind) {
     case 'agent': {
       const t = tabs.get(o.opener.terminal)
-      return t?.agent ?? t?.title ?? 'an agent'
+      return t?.agent?.label ?? t?.title ?? 'an agent'
     }
     case 'shell':
       return 'a shell'
@@ -487,7 +493,7 @@ export function Overlays(): ReactNode {
           ))}
           {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
           <div className="fh" role="group" aria-labelledby={titleId}>
-            {topTab.agent ? <span className="agent">{topTab.agent}</span> : <KindMark kind={topTab.kind} />}
+            {topTab.agent ? <span className="agent">{topTab.agent.label}</span> : <KindMark kind={topTab.kind} />}
             <span className="t" id={titleId}>
               {topTab.title}
             </span>
@@ -509,15 +515,13 @@ export function Overlays(): ReactNode {
               className="fx"
               aria-label={`Close ${topTab.title} (ends it)`}
               title={`Close: ends ${topTab.title}.${key ? ` To hide instead: ${key} or a click outside.` : ' To hide instead: a click outside.'}`}
-              onClick={() => {
-                state.closing.add(topTab.terminal)
-                w.actions.close([topTab.terminal])
-              }}
+              onClick={() => w.actions.close([topTab.terminal])}
             >
               <Icon name="close" />
             </button>
           </div>
           <div className="ob-body">
+            <PaneNotes key={topTab.terminal} tab={topTab} project={project.id} />
             <TerminalView
               key={topTab.terminal}
               session={session}
@@ -527,10 +531,7 @@ export function Overlays(): ReactNode {
               settings={model.settings}
               folder={project.folder ?? null}
               active
-              onClose={(t) => {
-                state.closing.add(t.terminal)
-                w.actions.close([t.terminal])
-              }}
+              onClose={(t) => w.actions.close([t.terminal])}
             />
           </div>
         </>

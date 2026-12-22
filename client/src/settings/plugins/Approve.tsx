@@ -10,11 +10,22 @@ import type { IconName } from '../../ui/icons.ts'
 import { ICONS } from '../../ui/icons.ts'
 import { Dialog } from '../../ui/dialog.tsx'
 import { Icon, Notice } from '../../ui/kit.tsx'
+import { useAgents } from '../../main/agents.ts'
 import { ArmedButton, PermList } from './Permissions.tsx'
 import type { PluginApi, PluginInfo, PluginSource, Staged } from './shapes.ts'
 import './plugins.css'
 
-export function PluginIcon({ icon }: { icon?: string | undefined }): ReactNode {
+/** A plugin's icon: an adapter's (a plugin `plugin` whose agent the daemon lists) is its agent's mark, as Settings ›
+ * Agents draws it; any other is the icon it declares, or the plugin icon. */
+export function PluginIcon({ icon, plugin }: { icon?: string | undefined; plugin?: string | undefined }): ReactNode {
+  const agents = useAgents()
+  const agent = plugin ? agents?.find((a) => a.plugin === plugin) : undefined
+  if (agent)
+    return (
+      <span className="al-am pl-am" aria-hidden="true">
+        {agent.mark}
+      </span>
+    )
   return (
     <span className="picon">
       <Icon name={icon && icon in ICONS ? (icon as IconName) : 'puzzle'} />
@@ -24,6 +35,13 @@ export function PluginIcon({ icon }: { icon?: string | undefined }): ReactNode {
 
 /** Where a plugin came from, as its row and its page say it. */
 export function SourceLine({ source }: { source: PluginSource }): ReactNode {
+  if (source.kind === 'bundled')
+    return (
+      <span className="src">
+        <Icon name="folder" />
+        Bundled with agentloft
+      </span>
+    )
   if (source.kind === 'linked')
     return (
       <span className="src">
@@ -57,6 +75,8 @@ export function ApproveDialog({
   onDone,
   onClose,
   confirm = systemConfirm,
+  firstStart,
+  approveAgent,
 }: {
   staged: Staged
   /** The project Settings was opened from: "Turn it on in" offers it. */
@@ -67,11 +87,17 @@ export function ApproveDialog({
   onDone: (p: PluginInfo) => void
   onClose: () => void
   confirm?: Confirm
+  /** A bundled agent started for the first time, by its name: approved once, then on in every project. */
+  firstStart?: string
+  /** A bundled agent approved from Settings › Agents, by its name: on in every project, nothing started. */
+  approveAgent?: string
 }): ReactNode {
+  /** A bundled agent's approval, at its first start or from Settings › Agents: on in every project. */
+  const agent = firstStart ?? approveAgent
   const { plugin: p, source } = staged
   const update = staged.installed !== undefined
   const linked = source.kind === 'linked'
-  const [where, setWhere] = useState<'here' | 'all'>('here')
+  const [where, setWhere] = useState<'here' | 'all'>(agent ? 'all' : 'here')
   const [older, setOlder] = useState(false)
   const [oldData, setOldData] = useState<'keep' | 'delete' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -101,8 +127,9 @@ export function ApproveDialog({
         ...(approval ? { approval } : {}),
       })
       let done = r.plugin
-      if (!update && project && where === 'all') {
-        const rest = projects.filter((x) => x.id !== project.id)
+      // A first start turns it on everywhere, from a project or from Settings with none open.
+      if (!update && (project || agent) && where === 'all') {
+        const rest = projects.filter((x) => x.id !== project?.id)
         for (const x of rest) await api.enable(done.id, x.id, true)
         done = { ...done, on: [...new Set([...done.on, ...rest.map((x) => x.id)])] }
       }
@@ -116,8 +143,18 @@ export function ApproveDialog({
 
   const fresh = update ? staged.permissions.filter((x) => x.new) : staged.permissions
   const back = update && staged.downgrade
-  const title = back ? `Go back to ${p.name} ${p.version}?` : update ? `Update ${p.name} to ${p.version}?` : linked ? `Add ${p.name} from a folder?` : `Install ${p.name}?`
-  const button = back ? 'Go back' : update ? 'Update' : linked ? 'Add and turn on' : 'Install and turn on'
+  const title = firstStart
+    ? `Start ${firstStart} for the first time?`
+    : approveAgent
+      ? `Approve ${approveAgent}?`
+      : back
+        ? `Go back to ${p.name} ${p.version}?`
+        : update
+          ? `Update ${p.name} to ${p.version}?`
+          : linked
+            ? `Add ${p.name} from a folder?`
+            : `Install ${p.name}?`
+  const button = firstStart ? `Approve and start ${firstStart}` : approveAgent ? 'Approve' : back ? 'Go back' : update ? 'Update' : linked ? 'Add and turn on' : 'Install and turn on'
   const was = staged.installed?.version
   return (
     <Dialog
@@ -137,7 +174,7 @@ export function ApproveDialog({
       }
     >
       <div className="detail-head">
-        <PluginIcon icon={p.icon} />
+        <PluginIcon icon={p.icon} plugin={p.id} />
         <div className="t">
           <b>
             {p.name} {p.version}
@@ -190,7 +227,14 @@ export function ApproveDialog({
           <PermList perms={staged.kept} compact />
         </details>
       ) : null}
-      {!update && project ? (
+      {firstStart ? (
+        <p className="al-help">
+          You approve it once; then {firstStart} is on in every project. It uses {firstStart}’s own settings and sign-in: agentloft keeps no key for it.
+        </p>
+      ) : approveAgent ? (
+        <p className="al-help">Approved once, it is on in every project. It uses {approveAgent}’s own settings and sign-in.</p>
+      ) : null}
+      {!update && project && !agent ? (
         <div className="al-field">
           <fieldset className="al-seg">
             <legend className="al-sr">Turn it on in</legend>

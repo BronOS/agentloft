@@ -354,6 +354,7 @@ impl Live {
                     label: decl.label.clone(),
                     icon: decl.icon,
                     targets,
+                    only: decl.only,
                 };
                 out.insert(key, (info, record.on.iter().cloned().collect()));
             }

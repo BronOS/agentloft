@@ -3,14 +3,16 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
+import data from '../../theme/themes.json'
 import { appKeys } from '@agentloft/sdk/keymap.ts'
 import { setWhere, where } from '../keys.ts'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
+import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, keysOf, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -336,6 +338,23 @@ describe('a page and the window’s connection', () => {
     port.close()
   })
 
+  it('a page’s Send to agent reaches the window’s popover with its view and plugin, and the page hears the answer', async () => {
+    const asked: unknown[] = []
+    const send = (placement: number, plugin: string, ask: unknown) => (asked.push([placement, plugin, ask]), Promise.resolve({ code: 'cancelled' }))
+    inWindow(<SendToAgent.Provider value={send}>{both}</SendToAgent.Provider>, { views: [view(5)], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'sendToAgent', text: 'hi', to: 3 } })
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.id === 4); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(asked).toEqual([[5, 'Reviewer', { text: 'hi', to: 3 }]])
+    expect(got.find((x) => x.id === 4)).toMatchObject({ t: 'done', id: 4, error: { code: 'cancelled' } })
+    port.close()
+  })
+
   it('the page gets the terminal font as a family list with fallbacks, even for a guest who has no settings', async () => {
     inWindow(both, { views: [view(5)], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
     await act(async () => {})
@@ -379,5 +398,43 @@ describe('a page and the window’s connection', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
     expect(attaches(calls)).toBe(2)
     expect(document.querySelector('.vframe[data-placement="5"] iframe')).not.toBeNull()
+  })
+})
+
+describe('the theme a page is given', () => {
+  const hearth = (data as { themes: Record<string, { light: Record<string, string>; dark: Record<string, string> }> }).themes.hearth!
+  const mono = { family: 'JetBrains Mono', size: 13 }
+  it('is the theme’s own colours for the scheme shown, each under its plain name (the page adds --al-)', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      const t = pageTheme({ theme: 'hearth', scheme }, mono)
+      expect(t.scheme).toBe(scheme)
+      expect(t.colors.bg).toBe(hearth[scheme].bg)
+      expect(t.colors.fg).toBe(hearth[scheme].fg)
+      for (const [k, v] of Object.entries(t.colors)) {
+        expect(k).toMatch(/^[a-z][a-z0-9-]*$/)
+        expect(v).not.toContain('light-dark(')
+      }
+    }
+  })
+})
+
+describe('a view’s Send to button', () => {
+  const split: SplitSend = { targets: [{ terminal: 1, title: 'webhooks', mark: 'C', status: 'waiting' }], kinds: [], press: async () => {}, pick: () => {} }
+  const ui = (
+    <SendSplit.Provider value={split}>
+      <ViewHost placement={5} />
+    </SendSplit.Provider>
+  )
+  it('is in the header when the view has a default', () => {
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: 1 } })] })
+    expect(screen.getByRole('button', { name: 'Choose where to send' })).toBeTruthy()
+  })
+  it('is not there without a default', () => {
+    inWindow(ui, { views: [view(5)] })
+    expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
+  })
+  it('is never in a guest’s window', () => {
+    inWindow(ui, { views: [view(5, { sendTo: { terminal: 1 } })], guest: true })
+    expect(screen.queryByRole('button', { name: 'Choose where to send' })).toBeNull()
   })
 })

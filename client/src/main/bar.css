@@ -1,9 +1,21 @@
-/* The bar and the tab row, and the tab on show in the centre, from the main window's mock-up (docs/ux/screens/
-   main.html): the project dropdown, then one row of tabs, +, and a few small things on the right. */
+/* The bar and the tab row, and the tab on show in the centre, from the main window's mock-ups (docs/ux/screens/
+   main.html, and titlebar.html for the two rows): the title row with the project dropdown on the left and a few small
+   things on the right, then the row of tabs and +. */
 
-/* ── The bar ── */
-.bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-width: 0; }
-.bar .grow { flex: 1; }
+/* ── The bar: the title row, then the tab row ── */
+.bar { grid-column: 1 / -1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; }
+.titlerow { flex: none; height: var(--al-bar-h); display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-width: 0; }
+.tabline { flex: none; height: var(--al-tabs-h); display: flex; align-items: center; gap: 6px; padding: 0 8px 2px 10px; min-width: 0; }
+.titlerow .grow { flex: 1; }
+
+/* The desktop app on macOS (data-titlebar on the root, set from the app's bridge): the system's title bar is hidden,
+   so the title row is the window's. Its window buttons sit inset at the row's left (desktop/src/main/windows.ts places
+   them); the row leaves them room, except in full screen, where they hide. The row's empty part drags the window, and
+   a double-click there zooms it as the system's title bar does (the system does that, the page never sees the
+   clicks); everything in it stays a button. */
+:root[data-titlebar='inset'] .titlerow { padding-left: var(--al-buttons-w); app-region: drag; }
+:root[data-titlebar='inset'] .titlerow > :not(.grow) { app-region: no-drag; }
+:root[data-titlebar='inset'][data-fullscreen] .titlerow { padding-left: 14px; }
 .proj { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--al-radius-s); background: none; font-weight: 650; color: var(--al-fg); }
 .proj:hover:not(:disabled), .proj[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
 .proj:disabled { opacity: 1; cursor: default; }
@@ -13,7 +25,6 @@
 /* Another project needs the person: a ▲ and a count on the dropdown, so it is never silent. */
 .proj .elsewhere { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-muted); }
 .guestbar { flex: none; }
-.bar-sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin: 0 4px; }
 
 .tb { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); font-weight: 500; position: relative; }
 .tb:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
@@ -40,6 +51,9 @@
 .tab[aria-selected='true'] { font-weight: 500; }
 .tab .lbl { overflow: hidden; text-overflow: ellipsis; }
 .tab > svg.al-i { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
+/* An agent another agent opened: a small link after its marks, wherever a tab is listed (TabMarks.tsx). */
+.opened { flex: none; display: inline-flex; align-items: center; color: var(--al-fg-subtle); }
+.opened svg.al-i { width: 11px; height: 11px; }
 .tab.editing { padding-right: 6px; }
 .tab.fresh { animation: flash 1.2s; }
 @keyframes flash { from { background: var(--al-accent-soft); } }
@@ -54,6 +68,12 @@
 .tw .x svg { width: 12px; height: 12px; }
 .tw:hover .x, .tw:has(.tab[aria-selected='true']) .x, .tw .x:focus-visible { opacity: 1; }
 .tw .x:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 10%, transparent); }
+/* Close button: Left (the default; data-close on the root, look.ts). The ✕ is drawn before the title; in the page it
+   stays after the tab, so the keys and a screen reader meet it where they always did. A guest's tabs have no ✕. */
+:root[data-close='left'] .tw .x { right: auto; left: 4px; }
+:root[data-close='left'] .tw:has(> .x) > .tab { padding: 0 10px 0 26px; }
+:root[data-close='left'] .tw.multi:has(> .x) { padding: 0 4px 0 22px; }
+:root[data-close='left'] .tw.multi:has(> .x) > .tab { padding: 0 4px 0 6px; }
 .window[data-guest] .tab { padding-right: 10px; }
 .window[data-guest] .tw.multi { padding-right: 4px; }
 /* Reordering by drag: a line where the tab will land; the tab picked up is faded. Dragging only reorders. */
@@ -78,11 +98,13 @@
 .srow .sb { flex: none; width: 30px; min-width: 0; justify-content: center; padding: 0; }
 .al-mi .al-key.sub { margin-left: auto; display: inline-flex; justify-content: flex-end; }
 .al-key.sub svg { width: 13px; height: 13px; }
-/* The close question for a group or split: the tabs it ends. */
+/* The close question for a tab, a group or a split: the tabs it ends; for one tab, a way not to be asked again. */
 .cdl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .cdl li { display: flex; align-items: center; gap: 8px; }
 .cdl .m { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .cdw { margin: 12px 0 0; color: var(--al-fg-muted); }
+.cdq { display: flex; align-items: center; gap: 8px; margin-top: 14px; inline-size: fit-content; cursor: pointer; }
+.cdq input { accent-color: var(--al-accent); cursor: pointer; }
 
 /* ── The switcher ── */
 dialog.sw { width: min(460px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l, 10px); background: var(--al-surface-1); color: var(--al-fg); box-shadow: 0 12px 40px var(--al-shadow); }
@@ -112,9 +134,10 @@ dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
 @media (max-width: 760px) {
   /* The rows are frame.css's: the shown tab keeps half the height, the panels share the rest. */
   .window { grid-template-columns: minmax(0, 1fr) !important; }
-  .bar { padding-left: 6px; }
+  .titlerow { padding-left: 6px; }
+  .tabline { padding-left: 4px; }
   .proj .name { display: none; }
-  .wide-only, .bar-sep { display: none !important; }
+  .wide-only { display: none !important; }
   .centre { margin: 0 6px 6px !important; }
   .split[data-axis] { flex-direction: column; }
   .split .sep { display: none; }

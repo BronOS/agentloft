@@ -29,11 +29,14 @@ const base: Settings = {
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  askBeforeClose: 'whenRunning',
+  closeButton: 'left',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 const rowOf = (label: string) => screen.getAllByText(label, { selector: '.kb-row > span:first-child, .kb-row > span:first-child *' })[0]!.closest('.kb-row') as HTMLElement

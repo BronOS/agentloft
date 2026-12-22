@@ -44,6 +44,8 @@ pub enum Capability {
     FrameEdit,
     /// Stop the daemon and every program it runs.
     DaemonStop,
+    /// List the folders on the daemon's machine, to complete a project's folder as the person types it. The owner's.
+    FoldersRead,
     /// See installed plugins, their settings, status, log and the index. The owner's.
     PluginRead,
     /// Turn a plugin on or off, its settings (not grants), guests, picks, restart, uninstall. The owner's.
@@ -84,11 +86,22 @@ pub enum Capability {
     HostTerminalsRead,
     /// A plugin's backend bringing a terminal to the front for an owner's gesture.
     HostTerminalsReveal,
+    /// The person's own sends to an agent through the send gate, and its queue. Owners only: never an agent (it sends
+    /// through a plugin's command), never a guest.
+    AgentsSend,
+    /// `aloft hook`: a terminal's agent reporting on its own terminal. Nobody else, an owner included.
+    AgentHook,
+    /// A plugin's backend seeing agents and their status, and an agent's latest reply.
+    HostAgentsRead,
+    /// A plugin's backend starting an agent; never for a guest's cause.
+    HostAgentsOpen,
+    /// A plugin's backend sending text to an agent through the send gate; never for a guest's cause.
+    HostAgentsSend,
 }
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 37] = [
+    pub const ALL: [Capability; 43] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -106,6 +119,7 @@ impl Capability {
         Capability::OverlayOpen,
         Capability::FrameEdit,
         Capability::DaemonStop,
+        Capability::FoldersRead,
         Capability::PluginRead,
         Capability::PluginManage,
         Capability::PluginInstall,
@@ -126,6 +140,11 @@ impl Capability {
         Capability::HostTerminalsOpen,
         Capability::HostTerminalsRead,
         Capability::HostTerminalsReveal,
+        Capability::AgentsSend,
+        Capability::AgentHook,
+        Capability::HostAgentsRead,
+        Capability::HostAgentsOpen,
+        Capability::HostAgentsSend,
     ];
 
     /// The name used in the generated capability table and in `access.log`.
@@ -148,6 +167,7 @@ impl Capability {
             Capability::OverlayOpen => "overlay.open",
             Capability::FrameEdit => "frame.edit",
             Capability::DaemonStop => "daemon.stop",
+            Capability::FoldersRead => "folders.read",
             Capability::PluginRead => "plugin.read",
             Capability::PluginManage => "plugin.manage",
             Capability::PluginInstall => "plugin.install",
@@ -168,6 +188,11 @@ impl Capability {
             Capability::HostTerminalsOpen => "host.terminals.open",
             Capability::HostTerminalsRead => "host.terminals.read",
             Capability::HostTerminalsReveal => "host.terminals.reveal",
+            Capability::AgentsSend => "agents.send",
+            Capability::AgentHook => "agent.hook",
+            Capability::HostAgentsRead => "host.agents.read",
+            Capability::HostAgentsOpen => "host.agents.open",
+            Capability::HostAgentsSend => "host.agents.send",
         }
     }
 }

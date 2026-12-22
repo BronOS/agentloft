@@ -98,6 +98,24 @@ describe('input', () => {
     ])
   })
 
+  it("a key down just after the keys moved to another terminal is that terminal's, never this pane's", () => {
+    const keys = new KeyOwner()
+    const t1 = { terminal: 1, run: 1 }
+    // The keys moved to terminal 2 (a panel's tab picked by its key) while this pane still shows 1 and has the focus.
+    keys.down(2, t1)
+    expect([keys.route(t1), keys.elsewhere(t1)]).toEqual([null, 2])
+    // Shown here by then (the pane moved on to 2): the key's data is this pane's to take as typed before.
+    expect(keys.elsewhere({ terminal: 2, run: 1 })).toBeNull()
+    // The keys on this pane's terminal, or on none: nothing is anyone else's.
+    keys.down(1, t1)
+    expect(keys.elsewhere(t1)).toBeNull()
+    keys.down(null, t1)
+    expect(keys.elsewhere(t1)).toBeNull()
+    // Another run of the shown terminal is not another terminal: dropped, as before.
+    keys.down(1, { terminal: 1, run: 2 })
+    expect([keys.route(t1), keys.elsewhere(t1)]).toEqual([null, null])
+  })
+
   it('a refusal that is not a full queue stops that terminal at once, without a word', async () => {
     const r = rig((terminal) => (terminal === 1 ? Promise.reject(new ProtocolError('failed', 'the program has exited')) : Promise.resolve({})))
     r.input.send(1, 'x'.repeat(2 * INPUT_MAX))

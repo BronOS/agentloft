@@ -1,4 +1,4 @@
-import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
+import type { MenuEntry, Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { setWhere, where } from '../keys.ts'
@@ -28,11 +28,14 @@ const settings: Settings = {
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  askBeforeClose: 'whenRunning',
+  closeButton: 'left',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 /** Opens the Edit dialog of the entry at `at` in the list. */
@@ -52,11 +55,12 @@ describe('the New tab menu entries', () => {
       newTabMenu: [
         ...settings.newTabMenu,
         { id: 'a1', label: 'Claude Code', launch: { kind: 'agent', agent: 'claude', model: 'opus' }, scope: 'all', place: 'tab' },
-        { id: 'a2', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
+        { id: 'a2', label: 'Second opinion', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
+        { id: 'a3', label: 'Codex', launch: { kind: 'agent', agent: 'codex' }, scope: 'all', place: 'tab' },
       ],
     }
     await act(async () => {
-      renderInApp(<NewTabMenu />, { settings: withAgents, answer: (m: string) => (m === 'agents.list' ? { agents } : undefined) })
+      renderInApp(<NewTabMenu />, { live: true, settings: withAgents, answer: (m: string) => (m === 'agents.list' ? { agents } : undefined) })
     })
     const rows = within(screen.getByRole('list', { name: 'Entries' })).getAllByRole('listitem')
     expect(rows[2]!.querySelector('.al-am')?.textContent).toBe('C')
@@ -64,6 +68,8 @@ describe('the New tab menu entries', () => {
     // No model chosen: the agent's name, never its id.
     expect(rows[3]!.querySelector('.al-am')?.textContent).toBe('C')
     expect(rows[3]!.querySelector('.lbl small.m')?.textContent).toBe('Codex')
+    // Named as its agent: no hint that would only repeat the name.
+    expect(rows[4]!.querySelector('.lbl small.m')).toBeNull()
     expect(within(rows[2]!).queryByText('claude')).toBeNull()
   })
 
@@ -91,6 +97,16 @@ describe('the New tab menu entries', () => {
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
     const sent = calls.find((c) => c.method === 'settings.set')!.params as { value: Settings['newTabMenu'] }
     expect(sent.value[0]).toEqual({ id: 'e1', label: 'zsh', launch: { kind: 'shell' }, scope: 'all', place: 'tab' })
+  })
+
+  it('removing an agent’s last entry saves it as removed, beside the ones removed before', async () => {
+    const withQa: Settings = { ...settings, newTabMenu: [...settings.newTabMenu, { id: 'q', label: 'QA', launch: { kind: 'agent', agent: 'qa' }, scope: 'all', place: 'tab' }], newTabDismissed: ['kite'] }
+    const { calls } = renderInApp(<NewTabMenu />, { settings: withQa })
+    edit(2)
+    await act(async () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' })))
+    const sets = calls.filter((c) => c.method === 'settings.set').map((c) => c.params as { key: string; value: unknown })
+    expect(sets.find((c) => c.key === 'newTabDismissed')?.value).toEqual(['kite', 'qa'])
+    expect((sets.find((c) => c.key === 'newTabMenu')!.value as MenuEntry[]).map((e) => e.id)).toEqual(['e1', 'e2'])
   })
 
   it('a command entry keeps its command field and can be removed', () => {

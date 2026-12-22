@@ -6,7 +6,7 @@ import type { ClientEffectData, NoticeShowData, RevealTarget } from '@agentloft/
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
-import type { Act } from './channel.ts'
+import type { EffectAct } from './channel.ts'
 import './plugins.css'
 
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
@@ -19,7 +19,7 @@ export function noticeHere(d: NoticeShowData, project: string | null): boolean {
 }
 
 /** What a plugin asks to do without a click: an effect on the system, or showing one of this window's places. */
-type Asked = Act | { kind: 'show'; what: string }
+type Asked = EffectAct | { kind: 'show'; what: string }
 type Ask = { act: Asked; answer: (yes: boolean) => void }
 type Item = { id: number; plugin: string; text: string; level: NoticeShowData['level']; ask?: Ask }
 
@@ -86,7 +86,7 @@ export async function runEffect(
   const name = names.get(e.plugin) ?? e.plugin
   const fx = e.effect
   if (fx.kind === 'open' || fx.kind === 'copy') {
-    const act: Act = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
+    const act: EffectAct = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
     return
   }

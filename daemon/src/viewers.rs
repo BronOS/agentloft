@@ -88,6 +88,53 @@ pub struct Live {
     exit: std::sync::OnceLock<(Option<i32>, bool)>,
     /// Where an owner viewer counts its project as shown; set once the run is registered.
     shown: std::sync::OnceLock<Arc<ShownProjects>>,
+    /// Signalled when the person's draft changes: a text waiting for this agent is tried again.
+    draft_changed: Arc<tokio::sync::Notify>,
+}
+
+/// The person's answer while the agent needs them: the first burst of keys, until its Enter or a pause of
+/// [`ANSWER_GAP`](crate::agents::gate::ANSWER_GAP) with no key. Keys after it are typed ahead, and a draft.
+#[derive(Default)]
+struct Answer {
+    /// When its latest key came; none before the first.
+    last: Option<std::time::Instant>,
+    /// Its Enter came, or a pause ended it.
+    done: bool,
+    /// Its Enter came.
+    entered: bool,
+    /// How many of its keys were text, and the draft its last key that counts would have made.
+    texts: usize,
+    draft: Option<bool>,
+}
+
+impl Answer {
+    /// Whether a key at `now` is still the answer's; a key after a pause ends it.
+    fn takes(&mut self, now: std::time::Instant) -> bool {
+        if self.done || self.ended(now) {
+            self.done = true;
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+
+    /// A pause after its last key ended it.
+    fn ended(&self, now: std::time::Instant) -> bool {
+        self.last.is_some_and(|t| now.saturating_duration_since(t) >= crate::agents::gate::ANSWER_GAP)
+    }
+
+    /// It ended without its Enter after more than one text key, leaving them on the line: a draft (a `1` answer, then
+    /// a phrase not sent). `over`: the agent no longer needs the person.
+    fn left_a_draft(&self, now: std::time::Instant, over: bool) -> bool {
+        !self.entered && self.texts > 1 && self.draft == Some(true) && (over || self.done || self.ended(now))
+    }
+}
+
+impl Inner {
+    /// The draft as it is now: an answer a pause ended, leaving text on the line, is one before the next key says so.
+    fn draft_now(&self) -> bool {
+        self.draft || self.answer.as_ref().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), false))
+    }
 }
 
 #[derive(Default)]
@@ -96,6 +143,16 @@ struct Inner {
     owner: Option<ConnectionId>,
     /// A person typed here (owner or write guest). Sticky for the terminal's life.
     typed: bool,
+    /// The person's prompt line holds keys typed since their last Enter or Ctrl-C; this run's only.
+    draft: bool,
+    /// The person's keys as the draft reads them, a terminal's reply cut across two inputs included.
+    keys: crate::agents::Keys,
+    /// The agent needs the person; their answer (the first burst of keys) leaves the draft as it was.
+    answer: Option<Answer>,
+    /// The person's latest submit in this run.
+    submit: Option<crate::agents::Submit>,
+    /// When the person last pressed Enter or Ctrl-C in this run.
+    cleared: Option<std::time::Instant>,
     /// The program's exit status, once its end was recorded.
     exited: Option<Option<i32>>,
     /// `terminal.close` was called: the terminal is on its way out.
@@ -234,6 +291,46 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
     }
 }
 
+impl crate::agents::Line for Live {
+    fn view(&self) -> crate::agents::GateView {
+        let inner = self.lock();
+        crate::agents::GateView {
+            bracketed_paste: self.terminal.bracketed_paste(),
+            draft: inner.draft_now(),
+            submit: inner.submit,
+            cleared: inner.cleared,
+        }
+    }
+
+    fn deliver(
+        &self,
+        writes: &[Vec<u8>],
+        wait: crate::terminal::AfterOutput,
+        ok: &mut dyn FnMut(&crate::agents::GateView) -> bool,
+    ) -> Result<(), crate::agents::Busy> {
+        Live::deliver(self, writes, wait, ok)
+    }
+
+    fn draft_changed(&self) -> Arc<tokio::sync::Notify> {
+        self.draft_changed.clone()
+    }
+
+    fn answering(&self, on: bool) {
+        let mut inner = self.lock();
+        match on {
+            // The same prompt reported again opens no second answer.
+            true => {
+                inner.answer.get_or_insert_with(Answer::default);
+            }
+            false => {
+                if inner.answer.take().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), true)) {
+                    inner.draft = true;
+                }
+            }
+        }
+    }
+}
+
 fn snapshot_frame(id: TerminalId, s: &Snapshot) -> Vec<u8> {
     encode(&Frame::Snapshot { terminal: id, chunk: s.chunk, cols: s.cols, rows: s.rows, bytes: &s.bytes })
 }
@@ -253,6 +350,7 @@ impl Live {
             started: tokio::sync::Notify::new(),
             exit: std::sync::OnceLock::new(),
             shown: std::sync::OnceLock::new(),
+            draft_changed: Arc::default(),
         }
     }
 
@@ -728,14 +826,97 @@ impl Live {
         {
             self.terminal.set_colours(colours);
         }
-        self.terminal.write(data).map_err(|e| match e.kind() {
-            io::ErrorKind::WouldBlock => {
-                HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
+        // The keys and the draft they make in one step under the lock, as a delivery checks the draft and writes: a
+        // key never lands between a delivery's check and its write.
+        let changed = {
+            let mut inner = self.lock();
+            if inner.exited.is_some() {
+                return Err(HandlerError::failed("terminal exited"));
             }
-            _ => HandlerError::failed("terminal exited"),
-        })?;
-        self.lock().typed = true;
+            self.terminal.write(data).map_err(|e| match e.kind() {
+                io::ErrorKind::WouldBlock => {
+                    HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
+                }
+                _ => HandlerError::failed("terminal exited"),
+            })?;
+            inner.typed = true;
+            let before = inner.draft;
+            // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
+            let fed = inner.keys.feed(data);
+            let now = std::time::Instant::now();
+            // An answer a pause ended, with text left on the line, is a draft before this key counts.
+            if inner.keys.keyed()
+                && let Some(a) = inner.answer.as_mut()
+                && a.left_a_draft(now, false)
+            {
+                // Once: from here the draft bit holds it, and this key may clear it.
+                a.texts = 0;
+                inner.draft = true;
+            }
+            let answering = inner.keys.keyed() && inner.answer.as_mut().is_some_and(|a| a.takes(now));
+            let texts = inner.keys.texts();
+            if answering && let Some(a) = inner.answer.as_mut() {
+                a.texts += texts;
+                a.draft = fed.or(a.draft);
+            }
+            if let Some(draft) = fed
+                && !answering
+            {
+                inner.draft = draft;
+            }
+            if fed == Some(false) {
+                inner.cleared = Some(now);
+            }
+            // The person's own turn begins here, before the adapter says busy: the gate waits for a turn of theirs.
+            if inner.keys.submitted() {
+                inner.submit = Some(crate::agents::Submit { at: now });
+                if answering && let Some(a) = inner.answer.as_mut() {
+                    (a.done, a.entered) = (true, true);
+                }
+                // Keys after the answer's Enter in the same input (a paste of `1\rnext`) are typed ahead, as they
+                // are in an input of their own.
+                if answering && let Some(draft) = inner.keys.after_enter() {
+                    inner.draft = draft;
+                }
+            }
+            inner.draft != before
+        };
+        if changed {
+            self.draft_changed.notify_waiters();
+        }
         Ok(())
+    }
+
+    /// Whether the person's prompt line holds a draft: keys typed since their last Enter or Ctrl-C.
+    pub fn draft(&self) -> bool {
+        self.lock().draft_now()
+    }
+
+    /// Writes a send's `writes`, `pause` apart, when `ok` says so of the terminal, in one step under the viewers lock:
+    /// no key of the person's lands between the check and the writes, nor between the writes (they are queued together,
+    /// and the terminal's own writer waits the pause). The gate's own delivery never sets the draft.
+    pub fn deliver(
+        &self,
+        writes: &[Vec<u8>],
+        wait: crate::terminal::AfterOutput,
+        ok: impl FnOnce(&crate::agents::GateView) -> bool,
+    ) -> Result<(), crate::agents::Busy> {
+        let inner = self.lock();
+        if inner.exited.is_some() || inner.closing {
+            return Err(crate::agents::Busy);
+        }
+        let view = crate::agents::GateView {
+            bracketed_paste: self.terminal.bracketed_paste(),
+            draft: inner.draft_now(),
+            submit: inner.submit,
+            cleared: inner.cleared,
+        };
+        if !ok(&view) {
+            return Err(crate::agents::Busy);
+        }
+        // Queued together under the lock: the terminal's writer waits the pause, so no key lands between the parts
+        // and no caller waits.
+        self.terminal.write_parts(writes, wait).map_err(|_| crate::agents::Busy)
     }
 
     /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
@@ -1382,6 +1563,10 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    /// A delivery's parts with no wait for the program: these tests look only at their order.
+    const NO_WAIT: crate::terminal::AfterOutput =
+        crate::terminal::AfterOutput { quiet: Duration::ZERO, cap: Duration::ZERO };
+
     use agentloft_protocol::TerminalId;
     use serde_json::{Value, json};
 
@@ -1413,6 +1598,225 @@ mod tests {
 
     fn input(c: &Conn, r: &Router<State>, state: &State, data: &str) {
         c.call(r, state, "terminal.input", json!({"terminal": 1, "data": data})).unwrap();
+    }
+
+    /// A person's key and a delivery never interleave: a key sets the draft in the same locked step as its write, so a
+    /// delivery that waits for no draft never lands between a key and the Enter after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_and_a_delivery_never_interleave() {
+        const KEYS: usize = 3000;
+        let (state, log) = fake_state(&["p1"], FakeScript::default());
+        let r = crate::router();
+        let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
+        Conn::new(&state, owner(), 99).call(&r, &state, "terminal.open", open).unwrap();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let typist = {
+            let (live, c) = (live.clone(), o.id());
+            std::thread::spawn(move || {
+                for _ in 0..KEYS {
+                    live.input(c, b"x").unwrap();
+                    live.input(c, b"\r").unwrap();
+                }
+            })
+        };
+        let gate = {
+            let live = live.clone();
+            std::thread::spawn(move || {
+                // A delivery in two writes, its Enter apart: no key of the person's lands between them either.
+                let parts = [b"P".to_vec(), b"Q".to_vec()];
+                (0..KEYS * 4).filter(|_| live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok()).count()
+            })
+        };
+        typist.join().unwrap();
+        let delivered = gate.join().unwrap();
+        let total = KEYS * 2 + delivered * 2;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while log.writes().len() < total {
+            assert!(std::time::Instant::now() < deadline, "every write reaches the program within 10 s");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(delivered > 0, "the gate got its turns");
+        let mut draft = false;
+        let writes = log.writes();
+        for (i, b) in writes.iter().copied().enumerate() {
+            if b == b'P' {
+                assert_eq!(writes.get(i + 1), Some(&b'Q'), "a key landed inside a delivery (byte {i})");
+            }
+            match b {
+                b'x' => draft = true,
+                b'\r' => draft = false,
+                b'P' => assert!(!draft, "a delivery landed after a key, before its Enter (byte {i})"),
+                _ => {}
+            }
+        }
+    }
+
+    /// The draft is this run's: a terminal's reply leaves it, a key sets it, Enter clears it.
+    #[tokio::test]
+    async fn the_draft_follows_the_person_s_keys() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        input(&o, &r, &state, "\u{1b}[I\u{1b}[12;4R");
+        assert!(!live.draft(), "replies change nothing");
+        input(&o, &r, &state, "half a line");
+        assert!(live.draft());
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Err(crate::agents::Busy));
+        input(&o, &r, &state, "\r");
+        assert!(!live.draft());
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Ok(()));
+        assert!(!live.draft(), "the gate's own delivery never sets it");
+    }
+
+    /// The gate sees the person's latest Enter or Ctrl-C (what clears a delivery the agent did not start on); text alone
+    /// is neither.
+    #[tokio::test]
+    async fn the_gate_sees_the_person_s_enter_or_ctrl_c() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let cleared = || crate::agents::Line::view(&*live).cleared;
+        assert_eq!(cleared(), None);
+        input(&o, &r, &state, "text");
+        assert_eq!(cleared(), None, "text alone");
+        input(&o, &r, &state, "\u{3}");
+        let first = cleared().expect("Ctrl-C");
+        input(&o, &r, &state, "more");
+        assert_eq!(cleared(), Some(first), "text again");
+        input(&o, &r, &state, "\r");
+        assert!(cleared().expect("Enter") > first);
+    }
+
+    /// The person's Enter is a submit the gate sees, a later one replacing it; text alone is not.
+    #[tokio::test]
+    async fn the_person_s_enter_is_a_submit() {
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        let submit = || {
+            let mut got = None;
+            let _ = live.deliver(&[Vec::new()], NO_WAIT, |v| {
+                got = v.submit;
+                false
+            });
+            got.map(|s| s.at)
+        };
+        input(&o, &r, &state, "half");
+        assert_eq!(submit(), None);
+        input(&o, &r, &state, " a line\r");
+        let first = submit().expect("a submit");
+        input(&o, &r, &state, "more");
+        assert_eq!(submit(), Some(first), "text alone");
+        input(&o, &r, &state, "\r");
+        assert!(submit().expect("a submit") > first, "the later Enter");
+    }
+
+    /// While the agent needs the person, their keys answer it: a lone number key makes no draft, and neither key nor
+    /// Enter changes one already there. Once it waits again, the same key is a draft.
+    #[tokio::test]
+    async fn keys_that_answer_the_agent_make_no_draft() {
+        use crate::agents::Line;
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        assert!(!live.draft(), "the key answered the agent");
+        input(&o, &r, &state, "\r");
+        live.answering(false);
+        input(&o, &r, &state, "1");
+        assert!(live.draft(), "a key while waiting is a draft");
+        live.answering(true);
+        input(&o, &r, &state, "y\r");
+        assert!(live.draft(), "an answer leaves the draft as it was");
+    }
+
+    /// Only the answer is exempt: after its Enter, or after a pause with no key, what the person types while the agent
+    /// still needs them is typed ahead into its input, and a draft. A terminal's reply starts no answer, and the same
+    /// prompt reported again opens none.
+    #[tokio::test]
+    async fn keys_after_the_answer_make_a_draft() {
+        use crate::agents::Line;
+        let pause = crate::agents::gate::ANSWER_GAP + Duration::from_millis(100);
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        input(&o, &r, &state, "\r");
+        assert!(!live.draft(), "the answer and its Enter");
+        input(&o, &r, &state, "ls -la");
+        assert!(live.draft(), "typed ahead after the answer's Enter");
+        live.answering(false);
+        input(&o, &r, &state, "\u{3}");
+        assert!(!live.draft());
+
+        live.answering(true);
+        input(&o, &r, &state, "\u{1b}[I");
+        tokio::time::sleep(pause).await;
+        input(&o, &r, &state, "2");
+        assert!(!live.draft(), "the answer, however long after a reply");
+        tokio::time::sleep(pause).await;
+        input(&o, &r, &state, "next");
+        assert!(live.draft(), "a pause after the answer's last key ends it");
+        input(&o, &r, &state, "\u{3}");
+        live.answering(true);
+        input(&o, &r, &state, "y");
+        assert!(live.draft(), "the same prompt reported again opens no second answer");
+
+        input(&o, &r, &state, "\u{3}");
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "1\rnext");
+        assert!(live.draft(), "the keys after the answer's Enter in one input are typed ahead");
+        input(&o, &r, &state, "\u{3}");
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "1\r");
+        assert!(!live.draft(), "an answer and its Enter in one input");
+    }
+
+    /// An answer that ends without its Enter after more than one text key left text on the line: a draft once a pause
+    /// ends it, or once the agent no longer needs the person. A lone answer key never is.
+    #[tokio::test]
+    async fn an_answer_with_text_after_it_and_no_enter_is_a_draft() {
+        use crate::agents::Line;
+        let pause = crate::agents::gate::ANSWER_GAP + Duration::from_millis(100);
+        let (state, r) = setup();
+        let o = Conn::new(&state, owner(), 1);
+        attach(&o, &r, &state);
+        let live = state.terminal(TerminalId(1)).expect("open");
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        tokio::time::sleep(pause).await;
+        assert!(!live.draft(), "a lone answer key");
+        live.answering(false);
+        assert!(!live.draft());
+
+        live.answering(true);
+        input(&o, &r, &state, "1");
+        input(&o, &r, &state, "and then");
+        assert!(!live.draft(), "still the answer's burst");
+        tokio::time::sleep(pause).await;
+        assert!(live.draft(), "a pause ended it with text left unsent");
+        assert_eq!(live.deliver(&[b"P".to_vec()], NO_WAIT, |v| !v.draft), Err(crate::agents::Busy), "the gate sees it");
+        input(&o, &r, &state, "\u{15}");
+        assert!(live.draft(), "Ctrl-U may leave text: it clears nothing");
+        input(&o, &r, &state, "\u{3}");
+        assert!(!live.draft(), "Ctrl-C clears it");
+
+        live.answering(false);
+        live.answering(true);
+        input(&o, &r, &state, "2 more");
+        live.answering(false);
+        assert!(live.draft(), "the agent went on: the text is left on the line");
     }
 
     #[tokio::test]

@@ -1,0 +1,34 @@
+{
+  "api": 2,
+  "id": "test.agent",
+  "name": "Test agent",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "An agent adapter over the stand-in agent, and a probe of ctx.agents. For agentloft's own tests.",
+  "capabilities": {
+    "run": ["$setting:agent"],
+    "protocol": ["agents.read", "agents.open", "agents.send"]
+  },
+  "contributes": {
+    "agent": {
+      "id": "qa",
+      "label": "QA stand-in",
+      "mark": "Q",
+      "refuses": ["@"],
+      "isolated": true,
+      "replies": true,
+      "home": { "env": "QA_HOME", "link": ["~/.qa/auth.json"], "copy": ["~/.qa/config.toml"], "skills": "skills" }
+    },
+    "commands": [
+      { "name": "qa-agent", "summary": "Ask the test agent plugin", "usage": "qa-agent <verb> [args...]", "stdin": false }
+    ],
+    "settings": {
+      "fields": [
+        { "key": "agent", "type": "program", "label": "Stand-in agent" },
+        { "key": "secret", "type": "secret", "label": "A secret for the agent's environment" }
+      ]
+    }
+  }
+}

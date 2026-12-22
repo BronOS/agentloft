@@ -141,6 +141,17 @@
         "label": {
           "type": "string"
         },
+        "only": {
+          "description": "Shows only on some of its targets: `agentReplies`, an agent's terminal whose adapter declares `replies`\n(`tabMenu`, `terminalHover` and `tabSwitch` only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionOnly"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "overlayType": {
           "description": "For `overlayToolbar`: overlays of this type, opened by any plugin allowed to.",
           "type": [
@@ -173,6 +184,16 @@
         "place"
       ]
     },
+    "ActionOnly": {
+      "description": "Where else an action must be to show: a narrowing, never a widening.",
+      "oneOf": [
+        {
+          "description": "Only on an agent's terminal whose adapter declares `replies`.",
+          "type": "string",
+          "const": "agentReplies"
+        }
+      ]
+    },
     "ActionPlace": {
       "description": "Where an action's button is drawn.",
       "type": "string",
@@ -193,6 +214,58 @@
         "view",
         "overlay",
         "project"
+      ]
+    },
+    "AgentDecl": {
+      "description": "An agent adapter's agent: what the + menu shows, and what core does for it.",
+      "type": "object",
+      "properties": {
+        "home": {
+          "description": "A private home core builds before each launch, outside every plugin's folder.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HomeDecl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "`[a-z][a-z0-9-]{0,31}`, unique among the adapters that are on.",
+          "type": "string"
+        },
+        "isolated": {
+          "description": "It has an isolated mode; without it, an open that needs isolation is refused.",
+          "type": "boolean",
+          "default": false
+        },
+        "label": {
+          "description": "The agent's name, as the + menu shows it.",
+          "type": "string"
+        },
+        "mark": {
+          "description": "One grapheme, drawn on its tabs.",
+          "type": "string"
+        },
+        "refuses": {
+          "description": "One-character prefixes refused in sent text, beside core's own (`/ ! # &`). An adapter adds, never removes.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replies": {
+          "description": "It answers `latestReply`.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "mark"
       ]
     },
     "Capabilities": {
@@ -315,6 +388,17 @@
           "items": {
             "$ref": "#/$defs/ActionDecl"
           }
+        },
+        "agent": {
+          "description": "The agent this plugin starts and claims: it is an agent adapter (app scope only).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentDecl"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "commands": {
           "type": "array",
@@ -576,6 +660,41 @@
         "aware"
       ]
     },
+    "HomeDecl": {
+      "description": "The home core builds for an adapter's agent: `env` names it, the person's `link` paths are linked into it and\ntheir `copy` paths copied (read only, by core), and `skills` is the folder core fills with the skill folders.\nIsolated: links only. Each name lands at the home's top, by its last part.",
+      "type": "object",
+      "properties": {
+        "copy": {
+          "description": "Paths under the person's home (`~/…`), at most 8.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "description": "The environment variable set to the home's path, `[A-Z_][A-Z0-9_]*`.",
+          "type": "string"
+        },
+        "link": {
+          "description": "Paths under the person's home (`~/…`), at most 8.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skills": {
+          "description": "One folder name in the home that core fills with the skill folders.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "env"
+      ]
+    },
     "OverlayTypeDecl": {
       "description": "An overlay type this plugin opens overlays with: `<pluginId>/<name>` by its full name, its data declared.",
       "type": "object",
@@ -629,7 +748,7 @@
           "const": "terminals.read"
         },
         {
-          "description": "Reserved for the agent adapters.",
+          "description": "See the agents and their status.",
           "type": "string",
           "const": "agents.read"
         },

@@ -263,7 +263,14 @@ impl MemModel {
     pub fn seed_project(&self, id: &str, name: &str, folder: PathBuf) {
         let mut m = self.write();
         let color = next_color(&m.projects);
-        m.projects.push(ProjectRecord { id: ProjectId(id.into()), name: name.into(), folder, color, open: true });
+        m.projects.push(ProjectRecord {
+            id: ProjectId(id.into()),
+            name: name.into(),
+            folder,
+            color,
+            open: true,
+            ask_before_close: None,
+        });
     }
 
     /// Adds a guest of `project` and the hash its credential is found by.
@@ -331,7 +338,7 @@ impl Model for MemModel {
             Identity::Agent { terminal } => m
                 .terminal(*terminal)
                 .filter(|t| m.project(&t.project).is_some())
-                .map(|t| Grant::Agent { terminal: *terminal, project: t.project.clone() }),
+                .map(|t| Grant::agent(*terminal, t.project.clone(), t.agent.is_some(), &t.opened_by)),
             Identity::Plugin { id, .. } | Identity::PluginChild { id, .. } => {
                 m.plugins.get(id)?.grant(who, |p| m.project(p).is_some())
             }
@@ -608,7 +615,14 @@ impl Projects for MemModel {
                 let n = next(&mut m.last_project)?;
                 let name = folder.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned());
                 let color = next_color(&m.projects);
-                let record = ProjectRecord { id: ProjectId(format!("p{n}")), name, folder, color, open: true };
+                let record = ProjectRecord {
+                    id: ProjectId(format!("p{n}")),
+                    name,
+                    folder,
+                    color,
+                    open: true,
+                    ask_before_close: None,
+                };
                 m.projects.push(record.clone());
                 record
             }
@@ -635,6 +649,9 @@ impl Projects for MemModel {
             }
             if let Some(open) = change.open {
                 p.open = open;
+            }
+            if let Some(ask) = change.ask_before_close {
+                p.ask_before_close = ask.own();
             }
             p.clone()
         };
@@ -764,6 +781,8 @@ impl SettingsStore for MemModel {
                 }
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
+                SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
+                SettingChange::CloseButton(v) => s.close_button = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
@@ -776,6 +795,7 @@ impl SettingsStore for MemModel {
                     crate::domain::settings::plugin_keys_ok(&v)?;
                     s.plugin_keys = v;
                 }
+                SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
             }
             // The default names the shell or an entry in the menu; if its entry went, the shell.
             if s.new_tab_default != SHELL && !s.new_tab_menu.iter().any(|e| e.id == s.new_tab_default) {
@@ -1580,7 +1600,7 @@ macro_rules! contract {
                 let p = m.add(folder(&root, "a")).unwrap();
                 let t = m.create_tab(&p.id, Launch::Shell, None, &Identity::LocalShell).unwrap();
                 let agent = Identity::Agent { terminal: t.id };
-                assert_eq!(m.grant(&agent), Some(Grant::Agent { terminal: t.id, project: p.id.clone() }));
+                assert_eq!(m.grant(&agent), Some(Grant::agent(t.id, p.id.clone(), false, &Identity::LocalShell)));
                 m.retire(&p.id).unwrap();
                 assert_eq!(m.grant(&agent), None);
             }

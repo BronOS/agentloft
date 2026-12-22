@@ -70,6 +70,8 @@ export type Ask =
   | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
+  /** Closing a plugin view when the person asked to be asked before every close. */
+  | { kind: 'closeViewAsk'; placement: number }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */

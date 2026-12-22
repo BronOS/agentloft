@@ -4,7 +4,7 @@
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import { copyText } from '../ui/kit.tsx'
-import type { Act } from './channel.ts'
+import type { EffectAct } from './channel.ts'
 
 /** Where the client reaches the system; replaced in tests. */
 export interface EffectDeps {
@@ -39,7 +39,7 @@ export type ActError = { code: 'refused'; reason: 'noGesture' | 'notAllowed' }
  * Runs what a page asked. `click`: the person just acted (the client's own reading). `ask`: the frame's one-click notice;
  * true when the person pressed its button, which is a click of their own. Resolves with the error the page hears, if any.
  */
-export async function runAct(act: Act, click: boolean, ask: (a: Act) => Promise<boolean>, deps: EffectDeps = systemEffects): Promise<ActError | null> {
+export async function runAct(act: EffectAct, click: boolean, ask: (a: EffectAct) => Promise<boolean>, deps: EffectDeps = systemEffects): Promise<ActError | null> {
   if (act.kind === 'open' && linkShown(act.url) === null) return { code: 'refused', reason: 'notAllowed' }
   if (!click && !(await ask(act))) return { code: 'refused', reason: 'noGesture' }
   if (act.kind === 'open') {

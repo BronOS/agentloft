@@ -6,6 +6,7 @@ import type { MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState } from 'react'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
+import { dismissedAfter } from '../agents/menuAgents.ts'
 import { agentGlyph, useAgents } from '../main/agents.ts'
 import { launchHint } from '../main/entries.ts'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
@@ -30,7 +31,12 @@ export function NewTabMenu() {
   const agents = useAgents()
   if (!s) return null
   const menu = s.newTabMenu
-  const save = (next: MenuEntry[]) => set({ key: 'newTabMenu', value: next })
+  const save = (next: MenuEntry[]) => {
+    // An agent whose last entry goes stays out of the + menu until an entry for it comes back.
+    const dismissed = dismissedAfter(menu, next, s.newTabDismissed)
+    set({ key: 'newTabMenu', value: next })
+    if (dismissed) set({ key: 'newTabDismissed', value: dismissed })
+  }
   const scopeName = (e: MenuEntry) =>
     e.scope === 'all' ? 'All projects' : `${model.projects.find((p) => p.id === (e.scope as { project: string }).project)?.name ?? 'A removed project'} only`
   const editingEntry = editing === 'new' ? null : editing
@@ -72,7 +78,7 @@ export function NewTabMenu() {
               <Icon name="grip" />
             </span>
             {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
-            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} hint={launchHint(e.launch, agents)} />
+            <EntryCells entry={e} scope={scopeName(e)} k={entryKey(e, w, labelOf)} hint={launchHint(e.launch, agents, e.label)} />
             <span className="acts">
               <button
                 type="button"
@@ -143,7 +149,7 @@ function EntryCells({ entry, scope, k, hint }: { entry: MenuEntry; scope: string
     <>
       <span className="lbl">
         {entry.label}
-        <small className="m">{hint}</small>
+        {hint ? <small className="m">{hint}</small> : null}
         {flag ? (
           <small className="why">
             <Icon name="warn" />

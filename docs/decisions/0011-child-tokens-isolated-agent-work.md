@@ -1,7 +1,9 @@
 # 0011. Child tokens and isolated agent work
 
-Status: accepted (2026-12-15, open questions round). Refined by ADR 0024: a plugin's host has no token (it is known
-by its pipes), its children do; "guest-originated" is a call's cause, which is cooperative.
+Status: accepted (2026-12-15, open questions round). Refined by ADR 0024: a plugin's host has no token (it is known by
+its pipes), its children do; "guest-originated" is a call's cause, which is cooperative. Amended by ADR 0035: an
+untrusted folder no longer isolates the owner's agent, and guest-started work there is refused; by ADR 0034: an agent
+started from a guest's work keeps that origin for the terminal's life.
 
 ## Context
 A process the daemon spawns for a plugin (an Ask-style `claude -p`) has no terminal token, so `aloft` inside it would

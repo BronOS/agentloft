@@ -130,8 +130,17 @@ export interface ViewTheme {
 export interface RequestOptions extends CallOptions {
 }
 export interface SendToAgentOptions {
-    /** Without text, the backend's `onSendText` gives it. */
+    /** At most 64 KiB of UTF-8 (`limited` past it). Without text, the backend's `onSendText` gives it. */
     readonly text?: string;
+    /**
+     * One line typed after the text, before its Enter, so the agent reads it as the person's own words about the text
+     * (the person sees it in the popover before Send). Only with `text`. One line of at most 200 characters, with no
+     * control or Unicode format character, no `@`, and not starting with a space, `/`, `!`, `#` or `&`:
+     * `badParams` before the window sees it. The agent's adapter may refuse more starts: the send's outcome says so.
+     */
+    readonly typed?: string;
+    /** The agent's terminal to pick first; the person may pick another. */
+    readonly to?: number;
 }
 /**
  * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts
@@ -177,7 +186,10 @@ export interface View {
     /** A URL this page can load the blob from (an `<img>`, a `fetch`). */
     blobUrl(ref: BlobRef): string;
     readonly blobs: PageBlobs;
-    /** Sends text to an agent. Agents come in a later version: until then it rejects with `unavailable`. */
+    /**
+     * Opens the "Send to agent" popover: resolves when the person presses Send (the outcome reaches the backend's
+     * `onSendOutcome`), rejects `cancelled` when they close it.
+     */
     sendToAgent(options?: SendToAgentOptions): Promise<void>;
 }
 export interface PageBlobs {

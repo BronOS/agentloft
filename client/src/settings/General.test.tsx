@@ -18,11 +18,14 @@ const settings: Settings = {
   newTabDefault: 'e1',
   switchToOpened: true,
   closeOnExit: 'success',
+  askBeforeClose: 'whenRunning',
+  closeButton: 'left',
   overlaySize: 90,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',
   pluginKeys: [],
+  newTabDismissed: [],
 }
 
 function app(login: 'on' | 'off' | 'foreign', answer: 'on' | 'off' | 'foreign' | 'denied' = 'on'): Bridge {

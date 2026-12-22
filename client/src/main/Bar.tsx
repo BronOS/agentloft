@@ -1,16 +1,18 @@
-// The window's one bar: the project dropdown, then the tab row, +, the count of all tabs when the row overflows, the
-// overlay mark, Share, and the buttons of the bottom and right panels. A guest's bar: the project's name, its chip
+// The window's bar, two rows. The title row: the project dropdown on the left; the plugins' bar slots, the overlay
+// mark, Share and the panels' buttons on the right. In the desktop app on macOS it is the window's title bar: the
+// system's is hidden, its window buttons sit at the row's left, and the row's empty part drags the window. The tab row
+// below it: the tabs, +, and the count of all tabs when the row overflows. A guest's bar: the project's name, its chip
 // and the shared tabs; no +, no Share, no panels.
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import { topOf } from '@agentloft/sdk/layout.ts'
-import type { MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
-import { useApp, useWin, type Win } from '../context.ts'
+import { useApp, useWin, why, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { navigate } from '../router.ts'
-import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
+import { Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { paneCommands } from './Centre.tsx'
 import { where } from '../keys.ts'
@@ -26,6 +28,12 @@ import { TabRow } from './TabRow.tsx'
 import { openProjects } from './tabs.ts'
 import './bar.css'
 import { BarSlots } from '../plugins/BarSlot.tsx'
+import { AgentEntryRow } from '../agents/AgentEntryRow.tsx'
+import { readiness } from '../agents/readiness.ts'
+import { useAgentStart } from '../agents/useAgentStart.tsx'
+import { StartDialog } from '../agents/StartDialog.tsx'
+import { unlisted } from '../agents/menuAgents.ts'
+import { toast } from '../ui/toast.tsx'
 
 /** The window's keys for tabs, projects and Settings; the bar and the centre have them. */
 export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand | 'settings' | 'openProject'> {
@@ -83,52 +91,58 @@ export function Bar() {
 
   return (
     <header className="bar">
-      <ProjectMenu />
-      {guest ? (
-        <span className="al-chip guestbar" data-tone="accent">
-          Guest · read only
-        </span>
-      ) : null}
-      {project ? <span className="bar-sep" aria-hidden="true" /> : null}
-      {project ? <TabRow onOverflow={onOverflow} /> : null}
-      {guest || !project ? null : (
-        <PlusMenu
-          project={project}
-          onOpen={(e) => {
-            // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
-            if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
-            else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
-          }}
-          onCommand={() => ask({ kind: 'command' })}
-        />
-      )}
-      {project && overflow ? (
-        <button type="button" className="alltabs" aria-label={`All ${all} tabs`} title="All tabs" onClick={() => ask({ kind: 'find' })}>
-          {all}
-          <Icon name="chev" />
-        </button>
-      ) : null}
-      <span className="grow" />
-      <BarSlots />
-      <OverlayMark />
-      {guest || !project ? null : (
-        <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => ask({ kind: 'share' })}>
-          {watching.length ? (
-            <>
-              <span className="who" aria-hidden="true">
-                {watching[0]!.name.slice(0, 1).toUpperCase()}
-              </span>
-              {watching.length === 1 ? `${watching[0]!.name} is watching` : `${watching.length} guests are watching`}
-            </>
-          ) : (
-            <>
-              <Icon name="users" />
-              Share
-            </>
+      <div className="titlerow">
+        <ProjectMenu />
+        {guest ? (
+          <span className="al-chip guestbar" data-tone="accent">
+            Guest · read only
+          </span>
+        ) : null}
+        <span className="grow" />
+        <BarSlots />
+        <OverlayMark />
+        {guest || !project ? null : (
+          <button type="button" className="tb wide-only" title={`Guests in ${project.name}`} onClick={() => ask({ kind: 'share' })}>
+            {watching.length ? (
+              <>
+                <span className="who" aria-hidden="true">
+                  {watching[0]!.name.slice(0, 1).toUpperCase()}
+                </span>
+                {watching.length === 1 ? `${watching[0]!.name} is watching` : `${watching.length} guests are watching`}
+              </>
+            ) : (
+              <>
+                <Icon name="users" />
+                Share
+              </>
+            )}
+          </button>
+        )}
+        <PanelButtons />
+      </div>
+      {project ? (
+        <div className="tabline">
+          <TabRow onOverflow={onOverflow} />
+          {guest ? null : (
+            <PlusMenu
+              project={project}
+              onOpen={(e) => {
+                // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
+                if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
+                else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
+              }}
+              onLaunch={(launch, title) => void w.actions.open(launch, { title })}
+              onCommand={() => ask({ kind: 'command' })}
+            />
           )}
-        </button>
-      )}
-      <PanelButtons />
+          {overflow ? (
+            <button type="button" className="alltabs" aria-label={`All ${all} tabs`} title="All tabs" onClick={() => ask({ kind: 'find' })}>
+              {all}
+              <Icon name="chev" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <GroupDialogs />
     </header>
   )
@@ -145,16 +159,57 @@ function entryKeyHere(e: MenuEntry, isDefault: boolean): string | null {
 }
 
 /** + : the New tab menu, agents first. Each row says where it opens and its key; Command… asks for a command line. */
-function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen: (entry: MenuEntry) => void; onCommand: () => void }) {
-  const { model } = useApp()
+function PlusMenu({
+  project,
+  onOpen,
+  onLaunch,
+  onCommand,
+}: {
+  project: ProjectInfo
+  onOpen: (entry: MenuEntry) => void
+  /** Opens one agent in a tab of its own, from Agent and model…. */
+  onLaunch: (launch: Launch, title: string) => void
+  onCommand: () => void
+}) {
+  const { model, session } = useApp()
   const agents = useAgents()
   const entries = entriesFor(model.settings?.newTabMenu ?? [], project.id)
+  const unlistedAgents = unlisted(model.settings?.newTabMenu ?? [], agents, model.plugins, project.id, model.settings?.newTabDismissed)
+  /** An agent with no entry yet: used once, it gets its own entry at the end of the menu, and its New chip goes. */
+  const startNew = (e: MenuEntry) => {
+    const menu = model.settings?.newTabMenu
+    if (menu) {
+      const kept = { ...e, id: crypto.randomUUID() }
+      void session.call('settings.set', { key: 'newTabMenu', value: [...menu, kept] }).catch((err: unknown) => toast(`Not added to the New tab menu: ${why(err)}`, { error: true }))
+    }
+    onOpen(e)
+  }
   const defaultId = model.settings?.newTabDefault
+  const start = useAgentStart(project)
+  const [choosing, setChoosing] = useState(false)
   const row = (e: MenuEntry) => {
     const key = entryKeyHere(e, e.id === defaultId)
+    if (e.launch.kind === 'agent') {
+      const launch = e.launch
+      const info = agents?.find((a) => a.id === launch.agent)
+      // Until the daemon's list arrives, a row starts as it is: the daemon refuses what cannot start.
+      const on = info ? (model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true) : true
+      const ready = agents ? readiness(info, on) : readiness({ state: 'checking' }, true)
+      return (
+        <AgentEntryRow
+          key={e.id}
+          glyph={agentGlyph(launch, agents)}
+          label={e.label}
+          hint={PLACE_WORDS[e.place] ?? launchHint(launch, agents, e.label)}
+          keyText={key}
+          ready={ready}
+          onSelect={() => start.choose(info, ready, () => onOpen(e))}
+        />
+      )
+    }
     return (
       <MenuItem key={e.id} onSelect={() => onOpen(e)}>
-        {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
+        <KindMark kind={e.launch.kind} />
         <span className="al-lbl">{e.label}</span>
         <span className="al-hint">{PLACE_WORDS[e.place] ?? launchHint(e.launch, agents)}</span>
         {key ? <span className="al-key">{key}</span> : null}
@@ -164,6 +219,7 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
   const forAgents = entries.filter((e) => e.launch.kind === 'agent')
   const forTerminal = entries.filter((e) => e.launch.kind !== 'agent')
   return (
+    <>
     <Menu
       label="New tab"
       trigger={(t) => (
@@ -172,8 +228,32 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
         </button>
       )}
     >
-      {forAgents.length ? <div className="al-menu-cap">Agents</div> : null}
+      {forAgents.length || unlistedAgents.length ? <div className="al-menu-cap">Agents</div> : null}
       {forAgents.map(row)}
+      {unlistedAgents.map((e) => {
+        const launch = e.launch as Extract<Launch, { kind: 'agent' }>
+        const info = agents?.find((a) => a.id === launch.agent)
+        const ready = { ...readiness(info, true), fresh: true }
+        return (
+          <AgentEntryRow
+            key={e.id}
+            glyph={agentGlyph(launch, agents)}
+            label={e.label}
+            hint={launchHint(launch, agents, e.label)}
+            keyText={null}
+            ready={ready}
+            onSelect={() => start.choose(info, ready, () => startNew(e))}
+          />
+        )
+      })}
+      {agents?.length ? (
+        <MenuItem onSelect={() => setChoosing(true)}>
+          <span className="al-am more" aria-hidden="true">
+            …
+          </span>
+          <span className="al-lbl">Agent and model…</span>
+        </MenuItem>
+      ) : null}
       <div className="al-menu-cap">Terminal</div>
       {forTerminal.map(row)}
       <MenuItem onSelect={onCommand}>
@@ -186,5 +266,17 @@ function PlusMenu({ project, onOpen, onCommand }: { project: ProjectInfo; onOpen
         <span className="al-lbl">Edit this menu…</span>
       </MenuItem>
     </Menu>
+    {start.node}
+    {choosing ? (
+      <StartDialog
+        project={project}
+        onClose={() => setChoosing(false)}
+        onStart={(launch, info) => {
+          const on = model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true
+          start.choose(info, readiness(info, on), () => onLaunch(launch, info.label))
+        }}
+      />
+    ) : null}
+    </>
   )
 }

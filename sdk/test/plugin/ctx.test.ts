@@ -149,7 +149,8 @@ describe('ctx', () => {
     const { rpc, ctx } = setup()
     const sub = rpc.sub()
     rpc.answer('host.views.open', { placement: 41, sub })
-    const v = await ctx.views.open({ view: 'board', host: 'tab', key: 'main' })
+    const v = await ctx.views.open({ view: 'board', host: 'tab', key: 'main', sendTo: { terminal: 7 as never } })
+    assert.deepEqual(rpc.of('host.views.open')[0]!.params['sendTo'], { terminal: 7 }, 'the send default as given')
     assert.equal(v.placement, 41)
     assert.equal(v.project, 'p1')
     assert.equal(v.key, 'main')
@@ -158,6 +159,10 @@ describe('ctx', () => {
     await v.setMeta(null)
     assert.deepEqual(rpc.of('host.views.set')[0]!.params, { placement: 41, badge: '3' }, 'a badge is text on the wire')
     assert.deepEqual(rpc.of('host.views.set')[1]!.params, { placement: 41, meta: '' }, 'null clears')
+    await v.setSendTo({ newTab: { agent: 'qa', model: 'm' } })
+    await v.setSendTo(null)
+    assert.deepEqual(rpc.of('host.views.set')[2]!.params, { placement: 41, sendTo: { newTab: { agent: 'qa', model: 'm' } } })
+    assert.deepEqual(rpc.of('host.views.set')[3]!.params, { placement: 41, sendTo: null }, 'null clears the send default')
     rpc.signal(sub, { closed: { how: 'person' } })
     assert.deepEqual(await v.closed, { how: 'person' })
 
@@ -396,7 +401,6 @@ describe('ctx', () => {
 
   it('reserved_namespaces_are_unavailable', T, async () => {
     const { ctx } = setup()
-    await rejectsWith((ctx.agents as Record<string, () => Promise<unknown>>)['send']!(), 'unavailable', 'reserved')
     await rejectsWith((ctx.rooms as Record<string, () => Promise<unknown>>)['join']!(), 'unavailable', 'reserved')
   })
 

@@ -5,6 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import { harness, INIT, NONCE, settle } from './view-harness.ts'
 
@@ -250,6 +251,13 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('an act the window never answers keeps no process alive', { timeout: 20_000 }, () => {
+    const script = join(import.meta.dirname, 'fixtures/unanswered-act.ts')
+    const run = spawnSync(process.execPath, [script], { timeout: 15_000, encoding: 'utf8' })
+    assert.equal(run.signal, null, 'still running after 15 s: a deadline holds the process')
+    assert.equal(run.status, 0, run.stderr)
+  })
+
   it('a link clicked in a nested frame opens through the page', { timeout: 5000 }, async () => {
     const h = harness()
     await ready(h)
@@ -257,6 +265,7 @@ describe('the page module', () => {
     h.windowMessage(h.ownFrame, { type: 'al-link', href: 'https://example.com/mail' })
     const act = await h.next()
     assert.deepEqual(act['act'], { kind: 'open', url: 'https://example.com/mail' })
+    h.send({ t: 'done', id: act['id'] })
     h.close()
   })
 
@@ -334,9 +343,115 @@ describe('the page module', () => {
     h.close()
   })
 
-  it('reserved_namespaces_are_unavailable: sendToAgent', async () => {
+  it('sendToAgent resolves on Send and rejects cancelled when the popover closes', async () => {
     const h = harness()
-    await assert.rejects(h.view.sendToAgent({ text: 'x' }), (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable')
+    await ready(h)
+    const sent = h.view.sendToAgent({ text: 'fix the test', to: 7 })
+    const act = await h.next()
+    assert.deepEqual(act['act'], { kind: 'sendToAgent', text: 'fix the test', to: 7 })
+    h.send({ t: 'done', id: act['id'] })
+    await sent
+    const closed = h.view.sendToAgent()
+    const act2 = await h.next()
+    assert.deepEqual(act2['act'], { kind: 'sendToAgent' }, 'without text the backend gives it; no field is sent empty')
+    h.send({ t: 'done', id: act2['id'], error: { code: 'cancelled', message: 'closed' } })
+    await assert.rejects(closed, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    for (const error of [{ code: 'limited', message: 'too many' }, { code: 'refused', message: 'not allowed', reason: 'notAllowed' }]) {
+      const refused = h.view.sendToAgent({ text: 'x' })
+      const a = await h.next()
+      h.send({ t: 'done', id: a['id'], error })
+      await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.code === error.code && e.reason === (error as { reason?: string }).reason)
+    }
+    h.close()
+  })
+
+  it('an act the window never answers times out, after long enough for the person to answer it', { timeout: 5_000 }, async (t) => {
+    // Microtasks only: the harness's settle waits on a timer, which is mocked here.
+    const flush = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    }
+    const h = harness()
+    await ready(h)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const timedOut = (e: unknown) => AgentloftError.is(e) && e.code === 'timeout'
+    const copy = h.view.copy('x')
+    await h.next()
+    const send = h.view.sendToAgent({ text: 'x' })
+    const s = await h.next()
+    let settled = 0
+    void copy.catch(() => settled++)
+    void send.catch(() => settled++)
+    t.mock.timers.tick(30 * 60_000 - 1)
+    await flush()
+    assert.equal(settled, 0, 'the person may still answer a notice or send')
+    t.mock.timers.tick(1)
+    await assert.rejects(copy, timedOut)
+    await assert.rejects(send, timedOut)
+    const cancels = [await h.next(), await h.next()]
+    assert.deepEqual(
+      cancels.map((m) => m['t']),
+      ['cancel', 'cancel'],
+      'the window is told to drop both, so neither goes through after',
+    )
+    assert.ok(cancels.some((m) => m['id'] === s['id']))
+    h.send({ t: 'done', id: s['id'] })
+    await flush()
+    h.close()
+  })
+
+  it('sendToAgent carries one typed line with its text, and refuses a line no agent takes before the window sees it', async () => {
+    const h = harness()
+    await ready(h)
+    const line = 'These are my notes on your reply above; please address each one.'
+    const sent = h.view.sendToAgent({ text: 'the notes', typed: line })
+    const act = await h.next()
+    assert.deepEqual(act['act'], { kind: 'sendToAgent', text: 'the notes', typed: line })
+    h.send({ t: 'done', id: act['id'] })
+    await sent
+    const wide = h.view.sendToAgent({ text: 'x', typed: 'é'.repeat(200) })
+    const act2 = await h.next()
+    assert.equal((act2['act'] as { typed: string }).typed.length, 200, '200 characters, not bytes')
+    h.send({ t: 'done', id: act2['id'] })
+    await wide
+    const bad = (e: unknown) => AgentloftError.is(e) && e.code === 'badParams'
+    for (const typed of [
+      5 as unknown as string,
+      '',
+      'x'.repeat(201),
+      '😀'.repeat(201),
+      'two\nlines',
+      'a\tb',
+      'a\u{7f}b',
+      'a\u{85}b',
+      'a\u{2028}b',
+      'a\u{202e}b',
+      'a\u{200b}b',
+      'a\u{feff}b',
+      'see @notes.md',
+      '/compact',
+      '!ls',
+      '#x',
+      '&x',
+      ' lead',
+    ]) {
+      await assert.rejects(h.view.sendToAgent({ text: 'x', typed }), bad, JSON.stringify(typed))
+    }
+    await assert.rejects(h.view.sendToAgent({ typed: line }), bad, 'a line goes with the page own text')
+    assert.equal(h.pending(), 0, 'a refused send sends nothing')
+  })
+
+  it('sendToAgent refuses what is not text or a terminal before the window sees it', async () => {
+    const h = harness()
+    await ready(h)
+    const bad = (e: unknown) => AgentloftError.is(e) && e.code === 'badParams'
+    await assert.rejects(h.view.sendToAgent({ text: 5 as unknown as string }), bad)
+    await assert.rejects(h.view.sendToAgent({ to: 1.5 }), bad)
+    await assert.rejects(h.view.sendToAgent({ to: -1 }), bad)
+    // 64 KiB of UTF-8 at most, what the daemon takes in one send: past it, limited, before the window sees it.
+    const tooBig = (e: unknown) => AgentloftError.is(e) && e.code === 'limited' && e.reason === 'tooBig'
+    await assert.rejects(h.view.sendToAgent({ text: 'é'.repeat(32 * 1024 + 1) }), tooBig)
+    await assert.rejects(h.view.sendToAgent({ text: 'x'.repeat(64 * 1024 + 1) }), tooBig)
+    assert.equal(h.pending(), 0, 'a refused send sends nothing')
     h.close()
   })
 })

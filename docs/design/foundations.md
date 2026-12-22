@@ -23,17 +23,18 @@ Status: designed (brainstorm of 2026-12-15, `docs/brainstorm-2026-12-15.md`); th
 - **Fail closed.** Unknown, missing or unreadable means refuse or hide.
 - **Every wait is bounded.** Each request, hook and CLI call has a deadline.
 - **Exec is argv-only.** Never through a shell; untrusted text travels as one argument or on stdin.
-
-Kept from v1 unchanged in spirit: the send gate and the `typed` rule, plugin data silos plus services, git-pinned
-installs, tests with fakes and temp dirs that never touch the person's real data, `~/.claude` or `~/.codex`.
+ Kept from v1 unchanged in spirit: the send gate (with a draft bit in place of the `typed` rule, ADR 0036), plugin data
+silos plus services, git-pinned installs, tests with fakes and temp dirs that never touch the person's real data,
+`~/.claude` or `~/.codex`.
 
 ## Non-goals of the foundation
 
 - Windows (macOS and Linux only; the engine no longer blocks it, ADR 0022).
 - Streamed web views: no Chromium on the server (the Browser is a proxy, the client draws).
 - A compatibility layer for v1 plugins (clean break, ADR 0001).
-- Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files, Annotate and Speak are later runs. The
-  foundation provides the APIs they need, checked by paper ports (Roadmap, step 3.3).
+- Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files and Speak are later runs (Latest reply, with
+  Annotate's notes on a reply, is bundled since Step 3.4). The foundation provides the APIs they need, checked by paper
+  ports (Roadmap, step 3.3).
 
 ## 1. Processes and topology
 
@@ -97,8 +98,11 @@ visible, since running agents use memory and tokens after a "quit".
   for a project-scoped one, and the capabilities the person approved (§5).
 - **Agent:** an `aloft` call from inside a terminal the daemon started, identified by that terminal's token. The agent
   is that terminal, not one run of it: the overlays it opened stay its own across Run again, and count against the same
-  caps. An ended run can no longer act: its token signs nobody in, and its connections are closed.
-- **Local shell:** an `aloft` call with no token at all (the person at a prompt).
+  caps. An ended run can no longer act: its token signs nobody in, and its connections are closed. A token-less
+  `aloft` is placed by its process: inside a live run's terminal (its controlling tty, its session or its ancestry) it
+  is that run's agent; a process the daemon started outside a live run, or one it cannot read, is nobody (ADR 0034).
+  The agent carries whose work started it (its origin) for the terminal's life.
+- **Local shell:** an `aloft` call with no token from a process the daemon did not start (the person at a prompt).
 
 **Child tokens (ADR 0011).** The daemon puts a token in the env of every child it spawns: a plugin's child (a
 process it runs, an Ask-style `claude -p`) acts as that plugin, with its grants and never more, and an agent's child
@@ -131,7 +135,9 @@ one-time link). No caller is anonymous.
   guest's call is answered is refused, so a guest's act never reaches the plugin's own grants through a timer. The
   cause is cooperative: a hostile plugin can drop it and then acts as itself, within its approved grants (ADR 0024).
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
-  reconfigure access or install code).
+  reconfigure access or install code). `agent.hook` is an agent's alone, about its own terminal. An isolated agent (a
+  guest's work, or an unknown origin) gets no overlay and no frame edit, and its plugin commands carry the guest's
+  cause for the terminal's life (ADR 0034).
 
 **One enforcement point.** Every protocol method is declared in Rust with its required capability and how its target
 is read from the request; a method without a declaration does not compile. Dispatch checks the grant live on every
@@ -216,37 +222,83 @@ the skeleton spike). The daemon:
 A terminal runs an argv (no shell) or the login shell. Where it sits (tab, pane, bottom Terminal panel) is layout,
 not a kind.
 
-**`typed`** is set only from a person's keystrokes (owner or write guest) and is sticky for the terminal's life.
-Plugin text to a typed terminal is refused and its queued plugin texts are dropped.
+**The draft bit (ADRs 0036, 0039)** replaces v1's sticky `typed` for agent tabs. It belongs to the run and starts clear.
+The person's keys set it with printable text or a paste, clear it with Enter or Ctrl-C, and leave it as it is
+with Esc, arrows, function keys and other keys that insert nothing; the terminal's own replies (focus, mouse, cursor
+position, device attributes, OSC and DCS answers) change nothing, and while the agent is `needsYou` the first burst of
+the person's keys answers it and leaves the bit as it is (ADR 0039). A send waits while it is set and goes in once it is
+clear; nothing is dropped for it. `typed` is still recorded (sticky for the terminal's life), and no rule reads it.
 
-**Agents (ADR 0005).** A terminal launched through an adapter is *claimed* by it. Adapters are app-scoped plugins
-providing an agent:
-- `launch(opts)` and `resume(sessionId)` → argv and env;
-- `onHook(event, payload)` → `{ status?, sessionId?, title? }`;
-- `latestReply(sessionId)` → `{ markdown, at, turnId } | null`, optional, routed to the claiming adapter (ADR 0018);
-- `setup(project)` → the agent's config: hooks pointing at `aloft hook`, skills, MCP;
-- `trusted(folder)` → whether the agent's own config trusts the folder (below);
-- an isolated mode for guest-originated work (below).
+**Agents (ADRs 0005, 0033).** A terminal launched through an adapter is *claimed* by it. Adapters are app-scoped
+plugins declaring `contributes.agent` (id, label, mark, extra refused prefixes, an isolated mode, replies, a home) and
+answering, from their backend:
+- `detect()` → installed, version, signed in, models and efforts; cached by core and refreshed at start, on enable,
+  on a settings save and on "Check again";
+- `launch(input)` and `resume(input + sessionId)` → `{ argv, env?, sessionId?, title?, homeFiles?, quietUntilPrompt? }`,
+  the input naming the folder, terminal, model, effort, `isolated`, the skill folder, the home and `aloft hook`'s argv;
+  `quietUntilPrompt` says the CLI runs no hook before its first prompt (Codex);
+- `onHook(event, payload)` → `{ status?, sessionId?, title? }`, never text;
+- `latestReply(sessionId)` → `{ markdown, at, turnId } | null`, optional, from the Stop hook's last message, routed to
+  the claiming adapter (ADR 0018);
+- `trusted(folder)` → whether the agent's own config trusts the folder, asked only before an isolated start.
 
-Statuses: `starting`, `busy`, `waiting`, `needs-you` (a permission prompt), `exited`, and `unknown` when the adapter
-is down (nothing is sent then). The daemon trusts an adapter's status only for terminals that adapter launched, and
-an adapter stays up while its agents run.
+There is no setup call: core builds the skill folders and the adapter's home, and passes their paths. Core keeps the
+claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the session id and the run in the store, never
+the adapter's argv or env, and checks every launch: argv[0] in the adapter's approved `run`, caps on argv and env, the
+env names a plugin's programs may not set, and the three `--dangerously-…` flags of Claude and Codex refused anywhere.
+Core adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`, as for every terminal it starts), the home's
+variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, `agentloft.reply` (the latest reply's button
+and overlay), and `agentloft.agents` (`aloft agent` `list`, `open`, `send` and `wait`: an agent starts, prompts and
+waits for the other agents of its project, its sends signed with its tab's name), each approved the first time it is
+used.
 
-**The send gate** (core, as in v1): delivery only at `waiting`, as a bracketed paste plus Enter with paste markers
-stripped; text starting with `/`, `!`, `#` or `&` refused; queued while busy; one delivery per Stop.
+**Statuses**, one precedence in core, first match wins: the run ended → `exited`; resuming → `starting`; no adapter, or
+the adapter off, restarting or failed, or held hooks replaying, or no report 30 s after the start (unless a quiet run's
+prompt is up) → `unknown`; core's own `busy` after a delivery until the adapter reports again, or for 10 s when it
+reports no `busy`; else the adapter's last report (`busy`, `waiting` or `needsYou`: a permission prompt or a question to
+the person, a subagent's included); before the first, `waiting` once the prompt of a run launched with
+`quietUntilPrompt` is up (its terminal in bracketed-paste mode), else `starting`. Camel case on the wire. Nothing is
+delivered while `unknown`. The daemon trusts a status only from the adapter that claims the terminal and only for its
+current run; a hold per running agent keeps the adapter up. Turned off while agents run, they keep running as `unknown`
+and their queued texts drop.
 
-**Send outcome (ADR 0016):** every send through the gate returns a handle that settles once: delivered, dropped
-(typed, closed, queue cleared) or refused. The caller, plugin or view, gets the event.
+**The send gate** (core, one pure function, one locked step per tab): delivery only at `waiting` (the adapter's, or a
+quiet run's prompt up), with the gate armed, the terminal in bracketed-paste mode and no draft, as one bracketed paste
+(CR in the text becomes LF), then the send's typed line if it has one, on its own after a blank line that ends the paste
+(a view's Send to agent only: one line of at most 200 characters, no control or format character, no `@`, no leading
+space or refused sign; a view's button types the line it declared with its send default, the one the window showed; ADR
+0040), then one Enter: in the same write as the paste, or, with a typed line, alone once the agent's output shows it
+read the paste and the line and has been quiet for 50 ms (at most 1 s after them), queued with them so nothing lands
+between; then core's `busy`. The gate re-arms when the adapter reports `busy` then `waiting` (or, below, when the agent
+did not start on a text), so one delivery per turn. After the person's own submit in the agent's terminal (Enter, or a
+paste holding a newline) the gate delivers nothing until a turn begun after it has ended (an adapter `busy` whose hook
+arrived after the submit, then a `waiting`), or, when none begins, until 3 s after the submit or a later `waiting`; a
+report of an earlier turn never ends it (ADR 0039). Reports count from their hook's arrival at the daemon. The tab says
+why a text waits (`waitingForDraft`, `waitingForTurn`). When the adapter reports no `busy` within 10 s of a delivery,
+core's `busy` ends and, unless the person pressed Enter or Ctrl-C in the terminal after the delivery, the tab says
+`deliveryNotStarted` (the text may still sit in the prompt) and its queue holds until their Enter or Ctrl-C there, which
+re-arms the gate, the adapter's `busy` or a new run. Refused at once, with a reason: not an agent tab, or one the sender
+cannot reach (`notAnAgent`, one answer for all); a first non-space character in `/ ! # &` or the adapter's own list
+(`prefix`); ESC, C1, DEL or another control character but tab, LF and CR (`control`); over 64 KiB, a 17th text queued,
+or a plugin's 31st send in a minute (`limited`). A guest's cause is refused by the router before the gate.
 
-**Guest-originated agent work (ADR 0011):** a guest-originated call (known by its cause, §2) cannot use
-`processes.spawn`; it can only start an
-agent through the adapter's isolated mode (the adapter builds the argv and checks every flag in `--help`), and the
-daemon refuses when the adapter has no isolated mode. The adapter also has `trusted(folder) -> bool`, read-only from
-the agent's own config (Claude's `hasTrustDialogAccepted`, Codex's `trust_level`) and re-read at each start; an
-untrusted or unknown folder means isolated mode.
+**Send outcome (ADR 0016):** every send through the gate gets an id, a refusal included, and settles once: delivered,
+dropped (`closed`, `cleared`, `cancelled`, `adapterOff`, `senderGone`) or refused. A plugin hears it as an answered
+`sendOutcome` call that starts its backend if it idled out, at most once, never to a plugin that is off. Queues are
+memory only: a daemon restart loses them with no outcome.
 
-**The hook path:** the agent runs `aloft hook <event>`; the terminal's token in its env identifies it; the daemon
-passes the event to the adapter and gets the status back, within a budget (about 2 s for a blocking Stop).
+**Guest-originated agent work (ADRs 0011, 0034, 0035):** an agent keeps its origin for the terminal's life. An agent
+of a guest's work, or of an unknown origin, is isolated: it starts only through the adapter's isolated mode, only in
+a folder the agent's own config trusts (`trusted`, 2 s, no answer is no), gets no overlay or frame, and its plugin
+commands carry that guest's cause, reach only that guest's closure and are refused once the guest is revoked. A call
+with a guest's cause starts no agent itself (guests only read in Step 3.4). The owner's agent starts normally in any
+folder; its CLI asks its own trust question.
+
+**The hook path:** the agent runs `aloft hook <event>`; the terminal's token, or for a token-less process its place
+in the terminal (§2), identifies it, never the payload. `aloft hook` sends at most 1 MiB of stdin (over it, the event
+alone), prints nothing and exits 0 within 2 s, also when the daemon is down. The daemon answers once the hook is queued
+on the terminal's serializer and calls the adapter in order (2 s; 1.5 s for `onHook` in the host). A terminal holds at
+most 64 hooks and 2 MiB queued; while its adapter restarts they wait and replay in order, while it is off they drop.
 
 **Messaging between agents (rooms' core):** pull only. The adapter's notify method carries a fixed pointer (for
 Claude, a Stop-hook block). Message text enters an agent only through its own `aloft room read`, fenced with a
@@ -255,10 +307,22 @@ Plugins own rooms; agents join by redeeming an invite. The auto-delivery mark is
 ADR 0016) and the person's alone to turn off; the draft bit still holds a paste until the next prompt, and delivery
 stays pull-only behind the send gate.
 
-**Skills:** plugins contribute `SKILL.md` folders; each adapter installs them its agent's way (`--plugin-dir` for
-Claude). Nothing is written to `~/.claude` or `~/.codex`.
+**Skills:** plugins contribute `SKILL.md` folders, text files only. Core copies those of the plugins on in the project
+into one folder per adapter and project, named by a hash of the content and never rewritten, and passes its path at
+launch (Claude: `--plugin-dir`; Codex: its home's `skills/`). Isolated agents get none. Nothing is written to
+`~/.claude`, `~/.codex` or the project's own agent folders.
 
-**Daemon restart:** agent terminals reopen with their resume argv; shells reopen fresh in the same folder.
+**Adapter homes (ADRs 0037, 0038):** an adapter whose CLI needs a home of its own declares one; core builds it per
+terminal under `<data>/agents/<adapter>/homes/<terminal>/`, outside every plugin's fence, from links and byte copies of
+the person's files and the adapter's `homeFiles`, and keeps what the CLI writes there. Codex's home carries the person's
+`config.toml` and links their `auth.json` and `plugins` folder; agentloft has no providers of its own. A copied
+`.toml`'s keys under the person's folder are re-rooted to the home, so the hooks they trusted stay trusted (ADR 0038);
+the home is named by its real path.
+
+**Daemon restart:** an agent tab with a session id comes back `resuming` and is resumed once the daemon listens; an
+earlier run still alive is ended first (5 s), and one that will not end is never resumed. Guest-started tabs wait for
+the owner's Run again. A resumed run that exits within 10 s offers "Start a new session". Shells reopen fresh in the
+same folder.
 
 ## 5. Plugins
 
@@ -268,11 +332,12 @@ Clean break from v1 (ADR 0001); bundled plugins use only the public API.
 or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and an "it works" check), and:
 - `capabilities`: `net` (host names, never addresses, or `public`), `files` (`$project` or `$data`, each read or
   write), `run` (programs), each of which may also name a setting of the plugin (below); `oauth` (the hosts it may
-  sign the person in to); `protocol` (core rights such as `notify`, `terminals.open`, `links.open`; `agents.*` and
-  `rooms` come with their steps);
+  sign the person in to); `protocol` (core rights such as `notify`, `terminals.open`, `links.open`, `agents.read`,
+  `agents.open`, `agents.send`; `rooms` comes with its step);
 - `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
   secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
-  `uses`, `collects`), overlay types, and `agent` for an adapter (added with the adapters, Step 3.4).
+  `uses`, `collects`), overlay types, and `agent` for an adapter (its id, label, mark, extra refused
+  prefixes, isolated mode, replies and home; ADR 0033).
 
 One Rust type reads it and refuses unknown fields; a field newer than the declared `sdk` is refused at install.
 
@@ -320,9 +385,9 @@ five minutes stops it until the person restarts it (ADR 0026).
 - between plugins: `services` (call and emit by name, plain data, the project's provider pick), routed through the
   daemon;
 - UI: `views` (instances, post, open in a host, a handle to the placed view), `actions`, `notify`;
-- work: `terminals` (open, beside or into a group, never focus-stealing), `agents` (open, status, send through the
-  gate), `rooms`, `processes`, `commands`, `timers` (kept by the daemon, which starts the host when one is due),
-  `transfers` (`offer(path)`, see §6);
+- work: `terminals` (open, beside or into a group, never focus-stealing), `agents` (kinds, list and watch, open, send
+  through the gate with an outcome, the latest reply; ADR 0033), `rooms`, `processes`, `commands`, `timers` (kept by the
+  daemon, which starts the host when one is due), `transfers` (`offer(path)`, see §6);
 - context: `projects` (open, close and whether a client shows it; the current call's project for app-scoped
   plugins), `lifecycle` (activate, deactivate, holds), `log`.
 
@@ -331,7 +396,8 @@ codes.
 
 **Install (ADR 0030):** a git URL pinned to a tag with its commit checked, the marketplace index (a JSON file in a
 git repo, untrusted: approval reads the fetched commit's manifest), or a linked folder for development. Two steps:
-stage, then approve, bound to the manifest's hash and the source. `agentloft.*` ids are reserved for bundled plugins.
+stage, then approve, bound to the manifest's hash and the source. `agentloft.*` ids are reserved for bundled plugins:
+they ship beside the daemon, use only the public API and are approved the first time they are used.
 Uninstall keeps a plugin's data and sign-ins unless the person ticks otherwise.
 
 ## 6. State and protocol
@@ -445,8 +511,8 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 5. Messaging and the Browser: rooms' core, the proxy Browser.
 6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage).
 
-**Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer, Files and Annotate, then Speak and the
-rest.
+**Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer and Files, then Speak and the rest. Annotate's
+notes on a reply are in the bundled Latest reply (Step 3.4); Step 4 keeps only what is left of Annotate, if anything.
 
 **Switching over:** once Step 4's must-haves run on agentloft, the owner moves daily work to it. cc-cockpit stays
 installed until then and gets fixes only.

@@ -20,6 +20,8 @@ import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
 import { tabId, useViewState } from './TabRow.tsx'
 import { label, viewName } from './tabs.ts'
+import { IsoChip } from '../agents/IsoMark.tsx'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
 
 type SplitNode = { kind: 'split' } & Split
 
@@ -291,6 +293,12 @@ function Pane({
   if (lone)
     return (
       <div className="cpane lone" data-terminal={terminal}>
+        {tab.agent?.isolated && !guest ? (
+          <div className="tstrip-row">
+            <IsoChip tab={tab} />
+          </div>
+        ) : null}
+        {project ? <PaneNotes tab={tab} project={project.id} /> : null}
         {term}
         {buttons}
       </div>
@@ -317,6 +325,7 @@ function Pane({
       }
     >
       <Frame tab={tab}>
+        {project ? <PaneNotes tab={tab} project={project.id} /> : null}
         <div className="pane-term">{term}</div>
       </Frame>
       {buttons}

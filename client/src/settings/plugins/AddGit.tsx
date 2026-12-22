@@ -94,7 +94,7 @@ export function AddGit({
         </button>
       </div>
       <div aria-live="polite">
-        {got && got.source.kind !== 'linked' ? (
+        {got && (got.source.kind === 'git' || got.source.kind === 'index') ? (
           <>
             <dl className="fetched">
               <dt>Plugin</dt>

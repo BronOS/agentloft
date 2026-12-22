@@ -1,6 +1,6 @@
 // Appearance and Projects.
 
-import type { CloseOnExit, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AskBeforeClose, CloseButton, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
@@ -71,6 +71,18 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
 
 /** The overlay size setting's steps, in percent of the window. */
 export const OVERLAY_SIZES = [100, 90, 80, 70, 60] as const
+
+const ASK_WORDS: Record<AskBeforeClose, string> = {
+  never: 'Never',
+  whenRunning: 'When it’s running something',
+  always: 'Always',
+}
+const ASK_HELP: Record<AskBeforeClose, string> = {
+  never: 'A tab closes at once, whatever runs in it.',
+  whenRunning: 'An agent at work or asking you something, or a command still running, asks first; an idle shell or an agent idle at its prompt closes at once.',
+  always: 'Every tab asks before it closes.',
+}
+const ASKS: AskBeforeClose[] = ['never', 'whenRunning', 'always']
 
 const ON_EXIT_HELP: Record<CloseOnExit, string> = {
   always: 'A tab closes when its program ends, however it ended.',
@@ -171,6 +183,21 @@ export function Appearance() {
             <option value="never">Keep the tab</option>
           </select>
         </Row>
+        <Row id={`${id}-ab`} label="Ask before closing a tab" help={ASK_HELP[s.askBeforeClose]}>
+          <select id={`${id}-ab`} value={s.askBeforeClose} onChange={(e) => set({ key: 'askBeforeClose', value: e.target.value as AskBeforeClose })}>
+            {ASKS.map((a) => (
+              <option key={a} value={a}>
+                {ASK_WORDS[a]}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row id={`${id}-cb`} label="Close button" help="Which side of a tab, and of an overlay’s or a pane’s header, its ✕ sits on.">
+          <select id={`${id}-cb`} value={s.closeButton ?? 'left'} onChange={(e) => set({ key: 'closeButton', value: e.target.value as CloseButton })}>
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </Row>
       </Group>
     </>
   )
@@ -224,6 +251,30 @@ function ProjectRow({ p, onRemove }: { p: ProjectInfo; onRemove: () => void }) {
   )
 }
 
+/** Each project's own "Ask before closing a tab", or the setting's; "Don't ask again in this project" sets Never here. */
+function AskByProject({ projects, setting }: { projects: readonly ProjectInfo[]; setting: AskBeforeClose }) {
+  const { session } = useApp()
+  const id = useId()
+  const pick = (p: ProjectInfo, value: ProjectAskBeforeClose) =>
+    void session.call('project.update', { project: p.id, askBeforeClose: value }).catch((e: unknown) => toast(why(e), { error: true }))
+  return (
+    <Group title="Ask before closing a tab" desc="A project follows Appearance › Terminal unless it has its own. “Don’t ask again in this project” sets Never here.">
+      {projects.map((p, i) => (
+        <Row key={p.id} id={`${id}-${i}`} label={p.name}>
+          <select id={`${id}-${i}`} value={p.askBeforeClose ?? 'global'} onChange={(e) => pick(p, e.target.value as ProjectAskBeforeClose)}>
+            <option value="global">As in Appearance ({ASK_WORDS[setting].toLowerCase()})</option>
+            {ASKS.map((a) => (
+              <option key={a} value={a}>
+                {ASK_WORDS[a]}
+              </option>
+            ))}
+          </select>
+        </Row>
+      ))}
+    </Group>
+  )
+}
+
 export function Projects() {
   const { model, session } = useApp()
   const [removing, setRemoving] = useState<ProjectInfo | null>(null)
@@ -237,6 +288,7 @@ export function Projects() {
           <ProjectRow key={p.id} p={p} onRemove={() => setRemoving(p)} />
         ))}
       </div>
+      {model.projects.length ? <AskByProject projects={model.projects} setting={model.settings?.askBeforeClose ?? 'whenRunning'} /> : null}
       <Dialog
         open={removing !== null}
         onClose={() => setRemoving(null)}

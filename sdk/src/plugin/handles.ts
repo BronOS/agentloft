@@ -16,6 +16,19 @@ export interface ViewClosed {
   readonly how: CloseHow
 }
 
+/**
+ * Where a view's notes go by default: the agent tab it was opened from, or a new tab of an agent (an adapter's agent
+ * id, with a model or the agent's own default) in the view's project. `typed` is the line the send button's direct
+ * press types after the text (shown whole beside the button; at most 100 characters, else the rules of
+ * `SendToAgentOptions.typed`): a press types
+ * exactly it, or none without it, and the view's `onSendText` cannot change it then.
+ * @input
+ */
+export type SendTo = (
+  | { readonly terminal: TerminalId }
+  | { readonly newTab: { readonly agent: string; readonly model?: string } }
+) & { readonly typed?: string }
+
 /** A view the plugin opened (or found with `views.list`). */
 export interface ViewHandle {
   readonly placement: PlacementId
@@ -36,6 +49,8 @@ export interface ViewHandle {
   setBadge(badge: number | string | null, options?: CallOptions): Promise<void>
   /** A short line under the title in the view's frame; `null` clears it. */
   setMeta(meta: string | null, options?: CallOptions): Promise<void>
+  /** Where the view's notes go by default (see `ViewOpenOptions.sendTo`); `null` clears it. */
+  setSendTo(to: SendTo | null, options?: CallOptions): Promise<void>
 }
 
 export interface RevealOptions extends CallOptions {

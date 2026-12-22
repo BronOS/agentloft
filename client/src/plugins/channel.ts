@@ -52,8 +52,12 @@ export type ToPage =
   | { t: 'esc' }
   | { t: 'done'; id: number; error?: PageError }
 
-/** An effect a page asks the client for. It runs at once only right after the person's own click. */
-export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
+/** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
+ * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
+export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string } | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
+
+/** An effect the daemon rules on and sends back to this window: every act but sending to an agent. */
+export type EffectAct = Exclude<Act, { kind: 'sendToAgent' }>
 
 /** What a page may send on the port, once checked. */
 export type FromPage =
@@ -64,14 +68,25 @@ export type FromPage =
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
   | { t: 'act'; id: number; act: Act }
+  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
+  | { t: 'refused'; id: number; error: PageError }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
+  /**
+   * The page gave up on an act (its deadline passed): the window takes it back, so it never goes through after. Only
+   * an ask to send to an agent waits that long (its popover closes); a link or a copy is done once the daemon answers.
+   */
+  | { t: 'cancel'; id: number }
 
 /** The most a page may say its content's height is; the host keeps its own bounds within it. */
 export const MAX_HEIGHT = 100_000
 
 /** The most text a page may ask to copy (the message cap). */
 export const MAX_COPY = 1024 * 1024
+
+/** The most text a page may ask to send to an agent, in bytes of UTF-8: what the daemon takes in one send. */
+export const MAX_SEND = 64 * 1024
+const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const MODS = ['ctrl', 'alt', 'shift', 'meta'] as const
@@ -104,15 +119,37 @@ export function readPage(x: unknown): FromPage | null {
     }
     case 'dirty':
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
+    case 'cancel':
+      return wireId(x.id) ? { t: 'cancel', id: x.id } : null
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
-      if (!wireId(x.id) || !isObj(x.act)) return null
+      if (!wireId(x.id)) return null
+      const id = x.id
+      const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
+      const tooBig: FromPage = { t: 'refused', id, error: { code: 'limited', reason: 'tooBig' } }
+      if (!isObj(x.act)) return bad
       const a = x.act
-      if (a.kind === 'open' && typeof a.url === 'string') return { t: 'act', id: x.id as number, act: { kind: 'open', url: a.url } }
-      if (a.kind === 'copy' && typeof a.text === 'string' && a.text.length <= MAX_COPY)
-        return { t: 'act', id: x.id as number, act: { kind: 'copy', text: a.text } }
-      return null
+      if (a.kind === 'open') return typeof a.url === 'string' ? { t: 'act', id, act: { kind: 'open', url: a.url } } : bad
+      if (a.kind === 'copy') {
+        if (typeof a.text !== 'string') return bad
+        return a.text.length <= MAX_COPY ? { t: 'act', id, act: { kind: 'copy', text: a.text } } : tooBig
+      }
+      if (a.kind === 'sendToAgent') {
+        if (a.text !== undefined && typeof a.text !== 'string') return bad
+        // The line typed after the text: its rules are the daemon's, which refuses the send for a bad one.
+        if (a.typed !== undefined && typeof a.typed !== 'string') return bad
+        if (a.to !== undefined && !wireId(a.to)) return bad
+        const text = a.text as string | undefined
+        if (text !== undefined && (text.length > MAX_SEND || utf8.encode(text).length > MAX_SEND)) return tooBig
+        const typed = a.typed as string | undefined
+        return {
+          t: 'act',
+          id,
+          act: { kind: 'sendToAgent', ...(text !== undefined ? { text } : {}), ...(typed !== undefined ? { typed } : {}), ...(a.to !== undefined ? { to: a.to as number } : {}) },
+        }
+      }
+      return bad
     }
     default:
       return null

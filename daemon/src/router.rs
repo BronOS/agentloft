@@ -255,6 +255,22 @@ type Handler<S, R> = Box<dyn Fn(&S, &Caller, Ask, Value) -> Result<R, WireError>
 enum Entry<S> {
     Now(Handler<S, Value>),
     Later(Handler<S, Start<S>>),
+    Either(Handler<S, Ready<S>>),
+}
+
+/// What a method registered with [`Router::add_either`] gave once past its checks: its answer, or the start of a
+/// deferred call.
+enum Ready<S> {
+    Now(Value),
+    Later(Start<S>),
+}
+
+/// What a handler registered with [`Router::add_either`] answers: at once, or later by the future it makes from the
+/// state and the call (as [`Router::add_later`]'s handler does).
+pub enum Soon<R, S> {
+    Now(Result<R, HandlerError>),
+    #[allow(clippy::type_complexity)]
+    Later(Box<dyn FnOnce(&Arc<S>, Call) -> BoxFuture<'static, Result<R, HandlerError>> + Send>),
 }
 
 pub struct Router<S> {
@@ -429,6 +445,70 @@ impl<S: Lookup + 'static> Router<S> {
         assert!(previous.is_none(), "two handlers for {}", M::NAME);
     }
 
+    /// Registers the handler of `M`, which answers each call at once or later, as it says
+    /// ([`Soon`]): the same checks as [`Router::add`], then an at-once answer is answered as [`Router::add`]'s and a
+    /// later one runs as [`Router::add_later`]'s, within `limit`. For a method whose calls mostly answer at once and
+    /// some must wait (an agent's open waits for its adapter); [`Router::dispatch`] answers the at-once ones.
+    pub fn add_either<M: Method + 'static>(
+        &mut self,
+        limit: Limit,
+        handler: impl Fn(&S, &Caller, M::Params) -> Soon<M::Result, S> + Send + Sync + 'static,
+    ) where
+        S: Send + Sync,
+        M::Result: Send,
+    {
+        let entry = Entry::Either(Box::new(move |state, caller, ask, params| {
+            let params: M::Params =
+                serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
+            let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
+            *caller.cause.lock().expect("caller lock") = cause.clone();
+            let soon = handler(state, caller, params);
+            *caller.cause.lock().expect("caller lock") = None;
+            let (who, connection) = (caller.identity.clone(), caller.connection);
+            let make = match soon {
+                Soon::Now(result) => {
+                    let result = result.map_err(|e| {
+                        audit_refusal::<M>(&e.0, connection, &who, &target);
+                        e.0
+                    })?;
+                    return Ok(Ready::Now(
+                        serde_json::to_value(result).map_err(|e| wire(ErrorCode::Failed, e.to_string()))?,
+                    ));
+                }
+                Soon::Later(make) => make,
+            };
+            let deadline = Instant::now() + limit.of(ask)?;
+            let after = Arc::new(Mutex::new(Vec::new()));
+            let call = Call {
+                identity: caller.identity.clone(),
+                connection,
+                outbox: caller.outbox.clone(),
+                cause,
+                deadline,
+                after: after.clone(),
+                by_ticket: caller.is_by_ticket(),
+            };
+            Ok(Ready::Later(Box::new(move |state: Arc<S>| {
+                let future = make(&state, call);
+                Answer::Later {
+                    deadline,
+                    future: Box::pin(async move {
+                        let result = future.await.map_err(|e| {
+                            audit_refusal::<M>(&e.0, connection, &who, &target);
+                            e.0
+                        });
+                        let result = result
+                            .and_then(|r| serde_json::to_value(r).map_err(|e| wire(ErrorCode::Failed, e.to_string())));
+                        let after = std::mem::take(&mut *after.lock().expect("call lock"));
+                        (result, after)
+                    }),
+                }
+            }) as Start<S>))
+        }));
+        let previous = self.entries.insert(M::NAME, entry);
+        assert!(previous.is_none(), "two handlers for {}", M::NAME);
+    }
+
     /// The protocol methods that have no handler. The daemon refuses to start unless this is empty, so a
     /// method added to the protocol cannot ship unanswered.
     pub fn missing(&self) -> Vec<&'static str> {
@@ -444,6 +524,11 @@ impl<S: Lookup + 'static> Router<S> {
                 Ok(start) => start(state.clone()),
                 Err(e) => Answer::Now(Err(e)),
             },
+            Some(Entry::Either(entry)) => match entry(state, caller, ask, params) {
+                Ok(Ready::Now(answer)) => Answer::Now(Ok(answer)),
+                Ok(Ready::Later(start)) => start(state.clone()),
+                Err(e) => Answer::Now(Err(e)),
+            },
             None => Answer::Now(Err(wire(ErrorCode::UnknownMethod, format!("no method {method}")))),
         };
         Dispatched { answer, after: caller.take_after() }
@@ -457,6 +542,10 @@ impl<S: Lookup + 'static> Router<S> {
             Some(Entry::Now(entry)) => entry(state, caller, Ask::default(), params),
             Some(Entry::Later(entry)) => entry(state, caller, Ask::default(), params)
                 .and_then(|_| Err(wire(ErrorCode::Failed, format!("{method} answers later: use Router::handle")))),
+            Some(Entry::Either(entry)) => match entry(state, caller, Ask::default(), params)? {
+                Ready::Now(answer) => Ok(answer),
+                Ready::Later(_) => Err(wire(ErrorCode::Failed, format!("{method} answers later: use Router::handle"))),
+            },
             None => Err(wire(ErrorCode::UnknownMethod, format!("no method {method}"))),
         }
     }
@@ -500,6 +589,7 @@ mod tests {
                 color: agentloft_protocol::ProjectColor::Blue,
                 open: true,
                 folder: None,
+                ask_before_close: None,
             })
         });
         r.add::<TerminalOpen>(|_, _, _| Ok(TerminalOpenResult { terminal: TerminalId(1) }));
@@ -550,9 +640,16 @@ mod tests {
             "frame.set" => json!({"terminal": 1, "title": "x"}),
             "frame.press" => json!({"terminal": 1, "button": "b"}),
             "project.add" => json!({"folder": "/"}),
+            "folders.list" => json!({"path": "/"}),
             "project.update" => json!({"project": "p1", "name": "x"}),
             "project.remove" => json!({"project": "p1"}),
             "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+            "agents.check" | "plugin.bundled" => json!({}),
+            "agents.sendText" => json!({"placement": 1}),
+            "agents.send" => json!({"terminal": 1, "text": "x"}),
+            "agents.cancel" => json!({"send": "s1"}),
+            "agents.clear" | "agents.queue" => json!({"terminal": 1}),
+            "agent.hook" => json!({"event": "Stop"}),
             "terminal.close" | "terminal.restart" | "terminal.detach" | "terminal.fit" => json!({"terminal": 1}),
             "terminal.rename" => json!({"terminal": 1, "title": "x"}),
             "terminal.attach" | "terminal.viewport" => json!({"terminal": 1, "cols": 80, "rows": 24}),
@@ -614,6 +711,43 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Refused);
         let err = r.dispatch(&s, &c, "terminal.input", json!({"terminal": 1, "data": "x"})).unwrap_err();
         assert_eq!(err.code, ErrorCode::Refused, "a guest's input");
+    }
+
+    /// Listing folders reads the owner's disk: a guest, an agent, a plugin's backend and a program it started are
+    /// refused before the handler runs, so before any folder is read.
+    #[tokio::test]
+    async fn listing_folders_is_refused_before_any_read() {
+        let (s, _) = plugin_world();
+        let mut r: Router<State> = Router::default();
+        r.add_later::<agentloft_protocol::FoldersList>(Limit::DEFAULT, |_, _, _| {
+            panic!("the handler ran for a refused caller")
+        });
+        let refused = [
+            guest(1),
+            Identity::Agent { terminal: TerminalId(1) },
+            app("a"),
+            Identity::PluginChild { id: PluginId("a".into()), project: None, child: ChildId(1) },
+        ];
+        for who in refused {
+            let c = caller(&s, who.clone());
+            // Each is somebody here (liveness passes), so the refusal below is the folders rule's.
+            assert!(not_refused(&crate::router(), &s, &c, "system.ping", json!({})), "{who:?} is nobody");
+            let err = r.dispatch(&s, &c, "folders.list", json!({"path": "/"})).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{who:?}");
+        }
+        // Every owner reaches it, and the daemon's handler answers from the disk.
+        let r = crate::router();
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("inside")).unwrap();
+        let path = format!("{}/", tmp.path().display());
+        for who in [owner(), Identity::LocalShell] {
+            let c = caller(&s, who.clone());
+            let answer = match r.handle(&s, &c, "folders.list", json!({"path": path}), Ask::default()).answer {
+                Answer::Now(answer) => answer,
+                Answer::Later { future, .. } => future.await.0,
+            };
+            assert_eq!(answer.unwrap(), json!({"folders": [format!("{path}inside")], "more": false}), "{who:?}");
+        }
     }
 
     #[tokio::test]
@@ -1021,6 +1155,27 @@ mod tests {
         }
     }
 
+    /// A backend's send types no line: `typed` is bad params, whatever its value, before anything is sent.
+    #[tokio::test]
+    async fn a_backend_s_send_carries_no_typed_line() {
+        let (s, mem) = plugin_world();
+        let rights = crate::access::Rights {
+            protocol: [agentloft_protocol::ProtocolRight::AgentsSend].into(),
+            ..Default::default()
+        };
+        mem.set_plugin(Arc::new(test_record("s", PluginScope::App, &["p1"], rights)));
+        let r = crate::router();
+        let c = caller(&s, app("s"));
+        for typed in [json!("go on"), json!(""), json!(3)] {
+            let err = r
+                .dispatch(&s, &c, "host.agents.send", json!({"terminal": 1, "text": "x", "typed": typed}))
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::BadParams, "{typed}");
+        }
+        let without = r.dispatch(&s, &c, "host.agents.send", json!({"terminal": 1, "text": "x"}));
+        assert!(without.is_ok(), "{without:?}");
+    }
+
     /// A program a plugin started reaches the plugin commands and liveness, nothing else.
     #[tokio::test]
     async fn a_plugin_child_reaches_only_commands() {
@@ -1124,6 +1279,41 @@ mod tests {
             f();
         }
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A method that answers either way: at once through `dispatch` and `handle` alike, later only through
+    /// `handle`, within its limit; a refusal of either kind is the call's answer, and the grant is checked first.
+    #[tokio::test]
+    async fn an_either_method_answers_now_or_later() {
+        let (s, _) = plugin_world();
+        let mut r: Router<State> = Router::default();
+        r.add_either::<Ping>(Limit::taking(15), |_, caller, _| match caller.connection.0 {
+            1 => Soon::Now(Ok(PingResult { protocol: 1 })),
+            2 => Soon::Now(Err(HandlerError::failed("no"))),
+            3 => Soon::Later(Box::new(|_, call| {
+                let deadline = call.deadline;
+                Box::pin(async move {
+                    assert!(deadline <= Instant::now() + Duration::from_secs(15));
+                    Ok(PingResult { protocol: 2 })
+                })
+            })),
+            _ => Soon::Later(Box::new(|_, _| Box::pin(async { Err(HandlerError::failed("later no")) }))),
+        });
+        let on = |n: u32| Caller::new(owner(), ConnectionId(n), caller(&s, owner()).outbox.clone());
+        assert_eq!(r.dispatch(&s, &on(1), "system.ping", json!({})).unwrap()["protocol"], 1);
+        assert_eq!(r.dispatch(&s, &on(2), "system.ping", json!({})).unwrap_err().message, "no");
+        assert_eq!(r.dispatch(&s, &on(3), "system.ping", json!({})).unwrap_err().code, ErrorCode::Failed);
+        assert!(matches!(r.handle(&s, &on(1), "system.ping", json!({}), Ask::default()).answer, Answer::Now(Ok(_))));
+        let Answer::Later { future, .. } = r.handle(&s, &on(3), "system.ping", json!({}), Ask::default()).answer else {
+            panic!("deferred")
+        };
+        assert_eq!(future.await.0.unwrap()["protocol"], 2);
+        let Answer::Later { future, .. } = r.handle(&s, &on(4), "system.ping", json!({}), Ask::default()).answer else {
+            panic!("deferred")
+        };
+        assert_eq!(future.await.0.unwrap_err().message, "later no");
+        let over = r.handle(&s, &on(3), "system.ping", json!({}), Ask { cause: None, timeout_ms: Some(60_001) });
+        assert!(matches!(over.answer, Answer::Now(Err(ref e)) if e.code == ErrorCode::BadParams));
     }
 
     /// A deferred method's `timeoutMs` may not pass its most; within it, it narrows the default.

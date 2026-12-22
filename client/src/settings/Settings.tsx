@@ -9,6 +9,7 @@ import { lastMainRoute, navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
+import { AgentsSection, AgentsTail } from '../agents/AgentsSection.tsx'
 import { Access } from './Access.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
@@ -32,7 +33,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits', 'Ask before closing a tab', 'Close button'],
   },
   {
     id: 'keyboard',
@@ -49,6 +50,14 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     finds: ['New tab menu entries', 'New tab starts', 'Switch to a tab I open'],
   },
   {
+    id: 'agents',
+    label: 'Agents',
+    icon: 'cpu',
+    render: ({ sub, from }) => <AgentsSection from={from} {...(sub ? { focus: sub } : {})} />,
+    finds: ['Agents', 'Check again', 'On here', 'Get more agents'],
+    tail: () => <AgentsTail />,
+  },
+  {
     id: 'access',
     label: 'Devices and guests',
     icon: 'users',
@@ -63,7 +72,7 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     finds: ['Installed plugins', 'Discover plugins', 'Add a plugin from a folder', 'Add a plugin from git', 'Updates'],
     tail: () => <UpdatesBadge />,
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project'] },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
 ]
 
 export function Settings({ section, sub }: { section: string | undefined; sub?: string | undefined }) {
@@ -104,16 +113,11 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
         <div className="nav-top">
           <b>Settings</b>
         </div>
-        <button type="button" className="back al-ghost" onClick={() => navigate(back)}>
+        {/* A long project name ends in an ellipsis; the whole of it stays the button's name, and its tooltip. */}
+        <button type="button" className="back al-ghost" title={from ? `Back to ${from.name}` : undefined} onClick={() => navigate(back)}>
           <Icon name="back" />
-          {from ? (
-            <>
-              <span className="pd" style={projectColour(from)} />
-              Back to {from.name}
-            </>
-          ) : (
-            'Back to projects'
-          )}
+          {from ? <span className="pd" style={projectColour(from)} /> : null}
+          <span className="bk">{from ? `Back to ${from.name}` : 'Back to projects'}</span>
           <kbd>Esc</kbd>
         </button>
         <div className="search">

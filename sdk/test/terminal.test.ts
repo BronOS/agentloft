@@ -18,6 +18,7 @@ import { Client, ProtocolError } from '../src/client.ts'
 import { bin } from './bins.ts'
 import { nextChunk, type Frame } from '../src/frames.ts'
 import { muteQueries } from '../src/mute-queries.ts'
+import { applySnapshot, type Writable } from '../src/xterm/apply.ts'
 import type { TerminalSizeData } from '../src/protocol.gen.ts'
 import { compareTerminals } from './fidelity/compare.ts'
 import { addProject, guestToken, ownerToken } from './sign-in.ts'
@@ -266,5 +267,48 @@ describe('several clients on one terminal', { timeout: 60_000 }, () => {
     await owner.call('terminal.close', { terminal: id })
     owner.close()
     stranger.close()
+  })
+})
+
+describe("the person's cursor blink", { timeout: 60_000 }, () => {
+  it("a tab whose program never sent ?12 blinks after attach when the setting is on; one that did keeps its own", async () => {
+    const owner = await Client.connect(url, tokens.owner)
+    /** Draws one terminal as the web client does: each snapshot starts from the setting (on). */
+    const watch = (id: number) => {
+      const seen = { term: xterm(80, 24), snapshots: 0, output: '' }
+      seen.term.options.cursorBlink = true
+      owner.onFrame((f) => {
+        if (f.terminal !== id) return
+        if (f.kind === 'snapshot') {
+          seen.snapshots++
+          applySnapshot(seen.term as unknown as Writable, f.cols, f.rows, f.bytes, true)
+        } else {
+          seen.term.write(f.bytes)
+          seen.output += new TextDecoder().decode(f.bytes)
+        }
+      })
+      return seen
+    }
+    const drawn = (t: Terminal) => new Promise<void>((r) => t.write('', r))
+
+    const plain = await open(owner, ['sh', '-c', 'printf ready; sleep 300'])
+    const a = watch(plain)
+    await owner.call('terminal.attach', { terminal: plain, cols: 80, rows: 24 })
+    await until('the snapshot', () => a.snapshots === 1)
+    await drawn(a.term)
+    assert.equal(a.term.options.cursorBlink, true, 'the setting stands after attach')
+
+    const own = await open(owner, ['sh', '-c', "printf '\\033[?12l'; printf ready; sleep 300"])
+    const b = watch(own)
+    await owner.call('terminal.attach', { terminal: own, cols: 80, rows: 24 })
+    await until('the program has run', () => b.snapshots === 1 && (b.output.includes('ready') || b.term.buffer.active.getLine(0)?.translateToString(true).includes('ready') === true))
+    // Attached again, the snapshot carries the program's own ?12l.
+    await owner.call('terminal.attach', { terminal: own, cols: 80, rows: 24 })
+    await until('a fresh snapshot', () => b.snapshots === 2)
+    await drawn(b.term)
+    assert.equal(b.term.options.cursorBlink, false, "the program's own ?12l")
+
+    for (const id of [plain, own]) await owner.call('terminal.close', { terminal: id })
+    owner.close()
   })
 })

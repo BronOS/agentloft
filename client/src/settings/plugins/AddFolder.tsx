@@ -12,7 +12,7 @@ export function AddFolder({
   api,
   onStaged,
   onClose,
-  choose = bridge ? () => bridge!.chooseFolder() : null,
+  choose = bridge ? () => bridge!.chooseFolder('plugin') : null,
 }: {
   api: PluginApi
   onStaged: (s: Staged) => void

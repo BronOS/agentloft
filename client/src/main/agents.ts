@@ -1,47 +1,87 @@
-// The agents the daemon offers, asked once per connection: a menu row names an entry's agent and model by their labels.
+// The agents the daemon offers, one list per session that every reader shares: asked on each new connection and kept
+// current by `agents.changed`. A menu row names an entry's agent and model by their labels; its state says whether it
+// can start.
 
 import type { AgentInfo, Launch } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState } from 'react'
-import { useApp } from '../context.ts'
+import { useContext, useSyncExternalStore } from 'react'
+import { App } from '../context.ts'
+import type { Session } from '../session/session.ts'
 
-const asked = new WeakMap<object, Promise<AgentInfo[]>>()
+type Client = NonNullable<Session['client']>
 
-/** The daemon's agents, or null until they arrive (and for a guest, who may not ask). Asked once connected: the window
- * may draw the last settings it knew before then. A failed ask is forgotten, so the next connection asks again. */
-export function useAgents(): AgentInfo[] | null {
-  const { session, model } = useApp()
-  const may = model.settings !== null
-  const [agents, setAgents] = useState<AgentInfo[] | null>(null)
-  useEffect(() => {
-    if (!may) return
-    let live = true
-    const ask = () => {
-      if (session.getView().status.kind !== 'live') return
-      let p = asked.get(session)
-      if (!p) {
-        p = session.call('agents.list', {}).then((r) => r.agents)
-        asked.set(session, p)
-        p.catch(() => asked.get(session) === p && asked.delete(session))
-      }
-      p.then(
-        (a) => live && setAgents(a),
+class AgentList {
+  agents: AgentInfo[] | null = null
+  #readers = new Set<() => void>()
+  #off: (() => void) | null = null
+  #session: Session
+
+  constructor(session: Session) {
+    this.#session = session
+  }
+
+  subscribe = (cb: () => void): (() => void) => {
+    this.#readers.add(cb)
+    if (!this.#off) this.#start()
+    return () => {
+      this.#readers.delete(cb)
+      if (!this.#readers.size) this.#stop()
+    }
+  }
+
+  get = (): AgentInfo[] | null => this.agents
+
+  #set(agents: AgentInfo[] | null) {
+    this.agents = agents
+    for (const cb of this.#readers) cb()
+  }
+
+  #start() {
+    let offEvents: (() => void) | null = null
+    const watch = (c: Client | null) => {
+      offEvents?.()
+      offEvents = null
+      if (!c) return
+      offEvents = c.on('agents.changed', (d) => this.#set(d.agents))
+      this.#session.call('agents.list', {}).then(
+        (r) => this.#session.client === c && this.#set(r.agents),
         () => {},
       )
     }
-    ask()
-    const off = session.subscribe(ask)
-    return () => {
-      live = false
-      off()
+    const offClient = this.#session.onClient(watch)
+    watch(this.#session.client)
+    this.#off = () => {
+      offClient()
+      offEvents?.()
     }
-  }, [session, may])
-  return agents
+  }
+
+  #stop() {
+    this.#off?.()
+    this.#off = null
+  }
 }
 
-/** An agent entry's mark: its agent's initial, as the mock-ups draw it. */
+const lists = new WeakMap<object, AgentList>()
+const NOBODY = { subscribe: () => () => {}, get: () => null }
+
+/** The daemon's agents, or null until they arrive (and for a guest, who may not ask). */
+export function useAgents(): AgentInfo[] | null {
+  // Outside the app (a part drawn on its own) there is no session to ask: nothing.
+  const app = useContext(App)
+  const may = !!app && app.model.settings !== null
+  let list = app ? lists.get(app.session) : undefined
+  if (app && may && !list) {
+    list = new AgentList(app.session)
+    lists.set(app.session, list)
+  }
+  const src = may && list ? list : NOBODY
+  return useSyncExternalStore(src.subscribe, src.get)
+}
+
+/** An agent entry's mark: its agent's own (Codex is X), or its initial until the agents are known. */
 export function agentGlyph(launch: Extract<Launch, { kind: 'agent' }>, agents: readonly AgentInfo[] | null): string {
-  const label = agents?.find((a) => a.id === launch.agent)?.label ?? launch.agent
-  return label.slice(0, 1).toUpperCase()
+  const agent = agents?.find((a) => a.id === launch.agent)
+  return agent?.mark || (agent?.label ?? launch.agent).slice(0, 1).toUpperCase()
 }
 
 /** An agent entry in a few words: its model's label, else (no model chosen) its agent's. */

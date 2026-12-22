@@ -25,8 +25,30 @@ import type {
 
 /** 1 MiB: the largest message, as JSON text in UTF-8. */
 export const MAX_MESSAGE = 1024 * 1024
+/** The most text `sendToAgent` takes, in bytes of UTF-8: what the daemon takes in one send. */
+export const MAX_SEND = 64 * 1024
+/** The most characters a typed line holds: the send gate's own cap. */
+export const MAX_TYPED = 200
+
+/**
+ * Why a typed line is one no agent takes, as the send gate's rules for every agent say, or null: one line, no
+ * control, separator or format character, no `@`, no leading space or core sign, at most 200 characters.
+ */
+function typedFault(typed: string): string | null {
+  if (typed === '') return 'the typed line is empty'
+  if ([...typed].length > MAX_TYPED) return 'the typed line is over 200 characters'
+  if (/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\p{Cf}]/u.test(typed)) return 'the typed line holds a control or format character'
+  if (typed.includes('@')) return 'the typed line holds an @'
+  if (/^[\s/!#&]/u.test(typed)) return 'the typed line starts with a space or a refused sign'
+  return null
+}
 const DEFAULT_TIMEOUT = 10_000
 const MAX_TIMEOUT = 60_000
+/**
+ * How long the window has to answer an act. Each may wait on the person (an open or a copy without their click asks
+ * first; a send waits for their Send or their closing the popover), so only a window that never answers runs it out.
+ */
+const ACT_TIMEOUT = 30 * 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
 /** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
@@ -89,7 +111,18 @@ type Outgoing =
   | { t: 'dirty'; dirty: boolean }
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
-  | { t: 'act'; id: number; act: { kind: 'open'; url: string } | { kind: 'copy'; text: string } }
+  | { t: 'act'; id: number; act: Act }
+  /**
+   * An act past its deadline: the window drops it (closes a Send to agent popover still open), so it never goes
+   * through after.
+   */
+  | { t: 'cancel'; id: number }
+
+/** What the window does for the page: open a link, copy text, or open the "Send to agent" popover. */
+type Act =
+  | { kind: 'open'; url: string }
+  | { kind: 'copy'; text: string }
+  | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
 
 class Listeners<T extends unknown[]> {
   #all: ((...args: T) => unknown)[] = []
@@ -346,12 +379,35 @@ export function createView(env: Env): View {
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
 
-  const act = (a: { kind: 'open'; url: string } | { kind: 'copy'; text: string }): Promise<void> => {
+  /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
+  const act = (a: Act): Promise<void> => {
+    const ms = ACT_TIMEOUT
     const id = nextId++
     return new Promise<void>((resolve, reject) => {
-      acts.set(id, { resolve, reject })
-      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+      const timer = setTimeout(() => {
         acts.delete(id)
+        // The page has said it failed: the window must not still do it.
+        out({ t: 'cancel', id }, 0).catch(() => {})
+        reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
+      }, ms)
+      // A deadline alone keeps nothing running (Node's timers can say so; a browser's need not).
+      ;(timer as { unref?: () => void }).unref?.()
+      const end = () => {
+        acts.delete(id)
+        clearTimeout(timer)
+      }
+      acts.set(id, {
+        resolve: () => {
+          end()
+          resolve()
+        },
+        reject: (e) => {
+          end()
+          reject(e)
+        },
+      })
+      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+        end()
         reject(e)
       })
     })
@@ -480,8 +536,32 @@ export function createView(env: Env): View {
         return putBlob(env.fetch, init!.blob, data, options)
       },
     },
-    sendToAgent(_options?: SendToAgentOptions) {
-      return Promise.reject(new AgentloftError('unavailable', 'sending to an agent comes in a later version', { reason: 'notBuilt' }))
+    sendToAgent(options?: SendToAgentOptions) {
+      const text = options?.text
+      const typed = options?.typed
+      const to = options?.to
+      if (text !== undefined && typeof text !== 'string') {
+        return Promise.reject(new AgentloftError('badParams', 'sendToAgent: text must be a string'))
+      }
+      if (text !== undefined && new TextEncoder().encode(text).length > MAX_SEND) {
+        return Promise.reject(new AgentloftError('limited', 'sendToAgent: at most 64 KiB of text', { reason: 'tooBig' }))
+      }
+      if (to !== undefined && !(Number.isSafeInteger(to) && to > 0)) {
+        return Promise.reject(new AgentloftError('badParams', "sendToAgent: to is an agent's terminal"))
+      }
+      if (typed !== undefined) {
+        if (typeof typed !== 'string') return Promise.reject(new AgentloftError('badParams', 'sendToAgent: typed must be a string'))
+        if (text === undefined) return Promise.reject(new AgentloftError('badParams', 'sendToAgent: a typed line goes with text'))
+        const fault = typedFault(typed)
+        if (fault !== null) return Promise.reject(new AgentloftError('badParams', `sendToAgent: ${fault}`))
+      }
+      // The window answers `done` on Send, or `done` with `cancelled` when the person closes the popover.
+      return act({
+        kind: 'sendToAgent',
+        ...(text === undefined ? {} : { text }),
+        ...(typed === undefined ? {} : { typed }),
+        ...(to === undefined ? {} : { to }),
+      })
     },
   }
 

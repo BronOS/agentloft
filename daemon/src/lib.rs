@@ -5,10 +5,12 @@
 //! The daemon is a library with a thin `main.rs`, so tests and tools can build it in process.
 
 pub mod access;
+pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod domain;
 pub mod environment;
+pub mod folders;
 pub mod handlers {
     pub mod access;
     pub mod agents;
@@ -76,6 +78,10 @@ pub struct Config {
     pub paths: bool,
     /// `--plugin-test`: absent, the runtime's own values.
     pub plugin_test: plugins::knobs::Knobs,
+    /// The daemon runs inside another program (a test) that also starts processes of its own, such as `aloft`
+    /// without a token: those are the person at a shell, not programs the daemon started. Off, a token-less process
+    /// with the daemon as an ancestor is nobody. Only code that calls [`run`] can set it; no argument does.
+    pub hosted: bool,
 }
 
 pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
@@ -123,7 +129,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Config { port, exit_with_stdin, limits, client_dir, paths, plugin_test })
+    Ok(Config { port, exit_with_stdin, limits, client_dir, paths, plugin_test, hosted: false })
 }
 
 /// What `--paths` prints: the data folder, the local socket and the port, as one JSON line. Nothing is opened,
@@ -144,6 +150,7 @@ pub fn router() -> Router<State> {
 pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     let mut r = Router::default();
     projects::register(&mut r);
+    folders::register(&mut r);
     handlers::state::register(&mut r);
     handlers::terminal::register(&mut r);
     handlers::client::register(&mut r);
@@ -312,16 +319,27 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
+    // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
+    if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
+        eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());
+    }
     // The stored tabs come back before anyone can connect: shells fresh, commands stopped, missing folders marked.
     let restored = state.restore().await;
     eprintln!(
-        "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder",
-        restored.started, restored.stopped, restored.missing
+        "agentloft-daemon: restored tabs: {} started, {} stopped, {} with a missing folder, {} agents to resume",
+        restored.started, restored.stopped, restored.missing, restored.resuming
     );
+    // After the restore: wiring sweeps the homes of tabs that are no longer kept.
+    state.wire_agents();
+    // The gate's ports before any agent reports: a report before the first send still reaches the terminal's line.
+    crate::handlers::agents::send::wire(&state);
 
-    let credentials = Arc::new(
-        auth::Credentials::new(local, domains.clone(), agents, links.tickets.clone()).with_clock(clock.clone()),
-    );
+    let mut credentials =
+        auth::Credentials::new(local, domains.clone(), agents, links.tickets.clone()).with_clock(clock.clone());
+    if config.hosted {
+        credentials = credentials.hosted();
+    }
+    let credentials = Arc::new(credentials);
     let stop = links.stop.clone();
     let daemon = Arc::new(
         server::Daemon::with(router, state.clone(), credentials, config.limits, open, domains.clone(), clock.clone())
@@ -347,6 +365,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     socket.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
     let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
     servers.spawn(server::serve_socket(socket, daemon.clone()));
+    tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
+    tokio::spawn(agents::start::after_listen(state.clone()));
     println!("listening 127.0.0.1:{}", loopback.port);
 
     let ending = tokio::select! {
@@ -388,6 +408,19 @@ mod tests {
         assert_eq!(parse_args(args(&[])).unwrap().limits, Limits::default());
         assert!(parse_args(args(&["--outbox-cap-bytes", "0"])).is_err());
         assert!(parse_args(args(&["--outbox-cap-bytes", "lots"])).is_err());
+    }
+
+    #[test]
+    fn no_argument_hosts_the_daemon() {
+        for debug in [false, true] {
+            assert!(!parse_args_for(args(&[]), debug).unwrap().hosted);
+            for flag in ["--hosted", "--hosted=true", "hosted"] {
+                assert!(parse_args_for(args(&[flag]), debug).is_err(), "{flag} (debug: {debug})");
+            }
+        }
+        let every =
+            args(&["--port", "0", "--exit-with-stdin", "--paths", "--plugin-test", "{}", "--client-dir", "/tmp"]);
+        assert!(!parse_args_for(every, true).unwrap().hosted, "every argument a debug build takes");
     }
 
     #[test]

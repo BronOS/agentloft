@@ -18,6 +18,48 @@ pub enum Backend {
     Stopped,
 }
 
+/// Where a view's notes go by default: what its header's send button sends to, and the line it types after them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SendTo {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub target: SendTarget,
+    /// The line the button's direct press types after the text, before its Enter (shown whole beside the button): one
+    /// line of at most 100 characters, no control or format character, no `@`, not starting with a space or a refused
+    /// sign. A press types exactly this line, or none when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed: Option<String>,
+}
+
+impl SendTo {
+    /// An agent's tab, with no line to type.
+    pub fn terminal(terminal: TerminalId) -> SendTo {
+        SendTo { target: SendTarget::Terminal(terminal), typed: None }
+    }
+
+    /// A new tab of an agent, with no line to type.
+    pub fn new_tab(agent: impl Into<String>, model: Option<String>) -> SendTo {
+        SendTo { target: SendTarget::NewTab { agent: agent.into(), model }, typed: None }
+    }
+}
+
+/// Which agent a view's send default names. @open
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SendTarget {
+    /// An agent's tab, by its terminal: the one the view was opened from.
+    Terminal(TerminalId),
+    /// A new tab of this agent (an adapter's agent id), in the view's project.
+    #[serde(rename_all = "camelCase")]
+    NewTab {
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        model: Option<String>,
+    },
+}
+
 /// A placement as clients draw it. Never carries the opener's `params`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +102,10 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub keys: Vec<String>,
+    /// Where its notes go by default: the owner's only (a guest's view never carries it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub send_to: Option<SendTo>,
 }
 
 // ---- owner side: the view channel ------------------------------------------------------------------------------
@@ -378,6 +424,7 @@ pub enum Focus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct HostViewsOpenParams {
     pub view: String,
     pub host: ViewHost,
@@ -408,6 +455,10 @@ pub struct HostViewsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub overlay: Option<OverlayData>,
+    /// Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub send_to: Option<SendTo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -455,6 +506,7 @@ method!(
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct HostViewsSetParams {
     pub placement: PlacementId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,9 +519,13 @@ pub struct HostViewsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub meta: Option<String>,
+    /// Where the view's notes go by default; `null` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "super::host::double_option")]
+    #[ts(optional, as = "Option<Option<SendTo>>")]
+    pub send_to: Option<Option<SendTo>>,
 }
 
-method!(HostViewsSet, "host.views.set", "Set a placement's title, badge or meta line.", PluginSelf, HostViewsSetParams => Empty, |p| {
+method!(HostViewsSet, "host.views.set", "Set a placement's title, badge, meta line or send default.", PluginSelf, HostViewsSetParams => Empty, |p| {
     Target::View(p.placement)
 });
 
@@ -721,4 +777,54 @@ pub struct PluginKey {
     pub plugin: PluginId,
     pub action: String,
     pub shortcut: Shortcut,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both defaults keep their shape on the wire, a new tab's model only when given.
+    #[test]
+    fn send_to_round_trips() {
+        let cases = [
+            (SendTo::terminal(TerminalId(7)), serde_json::json!({"terminal": 7})),
+            (SendTo::new_tab("qa", Some("m".into())), serde_json::json!({"newTab": {"agent": "qa", "model": "m"}})),
+            (SendTo::new_tab("qa", None), serde_json::json!({"newTab": {"agent": "qa"}})),
+            (
+                SendTo { typed: Some("please".into()), ..SendTo::terminal(TerminalId(7)) },
+                serde_json::json!({"terminal": 7, "typed": "please"}),
+            ),
+            (
+                SendTo { typed: Some("please".into()), ..SendTo::new_tab("qa", None) },
+                serde_json::json!({"newTab": {"agent": "qa"}, "typed": "please"}),
+            ),
+        ];
+        for (to, wire) in cases {
+            assert_eq!(serde_json::to_value(&to).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<SendTo>(wire).unwrap(), to);
+        }
+    }
+
+    /// A set leaves the default as it is when the field is absent, clears it on `null`, and sets it on a value.
+    #[test]
+    fn a_set_keeps_absent_and_null_apart() {
+        let parse = |s: &str| serde_json::from_str::<HostViewsSetParams>(s).unwrap().send_to;
+        assert_eq!(parse(r#"{"placement":1}"#), None);
+        assert_eq!(parse(r#"{"placement":1,"sendTo":null}"#), Some(None));
+        let to = SendTo::terminal(TerminalId(2));
+        assert_eq!(parse(r#"{"placement":1,"sendTo":{"terminal":2}}"#), Some(Some(to.clone())));
+        let back = |send_to| {
+            serde_json::to_value(HostViewsSetParams {
+                placement: PlacementId(1),
+                title: None,
+                badge: None,
+                meta: None,
+                send_to,
+            })
+            .unwrap()
+        };
+        assert_eq!(back(None), serde_json::json!({"placement": 1}));
+        assert_eq!(back(Some(None)), serde_json::json!({"placement": 1, "sendTo": null}));
+        assert_eq!(back(Some(Some(to))), serde_json::json!({"placement": 1, "sendTo": {"terminal": 2}}));
+    }
 }

@@ -34,6 +34,7 @@ export function sessionApi(session: Connected): PluginApi {
     connected(session).then(() => session.call(method, params))
   return {
     list: () => c('plugin.list', {}),
+    bundled: async () => (await c('plugin.bundled', {})).plugins,
     link: (path) => c('plugin.link', { path }),
     stage: (source) => c('plugin.stage', { source }),
     approve: (p) => c('plugin.approve', p),

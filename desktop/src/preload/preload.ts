@@ -40,17 +40,21 @@ contextBridge.exposeInMainWorld('agentloft', {
   ticket: () => call('ticket'),
   confirmWiden: (what: unknown) => call('confirmWiden', what),
   // Whether this comes from a click or a key: main opens no window for a script on its own.
-  openProject: (id: unknown) => call('openProject', id, navigator.userActivation.isActive),
+  openProject: (id: unknown, terminal?: unknown) => call('openProject', id, navigator.userActivation.isActive, terminal ?? null),
   openWindow: (id: unknown) => call('openWindow', id, navigator.userActivation.isActive),
   // Only during a click or a key press: a script cannot open links by itself.
   openLink: (url: unknown) =>
     navigator.userActivation.isActive ? call('openLink', url) : Promise.reject(new Error('a link opens only on a click')),
   windows: () => call('windows'),
   onWindows: listen('agentloft:windows'),
+  onShow: listen('agentloft:show'),
+  onProjectClosed: listen('agentloft:projectClosed'),
   quit: () => call('quit'),
   onCommand: listen('agentloft:command'),
   loginItem: () => call('loginItem'),
   setLoginItem: (on: unknown) => call('setLoginItem', on),
-  chooseFolder: () => call('chooseFolder', navigator.userActivation.isActive),
+  chooseFolder: (purpose: unknown) => call('chooseFolder', navigator.userActivation.isActive, purpose),
   lastPress: () => call('lastPress'),
+  fullScreen: () => call('fullScreen'),
+  onFullScreen: listen('agentloft:fullScreen'),
 })

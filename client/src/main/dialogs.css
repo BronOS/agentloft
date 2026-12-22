@@ -1,0 +1,62 @@
+/* The folder field of Open a project: the path, and in the desktop app the system's folder picker beside it. */
+.pathpick {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.folderfield {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.folderfield > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* The folders under what is typed, in the dialog's flow (its body scrolls, so a floating list would be cut off). */
+.folderlist {
+  border: 1px solid var(--al-border-strong);
+  border-radius: var(--al-radius-m);
+  background: var(--al-bg-menu);
+  padding: 4px;
+}
+.folderlist ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-block-size: calc(8 * 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.folderlist [role='option'] {
+  display: flex;
+  align-items: center;
+  min-block-size: 28px;
+  padding: 0 9px;
+  border-radius: calc(var(--al-radius-m) - 3px);
+  font-family: var(--al-font-mono);
+  font-size: var(--al-text-s);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.folderlist [role='option']:hover {
+  background: color-mix(in srgb, var(--al-fg) 5%, transparent);
+}
+.folderlist [role='option'][aria-selected='true'] {
+  background: var(--al-accent-soft);
+}
+@media (forced-colors: active) {
+  .folderlist [role='option'][aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.folderlist .more {
+  margin: 4px 9px 2px;
+  font-size: var(--al-text-s);
+  color: var(--al-fg-subtle);
+}

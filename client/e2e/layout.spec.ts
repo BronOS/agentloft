@@ -28,27 +28,41 @@ for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2,
   test.describe(`at ${scale}x, ${colorScheme}`, () => {
     test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })
 
-    test('one bar: the project, the tabs, + and the buttons share one middle, their text one baseline', async ({ page }) => {
+    test('two rows: the project, Share and the panel buttons share the title row’s middle; the tabs and + the tab row’s', async ({ page }) => {
       await signIn(page, daemon)
       const bar = (await page.getByRole('banner').boundingBox())!
+      const title = (await page.locator('.titlerow').boundingBox())!
+      const row = (await page.locator('.tabline').boundingBox())!
       const tabs = page.getByRole('tablist', { name: 'Tabs' })
       await expect(tabs.getByRole('tab')).toHaveCount(1)
-      for (const [what, el] of [
-        ['the project', page.getByRole('button', { name: /^Project:/ })],
-        ['the tab', tabs.getByRole('tab').first()],
-        ['+', page.getByRole('button', { name: 'New tab' })],
-        ['Share', page.getByRole('button', { name: 'Share' })],
-        ['the bottom panel button', page.getByRole('button', { name: 'Bottom panel', exact: true })],
-      ] as const) {
-        const box = (await el.boundingBox())!
-        expect(box.y, `${what} is inside the bar`).toBeGreaterThanOrEqual(bar.y)
-        expect(box.y + box.height, `${what} is inside the bar`).toBeLessThanOrEqual(bar.y + bar.height)
-        expect(Math.abs(middle(box) - middle(bar)), `${what} is on the bar's middle`).toBeLessThanOrEqual(1)
+      // The title row on top, the tab row right under it, both the bar's width.
+      expect(title.y).toBe(bar.y)
+      expect(Math.abs(row.y - (title.y + title.height))).toBeLessThanOrEqual(1)
+      expect(Math.abs(row.y + row.height - (bar.y + bar.height))).toBeLessThanOrEqual(1)
+      const rows = [
+        [title, [
+          ['the project', page.getByRole('button', { name: /^Project:/ })],
+          ['Share', page.getByRole('button', { name: 'Share' })],
+          ['the bottom panel button', page.getByRole('button', { name: 'Bottom panel', exact: true })],
+        ]],
+        [row, [
+          ['the tab', tabs.getByRole('tab').first()],
+          ['+', page.getByRole('button', { name: 'New tab' })],
+        ]],
+      ] as const
+      for (const [box0, items] of rows) {
+        for (const [what, el] of items) {
+          const box = (await el.boundingBox())!
+          expect(box.y, `${what} is inside its row`).toBeGreaterThanOrEqual(box0.y)
+          expect(box.y + box.height, `${what} is inside its row`).toBeLessThanOrEqual(box0.y + box0.height)
+          // The tab row keeps 2 px under its tabs for the raised tab's shadow.
+          expect(Math.abs(middle(box) - middle(box0)), `${what} is on its row's middle`).toBeLessThanOrEqual(box0 === row ? 1.5 : 1)
+        }
       }
+      // The project's name and Share's label share one baseline.
       const name = await line(page, '.proj .name')
-      const label = await line(page, '.tab .lbl')
-      expect(Math.abs(name.baseline - label.baseline)).toBeLessThanOrEqual(1)
-      expect(Math.abs(name.middle - label.middle)).toBeLessThanOrEqual(1)
+      const share = await line(page, '.titlerow .tb.wide-only')
+      expect(Math.abs(name.middle - share.middle)).toBeLessThanOrEqual(1)
       // Nothing in the bar is cut or wraps: the project's name stays whole.
       const cut = await page.locator('.proj .name').evaluate((el) => {
         const range = document.createRange()

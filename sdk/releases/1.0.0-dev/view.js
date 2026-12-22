@@ -114,8 +114,19 @@ function apply(root, theme) {
 
 // view/src/channel.ts
 var MAX_MESSAGE = 1024 * 1024;
+var MAX_SEND = 64 * 1024;
+var MAX_TYPED = 200;
+function typedFault(typed) {
+  if (typed === "") return "the typed line is empty";
+  if ([...typed].length > MAX_TYPED) return "the typed line is over 200 characters";
+  if (/[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\p{Cf}]/u.test(typed)) return "the typed line holds a control or format character";
+  if (typed.includes("@")) return "the typed line holds an @";
+  if (/^[\s/!#&]/u.test(typed)) return "the typed line starts with a space or a refused sign";
+  return null;
+}
 var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
+var ACT_TIMEOUT = 30 * 6e4;
 var EARLY_MESSAGES = 256;
 var MAX_HEIGHT = 1e5;
 var Listeners = class {
@@ -356,11 +367,32 @@ function createView(env) {
     if (declared !== void 0) keyHandlers.emit(declared, e);
   });
   const act = (a) => {
+    const ms = ACT_TIMEOUT;
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      acts.set(id, { resolve, reject });
-      out({ t: "act", id, act: a }, 0).catch((e) => {
+      const timer = setTimeout(() => {
         acts.delete(id);
+        out({ t: "cancel", id }, 0).catch(() => {
+        });
+        reject(new AgentloftError("timeout", `${a.kind} had no answer in ${ms} ms`));
+      }, ms);
+      timer.unref?.();
+      const end = () => {
+        acts.delete(id);
+        clearTimeout(timer);
+      };
+      acts.set(id, {
+        resolve: () => {
+          end();
+          resolve();
+        },
+        reject: (e) => {
+          end();
+          reject(e);
+        }
+      });
+      out({ t: "act", id, act: a }, 0).catch((e) => {
+        end();
         reject(e);
       });
     });
@@ -483,8 +515,31 @@ function createView(env) {
         return putBlob(env.fetch, init.blob, data, options);
       }
     },
-    sendToAgent(_options) {
-      return Promise.reject(new AgentloftError("unavailable", "sending to an agent comes in a later version", { reason: "notBuilt" }));
+    sendToAgent(options) {
+      const text = options?.text;
+      const typed = options?.typed;
+      const to = options?.to;
+      if (text !== void 0 && typeof text !== "string") {
+        return Promise.reject(new AgentloftError("badParams", "sendToAgent: text must be a string"));
+      }
+      if (text !== void 0 && new TextEncoder().encode(text).length > MAX_SEND) {
+        return Promise.reject(new AgentloftError("limited", "sendToAgent: at most 64 KiB of text", { reason: "tooBig" }));
+      }
+      if (to !== void 0 && !(Number.isSafeInteger(to) && to > 0)) {
+        return Promise.reject(new AgentloftError("badParams", "sendToAgent: to is an agent's terminal"));
+      }
+      if (typed !== void 0) {
+        if (typeof typed !== "string") return Promise.reject(new AgentloftError("badParams", "sendToAgent: typed must be a string"));
+        if (text === void 0) return Promise.reject(new AgentloftError("badParams", "sendToAgent: a typed line goes with text"));
+        const fault = typedFault(typed);
+        if (fault !== null) return Promise.reject(new AgentloftError("badParams", `sendToAgent: ${fault}`));
+      }
+      return act({
+        kind: "sendToAgent",
+        ...text === void 0 ? {} : { text },
+        ...typed === void 0 ? {} : { typed },
+        ...to === void 0 ? {} : { to }
+      });
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");

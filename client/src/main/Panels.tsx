@@ -14,14 +14,17 @@ import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import { ViewHost } from '../plugins/ViewHost.tsx'
 import { TerminalView } from '../terminal/TerminalView.tsx'
-import { Icon, KindMark, Status } from '../ui/kit.tsx'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
+import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
+import { agentGlyph, useAgents } from './agents.ts'
 import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { dock, DOCK_ICON, DOCKS, ViewItems, ViewMark } from './TabMenu.tsx'
-import { tabStatus, viewName } from './tabs.ts'
+import { viewName } from './tabs.ts'
+import { TabMarks } from './TabMarks.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
@@ -230,7 +233,6 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                   )
                 }
                 const t = d.tab
-                const st = tabStatus(t)
                 return (
                   <span className="dtab" role="presentation" key={d.key}>
                     <button
@@ -255,7 +257,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                         }
                       }}
                     >
-                      {st ? <Status st={st.st} label={st.label} /> : <KindMark kind={t.kind} />}
+                      <TabMarks tab={t} />
                       {t.title}
                     </button>
                     <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>
@@ -286,17 +288,22 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           {sel?.view !== undefined ? (
             <ViewHost placement={sel.view} closable={false} />
           ) : sel?.tab ? (
-            <TerminalView
-              key={sel.tab.terminal}
-              session={session}
-              tab={sel.tab}
-              owner
-              look={look}
-              settings={model.settings}
-              folder={project?.folder ?? null}
-              active
-              onClose={(t) => actions.close([t.terminal])}
-            />
+            <>
+              {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
+              <TerminalView
+                // One view while the person goes from tab to tab, as the centre's lone tab has: a view made anew would
+                // drop the focus until it is drawn, and keys typed meanwhile would reach nothing.
+                key="terminal"
+                session={session}
+                tab={sel.tab}
+                owner
+                look={look}
+                settings={model.settings}
+                folder={project?.folder ?? null}
+                active
+                onClose={(t) => actions.close([t.terminal])}
+              />
+            </>
           ) : (
             <Empty side={side} />
           )}
@@ -339,6 +346,7 @@ function Empty({ side }: { side: Side }) {
   const { model } = useApp()
   const { project, actions } = useWin()
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
+  const agents = useAgents()
   return (
     <div className="pempty">
       <b>The {side} panel is empty</b>
@@ -365,9 +373,9 @@ function Empty({ side }: { side: Side }) {
               })
             }
           >
-            <KindMark kind={e.launch.kind === 'shell' ? 'shell' : 'command'} />
+            {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
             <span className="al-lbl">{e.label}</span>
-            <span className="al-hint">{launchHint(e.launch)}</span>
+            <span className="al-hint">{launchHint(e.launch, agents, e.label)}</span>
           </MenuItem>
         ))}
       </Menu>

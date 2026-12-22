@@ -30,9 +30,12 @@ vt100 = "0.18.1"
 semver = "1.0.28"
 chacha20poly1305 = "0.11.0"
 notify = "9"
+toml_edit = "0.25"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 
 [dev-dependencies]
 proptest = "1"
+# Only to check the gate's table of Unicode format characters against Unicode's own.
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-gencat"] }
 tempfile = "3"
 tokio = { version = "1.54.2", features = ["test-util"] }

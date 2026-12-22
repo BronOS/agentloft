@@ -217,3 +217,88 @@ async fn an_open_without_a_gesture_does_not_focus() {
     let reveal = (3, Effect::Reveal { target: RevealTarget::Placement(PlacementId(9)) });
     assert_eq!(*sent.0.lock().unwrap(), vec![reveal.clone(), reveal]);
 }
+
+/// A send default is checked when it is set: the plugin holds `agents.send`; a tab must be an agent tab in the view's
+/// project; a new tab's agent must be offered there, its ids within bounds.
+#[test]
+fn a_send_default_names_only_what_its_plugin_may_send_to() {
+    use agentloft_protocol::{ErrorCode, SendTo, TerminalId};
+
+    use super::check_send_to;
+    let p1 = ProjectId("p1".into());
+    let agent_tab = |t: TerminalId| match t.0 {
+        1 => Some(ProjectId("p1".into())),
+        2 => Some(ProjectId("p2".into())),
+        _ => None,
+    };
+    let offered = |a: &str| a == "qa";
+    let listed = |_: &str, m: &str| m == "qa-model-b" || m == "default";
+    let tab = |n| SendTo::terminal(TerminalId(n));
+    let new = |a: &str, m: Option<&str>| SendTo::new_tab(a, m.map(String::from));
+    let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered, listed);
+    let typed = |to: SendTo, line: &str| SendTo { typed: Some(line.into()), ..to };
+    let line = "These are my notes on the reply above; please address each one.";
+    for ok in [
+        tab(1),
+        new("qa", None),
+        new("qa", Some("qa-model-b")),
+        new("qa", Some("default")),
+        typed(tab(1), line),
+        typed(new("qa", None), line),
+        typed(tab(1), &"x".repeat(100)),
+    ] {
+        assert!(check(&ok, true).is_ok(), "{ok:?}");
+    }
+    let long = "q".repeat(129);
+    let refused = [
+        (tab(1), false, "agents.send"),
+        (new("qa", None), false, "agents.send"),
+        (tab(2), true, "not an agent tab"),
+        (tab(3), true, "not an agent tab"),
+        (new("other", None), true, "no adapter"),
+        (new("", None), true, "1 to 128"),
+        (new(&long, None), true, "1 to 128"),
+        (new("qa", Some("")), true, "1 to 128"),
+        (new("qa", Some(&long)), true, "1 to 128"),
+        (new("qa", Some("qa-model-z")), true, "does not list the model"),
+        (typed(tab(1), ""), true, "typed line is empty"),
+        (typed(tab(1), "/compact"), true, "typed line starts with"),
+        (typed(new("qa", None), "see @x"), true, "typed line holds an @"),
+        (typed(tab(1), "two\nlines"), true, "typed line holds a control"),
+        (typed(tab(1), &"x".repeat(201)), true, "typed line is over 200"),
+        (typed(tab(1), &"x".repeat(101)), true, "line is over 100"),
+        (typed(new("qa", None), &"é".repeat(101)), true, "line is over 100"),
+    ];
+    for (to, may, why) in refused {
+        let e = check(&to, may).expect_err(why);
+        assert_eq!(e.code, ErrorCode::BadParams, "{to:?}");
+        assert!(e.message.contains(why), "{to:?}: {}", e.message);
+    }
+}
+
+/// Through the router, a send default is refused before the view opens: without the right, naming a tab that is no
+/// agent's, or an agent nobody offers.
+#[tokio::test]
+async fn host_views_open_checks_the_send_default_first() {
+    use agentloft_protocol::{ErrorCode, ProtocolRight};
+
+    use crate::handlers::plugin::files::tests::{rig_with, rights};
+    let open = |send_to: Value| json!({"view": "panel", "host": "tab", "sendTo": send_to});
+    let plain = rig_with(Default::default(), rights());
+    let e = plain.call("host.views.open", open(json!({"newTab": {"agent": "qa"}}))).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::BadParams);
+    assert!(e.message.contains("agents.send"), "{}", e.message);
+
+    let mut may = rights();
+    may.protocol.insert(ProtocolRight::AgentsSend);
+    let r = rig_with(Default::default(), may);
+    for (to, why) in [(json!({"terminal": 99}), "not an agent tab"), (json!({"newTab": {"agent": "qa"}}), "no adapter")]
+    {
+        let e = r.call("host.views.open", open(to.clone())).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BadParams, "{to}");
+        assert!(e.message.contains(why), "{to}: {}", e.message);
+    }
+    // Without a default, nothing is checked here: the open goes on to the views (not built in this rig).
+    let e = r.call("host.views.open", json!({"view": "panel", "host": "tab"})).await.unwrap_err();
+    assert_ne!(e.code, ErrorCode::BadParams, "{e:?}");
+}

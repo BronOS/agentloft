@@ -82,6 +82,14 @@ impl PtyProcess for NativeProcess {
         Arc::new(SessionKill(self.session))
     }
 
+    fn pid(&self) -> Option<u32> {
+        u32::try_from(self.session).ok()
+    }
+
+    fn tty_name(&self) -> Option<std::path::PathBuf> {
+        self.master.tty_name()
+    }
+
     fn waiter(&mut self) -> Waiter {
         let child = self.child.take();
         Box::new(move || {
@@ -131,6 +139,29 @@ impl Kill for SessionKill {
         }
         Ok(())
     }
+}
+
+/// Ends a session this process did not start in this run (a program an earlier daemon left running): SIGHUP to
+/// every process of the session `session` leads, then SIGKILL to what is left after `grace`. Answers whether
+/// nothing of it is left. Never the daemon's own session, nor a session id that cannot be a program's.
+pub fn kill_session(session: i32, grace: Duration) -> bool {
+    // SAFETY: getsid(0) only reads this process's session id.
+    if session <= 1 || session == unsafe { libc::getsid(0) } {
+        return false;
+    }
+    signal_session(session, libc::SIGHUP);
+    let deadline = Instant::now() + grace;
+    while !members(session).is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !members(session).is_empty() {
+        signal_session(session, libc::SIGKILL);
+        let gone = Instant::now() + KILL_WAIT;
+        while !members(session).is_empty() && Instant::now() < gone {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    members(session).is_empty()
 }
 
 fn signal_session(session: i32, signal: i32) {

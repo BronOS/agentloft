@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
-import { openChannel, type Act, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -21,7 +21,7 @@ export interface Attached {
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
    * the client's own reading of the person's click. */
-  act(act: Act, gesture: boolean): Promise<void>
+  act(act: EffectAct, gesture: boolean): Promise<void>
   shown(shown: boolean): void
   /** The page went to another address. */
   left(): void
@@ -63,6 +63,10 @@ export interface ViewFrameProps {
   onLog?: () => void
   /** A guest's view: no effects at all. */
   guest?: boolean
+  /** The page asks to send a text to an agent: the window shows its popover, and the page hears how it ended (null:
+   * sent). The page's `to` only preselects an agent there. */
+  /** `signal` aborts when the page gives up on the ask: the window takes it back. */
+  onSendToAgent?: (ask: { text?: string; to?: number }, signal: AbortSignal) => Promise<{ code: string; reason?: string } | null>
   handle?: (h: FrameHandle | null) => void
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
@@ -141,6 +145,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       if (e.target !== el) spent = false
     }
     document.addEventListener('focusin', onFocusIn, true)
+    /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
+    const asks = new Map<number, AbortController>()
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
@@ -185,9 +191,33 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             spent = true
             q.onChord?.(m.chord)
             return
+          case 'refused':
+            ch.send({ t: 'done', id: m.id, error: m.error })
+            return
+          case 'cancel':
+            // Past its deadline the page has said the act failed: the window must not still do it. Only an ask to
+            // send to an agent can still be open here (its popover waits for the person). A link or a copy is done
+            // once the daemon answers it; a notice that asks the person about one is the daemon's effect, which the
+            // page's act does not wait for, and no page's deadline closes it.
+            asks.get(m.id)?.abort()
+            asks.delete(m.id)
+            return
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
+            if (m.act.kind === 'sendToAgent') {
+              // Not an effect the daemon rules on: core's popover asks the person, who picks the agent and sends.
+              const { kind: _, ...ask } = m.act
+              if (!q.onSendToAgent) return answer({ code: 'unavailable', reason: 'notBuilt' })
+              const ac = new AbortController()
+              asks.set(m.id, ac)
+              const end = () => void (asks.get(m.id) === ac && asks.delete(m.id))
+              q.onSendToAgent(ask, ac.signal).then(
+                (e) => (end(), answer(e)),
+                () => (end(), answer({ code: 'cancelled' })),
+              )
+              return
+            }
             // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
             // click, and the window acts or asks there. The page hears the daemon's answer.
             attached.act(m.act, gesture).then(

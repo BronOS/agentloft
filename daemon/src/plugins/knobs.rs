@@ -31,6 +31,25 @@ pub struct Knobs {
     pub ping_ms: Option<u32>,
     /// How long a started backend has to call `host.ready`.
     pub ready_ms: Option<u32>,
+    /// How long an agent may say nothing after its start before its status is unknown.
+    pub no_status_ms: Option<u32>,
+    /// A hook's deadline.
+    pub hook_ms: Option<u32>,
+    /// Where bundled plugins are looked for (absolute); absent, none in a test daemon.
+    pub bundled_roots: Option<Vec<std::path::PathBuf>>,
+    /// The PATH an agent's program is found on, in place of the login shell's.
+    pub login_path: Option<String>,
+    /// How long an earlier run's program is waited for after it is killed, before a resume.
+    pub kill_wait_ms: Option<u32>,
+    /// An adapter's `trusted` deadline.
+    pub trusted_ms: Option<u32>,
+    /// An adapter's `launch` and `resume` deadline.
+    pub launch_ms: Option<u32>,
+    /// How many texts one plugin may send a minute.
+    pub sends_per_minute: Option<u32>,
+    /// The flag was given: a test daemon, which sees no bundled plugin it did not name.
+    #[serde(skip)]
+    pub given: bool,
 }
 
 impl Knobs {
@@ -47,7 +66,8 @@ impl Knobs {
 
     /// Reads the flag's value: JSON, every field known; `denoPath` absolute.
     pub fn parse(json: &str) -> Result<Knobs, String> {
-        let knobs: Knobs = serde_json::from_str(json).map_err(|e| format!("--plugin-test: {e}"))?;
+        let mut knobs: Knobs = serde_json::from_str(json).map_err(|e| format!("--plugin-test: {e}"))?;
+        knobs.given = true;
         if knobs.deno_path.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("--plugin-test: denoPath must be absolute".into());
         }
@@ -69,9 +89,11 @@ mod tests {
     fn every_knob_reads_and_nothing_else() {
         let all = r#"{"idleMs":1,"backoffMs":[1,2,3],"stopGraceMs":1,"timerMinSeconds":1,"netAllow":["127.0.0.1:9"],
             "indexUrl":"http://127.0.0.1:9/i","denoPath":"/x/deno","heapMb":64,"silenceMs":1,"pingMs":1,"readyMs":1,
-            "netNames":{"provider.test:443":"127.0.0.1:5000"}}"#;
+            "netNames":{"provider.test:443":"127.0.0.1:5000"},"noStatusMs":1,"hookMs":1,"bundledRoots":["/b"],
+            "loginPath":"/usr/bin","killWaitMs":1,"trustedMs":1,"launchMs":1,"sendsPerMinute":2}"#;
         let k = Knobs::parse(all).unwrap();
         assert_eq!(k.backoff_ms, Some([1, 2, 3]));
+        assert_eq!((k.sends_per_minute, k.bundled_roots.as_deref()), (Some(2), Some(&["/b".into()][..])));
         assert!(Knobs::parse(r#"{"idle":1}"#).is_err(), "an unknown knob");
         assert!(Knobs::parse(r#"{"denoPath":"deno"}"#).is_err(), "a relative Deno");
         assert_eq!(k.names()[&("provider.test".into(), 443)], "127.0.0.1:5000".parse().unwrap());
@@ -79,6 +101,6 @@ mod tests {
             let one = format!(r#"{{"netNames":{{"{key}":"127.0.0.1:5000"}}}}"#);
             assert!(Knobs::parse(&one).is_err(), "{key}");
         }
-        assert_eq!(Knobs::parse("{}").unwrap(), Knobs::default());
+        assert_eq!(Knobs::parse("{}").unwrap(), Knobs { given: true, ..Knobs::default() });
     }
 }

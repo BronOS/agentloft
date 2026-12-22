@@ -164,6 +164,411 @@
         }
       }
     },
+    "AdapterLaunch": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "argv": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        },
+        "env": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Readonly<Record<string, string>>"
+        },
+        "homeFiles": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "readonly HomeFile[]"
+        },
+        "quietUntilPrompt": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "sessionId": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "AgentAdapter": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "detect": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "Detected | Promise<Detected>"
+            }
+          ]
+        },
+        "latestReply": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "input: ReplyInput",
+                  "type": "ReplyInput",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "LatestReply | null | Promise<LatestReply | null>"
+            }
+          ]
+        },
+        "launch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "input: LaunchInput",
+                  "type": "LaunchInput",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "AdapterLaunch | Promise<AdapterLaunch>"
+            }
+          ]
+        },
+        "onHook": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "input: HookInput",
+                  "type": "HookInput",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "HookAnswer | Promise<HookAnswer>"
+            }
+          ]
+        },
+        "resume": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "input: ResumeInput",
+                  "type": "ResumeInput",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "AdapterLaunch | Promise<AdapterLaunch>"
+            }
+          ]
+        },
+        "trusted": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "folder: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "boolean | Promise<boolean>"
+            }
+          ]
+        }
+      }
+    },
+    "AgentChoice": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "label": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "AgentInfo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "agent": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "isolated": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "label": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "mark": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "model": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "name": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "queued": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "status": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "AgentStatus"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "AgentKind": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "checkedAt": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "efforts": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly AgentChoice[]"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "isolated": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "label": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "mark": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "models": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly AgentModel[]"
+        },
+        "note": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "plugin": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PluginId"
+        },
+        "refuses": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        },
+        "replies": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "state": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "AgentState"
+        },
+        "version": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "AgentModel": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "efforts": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "readonly AgentChoice[]"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "label": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "AgentOpenOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "agent": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "model": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "name": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "place": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "TerminalPlace"
+        }
+      }
+    },
     "AgentPrincipal": {
       "kind": "interface",
       "typeParams": "",
@@ -183,6 +588,34 @@
           "type": "TerminalId"
         }
       }
+    },
+    "AgentState": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"ready\" | \"notInstalled\" | \"notSignedIn\" | \"notApproved\" | \"failed\" | \"checking\"",
+      "union": [
+        "\"ready\"",
+        "\"notInstalled\"",
+        "\"notSignedIn\"",
+        "\"notApproved\"",
+        "\"failed\"",
+        "\"checking\""
+      ],
+      "open": true
+    },
+    "AgentStatus": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"starting\" | \"busy\" | \"waiting\" | \"needsYou\" | \"exited\" | \"unknown\"",
+      "union": [
+        "\"starting\"",
+        "\"busy\"",
+        "\"waiting\"",
+        "\"needsYou\"",
+        "\"exited\"",
+        "\"unknown\""
+      ],
+      "open": true
     },
     "AgentloftError": {
       "kind": "class",
@@ -278,7 +711,158 @@
       "typeParams": "",
       "extends": [],
       "input": false,
-      "members": {}
+      "members": {
+        "kinds": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<AgentKind[]>"
+            }
+          ]
+        },
+        "latestReply": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "terminal: TerminalId",
+                  "type": "TerminalId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<LatestReply | null>"
+            }
+          ]
+        },
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<AgentInfo[]>"
+            }
+          ]
+        },
+        "onSendOutcome": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (outcome: SendOutcome) => void",
+                  "type": "(outcome: SendOutcome) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options: AgentOpenOptions",
+                  "type": "AgentOpenOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<TerminalHandle>"
+            }
+          ]
+        },
+        "send": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "terminal: TerminalId",
+                  "type": "TerminalId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<SendHandle>"
+            }
+          ]
+        },
+        "watch": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (agents: readonly AgentInfo[]) => void",
+                  "type": "(agents: readonly AgentInfo[]) => void",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Registration>"
+            }
+          ]
+        }
+      }
     },
     "AuthorizeOptions": {
       "kind": "interface",
@@ -641,6 +1225,32 @@
         }
       }
     },
+    "ComposeNotesInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "about": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "intro": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "notes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly Note[]"
+        }
+      }
+    },
     "Ctx": {
       "kind": "interface",
       "typeParams": "",
@@ -821,6 +1431,69 @@
           "type": "Views"
         }
       }
+    },
+    "Detected": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "efforts": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly AgentChoice[]"
+        },
+        "installed": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "models": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly AgentModel[]"
+        },
+        "note": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "signedIn": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "unusable": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "version": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "DropReason": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"closed\" | \"cleared\" | \"cancelled\" | \"adapterOff\" | \"senderGone\"",
+      "union": [
+        "\"closed\"",
+        "\"cleared\"",
+        "\"cancelled\"",
+        "\"adapterOff\"",
+        "\"senderGone\""
+      ],
+      "open": true
     },
     "Editor": {
       "kind": "interface",
@@ -1596,6 +2269,96 @@
         }
       }
     },
+    "HomeFile": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "HookAnswer": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "sessionId": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "status": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "\"busy\" | \"waiting\" | \"needsYou\""
+        },
+        "title": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "HookInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "cut": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "event": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "payload": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Json"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "sessionId": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
+    },
     "InstanceId": {
       "kind": "type",
       "typeParams": "",
@@ -1627,6 +2390,94 @@
         "\"HUP\""
       ],
       "open": true
+    },
+    "LatestReply": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "at": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "markdown": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "turnId": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "LaunchInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "folder": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "home": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "hook": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly string[]"
+        },
+        "isolated": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "model": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "skills": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
     },
     "Lifecycle": {
       "kind": "interface",
@@ -1861,6 +2712,26 @@
               "returns": "Promise<Fetched>"
             }
           ]
+        }
+      }
+    },
+    "Note": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "quote": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
         }
       }
     },
@@ -2140,6 +3011,12 @@
               "returns": "void | Promise<void>"
             }
           ]
+        },
+        "agent": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "AgentAdapter"
         },
         "check": {
           "kind": "method",
@@ -2563,6 +3440,42 @@
         }
       }
     },
+    "ReplyInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "sessionId": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        }
+      }
+    },
+    "ResumeInput": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "LaunchInput"
+      ],
+      "input": false,
+      "members": {
+        "sessionId": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
     "RevealOptions": {
       "kind": "interface",
       "typeParams": "",
@@ -2678,6 +3591,44 @@
         }
       }
     },
+    "SendHandle": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "cancel": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "outcome": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<SendOutcome>"
+        }
+      }
+    },
     "SendOutcome": {
       "kind": "interface",
       "typeParams": "",
@@ -2698,9 +3649,27 @@
         },
         "placement": {
           "kind": "property",
-          "optional": false,
+          "optional": true,
           "readonly": true,
           "type": "PlacementId"
+        },
+        "reason": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "SendRefusal | DropReason"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "TerminalId"
+        },
+        "view": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
         }
       }
     },
@@ -2714,6 +3683,38 @@
         "\"refused\""
       ],
       "open": true
+    },
+    "SendRefusal": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"notAnAgent\" | \"prefix\" | \"control\" | \"limited\"",
+      "union": [
+        "\"notAnAgent\"",
+        "\"prefix\"",
+        "\"control\"",
+        "\"limited\""
+      ],
+      "open": true
+    },
+    "SendTextAnswer": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "typed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        }
+      }
     },
     "SendTextRequest": {
       "kind": "interface",
@@ -2740,6 +3741,12 @@
           "type": "PlacementId"
         }
       }
+    },
+    "SendTo": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "({ readonly terminal: TerminalId } | { readonly newTab: { readonly agent: string; readonly model?: string } }) & { readonly typed?: string }",
+      "open": false
     },
     "ServiceAvailability": {
       "kind": "interface",
@@ -4108,6 +5115,30 @@
             }
           ]
         },
+        "setSendTo": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "to: SendTo | null",
+                  "type": "SendTo | null",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "setTitle": {
           "kind": "method",
           "optional": false,
@@ -4275,6 +5306,12 @@
           "readonly": true,
           "type": "Json"
         },
+        "sendTo": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "SendTo"
+        },
         "size": {
           "kind": "property",
           "optional": true,
@@ -4415,8 +5452,8 @@
                   "rest": false
                 },
                 {
-                  "text": "handler: (request: SendTextRequest) => string | Promise<string>",
-                  "type": "(request: SendTextRequest) => string | Promise<string>",
+                  "text": "handler: (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>",
+                  "type": "(request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>",
                   "optional": false,
                   "rest": false
                 }
@@ -4500,6 +5537,23 @@
           "type": "boolean"
         }
       }
+    },
+    "composeNotes": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "input: ComposeNotesInput",
+              "type": "ComposeNotesInput",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string"
+        }
+      ]
     },
     "definePlugin": {
       "kind": "function",
@@ -4855,6 +5909,18 @@
       "input": true,
       "members": {
         "text": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "to": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "typed": {
           "kind": "property",
           "optional": true,
           "readonly": true,

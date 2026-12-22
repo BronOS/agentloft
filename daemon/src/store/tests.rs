@@ -125,7 +125,7 @@ fn the_schema_refuses_what_it_must() {
         ),
         (
             "an unknown kind",
-            "INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (1, 'p_one', 'agent', '{}', 0)",
+            "INSERT INTO terminals (id, project_id, kind, opened_by, created_at) VALUES (1, 'p_one', 'robot', '{}', 0)",
         ),
         (
             "a command without argv",

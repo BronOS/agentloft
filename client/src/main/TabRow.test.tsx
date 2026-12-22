@@ -10,6 +10,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from './actions.ts'
 import { ProjectMenu } from './ProjectMenu.tsx'
 import { TabRow } from './TabRow.tsx'
+import { Bar } from './Bar.tsx'
 
 afterEach(cleanup)
 // happy-dom has no popovers: open and close them by an attribute, with the toggle event a menu listens for.
@@ -129,6 +130,18 @@ async function openDropdown(bridge: Bridge | null) {
   await act(() => Promise.resolve())
 }
 
+describe('a tab another agent opened', () => {
+  it('its tooltip names the tab it was opened from; a tab the person opened says nothing of it', () => {
+    const agent = { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'waiting' as const, isolated: false, queued: 0, freshOffer: false }
+    const lead = tab(1, 'lead', { kind: 'agent', agent })
+    const opened = tab(2, 'reviewer', { kind: 'agent', agent: { ...agent, name: 'reviewer', openedBy: 1 } })
+    const w = window(layoutOf(pane(1), pane(2)), [lead, opened], { start: 1 })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs: [lead, opened] })
+    expect(screen.getByRole('tab', { name: /reviewer/ }).title).toContain('reviewer · agent. Opened by the agent in lead.')
+    expect(screen.getByRole('tab', { name: /lead/ }).title).not.toContain('Opened by')
+  })
+})
+
 describe('Split ›', () => {
   it('brings a plugin view beside the terminal, as it brings another terminal', async () => {
     const moved: unknown[] = []
@@ -147,6 +160,32 @@ describe('Split ›', () => {
     renderInApp(w.wrap(<TabRow />), { projects, tabs })
     fireEvent.contextMenu(screen.getByRole('tab', { name: /^lead \+ Pad/ }))
     expect(screen.getByText('◫ Split “lead + Pad”')).toBeTruthy()
+  })
+})
+
+describe('the bar', () => {
+  it('two rows: the project, Share and the panels above, the tabs and + below', () => {
+    const w = window(layoutOf(pane(1), pane(4)), tabs, { start: 1 })
+    const { container } = renderInApp(w.wrap(<Bar />), { projects, tabs })
+    const title = container.querySelector<HTMLElement>('.bar > .titlerow')!
+    const below = container.querySelector<HTMLElement>('.bar > .titlerow + .tabline')!
+    expect(title.querySelector('.proj')).toBeTruthy()
+    expect([...title.querySelectorAll('button')].some((b) => b.textContent === 'Share')).toBe(true)
+    expect(title.querySelector('[role="tab"], .plus')).toBeNull()
+    expect(below.querySelectorAll('[role="tab"]').length).toBe(2)
+    expect(below.querySelector('.plus')).toBeTruthy()
+    // Nothing of the title row is left in the tab row.
+    expect(below.querySelector('.proj')).toBeNull()
+  })
+
+  it('a guest’s bar: the project and its chip above, the shared tabs below; no +, no Share', () => {
+    const w = window(layoutOf(pane(1)), tabs, { start: 1, guest: true })
+    const { container } = renderInApp(w.wrap(<Bar />), { projects, tabs })
+    const title = container.querySelector<HTMLElement>('.titlerow')!
+    expect(title.textContent).toContain('Guest · read only')
+    expect([...title.querySelectorAll('button')].some((b) => b.textContent === 'Share')).toBe(false)
+    expect(container.querySelectorAll('.tabline [role="tab"]').length).toBe(1)
+    expect(container.querySelector('.tabline .plus')).toBeNull()
   })
 })
 

@@ -26,20 +26,37 @@ export function Dialog({
     if (!d) return
     if (open && !d.open) {
       d.showModal()
-      // The first field takes focus, not the close button (a space typed there would close the dialog).
-      d.querySelector<HTMLElement>('[data-autofocus], .al-dialog-body :is(input, select, textarea):not([disabled])')?.focus()
+      // The control marked for it takes focus, else the first field; never the close button (a space typed there would
+      // close the dialog).
+      const first = d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>('.al-dialog-body :is(input, select, textarea):not([disabled])')
+      first?.focus()
     }
     if (!open && d.open) d.close()
   }, [open])
   useEffect(() => {
-    // A click on the backdrop closes it, for browsers without `closedby`; Esc is the keyboard's way, the dialog's own.
+    // A click on the backdrop closes it, for browsers without `closedby` (Safari); Esc is the keyboard's way, the
+    // dialog's own. Where `closedby` works, the browser does it alone.
     const d = ref.current
-    if (!d) return
-    const onClick = (e: MouseEvent) => {
-      if (e.target === d) d.close()
+    if (!d || 'closedBy' in HTMLDialogElement.prototype) return
+    // Outside the dialog's box: a click on its own padding targets the dialog too.
+    const outside = (e: MouseEvent) => {
+      const r = d.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
     }
+    // Only a press that began there too: one that began inside and ended outside (the content moved under it, or the
+    // pointer did) clicks on the dialog itself, as the element both ends share.
+    let fromBackdrop = false
+    const onDown = (e: PointerEvent) => void (fromBackdrop = e.target === d && outside(e))
+    const onClick = (e: MouseEvent) => {
+      if (e.target === d && fromBackdrop && outside(e)) d.close()
+      fromBackdrop = false
+    }
+    d.addEventListener('pointerdown', onDown)
     d.addEventListener('click', onClick)
-    return () => d.removeEventListener('click', onClick)
+    return () => {
+      d.removeEventListener('pointerdown', onDown)
+      d.removeEventListener('click', onClick)
+    }
   }, [])
   return (
     <dialog

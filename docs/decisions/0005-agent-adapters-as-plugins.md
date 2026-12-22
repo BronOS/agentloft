@@ -1,6 +1,7 @@
 # 0005. Agent adapters are plugins
 
-Status: accepted (2026-12-15, brainstorm)
+Status: accepted (2026-12-15, brainstorm). Refined by ADR 0033: no `setup` call (core builds the skill folders and
+every adapter home), the shapes of the adapter API, and the draft bit of ADR 0036 in place of `typed`.
 
 ## Context
 The core is terminal-first: it must not name a specific agent. An adapter starts and resumes an agent, wires its

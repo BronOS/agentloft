@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annotate and Send to — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* Annotate and Send to. Two parts, drawn by two owners:
+   - core: the overlay's frame, its "Send to ‹target› ▾" split button (a press there is the person's own), and the
+     picker under ▾: core's Send to agent popover with the open agent tabs and a "New tab" row per agent;
+   - the plugin: its page (the reply or a mail), the selection menu, the note box, the notes drawer, and the text the
+     notes make. Every plugin can use the same core part; the plugin only says which target is the default. */
+body { overflow: hidden; }
+.win { height: calc(100vh - var(--review-h)); display: grid; grid-template-rows: var(--al-bar-h) minmax(0, 1fr); background: var(--al-bg-bar); }
+.bar { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
+.bar .proj { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; margin-right: 6px; }
+.bar .proj .pd { width: 10px; height: 10px; border-radius: 3px; background: #4f7cc2; }
+.bar .tb { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.bar .tb[aria-current='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.back { margin: 0 8px 8px; border-radius: var(--al-radius-l); background: var(--al-term-bg); padding: 12px 14px; font: 12.5px/1.55 var(--al-font-mono); color: var(--al-term-fg); overflow: hidden; }
+
+/* The view overlay: core's frame. Its header names the plugin first, then the page's title and meta, then core's
+   buttons, ✕ last (README: plugin views). */
+/* Opened without a modal here so the review strip stays usable; the app's overlay is modal. */
+.scrim { position: fixed; inset: var(--review-h) 0 0 0; background: rgb(0 0 0 / .42); z-index: 9; }
+dialog.ovl { position: fixed; z-index: 10; --pct: 88; padding: 0; margin: auto; inset: var(--review-h) 0 0 0; width: calc(100vw * var(--pct) / 100); height: calc((100vh - var(--review-h)) * var(--pct) / 100); max-width: none; max-height: none; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); box-shadow: 0 24px 64px var(--al-shadow); }
+dialog.ovl[open] { display: flex; flex-direction: column; }
+dialog.ovl:focus { outline: none; }
+dialog.ovl::backdrop { background: rgb(0 0 0 / .42); }
+.fh { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding-inline: 12px 6px; background: var(--al-bg-menu); border-bottom: 1px solid var(--al-border); border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; }
+.fh .pl { display: inline-flex; align-items: center; gap: 6px; color: var(--al-fg-muted); font-size: var(--al-text-s); white-space: nowrap; }
+.fh .pl svg.al-i { width: 14px; height: 14px; }
+.fh .sep { width: 1px; height: 16px; background: var(--al-border-strong); }
+.fh .ti { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fh .mt { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+.fh .core { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.fh .fx { width: 28px; height: 28px; }
+
+/* Core's split button: the main part sends to the default at once, ▾ opens the picker. */
+.splitb { display: inline-flex; align-items: stretch; height: 28px; border-radius: var(--al-radius-m); }
+.splitb button { height: 28px; border-radius: 0; }
+.splitb .main { border-radius: var(--al-radius-m) 0 0 var(--al-radius-m); padding-inline: 10px 12px; gap: 6px; max-width: 34ch; }
+.splitb .main .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.splitb .main .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.splitb .more svg.al-i { width: 14px; height: 14px; }
+.splitb .main[aria-disabled='true'] { opacity: .55; cursor: default; }
+/* Core: the line a press types, declared by the view with its send default, beside Send to: whole, never cut, in at
+   most two lines (a declared line is at most 100 characters); the header's other words give way first. A view that
+   declares none shows none, and a press then types none. */
+.sendwith { max-width: 52ch; font-size: var(--al-text-s); line-height: 13px; color: var(--al-fg-subtle); text-wrap: balance; }
+
+/* The plugin's page (a frame in the app; drawn inline here). Its own header row, the document, its drawer. */
+.vbody { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; transition: grid-template-columns .16s ease-out; }
+.vbody[data-drawer='open'] { grid-template-columns: minmax(0, 1fr) min(360px, 42%); }
+@media (prefers-reduced-motion: reduce) { .vbody { transition: none; } }
+.doc { overflow: auto; position: relative; }
+.phead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 20px; background: color-mix(in srgb, var(--al-bg) 92%, transparent); backdrop-filter: blur(6px); border-bottom: 1px solid var(--al-border); }
+.phead .hint { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.phead .notes-btn { margin-left: auto; }
+.notes-btn[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+article { max-width: 720px; margin: 0 auto; padding: 18px 24px 80px; line-height: 1.6; }
+article h2 { font-size: var(--al-text-l); margin: 18px 0 6px; }
+article p, article li { color: var(--al-fg); }
+article code { font-family: var(--al-font-mono); font-size: .9em; padding: 1px 5px; border-radius: 4px; background: var(--al-surface-3); }
+article pre { font-family: var(--al-font-mono); font-size: 12.5px; padding: 10px 12px; border-radius: var(--al-radius-m); background: var(--al-surface-3); overflow: auto; }
+article .meta { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.mailhead { display: grid; gap: 2px; padding-bottom: 12px; border-bottom: 1px solid var(--al-border); margin-bottom: 8px; }
+.mailhead h1 { font-size: 18px; margin: 0 0 6px; }
+.mailhead span { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+/* A noted passage: a mark (it means something: the person chose it), its number after it, not colour alone. */
+mark.nt { background: var(--al-accent-soft); color: inherit; border-bottom: 2px solid var(--al-accent); border-radius: 2px; padding: 0 1px; cursor: pointer; }
+mark.nt sup { font-size: 10px; font-weight: 700; color: var(--al-accent); margin-left: 2px; }
+mark.nt.flash { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+
+/* The selection menu, above the selected text. It takes no focus; the person clicks one of its buttons. */
+.selmenu { position: absolute; z-index: 5; display: none; gap: 2px; padding: 3px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); }
+.selmenu[data-open] { display: inline-flex; }
+.selmenu button { height: 26px; gap: 5px; font-size: var(--al-text-s); }
+.selmenu svg.al-i { width: 13px; height: 13px; }
+
+/* The note box, under the passage. */
+.notebox { position: absolute; z-index: 5; display: none; width: min(380px, calc(100% - 32px)); padding: 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 12px 32px var(--al-shadow); }
+.notebox[data-open] { display: grid; gap: 8px; }
+.notebox .q { margin: 0; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); max-height: 3.2em; overflow: hidden; }
+.notebox textarea, .drawer textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; }
+.notebox .row { display: flex; align-items: center; gap: 8px; }
+.notebox .row .k { flex: 1; color: var(--al-fg-subtle); font-size: 11.5px; }
+
+/* The notes drawer: beside the document, never over it. */
+.drawer { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--al-border); background: var(--al-bg-bar); overflow: hidden; }
+.vbody:not([data-drawer='open']) .drawer { visibility: hidden; }
+.drawer .dh { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; }
+.drawer .dh b { flex: 1; }
+.drawer .dh .fx { width: 26px; height: 26px; }
+.drawer .cards { flex: 1; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 0 12px 12px; }
+.card { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
+.card .top { display: flex; align-items: center; gap: 6px; }
+.card .n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; background: var(--al-accent-soft); color: var(--al-accent); }
+.card .by { flex: 1; color: var(--al-fg-subtle); font-size: 11.5px; }
+.card .q { margin: 0; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); cursor: pointer; }
+.card .q.whole { border-left-color: var(--al-border-strong); font-style: italic; }
+.card p.t { margin: 0; white-space: pre-wrap; }
+.card .fx { width: 24px; height: 24px; }
+.drawer .foot { display: grid; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); }
+.drawer .foot .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.drawer .foot small { color: var(--al-fg-subtle); }
+.empty { color: var(--al-fg-subtle); font-size: var(--al-text-s); padding: 4px 2px; }
+
+/* Core's picker: the Send to agent popover, under ▾. The text is read-only; the targets are a radio list. */
+.pick { width: min(420px, calc(100vw - 16px)); padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow), 0 2px 6px var(--al-shadow); }
+.pick:popover-open { display: flex; flex-direction: column; }
+@supports (position-area: block-end) {
+  .pick { inset: auto; margin: 0; position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline; margin-top: 6px; }
+}
+.pick .ph { padding: 12px 14px 0; }
+.pick h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; }
+.pick .ph p { margin: 2px 0 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.pick .txt { margin: 10px 14px 0; padding: 8px 10px; max-height: 9.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--al-font-mono); background: var(--al-surface-1); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.pick .len { margin: 4px 14px 0; font-size: 11.5px; color: var(--al-fg-subtle); }
+.pick .typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
+.pick .typed .cap { color: var(--al-fg-subtle); }
+.pick fieldset { margin: 10px 0 0; padding: 0 6px; border: 0; min-width: 0; }
+.pick legend { padding: 0 8px 4px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.pick .cap { padding: 8px 8px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.prow { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 32px; padding: 0 8px; border-radius: var(--al-radius-s); font-size: var(--al-text-s); cursor: pointer; }
+.prow input { margin: 0; accent-color: var(--al-accent); }
+.prow .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .t small { color: var(--al-fg-subtle); }
+.prow .w { font-size: 11.5px; color: var(--al-fg-subtle); white-space: nowrap; }
+.prow .dflt { font-size: 10.5px; padding: 0 6px; height: 17px; }
+@media (hover: hover) { .prow:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); } }
+.prow:has(input:checked) { background: var(--al-accent-soft); }
+.prow:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.prow .plus { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--al-fg-subtle); }
+.prow .plus svg.al-i { width: 12px; height: 12px; }
+.prow select { height: 24px; font-size: 11.5px; padding-block: 0; }
+.prow:not(:has(input:checked)) select { display: none; }
+.pick .pf { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--al-border); }
+.pick .send { position: relative; overflow: hidden; gap: 6px; }
+.pick .send.arming { opacity: .62; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .pick .send.arming::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, currentColor 24%, transparent); transform-origin: left; animation: arm 1s linear forwards; }
+}
+@keyframes arm { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.pick .out { margin: 12px 14px 0; display: grid; gap: 4px; }
+.pick .out b { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.pick .out p { margin: 0; font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.pick .out .ok { color: var(--al-status-waiting); display: inline-flex; }
+
+/* The notes on the right of the review strip: what each part is, for Oleg. */
+.legend-who { display: inline-flex; gap: 10px; font-size: 11.5px; }
+.legend-who i { font-style: normal; padding: 0 6px; border-radius: 8px; border: 1px dashed var(--al-border-strong); }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win">
+  <div class="bar" id="bar"></div>
+  <div class="back" id="back" aria-hidden="true"></div>
+</div>
+
+<div class="scrim" aria-hidden="true"></div>
+<dialog class="ovl" id="ovl" aria-labelledby="ovlT" tabindex="-1" autofocus>
+  <div class="fh">
+    <span class="pl" id="plName"></span><span class="sep" aria-hidden="true"></span>
+    <span class="ti" id="ovlT"></span><span class="mt" id="ovlMeta"></span>
+    <div class="core" role="toolbar" aria-label="Overlay">
+      <span class="sendwith" id="sendWith" role="note" aria-label="The line Send to types after the text" hidden></span>
+      <div class="splitb" role="group" aria-label="Send the notes">
+        <button type="button" class="al-primary main" id="sendMain"></button>
+        <button type="button" class="al-primary more" id="sendMore" popovertarget="pick" aria-label="Choose where to send" title="Choose where to send"></button>
+      </div>
+      <button type="button" class="al-ghost al-icon fx" aria-label="Close" title="Close (Esc)" id="ovlX"></button>
+    </div>
+  </div>
+  <div class="vbody" id="vbody" data-drawer="closed">
+    <div class="doc" id="doc">
+      <div class="phead"><span class="hint" id="hint"></span><button type="button" class="al-small al-ghost notes-btn" id="notesBtn" aria-pressed="false" aria-controls="drawer"></button></div>
+      <article id="art"></article>
+      <div class="selmenu" id="selmenu" role="group" aria-label="Selected passage"></div>
+      <div class="notebox" id="notebox" role="group" aria-label="New note"></div>
+    </div>
+    <aside class="drawer" id="drawer" aria-label="Notes"></aside>
+  </div>
+  <!-- Core's picker: inside the overlay's frame, as in the app. -->
+  <div class="pick" id="pick" popover role="dialog" aria-labelledby="pickT"></div>
+</dialog>
+
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, toast, reviewStrip, params, M } = UI
+
+// ── Made-up data ──
+const PROJECT = 'harbor-api'
+const TABS = [
+  { id: 't1', title: 'webhooks', agent: 'claude', st: 'waiting' },
+  { id: 't2', title: 'review', agent: 'codex', st: 'busy' },
+  { id: 't3', title: 'migrations', agent: 'claude', st: 'needs-you' },
+]
+const KINDS = [
+  { id: 'claude', models: ['Default model', 'claude-opus-5-5', 'claude-sonnet-5-5'] },
+  { id: 'codex', models: ['Default model', 'gpt-6.2-sol'] },
+]
+const WORDS = { waiting: 'waiting: goes in now', busy: 'working: goes in once it waits', 'needs-you': 'needs you: goes in after your answer' }
+const label = (k) => M.agents[k].label
+
+const REPLY = [
+  ['p', 'I reworked the retry path for outgoing webhooks. Summary of what changed:'],
+  ['h2', 'Retries'],
+  ['p', 'A failed delivery is retried with ', ['m', 1, 'exponential backoff from 2 s up to 10 minutes'], ', with full jitter so a burst of failures does not retry in lockstep. A 4xx other than 408 and 429 is not retried.'],
+  ['h2', 'Dead letters'],
+  ['p', 'After 8 attempts the job moves to ', ['c', 'webhook_dead_letters'], '. ', ['m', 2, 'The dead-letter table keeps failed jobs for 7 days'], ', then a nightly sweep deletes them.'],
+  ['pre', 'retry_delay(attempt) = min(2s * 2^attempt, 10m) * random(0, 1)'],
+  ['h2', 'Tests'],
+  ['p', 'I added tests for the backoff cap and the 4xx rule. All 214 tests pass. I did not touch the delivery worker\u2019s concurrency.'],
+  ['p.meta', 'Claude Code\u2019s latest reply, 14:32 \u00b7 the final message of its turn'],
+]
+const MAIL = [
+  ['mail'],
+  ['p', 'Hi all,'],
+  ['p', 'The deploy window for the payments release moves from Tuesday to ', ['m', 1, 'Thursday 06:00\u201308:00 UTC'], ', because the bank\u2019s maintenance overlaps Tuesday.'],
+  ['p', 'Before then we need the webhook retry change merged and ', ['m', 2, 'a runbook for turning retries off if the bank\u2019s endpoint flaps'], '. Please also check that the dead-letter sweep will not run during the window.'],
+  ['p', 'Thanks,', ['br'], 'Priya (ops)'],
+]
+const SC = {
+  reply: {
+    plugin: 'Latest reply', ic: 'note', title: 'webhooks \u00b7 Claude Code', meta: 'at 14:32', doc: REPLY,
+    hint: 'Select a passage to note it or send it.',
+    dflt: { tab: 't1' },
+    notes: [
+      { n: 1, quote: 'exponential backoff from 2 s up to 10 minutes', text: 'Cap it at 5 minutes: ops asked for that.' },
+      { n: 2, quote: 'The dead-letter table keeps failed jobs for 7 days', text: 'Is that enough over a long weekend? Make it 14.' },
+    ],
+    about: 'About: Claude Code\u2019s latest reply in the tab \u201cwebhooks\u201d',
+    intro: 'My notes on Claude Code\u2019s reply.',
+    typed: 'These are my notes on the reply above; please address each one.',
+    word: 'reply',
+  },
+  mail: {
+    plugin: 'Mail', ic: 'mail', title: 'Deploy window moved to Thursday', meta: 'ops-team \u00b7 09:12', doc: MAIL,
+    hint: 'Select a passage to note it or send it to an agent.',
+    dflt: { newTab: 'claude' },
+    notes: [
+      { n: 1, quote: 'Thursday 06:00\u201308:00 UTC', text: 'Check the release checklist against this window.' },
+      { n: 2, quote: 'a runbook for turning retries off if the bank\u2019s endpoint flaps', text: 'Draft this runbook in docs/runbooks/.' },
+    ],
+    about: 'About: the email \u201cDeploy window moved to Thursday\u201d from ops-team',
+    intro: 'My notes on an email.',
+    word: 'email',
+  },
+}
+
+// ── State ──
+const ST = { sc: params.get('sc') === 'mail' ? 'mail' : 'reply', drawer: params.get('drawer') === '1', gone: params.get('gone') === '1', notes: [], target: null, model: {} }
+const sc = () => SC[ST.sc]
+let nextN = 3
+
+// ── The window behind ──
+function drawWindow() {
+  const bar = document.getElementById('bar')
+  bar.replaceChildren(
+    h('span', { class: 'proj' }, h('span', { class: 'pd' }), PROJECT),
+    ...TABS.filter((t) => !(ST.gone && t.id === 't1')).map((t) => h('span', { class: 'tb', 'aria-current': t.id === 't1' && ST.sc === 'reply' ? 'true' : null }, status(t.st), agentMark(t.agent), t.title)),
+    ...(ST.sc === 'mail' ? [h('span', { class: 'tb', 'aria-current': 'true' }, icon('mail'), 'Inbox')] : [])
+  )
+  document.getElementById('back').textContent = ST.sc === 'mail' ? '' : '> make the webhook retries back off, and keep failed jobs somewhere\n\u25cf Done. I reworked the retry path for outgoing webhooks \u2026\n\n> '
+}
+
+// ── The plugin's page ──
+const art = document.getElementById('art')
+function inline(parts) {
+  return parts.map((x) => {
+    if (typeof x === 'string') return x
+    if (x[0] === 'm') return h('mark', { class: 'nt', 'data-n': x[1], title: `Note ${x[1]}`, onclick: () => openDrawer(x[1]) }, x[2], h('sup', {}, x[1]))
+    if (x[0] === 'c') return h('code', {}, x[1])
+    if (x[0] === 'br') return h('br')
+    return ''
+  })
+}
+function drawDoc() {
+  const s = sc()
+  art.replaceChildren(
+    ...s.doc.map(([tag, ...rest]) => {
+      if (tag === 'mail') return h('div', { class: 'mailhead' }, h('h1', {}, s.title), h('span', {}, 'From ops-team <ops@example.com> \u00b7 to platform@example.com'), h('span', {}, 'Wed 16 Dec, 09:12'))
+      if (tag === 'p.meta') return h('p', { class: 'meta' }, ...rest)
+      if (tag === 'pre') return h('pre', {}, rest[0])
+      return h(tag, {}, ...inline(rest))
+    })
+  )
+  // Notes the person removed lose their mark.
+  for (const m of art.querySelectorAll('mark.nt')) if (!ST.notes.some((n) => String(n.n) === m.dataset.n)) m.replaceWith(...[...m.childNodes].filter((c) => c.nodeName !== 'SUP'))
+  document.getElementById('hint').textContent = s.hint
+}
+
+// The selection menu: Note, and Send (a note first, then the picker).
+const selmenu = document.getElementById('selmenu')
+const notebox = document.getElementById('notebox')
+const doc = document.getElementById('doc')
+let sel = null
+selmenu.append(
+  h('button', { type: 'button', class: 'al-ghost', onclick: () => openNoteBox(false) }, icon('pen'), 'Note'),
+  h('button', { type: 'button', class: 'al-ghost', onclick: () => openNoteBox(true) }, icon('send'), 'Send\u2026')
+)
+function place(el, rect, below) {
+  const d = doc.getBoundingClientRect()
+  el.style.left = `${Math.max(12, Math.min(rect.left - d.left, d.width - el.offsetWidth - 12))}px`
+  el.style.top = below ? `${rect.bottom - d.top + doc.scrollTop + 8}px` : `${rect.top - d.top + doc.scrollTop - el.offsetHeight - 8}px`
+}
+function onSelect() {
+  const s = getSelection()
+  if (notebox.hasAttribute('data-open')) return
+  if (!s || s.isCollapsed || !art.contains(s.anchorNode) || !art.contains(s.focusNode) || !s.toString().trim()) { selmenu.removeAttribute('data-open'); return }
+  sel = { text: s.toString().replace(/\s+/g, ' ').trim(), rect: s.getRangeAt(0).getBoundingClientRect(), range: s.getRangeAt(0).cloneRange() }
+  selmenu.setAttribute('data-open', '')
+  place(selmenu, sel.rect, false)
+}
+art.addEventListener('mouseup', () => setTimeout(onSelect, 0))
+art.addEventListener('keyup', (e) => e.shiftKey && onSelect())
+document.addEventListener('selectionchange', () => { const s = getSelection(); if (s && s.isCollapsed && !notebox.hasAttribute('data-open')) selmenu.removeAttribute('data-open') })
+
+function openNoteBox(thenSend) {
+  if (!sel) return
+  selmenu.removeAttribute('data-open')
+  const ta = h('textarea', { 'aria-label': 'Your note', placeholder: thenSend ? `What should the agent do about this?` : 'Your note\u2026' })
+  const add = h('button', { type: 'button', class: 'al-primary al-small', disabled: true, onclick: () => commit() }, thenSend ? 'Add and send\u2026' : 'Add note')
+  const commit = () => {
+    const text = ta.value.trim()
+    if (!text) return
+    addNote(sel, text)
+    closeNoteBox()
+    if (thenSend) openPicker()
+    else say(`Note added \u00b7 it goes with Send`)
+  }
+  ta.addEventListener('input', () => (add.disabled = !ta.value.trim()))
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); commit() }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNoteBox() }
+  })
+  notebox.replaceChildren(
+    h('p', { class: 'q' }, `\u201c${sel.text.length > 160 ? sel.text.slice(0, 159) + '\u2026' : sel.text}\u201d`),
+    ta,
+    h('div', { class: 'row' }, h('span', { class: 'k' }, 'Enter adds \u00b7 Shift+Enter new line \u00b7 Esc cancels'), h('button', { type: 'button', class: 'al-ghost al-small', onclick: () => closeNoteBox() }, 'Cancel'), add)
+  )
+  notebox.setAttribute('data-open', '')
+  place(notebox, sel.rect, true)
+  ta.focus() // the person just clicked Note inside this page: the keys are already here
+}
+function closeNoteBox() { notebox.removeAttribute('data-open'); notebox.replaceChildren() }
+
+function unmark(n) { const m = art.querySelector(`mark.nt[data-n="${n}"]`); if (m) m.replaceWith(...[...m.childNodes].filter((c) => c.nodeName !== 'SUP')) }
+function addNote(s, text) {
+  const n = nextN++
+  ST.notes.push({ n, quote: s.text, text })
+  // Mark the passage (a mock: wrap the selection when it sits in one text node).
+  try { const m = h('mark', { class: 'nt', 'data-n': n, title: `Note ${n}`, onclick: () => openDrawer(n) }); s.range.surroundContents(m); m.append(h('sup', {}, n)) } catch { /* across elements: the card still quotes it */ }
+  getSelection().removeAllRanges()
+  drawDrawer()
+}
+
+// ── The drawer: the notes, and a note on the whole page at its foot ──
+const drawer = document.getElementById('drawer')
+const vbody = document.getElementById('vbody')
+const notesBtn = document.getElementById('notesBtn')
+function openDrawer(flash) {
+  ST.drawer = true
+  render()
+  if (flash) { const card = drawer.querySelector(`[data-card="${flash}"]`); card?.scrollIntoView({ block: 'nearest' }); flashMark(flash) }
+}
+function flashMark(n) { const m = art.querySelector(`mark.nt[data-n="${n}"]`); if (!m) return; m.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); m.classList.add('flash'); setTimeout(() => m.classList.remove('flash'), 900) }
+function drawDrawer() {
+  const s = sc()
+  // The marks' numbers follow the cards' order.
+  ST.notes.forEach((n, i) => { const sup = art.querySelector(`mark.nt[data-n="${n.n}"] sup`); if (sup) sup.textContent = String(i + 1) })
+  notesBtn.replaceChildren(icon('note'), ST.notes.length ? `Notes ${ST.notes.length}` : 'Notes')
+  notesBtn.setAttribute('aria-pressed', String(ST.drawer))
+  vbody.dataset.drawer = ST.drawer ? 'open' : 'closed'
+  const whole = h('textarea', { 'aria-label': `A note on the whole ${s.word}`, placeholder: `A note on the whole ${s.word}\u2026` })
+  const addWhole = h('button', { type: 'button', class: 'al-small', onclick: () => { if (!whole.value.trim()) return; ST.notes.push({ n: nextN++, quote: '', text: whole.value.trim() }); drawDrawer(); say('Note added \u00b7 it goes with Send') } }, 'Add note')
+  whole.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); addWhole.click() } })
+  drawer.replaceChildren(
+    h('div', { class: 'dh' }, h('b', {}, 'Notes'), h('button', { type: 'button', class: 'al-ghost al-icon fx', 'aria-label': 'Close notes', title: 'Close notes', onclick: () => { ST.drawer = false; render() } }, icon('close'))),
+    h('div', { class: 'cards' },
+      ST.notes.length ? ST.notes.map((n, i) => h('div', { class: 'card', 'data-card': n.n },
+        h('div', { class: 'top' }, h('span', { class: 'n' }, String(i + 1)), h('span', { class: 'by' }, 'You \u00b7 just now'),
+          h('button', { type: 'button', class: 'al-ghost al-icon fx', 'aria-label': `Remove note ${i + 1}`, title: 'Remove', onclick: () => { ST.notes = ST.notes.filter((x) => x !== n); unmark(n.n); drawDrawer() } }, icon('close'))),
+        n.quote ? h('p', { class: 'q', onclick: () => flashMark(n.n), title: 'Show the passage' }, `\u201c${n.quote}\u201d`) : h('p', { class: 'q whole' }, `On the whole ${s.word}`),
+        h('p', { class: 't' }, n.text)
+      )) : h('p', { class: 'empty' }, `No notes yet. Select a passage in the ${s.word} and pick Note, or write a note on the whole ${s.word} below.`)
+    ),
+    h('div', { class: 'foot' }, whole, h('div', { class: 'row' }, h('small', {}, 'The notes go with Send, then they are cleared.'), addWhole))
+  )
+}
+notesBtn.addEventListener('click', () => { ST.drawer = !ST.drawer; render() })
+
+// ── The text the notes make (the SDK's composeNotes: the same shape for every plugin) ──
+function composed() {
+  const s = sc()
+  const every = ST.notes.every((n) => n.quote)
+  const header = every ? 'Each note quotes the passage it is about.' : 'Notes that quote a passage are about that passage; the others are about the whole reply.'
+  const items = ST.notes.map((n, i) => {
+    const head = `${i + 1}. `
+    const pad = ' '.repeat(head.length)
+    const first = n.quote ? n.quote.split('\n').map((l) => (l ? `> ${l}` : '>')) : ['(whole reply)']
+    const said = n.text.split('\n')
+    return [head + first[0], ...first.slice(1).map((l) => pad + l), `${pad}Note: ${said[0]}`, ...said.slice(1).map((l) => `${pad}      ${l}`)].join('\n')
+  })
+  return `${s.about}\n\n${s.intro}\n${header}\n\n${items.join('\n')}`
+}
+
+// ── Core: the split button and the picker ──
+const sendMain = document.getElementById('sendMain')
+const sendMore = document.getElementById('sendMore')
+const pick = document.getElementById('pick')
+sendMore.append(icon('chev'))
+const tab = (id) => TABS.find((t) => t.id === id)
+function defaultTarget() {
+  const d = sc().dflt
+  if (d.tab && !ST.gone) return { tab: d.tab }
+  if (d.newTab) return { newTab: d.newTab }
+  return null // the default tab is gone: the main part opens the picker
+}
+function targetWords(t) {
+  if (!t) return 'Send to\u2026'
+  if (t.tab) return `Send to ${tab(t.tab).title}`
+  return `Send to a new ${label(t.newTab)} tab`
+}
+function drawSplit() {
+  const t = defaultTarget()
+  sendMain.replaceChildren(...[icon('send'), t?.tab ? agentMark(tab(t.tab).agent) : t?.newTab ? agentMark(t.newTab) : null, h('span', { class: 'lbl' }, targetWords(t))].filter(Boolean))
+  sendMain.title = t ? `${targetWords(t)} (the ${t.tab ? 'tab this reply came from' : 'default of this plugin'}); \u25be for another` : 'The tab this reply came from is closed: pick where to send'
+  sendMain.setAttribute('aria-disabled', String(!ST.notes.length))
+}
+sendMain.addEventListener('click', () => {
+  if (!ST.notes.length) { say(`Add a note first: select a passage in the ${sc().word}, or write one in Notes`); return }
+  const t = defaultTarget()
+  if (!t) { pick.showPopover({ source: sendMore }); return }
+  sent(t)
+})
+
+function openPicker() { pick.showPopover({ source: sendMore }) }
+pick.addEventListener('toggle', (e) => { if (e.newState === 'open') drawPick() })
+function drawPick() {
+  const s = sc()
+  const t = defaultTarget()
+  ST.target = ST.target || (t ? key(t) : null)
+  const open = TABS.filter((x) => !(ST.gone && x.id === 't1'))
+  const row = (k, kids, extra) => h('label', { class: 'prow' }, h('input', { type: 'radio', name: 'to', value: k, checked: ST.target === k, onchange: () => { ST.target = k; armSend() } }), ...kids, extra || h('span'))
+  const tabRows = open.map((x) => row(`tab:${x.id}`, [status(x.st), agentMark(x.agent), h('span', { class: 't' }, x.title, ' ', h('small', {}, label(x.agent)))], h('span', { class: 'w' }, t?.tab === x.id ? h('span', { class: 'al-chip dflt' }, 'this reply\u2019s tab') : WORDS[x.st])))
+  const newRows = KINDS.map((k) => row(`new:${k.id}`, [h('span', { class: 'plus', 'aria-hidden': 'true' }, icon('plus')), agentMark(k.id), h('span', { class: 't' }, `New ${label(k.id)} tab`)],
+    h('span', { class: 'w' }, t?.newTab === k.id ? h('span', { class: 'al-chip dflt' }, 'default') : null, h('select', { 'aria-label': `${label(k.id)} model`, onchange: (e) => (ST.model[k.id] = e.target.value) }, k.models.map((m) => h('option', { selected: ST.model[k.id] === m }, m))))))
+  const groups = t?.newTab
+    ? [h('div', { class: 'cap' }, `New tab in ${PROJECT}`), newRows, h('div', { class: 'cap' }, 'Or an open tab'), tabRows]
+    : [h('div', { class: 'cap' }, `Open in ${PROJECT}`), tabRows, h('div', { class: 'cap' }, 'Or a new tab'), newRows]
+  const send = h('button', { type: 'button', class: 'al-primary send' })
+  send.addEventListener('click', () => { const chosen = ST.target ? parse(ST.target) : null; if (send.getAttribute('aria-disabled') === 'true' || !chosen) return; pick.hidePopover(); sent(chosen) })
+  sendBtn = send
+  armSend(true)
+  const text = composed()
+  pick.replaceChildren(...[
+    h('div', { class: 'ph' }, h('h2', { id: 'pickT' }, 'Send to an agent'), h('p', {}, `${s.plugin} asks to send your ${ST.notes.length} note${ST.notes.length === 1 ? '' : 's'}. Nothing goes until you press Send.`)),
+    h('div', { class: 'txt', tabindex: '0', 'aria-label': 'The text that goes' }, text),
+    s.typed ? h('p', { class: 'typed' }, h('span', { class: 'cap' }, 'Typed after it, as your own words: '), h('q', {}, s.typed)) : null,
+    h('p', { class: 'len' }, `From ${s.plugin} \u00b7 ${text.length.toLocaleString()} characters, pasted`),
+    h('fieldset', {}, h('legend', { class: 'al-sr' }, 'To'), groups),
+    ST.gone && s.dflt.tab ? h('p', { class: 'len', style: { marginTop: '8px' } }, 'The tab this reply came from (webhooks) is closed: pick another, or start a new one.') : null,
+    h('div', { class: 'pf' }, h('button', { type: 'button', class: 'al-ghost', onclick: () => pick.hidePopover() }, 'Cancel'), send),
+  ].filter(Boolean))
+}
+// Send arms a second after the picker opens, and only once a target is chosen; choosing another updates its words.
+let sendBtn = null, armedAt = 0
+function armSend(fresh) {
+  const send = sendBtn
+  if (!send) return
+  const chosen = ST.target ? parse(ST.target) : null
+  send.replaceChildren(icon('send'), chosen ? targetWords(chosen) : 'Send')
+  if (fresh) armedAt = Date.now() + 1000
+  if (!chosen) { send.classList.remove('arming'); send.setAttribute('aria-disabled', 'true'); send.title = 'Pick where to send'; return }
+  const wait = armedAt - Date.now()
+  if (wait > 0) {
+    send.classList.add('arming'); send.setAttribute('aria-disabled', 'true'); send.title = 'Ready in a second'
+    clearTimeout(send._t); send._t = setTimeout(() => armSend(false), wait)
+  } else { send.classList.remove('arming'); send.removeAttribute('aria-disabled'); send.removeAttribute('title') }
+}
+const key = (t) => (t.tab ? `tab:${t.tab}` : `new:${t.newTab}`)
+const parse = (k) => (k.startsWith('tab:') ? { tab: k.slice(4) } : { newTab: k.slice(4) })
+
+// After a send core made: the outcome in the frame, the notes cleared on "delivered", the target tab selected.
+function sent(t) {
+  const words = t.tab ? (tab(t.tab).st === 'waiting' ? 'Delivered to' : 'Queued for') : 'Started a new tab and queued for'
+  const name = t.tab ? `${tab(t.tab).title} \u00b7 ${label(tab(t.tab).agent)}` : `${label(t.newTab)}${ST.model[t.newTab] && ST.model[t.newTab] !== 'Default model' ? ` (${ST.model[t.newTab]})` : ''}`
+  const after = t.tab && tab(t.tab).st === 'waiting' ? 'The notes are cleared. The overlay closes and the tab is shown.' : 'It goes in once the agent waits; the notes stay until then.'
+  toast(`${words} ${name}. ${after}`)
+  ST.target = null
+  if (t.tab && tab(t.tab).st === 'waiting') { ovl.close(); setTimeout(() => { ST.drawer = false; load(); ovl.show() }, 1600) }
+}
+
+// ── Messages from the page (a mock of its own status line) ──
+const say = (text) => toast(text)
+
+// ── Render ──
+function render() {
+  const s = sc()
+  document.getElementById('plName').replaceChildren(icon(s.ic), s.plugin)
+  document.getElementById('ovlT').textContent = s.title
+  document.getElementById('ovlMeta').textContent = s.meta
+  const sw = document.getElementById('sendWith')
+  sw.hidden = !s.typed
+  if (s.typed) sw.textContent = `Sends with: \u201c${s.typed}\u201d`
+  drawWindow()
+  drawDrawer()
+  drawSplit()
+}
+function load() {
+  ST.notes = sc().notes.map((n) => ({ ...n }))
+  nextN = 3
+  ST.target = null
+  drawDoc()
+  render()
+}
+const ovl = document.getElementById('ovl')
+const ovlX = document.getElementById('ovlX')
+ovlX.append(icon('close'))
+ovlX.addEventListener('click', () => { ovl.close(); setTimeout(() => ovl.show(), 600); toast('Closed. Your notes are kept for this reply until you send them.') })
+// Esc: the page uses it first (the note box, then the selection menu); otherwise the overlay closes (view.onEscape).
+ovl.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || pick.matches(':popover-open')) return
+  if (notebox.hasAttribute('data-open')) closeNoteBox()
+  else if (selmenu.hasAttribute('data-open')) selmenu.removeAttribute('data-open')
+  else ovlX.click()
+})
+
+// ── Review strip ──
+document.getElementById('review').replaceWith(reviewStrip({
+  page: 'Annotate and Send to',
+  note: 'Select text in the page. The frame\u2019s Send button and its \u25be picker are core\u2019s; the page, notes and drawer are the plugin\u2019s.',
+  extra: h('span', { class: 'rv-links' },
+    h('a', { href: '?sc=reply', 'aria-current': ST.sc === 'reply' ? 'page' : null }, 'Latest reply (default: same tab)'),
+    h('a', { href: '?sc=mail', 'aria-current': ST.sc === 'mail' ? 'page' : null }, 'Mail, made up (default: new tab)'),
+    h('a', { href: '#', onclick: (e) => { e.preventDefault(); openPicker() } }, 'Open the picker'),
+    h('a', { href: '#', onclick: (e) => { e.preventDefault(); ST.drawer = true; render() } }, 'Open Notes'),
+    ST.sc === 'reply' ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); ST.gone = !ST.gone; ST.target = null; render() } }, 'Toggle: its tab closed') : null
+  ),
+}))
+
+load()
+ovl.show()
+if (params.get('pick') === '1') setTimeout(openPicker, 200)
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
@@ -13,7 +13,7 @@ import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
-import { CloseRunning, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { programName } from './tabs.ts'
 
@@ -56,6 +56,8 @@ export function DialogHost() {
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
   const list = project ? (model.tabs[project.id] ?? []) : []
+  const closingOne = closing.length === 1 ? closing[0]! : null
+  const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
@@ -65,7 +67,7 @@ export function DialogHost() {
 
   return (
     <>
-      <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => here.pick(h.project.id, h.tab.terminal)} />
+      <Finder open={asked?.kind === 'find'} onClose={done} onPick={(h: Hit) => actions.showTab(h.project.id, h.tab.terminal)} />
       <Switcher open={asked?.kind === 'switcher'} onClose={done} />
       <Palette open={asked?.kind === 'palette'} onClose={done} rows={asked?.kind === 'palette' ? asked.rows : []} />
       <CloseUnsaved
@@ -108,12 +110,20 @@ export function DialogHost() {
             onRun={(argv) => void actions.open({ kind: 'command', argv }, { title: programName(argv) })}
           />
           <RenameDialog tab={renaming} onClose={back} />
-          <CloseRunning
-            tab={closing.length === 1 ? closing[0]! : null}
+          <CloseTab
+            what={closingOne ? closeOneTab(closingOne) : closingView ? { title: closingView.title || closingView.pluginName, row: <ViewRow view={closingView} />, stops: null } : null}
             onCancel={back}
-            onClose={(t) => {
+            onClose={(never) => {
               done()
-              actions.close([t.terminal], { asked: true })
+              // Not asking again is this project's own value from now on; the tab closes either way.
+              if (never && project) {
+                const name = project.name
+                session
+                  .call('project.update', { project: project.id, askBeforeClose: 'never' })
+                  .catch((e: unknown) => notice(`${name} still asks before closing a tab. ${refusalWords(e)}`, { error: true }))
+              }
+              if (closingOne) actions.close([closingOne.terminal], { asked: true })
+              else if (closingView) actions.closeView(closingView.placement, { asked: true })
             }}
           />
           <CloseMany
@@ -164,5 +174,15 @@ function CloseMany({ tabs, onCancel, onClose }: { tabs: TabInfo[] | null; onCanc
         ))}
       </ul>
     </Dialog>
+  )
+}
+
+/** A plugin view in the close question: its title, and the plugin it comes from. */
+function ViewRow({ view }: { view: ViewInfo }) {
+  return (
+    <>
+      {view.title || view.pluginName}
+      <span className="m">{view.pluginName}</span>
+    </>
   )
 }

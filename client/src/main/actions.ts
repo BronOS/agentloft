@@ -1,7 +1,7 @@
 // Every call to the daemon the main window makes, and what the person is told about it: a refusal becomes a sentence
 // here ("A group holds 16 tabs at most."), so no part of the window words one itself.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { bridge, type Bridge } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
@@ -25,6 +25,7 @@ import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
+import { askValue, asksBeforeClose } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -37,17 +38,23 @@ export interface Actions {
   /** Turns a split's panes, or a group's members, into tabs. */
   dissolve(node: NodeId): Promise<void>
   /**
-   * Closes terminals; asks first when a command still runs, and always for more than one (a group or split).
+   * Closes terminals; asks first as the project or the setting says (one tab), and for more than one (a group or split)
+   * unless that says never.
    * `asked`: the person already said yes.
    */
   close(terminals: number[], o?: { asked?: boolean }): void
-  /** Closes a plugin view; one its page marked not saved asks first (the daemon asks the page). */
-  closeView(placement: number): void
+  /**
+   * Closes a plugin view; one its page marked not saved asks first (the daemon asks the page), and under Always every
+   * other one asks here. `asked`: the person already said yes.
+   */
+  closeView(placement: number, o?: { asked?: boolean }): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
   panel(which: Zone, open?: boolean): void
   openProject(id: ProjectId, newWindow?: boolean): void
+  /** Shows a tab of any project: here when it is this window's project (or in a browser), else in its own window. */
+  showTab(project: ProjectId, terminal: number): void
 }
 
 /** The session's `call`, or a fake with its signature. */
@@ -67,8 +74,9 @@ export interface ActionDeps {
   opened(terminal: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
-  /** Shows another project here, or in a window of its own. */
+  /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
   openProject(id: ProjectId, newWindow: boolean): void
+  showTab(project: ProjectId, terminal: number): void
 }
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
@@ -145,8 +153,22 @@ function sentence(text: string): string {
 }
 
 /** A failed call, as a sentence for the person. */
+/** Why an agent did not open, by the daemon's reason, and what the person can do about it. */
+const AGENT_REFUSALS: Record<string, string> = {
+  agentNotInstalled: 'The agent is not installed on this computer. Settings › Agents says how to install it.',
+  agentNotApproved: 'Its plugin is not approved yet: choose the agent in the + menu to review it.',
+  agentOff: 'Its plugin is off in this project. Turn it on in Settings › Agents.',
+  adapterFailed: 'Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.',
+  modelNotListed: 'That model is no longer offered. Pick another in the entry’s dialog in Settings › New tab menu.',
+  noIsolatedMode: 'This agent has no isolated mode.',
+  untrustedFolder: 'The agent does not trust this project’s folder yet. Start it once in a terminal here and accept the folder.',
+  homeSourceBroken: 'The agent’s own settings could not be read. Its plugin’s log in Settings › Plugins says why.',
+}
+
 export function refusalWords(e: unknown): string {
   if (!(e instanceof ProtocolError)) return sentence(why(e))
+  const agent = e.reason ? AGENT_REFUSALS[e.reason] : undefined
+  if (agent) return agent
   switch (e.code) {
     case 'refused':
       return 'This window may not do that, or what it names is gone.'
@@ -194,16 +216,21 @@ export function downNotice(status: Status, guest: boolean): { title: string; tex
   }
 }
 
+/** Terminals this page sent a close for (after any question was answered yes), until their end is read: an overlay's
+ * end then reads as closed here. A close that asks and is cancelled never gets here. */
+export const closesSent = new Set<number>()
+
 export function createActions(d: ActionDeps): Actions {
   const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
   const layout = () => {
     const p = d.project()
     return p ? (d.model().layouts[p.id]?.layout ?? EMPTY) : EMPTY
   }
-  const busy = (terminal: number) => {
+  /** Closing this one tab asks first, as its project or the setting says. */
+  const asks = (terminal: number) => {
     const p = d.project()
     const t = p ? d.model().tabs[p.id]?.find((x) => x.terminal === terminal) : undefined
-    return t?.kind === 'command' && t.state.kind === 'running'
+    return t !== undefined && asksBeforeClose(t, p, d.model().settings)
   }
 
   const opened = (terminal: number) => {
@@ -219,10 +246,12 @@ export function createActions(d: ActionDeps): Actions {
     const at = list.findIndex((t) => t.terminal === terminal)
     const next = list[at + 1] ?? list[at - 1] ?? null
     const undo = focus.closing(terminal)
+    closesSent.add(terminal)
     d.call('terminal.close', { terminal })
       .then(() => d.closed(terminal, next?.terminal ?? null))
       .catch((e: unknown) => {
         undo()
+        closesSent.delete(terminal)
         fail('The tab did not close.')(e)
       })
   }
@@ -288,11 +317,16 @@ export function createActions(d: ActionDeps): Actions {
     },
     close(terminals, o = {}) {
       if (terminals.length === 0) return
-      if (!o.asked && (terminals.length > 1 || terminals.some(busy))) return d.ask({ kind: 'close', terminals })
+      if (!o.asked && (terminals.length > 1 ? askValue(d.project(), d.model().settings) !== 'never' : asks(terminals[0]!))) {
+        return d.ask({ kind: 'close', terminals })
+      }
       for (const t of terminals) closeOne(t)
     },
-    closeView(placement) {
+    closeView(placement, o = {}) {
       const p = d.project()
+      // A page with unsaved changes has its own question, from the daemon: never two.
+      const dirty = d.model().views[placement]?.dirty === true
+      if (p && !o.asked && !dirty && askValue(p, d.model().settings) === 'always') return d.ask({ kind: 'closeViewAsk', placement })
       if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
     press(terminal, button) {
@@ -300,7 +334,22 @@ export function createActions(d: ActionDeps): Actions {
     },
     panel: (which, open) => d.panel(which, open),
     openProject: (id, newWindow = false) => d.openProject(id, newWindow),
+    showTab: (project, terminal) => d.showTab(project, terminal),
   }
+}
+
+/** Opening a project, or one of its tabs. In the desktop app it opens in its own window, or brings that window forward
+ * if one is open (showing the tab there), and this window keeps its project; a window with no project yet shows it here,
+ * unless another window does. In a browser there are no windows to open: `show` shows it here. */
+export async function openOwn(
+  to: { project: ProjectId; terminal?: number },
+  here: ProjectId | null,
+  show: () => void,
+  b: Bridge | null = bridge,
+): Promise<void> {
+  if (!b || to.project === here) return show()
+  if (here === null && !(await b.windows()).some((w) => !w.here && w.project === to.project)) return show()
+  await b.openProject(to.project, to.terminal)
 }
 
 /** "Open in a new window": one more window onto the project, beside this one; in a browser, a new tab at its address. */

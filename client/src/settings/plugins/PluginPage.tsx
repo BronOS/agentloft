@@ -17,6 +17,7 @@ import { Log } from './Log.tsx'
 import { PermList } from './Permissions.tsx'
 import type { PluginInfo } from './shapes.ts'
 import './plugins.css'
+import { ItsAgent } from '../../agents/ItsAgent.tsx'
 
 export type VisibilityConfirm = ((what: { kind: 'visibility'; plugin: string; project: ProjectId }) => Promise<string | null>) | null
 
@@ -124,10 +125,16 @@ export function PluginPage({
         sub={`${p.author ? `${p.author}, ` : ''}version ${p.version}, ${p.scope === 'app' ? 'the same in every project' : 'can differ per project'}`}
         right={
           <>
-            <PluginIcon icon={p.icon} />
-            <button type="button" className="al-ghost" onClick={() => open({ kind: 'uninstall', plugin: p })}>
-              Uninstall…
-            </button>
+            <PluginIcon icon={p.icon} plugin={p.id} />
+            {p.source.kind === 'bundled' ? (
+              <span className="al-chip" title="It comes with agentloft: turn it off instead">
+                Bundled: cannot be removed
+              </span>
+            ) : (
+              <button type="button" className="al-ghost" onClick={() => open({ kind: 'uninstall', plugin: p })}>
+                Uninstall…
+              </button>
+            )}
           </>
         }
       />
@@ -154,6 +161,7 @@ export function PluginPage({
         ) : null}
       </div>
       <Setup p={p} env={env} />
+      <ItsAgent plugin={p.id} />
       {here ? (
         <Group title="Where it runs">
           <Row id="plugin-on-here" label={`On in ${here.name}`} help={on ? 'Its views and buttons show in this project.' : 'Off here: no views, no buttons, no data from this project.'}>

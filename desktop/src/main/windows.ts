@@ -5,14 +5,15 @@
 // the system only through the bridge's `openLink`, after a click.
 
 import electron from 'electron'
-import type { BrowserWindow, Rectangle, WebContents, WebPreferences } from 'electron'
+import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle, WebContents, WebPreferences } from 'electron'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 import { watchPresses } from './presses.ts'
 
-export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; bounds?: Rectangle } | { kind: 'firstRun' }
+/** `terminal`: the project's tab it opens on. */
+export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle } | { kind: 'firstRun' }
 
 /** What every window's page gets: the sandbox, isolation, no Node anywhere, no webview, web security on. */
 export function preferences(preload: string, args: string[] = []): WebPreferences {
@@ -36,7 +37,9 @@ export function preferences(preload: string, args: string[] = []): WebPreference
 /** The first page a window loads. */
 export function startUrl(o: WindowKind): string {
   if (o.kind === 'firstRun') return `${FIRST_RUN_ORIGIN}/index.html`
-  return o.project ? `http://localhost:${o.port}/p/${encodeURIComponent(o.project)}` : `http://localhost:${o.port}/`
+  if (!o.project) return `http://localhost:${o.port}/`
+  const tab = o.terminal === undefined ? '' : `/t/${o.terminal}`
+  return `http://localhost:${o.port}/p/${encodeURIComponent(o.project)}${tab}`
 }
 
 /** Whether a window of this kind may show `url`: its own origin only, and never a sign-in or invite link (those
@@ -222,6 +225,15 @@ export interface Made {
   kind: WindowKind
 }
 
+/** How a window is framed. On macOS a project window hides the system's title bar and keeps its window buttons,
+ * inset where the page's title row leaves them room (client/src/app.css): that row is the title bar, and it drags the
+ * window. The first run keeps the system's, and so does Linux: Hyprland draws none, and GNOME or KDE keep their own
+ * buttons. */
+export function frameOf(o: WindowKind, platform: NodeJS.Platform): Partial<BrowserWindowConstructorOptions> {
+  if (o.kind !== 'project' || platform !== 'darwin') return {}
+  return { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
+}
+
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
  * `process.argv`. */
 export function makeWindow(o: WindowKind, preload: string, args: string[] = []): BrowserWindow {
@@ -239,6 +251,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = []):
     title: 'agentloft',
     backgroundColor: '#16161a',
     autoHideMenuBar: true,
+    ...frameOf(o, process.platform),
     webPreferences: preferences(preload, args),
   })
   guard(w.webContents, o)

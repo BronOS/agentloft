@@ -491,3 +491,125 @@ async fn the_exit_waits_for_the_kill_even_when_the_program_is_reaped_first() {
     assert_eq!(exited(&terminal).await, None);
     assert_eq!(backend.log.jobs_killed(), 1, "the job is gone when the exit is reported");
 }
+
+/// Each write a writer saw, and when.
+type WriteLog = Arc<std::sync::Mutex<Vec<(Instant, Vec<u8>)>>>;
+
+/// A writer that records when each write came, as the pty would see it.
+struct Timed(WriteLog);
+
+impl std::io::Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().push((Instant::now(), buf.to_vec()));
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A drained queue whose writes are recorded with their times.
+fn drained() -> (Arc<InputQueue>, WriteLog, std::thread::JoinHandle<()>) {
+    let q = Arc::new(InputQueue::default());
+    let log: WriteLog = Arc::default();
+    let drainer = {
+        let (q, log) = (q.clone(), log.clone());
+        std::thread::spawn(move || q.drain(Box::new(Timed(log))))
+    };
+    (q, log, drainer)
+}
+
+/// Waits for `n` writes and gives them.
+fn writes_of(log: &WriteLog, n: usize) -> Vec<(Instant, Vec<u8>)> {
+    let deadline = Instant::now() + WAIT;
+    while log.lock().unwrap().len() < n {
+        assert!(Instant::now() < deadline, "{n} writes within the deadline");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    log.lock().unwrap().clone()
+}
+
+const AFTER: AfterOutput = AfterOutput { quiet: Duration::from_millis(50), cap: Duration::from_millis(600) };
+
+/// Parts queued together reach the program in order, and what is queued after them (the person's key) after the last;
+/// the caller does not wait. A program that shows nothing (not reading) gets the next part only at the cap.
+#[test]
+fn parts_go_in_together_and_nothing_between() {
+    let (q, log, drainer) = drained();
+    let asked = Instant::now();
+    q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+    q.push(b"k".to_vec()).unwrap();
+    assert!(asked.elapsed() < AFTER.quiet, "the caller does not wait");
+    let got = writes_of(&log, 3);
+    let bytes: Vec<&[u8]> = got.iter().map(|(_, b)| b.as_slice()).collect();
+    assert_eq!(bytes, [&b"paste+line"[..], b"\r", b"k"]);
+    assert!(got[1].0 - got[0].0 >= AFTER.cap, "no output: the Enter at the cap, {:?}", got[1].0 - got[0].0);
+    q.close();
+    drainer.join().unwrap();
+}
+
+/// The next part waits for the program to show it read the part before (its output), then for that output to stop
+/// for `quiet`: a program that is slow to read, or redraws in bursts, gets the Enter only after it settles.
+#[test]
+fn the_next_part_waits_for_the_program_to_read_and_settle() {
+    for bursts in [1u32, 6] {
+        let (q, log, drainer) = drained();
+        q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+        let first = writes_of(&log, 1)[0].0;
+        // It reads 100 ms late, then draws `bursts` times, 30 ms apart.
+        std::thread::sleep(Duration::from_millis(100));
+        let mut last = Instant::now();
+        for _ in 0..bursts {
+            q.output_seen();
+            last = Instant::now();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let got = writes_of(&log, 2);
+        let gap = got[1].0 - first;
+        assert!(got[1].0 >= last + AFTER.quiet, "{bursts}: after the output settled ({gap:?})");
+        assert!(gap < AFTER.cap, "{bursts}: before the cap ({gap:?})");
+        q.close();
+        drainer.join().unwrap();
+    }
+}
+
+/// Output the program draws while a part is still being written does not count as having read it: the next part
+/// waits for output after the write (or the cap).
+#[test]
+fn output_drawn_during_a_write_does_not_count() {
+    struct Drawing(Arc<InputQueue>, WriteLog);
+    impl std::io::Write for Drawing {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.1.lock().unwrap().is_empty() {
+                self.0.output_seen();
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            self.1.lock().unwrap().push((Instant::now(), buf.to_vec()));
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let q = Arc::new(InputQueue::default());
+    let log: WriteLog = Arc::default();
+    let drainer = {
+        let (q, w) = (q.clone(), Drawing(q.clone(), log.clone()));
+        std::thread::spawn(move || q.drain(Box::new(w)))
+    };
+    q.push_parts(vec![b"a big paste".to_vec(), b"\r".to_vec()], AFTER).unwrap();
+    let got = writes_of(&log, 2);
+    let gap = got[1].0 - got[0].0;
+    assert!(gap >= AFTER.cap - Duration::from_millis(10), "the Enter waited for output after the write: {gap:?}");
+    q.close();
+    drainer.join().unwrap();
+}
+
+/// All or none: parts that would overfill the queue are refused together.
+#[test]
+fn parts_too_big_together_go_in_none() {
+    let q = InputQueue::default();
+    let half = vec![b'x'; INPUT_QUEUE_BYTES / 2 + 1];
+    assert!(q.push_parts(vec![half.clone(), half], AFTER).is_err());
+    assert!(lock(&q.inner).queue.is_empty());
+}

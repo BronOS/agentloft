@@ -13,6 +13,7 @@ import { VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
 import { commandLine } from '../main/argv.ts'
+import { noteOffersFresh } from '../agents/AgentNotes.tsx'
 
 export { cutShort, INPUT_MAX, inputPieces, oneKey, PATIENCE_MS } from './input.ts'
 
@@ -87,15 +88,22 @@ export interface NoticeInput {
   connection: number | null
   typed: boolean
   trouble: string | null
+  /** Why the daemon refused Run again, until the tab runs again. An agent's new session is offered by its own note. */
+  refused: string | null
   /** Input that stopped short (a paste the program would not read), and why; it stays until the person types again. */
   cut: string | null
   dismissCut: () => void
   folder: string | null
   hostName: string
   run: () => void
+  /** Run an agent again in a new session. */
+  fresh: () => void
   close: () => void
   fit: () => void
 }
+
+/** A refusal's words, without the error's own name. */
+const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** The one notice the strip shows, most pressing first. */
 export function noticeFor(n: NoticeInput): NoticeProps | null {
@@ -107,7 +115,12 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         { label: 'Close tab', ghost: true, onClick: n.close },
       ]
     : []
+  // An ended agent run that had a session can also start a new one, unless the agent's own notice offers it.
+  const a = tab.agent
+  const ended: NoticeAction[] =
+    owner && a?.freshOffer && !noteOffersFresh(a.why) ? [runAgain[0]!, { label: 'Start a new session', onClick: n.fresh }, runAgain[1]!] : runAgain
   if (n.trouble) return { tone: 'warn', title: 'This terminal cannot be shown right now', text: n.trouble, actions: [] }
+  if (n.refused && owner) return { tone: 'warn', title: `${tab.title} did not run again`, text: n.refused, actions: ended }
   if (n.cut)
     return {
       tone: 'warn',
@@ -131,12 +144,15 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         actions: runAgain,
       }
     case 'exited': {
+      // A failed resume's own notice names the code and offers the ways on: one notice, not two. A guest gets no
+      // agent notes, so it keeps this one.
+      if (owner && a?.why === 'resumeFailed') return null
       const code = tab.state.code
       return {
         tone: code === 0 || code === null ? 'off' : 'error',
         title: `${tab.title} exited${code === null ? '' : ` (code ${code})`}`,
         text: 'The program finished. The tab stays so you can read the output.',
-        actions: runAgain,
+        actions: ended,
       }
     }
     case 'running':
@@ -198,6 +214,9 @@ export function TerminalView({
   } | null>(null)
   const [size, setSize] = useState<Size | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  /** Run again's refusal, with the terminal and run it was for: a new run clears it, and another tab shown in this
+   * pane never shows it. */
+  const [refused, setRefused] = useState<{ terminal: number; run: number; text: string } | null>(null)
   const [cut, setCut] = useState<{ terminal: number; text: string } | null>(null)
   /** The terminal a guest tried to type into; the notice shows while that terminal is shown. */
   const [typedOn, setTypedOn] = useState<number | null>(null)
@@ -289,12 +308,20 @@ export function TerminalView({
         }
       },
     })
-    const onInput = (data: string) => {
+    /** `owned`: input already known to be the shown terminal's (typed before its view had the focus). */
+    const onInput = (data: string, owned = false) => {
       // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
       // then belong to the new tab. A key goes to the terminal that had the keys at keydown, or nowhere. Until the new
       // tab is attached, they wait (up to 1 Mi characters); leaving the tab first, or its attach failing, drops them.
-      const target = keys.route(visible.target)
-      if (!target || !live) return
+      const target = owned ? visible.target : keys.route(visible.target)
+      if (!target) {
+        // The keys had just moved to another terminal (a panel's tab, picked by its key): its view takes what was typed
+        // before it took the focus, as typed into it; or this view does, once it shows that terminal.
+        const to = live ? keys.elsewhere(visible.target) : null
+        if (to !== null) typeBeforeView(to, data)
+        return
+      }
+      if (!live) return
       if (sameRun(attached, target) && visible.stream?.terminal === target.terminal) {
         setCut(null)
         return send(target.terminal, data)
@@ -313,6 +340,8 @@ export function TerminalView({
       held.data.push(data)
       held.length += data.length
     }
+    /** Input typed for the terminal this view shows before the view had the focus. */
+    const typedHere = (data: string) => onInput(data, true)
     const mount = () => {
       if (xterm) return xterm
       const x = createXterm(hostEl, pane, lookRef.current, {
@@ -325,7 +354,7 @@ export function TerminalView({
         if (e.type === 'keydown') keys.down(focus.terminal, visible.target)
         else if (e.type === 'keyup') keys.up()
       })
-      if (owner) x.onInput(onInput)
+      if (owner) x.onInput((data) => onInput(data))
       xterm = x
       setMade((n) => n + 1)
       return x
@@ -336,12 +365,12 @@ export function TerminalView({
       if (target) mount()
       visible.show(target)
       // Keys typed for this terminal before a view of it was made: first, ahead of anything typed into this view.
-      for (const [t, take] of takers) if (take === onInput && t !== target?.terminal) takers.delete(t)
+      for (const [t, take] of takers) if (take === typedHere && t !== target?.terminal) takers.delete(t)
       if (target && owner) {
-        takers.set(target.terminal, onInput)
+        takers.set(target.terminal, typedHere)
         const before = typedBefore.get(target.terminal)
         typedBefore.delete(target.terminal)
-        for (const data of before ?? []) onInput(data)
+        for (const data of before ?? []) typedHere(data)
       }
       if (!target && xterm) {
         // Hidden or empty: the view and its WebGL context go; the next show redraws from a snapshot.
@@ -408,7 +437,7 @@ export function TerminalView({
       clearTimeout(timer)
       ro.disconnect()
       for (const off of offs) off()
-      for (const [t, take] of takers) if (take === onInput) takers.delete(t)
+      for (const [t, take] of takers) if (take === typedHere) takers.delete(t)
       visible.dispose()
       xterm?.dispose()
       xterm = null
@@ -418,6 +447,11 @@ export function TerminalView({
 
   const terminal = tab && attachable(tab) ? tab.terminal : null
   const run = tab?.run ?? 0
+  /** The terminal this pane shows as last drawn: the keys moving to it keep the focus here. */
+  const shownRef = useRef(terminal)
+  useEffect(() => {
+    shownRef.current = terminal
+  })
   useEffect(() => {
     ctl.current?.show(terminal === null || !drawn ? null : { terminal, run })
   }, [terminal, run, drawn])
@@ -438,7 +472,14 @@ export function TerminalView({
           const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
           if (ctl.current === c && c.xterm() === x && focus.terminal === terminal && !field) x.focus()
         })
-      } else if (host.current?.contains(document.activeElement)) x.blur()
+      } else if (host.current?.contains(document.activeElement)) {
+        // Not at once: the keys may have moved to the terminal this pane is about to show (a panel's tab picked by its
+        // key), and a blur now would leave them nowhere until it is drawn.
+        requestAnimationFrame(() => {
+          if (ctl.current !== c || c.xterm() !== x || (focus.terminal !== null && focus.terminal === shownRef.current)) return
+          if (host.current?.contains(document.activeElement)) x.blur()
+        })
+      }
     }
     apply()
     return focus.onChange(apply)
@@ -465,6 +506,7 @@ export function TerminalView({
         connection,
         typed: typedOn !== null && typedOn === terminal,
         trouble,
+        refused: refused && refused.terminal === tab.terminal && refused.run === tab.run ? refused.text : null,
         cut: cut !== null && cut.terminal === terminal ? cut.text : null,
         dismissCut: () => {
           setCut(null)
@@ -474,7 +516,13 @@ export function TerminalView({
         hostName,
         run: () => {
           focusTerminal(tab.terminal)
-          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e)))
+          session.call('terminal.restart', { terminal: tab.terminal }).catch((e: unknown) => setRefused({ terminal: tab.terminal, run: tab.run, text: reasonOf(e) }))
+        },
+        fresh: () => {
+          focusTerminal(tab.terminal)
+          session.call('terminal.restart', { terminal: tab.terminal, fresh: true }).catch((e: unknown) =>
+            setRefused({ terminal: tab.terminal, run: tab.run, text: reasonOf(e) }),
+          )
         },
         close: () =>
           onClose ? onClose(tab) : void session.call('terminal.close', { terminal: tab.terminal }).catch((e: unknown) => setTrouble(String(e))),

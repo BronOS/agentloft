@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, approveOf, argsOf, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
+import { allowed, approveOf, argsOf, folderDialog, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
 
 const ORIGIN = 'http://localhost:7433'
 const page = (over: Partial<Sender> = {}): Sender => ({ top: true, url: `${ORIGIN}/p/p1`, kind: 'project', ...over })
@@ -95,17 +95,26 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
-  assert.deepEqual(argsOf('openProject', ['p1', true]), ['p1', true])
+  assert.deepEqual(argsOf('openProject', ['p1', true, null]), ['p1', true, null])
+  assert.deepEqual(argsOf('openProject', ['p1', true, 7]), ['p1', true, 7], 'with the tab to show')
+  assert.equal(argsOf('openProject', ['p1', true]), null, 'the preload always says which tab, or none')
   assert.equal(argsOf('openProject', ['p1']), null, 'the preload always says whether a click is behind it')
-  assert.equal(argsOf('openProject', ['p 1']), null)
+  assert.equal(argsOf('openProject', ['p 1', true, null]), null)
+  for (const t of [0, -1, 1.5, 2 ** 32, '7']) assert.equal(argsOf('openProject', ['p1', true, t]), null, `terminal ${String(t)}`)
   assert.deepEqual(argsOf('openWindow', ['p1', false]), ['p1', false])
   assert.equal(argsOf('openWindow', ['p1', 'yes']), null)
   assert.deepEqual(argsOf('setLoginItem', [false]), [false])
   assert.equal(argsOf('setLoginItem', ['true']), null)
-  // The folder picker carries whether a click or a key is behind it, and nothing else.
-  assert.deepEqual(argsOf('chooseFolder', [true]), [true])
+  // The folder picker carries whether a click or a key is behind it, and what the folder is for: nothing else.
+  assert.deepEqual(argsOf('chooseFolder', [true, 'plugin']), [true, 'plugin'])
+  assert.deepEqual(argsOf('chooseFolder', [false, 'project']), [false, 'project'])
+  assert.equal(argsOf('chooseFolder', [true]), null, 'the preload always says what the folder is for')
+  assert.equal(argsOf('chooseFolder', [true, '/etc']), null)
+  assert.equal(argsOf('chooseFolder', [true, 'project', '/etc']), null)
   assert.deepEqual(argsOf('lastPress', []), [])
   assert.equal(argsOf('lastPress', [1]), null)
+  assert.deepEqual(argsOf('fullScreen', []), [])
+  assert.equal(argsOf('fullScreen', [true]), null)
   assert.equal(argsOf('chooseFolder', []), null)
   assert.equal(argsOf('chooseFolder', ['/etc']), null)
   assert.deepEqual(argsOf('openLink', ['https://example.com/']), ['https://example.com/'])
@@ -130,4 +139,9 @@ test('serve refuses before the handler runs', async () => {
   await assert.rejects(call('agentloft:ticket'), /refused/)
   await assert.rejects(call('agentloft-first-run:start', 'login'), /refused/)
   assert.equal(ran, 1)
+})
+
+test('the folder picker says what the folder is for, in the system dialog’s own words', () => {
+  assert.deepEqual(folderDialog('plugin'), { title: 'Add a plugin from a folder', buttonLabel: 'Choose' })
+  assert.deepEqual(folderDialog('project'), { title: 'Open a project', buttonLabel: 'Open' })
 })

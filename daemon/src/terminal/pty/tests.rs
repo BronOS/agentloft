@@ -267,3 +267,54 @@ fn group_alive(group: i32) -> bool {
         parts.next().and_then(|p| p.parse::<i32>().ok()) == Some(group) && !parts.next().unwrap_or("").starts_with('Z')
     })
 }
+
+/// What follows `key` in `seen`, up to `end`.
+fn after<'a>(seen: &'a str, key: &str, end: char) -> &'a str {
+    let rest = &seen[seen.find(key).expect(key) + key.len()..];
+    &rest[..rest.find(end).expect("its end")]
+}
+
+/// A terminal knows its program's pid and pty as the program itself sees them, and when it turns bracketed paste on.
+#[tokio::test]
+async fn a_terminal_knows_its_programs_pid_tty_and_paste_mode() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("printf 'pid=%s tty=%s;' $$ \"$(tty)\"; echo plain; read go; printf '\\033[?2004h'; echo armed; sleep 30"),
+    )
+    .expect("spawn");
+    let seen = read_until(&terminal, "plain").await;
+    assert_eq!(terminal.pid(), Some(after(&seen, "pid=", ' ').parse::<u32>().expect("a pid")));
+    let tty = terminal.tty_name().expect("a pty");
+    assert_eq!(tty.to_string_lossy(), after(&seen, "tty=", ';'));
+    assert!(!terminal.bracketed_paste(), "off until the program asks");
+    terminal.write(b"go\r").expect("write");
+    read_until(&terminal, "armed").await;
+    assert!(terminal.bracketed_paste());
+    terminal.close();
+}
+
+/// A session an earlier daemon left running is ended from its leader's pid alone, what ignores the hangup and its
+/// jobs too; never the daemon's own session or one that cannot be a program's.
+#[tokio::test]
+async fn kill_session_ends_a_session_from_its_leaders_pid() {
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec("trap '' HUP; sleep 300 & echo up; sleep 300"),
+    )
+    .expect("spawn");
+    read_until(&terminal, "up").await;
+    let session = terminal.pid().expect("a pid") as i32;
+    assert!(!super::members(session).is_empty());
+    let ended = tokio::task::spawn_blocking(move || super::kill_session(session, Duration::from_millis(200)));
+    assert!(tokio::time::timeout(WAIT, ended).await.expect("within the wait").expect("joined"));
+    assert!(super::members(session).is_empty(), "nothing of it is left");
+    let mut exit = terminal.on_exit();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("its exit").expect("open");
+    // SAFETY: getsid(0) only reads this process's session id.
+    let own = unsafe { libc::getsid(0) };
+    for never in [0, 1, -1, own] {
+        assert!(!super::kill_session(never, Duration::ZERO), "{never}");
+    }
+}

@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::{Grant, Identity, Lookup, principal_kind};
-use crate::auth::{Credentials, SignInBy, Transport};
+use crate::auth::{Credentials, RunKey, SignInBy, Transport};
 use crate::outbox::{Limits, Outbox};
 use crate::ports::{AccessStore, Clock, Fanout};
 use crate::router::{Afters, Answer, Ask, Caller, ConnectionId, MAX_IN_FLIGHT, Router};
@@ -392,6 +392,9 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
             crate::audit::front_door_refused("socket", "another user");
             continue;
         }
+        // Read at accept, the process and its ancestry, while the process that connected is surely there; a token-less
+        // hello is placed by what was read here, against the runs live at the hello.
+        let lineage = crate::auth::socket::peer(&stream).map(|p| daemon.credentials.lineage(&p));
         let daemon = daemon.clone();
         tokio::spawn(async move {
             let Some(waiting) = daemon.before_hello(Transport::Socket) else { return };
@@ -402,7 +405,7 @@ pub async fn serve_socket<S: Lookup + Connections + 'static>(
             .await;
             let Ok(Ok(ws)) = accepted else { return };
             let (tx, rx) = ws.split();
-            if let Err(e) = connection(tx, rx, Transport::Socket, &daemon, waiting).await {
+            if let Err(e) = connection_from(tx, rx, Transport::Socket, &daemon, waiting, lineage).await {
                 eprintln!("connection ended: {e}");
             }
         });
@@ -455,13 +458,33 @@ const RETRY_WAITING_MS: u32 = 1_000;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// One connection, from its first frame to its end, over any WebSocket: `tx` and `rx` are its two halves.
+/// One connection, from its first frame to its end, over any WebSocket: `tx` and `rx` are its two halves. No peer
+/// process is known (TCP).
 pub async fn connection<S, Si, St, E>(
+    tx: Si,
+    rx: St,
+    transport: Transport,
+    daemon: &Daemon<S>,
+    waiting: BeforeHello,
+) -> Result<(), BoxError>
+where
+    S: Lookup + Connections + 'static,
+    Si: Sink<Message> + Unpin + Send + 'static,
+    Si::Error: std::fmt::Display + std::error::Error + Send + Sync + 'static,
+    St: Stream<Item = Result<Message, E>> + Unpin,
+    E: std::fmt::Display,
+{
+    connection_from(tx, rx, transport, daemon, waiting, None).await
+}
+
+/// [`connection`], with the process that connected when the listener could tell (the local socket).
+pub async fn connection_from<S, Si, St, E>(
     mut tx: Si,
     mut rx: St,
     transport: Transport,
     daemon: &Daemon<S>,
     waiting: BeforeHello,
+    lineage: Option<crate::auth::peer::Lineage>,
 ) -> Result<(), BoxError>
 where
     S: Lookup + Connections + 'static,
@@ -477,13 +500,17 @@ where
         _ => None,
     };
     drop(waiting);
-    let (who, by, grant, token) = match first {
+    let (who, by, grant, run) = match first {
         Some(ClientMessage::Hello { token, protocol }) if protocol == PROTOCOL_VERSION => {
             // The grant is asked for before the open map is touched (the lock order).
-            let found = daemon
-                .credentials
-                .authenticate(&token, transport)
-                .and_then(|signed| Some((signed.who.clone(), signed.by, daemon.state.grant(&signed.who)?, token)));
+            let found = daemon.credentials.authenticate(&token, transport, lineage.as_ref()).and_then(|signed| {
+                let grant = daemon.state.grant(&signed.who)?;
+                let run = match signed.run {
+                    Some(run) => RunKey::Run(signed.who.clone(), run),
+                    None => RunKey::Token(token),
+                };
+                Some((signed.who, signed.by, grant, run))
+            });
             match found {
                 Some(found) => found,
                 None => {
@@ -507,7 +534,7 @@ where
         Transport::Socket => daemon.port,
         Transport::Tcp => None,
     };
-    serve_known(Known { who, by, grant, token: Some(token), port }, tx, rx, daemon).await
+    serve_known(Known { who, by, grant, run: Some(run), port }, tx, rx, daemon).await
 }
 
 /// A connection whose caller is known before its first frame: signed in by a `hello`, or a plugin's backend on the
@@ -516,8 +543,9 @@ pub struct Known {
     pub who: Identity,
     pub by: SignInBy,
     pub grant: Grant,
-    /// The run token it signed in with (an agent's or a plugin program's): its connection ends with that run.
-    pub token: Option<String>,
+    /// The run it acts for (an agent's or a plugin program's), by its token or, for a token-less process found inside
+    /// a terminal, by the run itself: its connection ends with that run.
+    pub run: Option<RunKey>,
     /// The port told in `welcome` (the local socket's callers only).
     pub port: Option<u16>,
 }
@@ -533,7 +561,7 @@ where
     St: Stream<Item = Result<Message, E>> + Unpin,
     E: std::fmt::Display,
 {
-    let Known { who, by, grant, token, port } = known;
+    let Known { who, by, grant, run, port } = known;
     let mut tx = tx;
     let Some(admitted) = daemon.per_identity.admit(&who) else {
         crate::audit::too_many_connections(&who);
@@ -577,11 +605,11 @@ where
     // An agent's connection lives as long as the run whose token signed it in: recorded with that run, or closed now
     // if the run ended since the token was checked.
     if matches!(who, Identity::Agent { .. } | Identity::PluginChild { .. })
-        && !token.as_deref().is_some_and(|t| daemon.credentials.agents.join(t, &outbox))
+        && !run.as_ref().is_some_and(|key| daemon.credentials.agents.join_key(key, &outbox))
     {
         outbox.close(CloseCode::from(close::ACCESS_REMOVED), "its run ended");
     }
-    drop(token);
+    drop(run);
     let writer = tokio::spawn({
         let outbox = outbox.clone();
         async move { outbox.drain(tx).await }

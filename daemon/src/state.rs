@@ -125,6 +125,14 @@ pub struct State {
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
     pub terminals: Terminals,
+    /// The agents' status.
+    pub agents: Arc<crate::agents::Agents>,
+    /// Texts waiting for their agents.
+    pub gate: Arc<crate::agents::Gate>,
+    /// The adapters' checks running now, and the last that failed.
+    pub detect: crate::agents::detect::Checks,
+    /// The agents' resumed runs, for the offer of a new session.
+    pub resumes: Arc<crate::agents::start::Resumes>,
     spawner: Spawner,
     /// Set by `close_all`, under the terminals lock: from then on `open` starts nothing it would leave running, and a
     /// run that ends keeps its tab (the daemon's exit is not the program's).
@@ -173,6 +181,8 @@ pub struct Open {
     pub colours: Colours,
     /// A folder inside a grant, already through the fence (a plugin's `cwd`, D86); none: the project's folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// The agent's name its opener (a plugin) gave it: never the person's title. Agents only.
+    pub name: Option<String>,
 }
 
 /// A connection that hears a frame.
@@ -288,8 +298,10 @@ struct Dormant {
     project: ProjectId,
     /// The run its last process had (1 when none ran since the daemon started).
     run: u32,
-    /// `Stopped` or `FolderMissing`.
+    /// `Stopped`, `FolderMissing` or (an agent's) `Resuming`.
     state: TabState,
+    /// Why an agent's tab has no process, when core knows.
+    note: Option<agentloft_protocol::AgentNote>,
 }
 
 type DormantMap = Arc<Mutex<HashMap<TerminalId, Dormant>>>;
@@ -298,6 +310,8 @@ type DormantMap = Arc<Mutex<HashMap<TerminalId, Dormant>>>;
 struct LiveRegistry {
     terminals: Terminals,
     dormant: DormantMap,
+    agents: Arc<crate::agents::Agents>,
+    resumes: Arc<crate::agents::start::Resumes>,
 }
 
 impl LiveStatus for LiveRegistry {
@@ -314,6 +328,15 @@ impl LiveStatus for LiveRegistry {
             // Created and not registered yet: an open in progress.
             None => (1, TabState::Running),
         }
+    }
+
+    fn agent(&self, id: TerminalId) -> Option<agentloft_protocol::TabAgent> {
+        self.agents.view(id)
+    }
+
+    fn agent_note(&self, id: TerminalId) -> Option<agentloft_protocol::AgentNote> {
+        let dormant = self.dormant.lock().expect("dormant lock").get(&id).and_then(|d| d.note);
+        dormant.or_else(|| self.resumes.note(id))
     }
 
     fn cut_guests(&self, id: TerminalId) {
@@ -354,6 +377,10 @@ impl State {
             layouts,
             plugins,
             terminals: Terminals::default(),
+            agents: Arc::default(),
+            gate: Arc::default(),
+            detect: Default::default(),
+            resumes: Arc::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
             connections: Mutex::default(),
@@ -393,9 +420,34 @@ impl State {
 
     /// The opener of terminal `id` hears its program's end, whoever sets its buttons.
     pub fn hear_opened(&self, id: TerminalId, caller: &Caller) {
+        self.hear_opened_from(id, caller.connection, &caller.outbox);
+    }
+
+    /// [`State::hear_opened`] for a deferred call's connection.
+    pub fn hear_opened_from(&self, id: TerminalId, connection: ConnectionId, outbox: &crate::outbox::Outbox) {
         let _frames = self.frames.lock().expect("frames lock");
         let mut setters = self.setters.lock().expect("setters lock");
-        setters.entry(id).or_default().opener.get_or_insert_with(|| Setter::of(caller));
+        setters.entry(id).or_default().opener.get_or_insert_with(|| Setter { connection, outbox: outbox.clone() });
+    }
+
+    /// The tabs restored as resuming, with their project and run, for the resumes once the daemon serves.
+    pub(crate) fn resuming_tabs(&self) -> Vec<(TerminalId, ProjectId, u32)> {
+        let dormant = self.dormant.lock().expect("dormant lock");
+        dormant
+            .iter()
+            .filter(|(_, d)| d.state == TabState::Resuming)
+            .map(|(id, d)| (*id, d.project.clone(), d.run))
+            .collect()
+    }
+
+    /// The run a tab has now: its live run's, else its dormant one's.
+    pub(crate) fn run_of(&self, id: TerminalId) -> Option<u32> {
+        self.terminal(id).map(|l| l.run).or_else(|| self.dormant.lock().expect("dormant lock").get(&id).map(|d| d.run))
+    }
+
+    /// The daemon is stopping: nothing opens or starts any more.
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// A press of button `button` on terminal `id`'s frame, for its setter only: refused for a button the frame does
@@ -435,17 +487,16 @@ impl State {
     }
 
     pub fn open_at(&self, caller: &Caller, open: Open) -> Result<(TerminalId, bool), HandlerError> {
-        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd } = open;
-        let (launch, agent, title) = match launch {
-            Launch::Agent { agent, model, effort } => {
-                use crate::handlers::agents::table;
-                let argv = table::argv(&agent.0, model.as_deref(), effort.as_deref())
-                    .map_err(|e| HandlerError::failed(format!("{}: {e:?} not in its list; edit the entry", agent.0)))?;
-                let label = table::list().into_iter().find(|a| a.id == agent).map(|a| a.label);
-                (Launch::Command { argv }, Some(agent), title.or(label))
-            }
-            other => (other, None, title),
-        };
+        self.open_by(caller.identity.clone(), open)
+    }
+
+    /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
+    pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
+        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _ } = open;
+        if let Launch::Agent { agent, .. } = &launch {
+            return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
+        }
+        let agent = None;
         let folder = self.model.project(&project).ok_or("no such project")?.folder;
         let dir = cwd.clone().unwrap_or(folder);
         if !dir.is_dir() {
@@ -457,7 +508,6 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let by = caller.identity.clone();
         let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
@@ -562,7 +612,12 @@ impl State {
 
     /// What the running terminals are doing, for the model.
     pub fn live_status(&self) -> Arc<dyn LiveStatus> {
-        Arc::new(LiveRegistry { terminals: self.terminals.clone(), dormant: self.dormant.clone() })
+        Arc::new(LiveRegistry {
+            terminals: self.terminals.clone(),
+            dormant: self.dormant.clone(),
+            agents: self.agents.clone(),
+            resumes: self.resumes.clone(),
+        })
     }
 
     /// Starts `launch` in the project's folder as a new tab, registers it, and announces it. Must run inside the
@@ -638,26 +693,70 @@ impl State {
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
-        let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         // Never through a shell: a command's argv reaches the program as given.
         let argv = match launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
-            // Resolved to its command before the record was made.
-            Launch::Agent { .. } => return Err("an agent's launch was not resolved to its command".into()),
+            // An agent's command line comes from its adapter at each start (`crate::agents::start`).
+            Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
+        self.spawn_program(id, project, argv, Vec::new(), dir, ((cols, rows), colours), run)
+    }
+
+    /// Starts `argv` (none: the shell) for tab `id` as run `run`, with `extra` added to its environment (an
+    /// agent's, from its adapter: to the pty only, never stored or logged) and its agent token last, so nothing an
+    /// adapter says replaces it. Not registered yet.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_program(
+        &self,
+        id: TerminalId,
+        project: &ProjectId,
+        argv: Option<Vec<String>>,
+        extra: Vec<(String, String)>,
+        dir: PathBuf,
+        ((cols, rows), colours): ((u16, u16), Colours),
+        run: u32,
+    ) -> Result<Arc<Live>, String> {
+        let backend = self.spawner.backend.as_ref().ok_or("no pty backend in this build")?;
         let mut env = (self.spawner.env)();
+        for (name, value) in extra {
+            env.retain(|(n, _)| n != &name);
+            env.push((name, value));
+        }
+        // The daemon's own `aloft` before any other, for shells and agents alike.
+        if let Ok(data) = self.plugins.work.data_dir() {
+            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.clone());
+            env.retain(|(n, _)| n != "PATH");
+            env.push(("PATH".into(), crate::agents::bin::first_on(path.as_deref(), &crate::agents::bin::dir(data))));
+        }
+        env.retain(|(n, _)| n != "AGENTLOFT_TOKEN");
         let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {
             env.push(("AGENTLOFT_TOKEN".into(), token));
         }
         let spec = SpawnSpec { argv, cwd: dir, cols, rows, env };
         match Terminal::spawn_coloured(backend.as_ref(), (self.spawner.grid)(cols, rows), spec, colours) {
-            Ok(terminal) => Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run))),
+            Ok(terminal) => {
+                // Which process and tty this run is, so `aloft` without a token inside it is known as its agent.
+                if let Some(pid) = terminal.pid() {
+                    self.agent_tokens.placed(id, run, pid, terminal.tty_name());
+                }
+                Ok(Arc::new(Live::of_run(id, project.clone(), terminal, run)))
+            }
             Err(e) => {
                 self.agent_tokens.forget(id, run);
                 Err(format!("cannot start: {e}"))
             }
+        }
+    }
+
+    /// A terminal started without a screen takes its first owner's (`take_sizeless`).
+    pub(crate) fn mark_sizeless(&self, id: TerminalId, sizeless: bool) {
+        let mut set = self.sizeless.lock().expect("sizeless lock");
+        if sizeless {
+            set.insert(id);
+        } else {
+            set.remove(&id);
         }
     }
 
@@ -685,6 +784,16 @@ impl State {
                 self.agent_tokens.forget(live.id, live.run);
                 return Err(CLOSED.into());
             }
+            // Another run of the tab still runs: two programs never share one tab (nor an agent's session).
+            if terminals
+                .get(&live.id)
+                .is_some_and(|old| old.run != live.run && old.exited().is_none() && !old.is_closing())
+            {
+                drop(terminals);
+                live.close();
+                self.agent_tokens.forget(live.id, live.run);
+                return Err("the tab is still running".into());
+            }
             live.report_shown(self.shown.clone());
             terminals.insert(live.id, live.clone());
             // Under the terminals lock: a close finds the tab running or dormant, never neither.
@@ -694,12 +803,16 @@ impl State {
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
+        let agents = self.agents.clone();
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
             let id = live.id;
             // This run's token, whether or not a newer run holds the tab by now: that one has its own.
             tokens.forget(id, live.run);
+            // An agent's run ended: its status, and its leader is no longer kept (its pid may be another's later).
+            agents.ended(id, live.run);
+            records.run_exited(id, live.run);
             // A close had begun: its end tells the clients (`finish_close`), once.
             if live.is_closing() {
                 return;
@@ -742,7 +855,7 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
-                        let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters);
+                        let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters, &agents);
                         settle(&ended, id, true);
                         if closed {
                             return;
@@ -896,19 +1009,57 @@ impl State {
         let _settle = SettleOnDrop(&self.ended, id);
         match run {
             Some(run) => {
-                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters);
+                close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters, &self.agents);
             }
             None => {
                 debug_assert!(dormant);
                 self.dormant.lock().expect("dormant lock").remove(&id);
+                self.agents.forget(id);
             }
         }
         Ok(())
     }
 
+    /// Gives the agents' status what it works with: the tabs, the backends, the gate and the way to tell a tab's
+    /// viewers. Called once the stored tabs are back in the model (its sweep keeps only their homes), before any start.
+    pub fn wire_agents(&self) {
+        let Ok(data) = self.plugins.work.data_dir() else { return };
+        let ms = |knob: Option<u32>, default: u64| Duration::from_millis(knob.map_or(default, u64::from));
+        let records = self.records.clone();
+        let terminals = self.terminals.clone();
+        self.agents.wire(crate::agents::AgentsWiring {
+            data: data.to_path_buf(),
+            tabs: Arc::new(crate::agents::ModelTabs { records: self.records.clone(), model: self.model.clone() }),
+            hosts: self.plugins.hosts.clone(),
+            registry: self.plugins.registry.clone(),
+            gate: self.gate.clone(),
+            changed: Arc::new(move |id| records.changed(id)),
+            note: adapter_note(data, self.clock.clone()),
+            no_status: ms(self.plugins.knobs.no_status_ms, 30_000),
+            hook_wait: ms(self.plugins.knobs.hook_ms, 2_000),
+            paste_on: Arc::new(move |id, run| {
+                let live = terminals.lock().expect("terminals lock").get(&id).cloned();
+                live.is_some_and(|l| l.run == run && l.terminal.bracketed_paste())
+            }),
+        });
+    }
+
     /// Marks tab `id` as having no process.
     pub(crate) fn set_dormant(&self, id: TerminalId, project: &ProjectId, run: u32, state: TabState) {
-        self.dormant.lock().expect("dormant lock").insert(id, Dormant { project: project.clone(), run, state });
+        self.set_dormant_why(id, project, run, state, None);
+    }
+
+    /// [`State::set_dormant`] for an agent's tab, with why it has no process.
+    pub(crate) fn set_dormant_why(
+        &self,
+        id: TerminalId,
+        project: &ProjectId,
+        run: u32,
+        state: TabState,
+        note: Option<agentloft_protocol::AgentNote>,
+    ) {
+        let dormant = Dormant { project: project.clone(), run, state, note };
+        self.dormant.lock().expect("dormant lock").insert(id, dormant);
     }
 
     pub fn terminal(&self, id: TerminalId) -> Option<Arc<Live>> {
@@ -962,7 +1113,7 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
         (CloseOnExit::Always, _) => true,
         (CloseOnExit::Never, _) => false,
         (CloseOnExit::Success, TabKind::Shell) => code.is_some(),
-        (CloseOnExit::Success, TabKind::Command) => code == Some(0),
+        (CloseOnExit::Success, TabKind::Command | TabKind::Agent) => code == Some(0),
     }
 }
 
@@ -971,18 +1122,29 @@ pub(crate) fn closes_on_exit(choice: CloseOnExit, kind: TabKind, code: Option<i3
 /// [`CLOSE_WAIT`](crate::handlers::terminal::CLOSE_WAIT)) every client is told its end (`terminal.changed`, exited),
 /// then the tab leaves memory and the layout (`layout.changed`).
 /// `false` if a close had begun already.
+/// Writes the daemon's own line about an adapter's agents in that adapter's log, under `data`.
+pub(crate) fn adapter_note(data: &std::path::Path, clock: Arc<dyn Clock>) -> crate::agents::Note {
+    let logs = agentloft_protocol::paths::plugin_dirs(data).logs;
+    Arc::new(move |plugin, text| {
+        if let Ok(mut log) = crate::plugins::log::PluginLog::open(&logs, plugin) {
+            log.write(clock.now(), None, crate::plugins::log::Source::Agentloft, text);
+        }
+    })
+}
+
 fn close_tab(
     live: Arc<Live>,
     terminals: &Terminals,
     records: &Arc<dyn Records>,
     tokens: &dyn AgentTokens,
     setters: &Setters,
+    agents: &Arc<crate::agents::Agents>,
 ) -> bool {
     if !live.close() {
         return false;
     }
     tokens.forget(live.id, live.run);
-    let (terminals, records, setters) = (terminals.clone(), records.clone(), setters.clone());
+    let (terminals, records, setters, agents) = (terminals.clone(), records.clone(), setters.clone(), agents.clone());
     let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
     tokio::spawn(async move {
         let id = live.id;
@@ -994,6 +1156,8 @@ fn close_tab(
         // After the end went out: until now the terminal resolved, so the events passed the grant check.
         records.forget_terminal(id);
         setters.lock().expect("setters lock").remove(&id);
+        // Its program has ended: the agent's status and its home go.
+        agents.forget(id);
     });
     true
 }
@@ -1078,14 +1242,25 @@ impl TerminalsPort for State {
             ids.iter().filter_map(|id| terminals.remove(id)).collect()
         };
         // From the entries themselves: the project's records may be gone already.
-        self.dormant.lock().expect("dormant lock").retain(|_, d| &d.project != project);
+        let stopped: Vec<TerminalId> = {
+            let mut dormant = self.dormant.lock().expect("dormant lock");
+            let ids = dormant.iter().filter(|(_, d)| &d.project == project).map(|(id, _)| *id).collect();
+            dormant.retain(|_, d| &d.project != project);
+            ids
+        };
+        for id in stopped {
+            self.agents.forget(id);
+        }
         let deadline = tokio::time::Instant::now() + crate::handlers::terminal::CLOSE_WAIT;
         for live in closing {
             self.agent_tokens.forget(live.id, live.run);
             live.close();
-            let terminals = self.terminals.clone();
+            let (terminals, agents) = (self.terminals.clone(), self.agents.clone());
             // The project's records are gone: its removal told the clients.
-            tokio::spawn(async move { live.finish_close(&terminals, deadline, || {}).await });
+            tokio::spawn(async move {
+                live.finish_close(&terminals, deadline, || {}).await;
+                agents.forget(live.id);
+            });
         }
     }
 }

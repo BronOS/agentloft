@@ -516,3 +516,24 @@ async fn a_program_in_a_writable_setting_folder_never_runs() {
     .await
     .expect("in time");
 }
+
+/// An agent's launch is resolved as the adapter's own programs are: its run list, its PATH and the same fenced
+/// folders, so a program planted in a project never starts as an agent either.
+#[tokio::test]
+async fn an_agent_launch_is_resolved_as_the_plugin_s_programs_are() {
+    use crate::agents::checks::{RunGrant, check};
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        let record = r.fake.state.plugins.registry.record(&PluginId(APP.into())).unwrap();
+        let grant = RunGrant::of(&r.fake.state, &record).await;
+        let ok = check(vec!["sh".into(), "-c".into(), "true".into()], Default::default(), &grant).unwrap();
+        assert!(std::path::Path::new(&ok.argv[0]).is_absolute() && ok.argv[0].ends_with("sh"), "{:?}", ok.argv);
+        let tool = r.dir.path().join("project/tool");
+        for argv0 in [tool.to_str().unwrap(), "tool"] {
+            let refused = check(vec![argv0.into()], Default::default(), &grant).unwrap_err();
+            assert_eq!(refused, crate::agents::checks::Refusal::NotFound(argv0.into()), "{argv0}");
+        }
+    })
+    .await
+    .expect("in time");
+}

@@ -15,9 +15,9 @@ use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, HandleOutcome, HostChangedData, HostState, HostStatus, HostViewsOpenParams,
     HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId,
-    SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged,
-    ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved,
-    ViewRemovedData, ViewShownParams, WireError, Zone, reason,
+    ProtocolRight, SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult,
+    ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams,
+    ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -529,6 +529,9 @@ impl Live {
             overlay_type: r.overlay.clone(),
             opener: None,
             keys: decl.keys.clone(),
+            // Offered only while the plugin may send: a manifest that dropped `agents.send` (a linked folder's, taken
+            // with no approval) keeps the view, not its default. Each backend change tells the windows again.
+            send_to: r.send_to.clone().filter(|_| record.rights.protocol.contains(&ProtocolRight::AgentsSend)),
         })
     }
 
@@ -831,6 +834,7 @@ impl Views for Live {
                 e
             })?;
         }
+        let again = p.send_to.clone();
         let new = NewPlacement {
             project,
             plugin: by.plugin.clone(),
@@ -841,6 +845,7 @@ impl Views for Live {
             hosts: decl.hosts.clone(),
             spot,
             overlay: p.overlay,
+            send_to: p.send_to,
         };
         let opened = self.placements.open_placement(new);
         if overlay && !matches!(opened, Ok(Opened::New(_))) {
@@ -849,11 +854,20 @@ impl Views for Live {
         if placed && !matches!(opened, Ok(Opened::New(_))) {
             self.inner().placed.give_back(&by.plugin);
         }
-        let id = match opened.map_err(|e| HandlerError::from(e).0)? {
-            Opened::Existing(id) | Opened::New(id) => id,
+        let (id, applied) = match opened.map_err(|e| HandlerError::from(e).0)? {
+            Opened::New(id) => (id, false),
+            // A keyed re-open changes nothing of the view but a send default it names (checked as at a first open).
+            Opened::Existing(id) => match again {
+                Some(to) => {
+                    let change = PlacementChange { send_to: Some(Some(to)), ..Default::default() };
+                    self.placements.set_placement(id, change).map_err(|_| refused("no such placement"))?;
+                    (id, true)
+                }
+                None => (id, false),
+            },
         };
         let (sub, taken) = self.handle(by, id)?;
-        if taken {
+        if taken || applied {
             self.changed(id);
         }
         Ok(HostViewsOpenResult { placement: id, sub })
@@ -876,6 +890,7 @@ impl Views for Live {
             title: p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?,
             badge: p.badge.as_deref().map(|b| words(b, MAX_BADGE, "a badge")).transpose()?,
             meta: p.meta.as_deref().map(|m| words(m, MAX_META, "a meta line")).transpose()?,
+            send_to: p.send_to,
         };
         self.placements.set_placement(p.placement, change).map_err(|_| refused("no such placement"))?;
         self.changed(p.placement);

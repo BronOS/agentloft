@@ -110,6 +110,46 @@ describe('TerminalView', () => {
     expect(f.calls[0]!.params).toEqual({ terminal: 3 })
   })
 
+  it('a refused Run again says why in the tab’s notice, leaves a new session to the agent’s note, and goes once it runs', async () => {
+    // A session the agent has no note about (a failed resume has its own notice, with Resume again).
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'unknown', isolated: false, queued: 0, freshOffer: true, why: 'noSession' } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
+    const { f, rerender } = view(t, true, 7, (c) =>
+      c.answerWith((m, p) => (m === 'terminal.restart' && !(p as { fresh?: boolean }).fresh ? Promise.reject(new Error("failed: the agent's adapter: resume was told to fail")) : answerOf(m))),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await frame()
+    expect(screen.queryByText('This terminal cannot be shown right now')).toBeNull()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+    expect(screen.getByText(/resume was told to fail/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Start a new session' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await frame()
+    expect(f.calls.filter((c) => c.method === 'terminal.restart').map((c) => c.params)).toEqual([{ terminal: 3 }, { terminal: 3 }])
+    rerender({ ...t, run: 2, state: { kind: 'running' } })
+    await frame()
+    expect(screen.queryByText('rate limiter did not run again')).toBeNull()
+  })
+
+  it('a refused Run again stays with its own tab: the next tab shown in the same pane, at the same run, is not told it', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: false } as NonNullable<TabInfo['agent']>
+    const a = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 1 } as TabInfo['state'], agent })
+    const b = { ...a, terminal: 4, title: 'parser' }
+    const { rerender } = view(a, true, 7, (c) =>
+      c.answerWith((m) => (m === 'terminal.restart' ? Promise.reject(new Error('failed: the agent could not start')) : answerOf(m))),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    await frame()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+    rerender(b)
+    await frame()
+    expect(screen.queryByText(/did not run again/)).toBeNull()
+    expect(screen.queryByText(/could not start/)).toBeNull()
+    rerender(a)
+    await frame()
+    expect(screen.getByText('rate limiter did not run again')).toBeTruthy()
+  })
+
   it('a run change re-attaches', async () => {
     const { f, rerender } = view(tab())
     await act(async () => {})
@@ -133,6 +173,48 @@ describe('TerminalView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close tab' }))
     expect(f.attaches()).toEqual([3])
     expect(f.calls.at(-1)).toEqual({ method: 'terminal.close', params: { terminal: 3 } })
+  })
+
+  it('an agent that exited after a session offers Start a new session beside Run again, unless its own note does', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 0, closed: false } as TabInfo['state'], agent })
+    const { f, rerender } = view(t)
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 0)')).toBeTruthy()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Run again', 'Start a new session', 'Close tab'])
+    fireEvent.click(screen.getByRole('button', { name: 'Start a new session' }))
+    await frame()
+    expect(f.calls.at(-1)).toEqual({ method: 'terminal.restart', params: { terminal: 3, fresh: true } })
+    // A failed resume's note offers it already: once is enough.
+    rerender({ ...t, agent: { ...agent, why: 'resumeFailed' } })
+    await frame()
+    expect(screen.queryByRole('button', { name: 'Start a new session' })).toBeNull()
+    // With no session to start afresh from, there is nothing to offer.
+    rerender({ ...t, agent: { ...agent, freshOffer: false } })
+    await frame()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Run again', 'Close tab'])
+  })
+
+  it('a failed resume is one notice, the agent’s own: the tab’s “exited (code 4)” does not stack under it', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
+    const t = tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 4, closed: false } as TabInfo['state'], agent })
+    const { rerender } = view(t)
+    await frame()
+    expect(screen.queryByText(/exited \(code 4\)/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    // Any other ended run keeps the tab's notice.
+    const { why: _why, ...plain } = agent
+    void _why
+    rerender({ ...t, agent: plain })
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 4)')).toBeTruthy()
+  })
+
+  it('a guest, who gets no agent notes, still sees that a failed resume exited', async () => {
+    const agent = { agent: 'qa', label: 'QA stand-in', mark: 'Q', status: 'exited', isolated: false, queued: 0, freshOffer: true, why: 'resumeFailed' } as NonNullable<TabInfo['agent']>
+    view(tab({ kind: 'agent', argv: null, title: 'rate limiter', state: { kind: 'exited', code: 4, closed: false } as TabInfo['state'], agent }), false)
+    await frame()
+    expect(screen.getByText('rate limiter exited (code 4)')).toBeTruthy()
   })
 
   it('a guest gets no Run again', () => {

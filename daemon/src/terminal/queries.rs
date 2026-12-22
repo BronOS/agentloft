@@ -67,7 +67,7 @@ pub fn answer(query: &Query, at: &Answering) -> Vec<u8> {
             let value = match name.as_str() {
                 "m" => "0m".to_string(),
                 // From the client's cursor options, which DECSCUSR does not change: a block, blinking after `?12h`.
-                " q" => format!("{} q", 2 - u8::from(at.modes.cursor_blink)),
+                " q" => format!("{} q", 2 - u8::from(at.modes.cursor_blink == Some(true))),
                 "\"q" => "0\"q".to_string(),
                 "\"p" => "61;1\"p".to_string(),
                 "r" => {
@@ -131,7 +131,7 @@ fn private_mode(mode: u16, at: &Answering) -> u8 {
         1048 => 1,
         2004 => set(m.bracketed_paste),
         2026 => set(m.sync),
-        12 => set(m.cursor_blink),
+        12 => set(m.cursor_blink == Some(true)),
         1005 | 1015 => 4,
         _ => 0,
     }

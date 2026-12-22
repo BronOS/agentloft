@@ -14,11 +14,14 @@ struct Rig {
 }
 
 fn rig(script: Script) -> Rig {
+    rig_timed(script, Timings::from_knobs(&Default::default()))
+}
+
+fn rig_timed(script: Script, timings: Timings) -> Rig {
     let registry = Arc::new(OneRecord::app("dev.example.t", "/pkg".into(), "/data/app".into()));
     let launch = Arc::new(FakeLaunch::default());
     *launch.script.lock().unwrap() = script;
     let wire = Arc::new(DirectWire::default());
-    let timings = Timings::from_knobs(&Default::default());
     let sup =
         Supervisor::new(registry.clone(), launch.clone(), wire.clone(), Arc::new(crate::ports::SystemClock), timings);
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
@@ -119,6 +122,7 @@ async fn every_kind_of_hold_keeps_a_host_up() {
         HoldKind::Timer("t".into()),
         HoldKind::Process(ChildId(3)),
         HoldKind::Asked(HoldId(4)),
+        HoldKind::Agent(agentloft_protocol::TerminalId(5)),
     ];
     for kind in kinds {
         let r = rig(Script::on(|_, _| Act::Reply(Ok(json!({})))));
@@ -343,6 +347,101 @@ async fn a_call_during_an_idle_stop_starts_the_backend_again() {
     assert_eq!(answer, json!({"ok": true}));
     assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
     assert_eq!(state(&r), HostState::Ready);
+}
+
+/// A call is never lost to an idle stop that lands as it arrives: on other threads, with the idle time near zero, each
+/// call either finds the backend running and keeps it so, or waits for the stop and starts it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_racing_the_idle_stop_is_answered() {
+    let knobs = crate::plugins::knobs::Knobs { idle_ms: Some(1), ..Default::default() };
+    let r = rig_timed(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true})))), Timings::from_knobs(&knobs));
+    let mut failed = Vec::new();
+    for i in 0..2000u64 {
+        let call = r.sup.call(r.key.clone(), action(), None, soon());
+        match tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time") {
+            Ok(answer) => assert_eq!(answer, json!({"ok": true})),
+            Err(e) => failed.push(e.message),
+        }
+        tokio::time::sleep(Duration::from_micros(200 * (i % 9))).await;
+    }
+    assert!(r.launch.starts.lock().unwrap().len() > 1, "the idle stop ran between calls");
+    assert_eq!(failed, Vec::<String>::new());
+}
+
+/// A call that starts its backend keeps the idle stop off while it waits for the backend to be ready: even with no idle
+/// time at all, the backend it started is not stopped under it.
+#[tokio::test(start_paused = true)]
+async fn a_call_waiting_on_its_start_is_not_idle_stopped() {
+    let knobs = crate::plugins::knobs::Knobs { idle_ms: Some(0), ..Default::default() };
+    let r = rig_timed(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true})))), Timings::from_knobs(&knobs));
+    let answer = r.sup.call(r.key.clone(), action(), None, soon()).await.map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 1, "started once, never stopped under the call");
+}
+
+/// A call waiting on a start, when that start is stopped and the stop is over before the call looks again (nothing
+/// holds the backend, so nothing starts it): the call starts it again, as for a stop it saw.
+#[tokio::test(start_paused = true)]
+async fn a_call_outlives_a_stop_that_ended_before_it_looked() {
+    use futures_util::FutureExt as _;
+    let r = rig(Script { ready: false, ..Script::default() });
+    // The call is polled by hand: once it waits for the start, the stop runs to its end before it is polled again.
+    let mut call = r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30));
+    for _ in 0..100 {
+        assert!((&mut call).now_or_never().is_none());
+        if state(&r) == HostState::Starting {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(state(&r), HostState::Starting);
+    *r.launch.script.lock().unwrap() = Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))));
+    r.sup.stop(&r.key.plugin, None, StopReason::Restart).await;
+    assert_eq!(state(&r), HostState::Absent, "stopped, and nothing started it");
+    let answer = call.await.map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
+}
+
+/// Calls on other threads while the backend is restarted over and over: a call that finds no stop under way and then
+/// meets one begun just after is answered once the backend is back, never told it is stopping.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_racing_restarts_is_answered() {
+    let r = Arc::new(rig(Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))))));
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (rr, stop) = (r.clone(), done.clone());
+    let restarts = tokio::spawn(async move {
+        while !stop.load(Ordering::Relaxed) {
+            rr.sup.restart(&rr.key.plugin, StopReason::Restart).await;
+            tokio::time::sleep(Duration::from_micros(300)).await;
+        }
+    });
+    let mut stopping = Vec::new();
+    for _ in 0..3000 {
+        let call = r.sup.call(r.key.clone(), action(), None, soon());
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), call).await.expect("in time")
+            && e.message.contains("stopping")
+        {
+            stopping.push(e.message);
+        }
+    }
+    done.store(true, Ordering::Relaxed);
+    restarts.await.unwrap();
+    assert_eq!(stopping, Vec::<String>::new());
+}
+
+/// A call waiting for its backend to start, when that start is stopped (a restart, after a setting is granted), waits
+/// for the stop and starts the backend again: it is answered, never told the backend is not running.
+#[tokio::test(start_paused = true)]
+async fn a_call_waiting_on_a_start_outlives_a_restart() {
+    let r = rig(Script { ready: false, ..Script::default() });
+    let call = tokio::spawn(r.sup.call(r.key.clone(), action(), None, Instant::now() + Duration::from_secs(30)));
+    until(&r, HostState::Starting).await;
+    *r.launch.script.lock().unwrap() = Script::on(|_, _| Act::Reply(Ok(json!({"ok": true}))));
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    let answer = call.await.unwrap().map_err(|e| e.message);
+    assert_eq!(answer, Ok(json!({"ok": true})));
+    assert_eq!(r.launch.starts.lock().unwrap().len(), 2);
 }
 
 /// A caller that gives up (its future dropped: cancelled, or its connection gone) leaves no pending call, and the
