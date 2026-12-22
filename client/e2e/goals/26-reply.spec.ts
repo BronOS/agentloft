@@ -65,8 +65,9 @@ test('approved once from Settings › Plugins, Latest reply puts its button on a
   await expect(page.getByRole('main').getByRole('button', { name: 'Latest reply' })).toHaveCount(0)
 })
 
-test('the button shows the agent’s latest reply in an overlay, to read and copy', async ({ context, page }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+test('the button shows the agent’s latest reply in an overlay, to read and copy', async ({ context, page, browserName }) => {
+  // WebKit knows no 'clipboard-write'.
+  await context.grantPermissions(browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read'])
   const before = standInSessions(daemon).length
   const t = await openQa(owner, project, 'answers')
   await untilStatus(owner, t, 'waiting')

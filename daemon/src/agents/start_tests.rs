@@ -452,8 +452,17 @@ fn only_the_kept_leader_is_ended() {
 fn a_process_start_time_is_read() {
     let me = std::process::id();
     let at = process_start(me).expect("this process");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-    assert!(at <= now && now - at < 3_600_000_000, "{at} vs {now}");
+    // Only macOS gives a time; on Linux it is ticks since boot under the boot's id (`linux_start`).
+    #[cfg(target_os = "macos")]
+    {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        assert!(at <= now && now - at < 3_600_000_000, "{at} vs {now}");
+    }
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let later = process_start(child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(later.is_some_and(|later| later >= at), "a child starts no earlier: {later:?} vs {at}");
     assert_eq!(process_start(me), Some(at), "stable");
     assert_eq!(process_start(u32::MAX - 1), None);
 }
@@ -563,7 +572,9 @@ async fn an_owner_start_keeps_the_claim_and_starts_the_adapter_s_program() {
     let spawned = r.log.spawns();
     assert_eq!(spawned.len(), 1);
     let spec = &spawned[0];
-    assert_eq!(spec.argv.as_deref(), Some(&["/bin/sh".to_string(), "-c".into(), "sleep 5".into()][..]));
+    // The program by its real path: `/bin/sh` is a link on many Linux systems.
+    let sh = std::fs::canonicalize("/bin/sh").unwrap().to_string_lossy().into_owned();
+    assert_eq!(spec.argv.as_deref(), Some(&[sh, "-c".into(), "sleep 5".into()][..]));
     assert_eq!(spec.cwd, r.folder.path().canonicalize().unwrap());
     let env = |name: &str| spec.env.iter().filter(|(n, _)| n == name).map(|(_, v)| v.as_str()).collect::<Vec<_>>();
     assert_eq!(env("AGENT_SECRET"), ["s3cret"]);

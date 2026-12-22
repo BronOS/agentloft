@@ -318,3 +318,24 @@ async fn kill_session_ends_a_session_from_its_leaders_pid() {
         assert!(!super::kill_session(never, Duration::ZERO), "{never}");
     }
 }
+
+/// A program that has exited but that its parent (here this test) has not collected is nothing left of its session.
+#[test]
+fn an_exited_program_not_collected_yet_is_gone() {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new("sleep");
+    cmd.arg("60");
+    // SAFETY: setsid only makes the child the leader of a new session, as a pty's program is.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().unwrap();
+    let session = child.id() as i32;
+    let ended = super::kill_session(session, Duration::from_secs(5));
+    let left = super::members(session);
+    child.wait().unwrap();
+    assert!(ended && left.is_empty(), "{left:?}");
+}

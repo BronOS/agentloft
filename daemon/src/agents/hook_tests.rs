@@ -68,6 +68,39 @@ async fn only_the_claiming_adapter_sets_status() {
     assert!(r.launch.starts.lock().unwrap().iter().all(|k| k.plugin.0 == "a.two"), "a.one never started");
 }
 
+/// A quick program's first hooks come before its tab is known as running: they are kept, in order, and reach the
+/// adapter once it is. Over an earlier run that ended too; another run's hook, or a start that failed, leaves nothing.
+#[tokio::test(start_paused = true)]
+async fn a_hook_before_its_run_is_known_is_kept() {
+    let r = rig();
+    r.on(|g| Act::Reply(Ok(json!({"status": if g.event == "Start" { "busy" } else { "waiting" }}))));
+    for run in [1, 2] {
+        let before = r.got().len();
+        {
+            let _starting = r.agents.starting(T, run);
+            r.agents.hook(T, None, hook("Start", None));
+            r.agents.hook(T, Some(run + 7), hook("Stranger", None));
+            r.agents.hook(T, Some(run), hook("Ready", None));
+            r.settle().await;
+            assert_eq!(r.got().len(), before, "nothing is sent for a tab not known yet");
+            r.agents.started(T, run, &claim("a.one", "one"));
+        }
+        r.until("waiting", |r| r.shows(1).0 == AgentStatus::Waiting).await;
+        assert_eq!(r.events()[before..], ["Start", "Ready"]);
+        r.agents.ended(T, run);
+    }
+    // The program did not start: its hooks go with it, and the next run gets none of them.
+    let before = r.got().len();
+    drop({
+        let failed = r.agents.starting(T, 3);
+        r.agents.hook(T, None, hook("Start", None));
+        failed
+    });
+    r.agents.started(T, 3, &claim("a.one", "one"));
+    r.settle().await;
+    assert_eq!(r.got().len(), before);
+}
+
 /// A hook of an old run changes nothing, also when the run changes while its call is out.
 #[tokio::test(start_paused = true)]
 async fn a_stale_run_s_hook_is_ignored() {

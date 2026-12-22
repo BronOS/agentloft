@@ -208,10 +208,11 @@ test.describe('aloft in every terminal', () => {
     await page.keyboard.type('clear; echo "aloft=$(command -v aloft)"; echo "claude=$(command -v claude)"; aloft qa-agent outcomes >/dev/null && echo aloft-ran')
     await page.keyboard.press('Enter')
     const rows = page.getByRole('main').locator('.xterm-rows')
-    await expect(rows).toContainText('aloft-ran', { timeout: 10_000 })
+    // The output, not the typed line, which holds the same words with `$(` after `aloft=`.
+    await expect(rows).toContainText(/aloft=\/.*claude=\/.*aloft-ran/s, { timeout: 10_000 })
     await shot(page, 'shell-aloft-on-path')
     const text = (await rows.innerText()).replace(/\s+/g, ' ')
-    const found = /aloft=(\S+)/.exec(text)?.[1]
+    const found = /aloft=(\/\S+)/.exec(text)?.[1]
     expect(ownAloft()).toContain(found)
     expect(realpathSync(found!)).toBe(realpathSync(join(BIN, 'aloft')))
     // Only aloft: the folder holds nothing else, and claude is still the PATH's own.

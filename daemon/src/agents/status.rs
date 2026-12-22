@@ -229,6 +229,22 @@ pub(super) struct Tab {
     pub(super) hold: Option<HoldGuard>,
 }
 
+/// A run whose program is being started ([`Agents::starting`]).
+pub struct StartingRun<'a> {
+    agents: &'a Agents,
+    id: TerminalId,
+    run: u32,
+}
+
+impl Drop for StartingRun<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.agents.lock();
+        if inner.starting.get(&self.id).is_some_and(|(run, _)| *run == self.run) {
+            inner.starting.remove(&self.id);
+        }
+    }
+}
+
 /// Lines logged once (per adapter and value), and at most so many of them.
 #[derive(Default)]
 pub(super) struct Once(HashSet<(PluginId, String)>);
@@ -248,6 +264,9 @@ pub(super) struct Inner {
     /// By backend and project: an app adapter's one backend serves projects it may be on in or off.
     pub(super) ready: HashMap<(HostKey, ProjectId), Readiness>,
     pub(super) resuming: HashSet<TerminalId>,
+    /// Runs whose program is being started, before [`Agents::started_with`]: their hooks so far. A quick program
+    /// reports its first hook while its start is still being recorded.
+    pub(super) starting: HashMap<TerminalId, (u32, Queue)>,
     /// The plugins that may send to agents now.
     senders: Option<HashSet<PluginId>>,
     pub(super) once: Once,
@@ -411,6 +430,13 @@ impl Agents {
         })
     }
 
+    /// Run `run` of tab `id` is about to start: until the answer drops, its hooks are kept for the queue that
+    /// [`Agents::started_with`] makes. Dropped without one (the program did not start), they go.
+    pub fn starting(&self, id: TerminalId, run: u32) -> StartingRun<'_> {
+        self.lock().starting.insert(id, (run, Queue::default()));
+        StartingRun { agents: self, id, run }
+    }
+
     /// A run started with this claim: the old run is forgotten, the adapter is held running while this one runs, and
     /// the time for its first report starts.
     pub fn started(&self, id: TerminalId, run: u32, claim: &AgentClaim) {
@@ -426,7 +452,7 @@ impl Agents {
         let key = adapter_key(&*w.registry, &claim.adapter, &project);
         let ready = readiness(&*w.registry, &*w.hosts, &key, &project);
         let hold = w.hosts.hold(&key, HoldKind::Agent(id)).ok();
-        let tab = Tab {
+        let mut tab = Tab {
             run,
             claim: claim.clone(),
             key: key.clone(),
@@ -448,9 +474,15 @@ impl Agents {
             let mut inner = self.lock();
             inner.resuming.remove(&id);
             inner.ready.insert((key, project), ready);
+            // The hooks that came while it started, in one step with the tab: the next goes behind them.
+            if let Some((_, early)) = inner.starting.remove(&id).filter(|(of, _)| *of == run && ready != Readiness::Off)
+            {
+                tab.queue = early;
+            }
             inner.tabs.insert(id, tab)
         };
         drop(old);
+        self.kick(id);
         if tokio::runtime::Handle::try_current().is_ok() {
             let (me, wait) = (wired.me.clone(), w.no_status);
             tokio::spawn(async move {
