@@ -1,6 +1,7 @@
 # 0002. The Browser: a proxy, the client draws
 
-Status: accepted (2026-12-15, brainstorm)
+Status: accepted (2026-12-15, brainstorm). Amended by ADR 0041 (ports load directly until remote access) and ADR 0042
+(the desktop draws them in a `<webview>`).
 
 ## Context
 The Browser shows the person what an agent points at: a mock-up, a local file, a dev server. These live on the

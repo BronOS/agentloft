@@ -1,6 +1,6 @@
 # Design: the Browser
 
-Proposed 2026-12-22, for Oleg's approval with the mock-up (`docs/ux/screens/browser.html`). Follows `brief.md`. Three
+Approved by Oleg on 2026-12-22, with the mock-up (`docs/ux/screens/browser.html`). Follows `brief.md`. Three
 parts of it change earlier decisions and get ADRs once approved (last section).
 
 ## What was probed
@@ -111,9 +111,9 @@ A guest sees that a page is open, with a notice in place of its content. Sharing
 
 ## ADRs this needs
 
-1. Dev servers load directly on the daemon's own machine; the proxy comes with remote access (changes 0002, 0013).
-2. The desktop shows pages in a `<webview>` (changes 0022).
-3. Folders outside the project, asked once each; what the file server never serves (changes 0013).
+1. Dev servers load directly on the daemon's own machine; the proxy comes with remote access (ADR 0041; changes 0002, 0013).
+2. The desktop shows pages in a `<webview>` (ADR 0042; changes 0022).
+3. Folders outside the project, asked once each; what the file server never serves (ADR 0043; changes 0013).
 
 ## Order of work
 

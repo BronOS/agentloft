@@ -1,7 +1,8 @@
 # 0022. The desktop shell is Electron, not Tauri
 
-Status: accepted (2026-12-16, before the Step 3.2 shape). Replaces the Tauri choice that foundations §1 made before the
-ADRs began; carries ADR 0013's web view rules over to Electron (that ADR's Status says so).
+Status: accepted (2026-12-16, before the Step 3.2 shape). Replaces the Tauri choice that foundations §1 made before
+the ADRs began; carries ADR 0013's web view rules over to Electron (that ADR's Status says so). Amended by ADR 0042:
+Browser pages show in a `<webview>`.
 
 ## Context
 Foundations §1 chose Tauri for the desktop: a Rust frame around the web client, drawn by the system's web view. That

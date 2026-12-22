@@ -8,6 +8,7 @@ pub mod access;
 pub mod agents;
 pub mod audit;
 pub mod auth;
+pub mod browser;
 pub mod domain;
 pub mod environment;
 pub mod folders;
