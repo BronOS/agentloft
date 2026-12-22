@@ -15,6 +15,7 @@ pub mod folders;
 pub mod handlers {
     pub mod access;
     pub mod agents;
+    pub mod browser;
     pub mod client;
     pub mod daemon;
     pub mod frame;
@@ -161,6 +162,7 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
+    handlers::browser::register(&mut r, links.clone());
     handlers::agents::register(&mut r);
     handlers::plugin::register_with(&mut r, links);
     r
@@ -301,6 +303,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         agent_tokens: agents.clone(),
         clock: clock.clone(),
         layouts: domains.clone(),
+        pages: domains.clone(),
         plugins: plugins::Hub::real(&plugins::hub::Deps {
             data: data.clone(),
             clock: clock.clone(),
@@ -316,6 +319,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         }),
     };
     let state = Arc::new(State::new(spawner, ports));
+    state.files.at(auth::front_door::canonical_origin(loopback.port), data.clone());
     tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;

@@ -9,6 +9,7 @@
 mod access;
 pub(crate) mod agents;
 pub(crate) mod layouts;
+mod pages;
 pub mod plugins;
 mod projects;
 pub(crate) mod settings;
@@ -200,6 +201,11 @@ pub(crate) struct Mem {
     guest_plugins: HashMap<ProjectId, BTreeSet<agentloft_protocol::PluginId>>,
     /// The view placements, by id.
     views: BTreeMap<agentloft_protocol::PlacementId, crate::ports::PlacementRecord>,
+    /// The Browser's pages, by id, and the next page id.
+    pages: BTreeMap<agentloft_protocol::PageId, agentloft_protocol::PageInfo>,
+    next_page: u64,
+    /// The folders outside a project its pages may show.
+    page_folders: BTreeSet<(ProjectId, std::path::PathBuf)>,
     /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
     next_placement: u64,
     /// Agent tabs' rows, by terminal (`agents`).
@@ -367,11 +373,12 @@ impl SqlDomains {
                 [now.0 - INVITE_RETENTION_MS],
             )
         })?;
-        let (mem, repaired, orphans) = store.read(load)?;
+        let (mem, repaired, orphans, lost_pages) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
-        if !repaired.is_empty() || !orphans.is_empty() {
+        if !repaired.is_empty() || !orphans.is_empty() || !lost_pages.is_empty() {
             store.write(|tx| {
                 views::delete(tx, &orphans)?;
+                pages::delete(tx, &lost_pages)?;
                 repaired
                     .iter()
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
@@ -494,7 +501,13 @@ impl SqlDomains {
 
 /// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
 /// whose stored document is not the one loaded, to be written back.
-fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>)> {
+type Loaded = (Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>, Vec<agentloft_protocol::PageId>);
+
+fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
+    let next_page = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_page_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
     let next_placement = c
         .query_row("SELECT value FROM meta WHERE key = 'next_placement_id'", [], |r| r.get::<_, String>(0))?
         .parse()
@@ -524,6 +537,9 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
         plugins: BTreeMap::new(),
         guest_plugins: HashMap::new(),
         views: views::load(c)?,
+        pages: pages::load(c)?,
+        next_page,
+        page_folders: pages::load_folders(c)?,
         next_placement,
     };
 
@@ -618,7 +634,13 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
         let stored = docs.get(&p.id.0).map(String::as_str);
         // A view leaf stays only for a placement with a row in this project.
         let placed = views::of_project(&m.views, &p.id);
-        let (layout, repaired) = crate::layout::repair(stored.unwrap_or(""), &live, &placed, &mut layouts::new_node);
+        let (layout, repaired) = crate::layout::repair(
+            stored.unwrap_or(""),
+            &live,
+            &placed,
+            &pages::of_project(&m.pages, &p.id),
+            &mut layouts::new_node,
+        );
         if !repaired.is_empty() {
             eprintln!("store: project {}: {} terminal(s) placed in the bottom panel", p.id.0, repaired.len());
         }
@@ -727,7 +749,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<(Mem, Vec<ProjectId>, Vec<
     for id in &orphans {
         m.views.remove(id);
     }
-    Ok((m, rewrite, orphans))
+    let lost_pages = pages::orphans(&m);
+    for id in &lost_pages {
+        m.pages.remove(id);
+    }
+    Ok((m, rewrite, orphans, lost_pages))
 }
 
 impl crate::plugins::ports::PluginRecords for SqlDomains {
@@ -834,10 +860,18 @@ impl Model for SqlDomains {
                     LayoutItem::View { placement } => {
                         m.views.get(placement).is_some_and(|r| r.project.as_ref() == Some(project))
                     }
+                    LayoutItem::Page { page } => m.pages.get(page).is_some_and(|p| &p.project == project),
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            Target::Page(id) => {
+                let p = m.pages.get(id)?;
+                m.project(&p.project)?;
+                // Opened by no agent: the owner's.
+                let opener = p.opened_by.map_or(Identity::LocalShell, |terminal| Identity::Agent { terminal });
+                Some(Resolved::Page { page: *id, project: p.project.clone(), opener })
+            }
             // A placement resolves while its plugin is installed and its project (if any) is live.
             Target::View(id) => {
                 let r = m.views.get(id).filter(|r| m.plugins.contains_key(&r.plugin))?;
@@ -855,12 +889,13 @@ impl Model for SqlDomains {
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent, layouts, parts) = {
+        let (projects, records, titles, settings, access, recent, layouts, parts, pages) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
             let layouts: Vec<_> = projects.iter().map(|p: &ProjectInfo| m.layout(&p.id)).collect();
             let parts = agents::parts(&m, &records);
+            let pages = m.pages.values().filter(|p| m.project(&p.project).is_some()).cloned().collect();
             (
                 projects,
                 records,
@@ -870,6 +905,7 @@ impl Model for SqlDomains {
                 m.recent.clone(),
                 layouts,
                 parts,
+                pages,
             )
         };
         let seq = seq();
@@ -888,6 +924,7 @@ impl Model for SqlDomains {
             recent: Some(recent),
             plugins: Some(Vec::new()),
             views: Vec::new(),
+            pages,
             actions: Some(Vec::new()),
         }
     }

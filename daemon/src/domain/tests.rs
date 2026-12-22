@@ -62,8 +62,13 @@ pub(crate) fn wired(d: &Arc<SqlDomains>) -> (Arc<RecordingFanout>, Outbox) {
 
 /// A state whose every store port is `d`; the ports not built here are stubs.
 pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
+    state_with(d, |_| {})
+}
+
+/// As [`state`], with some ports replaced.
+pub(crate) fn state_with(d: &Arc<SqlDomains>, change: impl FnOnce(&mut Ports)) -> State {
     let not_built = Arc::new(NotBuilt);
-    let ports = Ports {
+    let mut ports = Ports {
         model: d.clone(),
         records: d.clone(),
         access: d.clone(),
@@ -75,8 +80,10 @@ pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
+        pages: d.clone(),
         plugins: crate::plugins::Hub::fake(),
     };
+    change(&mut ports);
     State::new(Spawner::none(), ports)
 }
 

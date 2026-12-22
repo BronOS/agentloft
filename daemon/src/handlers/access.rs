@@ -67,7 +67,7 @@ fn local_shell<M: Method>(caller: &Caller) -> Result<(), HandlerError> {
 /// A widening call from a window signed in by a ticket spends the approval the person gave for exactly `what`. A
 /// missing, used, late or other-purpose approval gets the grant's refusal. Any other connection widens as before,
 /// and its `approval` is ignored.
-fn approved<M: Method>(
+pub(super) fn approved<M: Method>(
     links: &Links,
     s: &State,
     caller: &Caller,
@@ -126,6 +126,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                     return Err(HandlerError::refused::<AccessApprove>());
                 }
                 Approve::SettingsGrant { plugin, project, key, value }
+            }
+            Approve::BrowserFolder { project, folder } => {
+                if s.resolve(&Target::Project(project.clone())).is_none() {
+                    return Err(HandlerError::refused::<AccessApprove>());
+                }
+                Approve::BrowserFolder { project, folder }
             }
             Approve::Visibility { plugin, project } => {
                 let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()

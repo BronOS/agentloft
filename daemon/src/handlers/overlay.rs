@@ -11,7 +11,7 @@ use agentloft_protocol::{
 use crate::access::Identity;
 use crate::layout::Place;
 use crate::ports::{At, FrameChange, Time};
-use crate::router::{Caller, HandlerError, Router};
+use crate::router::{HandlerError, Router};
 use crate::state::{Open, State};
 
 /// A frame's title, at most, in characters.
@@ -86,13 +86,13 @@ pub fn within_rate(
 }
 
 /// Who opens an overlay, for its caps and its frame.
-pub fn opener(caller: &Caller) -> Opener {
-    match &caller.identity {
+pub fn opener(who: &Identity, connection: crate::router::ConnectionId) -> Opener {
+    match who {
         Identity::Agent { terminal } => Opener::Agent { terminal: *terminal },
         Identity::LocalShell => Opener::Shell,
         // A plugin never reaches the overlay methods (the router's rule).
         Identity::Owner { .. } | Identity::Guest { .. } | Identity::Plugin { .. } | Identity::PluginChild { .. } => {
-            Opener::Client { connection: caller.connection.0 }
+            Opener::Client { connection: connection.0 }
         }
     }
 }
@@ -178,7 +178,7 @@ pub fn register(r: &mut Router<State>) {
             launch: p.launch,
             title: None,
             frame_title: title,
-            at: At::Overlay { size: p.size, opener: opener(caller) },
+            at: At::Overlay { size: p.size, opener: opener(&caller.identity, caller.connection) },
             entry: None,
             // Without a size (a command line has no screen), the first owner that looks at it sizes it.
             size: viewport,
@@ -263,7 +263,7 @@ mod tests {
                 launch: Launch::Command { argv: vec!["cat".into()] },
                 title: None,
                 frame_title: None,
-                at: At::Overlay { size: None, opener: opener(&c.caller) },
+                at: At::Overlay { size: None, opener: opener(&c.caller.identity, c.caller.connection) },
                 entry: None,
                 size: None,
                 colours: Default::default(),

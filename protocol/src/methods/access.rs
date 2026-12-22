@@ -264,6 +264,8 @@ pub enum Approve {
         key: String,
         value: serde_json::Value,
     },
+    /// Letting a project's pages show files from this folder outside it.
+    BrowserFolder { project: ProjectId, folder: String },
     /// Letting a project's guests see a plugin.
     Visibility { plugin: crate::plugin::PluginId, project: ProjectId },
 }

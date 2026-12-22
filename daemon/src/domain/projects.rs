@@ -205,6 +205,8 @@ impl Projects for SqlDomains {
             let gone: Vec<_> = m.terminals.iter().filter(|t| &t.project == id).map(|t| t.id).collect();
             m.terminals.retain(|t| &t.project != id);
             m.layouts.remove(id);
+            m.pages.retain(|_, p| &p.project != id);
+            m.page_folders.retain(|(p, _)| p != id);
             for t in gone {
                 m.program_titles.remove(&t);
             }

@@ -35,7 +35,7 @@
 pub mod fake;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{
     AgentId, AskBeforeClose, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem,
@@ -757,6 +757,61 @@ pub trait Placements: Send + Sync {
     fn placement(&self, id: PlacementId) -> Option<PlacementRecord>;
     /// The plugin's placements, by id.
     fn placements_of(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
+}
+
+/// A page to open.
+pub struct NewPage {
+    pub project: ProjectId,
+    /// As kept ([`crate::browser::address`]).
+    pub address: String,
+    pub place: agentloft_protocol::PagePlace,
+    pub opened_by: Option<TerminalId>,
+    pub opener: agentloft_protocol::Opener,
+}
+
+/// What changes a page.
+pub enum PageChange {
+    /// Another address.
+    Go(String),
+    Reload,
+    /// How load number `loads` went in a window; ignored when a newer one was asked for.
+    Went {
+        loads: u32,
+        address: Option<String>,
+        title: Option<String>,
+        state: agentloft_protocol::PageState,
+    },
+}
+
+/// The Browser's pages, the folders outside a project they may show, and the ports those are served on. Each change
+/// commits, updates memory, then emits, under the emit mutex.
+pub trait Pages: Send + Sync {
+    fn open_page(&self, new: NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError>;
+    /// Moves a page to `place`, unless it is there; an overlay comes to the top.
+    fn place_page(
+        &self,
+        id: agentloft_protocol::PageId,
+        place: agentloft_protocol::PagePlace,
+        opener: agentloft_protocol::Opener,
+    ) -> Result<(), LayoutError>;
+    fn change_page(
+        &self,
+        id: agentloft_protocol::PageId,
+        change: PageChange,
+    ) -> Result<agentloft_protocol::PageInfo, DomainError>;
+    fn close_page(&self, id: agentloft_protocol::PageId) -> Result<(), DomainError>;
+    fn page(&self, id: agentloft_protocol::PageId) -> Option<agentloft_protocol::PageInfo>;
+    fn pages_of(&self, project: &ProjectId) -> Vec<agentloft_protocol::PageInfo>;
+    /// `folder` is canonical.
+    fn allow_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
+    fn forget_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
+    fn folders_of(&self, project: &ProjectId) -> Vec<PathBuf>;
+    /// The projects that may show `folder`.
+    fn showing(&self, folder: &Path) -> Vec<ProjectId>;
+    /// The settings a new page opens by: where, and what an empty one shows.
+    fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String);
+    fn page_port(&self, folder: &Path) -> Option<u16>;
+    fn keep_page_port(&self, folder: &Path, port: u16);
 }
 
 pub trait Projects: Send + Sync {

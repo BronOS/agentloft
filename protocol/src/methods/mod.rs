@@ -10,6 +10,7 @@ use crate::method::MethodInfo;
 
 mod access;
 mod agents;
+mod browser;
 mod client;
 mod layout;
 mod overlay;
@@ -21,6 +22,7 @@ mod terminal;
 
 pub use access::*;
 pub use agents::*;
+pub use browser::*;
 pub use client::*;
 pub use layout::*;
 pub use overlay::*;
@@ -124,6 +126,16 @@ registry! {
         OverlayClose,
         FrameSet,
         FramePress,
+        BrowserOpen,
+        BrowserGo,
+        BrowserLoad,
+        BrowserReport,
+        BrowserReload,
+        BrowserClose,
+        BrowserList,
+        BrowserAllowFolder,
+        BrowserForgetFolder,
+        BrowserFolders,
         AgentsList,
         AgentsCheck,
         AgentsSendText,
@@ -245,6 +257,8 @@ registry! {
         SettingsChanged,
         AccessChanged,
         FrameEvent,
+        PageChanged,
+        PageClosed,
         AgentsChanged,
         AgentsOutcome,
         crate::plugin::ActionChanged,
@@ -365,6 +379,23 @@ registry! {
         Frame,
         FrameWhat,
         FrameEventData,
+        PagePlace,
+        PageState,
+        PageInfo,
+        PageLoad,
+        BrowserOpenParams,
+        PageResult,
+        PageParams,
+        BrowserGoParams,
+        BrowserLoadResult,
+        BrowserReportParams,
+        BrowserProjectParams,
+        BrowserListResult,
+        BrowserAllowFolderParams,
+        BrowserForgetFolderParams,
+        BrowserFoldersResult,
+        PageChangedData,
+        PageClosedData,
         AgentId,
         Choice,
         AgentModel,
@@ -399,6 +430,7 @@ registry! {
         WhenAppQuits,
         crate::plugin::PluginId,
         crate::plugin::PlacementId,
+        crate::plugin::PageId,
         crate::plugin::InstanceId,
         crate::plugin::CallId,
         crate::plugin::SubId,

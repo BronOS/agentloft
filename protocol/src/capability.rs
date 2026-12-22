@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::methods::{LayoutItem, ProjectId, TerminalId};
-use crate::plugin::{PlacementId, PluginId};
+use crate::plugin::{PageId, PlacementId, PluginId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -42,6 +42,14 @@ pub enum Capability {
     OverlayOpen,
     /// Set a frame's title and buttons, close an overlay, and hear its presses and its end.
     FrameEdit,
+    /// Open a page in a project's Browser, and list pages. An owner, or an unbound agent in its own project.
+    BrowserOpen,
+    /// Reload or close a page: an owner, or the agent that opened it.
+    BrowserEdit,
+    /// Show a page in a window: load it, type an address, report how it went. The owner's.
+    BrowserUse,
+    /// The folders outside a project its pages may show. The owner's.
+    BrowserFolders,
     /// Stop the daemon and every program it runs.
     DaemonStop,
     /// List the folders on the daemon's machine, to complete a project's folder as the person types it. The owner's.
@@ -101,7 +109,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 43] = [
+    pub const ALL: [Capability; 47] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -118,6 +126,10 @@ impl Capability {
         Capability::LayoutEdit,
         Capability::OverlayOpen,
         Capability::FrameEdit,
+        Capability::BrowserOpen,
+        Capability::BrowserEdit,
+        Capability::BrowserUse,
+        Capability::BrowserFolders,
         Capability::DaemonStop,
         Capability::FoldersRead,
         Capability::PluginRead,
@@ -166,6 +178,10 @@ impl Capability {
             Capability::LayoutEdit => "layout.edit",
             Capability::OverlayOpen => "overlay.open",
             Capability::FrameEdit => "frame.edit",
+            Capability::BrowserOpen => "browser.open",
+            Capability::BrowserEdit => "browser.edit",
+            Capability::BrowserUse => "browser.use",
+            Capability::BrowserFolders => "browser.folders",
             Capability::DaemonStop => "daemon.stop",
             Capability::FoldersRead => "folders.read",
             Capability::PluginRead => "plugin.read",
@@ -215,4 +231,6 @@ pub enum Target {
     Plugin(PluginId),
     /// The method acts on one view placement; the daemon looks up its plugin, project and place.
     View(PlacementId),
+    /// The method acts on one Browser page; the daemon looks up its project and who opened it.
+    Page(PageId),
 }

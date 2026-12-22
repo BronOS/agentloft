@@ -89,6 +89,8 @@ pub struct Limits {
 #[derive(Debug, Clone)]
 pub enum Method {
     Get,
+    /// A GET whose answer is read for its headers alone.
+    Peek,
     /// A form POST (oauth's token request); its redirects are not followed.
     PostForm(Vec<(String, String)>),
 }
@@ -108,6 +110,8 @@ pub struct Response {
     /// The `Content-Type`, when it is text.
     pub kind: Option<String>,
     pub body: Vec<u8>,
+    /// Only a [`Method::Peek`]'s: nothing a plugin gets.
+    pub headers: reqwest::header::HeaderMap,
 }
 
 /// The client. `also_public` is the debug builds' test knob: these addresses (with their ports) count as public, and
@@ -155,7 +159,7 @@ impl HttpClient {
             }
             let client = builder.build().map_err(|_| HttpRefusal::Failed)?;
             let sent = match &request.method {
-                Method::Get => client.get(url.clone()),
+                Method::Get | Method::Peek => client.get(url.clone()),
                 Method::PostForm(form) => client
                     .post(url.clone())
                     .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -164,7 +168,7 @@ impl HttpClient {
             let mut response = sent.header(ACCEPT_ENCODING, "identity").send().await.map_err(failure)?;
             let status = response.status();
             if status.is_redirection()
-                && matches!(request.method, Method::Get)
+                && matches!(request.method, Method::Get | Method::Peek)
                 && let Some(location) = response.headers().get(LOCATION)
             {
                 if hop >= request.limits.redirects {
@@ -174,6 +178,10 @@ impl HttpClient {
                 url = next_url(&url, location)?;
                 hop += 1;
                 continue;
+            }
+            if matches!(request.method, Method::Peek) {
+                let headers = std::mem::take(response.headers_mut());
+                return Ok(Response { status: status.as_u16(), kind: None, body: Vec::new(), headers });
             }
             let max = request.limits.max_bytes;
             if response.content_length().is_some_and(|n| n > max) {
@@ -187,7 +195,7 @@ impl HttpClient {
                 body.extend_from_slice(&chunk);
             }
             let kind = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
-            return Ok(Response { status: status.as_u16(), kind, body });
+            return Ok(Response { status: status.as_u16(), kind, body, headers: Default::default() });
         }
     }
 

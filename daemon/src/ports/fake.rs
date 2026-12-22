@@ -365,12 +365,12 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
-                    LayoutItem::View { .. } => false,
+                    LayoutItem::View { .. } | LayoutItem::Page { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
-            Target::View(_) => None,
+            Target::View(_) | Target::Page(_) => None,
         }
     }
 
@@ -397,6 +397,7 @@ impl Model for MemModel {
             recent: Some(recent),
             plugins: Some(Vec::new()),
             views: Vec::new(),
+            pages: Vec::new(),
             actions: Some(Vec::new()),
         }
     }
@@ -783,6 +784,8 @@ impl SettingsStore for MemModel {
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
                 SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
                 SettingChange::CloseButton(v) => s.close_button = v,
+                SettingChange::BrowserPlace(v) => s.browser_place = v,
+                SettingChange::BrowserHome(v) => s.browser_home = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
@@ -1061,6 +1064,55 @@ impl Fanout for RecordingFanout {
 /// The ports not built yet: revoking answers `failed`, closing a project's terminals does nothing, agent tokens are
 /// empty.
 pub struct NotBuilt;
+
+impl crate::ports::Pages for NotBuilt {
+    fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    fn place_page(
+        &self,
+        _: agentloft_protocol::PageId,
+        _: agentloft_protocol::PagePlace,
+        _: agentloft_protocol::Opener,
+    ) -> Result<(), LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    fn change_page(
+        &self,
+        _: agentloft_protocol::PageId,
+        _: crate::ports::PageChange,
+    ) -> Result<agentloft_protocol::PageInfo, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn close_page(&self, _: agentloft_protocol::PageId) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn page(&self, _: agentloft_protocol::PageId) -> Option<agentloft_protocol::PageInfo> {
+        None
+    }
+    fn pages_of(&self, _: &ProjectId) -> Vec<agentloft_protocol::PageInfo> {
+        Vec::new()
+    }
+    fn allow_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn forget_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn folders_of(&self, _: &ProjectId) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn showing(&self, _: &std::path::Path) -> Vec<ProjectId> {
+        Vec::new()
+    }
+    fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String) {
+        (agentloft_protocol::PagePlace::Panel, String::new())
+    }
+    fn page_port(&self, _: &std::path::Path) -> Option<u16> {
+        None
+    }
+    fn keep_page_port(&self, _: &std::path::Path, _: u16) {}
+}
 
 impl Revoke for NotBuilt {
     fn end(&self, _: Ending) -> Result<Ended, DomainError> {

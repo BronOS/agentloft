@@ -8,6 +8,7 @@ struct Rig {
     dir: PathBuf,
     files: Files,
     port: u16,
+    ended: Arc<Mutex<Vec<Identity>>>,
 }
 
 fn owner(id: &str) -> Identity {
@@ -36,9 +37,13 @@ async fn rig() -> Rig {
     std::os::unix::fs::symlink("../outside.txt", dir.join("out.txt")).unwrap();
     std::os::unix::fs::symlink(".env", dir.join("env.txt")).unwrap();
     std::os::unix::fs::symlink(".git", dir.join("g")).unwrap();
-    let files = Files::new(crate::plugins::fence::port(base.join("data")), "http://localhost:7433".into());
-    let port = files.serve(&dir, None).await.unwrap();
-    Rig { _tmp: tmp, dir, files, port }
+    let ended: Arc<Mutex<Vec<Identity>>> = Arc::default();
+    let gone = ended.clone();
+    let alive: Alive = Arc::new(move |who| !gone.lock().unwrap().contains(who));
+    let files = Files::new(crate::plugins::fence::port(base.join("data")), alive);
+    files.at("http://localhost:7433".into(), base.join("data"));
+    let port = files.serve(&dir, None).unwrap();
+    Rig { _tmp: tmp, dir, files, port, ended }
 }
 
 /// One raw request: the status, the head in lower case, and the body.
@@ -128,10 +133,19 @@ async fn a_request_needs_a_living_key_the_host_and_a_read() {
     assert_eq!(ask(r.port, "POST", &page, "Content-Length: 0\r\n").await.0, 405);
     let other = r.files.open(&r.dir, "mock/index.html", &owner("d2")).unwrap();
     assert!(!other.ends_with(&page), "a key per device");
-    r.files.forget_holders(|who| who == &owner("d1"));
+    r.ended.lock().unwrap().push(owner("d1"));
     assert_eq!(ask(r.port, "GET", &page, "").await.0, 404);
     let other = other.strip_prefix(&format!("http://localhost:{}", r.port)).unwrap();
     assert_eq!(ask(r.port, "GET", other, "").await.0, 200);
+}
+
+#[tokio::test]
+async fn an_address_of_ours_reads_back_as_its_file() {
+    let r = rig().await;
+    let url = r.files.open(&r.dir, "mock/a page.html", &owner("d1")).unwrap();
+    assert_eq!(r.files.file_at(&format!("{url}?a=1#b")), Some(Some(r.dir.join("mock/a page.html"))));
+    assert_eq!(r.files.file_at(&format!("http://localhost:{}/made-up/x", r.port)), Some(None));
+    assert_eq!(r.files.file_at("https://a.test/"), None);
 }
 
 #[tokio::test]
@@ -156,9 +170,9 @@ async fn media_seeks() {
 #[tokio::test]
 async fn a_root_keeps_its_port_and_a_forgotten_one_closes() {
     let r = rig().await;
-    assert_eq!(r.files.serve(&r.dir, None).await.unwrap(), r.port);
+    assert_eq!(r.files.serve(&r.dir, None).unwrap(), r.port);
     let mock = r.dir.join("mock");
-    let taken = r.files.serve(&mock, Some(r.port)).await.unwrap();
+    let taken = r.files.serve(&mock, Some(r.port)).unwrap();
     assert_ne!(taken, r.port, "a taken port gives another");
     let page = r.path("mock/index.html");
     r.files.forget_folder(&r.dir);

@@ -32,6 +32,9 @@ pub struct StateSnapshot {
     /// The view placements the caller may see (never their params).
     #[serde(default)]
     pub views: Vec<crate::plugin::ViewInfo>,
+    /// The Browser's pages; a guest's without address, title or state.
+    #[serde(default)]
+    pub pages: Vec<super::PageInfo>,
     /// Plugins' actions; `null` for a caller who gets none.
     #[serde(default)]
     pub actions: Option<Vec<crate::plugin::ActionInfo>>,

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -16,6 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::served::{self, NotServed};
 use crate::access::Identity;
+use crate::auth::front_door::bind_loopback;
 use crate::plugins::fence::RelPath;
 use crate::plugins::ports::{Fence, Granted};
 
@@ -27,11 +28,16 @@ pub enum NoFile {
     Missing,
 }
 
+/// Whether a key's holder may still see files: asked at every request, so an ended sign-in ends its keys at once.
+pub type Alive = Arc<dyn Fn(&Identity) -> bool + Send + Sync>;
+
 /// The roots being served.
 pub struct Files {
     fence: Arc<dyn Fence>,
-    /// The daemon's own origin: the only page that may frame these.
-    client: String,
+    alive: Alive,
+    /// The daemon's own origin, the only page that may frame these: set once it listens.
+    client: OnceLock<String>,
+    data: OnceLock<PathBuf>,
     roots: Mutex<HashMap<PathBuf, Arc<Served>>>,
 }
 
@@ -39,7 +45,7 @@ struct Served {
     folder: PathBuf,
     port: u16,
     inner: Mutex<Inner>,
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -59,54 +65,78 @@ impl Drop for Files {
 
 impl Served {
     fn stop(&self) {
-        if let Some(task) = self.task.lock().expect("task lock").take() {
+        for task in self.tasks.lock().expect("task lock").drain(..) {
             task.abort();
         }
     }
 }
 
 impl Files {
-    pub fn new(fence: Arc<dyn Fence>, client: String) -> Files {
-        Files { fence, client, roots: Default::default() }
+    pub fn new(fence: Arc<dyn Fence>, alive: Alive) -> Files {
+        Files { fence, alive, client: OnceLock::new(), data: OnceLock::new(), roots: Default::default() }
+    }
+
+    /// The daemon's own origin and data folder.
+    pub fn at(&self, client: String, data: PathBuf) {
+        let _ = self.client.set(client);
+        let _ = self.data.set(data);
+    }
+
+    /// The daemon's data folder; none before [`Files::at`].
+    pub fn data(&self) -> Option<&Path> {
+        self.data.get().map(PathBuf::as_path)
+    }
+
+    pub fn client(&self) -> &str {
+        self.client.get().map_or("'none'", String::as_str)
     }
 
     /// Serves `folder` (canonical), on `port` when it is free, else on one the system picks. Answers the port, the
-    /// same one while it is served.
-    pub async fn serve(&self, folder: &Path, port: Option<u16>) -> std::io::Result<u16> {
-        if let Some(served) = self.root(folder) {
+    /// same one while it is served. In the async runtime.
+    pub fn serve(&self, folder: &Path, port: Option<u16>) -> Result<u16, String> {
+        let mut roots = self.roots.lock().expect("roots lock");
+        if let Some(served) = roots.get(folder) {
             return Ok(served.port);
         }
-        let listener = match port {
-            Some(port) => match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-                Ok(listener) => listener,
-                Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
-            },
-            None => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
-        };
-        let port = listener.local_addr()?.port();
+        // Both loopbacks, as the front door: `localhost` is both, and nobody else may hold the other one.
+        let bound = port.and_then(|p| bind_loopback(p).ok()).map_or_else(|| bind_loopback(0), Ok)?;
         let served = Arc::new(Served {
             folder: folder.to_path_buf(),
-            port,
+            port: bound.port,
             inner: Default::default(),
-            task: Default::default(),
+            tasks: Default::default(),
         });
-        {
-            let mut roots = self.roots.lock().expect("roots lock");
-            // Another call served it meanwhile: that one stands, and this listener is dropped.
-            if let Some(first) = roots.get(folder) {
-                return Ok(first.port);
-            }
-            roots.insert(folder.to_path_buf(), served.clone());
-        }
-        let (fence, client, root) = (self.fence.clone(), self.client.clone(), served.clone());
+        let client = self.client().to_string();
+        let (fence, alive, root) = (self.fence.clone(), self.alive.clone(), served.clone());
         let app = axum::Router::new().fallback(move |req: Request| {
-            let (fence, client, root) = (fence.clone(), client.clone(), root.clone());
-            async move { with_headers(answer(fence, root, req).await, &client) }
+            let (fence, alive, client, root) = (fence.clone(), alive.clone(), client.clone(), root.clone());
+            async move { with_headers(answer(fence, alive, root, req).await, &client) }
         });
-        *served.task.lock().expect("task lock") = Some(tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        }));
+        for listener in [Some(bound.v4), bound.v6].into_iter().flatten() {
+            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+            let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
+            let app = app.clone();
+            let task = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            served.tasks.lock().expect("task lock").push(task);
+        }
+        let port = served.port;
+        roots.insert(folder.to_path_buf(), served);
         Ok(port)
+    }
+
+    /// The file a page's own address names, with its root, when it is one of these: `Some(None)` for an address of
+    /// a served port that names no file.
+    pub fn file_at(&self, url: &str) -> Option<Option<PathBuf>> {
+        let rest = url.strip_prefix("http://localhost:")?;
+        let (port, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let port: u16 = port.parse().ok()?;
+        let served = self.roots.lock().expect("roots lock").values().find(|s| s.port == port).cloned()?;
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        let Some((key, file)) = path.split_once('/') else { return Some(None) };
+        let known = served.inner.lock().expect("root lock").keys.contains_key(key);
+        Some(decode(file).filter(|_| known).map(|file| served.folder.join(file)))
     }
 
     fn root(&self, folder: &Path) -> Option<Arc<Served>> {
@@ -151,13 +181,6 @@ impl Files {
             served.stop();
         }
     }
-
-    /// The keys whose holder matches `dead` die.
-    pub fn forget_holders(&self, dead: impl Fn(&Identity) -> bool) {
-        for served in self.roots.lock().expect("roots lock").values() {
-            served.inner.lock().expect("root lock").keys.retain(|_, who| !dead(who));
-        }
-    }
 }
 
 /// Opens `rel` beneath `folder` through the fence: the file and its real path, or whether it is a folder.
@@ -178,7 +201,7 @@ fn say(status: StatusCode, text: &'static str) -> Response {
     (status, [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))], text).into_response()
 }
 
-async fn answer(fence: Arc<dyn Fence>, served: Arc<Served>, req: Request) -> Response {
+async fn answer(fence: Arc<dyn Fence>, alive: Alive, served: Arc<Served>, req: Request) -> Response {
     let nothing = || say(StatusCode::NOT_FOUND, "There is no such file.");
     let host = format!("localhost:{}", served.port);
     let mut hosts = req.headers().get_all(header::HOST).iter();
@@ -189,11 +212,9 @@ async fn answer(fence: Arc<dyn Fence>, served: Arc<Served>, req: Request) -> Res
     let Some((key, rest)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) else { return nothing() };
     let opened = {
         let inner = served.inner.lock().expect("root lock");
-        if !inner.keys.contains_key(key) {
-            return nothing();
-        }
-        inner.opened.clone()
+        inner.keys.get(key).map(|who| (who.clone(), inner.opened.clone()))
     };
+    let Some((_, opened)) = opened.filter(|(who, _)| alive(who)) else { return nothing() };
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return say(StatusCode::METHOD_NOT_ALLOWED, "Files can only be read here.");
     }
@@ -346,7 +367,7 @@ fn encode(name: &str) -> String {
     })
 }
 
-fn decode(path: &str) -> Option<String> {
+pub(super) fn decode(path: &str) -> Option<String> {
     let mut out = Vec::with_capacity(path.len());
     let mut bytes = path.bytes();
     while let Some(b) = bytes.next() {

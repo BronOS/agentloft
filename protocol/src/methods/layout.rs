@@ -10,7 +10,7 @@ use super::{ProjectId, TabInfo, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
-use crate::plugin::{Leaf, PlacementId, PluginId};
+use crate::plugin::{Leaf, PageId, PlacementId, PluginId};
 
 /// A split's or a group's id, minted by the daemon. It lives as long as its node and is never reused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -51,13 +51,14 @@ pub struct Group {
     pub members: Vec<Item>,
 }
 
-/// What a split or a group holds: a terminal's pane, a plugin view's placement, or a split. A pane's identity is its
+/// What a split or a group holds: a terminal's pane, a plugin view's placement, a page, or a split. A pane's identity is its
 /// terminal; a view's, its placement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Item {
     Pane { terminal: TerminalId },
     View { placement: PlacementId },
+    Page { page: PageId },
     Split(Split),
 }
 
@@ -67,6 +68,7 @@ impl Item {
         match self {
             Item::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
             Item::View { placement } => Some(Leaf::View { view: *placement }),
+            Item::Page { page } => Some(Leaf::Page { page: *page }),
             Item::Split(_) => None,
         }
     }
@@ -77,6 +79,7 @@ impl From<Leaf> for Item {
         match leaf {
             Leaf::Terminal(terminal) => Item::Pane { terminal },
             Leaf::View { view } => Item::View { placement: view },
+            Leaf::Page { page } => Item::Page { page },
         }
     }
 }
@@ -87,6 +90,7 @@ impl From<Leaf> for Item {
 pub enum Top {
     Pane { terminal: TerminalId },
     View { placement: PlacementId },
+    Page { page: PageId },
     Split(Split),
     Group(Group),
 }
@@ -97,6 +101,7 @@ impl Top {
         match self {
             Top::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
             Top::View { placement } => Some(Leaf::View { view: *placement }),
+            Top::Page { page } => Some(Leaf::Page { page: *page }),
             Top::Split(_) | Top::Group(_) => None,
         }
     }
@@ -107,6 +112,7 @@ impl From<Item> for Top {
         match item {
             Item::Pane { terminal } => Top::Pane { terminal },
             Item::View { placement } => Top::View { placement },
+            Item::Page { page } => Top::Page { page },
             Item::Split(split) => Top::Split(split),
         }
     }
@@ -133,6 +139,9 @@ pub enum Docked {
     View {
         placement: PlacementId,
     },
+    Page {
+        page: PageId,
+    },
 }
 
 impl Docked {
@@ -145,6 +154,7 @@ impl Docked {
         match self {
             Docked::Terminal { terminal, .. } => Leaf::Terminal(*terminal),
             Docked::View { placement } => Leaf::View { view: *placement },
+            Docked::Page { page } => Leaf::Page { page: *page },
         }
     }
 
@@ -152,7 +162,7 @@ impl Docked {
     pub fn entry(&self) -> Option<&EntryId> {
         match self {
             Docked::Terminal { entry, .. } => entry.as_ref(),
-            Docked::View { .. } => None,
+            Docked::View { .. } | Docked::Page { .. } => None,
         }
     }
 
@@ -161,6 +171,7 @@ impl Docked {
         match leaf {
             Leaf::Terminal(terminal) => Docked::Terminal { terminal, entry },
             Leaf::View { view } => Docked::View { placement: view },
+            Leaf::Page { page } => Docked::Page { page },
         }
     }
 }
@@ -227,6 +238,7 @@ pub struct ProjectLayout {
 pub enum LayoutItem {
     Terminal { terminal: TerminalId },
     View { placement: PlacementId },
+    Page { page: PageId },
     Node { node: NodeId },
 }
 
@@ -236,6 +248,7 @@ impl LayoutItem {
         match self {
             LayoutItem::Terminal { terminal } => Some(Leaf::Terminal(*terminal)),
             LayoutItem::View { placement } => Some(Leaf::View { view: *placement }),
+            LayoutItem::Page { page } => Some(Leaf::Page { page: *page }),
             LayoutItem::Node { .. } => None,
         }
     }
@@ -246,6 +259,7 @@ impl From<Leaf> for LayoutItem {
         match leaf {
             Leaf::Terminal(terminal) => LayoutItem::Terminal { terminal },
             Leaf::View { view } => LayoutItem::View { placement: view },
+            Leaf::Page { page } => LayoutItem::Page { page },
         }
     }
 }

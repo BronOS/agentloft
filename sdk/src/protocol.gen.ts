@@ -91,6 +91,10 @@ plugins: Array<PluginInfo> | null,
  */
 views: Array<ViewInfo>, 
 /**
+ * The Browser's pages; a guest's without address, title or state.
+ */
+pages: Array<PageInfo>, 
+/**
  * Plugins' actions; `null` for a caller who gets none.
  */
 actions: Array<ActionInfo> | null, };
@@ -303,6 +307,14 @@ closeButton: CloseButton,
  */
 overlaySize: number, 
 /**
+ * Where a page opens when its opener names no place.
+ */
+browserPlace: PagePlace, 
+/**
+ * What a new, empty page shows: an address, or empty for none.
+ */
+browserHome: string, 
+/**
  * The keyboard preset of each kind of device.
  */
 keyPreset: KeyPreset, 
@@ -323,7 +335,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 
@@ -410,7 +422,7 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -448,11 +460,11 @@ export type Group = { id: NodeId,
  */
 name?: string, members: Array<Item>, };
 
-export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "split" } & Split;
+export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "split" } & Split;
 
-export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
+export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
 
-export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, };
+export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, };
 
 export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, } | { "kind": "plugin", plugin: PluginId, };
 
@@ -460,7 +472,7 @@ export type Overlay = {
 /**
  * Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
  */
-size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, });
+size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, });
 
 export type Layout = { 
 /**
@@ -491,7 +503,7 @@ rev: number, layout: Layout,
  */
 repaired: Array<TerminalId>, };
 
-export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "node", node: NodeId, };
+export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "node", node: NodeId, };
 
 export type Side = "left" | "right" | "up" | "down";
 
@@ -574,6 +586,108 @@ buttons: Array<Button>, by: FrameBy, };
 export type FrameWhat = { "kind": "pressed", button: string, } | { "kind": "ended", code: number | null, };
 
 export type FrameEventData = { terminal: TerminalId, what: FrameWhat, };
+
+export type PagePlace = "panel" | "tab" | "overlay";
+
+export type PageState = { "kind": "waiting" } | { "kind": "loaded" } | { "kind": "asksFolder", folder: string, } | { "kind": "failed", reason: string, };
+
+export type PageInfo = { id: PageId, project: ProjectId, 
+/**
+ * A URL, or a file's path: relative to the project when it is in it, else absolute. Empty: nothing opened yet.
+ */
+address: string, title: string, state: PageState, 
+/**
+ * The agent's terminal that opened it.
+ */
+openedBy?: TerminalId, 
+/**
+ * Counts the opens and reloads asked for: a window loads the page again when it grows.
+ */
+loads: number, };
+
+export type PageLoad = { "kind": "blank" } | { "kind": "url", url: string, 
+/**
+ * The site refuses to be shown inside another page: only a `<webview>` can.
+ */
+refusesFraming: boolean, } | { "kind": "askFolder", folder: string, } | { "kind": "refused", reason: string, };
+
+export type BrowserOpenParams = { project: ProjectId, 
+/**
+ * A URL, `localhost:5173`, or a file's path (relative to `cwd`, else to the project). Empty: a blank page.
+ */
+address: string, 
+/**
+ * The folder a relative path starts from.
+ */
+cwd?: string, 
+/**
+ * Absent: where the page already is, or the `browserPlace` setting for a new one.
+ */
+place?: PagePlace, 
+/**
+ * A new page, even when this agent has one open.
+ */
+new?: boolean, };
+
+export type PageResult = { page: PageInfo, };
+
+export type PageParams = { page: PageId, };
+
+export type BrowserGoParams = { page: PageId, 
+/**
+ * As in `browser.open`, relative to the project.
+ */
+address: string, };
+
+export type BrowserLoadResult = { load: PageLoad, 
+/**
+ * The page's `loads` this answers.
+ */
+loads: number, };
+
+export type BrowserReportParams = { page: PageId, 
+/**
+ * The `loads` it is about; an older one is ignored.
+ */
+loads: number, 
+/**
+ * The page's title, when the window can read it.
+ */
+title?: string, 
+/**
+ * The URL the page moved to by itself, when the window can read it.
+ */
+url?: string, 
+/**
+ * Why it did not load; absent, it did.
+ */
+failed?: string, };
+
+export type BrowserProjectParams = { project: ProjectId, };
+
+export type BrowserListResult = { 
+/**
+ * In the order they opened.
+ */
+pages: Array<PageInfo>, };
+
+export type BrowserAllowFolderParams = { project: ProjectId, 
+/**
+ * The folder `browser.load` asked about.
+ */
+folder: string, 
+/**
+ * From `access.approve`: what a desktop window sends after the system's dialog.
+ */
+approval?: string, };
+
+export type BrowserForgetFolderParams = { project: ProjectId, folder: string, };
+
+export type BrowserFoldersResult = { folders: Array<string>, };
+
+export type PageChangedData = { page: PageInfo, };
+
+export type PageClosedData = { project: ProjectId, page: PageId, };
 
 export type AgentId = string;
 
@@ -750,6 +864,8 @@ export type PluginId = string;
 
 export type PlacementId = number;
 
+export type PageId = number;
+
 export type InstanceId = number;
 
 export type CallId = number;
@@ -780,7 +896,7 @@ size: number,
  */
 type: string, };
 
-export type Leaf = TerminalId | { view: PlacementId, };
+export type Leaf = TerminalId | { view: PlacementId, } | { page: PageId, };
 
 export type Manifest = { 
 /**
@@ -2266,6 +2382,26 @@ export type Methods = {
   "frame.set": { params: FrameSetParams; result: Empty };
   /** A person pressed a frame's button: told to whoever set it, and nothing else. Requires `terminal.write`. */
   "frame.press": { params: FramePressParams; result: Empty };
+  /** Show a web page or a local file in a project. An agent's next open replaces its last page, unless `new`. Requires `browser.open`. */
+  "browser.open": { params: BrowserOpenParams; result: PageResult };
+  /** The person typed another address in a page's address field. Requires `browser.use`. */
+  "browser.go": { params: BrowserGoParams; result: PageResult };
+  /** What this window loads to show a page now. Requires `browser.use`. */
+  "browser.load": { params: PageParams; result: BrowserLoadResult };
+  /** How a page's load went in this window: its title, where it moved, or why it failed. Requires `browser.use`. */
+  "browser.report": { params: BrowserReportParams; result: Empty };
+  /** Load a page again in every window that shows it. Requires `browser.edit`. */
+  "browser.reload": { params: PageParams; result: PageResult };
+  /** Close a page. Requires `browser.edit`. */
+  "browser.close": { params: PageParams; result: Empty };
+  /** A project's pages; an agent gets the ones it opened. Requires `browser.open`. */
+  "browser.list": { params: BrowserProjectParams; result: BrowserListResult };
+  /** The person lets a project's pages show files from a folder outside it. Requires `browser.folders`. */
+  "browser.allowFolder": { params: BrowserAllowFolderParams; result: Empty };
+  /** Take back a folder a project's pages may show. Requires `browser.folders`. */
+  "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
+  /** The folders outside a project its pages may show. Requires `browser.folders`. */
+  "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
   /** The agents an entry can start, each with its models and efforts. The owner's. Requires `settings.read`. */
   "agents.list": { params: Empty; result: AgentsListResult };
   /** "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. Requires `settings.edit`. */
@@ -2507,6 +2643,10 @@ export type Events = {
   "access.changed": AccessInfo;
   /** A frame's button was pressed, or its program ended: sent to whoever set it or opened it. Requires `frame.edit`. */
   "frame.event": FrameEventData;
+  /** A page opened, went to another address, or loads again. Requires `project.read`. */
+  "browser.changed": PageChangedData;
+  /** A page closed. Requires `project.read`. */
+  "browser.closed": PageClosedData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */

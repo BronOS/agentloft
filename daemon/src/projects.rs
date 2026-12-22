@@ -100,6 +100,7 @@ fn finish_removal(
     project: &ProjectId,
     stopped: crate::handlers::plugin::manage::RemovalStops,
 ) -> Result<(), HandlerError> {
+    let folder = state.model.project(project).map(|p| p.folder);
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -110,6 +111,10 @@ fn finish_removal(
     // Before the delete too: a delete that fails leaves the plugins off there, which fails closed.
     crate::handlers::plugin::manage::project_removed(state, project, stopped);
     state.project_store.remove(project)?;
+    // Its pages went with it, and so does their file server.
+    if let Some(folder) = folder {
+        state.files.forget_folder(&folder);
+    }
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
     Ok(())
@@ -226,6 +231,7 @@ mod tests {
             agent_tokens: not_built,
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
+            pages: d.clone(),
             plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));
