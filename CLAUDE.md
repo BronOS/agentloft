@@ -142,7 +142,8 @@ screen follows it.
   `deno check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts`,
   `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply` and
   `bundled/agentloft.agents`: `node --test test/` and
-  `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/`.
+  `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
+  --allow-read=.,../../sdk deno-test/`.
   The stand-in's own: `cargo test -p stand-in-agent`.
 - `scripts/check-agent-clis [--only claude|codex] [--out DIR]`: checks, against the real `claude` and `codex`, every
   fact the bundled adapters rest on (flags, hook events and payloads, resume, the Codex home and its trust hash),

@@ -59,11 +59,6 @@ Backlog items filed in Step 3.4:
 - `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
 - `remote-public-address-and-listen.md`: for Step 3.6, below.
 
-Done in Step 3.4, still in the folder: remove them.
-- `send-to-agent-popover.md`: the popover, its split button and the gate are built (`client/src/agents/`).
-- `new-tab-menu-seeds-agents-not-installed.md`: the store's migration turns the seeded `claude` and `codex` entries
-  into agents, which the + menu shows from what the adapters detect.
-
 ## Next: Step 3.5, messaging and the Browser
 
 From the roadmap (`foundations.md` §8, Step 3 item 5): rooms' core and the proxy Browser. Like the steps before, it
