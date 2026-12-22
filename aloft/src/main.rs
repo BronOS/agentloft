@@ -4,6 +4,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [--size 40-100] [--title <t>] [--project <path>] [--wait [--button id=Label]...] -- <argv...>
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
        aloft overlay close <terminal>
+       aloft browser open [<url|file>] [--tab|--panel|--overlay] [--new] | reload | url | close
        aloft service install [--daemon <path>] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
        aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
@@ -16,6 +17,11 @@ async fn main() {
         Some("overlay") => {
             let (socket, token) = daemon();
             let code = aloft::overlay::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
+            std::process::exit(code);
+        }
+        Some("browser") => {
+            let (socket, token) = daemon();
+            let code = aloft::browser::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
             std::process::exit(code);
         }
         Some("service") => service(&args[1..]),

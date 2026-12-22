@@ -3,7 +3,7 @@
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import { keyOf, leafKey, neighbour, panes, topOf, topOfView, type Side } from '@agentloft/sdk/layout.ts'
+import { keyOf, leafKey, neighbour, panes, topOf, topOfPage, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import type { Item, Leaf, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
@@ -19,7 +19,9 @@ import { sizesFor, type Sizes } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
 import { tabId, useViewState } from './TabRow.tsx'
-import { label, viewName } from './tabs.ts'
+import { isLone, itemName, label, viewName } from './tabs.ts'
+import { focusWebPage, PageHost } from '../browser/PageHost.tsx'
+import { pageName } from '../browser/names.ts'
 import { IsoChip } from '../agents/IsoMark.tsx'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 
@@ -40,6 +42,19 @@ export function goToView(w: Pick<Win, 'project' | 'guest'>, view: number): void 
   if (!w.project) return
   navigate(w.guest ? { page: 'guest', view } : { page: 'main', project: w.project.id, view })
   focusPage(view)
+}
+
+/** Shows a page of the tab row as a person's pick, with the keys in it. */
+export function goToPage(w: Pick<Win, 'project' | 'guest'>, page: number): void {
+  if (!w.project) return
+  navigate(w.guest ? { page: 'guest', web: page } : { page: 'main', project: w.project.id, web: page })
+  focusWebPage(page)
+}
+
+/** The page of the Browser that holds the keys now: in it, or in its controls. */
+function pageWithKeys(): number | null {
+  const p = document.activeElement?.closest<HTMLElement>('.vframe[data-page]')?.dataset.page
+  return p === undefined ? null : Number(p)
 }
 
 /** The view whose page holds the keys now, if one of the window's does. */
@@ -63,19 +78,22 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
   const from = (): Leaf | null => {
     const v = viewWithKeys()
     if (v !== null && topOfView(w.layout, v)) return { view: v }
+    const p = pageWithKeys()
+    if (p !== null && topOfPage(w.layout, p)) return { page: p }
     return focused()
   }
   const move = (side: Side) => () => {
     const f = from()
-    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : topOfView(w.layout, f.view)
-    if (f === null || !top || top.kind === 'pane' || top.kind === 'view') return
+    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : 'view' in f ? topOfView(w.layout, f.view) : topOfPage(w.layout, f.page)
+    if (f === null || !top || isLone(top)) return
     // A group draws its shown member: the panes beside are in it.
     const key = leafKey(f)
     const drawn = top.kind === 'group' ? top.members.find((m) => holds(m, key)) : top
     const next = drawn ? neighbour(drawn, f, side) : null
     if (next === null) return
     if (typeof next === 'number') goTo(w, next)
-    else goToView(w, next.view)
+    else if ('view' in next) goToView(w, next.view)
+    else goToPage(w, next.page)
   }
   if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
   return {
@@ -97,7 +115,7 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, pages, view } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
@@ -131,6 +149,8 @@ export function Centre() {
   const mainLabel =
     drawn?.kind === 'view'
       ? viewName(views.get(drawn.placement), drawn.placement)
+      : drawn?.kind === 'page'
+        ? pageName(pages.get(drawn.page), drawn.page)
       : focusedTab && top && panes(top).includes(focusedTab.terminal)
         ? label(focusedTab)
         : 'Terminal'
@@ -175,6 +195,8 @@ export function Centre() {
             <Pane terminal={drawn.terminal} lone />
           ) : drawn.kind === 'view' ? (
             <ViewHost placement={drawn.placement} />
+          ) : drawn.kind === 'page' ? (
+            <PageHost page={drawn.page} />
           ) : (
             <SplitView
               split={drawn}
@@ -225,10 +247,9 @@ function SplitView(p: {
     for (const [k, c] of split.children.entries()) if (k !== i && k !== i + 1) sizes.set(`${split.id}/${key(c)}`, parts[k]!)
     bump()
   }
-  const { tabs } = useWin()
-  const { views } = useWin()
+  const { tabs, views, pages } = useWin()
   const name = (i: Item) =>
-    i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : i.kind === 'view' ? viewName(views.get(i.placement), i.placement) : 'the split'
+    i.kind === 'split' ? 'the split' : i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : itemName(i, tabs, views, pages)
   return (
     <div className="split" data-axis={split.axis}>
       {split.children.map((c, i) => (
@@ -247,6 +268,8 @@ function SplitView(p: {
               <SplitView split={c} sizes={sizes} bump={bump} focused={focused} onMenu={onMenu} />
             ) : c.kind === 'view' ? (
               <ViewHost placement={c.placement} />
+            ) : c.kind === 'page' ? (
+              <PageHost page={c.page} header />
             ) : (
               <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
             )}

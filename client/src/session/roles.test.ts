@@ -45,7 +45,10 @@ describe('routes and roles', () => {
     expect(parseRoute('/p/x/v/4')).toEqual({ page: 'main', project: 'x', view: 4 })
     expect(parseRoute('/guest/v/7')).toEqual({ page: 'guest', view: 7 })
     expect(parseRoute('/p/x/v/0')).toEqual({ page: 'main', project: 'x' })
-    expect(parseRoute('/guest/w/7')).toEqual({ page: 'guest' })
+    expect(parseRoute('/guest/w/7')).toEqual({ page: 'guest', web: 7 })
+    expect(parseRoute('/p/x/w/3')).toEqual({ page: 'main', project: 'x', web: 3 })
+    expect(routePath({ page: 'main', project: 'x', web: 3 })).toBe('/p/x/w/3')
+    expect(parseRoute('/guest/x/7')).toEqual({ page: 'guest' })
   })
 
   it('a settings route keeps one page inside its section: Discover, or a plugin’s page', () => {

@@ -7,7 +7,8 @@ import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { panes, topOf, topOfView } from '@agentloft/sdk/layout.ts'
+import { panes, topOf, topOfView, pagesOf, topOfPage } from '@agentloft/sdk/layout.ts'
+import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
@@ -66,12 +67,12 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number; view?: number } }) {
+export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   const agents = useAgents()
   // A guest sees the one project shared with it, whether or not the host has it open.
-  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view) : selection(model, route)
+  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view, route.web) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
   // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
@@ -93,6 +94,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   /** Shows a plugin view's tab: the address names it, as it names a terminal's. */
   const goView = (p: string, view: number) => navigate(guest ? { page: 'guest', view } : { page: 'main', project: p, view })
 
+  /** Shows a page's tab of the Browser. */
+  const goPage = (p: string, web: number) => navigate(guest ? { page: 'guest', web } : { page: 'main', project: p, web })
+
   /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
@@ -103,7 +107,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     if (typeof leaf === 'number') {
       go(projectId, leaf)
       focusTerminal(leaf)
-    } else goView(projectId, leaf.view)
+    } else if ('view' in leaf) goView(projectId, leaf.view)
+    else goPage(projectId, leaf.page)
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -153,8 +158,45 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       for (const side of ['left', 'bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
     }
   }
-  // Every drawing: cheap, and a no-op once the terminal is placed.
-  useEffect(() => placedNow(layout))
+  /** A page this window opened or moved, until the layout holds it: then it is shown there, with the keys. */
+  const waitingPage = useRef<number | null>(null)
+  const pagePlaced = (l: Layout) => {
+    const page = waitingPage.current
+    const p = now.current.project
+    if (page === null || !p) return
+    const side = (['left', 'bottom', 'right'] as const).find((z) => l[z].some((d) => pagesOf(d).includes(page)))
+    if (topOfPage(l, page)) now.current.pick(p.id, { page })
+    else if (side) {
+      setPanel(side, true)
+      showDocked(`w${page}`)
+    } else if (!l.overlays.some((o) => pagesOf(o).includes(page))) return
+    waitingPage.current = null
+    // An overlay's keys are the stack's to give.
+    if (topOfPage(l, page) || side) focusWebPage(page)
+  }
+  // Every drawing: cheap, and a no-op once the terminal or the page is placed.
+  useEffect(() => {
+    placedNow(layout)
+    pagePlaced(layout)
+  })
+
+  // A page someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are. One it loads
+  // again comes to the front of its panel, but a panel the person hid stays hidden.
+  const known = useRef<{ project: string | undefined; loads: ReadonlyMap<number, number> }>({ project: undefined, loads: new Map() })
+  useEffect(() => {
+    const was = known.current
+    const loads = new Map<number, number>()
+    for (const side of ['left', 'bottom', 'right'] as const)
+      for (const page of layout[side].flatMap(pagesOf)) {
+        const at = model.pages[page]?.loads ?? 0
+        loads.set(page, at)
+        if (guest || was.project !== project?.id) continue
+        const before = was.loads.get(page)
+        if (before === undefined) setPanel(side, true)
+        if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) showDocked(`w${page}`)
+      }
+    known.current = { project: project?.id, loads }
+  })
 
   // Read when an action runs, never while drawing: the actions are made once, for the window's life.
   const deps: ActionDeps = {
@@ -173,6 +215,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       // The layout that places it may come before or after the open's answer.
       waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
       placedNow(seen.current.now)
+    },
+    openedPage: (page) => {
+      waitingPage.current = page
+      pagePlaced(seen.current.now)
     },
     closed: (terminal, next) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
@@ -250,10 +296,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     return viewed.view.onChange(() => (shownNow.current = viewed.view.shown))
   }, [viewed])
   const routeView = tab ? undefined : route.view
+  const routePage = tab ? undefined : route.web
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
+    else if (routePage !== undefined) viewed.view.showPage(routePage)
     else if (routeView !== undefined) viewed.view.showView(routeView)
-  }, [viewed, tab, routeView])
+  }, [viewed, tab, routeView, routePage])
 
 
   const handlers = useRef<CommandHandlers>(NONE)
@@ -292,11 +340,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     () => new Map(Object.values(model.views).flatMap((v) => (v.project === projectId ? [[v.placement, v] as const] : []))),
     [model.views, projectId],
   )
+  const pages = useMemo(() => new Map(Object.values(model.pages).flatMap((p) => (p.project === projectId ? [[p.id, p] as const] : []))), [model.pages, projectId])
   const win: Win = {
     project,
     layout,
     tabs: byId,
     views,
+    pages,
     view: viewed.view,
     guest,
     panels,
@@ -406,6 +456,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const here: Here = { tab, fresh, pick }
   // One set of places for frames per page; a guest's frames are its tab row's views only.
   const [hosts] = useState(() => new Hosts())
+  const [pageHosts] = useState(() => new Hosts())
+  const layerPages = useMemo(() => windowPages(layout), [layout])
   const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
   // "Send to agent" with no agent here offers the first agent that can start here (an entry of the New tab menu, or an
   // installed adapter's agent that has none yet).
@@ -431,6 +483,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     <WinContext.Provider value={win}>
       <HereContext.Provider value={here}>
         <HostsContext.Provider value={hosts}>
+        <PageHostsContext.Provider value={pageHosts}>
           <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest} kinds={kinds}>
           <div className="window" data-guest={guest ? '' : undefined}>
             <Bar />
@@ -438,6 +491,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             <Panels />
             {/* The window's plugin frames, over their hosts' places: the tab row's views, and for the owner the panels'. */}
             <ViewLayer placements={windowViews} />
+            <PageLayer pages={layerPages} />
             <Overlays />
             <DialogHost />
             <ToastLayer>
@@ -448,6 +502,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             <WindowNeedsYou project={project?.id ?? null} tabs={tabs} />
           </div>
           </SendHost>
+        </PageHostsContext.Provider>
         </HostsContext.Provider>
       </HereContext.Provider>
     </WinContext.Provider>

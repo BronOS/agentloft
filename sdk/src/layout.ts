@@ -4,7 +4,7 @@
 // A tab's key is what a view remembers it by: a node's id, or `t<terminal>` for a lone pane, which has no node. Node
 // ids are never reused, so an old key either names the same tab or nothing.
 
-import type { Docked, Group, Item, Layout, Leaf, Opener, Overlay, PlacementId, Split, TerminalId, Top } from './protocol.gen.ts'
+import type { Docked, Group, Item, Layout, Leaf, Opener, Overlay, PageId, PlacementId, Split, TerminalId, Top } from './protocol.gen.ts'
 
 export type Side = 'left' | 'right' | 'up' | 'down'
 
@@ -30,7 +30,7 @@ export type TerminalLayout = {
 
 const item = (i: Item): TerminalItem | null => {
   if (i.kind === 'pane') return { kind: 'pane', terminal: i.terminal }
-  if (i.kind === 'view') return null
+  if (i.kind === 'view' || i.kind === 'page') return null
   const children = i.children.map(item).filter((c) => c !== null)
   return normalSplit({ ...i, children })
 }
@@ -93,11 +93,16 @@ export function topOfView<T extends Top>(l: { readonly main: readonly T[] }, pla
   return l.main.find((t) => placements(t).includes(placement)) ?? null
 }
 
+/** The tab of the tab row that holds the Browser's page `page`; null when it is elsewhere or nowhere. */
+export function topOfPage<T extends Top>(l: { readonly main: readonly T[] }, page: PageId): T | null {
+  return l.main.find((t) => pagesOf(t).includes(page)) ?? null
+}
+
 /** The terminals of a tab, a split, a panel's pane or an overlay, in order (depth first); a view has none. */
 export function panes(i: Top | Item | Docked | Overlay): number[] {
   if (!('kind' in i)) return 'terminal' in i ? [i.terminal] : []
   if (i.kind === 'pane') return [i.terminal]
-  if (i.kind === 'view') return []
+  if (i.kind === 'view' || i.kind === 'page') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(panes)
 }
 
@@ -105,18 +110,35 @@ export function panes(i: Top | Item | Docked | Overlay): number[] {
 export function placements(i: Top | Item | Docked | Overlay): PlacementId[] {
   if (!('kind' in i)) return 'placement' in i ? [i.placement] : []
   if (i.kind === 'view') return [i.placement]
-  if (i.kind === 'pane') return []
+  if (i.kind === 'pane' || i.kind === 'page') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(placements)
 }
 
-/** `t12` for a lone pane, `v3` for a lone view, else the node's id. */
-/** A leaf's key, as `keyOf` gives its pane's: `t12`, `v3`. */
-export function leafKey(l: Leaf): string {
-  return typeof l === 'number' ? `t${l}` : `v${l.view}`
+/** The Browser's pages of a tab, a split, a panel's pane or an overlay, in order (depth first). */
+export function pagesOf(i: Top | Item | Docked | Overlay): PageId[] {
+  if (!('kind' in i)) return 'page' in i ? [i.page] : []
+  if (i.kind === 'page') return [i.page]
+  if (i.kind === 'pane' || i.kind === 'view') return []
+  return (i.kind === 'split' ? i.children : i.members).flatMap(pagesOf)
 }
 
+/** A leaf's key, as `keyOf` gives its pane's: `t12`, `v3`, `w4`. */
+export function leafKey(l: Leaf): string {
+  return typeof l === 'number' ? `t${l}` : 'view' in l ? `v${l.view}` : `w${l.page}`
+}
+
+/** `t12` for a lone pane, `v3` for a lone view, `w4` for a lone page, else the node's id. */
 export function keyOf(t: Top | Item): string {
-  return t.kind === 'pane' ? `t${t.terminal}` : t.kind === 'view' ? `v${t.placement}` : t.id
+  switch (t.kind) {
+    case 'pane':
+      return `t${t.terminal}`
+    case 'view':
+      return `v${t.placement}`
+    case 'page':
+      return `w${t.page}`
+    default:
+      return t.id
+  }
 }
 
 /** Every terminal of the tab row, in order. */
@@ -138,9 +160,9 @@ type Rect = { x0: number; y0: number; x1: number; y1: number }
 
 /** Where each pane of `i` sits in a unit square, its splits cut evenly (sizes are each window's own, not known here). */
 function rects(i: Item, r: Rect, out: Map<string, { leaf: Leaf; r: Rect }>): void {
-  // A view is a pane like a terminal's: it takes its share of the space, and the keys move into it and out of it.
-  if (i.kind === 'pane' || i.kind === 'view') {
-    out.set(keyOf(i), { leaf: i.kind === 'pane' ? i.terminal : { view: i.placement }, r })
+  // A view or a page is a pane like a terminal's: it takes its share of the space, and the keys move into it and out of it.
+  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'page') {
+    out.set(keyOf(i), { leaf: i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : { page: i.page }, r })
     return
   }
   const n = i.children.length

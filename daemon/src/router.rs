@@ -634,6 +634,7 @@ mod tests {
             "browser.list" | "browser.folders" => json!({"project": "p1"}),
             "browser.go" => json!({"page": 1, "address": ""}),
             "browser.load" | "browser.reload" | "browser.close" => json!({"page": 1}),
+            "browser.place" => json!({"page": 1, "place": "tab"}),
             "browser.report" => json!({"page": 1, "loads": 1}),
             "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
             "access.approve" => json!({"what": {"kind": "pair"}}),

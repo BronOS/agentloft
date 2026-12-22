@@ -663,6 +663,8 @@ url?: string,
  */
 failed?: string, };
 
+export type BrowserPlaceParams = { page: PageId, place: PagePlace, };
+
 export type BrowserProjectParams = { project: ProjectId, };
 
 export type BrowserListResult = { 
@@ -2392,6 +2394,8 @@ export type Methods = {
   "browser.report": { params: BrowserReportParams; result: Empty };
   /** Load a page again in every window that shows it. Requires `browser.edit`. */
   "browser.reload": { params: PageParams; result: PageResult };
+  /** Move a page to the right panel, a tab of its own or an overlay; one already there stays. Requires `browser.use`. */
+  "browser.place": { params: BrowserPlaceParams; result: Empty };
   /** Close a page. Requires `browser.edit`. */
   "browser.close": { params: PageParams; result: Empty };
   /** A project's pages; an agent gets the ones it opened. Requires `browser.open`. */

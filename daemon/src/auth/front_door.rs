@@ -199,9 +199,10 @@ pub fn security_headers(no_store: bool) -> Vec<(&'static str, &'static str)> {
             "content-security-policy",
             // Inline styles are allowed because the terminal library injects its styles at run time from the theme
             // (no hash or nonce fits), and its DOM renderer, the fallback when WebGL fails, is unusable without
-            // them. Scripts stay strict, and Trusted Types are enforced for them.
+            // them. Scripts stay strict, and Trusted Types are enforced for them. Frames may show any web page: the
+            // Browser's (ADR 0041), each in a sandbox of its own origin.
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; \
-             frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; \
+             frame-src 'self' http: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; \
              require-trusted-types-for 'script'",
         ),
         ("referrer-policy", "no-referrer"),

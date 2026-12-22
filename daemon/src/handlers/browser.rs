@@ -284,6 +284,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         within_rate(&s.agent_rates, &caller.identity, "browser.reload", RATE, s.clock.now())?;
         Ok(PageResult { page: s.pages.change_page(p.page, PageChange::Reload)? })
     });
+    r.add::<BrowserPlace>(|s: &State, caller, p| {
+        let by = opener(&caller.identity, caller.connection);
+        s.pages.place_page(p.page, p.place, by).map_err(layout_refused)?;
+        Ok(Empty {})
+    });
     r.add::<BrowserClose>(|s: &State, _, p| {
         s.pages.close_page(p.page)?;
         Ok(Empty {})

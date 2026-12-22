@@ -40,7 +40,7 @@ function Show() {
 }
 
 function mount(r: ReturnType<typeof rig>, guest = false) {
-  const model = fromSnapshot({ seq: 0, me: guest ? 'guest' : 'owner', projects: [], tabs: [], layouts: [], settings: guest ? null : ({} as never), access: null, recent: null, plugins: null, views: [], actions: null } as never)
+  const model = fromSnapshot({ seq: 0, me: guest ? 'guest' : 'owner', projects: [], tabs: [], layouts: [], settings: guest ? null : ({} as never), access: null, recent: null, plugins: null, views: [], pages: [], actions: null } as never)
   const value = { session: r.session, model, look: { theme: 'hearth', scheme: 'light' }, guest } as unknown as AppContext
   return render(
     <App.Provider value={value}>

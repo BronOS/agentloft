@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 pub mod base64;
+pub mod browser;
 pub mod command;
 pub mod hook;
 pub mod overlay;

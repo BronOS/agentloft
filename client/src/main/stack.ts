@@ -5,14 +5,19 @@
 import type { Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 
 /**
- * An overlay's id in the stack: its terminal's id, or its plugin view's placement negated. Both are numbered from 1,
- * so the two never meet, and the stack's rules read the same for either.
+ * An overlay's id in the stack: its terminal's id, its plugin view's placement negated, or its page's id past every
+ * terminal's (ids are at most 2^32 - 1). All are numbered from 1, so they never meet, and the stack's rules read the
+ * same for each.
  */
 export type OverlayId = number
 
-export const overlayId = (o: Overlay): OverlayId => ('terminal' in o ? o.terminal : -o.placement)
+const PAGES = 2 ** 32
+export const overlayId = (o: Overlay): OverlayId => ('terminal' in o ? o.terminal : 'placement' in o ? -o.placement : PAGES + o.page)
 
-/** The placement of a view's overlay id; null for a terminal's. */
+/** The page of a page's overlay id; null for any other. */
+export const pageOfId = (id: OverlayId): number | null => (id > PAGES ? id - PAGES : null)
+
+/** The placement of a view's overlay id; null for any other. */
 export const placementOf = (id: OverlayId): number | null => (id < 0 ? -id : null)
 
 export type Stack = { shown: boolean; top: OverlayId | null; keys: boolean }

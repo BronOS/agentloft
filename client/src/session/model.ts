@@ -6,6 +6,7 @@ import type {
   ActionInfo,
   Events,
   Layout,
+  PageInfo,
   PluginInfo,
   PrincipalKind,
   ProjectId,
@@ -34,6 +35,8 @@ export interface Model {
   readonly plugins: readonly PluginInfo[] | null
   /** Every open placement of a plugin's view this principal may see, by placement. */
   readonly views: Readonly<Record<number, ViewInfo>>
+  /** The Browser's pages, by id. */
+  readonly pages: Readonly<Record<number, PageInfo>>
   /** The plugins' actions, with their targets' state. */
   readonly actions: readonly ActionInfo[]
 }
@@ -61,6 +64,7 @@ export function fromSnapshot(s: StateSnapshot): Model {
     recent: s.recent ?? [],
     plugins: s.plugins,
     views: Object.fromEntries(s.views.map((v) => [v.placement, v])),
+    pages: Object.fromEntries(s.pages.map((p) => [p.id, p])),
     actions: s.actions ?? [],
   }
 }
@@ -118,6 +122,12 @@ export function apply(m: Model, c: Change): Model {
     case 'view.removed': {
       const { [c.data.placement]: _gone, ...views } = m.views
       return { ...m, views }
+    }
+    case 'browser.changed':
+      return { ...m, pages: { ...m.pages, [c.data.page.id]: c.data.page } }
+    case 'browser.closed': {
+      const { [c.data.page]: _gone, ...pages } = m.pages
+      return { ...m, pages }
     }
     // A backend's state, a message to one instance, a question, an effect, a notice: for the pieces that draw them,
     // not the model.

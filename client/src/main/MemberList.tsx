@@ -12,30 +12,30 @@ import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, KindMark } from '../ui/kit.tsx'
 import { menuUnder, openOnRelease, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { blockCaption, BlockItems, itemOf, TabMenu } from './TabMenu.tsx'
-import { currentMember, focusedPane, itemName, leafItem, leaves, tabStatus, type RowItem } from './tabs.ts'
+import { currentMember, focusedPane, isLone, itemName, leafItem, leafOf, leaves, type Lone, tabStatus, type RowItem } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
 
-type Block = Exclude<Top, { kind: 'pane' } | { kind: 'view' }>
+type Block = Exclude<Top, Lone>
 
 /** A member's state in words: a pane's own, a split member's its first pane's. */
 function words(i: Item, tabs: ReadonlyMap<number, TabInfo>): { st: ReturnType<typeof tabStatus>; text: string } {
-  if (i.kind === 'view') return { st: null, text: 'view' }
+  if (i.kind === 'view' || i.kind === 'page') return { st: null, text: i.kind }
   const t = tabs.get(panes(i)[0]!)
   const st = t ? tabStatus(t) : null
   return { st, text: st?.label ?? (t?.kind === 'command' ? 'running' : 'shell') }
 }
 
 export function MemberList({ top, row }: { top: Block; row: RowItem }) {
-  const { tabs, views, view, guest, actions, layout, project } = useWin()
+  const { tabs, views, pages, view, guest, actions, layout, project } = useWin()
   const { pick } = useHere()
   const group = top.kind === 'group'
   const members: Item[] = group ? top.members : leaves(top).map(leafItem)
   const cur = currentMember(top, view)
-  const name = itemName(top, tabs, views)
+  const name = itemName(top, tabs, views, pages)
   const choose = (m: Item) => {
     if (!project) return
     // A split member of a group comes back with the pane chosen in it before.
-    pick(project.id, m.kind === 'pane' ? m.terminal : m.kind === 'view' ? { view: m.placement } : focusedPane(m, view))
+    pick(project.id, isLone(m) ? leafOf(m) : focusedPane(m, view))
   }
   const ungroupCur = () => {
     if (!cur) return
@@ -48,7 +48,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
   }
   // The member whose own menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
-  const closeOne = (m: Item) => (m.kind === 'pane' ? actions.close([m.terminal]) : m.kind === 'view' ? actions.closeView(m.placement) : actions.close(panes(m)))
+  const closeOne = (m: Item) => (m.kind === 'pane' ? actions.close([m.terminal]) : m.kind === 'view' ? actions.closeView(m.placement) : m.kind === 'page' ? actions.closePage(m.page) : actions.close(panes(m)))
 
   return (
     <Menu
@@ -83,11 +83,11 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
         </button>
       )}
     >
-      <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
+      <div className="al-menu-cap">{blockCaption(top, tabs, views, pages)}</div>
       {members.map((m) => {
         const on = cur !== null && keyOf(m) === keyOf(cur)
         const w = words(m, tabs)
-        const n = itemName(m, tabs, views)
+        const n = itemName(m, tabs, views, pages)
         return (
           <div className="mrow" role="none" key={keyOf(m)}>
             <MenuItem
@@ -117,7 +117,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
                     }
               }
             >
-              {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
+              {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : m.kind === 'page' ? <Icon name="browser" /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
               <span className="al-lbl">{n}</span>
               <span className="al-hint">
                 {w.text}
@@ -141,7 +141,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
               </button>
             )}
             {guest || menu?.key !== keyOf(m) ? null : (
-              <TabMenu top={top} leaf={m.kind === 'pane' ? m.terminal : m.kind === 'view' ? { view: m.placement } : focusedPane(m, view)} at={menu.at} onClose={() => setMenu(null)} />
+              <TabMenu top={top} leaf={isLone(m) ? leafOf(m) : focusedPane(m, view)} at={menu.at} onClose={() => setMenu(null)} />
             )}
           </div>
         )
@@ -152,7 +152,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
           {cur ? (
             <MenuItem onSelect={ungroupCur}>
               <Icon name="ungroup" />
-              <span className="al-lbl">Ungroup {itemName(cur, tabs, views)}</span>
+              <span className="al-lbl">Ungroup {itemName(cur, tabs, views, pages)}</span>
             </MenuItem>
           ) : null}
           <BlockItems top={top} />

@@ -210,6 +210,26 @@ impl Method for BrowserReload {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct BrowserPlaceParams {
+    pub page: PageId,
+    pub place: PagePlace,
+}
+
+pub struct BrowserPlace;
+
+impl Method for BrowserPlace {
+    const NAME: &'static str = "browser.place";
+    const DOC: &'static str =
+        "Move a page to the right panel, a tab of its own or an overlay; one already there stays.";
+    const CAPABILITY: Capability = Capability::BrowserUse;
+    type Params = BrowserPlaceParams;
+    type Result = Empty;
+    fn target(params: &BrowserPlaceParams) -> Target {
+        Target::Page(params.page)
+    }
+}
+
 pub struct BrowserClose;
 
 impl Method for BrowserClose {

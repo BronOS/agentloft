@@ -105,6 +105,36 @@ export function General({ app = appBridge }: { app?: Bridge | null }) {
           </button>
         </Row>
       </Group>
+      <Group title="Browser" desc="Pages you or an agent open: a web site, a file, or a server on this computer.">
+        <Row label="Open pages in" help="An agent can say otherwise for one page (aloft browser open --tab).">
+          <fieldset className="al-seg">
+            <legend className="al-sr">Open pages in</legend>
+            {(
+              [
+                ['panel', 'The right panel'],
+                ['tab', 'A tab'],
+                ['overlay', 'An overlay'],
+              ] as const
+            ).map(([v, l]) => (
+              <label key={v}>
+                <input type="radio" name="browser-place" checked={s.browserPlace === v} onChange={() => set({ key: 'browserPlace', value: v })} />
+                {l}
+              </label>
+            ))}
+          </fieldset>
+        </Row>
+        <Row id="browser-home" label="Home page" help="What a new page shows. Empty: nothing, until you type an address.">
+          <input
+            id="browser-home"
+            type="text"
+            placeholder="https:// or a file"
+            spellCheck={false}
+            defaultValue={s.browserHome}
+            key={s.browserHome}
+            onBlur={(e) => e.target.value.trim() !== s.browserHome && set({ key: 'browserHome', value: e.target.value.trim() })}
+          />
+        </Row>
+      </Group>
       <Dialog
         open={asking}
         onClose={() => setAsking(false)}

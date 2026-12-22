@@ -43,6 +43,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.load` | `browser.use` | What this window loads to show a page now. |
 | `browser.report` | `browser.use` | How a page's load went in this window: its title, where it moved, or why it failed. |
 | `browser.reload` | `browser.edit` | Load a page again in every window that shows it. |
+| `browser.place` | `browser.use` | Move a page to the right panel, a tab of its own or an overlay; one already there stays. |
 | `browser.close` | `browser.edit` | Close a page. |
 | `browser.list` | `browser.open` | A project's pages; an agent gets the ones it opened. |
 | `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |

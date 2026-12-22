@@ -36,7 +36,7 @@ describe('focus entering a plugin’s frame', () => {
   })
 
   it('a grab it took back is told to whoever pauses that page; a move the person made is not', { timeout: 2000 }, () => {
-    const grabbed: HTMLIFrameElement[] = []
+    const grabbed: HTMLElement[] = []
     const stop = onFrameGrab((f) => void grabbed.push(f))
     over(term)
     term.focus()
@@ -89,7 +89,7 @@ describe('focus entering a plugin’s frame', () => {
   })
 
   it('a Tab the terminal keeps (completion: the focus stays) lets no grab through before its keyup', { timeout: 2000 }, () => {
-    const grabbed: HTMLIFrameElement[] = []
+    const grabbed: HTMLElement[] = []
     const stop = onFrameGrab((f) => void grabbed.push(f))
     // The terminal keeps Tab for its shell's completion.
     term.addEventListener('keydown', (e) => e.key === 'Tab' && e.preventDefault())
@@ -120,7 +120,7 @@ describe('focus entering a plugin’s frame', () => {
   it('where the window sees no pointer (the desktop app), a press the app saw inside that frame is the person’s', { timeout: 2000 }, async () => {
     off?.()
     let inside = true
-    const asked: HTMLIFrameElement[] = []
+    const asked: HTMLElement[] = []
     off = guardFrameFocus(document, { pressedIn: async (f) => (asked.push(f), inside) })
     term.focus()
     pageTakesFocus()

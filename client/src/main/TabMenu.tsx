@@ -3,8 +3,8 @@
 // with the group's own items (the same as at the end of its ▾ list). Every change goes through the window's actions;
 // the daemon's layout comes back and the row draws it.
 
-import { keyOf, panes, placements } from '@agentloft/sdk/layout.ts'
-import type { Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import { keyOf, pagesOf, panes, placements } from '@agentloft/sdk/layout.ts'
+import type { Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, PagePlace, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -14,7 +14,9 @@ import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
 import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
-import { itemName, label, viewName, type Views } from './tabs.ts'
+import { PLACES } from '../browser/PageFrame.tsx'
+import type { Pages } from '../browser/names.ts'
+import { isLone, itemName, label, leafItem, leafOf, type Lone, type Views } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
 
 /** A tab of the row as the layout names it in a move. */
@@ -23,7 +25,9 @@ export function itemOf(t: Top | Item): LayoutItem {
     ? { kind: 'terminal', terminal: t.terminal }
     : t.kind === 'view'
       ? { kind: 'view', placement: t.placement }
-      : { kind: 'node', node: t.id }
+      : t.kind === 'page'
+        ? { kind: 'page', page: t.page }
+        : { kind: 'node', node: t.id }
 }
 
 /** Where a tab goes when it leaves its group or split: a tab of its own right after it. */
@@ -54,7 +58,7 @@ export function askGroup(a: GroupAsk): void {
 /** The dialogs `askGroup` opens; drawn once by the bar. */
 export function GroupDialogs(): ReactNode {
   const a = useSyncExternalStore(subscribe, () => asked)
-  const { layout, tabs, views, actions, view, guest } = useWin()
+  const { layout, tabs, views, pages, actions, view, guest } = useWin()
   const top = a ? (layout.main.find((t) => (t.kind === 'group' || t.kind === 'split') && t.id === a.node) ?? null) : null
   const node = top && (top.kind === 'group' || top.kind === 'split') ? top : null
   const back = () => {
@@ -65,13 +69,13 @@ export function GroupDialogs(): ReactNode {
   return (
     <>
       <RenameNode
-        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs, views) } : null}
+        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs, views, pages) } : null}
         onClose={back}
       />
       <CloseGroup
         what={
           a?.kind === 'close' && node
-            ? { kind: node.kind, name: itemName(node, tabs, views), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
+            ? { kind: node.kind, name: itemName(node, tabs, views, pages), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
             : null
         }
         onCancel={back}
@@ -93,6 +97,17 @@ export const DOCK_ICON = { bottom: 'panelB', right: 'panelR', left: 'panelL' } a
 
 // ── The items ──
 
+/** A lone tab's mark where a terminal has its status: a view's or a page's. */
+export function LeafMark({ leaf }: { leaf: Exclude<Leaf, number> }) {
+  return 'view' in leaf ? (
+    <ViewMark placement={leaf.view} />
+  ) : (
+    <span className="vic">
+      <Icon name="browser" />
+    </span>
+  )
+}
+
 export /** A view's mark where a terminal has its status: the plugin's icon, or a status shape when it is not up. */
 function ViewMark({ placement }: { placement: number }) {
   const { views } = useWin()
@@ -108,13 +123,13 @@ function ViewMark({ placement }: { placement: number }) {
 
 /** Split ›: a new shell beside the tab, or another tab brought beside it, a plugin view's included. */
 function SplitItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, views, actions } = useWin()
+  const { layout, tabs, views, pages, actions } = useWin()
   const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
-  const otherViews = layout.main.flatMap((t) => (t.kind === 'view' ? [t.placement] : []))
+  const otherViews = layout.main.flatMap((t) => (t.kind === 'view' || t.kind === 'page' ? [t] : []))
   const bring = (x: TabInfo, side: 'right' | 'down') =>
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
-  const bringView = (placement: number, side: 'right' | 'down') =>
-    void actions.move({ kind: 'view', placement }, { kind: 'beside', pane: terminal, side })
+  const bringView = (item: Item, side: 'right' | 'down') =>
+    void actions.move(itemOf(item), { kind: 'beside', pane: terminal, side })
   return (
     <>
       <MenuItem command="splitRight" onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
@@ -144,10 +159,10 @@ function SplitItems({ terminal }: { terminal: number }) {
             )
           })}
           {otherViews.map((p) => {
-            const name = viewName(views.get(p), p)
+            const name = itemName(p, tabs, views, pages)
             return (
-              <div className="srow" role="none" key={`v${p}`}>
-                <ViewMark placement={p} />
+              <div className="srow" role="none" key={keyOf(p)}>
+                <LeafMark leaf={leafOf(p) as Exclude<Leaf, number>} />
                 <span className="nm">{name}</span>
                 <MenuItem className="sb" aria-label={`${name}, to the right`} title="To the right" onSelect={() => bringView(p, 'right')}>
                   <Icon name="split" />
@@ -166,13 +181,13 @@ function SplitItems({ terminal }: { terminal: number }) {
 
 /** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
 function GroupItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, views, actions, project } = useWin()
+  const { layout, tabs, views, pages, actions, project } = useWin()
   const { pick } = useHere()
   const me: LayoutItem = { kind: 'terminal', terminal }
   const groups = layout.main.filter((t) => t.kind === 'group')
   const others = layout.main.filter((t) => t.kind !== 'group' && !(t.kind === 'pane' && t.terminal === terminal))
   const join = async (g: Top) => {
-    if (g.kind === 'pane' || g.kind === 'view') return
+    if (isLone(g)) return
     // The tab joins the group and is the member it shows.
     if ((await actions.move(me, { kind: 'into', target: { kind: 'node', node: g.id } })) !== null && project) pick(project.id, terminal)
   }
@@ -182,7 +197,7 @@ function GroupItems({ terminal }: { terminal: number }) {
       {groups.map((g) => (
         <MenuItem key={keyOf(g)} onSelect={() => void join(g)}>
           <Icon name="stack" />
-          <span className="al-lbl">{itemName(g, tabs, views)}</span>
+          <span className="al-lbl">{itemName(g, tabs, views, pages)}</span>
           <span className="al-hint">{g.kind === 'group' ? `${g.members.length} tabs` : ''}</span>
         </MenuItem>
       ))}
@@ -192,7 +207,7 @@ function GroupItems({ terminal }: { terminal: number }) {
         return (
           <MenuItem key={keyOf(o)} onSelect={() => void actions.move(itemOf(o), { kind: 'into', target: me })}>
             {o.kind === 'split' ? <Icon name="split" /> : t ? <TabMarks tab={t} /> : null}
-            <span className="al-lbl">{itemName(o, tabs, views)}</span>
+            <span className="al-lbl">{itemName(o, tabs, views, pages)}</span>
           </MenuItem>
         )
       })}
@@ -260,7 +275,7 @@ export async function dock(w: Win, terminal: number, where: Zone) {
 }
 
 /** A group's or split's own items: in its ▾ list, and after its member's items in its tab's menu. */
-export function BlockItems({ top }: { top: Exclude<Top, { kind: 'pane' } | { kind: 'view' }> }): ReactNode {
+export function BlockItems({ top }: { top: Exclude<Top, Lone> }): ReactNode {
   const { actions } = useWin()
   const n = panes(top).length
   return (
@@ -288,8 +303,8 @@ export function BlockItems({ top }: { top: Exclude<Top, { kind: 'pane' } | { kin
 }
 
 /** The caption naming a group or split in a menu. */
-export function blockCaption(top: Exclude<Top, { kind: 'pane' }>, tabs: ReadonlyMap<number, TabInfo>, views: Views): string {
-  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs, views)}”`
+export function blockCaption(top: Exclude<Top, Lone>, tabs: ReadonlyMap<number, TabInfo>, views: Views, pages: Pages): string {
+  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs, views, pages)}”`
 }
 
 // ── Evening out a split: its sizes are this window's own (Centre keeps them) ──
@@ -305,18 +320,18 @@ export function onEqualize(cb: (node: NodeId) => void): () => void {
 
 /** The menu a right click on a tab of the row opens; `focused`: the member it is about (a split's or group's). */
 export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Leaf | null; at: MenuAt | null; onClose: () => void }) {
-  const { tabs, views, guest } = useWin()
+  const { tabs, views, pages, guest } = useWin()
   if (guest) return null
   if (leaf !== null && typeof leaf !== 'number') {
-    const name = viewName(views.get(leaf.view), leaf.view)
+    const name = itemName(leafItem(leaf), tabs, views, pages)
     return (
-      <ContextMenu at={top ? at : null} label={`${name}: view`} onClose={onClose}>
+      <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page'}`} onClose={onClose}>
         <div className="al-menu-cap">{name}</div>
-        <ViewItems placement={leaf.view} />
+        {'view' in leaf ? <ViewItems placement={leaf.view} /> : <PageItems page={leaf.page} />}
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages)}</div>
             <BlockItems top={top} />
           </>
         ) : null}
@@ -326,18 +341,18 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
   const terminal = leaf
   const t = terminal !== null ? tabs.get(terminal) : undefined
   const name = t ? label(t) : ''
-  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs, views)}`
+  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs, views, pages)}`
   return (
     <ContextMenu at={top && terminal !== null ? at : null} label={menuLabel} onClose={onClose}>
       {top && terminal !== null ? (
-        top.kind === 'pane' || top.kind === 'view' ? (
+        isLone(top) ? (
           <OwnItems terminal={terminal} top={top} />
         ) : (
           <>
             <div className="al-menu-cap">{name}</div>
             <OwnItems terminal={terminal} top={top} />
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs, views)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages)}</div>
             <BlockItems top={top} />
           </>
         )
@@ -385,6 +400,31 @@ export function ViewItems({ placement }: { placement: number }): ReactNode {
       <MenuItem danger onSelect={() => actions.closeView(placement)}>
         <Icon name="close" />
         <span className="al-lbl">Close view</span>
+      </MenuItem>
+    </>
+  )
+}
+
+/** A page's own items: where it may go, and Close. */
+export function PageItems({ page }: { page: number }): ReactNode {
+  const { layout, actions } = useWin()
+  const at: PagePlace | null = layout.main.some((t) => t.kind === 'page' && t.page === page) ? 'tab' : layout.right.some((d) => 'page' in d && d.page === page) ? 'panel' : null
+  // In a split or group, "a tab" is a tab of its own.
+  const block = layout.main.find((t) => !isLone(t) && pagesOf(t).includes(page))
+  return (
+    <>
+      {(Object.keys(PLACES) as PagePlace[])
+        .filter((k) => k !== at)
+        .map((k) => (
+          <MenuItem key={k} onSelect={() => void (k === 'tab' && block ? actions.move({ kind: 'page', page }, afterTop(layout, block)) : actions.placePage(page, k))}>
+            <Icon name={PLACES[k].icon} />
+            <span className="al-lbl">{PLACES[k].label}</span>
+          </MenuItem>
+        ))}
+      <hr />
+      <MenuItem danger onSelect={() => actions.closePage(page)}>
+        <Icon name="close" />
+        <span className="al-lbl">Close page</span>
       </MenuItem>
     </>
   )

@@ -1,6 +1,6 @@
 // The New tab menu's entries as the window shows them, and a project's colour: shared by the window and Settings.
 
-import type { AgentInfo, EntryPlace, Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentInfo, EntryPlace, Launch, MenuEntry, PagePlace, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { CSSProperties } from 'react'
 import { agentHint } from './agents.ts'
 import { commandLine } from './argv.ts'
@@ -23,6 +23,9 @@ export function launchHint(l: Launch, agents: readonly AgentInfo[] | null = null
   }
   return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
 }
+
+/** Where a page of the Browser opens, in a menu row's words. */
+export const PAGE_WORDS: Record<PagePlace, string> = { panel: 'right panel', tab: 'tab', overlay: 'overlay' }
 
 /** Where an entry opens, in a menu row's words; a tab says nothing. */
 export const PLACE_WORDS: Record<EntryPlace, string | null> = {
