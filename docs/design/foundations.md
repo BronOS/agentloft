@@ -32,8 +32,9 @@ silos plus services, git-pinned installs, tests with fakes and temp dirs that ne
 - Windows (macOS and Linux only; the engine no longer blocks it, ADR 0022).
 - Streamed web views: no Chromium on the server (the Browser is a proxy, the client draws).
 - A compatibility layer for v1 plugins (clean break, ADR 0001).
-- Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files, Annotate and Speak are later runs. The
-  foundation provides the APIs they need, checked by paper ports (Roadmap, step 3.3).
+- Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files and Speak are later runs (Latest reply, with
+  Annotate's notes on a reply, is bundled since Step 3.4). The foundation provides the APIs they need, checked by paper
+  ports (Roadmap, step 3.3).
 
 ## 1. Processes and topology
 
@@ -510,8 +511,8 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 5. Messaging and the Browser: rooms' core, the proxy Browser.
 6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage).
 
-**Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer, Files and Annotate, then Speak and the
-rest.
+**Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer and Files, then Speak and the rest. Annotate's
+notes on a reply are in the bundled Latest reply (Step 3.4); Step 4 keeps only what is left of Annotate, if anything.
 
 **Switching over:** once Step 4's must-haves run on agentloft, the owner moves daily work to it. cc-cockpit stays
 installed until then and gets fixes only.
