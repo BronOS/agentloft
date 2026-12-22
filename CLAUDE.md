@@ -160,8 +160,10 @@ screen follows it.
   `AGENTLOFT_DATA_DIR` to a new folder under `/tmp` (mode 0700; the socket path must stay short), `HOME` inside it and
   `--port` to a free port. Never run `claude` or `codex` in a tab of a test daemon (tests use the stand-in; the one
   exception to running the real CLIs is `scripts/check-agent-clis`, above). A plugin to try:
-  `cargo run -p aloft -- plugin link plugins/test.runtime --project <an open project's folder>` (it prints what the
-  plugin may do and asks before approving), then `aloft probe who` from that folder; `aloft plugin` lists the rest.
+  `cargo run -p aloft -- plugin link plugins/test.runtime --project <a project's folder>`. The project must be open
+  in the page first, since `aloft` cannot add a project. At a terminal it prints what the plugin may do and asks
+  before approving; anywhere else it says to approve at a terminal or add `--yes`. Then `aloft probe who` from that
+  folder; `aloft plugin` lists the rest.
 - `cargo build --release -p agentloft-daemon -p agentloft-bench && target/release/agentloft-bench`: the bench. One
   line per measure; exit 1 is a failed gate, 2 a bench that could not run. The defaults are CI's budgets (memory < 50
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.
