@@ -1,6 +1,6 @@
 // What the main window shows of tabs: their status mark, their label, and which one a route selects.
 
-import { keyOf, panes } from '@agentloft/sdk/layout.ts'
+import { keyOf, pagesOf, panes } from '@agentloft/sdk/layout.ts'
 import type { AskBeforeClose, Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { pageName, type Pages } from '../browser/names.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
@@ -87,7 +87,8 @@ export function shortPath(folder: string | null): string {
 export function guestSelection(m: Model, terminal: number | undefined, view?: number, web?: number): { project: ProjectInfo | null; tab: TabInfo | null } {
   const project = m.projects[0] ?? null
   if (!project) return { project: null, tab: null }
-  if (web !== undefined && m.pages[web] !== undefined) return { project, tab: null }
+  // By the layout: a guest hears of a page only there, and in its first picture of the project.
+  if (web !== undefined && m.layouts[project.id]?.layout.main.some((t) => pagesOf(t).includes(web))) return { project, tab: null }
   if (view !== undefined && m.views[view] !== undefined) return { project, tab: null }
   const tabs = m.tabs[project.id] ?? []
   return { project, tab: tabs.find((t) => t.terminal === terminal) ?? tabs[0] ?? null }

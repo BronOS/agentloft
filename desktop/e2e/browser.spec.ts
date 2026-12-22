@@ -2,7 +2,7 @@
 // shows only after the system's dialog; a script in the window gets no other webview; a file's page does not leave by
 // itself; a new window goes to the system's browser.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -58,7 +58,7 @@ async function ready() {
     await exited(d)
     sb.done()
   }
-  return { sb, port, app, page, local, project, open, state, done }
+  return { sb, port, d, app, page, local, project, open, state, done }
 }
 
 test('a file and a site that forbids framing show, in a session without agentloft’s sign-in', async () => {
@@ -97,6 +97,10 @@ test('a file’s page does not leave by itself; a new window goes to the system�
     await r.page.waitForTimeout(300)
     expect(hits).toEqual([])
     expect(await inGuest(r.app, 'document.title')).toBe('Leaves')
+    // Nor under an address it wrote itself.
+    await inGuest(r.app, `history.replaceState(0, '', '/'); location = '${url}/rewritten'; 0`)
+    await r.page.waitForTimeout(300)
+    expect(hits).toEqual([])
     // No click: nothing opens.
     await inGuest(r.app, `void window.open('${url}/ad')`)
     expect(await opened(r.app)).toEqual([])
@@ -105,6 +109,62 @@ test('a file’s page does not leave by itself; a new window goes to the system�
     await r.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect.poll(() => opened(r.app)).toEqual([`${url}/link`])
     expect(hits).toEqual([])
+  } finally {
+    await r.done()
+  }
+})
+
+test('a page shows in a window whose address names no project', async () => {
+  const r = await ready()
+  try {
+    await r.page.goto(`http://localhost:${r.port}/`)
+    await r.open('a.html')
+    await expect.poll(() => inGuest(r.app, 'document.body.innerText')).toBe('a file')
+  } finally {
+    await r.done()
+  }
+})
+
+test('a file’s page loads anew once the daemon is back: its old address is dead', async () => {
+  const r = await ready()
+  let again: Awaited<ReturnType<typeof daemon>> | undefined
+  try {
+    await r.open('a.html')
+    await expect.poll(() => inGuest(r.app, 'document.body.innerText')).toBe('a file')
+    const key = await inGuest(r.app, 'location.pathname')
+    r.d.stdin?.end()
+    await exited(r.d)
+    again = await daemon(r.sb, r.port)
+    await expect.poll(() => inGuest(r.app, 'location.pathname'), { timeout: 20_000 }).not.toBe(key)
+    await expect.poll(() => inGuest(r.app, 'fetch(location.href).then((a) => a.status, () => 0)')).toBe(200)
+  } finally {
+    again?.stdin?.end()
+    if (again) await exited(again)
+    await r.done()
+  }
+})
+
+test('a page that keeps asking for the keyboard gets no key typed in the terminal', async () => {
+  const r = await ready()
+  try {
+    writeFileSync(join(r.sb.home, 'harbor', 'grab.html'), '<title>Grab</title><input id=i><script>setInterval(() => { i.focus(); window.focus() }, 50)</script>')
+    const { terminal } = await r.local.call('terminal.open', { project: r.project, launch: { kind: 'command', argv: ['sh', '-c', `cat > ${join(r.sb.home, 'keys')}`] }, cols: 80, rows: 24 })
+    await r.page.goto(`http://localhost:${r.port}/p/${r.project}/t/${terminal}`)
+    const cat = r.page.getByRole('main').locator('.xterm').first()
+    await cat.click()
+    const g = await r.open('grab.html')
+    await expect.poll(async () => (await r.state(g.id))?.title).toBe('Grab')
+    await r.page.waitForTimeout(500)
+    await r.page.keyboard.type('one')
+    // Once the person has clicked in it, it could hold on to the keys: the terminal still gets every one.
+    const b = (await r.page.locator('.vframe[data-page] webview').boundingBox())!
+    await r.page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+    await r.page.waitForTimeout(200)
+    await cat.click()
+    await r.page.waitForTimeout(600)
+    await r.page.keyboard.type('two', { delay: 60 })
+    await r.page.keyboard.press('Enter')
+    await expect.poll(() => readFileSync(join(r.sb.home, 'keys'), 'utf8')).toBe('onetwo\n')
   } finally {
     await r.done()
   }

@@ -1,5 +1,6 @@
 //! The Browser's file server (ADR 0043): one loopback listener per root (a project's folder, or a folder the person
-//! allowed), so two roots never share an origin. An address is `http://localhost:<port>/<key>/<path>`; the key is one
+//! allowed), so two roots never share an origin. A page opened in a hidden folder gets a listener of its own too: only
+//! there is that folder served, so no other page of the root can read it, not even by its key. An address is `http://localhost:<port>/<key>/<path>`; the key is one
 //! device's for one root, never logged.
 
 use std::collections::HashMap;
@@ -21,11 +22,13 @@ use crate::plugins::fence::RelPath;
 use crate::plugins::ports::{Fence, Granted};
 
 /// Why a file cannot be shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoFile {
     Rule(NotServed),
     /// Not there, not a file, or outside the root.
     Missing,
+    /// Its folder could not be served, in the system's words.
+    Server(String),
 }
 
 /// Whether a key's holder may still see files: asked at every request, so an ended sign-in ends its keys at once.
@@ -38,21 +41,19 @@ pub struct Files {
     /// The daemon's own origin, the only page that may frame these: set once it listens.
     client: OnceLock<String>,
     data: OnceLock<PathBuf>,
-    roots: Mutex<HashMap<PathBuf, Arc<Served>>>,
+    roots: Mutex<HashMap<Area, Arc<Served>>>,
 }
+
+/// What one listener serves: a root, and the one hidden folder in it that is open there, if any.
+type Area = (PathBuf, Option<Vec<OsString>>);
 
 struct Served {
     folder: PathBuf,
-    port: u16,
-    inner: Mutex<Inner>,
-    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-}
-
-#[derive(Default)]
-struct Inner {
-    keys: HashMap<String, Identity>,
-    /// The hidden folders opened pages are in.
+    /// The hidden folder its pages are in, as [`served::may_serve`] takes it: one or none.
     opened: Vec<Vec<OsString>>,
+    port: u16,
+    keys: Mutex<HashMap<String, Identity>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl Drop for Files {
@@ -91,19 +92,21 @@ impl Files {
         self.client.get().map_or("'none'", String::as_str)
     }
 
-    /// Serves `folder` (canonical), on `port` when it is free, else on one the system picks. Answers the port, the
-    /// same one while it is served. In the async runtime.
-    pub fn serve(&self, folder: &Path, port: Option<u16>) -> Result<u16, String> {
+    /// Serves `folder` (canonical) with `hidden`, a hidden folder in it, open; on `port` when it is free, else on one
+    /// the system picks. The same one while it is served. In the async runtime.
+    fn serve(&self, folder: &Path, hidden: Option<&[OsString]>, port: Option<u16>) -> Result<Arc<Served>, String> {
         let mut roots = self.roots.lock().expect("roots lock");
-        if let Some(served) = roots.get(folder) {
-            return Ok(served.port);
+        let area = (folder.to_path_buf(), hidden.map(<[OsString]>::to_vec));
+        if let Some(served) = roots.get(&area) {
+            return Ok(served.clone());
         }
         // Both loopbacks, as the front door: `localhost` is both, and nobody else may hold the other one.
         let bound = port.and_then(|p| bind_loopback(p).ok()).map_or_else(|| bind_loopback(0), Ok)?;
         let served = Arc::new(Served {
             folder: folder.to_path_buf(),
+            opened: area.1.iter().cloned().collect(),
             port: bound.port,
-            inner: Default::default(),
+            keys: Default::default(),
             tasks: Default::default(),
         });
         let client = self.client().to_string();
@@ -121,9 +124,8 @@ impl Files {
             });
             served.tasks.lock().expect("task lock").push(task);
         }
-        let port = served.port;
-        roots.insert(folder.to_path_buf(), served);
-        Ok(port)
+        roots.insert(area, served.clone());
+        Ok(served)
     }
 
     /// The file a page's own address names, with its root, when it is one of these: `Some(None)` for an address of
@@ -135,38 +137,47 @@ impl Files {
         let served = self.roots.lock().expect("roots lock").values().find(|s| s.port == port).cloned()?;
         let path = path.split(['?', '#']).next().unwrap_or_default();
         let Some((key, file)) = path.split_once('/') else { return Some(None) };
-        let known = served.inner.lock().expect("root lock").keys.contains_key(key);
+        let known = served.keys.lock().expect("key lock").contains_key(key);
         Some(decode(file).filter(|_| known).map(|file| served.folder.join(file)))
     }
 
-    fn root(&self, folder: &Path) -> Option<Arc<Served>> {
-        self.roots.lock().expect("roots lock").get(folder).cloned()
+    /// Whether `text` (an address or a title a page chose) holds one of the keys: such a text is never kept.
+    pub fn holds_a_key(&self, text: &str) -> bool {
+        let roots = self.roots.lock().expect("roots lock");
+        roots.values().any(|s| s.keys.lock().expect("key lock").keys().any(|key| text.contains(key.as_str())))
     }
 
-    /// Opens `file` (beneath a served `folder`) for `who`: its hidden folder may be served from now on. Answers the
-    /// page's address. Blocks on the disk.
-    pub fn open(&self, folder: &Path, file: &str, who: &Identity) -> Result<String, NoFile> {
-        let served = self.root(folder).ok_or(NoFile::Missing)?;
+    /// Opens `file` beneath `folder` (canonical) for `who`, serving the folder if it is not yet: `port` says which port
+    /// an area had, `keep` hears of a new one. An area is the root, or the hidden folder in it the file is in. Answers
+    /// the page's address. Blocks on the disk; in the async runtime.
+    pub fn open(
+        &self,
+        folder: &Path,
+        file: &str,
+        who: &Identity,
+        port: impl Fn(&Path) -> Option<u16>,
+        keep: impl Fn(&Path, u16),
+    ) -> Result<String, NoFile> {
         let rel = RelPath::parse(file).map_err(|_| NoFile::Missing)?;
         let real = look(&*self.fence, folder, &rel).map_err(|_| NoFile::Missing)?.1;
-        let mut inner = served.inner.lock().expect("root lock");
-        let mut opened = inner.opened.clone();
-        for names in [rel.names(), real.names()] {
-            if let Some(hidden) = served::opens(names)
-                && !opened.iter().any(|o| o == hidden)
-            {
-                opened.push(hidden.to_vec());
-            }
-        }
+        // The path as asked for alone: a link that leads into another hidden folder opens nothing.
+        let hidden = served::opens(rel.names());
+        let opened: Vec<_> = hidden.iter().map(|h| h.to_vec()).collect();
         for names in [rel.names(), real.names()] {
             served::may_serve(names, &opened).map_err(NoFile::Rule)?;
         }
-        inner.opened = opened;
-        let key = match inner.keys.iter().find(|(_, holder)| *holder == who) {
+        let area = hidden.map_or_else(|| folder.to_path_buf(), |h| folder.join(h.iter().collect::<PathBuf>()));
+        let had = port(&area);
+        let served = self.serve(folder, hidden, had).map_err(NoFile::Server)?;
+        if had != Some(served.port) {
+            keep(&area, served.port);
+        }
+        let mut keys = served.keys.lock().expect("key lock");
+        let key = match keys.iter().find(|(_, holder)| *holder == who) {
             Some((key, _)) => key.clone(),
             None => {
                 let key = format!("{:032x}", rand::random::<u128>());
-                inner.keys.insert(key.clone(), who.clone());
+                keys.insert(key.clone(), who.clone());
                 key
             }
         };
@@ -174,17 +185,25 @@ impl Files {
         Ok(format!("http://localhost:{}/{key}/{}", served.port, path.join("/")))
     }
 
-    /// Stops serving a folder: its keys die and its port closes.
+    /// Stops serving a folder, its hidden folders too: their keys die and their ports close.
     pub fn forget_folder(&self, folder: &Path) {
-        if let Some(served) = self.roots.lock().expect("roots lock").remove(folder) {
-            served.inner.lock().expect("root lock").keys.clear();
+        self.roots.lock().expect("roots lock").retain(|(root, _), served| {
+            if root != folder {
+                return true;
+            }
+            served.keys.lock().expect("key lock").clear();
             served.stop();
-        }
+            false
+        });
     }
 }
 
 /// Opens `rel` beneath `folder` through the fence: the file and its real path, or whether it is a folder.
 fn look(fence: &dyn Fence, folder: &Path, rel: &RelPath) -> Result<(std::fs::File, RelPath), bool> {
+    // The folder as it was when it was allowed: one replaced by a link since would lead anywhere.
+    if folder.canonicalize().map_or(true, |real| real != folder) {
+        return Err(false);
+    }
     let granted = Granted { path: folder.to_path_buf(), write: false, also: Vec::new() };
     let root = fence.root(&granted).map_err(|_| false)?;
     // Non-blocking, so a pipe with no writer does not hold the read.
@@ -210,11 +229,10 @@ async fn answer(fence: Arc<dyn Fence>, alive: Alive, served: Arc<Served>, req: R
     }
     let path = req.uri().path();
     let Some((key, rest)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) else { return nothing() };
-    let opened = {
-        let inner = served.inner.lock().expect("root lock");
-        inner.keys.get(key).map(|who| (who.clone(), inner.opened.clone()))
-    };
-    let Some((_, opened)) = opened.filter(|(who, _)| alive(who)) else { return nothing() };
+    let holder = served.keys.lock().expect("key lock").get(key).cloned();
+    if !holder.is_some_and(|who| alive(&who)) {
+        return nothing();
+    }
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return say(StatusCode::METHOD_NOT_ALLOWED, "Files can only be read here.");
     }
@@ -223,11 +241,11 @@ async fn answer(fence: Arc<dyn Fence>, alive: Alive, served: Arc<Served>, req: R
         name.push_str("index.html");
     }
     let Ok(rel) = RelPath::parse(&name) else { return nothing() };
-    let folder = served.folder.clone();
+    let root = served.clone();
     let got = tokio::task::spawn_blocking(move || {
-        served::may_serve(rel.names(), &opened).map_err(|_| false)?;
-        let (file, real) = look(&*fence, &folder, &rel)?;
-        served::may_serve(real.names(), &opened).map_err(|_| false)?;
+        served::may_serve(rel.names(), &root.opened).map_err(|_| false)?;
+        let (file, real) = look(&*fence, &root.folder, &rel)?;
+        served::may_serve(real.names(), &root.opened).map_err(|_| false)?;
         Ok::<_, bool>(file)
     })
     .await

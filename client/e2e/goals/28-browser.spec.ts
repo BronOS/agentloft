@@ -103,6 +103,23 @@ test('a file opens in the right panel, by its path, and the typing stays in the 
   expect(seen).toEqual([])
 })
 
+test('an agent’s page never takes the place of a panel’s terminal the person types in', async ({ page }) => {
+  const t = await open(owner, project, 'side', { launch: catTo(`${daemon.home}/side`) })
+  await owner.call('layout.move', { project, item: { kind: 'terminal', terminal: t }, to: { kind: 'dock', where: 'right' } })
+  const side = rightPanel(page).locator('.xterm')
+  await side.click()
+  await page.keyboard.type('one')
+  const id = await cli('open', `${folder}/mock.html`)
+  const tab = rightPanel(page).getByRole('tab', { name: 'mock.html new' })
+  await expect(tab).toHaveAttribute('aria-selected', 'false')
+  await page.keyboard.type('two')
+  await expect.poll(() => fileText(`${daemon.home}/side`)).toContain('onetwo')
+  await tab.click()
+  await expect(inside(page, id).getByText('part loaded')).toBeVisible()
+  await expect(rightPanel(page).getByRole('tab', { name: 'mock.html', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await owner.call('terminal.close', { terminal: t })
+})
+
 test('a page that keeps taking the keyboard is paused, and the keys stay in the terminal', async ({ page }) => {
   const terminal = page.getByRole('main').locator('.xterm').first()
   const id = await cli('open', `${folder}/grab.html`)
@@ -247,4 +264,9 @@ test('a guest sees that a page is open, and nothing of it', async ({ context }) 
   await expect(guest.getByText('The host has a page open here')).toBeVisible()
   expect(await guest.locator('body').innerText()).not.toContain('mock.html')
   await expect(guest.locator('.vframe iframe')).toHaveCount(0)
+  // One opened while the guest is there, too.
+  const later = await cli('open', `${folder}/bad.html`, '--tab', '--new')
+  await guest.getByRole('tab', { name: /Browser|Page/ }).nth(1).click()
+  await expect(guest).toHaveURL(new RegExp(`/w/${later}$`))
+  await expect(box(guest, later).getByText('The host has a page open here')).toBeVisible()
 })

@@ -146,6 +146,41 @@ async fn a_folder_outside_is_asked_once_until_it_is_taken_back() {
     assert_eq!(r.call(&me, "browser.allowFolder", data).await.unwrap_err().code, ErrorCode::Failed);
 }
 
+/// A removed project takes its yeses with it: the folder's address is dead, and a project of its own there loads anew.
+#[tokio::test]
+async fn a_removed_project_s_folders_are_served_no_more() {
+    let r = rig();
+    let me = r.owner();
+    let mocks = r.base.join("mocks");
+    let there = r.d.add(mocks.clone()).unwrap().id;
+    let page = r.open(&me, mocks.join("b.html").to_str().unwrap()).await.unwrap();
+    r.call(&me, "browser.allowFolder", json!({"project": r.p.0, "folder": mocks.to_str()})).await.unwrap();
+    let PageLoad::Url { url, .. } = r.load(&me, &page).await else { panic!("not loaded") };
+    let own = r.call(&me, "browser.open", json!({"project": there.0, "address": "b.html"})).await.unwrap();
+    let own: PageInfo = serde_json::from_value(own["page"].clone()).unwrap();
+    assert_eq!(body(&url).await.0, 200);
+    r.call(&me, "project.remove", json!({"project": r.p.0})).await.unwrap();
+    assert!(!r.s.files.holds_a_key(&url), "its key is gone");
+    assert!(r.d.page(own.id).unwrap().loads > own.loads, "the other project's page loads again");
+    let PageLoad::Url { url, .. } = r.load(&me, &own).await else { panic!("not loaded") };
+    assert_eq!(body(&url).await, (200, "page b".into()));
+}
+
+/// A page can write its own address, key and all, anywhere: what it reports with the key in it is not kept.
+#[tokio::test]
+async fn a_reported_key_is_not_kept() {
+    let r = rig();
+    let me = r.owner();
+    let page = r.open(&me, "mock/a.html").await.unwrap();
+    let PageLoad::Url { url, .. } = r.load(&me, &page).await else { panic!("not loaded") };
+    let other = url.replace("localhost", "127.0.0.1");
+    let loads = r.d.page(page.id).unwrap().loads;
+    let told = json!({"page": page.id.0, "loads": loads, "url": other, "title": format!("at {url}")});
+    r.call(&me, "browser.report", told).await.unwrap();
+    let now = r.d.page(page.id).unwrap();
+    assert_eq!((now.address.as_str(), now.title.as_str(), now.state), ("mock/a.html", "", PageState::Loaded));
+}
+
 #[tokio::test]
 async fn a_refused_address_says_why_and_opens_nothing() {
     let r = rig();

@@ -35,6 +35,9 @@ export function failureWords(code: number, url: string): string {
   return `${host} could not be loaded (error ${code}).`
 }
 
+/** What a file's address starts with: its port and this device's key; null for any other address. */
+export const fileKey = (url: string): string | null => /^http:\/\/localhost:\d+\/[0-9a-f]{32}\//.exec(url)?.[0] ?? null
+
 export function WebView({
   ref,
   url,
@@ -116,12 +119,16 @@ export function WebView({
     }
   }, [])
 
-  // Each later load, the same address again included.
+  // Each later load, the same address again included. And a file's under another key: the daemon started again, and the
+  // old address is dead.
   const first = useRef(loads)
+  const key = useRef(fileKey(url))
   useEffect(() => {
     wanted.current = url
-    if (first.current === loads) return
+    const now = fileKey(url)
+    if (first.current === loads && key.current === now) return
     first.current = loads
+    key.current = now
     if (ready.current) void el.current?.loadURL(url).catch(() => {})
   }, [url, loads])
 

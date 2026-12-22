@@ -268,7 +268,9 @@ impl Pages for SqlDomains {
     }
 
     fn showing(&self, folder: &Path) -> Vec<ProjectId> {
-        self.read().page_folders.iter().filter(|(_, f)| f == folder).map(|(p, _)| p.clone()).collect()
+        let m = self.read();
+        let own = m.projects.iter().filter(|p| p.folder == folder).map(|p| p.id.clone());
+        m.page_folders.iter().filter(|(_, f)| f == folder).map(|(p, _)| p.clone()).chain(own).collect()
     }
 
     fn new_page_settings(&self) -> (PagePlace, String) {

@@ -6,7 +6,7 @@ description: Show the person a web page, a local HTML file (a design mock-up, a 
 # The Browser
 
 You run in a terminal tab of agentloft. `aloft browser` shows a page in the person's window. It opens beside your tab
-and never takes the person's keyboard.
+and never takes the person's keyboard: while they type in the panel it goes to, it only marks its tab as new.
 
 ## Commands
 
@@ -14,8 +14,10 @@ and never takes the person's keyboard.
   files its page uses (CSS, scripts, images, other pages) load too.
 - `aloft browser open <address>`: a web site or a server on this computer: `https://example.com`, `localhost:5173`.
 - `aloft browser reload [<page>]`: loads it again, after you changed the file.
-- `aloft browser url [<page>]`: one line of JSON: the page, its address, title and state. `loaded` is shown, `waiting`
-  is not shown yet (no window has it in sight), `asksFolder` waits for the person, `failed` says why.
+- `aloft browser url [<page>]`: one line of JSON: the page, its address, title and state. `loaded`: a window
+  shows it, an error page of the site's own included. `waiting`: not shown yet; no window has it in sight, or the site
+  forbids being shown inside another page and the person is offered a new tab. `asksFolder`: waits for the person.
+  `failed`: says why.
 - `aloft browser close [<page>]`: closes it.
 
 `open` prints `{"page": 3, "address": "mockup/index.html"}`. Your next `open` shows in the same page; add `--new` for

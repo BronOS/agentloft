@@ -25,11 +25,31 @@ test('main sets a page’s preferences, whatever was asked for', () => {
 })
 
 test('a file’s page leaves only on the person’s act; no page leaves the web', () => {
-  assert.ok(!mayGo(KEY, 'https://evil.example/?secret', false))
-  assert.ok(mayGo(KEY, 'https://example.com/', true))
-  assert.ok(mayGo(KEY, KEY.replace('a.html', 'b.html'), false))
-  assert.ok(mayGo('https://example.com/', 'https://example.org/', false))
-  for (const to of ['file:///etc/passwd', 'chrome://gpu', 'agentloft-app://first-run/']) assert.ok(!mayGo('https://example.com/', to, true), to)
+  const none = new Set<string>()
+  assert.ok(!mayGo(KEY, 'https://evil.example/?secret', false, none))
+  assert.ok(mayGo(KEY, 'https://example.com/', true, none))
+  assert.ok(mayGo(KEY, KEY.replace('a.html', 'b.html'), false, none))
+  assert.ok(mayGo('https://example.com/', 'https://example.org/', false, none))
+  for (const to of ['file:///etc/passwd', 'chrome://gpu', 'agentloft-app://first-run/']) assert.ok(!mayGo('https://example.com/', to, true, none), to)
+})
+
+test('a file’s page that rewrites its address is still a file’s', () => {
+  const on = new Map<string, (...a: never[]) => void>()
+  let at = KEY
+  guardGuest({ on: (n: string, l: never) => void on.set(n, l), setWindowOpenHandler: () => {}, getURL: () => at, stop: () => {} } as never, () => {}, () => 5000)
+  const goes = (url: string) => {
+    let stopped = false
+    on.get('will-navigate')!({ url, preventDefault: () => (stopped = true) } as never)
+    return !stopped
+  }
+  on.get('did-navigate')!({} as never, KEY as never)
+  at = 'http://localhost:41000/'
+  assert.ok(!goes('https://evil.example/?secret'))
+  assert.ok(goes(KEY))
+  // The person took it to a site: that one goes where it likes.
+  on.get('did-navigate')!({} as never, 'https://example.com/' as never)
+  at = 'https://example.com/'
+  assert.ok(goes('https://example.org/'))
 })
 
 test('new windows go to the system’s browser, on a click only', () => {

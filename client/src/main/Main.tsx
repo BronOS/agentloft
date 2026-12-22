@@ -180,7 +180,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     pagePlaced(layout)
   })
 
-  // A page someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are. One it loads
+  // A page someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, so a panel
+  // tab the person types in stays too, and the page's is marked. One it loads
   // again comes to the front of its panel, but a panel the person hid stays hidden.
   const known = useRef<{ project: string | undefined; loads: ReadonlyMap<number, number> }>({ project: undefined, loads: new Map() })
   useEffect(() => {
@@ -193,7 +194,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         if (guest || was.project !== project?.id) continue
         const before = was.loads.get(page)
         if (before === undefined) setPanel(side, true)
-        if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) showDocked(`w${page}`)
+        if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) showDocked(`w${page}`, true)
       }
     known.current = { project: project?.id, loads }
   })

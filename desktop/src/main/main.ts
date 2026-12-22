@@ -81,10 +81,11 @@ function sender(e: IpcMainInvokeEvent): Sender | null {
 
 // ── windows ──
 
-/** Whether a window's page (at `url`) may have this webview: a page of its own project's. */
+/** Whether a window's page (at `url`) may have this webview: a page of its own project's. A window whose address names
+ * no project shows one the client picked, so there any project's. */
 function pageMayAttach(url: string, params: Record<string, string>): boolean {
   const project = projectOf(url)
-  return mayAttach(params, model.pages.filter((p) => p.project === project))
+  return mayAttach(params, model.pages.filter((p) => project === null || p.project === project))
 }
 
 function open(kind: WindowKind): BrowserWindow {

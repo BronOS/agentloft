@@ -8,7 +8,7 @@ import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
 import type { TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
@@ -49,11 +49,27 @@ export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
 
 /** A panel tab to show, by its key (`v6`), asked for by something other than a click on it (a plugin's reveal). */
 const wanted = new EventTarget()
+interface Ask {
+  key: string
+  /** Not the person's act (an agent's page): a panel tab the person types in stays, and the new one is marked. */
+  quiet: boolean
+}
 /** Kept until a panel holding it takes it: the panel may open only after it is asked for. */
-let pendingTab: string | null = null
-export function showDocked(key: string): void {
-  pendingTab = key
-  wanted.dispatchEvent(new CustomEvent('show', { detail: key }))
+let pendingTab: Ask | null = null
+export function showDocked(key: string, quiet = false): void {
+  pendingTab = { key, quiet }
+  wanted.dispatchEvent(new CustomEvent('show', { detail: pendingTab }))
+}
+
+/** Whether the panel's tab on show has the keys: its terminal in `body`, or its view or page, drawn in the layer over
+ * the window. */
+function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
+  const at = document.activeElement
+  if (!at || at === document.body) return false
+  if (body?.contains(at)) return true
+  const over = at.closest<HTMLElement>('.vframe')?.dataset
+  if (!over || !on) return false
+  return on.page !== undefined ? over.page === String(on.page) : on.view !== undefined && over.placement === String(on.view)
 }
 
 /** A panel's tab: a docked terminal, a plugin view, or a page of the Browser. */
@@ -172,18 +188,31 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
     if (focused !== null && programs.some((t) => t.tab?.terminal === focused)) setPick(`t${focused}`)
   }
   const keys = programs.map((d) => d.key).join(',')
+  const body = useRef<HTMLDivElement>(null)
+  /** The tab on show, for the asks below. */
+  const onShow = useRef<DockTab | null>(null)
+  /** Tabs that came, or loaded again, while the person typed in another one here: marked until shown. */
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    const take = (key: string | null) => {
-      if (key === null || !keys.split(',').includes(key)) return
+    const take = (ask: Ask | null) => {
+      if (ask === null || !keys.split(',').includes(ask.key)) return
       pendingTab = null
-      setPick(key)
+      if (!ask.quiet || !hasKeys(body.current, onShow.current)) return setPick(ask.key)
+      // The one on show stays by name: the pick may have been the panel's own.
+      if (onShow.current?.key === ask.key) return
+      setPick(onShow.current?.key ?? null)
+      setUnseen((was) => new Set(was).add(ask.key))
     }
     take(pendingTab)
-    const on = (e: Event) => take((e as CustomEvent<string>).detail)
+    const on = (e: Event) => take((e as CustomEvent<Ask>).detail)
     wanted.addEventListener('show', on)
     return () => wanted.removeEventListener('show', on)
   }, [keys])
   const sel = programs.find((t) => t.key === pick) ?? programs.find((t) => t.tab && t.tab.terminal === view.focused) ?? programs[0] ?? null
+  useLayoutEffect(() => {
+    onShow.current = sel
+  })
+  if (sel && unseen.has(sel.key)) setUnseen(new Set([...unseen].filter((k) => k !== sel.key)))
   const size = side === 'left' ? { width: `${at * 100}vw` } : side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
   const show = (d: DockTab) => {
     setPick(d.key)
@@ -231,6 +260,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                       >
                         <LeafMark leaf={d.view === undefined ? { page: d.page } : { view: d.view }} />
                         {name}
+                        {unseen.has(d.key) ? <span className="al-badge al-quiet">new</span> : null}
                         {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
                       </button>
                       <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`Close the ${d.view === undefined ? 'page' : 'view'} (Delete)`} onClick={close}>
@@ -292,7 +322,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <Icon name="minus" />
           </button>
         </div>
-        <div className="pb">
+        <div className="pb" ref={body}>
           {sel?.view !== undefined ? (
             <ViewHost placement={sel.view} closable={false} />
           ) : sel?.page !== undefined ? (

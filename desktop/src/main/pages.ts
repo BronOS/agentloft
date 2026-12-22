@@ -68,11 +68,21 @@ const acts = new WeakMap<object, number>()
 /** Whether the person pressed or typed in this page a moment ago. */
 export const acted = (wc: object, now = Date.now()): boolean => now - (acts.get(wc) ?? -Infinity) <= ACT_MS
 
+const originOf = (url: string): string | null => {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
 /** Whether a page at `from` may go to `to`. A file's page may hold what the person would not send anywhere: it leaves
- * for another address only on their act. */
-export function mayGo(from: string, to: string, person: boolean): boolean {
+ * for another address only on their act. `files` holds the origins that served this view a file: a page can rewrite the
+ * rest of its own address, never its origin. */
+export function mayGo(from: string, to: string, person: boolean, files: ReadonlySet<string>): boolean {
   if (!isWeb(to)) return false
-  return person || !isFilePage(from) || new URL(to).origin === new URL(from).origin
+  const at = originOf(from)
+  return person || at === originOf(to) || !(isFilePage(from) || (at !== null && files.has(at)))
 }
 
 type Guest = Pick<WebContents, 'on' | 'setWindowOpenHandler' | 'getURL' | 'stop'>
@@ -81,6 +91,12 @@ type Guest = Pick<WebContents, 'on' | 'setWindowOpenHandler' | 'getURL' | 'stop'
 export function guardGuest(wc: Guest, outside: (url: string) => void, now: () => number = Date.now): void {
   const act = () => void acts.set(wc, now())
   const person = () => acted(wc, now())
+  const files = new Set<string>()
+  // As the daemon served it, before the page could rewrite its address.
+  wc.on('did-navigate', (_e, url) => {
+    const at = isFilePage(url) ? originOf(url) : null
+    if (at !== null) files.add(at)
+  })
   wc.on('before-mouse-event', (_e, m) => {
     if (m.type === 'mouseDown') act()
   })
@@ -92,7 +108,7 @@ export function guardGuest(wc: Guest, outside: (url: string) => void, now: () =>
     if (target) outside(target)
   }
   wc.on('will-navigate', (e) => {
-    if (mayGo(wc.getURL(), e.url, person())) return
+    if (mayGo(wc.getURL(), e.url, person(), files)) return
     e.preventDefault()
     // A mail link: the system's.
     if (!isWeb(e.url)) leave(e.url)

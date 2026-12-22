@@ -79,7 +79,8 @@ of its own.
 A `<webview>` in the page's place. The main process decides everything about it: only for a pane the daemon says is a
 page, no preload, no Node, sandboxed, a session of its own (`persist:browser`), so agentloft's sign-in is out of reach.
 ADR 0013's rules hold: certificate errors refused, `http`, `https` and nothing else, new windows to the system
-browser, permissions refused, downloads only after the save dialog. The keyboard rule of ADR 0032 applies.
+browser, permissions refused, downloads only after the save dialog. A page in a `<webview>` cannot take the window's keys
+by itself (tested on Linux).
 
 Turning on `webviewTag` lets the window's own page ask for a `<webview>`. The main process refuses any whose
 address and session are not the ones above, so a script in the window gains no more than showing a web page. A page's

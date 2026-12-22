@@ -70,16 +70,10 @@ fn file(s: &State, project: &ProjectRecord, kept: &str, who: &Identity) -> PageL
             None => PageLoad::AskFolder { folder: parent.display().to_string() },
         };
     };
-    let port = match s.files.serve(&root, s.pages.page_port(&root)) {
-        Ok(port) => port,
-        Err(e) => return refused(format!("agentloft could not serve this folder: {e}.")),
-    };
-    if s.pages.page_port(&root) != Some(port) {
-        s.pages.keep_page_port(&root, port);
-    }
     let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy();
-    match s.files.open(&root, &rel, who) {
+    match s.files.open(&root, &rel, who, |f| s.pages.page_port(f), |f, port| s.pages.keep_page_port(f, port)) {
         Ok(url) => PageLoad::Url { url, refuses_framing: false },
+        Err(NoFile::Server(e)) => refused(format!("agentloft could not serve this folder: {e}.")),
         Err(NoFile::Rule(NotServed::Git)) => {
             refused("The Browser never shows files from a .git folder: they can hold passwords.".into())
         }
@@ -194,10 +188,24 @@ fn text(t: String) -> String {
     crate::label::clean(&t).chars().take(MAX_TEXT).collect()
 }
 
+/// A project is gone, with its pages and its yeses to `folders`: these and its own folder are served no more, and
+/// the pages of other projects that show one of them load again. After the removal.
+pub fn project_gone(s: &State, own: Option<PathBuf>, folders: Vec<PathBuf>) {
+    for folder in own.map(|f| real(&f)).into_iter().chain(folders) {
+        s.files.forget_folder(&folder);
+        for project in s.pages.showing(&folder) {
+            again(s, &project, &folder);
+        }
+    }
+}
+
 /// Every page of the project that shows, or asks about, something in `folder` loads again.
 fn again(s: &State, project: &ProjectId, folder: &Path) {
-    for p in s.pages.pages_of(project).into_iter().filter(|p| Path::new(&p.address).starts_with(folder)) {
-        let _ = s.pages.change_page(p.id, PageChange::Reload);
+    let Some(own) = s.model.project(project).map(|p| real(&p.folder)) else { return };
+    for p in s.pages.pages_of(project) {
+        if matches!(address::kept(&p.address, &own), Address::File(f) if f.starts_with(folder)) {
+            let _ = s.pages.change_page(p.id, PageChange::Reload);
+        }
     }
 }
 
@@ -270,13 +278,15 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     r.add::<BrowserReport>(|s: &State, _, p| {
         let now = page(s, p.page)?;
         let folder = real(&project(s, &now.project)?.folder);
-        // A file's own address holds a key: only the file it names is kept.
+        // A file's own address holds a key: only the file it names is kept. Any other address, or a title, with a key
+        // in it (a page can write its own anywhere) is not.
+        let keyless = |t: &String| !s.files.holds_a_key(t);
         let address = p.url.filter(|u| u.len() <= address::MAX).and_then(|url| match s.files.file_at(&url) {
             Some(file) => file.and_then(|f| address::keep(&Address::File(f), &folder).ok()),
-            None => (url.starts_with("http://") || url.starts_with("https://")).then_some(url),
+            None => (url.starts_with("http://") || url.starts_with("https://")).then_some(url).filter(keyless),
         });
         let state = p.failed.map_or(PageState::Loaded, |reason| PageState::Failed { reason: text(reason) });
-        let went = PageChange::Went { loads: p.loads, address, title: p.title.map(text), state };
+        let went = PageChange::Went { loads: p.loads, address, title: p.title.map(text).filter(keyless), state };
         s.pages.change_page(p.page, went)?;
         Ok(Empty {})
     });
