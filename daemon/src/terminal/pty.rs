@@ -3,6 +3,7 @@
 //! group of its own, and `nohup` jobs too. Closing the terminal ends the whole session.
 
 use std::io::{self, Read, Write};
+use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -68,8 +69,12 @@ impl PtyProcess for NativeProcess {
     }
 
     fn writer(&mut self) -> Box<dyn Write + Send> {
-        match self.master.take_writer() {
-            Ok(writer) => writer,
+        // Never portable-pty's own writer: dropped, it types a newline and an end of file into the terminal, and a
+        // program that still reads would take the person's unsent line as entered.
+        let Some(fd) = self.master.as_raw_fd() else { return Box::new(Failed("the pty has no descriptor".into())) };
+        // SAFETY: `fd` is the master's, which `self` keeps open past this call.
+        match unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned() {
+            Ok(own) => Box::new(std::fs::File::from(own)),
             Err(e) => Box::new(Failed(e.to_string())),
         }
     }

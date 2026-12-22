@@ -339,3 +339,25 @@ fn an_exited_program_not_collected_yet_is_gone() {
     child.wait().unwrap();
     assert!(ended && left.is_empty(), "{left:?}");
 }
+
+/// A tab's close sends its program nothing: what the person typed and never entered stays unsent, also to a program
+/// that outlives the hangup and still reads (`cat` gets a line only once an Enter or an end of file comes).
+#[tokio::test]
+async fn a_close_types_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("got");
+    let terminal = Terminal::spawn(
+        &PortablePtyBackend,
+        Box::new(AlacrittyGrid::new(80, 24)),
+        spec(&format!("trap '' HUP; echo up; cat > '{}'", file.display())),
+    )
+    .expect("spawn");
+    read_until(&terminal, "up").await;
+    terminal.write(b"draft").expect("write");
+    // The pty echoes it: it is in the program's terminal, waiting for its Enter.
+    read_until(&terminal, "draft").await;
+    let mut exit = terminal.on_exit();
+    terminal.close();
+    tokio::time::timeout(WAIT, exit.wait_for(|s| s.is_some())).await.expect("its exit").expect("open");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+}
