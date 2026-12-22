@@ -59,10 +59,10 @@ Backlog items filed in Step 3.4:
 - `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
 - `remote-public-address-and-listen.md`: for Step 3.6, below.
 
-Probably closed by Step 3.4: check each one and remove it if so.
-- `send-to-agent-popover.md`: the popover and the gate are built.
-- `new-tab-menu-seeds-agents-not-installed.md`: the seeded `claude` and `codex` entries became agents that the
-  adapters detect.
+Done in Step 3.4, still in the folder: remove them.
+- `send-to-agent-popover.md`: the popover, its split button and the gate are built (`client/src/agents/`).
+- `new-tab-menu-seeds-agents-not-installed.md`: the store's migration turns the seeded `claude` and `codex` entries
+  into agents, which the + menu shows from what the adapters detect.
 
 ## Next: Step 3.5, messaging and the Browser
 
@@ -71,16 +71,17 @@ gets its own short design and plan, and runs as a team. Use the team-lead skill,
 agreed with the owner before anyone is hired.
 
 Inputs from 3.4:
-- **Rooms build on the agent parts.** A room's message to an agent goes through the same send gate, so the rules hold
-  for it: one text per turn, the person's draft and turn, refusals, one outcome per send.
-  - `ctx.agents.send` already gives a backend that, and `watch` gives the status.
-  - Agents from agents is the smallest form of agents driving agents. Its caps live in the plugin.
+- **Rooms' core is pull only** (foundations §4). An agent gets only a fixed pointer, through the adapter's notify
+  method, and reads the text itself with its own `aloft room read`. Delivery stays behind the send gate.
+  - The adapter API (ADR 0033) has no notify method yet. It is an addition to plugin API 1.0, best made before the
+    release is cut.
+  - Agents from agents is the smallest form of agents driving agents, through `ctx.agents.send` and the gate. Its caps
+    live in the plugin.
 - **The rights are reserved.** `rooms` is already a manifest right, and `ctx.rooms` answers `unavailable` (reason
   `reserved`) in the host library.
 - **A room's auto-pause limit must be a setting.** The owner asked for it
-  (`docs/backlog/room-auto-pause-limit-setting.md`, on main). In cc-cockpit it is a constant 100 deliveries.
-- **The Team plugin's port is Step 4.** The owner called it one of cc-cockpit's most useful plugins, so a paper port of
-  it is worth doing against the rooms API before that API freezes, as 3.3 did for its own.
+  (`docs/backlog/room-auto-pause-limit-setting.md`). In cc-cockpit it is a constant 100 deliveries.
+- **The Team plugin's port is Step 4**, on rooms. The owner called it one of cc-cockpit's most useful plugins.
 
 ## Then: Step 3.6, remote
 
@@ -91,7 +92,7 @@ Its brief starts with the owner's two requirements from the Step 3.4 try-out
 2. **Listen on**: localhost only (the default), all networks, or a chosen interface.
    - Changing it widens access: only from the trusted device, behind the desktop app's system dialog (ADR 0023).
    - Only with HTTPS: a real certificate for a domain, or the certificate pinned in the link for a bare IP (ADR 0013).
-   - The sign-in endpoints are rate-limited and check where requests come from.
+   - The sign-in endpoints are limited and check where requests come from.
 
 Also before 3.6: `owner-devices-reach-widen-through-a-tab.md` (ADR 0021).
 
@@ -103,7 +104,12 @@ Before plugins are offered to anyone:
 - `macos-reaper-misses-a-quick-orphan.md`: on a Mac, a plugin's program can still leave a process behind.
 - `secrets-keychain-backend-and-migrate.md`: secrets are in a sealed file today.
 
-Agents, beyond those filed in 3.4: `local-socket-is-a-way-out-of-an-agents-sandbox.md`.
+Agents, beyond those filed in 3.4: `local-socket-is-a-way-out-of-an-agents-sandbox.md`. Its label says "before
+isolated agents", and isolated agents shipped in 3.4. ADR 0034 names isolated mode and the CLIs' own sandboxes as the
+boundary, and Codex's default sandbox refuses the socket (`codex-sandbox-reaches-aloft.md`). Decide whether it closes or
+what it still asks for.
+
+Before a later step: `transfers-not-built.md` (`ctx.transfers.offer` answers `unavailable` until the routes exist).
 
 A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.md` (worth doing),
 `page-focus-hover-gap.md`, `page-focus-tab-between-window-controls.md`, `execcommand-copy-in-a-plugin-page.md`.
@@ -128,7 +134,7 @@ Later: `aloft-plugin-init.md`, `answer-before-events-about-its-target.md`, `daem
 `plugin-runtime-review-nits.md`, `restore-stats-folders-before-listening.md`,
 `second-close-waits-on-the-store.md`, `settings-looks-different-from-the-mock-ups.md`,
 `snapshot-size-and-attach-rate.md`, `tab-row-buttons-inside-the-tablist.md`,
-`view-connect-twice-while-stopping.md`, `xterm-reset-outside-the-write-queue.md`, `transfers-not-built.md`.
+`view-connect-twice-while-stopping.md`, `xterm-reset-outside-the-write-queue.md`.
 
 ## Lessons from the 3.4 run to carry over
 

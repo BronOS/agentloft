@@ -90,7 +90,8 @@ What the suites cover:
   paste mode off or a draft, and every send settles exactly once.
 - Each bundled plugin has its own tests.
 
-**Code review**, six rounds, each run against a built daemon with live reproduction scripts as well as read:
+**Code review**, six rounds. From round 1 on, it ran live reproduction scripts against a built daemon as well as
+reading the code:
 1. Round 0 read the whole build (`c6483b7...bdcb5b1`, 333 files).
 2. Rounds 1 to 3 read the fixes and Latest reply's notes, and ended at `dfd3cee` with "no must, no should: clean but
    for 5 nits".
@@ -112,16 +113,15 @@ The most serious findings, all fixed:
 - `pnpm -C sdk test` hung about 30 minutes after passing.
 - On macOS, a process of another user read as gone, so Run again was refused.
 
-**Security review**, rounds 0 to 2. It also read each sensitive addition before it merged: folder completion, the typed
-line, and Agents from agents' limits.
-- Round 2 had no must. Its one should was the same defect as the code review's turn finding, fixed in the next
+**Security review**, in rounds beside the code review's. It also read each sensitive addition before it merged: folder
+completion, the typed line, and Agents from agents' limits.
+- Its round 2 had no must. Its one should was the same defect as the code review's turn finding, fixed in the next
   round.
 - Its earlier rounds' findings were fixed, decided or left with a reason. Two examples:
   - the line separators that made the Markdown renderer slow;
   - what an answer to a question may cover.
 - Left in the backlog, each with its reason:
   - an isolated agent cannot drive the agents it opened;
-  - a guest's act lists every terminal of a project to a plugin;
   - on Linux, a double fork escapes the peer rule until the daemon is a subreaper.
 
 **QA**, a blind pass:
@@ -135,7 +135,7 @@ The suites' counts on `caa08de` are added here when QA reports them.
 ## The try-out
 
 Before the owner's run, a team dry run in Chrome used the stand-in as Claude and Codex. It found about fifteen issues
-in Latest reply's overlay. They went into the decisions above before the owner's run. Among them:
+in Latest reply's overlay. Several led to the decisions above. Among them:
 - the list's numbering;
 - the title row not naming the tab;
 - an unsent note on an earlier reply lost without a word;
@@ -161,8 +161,11 @@ The owner tried it on the Mac in the desktop app, with the real Claude Code and 
 Found only with the real CLIs (no stand-in could have shown these):
 - **Claude did not submit a text sent with a typed line.** Claude Code reads the keys after a paste ends in one read,
   as typed text, and reads a CR among them as a newline. So an Enter that came with the line was never submitted. The
-  Enter now goes in a write of its own, once the agent's output shows it read the paste and the line and it has been
-  quiet for 50 ms (1 s at most). The owner checked that Claude then submits on its own.
+  Enter now goes in a write of its own. The owner checked that Claude then submits on its own, with the Enter sent
+  50 ms after the paste and the line. The review then showed that a slow reader could still get the Enter in the same
+  read, so it now waits until the agent's output shows it read the paste and the line and has been quiet for 50 ms
+  (1 s at most). That final form rests on the stand-in and the review's reproductions; its by-hand probe with the
+  real CLIs is not run yet (below).
 - **Codex's first text waited for good.** Codex runs no hook before its first prompt; its session-start hook comes
   with that prompt. So a new Codex tab never reported, and the gate held its first text. The Codex adapter now says
   `quietUntilPrompt`, and its session-start hook only names the session.
