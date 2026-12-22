@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`.
+Next: Step 3.5 (messaging and the Browser), starting with Shape: read `docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
@@ -21,14 +21,19 @@ the owner made visible, and the SDK the daemon serves (API 1.0, still the `1.0.0
 and build checks are `docs/spikes/step-3.3-deno.md`; writing a plugin is `docs/plugins/guide.md`. It first ran on macOS
 on 2026-12-18 (the Mac checks are in that spike report). Step 3.4 (agents) added agent adapters as plugins (ADRs 0033 to
 0040): the adapter API in plugin API 1.0 (`contributes.agent`, a backend's `agent`, `ctx.agents`, `view.sendToAgent`);
-the bundled Claude Code and Codex adapters and the Latest reply plugin (`bundled/`); one status core computes for every
-agent tab; the send gate with its draft bit and an outcome for every send; `aloft hook`; skill folders and a home per
-agent terminal built by core; agents resuming their session after a daemon restart; an agent keeping its origin for the
-terminal's life, and a token-less `aloft` inside a terminal read as that terminal's agent; the + menu and Settings ›
-Agents from the adapters. No providers: the agent's own config decides (ADR 0037). Open items are in `docs/backlog/`.
-Not built yet: rooms, the Browser, transfers, remote access (later Step 3 runs), write guests, and no plugin for people
-(Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1
-findings), and every Step 3 screen follows it.
+the bundled Claude Code and Codex adapters, the Latest reply plugin (a reply's notes sent back to an agent) and Agents
+from agents (`aloft agent`) in `bundled/`; one status core computes for every agent tab; the send gate with its draft
+bit, the person's turn (ADR 0039), a view's typed line (ADR 0040) and an outcome for every send; `aloft hook`; skill
+folders and a home per agent terminal built by core; agents resuming their session after a daemon restart; an agent
+keeping its origin for the terminal's life, and a token-less `aloft` inside a terminal read as that terminal's agent;
+the + menu and Settings › Agents from the adapters; and, from the owner's try-out, ask before closing a tab, a folder
+picker and completion in New project, the title bar with the project menu and Share, the close button's side and, in the
+desktop app, a project in its own window. No providers: the agent's own config decides (ADR 0037). The owner tried it on
+the Mac with the real Claude Code and Codex; its report, with what is not verified yet (the last by-hand CLI probes, the
+Linux half), is `docs/spikes/step-3.4.md`. Open items are in `docs/backlog/`. Not built yet: rooms, the Browser,
+transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
+screen follows it.
 
 ## Layout
 
