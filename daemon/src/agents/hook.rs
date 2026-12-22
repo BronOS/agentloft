@@ -171,11 +171,19 @@ struct Applied {
 impl Agents {
     /// One hook of a terminal's agent (`run`: the caller's; none, the tab's current run). It is queued, and the
     /// caller answered, at once; its adapter gets it in order. A hook of an old run, of a tab no adapter claims or of
-    /// an adapter that is off changes nothing.
+    /// an adapter that is off changes nothing. One that comes while its run is starting waits for the tab.
     pub fn hook(&self, id: TerminalId, run: Option<u32>, hook: HookIn) {
         let Some(w) = self.w() else { return };
         let (log, adapter) = {
             let mut inner = self.lock();
+            // Its program runs but its start is still being recorded: kept until the tab is known as running.
+            if let Some((starting, early)) = inner.starting.get_mut(&id) {
+                let starting = *starting;
+                if run.is_none_or(|run| run == starting) {
+                    early.push(starting, hook);
+                }
+                return;
+            }
             let Some(tab) = inner.tabs.get(&id) else { return };
             if inner.readiness(&tab.key, &tab.project) == super::Readiness::Off {
                 return;

@@ -195,8 +195,11 @@ Found only with the real CLIs (no stand-in could have shown these):
   - whether Codex turns bracketed paste on before its composer is up, and over which screens. If it does, a text
     queued for a new Codex tab could go into a start-up screen: this is the quiet start's open risk.
   - Codex's quiet start at a resume, and a first prompt pasted the moment paste mode comes on.
-- **The Linux half.** The step was built and checked on the Mac. Two things wait for the owner's Linux VM:
-  - WebKit e2e (Playwright's WebKit runs on Ubuntu-like systems);
-  - the peer rule's Linux path (`SO_PEERCRED` and the process ancestry from `/proc`).
+- **The Linux half**, run on 2026-12-22 on the owner's Linux machine (Arch), after the merge:
+  - every suite, with WebKit e2e in a container, and the peer rule's Linux path, also for an `aloft` started with
+    `setsid`;
+  - it found two daemon bugs, both fixed: an agent's first hook was lost when it came while the start was still being
+    recorded (the tab stayed "starting"), and an earlier run's exited but uncollected process counted as alive, so
+    the tab did not start again. The other failures were in the tests.
 - **A daemon stop inside the Enter's wait** can leave the text unsubmitted in the agent's prompt, though the send was
   reported delivered (`docs/backlog/daemon-stop-inside-the-enter-wait.md`).

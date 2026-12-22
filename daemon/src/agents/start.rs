@@ -576,6 +576,8 @@ pub async fn start_run(
     }
     state.records.put_agent(id, row.clone()).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
     state.resumes.forget(id);
+    // Its first hook may come before `started_with` below.
+    let _starting = state.agents.starting(id, run);
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;

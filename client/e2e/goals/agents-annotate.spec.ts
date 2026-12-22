@@ -322,6 +322,8 @@ test('Send… from a passage notes it and opens the picker; another open tab get
   const ownBefore = pastes(webhooks!.session).length
   const before = pastes(review!.session).length
   const { frame } = await openReply(page, 'webhooks')
+  // The page is up before its reply is in it.
+  await expect(frame.getByRole('article')).toHaveText(/\S/)
   const quote = (await frame.getByRole('article').innerText()).split(/\s+/).slice(0, 3).join(' ')
   await selectText(page, frame, quote)
   await frame.getByRole('group', { name: 'Selected passage' }).getByRole('button', { name: 'Send…' }).click()

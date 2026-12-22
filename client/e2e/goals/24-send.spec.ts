@@ -285,6 +285,8 @@ test('the popover refuses a text with a command sign and says why; the page lear
   await signInTrusted(context, page, daemon)
   await page.goto(`${daemon.url}/p/${project}`)
   const panel = await senderPanel(page)
+  // A person clicks the field first: a page field focused with no click is the page taking the keys.
+  await panel.getByRole('textbox', { name: 'Text' }).click()
   await panel.getByRole('textbox', { name: 'Text' }).fill('!ls')
   await panel.getByRole('button', { name: 'Send to agent' }).click()
   const pop = page.getByRole('dialog', { name: 'Send to an agent' })

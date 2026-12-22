@@ -171,6 +171,8 @@ test('4. Send to agent: delivered while it waits, queued while it works, refused
   await expect(box).toBeVisible()
   const panel = viewFrame(page, Number(await box.getAttribute('data-placement'))).page
   const sendVia = async (text: string) => {
+    // A person clicks the field first: a page field focused with no click is the page taking the keys.
+    await panel.getByRole('textbox', { name: 'Text' }).click()
     await panel.getByRole('textbox', { name: 'Text' }).fill(text)
     await panel.getByRole('button', { name: 'Send to agent' }).click()
     const pop = page.getByRole('dialog', { name: 'Send to an agent' })

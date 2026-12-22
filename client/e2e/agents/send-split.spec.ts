@@ -70,13 +70,13 @@ test('the ▾ opens the picker with the default tab checked and its chip; Cancel
   await expect(pop).toBeHidden()
 })
 
-test('a new-tab default: pressing it opens a new QA tab, queued then delivered', async ({ page }) => {
+test('a new-tab default: pressing it opens a new QA tab, and its text is delivered there', async ({ page }) => {
   const ovl = await run(page, /Send page › Show a mail over the window/, 'mail')
   const tabs = page.getByRole('tab')
   const before = await tabs.count()
   await ovl.getByRole('button', { name: 'Send to a new QA stand-in tab' }).click()
   await expect(tabs).toHaveCount(before + 1, { timeout: 15_000 })
-  await expect(page.getByText(/Queued for /)).toBeVisible({ timeout: 15_000 })
+  // An agent that is ready at once gets the text without a "Queued for" first (SendHost.test.tsx has both).
   await expect(page.getByText(/Delivered to /)).toBeVisible({ timeout: 15_000 })
 })
 

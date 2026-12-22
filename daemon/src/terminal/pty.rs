@@ -174,13 +174,29 @@ fn signal_session(session: i32, signal: i32) {
 }
 
 /// The processes whose session is `session` (the leader's pid), found by asking every process for its session id:
-/// a process id that was reused belongs to another session, so it is never signalled.
+/// a process id that was reused belongs to another session, so it is never signalled. A process that has exited and
+/// waits for its parent to collect it is not one of them: nothing of it runs, and no signal makes it go.
 fn members(session: i32) -> Vec<i32> {
     all_pids()
         .into_iter()
         // SAFETY: getsid only reads a process's session id; a process that is gone answers -1.
         .filter(|&pid| pid > 0 && unsafe { libc::getsid(pid) } == session)
+        .filter(|&pid| !exited(pid))
         .collect()
+}
+
+/// Whether `pid` has exited and is not collected yet. Linux still answers `getsid` for such a process; macOS does not.
+#[cfg(target_os = "macos")]
+fn exited(_pid: i32) -> bool {
+    false
+}
+
+/// Whether `pid` has exited and is not collected yet: its state in `/proc/<pid>/stat`, the field after the command's
+/// name (which may itself hold parentheses).
+#[cfg(not(target_os = "macos"))]
+fn exited(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+    stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with(['Z', 'X']))
 }
 
 #[cfg(target_os = "macos")]
