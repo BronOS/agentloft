@@ -1,107 +1,149 @@
-# Handoff: what is next (2026-12-18, after the Mac checks)
+# Handoff: what is next (2026-12-22, after Step 3.4)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
 ## Where things stand
 
-Steps 3.1 (daemon core) and 3.2 (layout and desktop) are done; their reports are `docs/spikes/step-3.1.md` and
-`docs/spikes/step-3.2.md`. Step 3.3 (the plugin runtime) is built, verified and tried by the owner, on Linux only:
+Steps 3.1 (daemon core), 3.2 (layout and desktop) and 3.3 (the plugin runtime) are done. Their reports are
+`docs/spikes/step-3.1.md`, `docs/spikes/step-3.2.md` and `docs/spikes/step-3.3-deno.md`.
 
-- **Plugins.** A manifest (`plugin.json`) read by one type; an approval in the daemon's plain words; installs from a
-  git tag, the index or a linked folder, in two steps (stage, approve); on per project; uninstall keeps data unless
-  asked (ADRs 0027, 0030).
-- **Backends.** One Deno process per app or project, on a bundled Deno pinned by sha256, talking to the daemon over
-  its own pipes; files, fetches to public hosts, programs and sign-ins go through the daemon's fences (ADRs 0024,
-  0026). Lazy start, idle stop, restart with a backoff, `failed` on the fourth crash in five minutes.
-- **Views and actions.** Sandboxed pages in tabs, panels, overlays and bar slots, read through per-device tickets
-  (ADR 0028); actions in the frame, toolbar, menus and the command palette; a page never takes the keyboard by
-  itself (ADR 0032).
-- **Guests** see only guest-aware plugins the owner made visible, as main-area tabs, under a static closure over
-  service links (ADRs 0015, 0031).
-- **The SDK.** `agentloft:plugin` for a backend, `/sdk/1/view.js` for a page, served by the daemon (ADR 0029); the
-  API is ADR 0025, the guide `docs/plugins/guide.md`. The release is still `1.0.0-dev`.
-- **Screens and commands.** Settings › Plugins (installed, Discover, a plugin's page with its settings, permissions
-  and log), the desktop app's own dialogs before an install, a settings grant or guest visibility, `aloft plugin`
-  and plugins' own `aloft <command>`.
+Step 3.4 (agents) is done. It was built and checked on the owner's Mac, and the owner tried it with the real Claude
+Code and Codex and approved it. Its report is `docs/spikes/step-3.4.md`: what was built, the reviews, QA, the try-out,
+and what is not verified. In short:
+- **Adapters are plugins (ADR 0033).** The bundled Claude Code and Codex adapters run on them.
+- **One status core computes for every agent tab**, from the adapter's hook reports.
+- **The send gate puts in a text only when the agent waits for it**, with nothing the person is typing, and not while
+  the person's own turn runs (ADRs 0036, 0039). A view's send may type one line of the person's words after its text
+  (ADR 0040). Every send gets one outcome.
+- **An agent keeps whose work started it (ADR 0034).** The owner's agent starts normally in an untrusted folder
+  (ADR 0035).
+- **No providers in agentloft: the agent's own config decides (ADR 0037).** Codex gets a home that core builds, and
+  the person's hooks keep their trust there (ADR 0038).
+- **Two more bundled plugins:**
+  - Latest reply: a tab's latest reply, with notes sent back to an agent. It is Annotate's first form.
+  - Agents from agents: `aloft agent list|open|send|wait`, so an agent can start and drive other agents.
+- **Built from the owner's try-out:**
+  - ask before closing a tab;
+  - a folder picker and folder completion in New project;
+  - the project menu and Share in the title bar;
+  - the close button's side;
+  - in the desktop app, a project in its own window.
 
-The goal specs are `client/e2e/goals/` (13 to 20 for 3.3). Verification was two blind reviews (code and security,
-three rounds) and QA's blind pass; the suites as QA counted them on the last commit of the step, on Linux: cargo
-1342 passed and 1 ignored, sdk 225, client unit 405, Chromium e2e 207 (1 skipped), WebKit e2e 110 (2 skipped),
-desktop unit 57, desktop e2e 35 (1 skipped); bench idle 16.1 MB, echo p99 0.46 ms, flood ping p99 0.19 ms.
+Plugin API 1.0 grew `ctx.agents`, `view.sendToAgent`, a view's send default and `composeNotes`. The release is still
+`1.0.0-dev`, so the API may still change shape.
 
-## The Mac checks (done 2026-12-18)
+## Open from Step 3.4
 
-Step 3.3 ran on macOS for the first time (M2 Max, macOS 27.3). The suites on the Mac after the fixes: cargo 1336
-passed and 1 ignored (the Linux-only tests are inotify, `/proc` and the quick orphan), sdk 225 (1 todo), client unit
-406, Chromium e2e 207 of 208 (see `e2e-flaky-on-the-mac.md`), desktop unit 57, desktop e2e 34 (2 skipped); bench
-idle 17.0 MB, echo p99 0.16 ms, flood ping p99 0.10 ms. What was measured and what changed is the last section of
-`docs/spikes/step-3.3-deno.md`. In short: the held data folder is now checked by name on APFS (a removed folder kept
-its link count), the reaper shim walks and remembers the tree below it (it saw no child at all before), git's memory
-watch sums its whole group, `aloft <command>` finds a project from a folder named through a link, and a per-project
-setting saves where it says right after "Set for <project> only" (a race the Mac's timing showed). Deno refuses every
-denied address on the Mac as on Linux. Not tried: real key presses in a plugin page in the desktop app (its e2e
-clicks and fills a page's field).
+Run these before relying on the parts they cover. Until then they are the step's open risks.
+- **The by-hand probes added at the end** (`scripts/check-agent-clis`, run by the owner in an ordinary terminal, never
+  from a tab, a test or CI):
+  - the typed line's Enter in its two variants;
+  - whether Codex turns bracketed paste on before its composer, and over which screens. A text queued for a new Codex
+    tab is pasted once paste mode is on, so a start-up screen with paste on would take it.
+  - Codex's quiet start at a resume.
+- **The Linux half, on the owner's VM:**
+  - the suites with WebKit e2e;
+  - the peer rule's Linux path (`SO_PEERCRED` and the ancestry from `/proc`).
 
-## Next: Step 3.4, agents
+  Step 3.4 ran on the Mac only.
+- **QA's counts on the last commit** are to be added to the step report.
 
-From the roadmap (`foundations.md` §8, Step 3 item 4): the adapter API, the Claude and Codex adapters, the send
-gate, `aloft hook`, skills. Like the steps before it gets its own short design and plan, and runs as a team (the
-team-lead skill, which starts with Shape: a brief agreed with the owner before anyone is hired).
+Backlog items filed in Step 3.4:
+- `daemon-stop-inside-the-enter-wait.md`: a daemon stop while a delivery's Enter waits leaves the text unsubmitted.
+- `isolated-agents-drive-their-own-children.md`: an isolated agent cannot drive the agents it opened.
+- `a-guest-s-act-lists-every-terminal.md`: a guest-aware plugin answering a guest lists every terminal (worth: soon).
+- `linux-subreaper-for-the-peer-rule.md`: on Linux, a double fork escapes the peer rule to the local shell.
+- `codex-sandbox-reaches-aloft.md`: in Codex's default sandbox a command cannot reach `aloft`. It is a known limit in
+  the plugin guide.
+- `agent-default-title-on-the-write-side.md`: an agent tab's default title is stored as if the person gave it.
+- `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
+- `remote-public-address-and-listen.md`: for Step 3.6, below.
 
-Inputs from 3.3:
-- An adapter is a plugin (foundations §4, §5). The manifest has no `agent` entry yet, and it refuses unknown fields:
-  adding one is an addition to the API. `ctx.agents` and `ctx.rooms` are reserved names in the host library that
-  answer `unavailable` (reason `reserved`); the rights `agents.read`, `agents.open`, `agents.send` and `rooms` are
-  already manifest values.
-- API 1.0 is not cut. The guard that allows only additions within a major arms when `sdk/releases/1.0.0/` is written
-  (`pnpm -C sdk release 1.0.0`); until then the API may still change shape. Decide in Shape whether the agent API
-  lands before the cut.
-- `contributes.skills` is read from the manifest and nothing installs them yet.
-- A handler's `From` already names an agent as a caller, and a call's cause narrows only for a guest (ADR 0024):
-  what an agent's cause may do is 3.4's to decide. An agent never calls `plugin.install` or `access.*`
-  (foundations §2); a plugin's command run by an agent through `aloft` is the open case.
-- "Send to agent" is designed as a popover and not built (`docs/backlog/send-to-agent-popover.md`); a mark per
-  agent in the menus waits for the adapter to set it (`docs/backlog/agent-glyph-per-agent.md`).
-- The test plugins in `plugins/` and their `probe` command are how a test reaches a backend from outside; a new area
-  adds verbs there, QA's files.
+Probably closed by Step 3.4: check each one and remove it if so.
+- `send-to-agent-popover.md`: the popover and the gate are built.
+- `new-tab-menu-seeds-agents-not-installed.md`: the seeded `claude` and `codex` entries became agents that the
+  adapters detect.
+
+## Next: Step 3.5, messaging and the Browser
+
+From the roadmap (`foundations.md` §8, Step 3 item 5): rooms' core and the proxy Browser. Like the steps before, it
+gets its own short design and plan, and runs as a team. Use the team-lead skill, which starts with Shape: a brief
+agreed with the owner before anyone is hired.
+
+Inputs from 3.4:
+- **Rooms build on the agent parts.** A room's message to an agent goes through the same send gate, so the rules hold
+  for it: one text per turn, the person's draft and turn, refusals, one outcome per send.
+  - `ctx.agents.send` already gives a backend that, and `watch` gives the status.
+  - Agents from agents is the smallest form of agents driving agents. Its caps live in the plugin.
+- **The rights are reserved.** `rooms` is already a manifest right, and `ctx.rooms` answers `unavailable` (reason
+  `reserved`) in the host library.
+- **A room's auto-pause limit must be a setting.** The owner asked for it (`docs/backlog/room-auto-pause-limit-setting.md`,
+  on main). In cc-cockpit it is a constant 100 deliveries.
+- **The Team plugin's port is Step 4.** The owner called it one of cc-cockpit's most useful plugins, so a paper port of it
+  is worth doing against the rooms API before that API freezes, as 3.3 did for its own.
+
+## Then: Step 3.6, remote
+
+Its brief starts with the owner's two requirements from the Step 3.4 try-out
+(`docs/backlog/remote-public-address-and-listen.md`):
+1. **A public address setting**: a host or domain with a port, such as `agentloft.example.com:8443`. Every guest
+   invite and pairing link uses it in place of `localhost` or an IP, so a router's port forward works.
+2. **Listen on**: localhost only (the default), all networks, or a chosen interface.
+   - Changing it widens access: only from the trusted device, behind the desktop app's system dialog (ADR 0023).
+   - Only with HTTPS: a real certificate for a domain, or the certificate pinned in the link for a bare IP (ADR 0013).
+   - The sign-in endpoints are rate-limited and check where requests come from.
+
+Also before 3.6: `owner-devices-reach-widen-through-a-tab.md` (ADR 0021).
 
 ## Open backlog (`docs/backlog/`)
 
 Before plugins are offered to anyone:
-- `plugin-index-is-not-signed.md`, `tag-moved-and-update-banners-not-built.md`: the index and what an update tells
-  the person. The default index, `github.com/BronOS/agentloft-plugins`, exists and lists no plugins yet.
-- `macos-reaper-misses-a-quick-orphan.md`: on a Mac a plugin's program can still leave a process behind.
+- `plugin-index-is-not-signed.md` and `tag-moved-and-update-banners-not-built.md`: the index, and what an update
+  tells the person.
+- `macos-reaper-misses-a-quick-orphan.md`: on a Mac, a plugin's program can still leave a process behind.
 - `secrets-keychain-backend-and-migrate.md`: secrets are in a sealed file today.
 
-Before a later step:
-- `owner-devices-reach-widen-through-a-tab.md`: before remote devices (3.6); ADR 0021.
-- `local-socket-is-a-way-out-of-an-agents-sandbox.md`: before isolated agents (ADR 0011).
-- `transfers-not-built.md`: `ctx.transfers.offer` answers `unavailable` until the routes exist.
+Agents, beyond those filed in 3.4: `local-socket-is-a-way-out-of-an-agents-sandbox.md`.
 
 A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.md` (worth doing),
 `page-focus-hover-gap.md`, `page-focus-tab-between-window-controls.md`, `execcommand-copy-in-a-plugin-page.md`.
 
 Worth doing:
-- `dead-key-accent-doubled.md`, `emoji-newer-than-unicode-11-width.md`, `tab-stops-per-screen-and-on-resize.md`:
-  terminal fidelity.
-- `disconnect-another-device.md`, `new-tab-menu-seeds-agents-not-installed.md`,
-  `install-the-daemon-on-a-server-over-ssh.md`, `slots-inside-a-plugin-view.md`, `send-to-agent-popover.md`:
-  features asked for.
-- `sdk-test-bins-left-in-tmp-when-killed.md`, `desktop-e2e-fixture-leaves-tmp-on-timeout.md`: tests that fill
-  `/tmp`.
+- Terminal fidelity: `dead-key-accent-doubled.md`, `emoji-newer-than-unicode-11-width.md`,
+  `tab-stops-per-screen-and-on-resize.md`.
+- Features asked for: `disconnect-another-device.md`, `install-the-daemon-on-a-server-over-ssh.md`,
+  `slots-inside-a-plugin-view.md`.
+- Tests that fill `/tmp`: `sdk-test-bins-left-in-tmp-when-killed.md`, `desktop-e2e-fixture-leaves-tmp-on-timeout.md`,
+  `suites-leave-tmp-as-they-found-it.md`.
 - `e2e-flaky-on-the-mac.md`: two Chromium specs that fail now and then on the Mac.
 - `plugins-reach-ipv6-local-addresses.md`, `visible-key-checks-in-a-headless-compositor.md`.
+- For checking and team runs: `aloft-lacks-project-add-and-settings-grant.md`, `run-only-decision-ids-in-code.md`,
+  `team-wait-cannot-tell-a-stale-waiter.md`.
 
-Later: `agent-glyph-per-agent.md`, `aloft-plugin-init.md`, `answer-before-events-about-its-target.md`,
-`bundled-plugin-also-linked-is-refused.md`, `daemon-review-nits-step-2.md`, `docking-entry-never-placed.md`,
-`grid-small-fidelity-gaps.md`, `guest-seed-skipped-after-another-event.md`, `key-driver-nits.md`,
-`local-ports-for-plugins.md`, `memory-of-a-big-tab.md`, `model-lock-held-across-commits.md`,
+Later: `aloft-plugin-init.md`, `answer-before-events-about-its-target.md`, `daemon-review-nits-step-2.md`,
+`docking-entry-never-placed.md`, `grid-small-fidelity-gaps.md`, `guest-seed-skipped-after-another-event.md`,
+`key-driver-nits.md`, `local-ports-for-plugins.md`, `memory-of-a-big-tab.md`, `model-lock-held-across-commits.md`,
 `notbuilt-terminals-port.md`, `no-tcp-cap-before-http-request.md`, `osc8-hyperlinks-not-in-snapshot.md`,
 `palette-osc-can-carry-text-to-a-guest.md`, `plugin-program-exec-the-opened-file.md`,
 `plugin-runtime-review-nits.md`, `restore-stats-folders-before-listening.md`,
 `second-close-waits-on-the-store.md`, `settings-looks-different-from-the-mock-ups.md`,
 `snapshot-size-and-attach-rate.md`, `tab-row-buttons-inside-the-tablist.md`,
-`view-connect-twice-while-stopping.md`, `xterm-reset-outside-the-write-queue.md`.
+`view-connect-twice-while-stopping.md`, `xterm-reset-outside-the-write-queue.md`, `transfers-not-built.md`.
+
+## Lessons from the 3.4 run to carry over
+
+- The real CLIs showed what no stand-in could. Claude Code takes an Enter that arrives in the same read as typed text
+  as a newline, and Codex runs no hook before its first prompt. Both were found only with the real CLIs. A stand-in
+  plays the facts already recorded. A rule about how another program reads its input needs a by-hand probe before it
+  is called done.
+- A rule that waits on another program reading should watch the program, not the clock. A fixed 50 ms pause after the
+  kernel took the write still let a slow reader get the Enter with the rest. The Enter now waits for the agent's
+  output.
+- Reviewers who ran live reproduction scripts against a built daemon found the gate's worst defects. One example: a
+  hook from the turn before ended the person's turn. The security review found the same defect by reading, and the
+  reproduction showed it fixed.
+- Show the owner early what an agent actually receives. The notes format was rebuilt after his first look at what
+  Claude got.
 
 ## Lessons from the 3.3 run to carry over
 
