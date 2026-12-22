@@ -1,6 +1,6 @@
 # Brief: rooms
 
-Status: draft, not agreed with Oleg yet. Not a design: what and why, never how. The second half of Step 3.5.
+Agreed with Oleg on 2026-12-22. Not a design: what and why, never how. The second half of Step 3.5.
 
 ## Problem
 
