@@ -8,67 +8,154 @@
 <link rel="stylesheet" href="../system/al.css">
 <link rel="stylesheet" href="../shared/review.css">
 <style>
-/* The Browser tab: a project's own pages through agentloft's proxy. Every refusal says why and offers a way out. */
+/* The Browser (Step 3.5, docs/design/015-browser): a page in the right panel, a tab or an overlay. The list on the left
+   is the reviewer's, not the app's. */
 body { overflow: hidden; }
-.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 230px minmax(0, 1fr); background: var(--al-bg-bar); }
+.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--al-bg-bar); }
 .idx { padding: 14px 8px; overflow: auto; border-right: 1px solid var(--al-border); }
-.idx h2 { font-size: var(--al-text-s); text-transform: uppercase; letter-spacing: .05em; color: var(--al-fg-subtle); padding: 10px 10px 4px; }
+.idx h2 { margin: 0; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); padding: 12px 10px 4px; }
 .idx a { display: block; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
 .idx a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
 .idx a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
-.card { margin: 8px; background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); display: flex; flex-direction: column; overflow: hidden; min-height: 0; box-shadow: 0 1px 2px var(--al-shadow); }
-.tbar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--al-border); }
-.url { flex: 1; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); color: var(--al-fg-muted); min-width: 0; }
-.url b { color: var(--al-fg); font-weight: 500; }
-.url .via { margin-left: auto; font-size: var(--al-text-s); color: var(--al-fg-subtle); white-space: nowrap; }
-.body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.win { position: relative; min-width: 0; min-height: 0; padding: 0 8px 8px; display: grid; grid-template-rows: 40px minmax(0, 1fr); }
+.tabs { display: flex; align-items: center; gap: 4px; padding: 0 6px; min-width: 0; }
+.tabs .pj { font-weight: 650; margin-right: 12px; white-space: nowrap; }
+.wt { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); min-width: 0; }
+.wt span.l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt svg { flex: none; width: 13px; height: 13px; }
+.wt[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.area { display: grid; gap: 8px; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+.area[data-at='panel'] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+.box { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); display: flex; flex-direction: column; overflow: hidden; min-height: 0; min-width: 0; }
+.ph { display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 6px; border-bottom: 1px solid var(--al-border); }
+.ph .grow { flex: 1; }
+.term { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.br { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tbar { display: flex; align-items: center; gap: 2px; padding: 5px 6px; border-bottom: 1px solid var(--al-border); }
+.url { flex: 1; min-width: 60px; position: relative; display: flex; align-items: center; margin: 0 4px; }
+.url svg { position: absolute; left: 9px; width: 13px; height: 13px; color: var(--al-fg-subtle); pointer-events: none; }
+.url input { width: 100%; min-width: 0; height: 28px; padding-left: 28px; text-overflow: ellipsis; }
+.page { flex: 1; min-height: 0; overflow: auto; }
 .site { min-height: 100%; background: #f6f7fb; color: #1d2330; font: 14px/1.5 system-ui, sans-serif; }
-.site header { display: flex; align-items: center; gap: 18px; padding: 14px 28px; background: #fff; border-bottom: 1px solid #e3e6ee; }
+.site header { display: flex; align-items: center; gap: 18px; padding: 14px 24px; background: #fff; border-bottom: 1px solid #e3e6ee; }
 .site header b { font-size: 16px; }
 .site nav { display: flex; gap: 14px; color: #556; }
-.site main { padding: 28px; display: grid; gap: 14px; max-width: 760px; }
-.site table { border-collapse: collapse; background: #fff; border: 1px solid #e3e6ee; border-radius: 8px; overflow: hidden; }
+.site main { padding: 24px; display: grid; gap: 14px; max-width: 760px; }
+.site h2, .site p { margin: 0; }
+.site table { border-collapse: collapse; background: #fff; border: 1px solid #e3e6ee; }
 .site td, .site th { padding: 8px 12px; border-bottom: 1px solid #eef0f5; text-align: left; }
 .site .dead { color: #b42318; font-weight: 600; }
-.refuse { max-width: 560px; margin: 70px auto; padding: 0 20px; display: grid; gap: 14px; }
-.refuse .al-notice { box-shadow: 0 10px 30px var(--al-shadow); }
-@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } }
+.site audio { width: 100%; }
+.say { max-width: 520px; margin: 48px auto; padding: 0 20px; display: grid; gap: 14px; }
+.say code, .fl code { font-family: var(--al-font-mono); overflow-wrap: anywhere; }
+.blank { height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; color: var(--al-fg-muted); }
+.blank b { color: var(--al-fg); }
+dialog.ov { margin: auto; inset: var(--review-h) 0 0; width: min(1080px, calc(100vw - 60px)); height: calc(100vh - 90px); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); overflow: hidden; }
+dialog.ov[open] { display: flex; flex-direction: column; }
+dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
+.fl { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fl li { display: flex; align-items: center; gap: 10px; }
+.fl li > :first-child { flex: 1; min-width: 0; }
+/* The system's dialog: its own look, not al.css. */
+dialog.sys { width: 300px; padding: 20px 16px 14px; border: 0; border-radius: 14px; text-align: center; font: 13px/1.4 -apple-system, system-ui, sans-serif; background: light-dark(#ececec, #323232); color: light-dark(#111, #eee); box-shadow: 0 20px 60px rgb(0 0 0 / .5); }
+dialog.sys h1 { font-size: 13px; margin: 0 0 8px; overflow-wrap: anywhere; }
+dialog.sys p { margin: 0 0 14px; font-size: 12px; }
+dialog.sys div { display: grid; gap: 6px; }
+dialog.sys button { height: 28px; border: 0; border-radius: 6px; font: inherit; background: light-dark(#fff, #5a5a5a); color: inherit; }
+dialog.sys button:focus-visible { outline: 3px solid #4c8dff; }
+@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } .area[data-at='panel'] { grid-template-columns: 1fr; } .area[data-at='panel'] .t { display: none; } }
 </style>
 </head>
 <body>
 <div id="review"></div>
 <div class="wrap">
-  <nav class="idx" id="idx" aria-label="States"></nav>
-  <section class="card" aria-label="Browser"><div class="tbar" id="tbar"></div><div class="body" id="body"></div></section>
+  <nav class="idx" id="idx" aria-label="States (not part of the app)"></nav>
+  <div class="win">
+    <div class="tabs" id="tabs" role="tablist" aria-label="Tabs"></div>
+    <div class="area" id="area"></div>
+  </div>
 </div>
 <script src="../shared/data.js"></script>
 <script src="../shared/kit.js"></script>
 <script>
-const { h, icon, notice, toast, dialog, reviewStrip } = UI
-document.getElementById('review').replaceWith(reviewStrip({ page: 'Browser', note: 'A Browser tab in harbor-api. Pick a state; refusals say why and what to do.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'main.html' }, 'Main window'), h('a', { href: 'access.html' }, 'Other screens')) }))
+const { h, icon, notice, toast, dialog, reviewStrip, wireMenu, makeMenu, mi, params, status } = UI
+const WEB = params.get('client') === 'web'
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Browser', note: 'Pick a state on the left. The ⋯ menu moves the page.', extra: h('span', { class: 'rv-links' },
+  h('a', { href: '?' + location.hash, 'aria-current': WEB ? null : 'page' }, 'Desktop app'), h('a', { href: '?client=web' + location.hash, 'aria-current': WEB ? 'page' : null }, 'Web client'), h('a', { href: 'main.html' }, 'Main window')) }))
 
-const site = () => h('div', { class: 'site' }, h('header', {}, h('b', {}, 'Harbor admin'), h('nav', {}, h('span', {}, 'Deliveries'), h('span', {}, 'Endpoints'), h('span', {}, 'Settings'))), h('main', {}, h('h2', { style: { margin: 0 } }, 'Webhook deliveries'), h('table', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Endpoint'), h('th', {}, 'Attempts'), h('th', {}, 'Status')), [['8812', 'acme.test/hooks', '3', 'retrying'], ['8809', 'shop.test/in', '5', 'dead'], ['8807', 'acme.test/hooks', '1', 'delivered']].map(([a, b, c, d]) => h('tr', {}, h('td', {}, a), h('td', {}, b), h('td', {}, c), h('td', { class: d === 'dead' ? 'dead' : '' }, d)))), h('p', {}, h('a', { href: '#download', style: { color: '#2b59c3' } }, 'Download the report (deliveries.csv)'))))
-const ref = (...n) => h('div', { class: 'refuse' }, n)
+let at = 'panel', allowed = false, folders = ['/tmp/harbor-mockups']
+const PLACES = { panel: ['Right panel', 'panelR'], tab: ['Tab', 'window'], overlay: ['Overlay', 'stack'] }
+
+const mock = () => h('div', { class: 'site' }, h('header', {}, h('b', {}, 'Harbor admin'), h('nav', {}, h('span', {}, 'Deliveries'), h('span', {}, 'Endpoints'))), h('main', {}, h('h2', {}, 'Webhook deliveries'), h('table', {}, h('tr', {}, ['Job', 'Endpoint', 'Status'].map((x) => h('th', {}, x))), [['8812', 'acme.test/hooks', 'retrying'], ['8809', 'shop.test/in', 'dead'], ['8807', 'acme.test/hooks', 'delivered']].map((r) => h('tr', {}, r.map((c) => h('td', { class: c === 'dead' ? 'dead' : '' }, c)))))))
+const sound = () => h('div', { class: 'site' }, h('main', {}, h('h2', {}, 'Alert sounds, three options'), ['Soft bell', 'Two notes', 'Low hum'].map((n) => h('div', {}, h('p', {}, n), h('audio', { controls: true, 'aria-label': n })))))
+const docs = () => h('div', { class: 'site' }, h('main', {}, h('h2', {}, 'Retrying webhooks'), h('p', {}, 'Respond with a 2xx status within ten seconds. Anything else counts as a failure and is tried again.')))
+const say = (o, ...more) => h('div', { class: 'say' }, notice(o), more)
+
+const ask = () => allowed ? mock() : say({ tone: 'info', ic: 'folder', title: 'Show files from /tmp/harbor-mockups in harbor-api?', text: 'webhook retries wants to show you deliveries.html from there. Pages in harbor-api can then load any file in that folder, until you take it back.', actions: [{ label: 'Show this folder', primary: true, onclick: grant }, { label: 'Don’t show', ghost: true, onclick: () => (location.hash = 'blank') }] })
 const S = {
-  ok: ['Works', 'A dev server, through the proxy', 'localhost:5173', '/deliveries', 'pnpm dev opened this port', site],
-  port: ['Refused', 'A port nobody opened', 'localhost:8080', '/', 'not opened', () => ref(notice({ tone: 'error', title: 'Nothing here is open to the Browser: localhost:8080', text: 'The Browser reaches only ports that you or an agent in harbor-api opened. Nothing in this project is listening on 8080; pnpm dev is on 5173.', actions: [{ label: 'Go to localhost:5173', primary: true, onclick: () => (location.hash = 'ok') }, { label: 'Open port 8080 for harbor-api…', ghost: true, onclick: () => toast('Port 8080 opened for harbor-api until you close it') }] }))],
-  file: ['Refused', 'A file outside the project', 'file', '/tmp/report.html', 'outside the project', () => ref(notice({ tone: 'error', title: 'Can’t show /tmp/report.html', text: 'The Browser shows files only from inside the project folder (~/code/harbor-api), and never from .git.', actions: [{ label: 'Copy it into the project', primary: true, onclick: () => toast('Copied to harbor-api/tmp/report.html') }, { label: 'Reveal in Finder', ghost: true }] }))],
-  cert: ['Refused', 'A bad certificate', 'staging.example.net', '/', 'certificate expired', () => ref(notice({ tone: 'error', title: 'Not shown: staging.example.net’s certificate expired 2 days ago', text: 'The Browser does not show pages with certificate errors, and there is no way to click through here. Your own browser lets you decide.', actions: [{ label: 'Open in your browser', primary: true, onclick: () => toast('Opened in your browser') }] }))],
-  frame: ['Refused', 'A site that refuses to be framed (web client)', 'github.com', '/acme/harbor-api/pull/412', 'opened in a new tab', () => ref(notice({ tone: 'info', title: 'github.com opened in a new browser tab', text: 'It refuses to be shown inside another page, and in the web client there is no way around that. In the desktop app it shows here.', actions: [{ label: 'Open it again', primary: true, onclick: () => toast('Opened in a new tab') }] }))],
-  popup: ['Works', 'A page that opens a window', 'localhost:5173', '/login', 'pnpm dev opened this port', () => { setTimeout(() => toast('The page opened accounts.example.com: it went to your browser'), 300); return site() }],
-  download: ['Works', 'A download (save gate)', 'localhost:5173', '/deliveries', 'pnpm dev opened this port', () => { setTimeout(() => saveDlg.showModal(), 200); return site() }]
+  file: ['Works', 'A mock-up an agent made', 'mockups/deliveries.html', 'file', 'deliveries.html', mock, 'I put the mock-up in mockups/deliveries.html.\n\n● aloft browser open mockups/deliveries.html\n  shown in the right panel'],
+  dev: ['Works', 'A dev server', 'localhost:5173/deliveries', 'server', 'Harbor admin', mock, '● aloft browser open localhost:5173/deliveries\n  shown in the right panel'],
+  sound: ['Works', 'A page with sound', 'mockups/sounds.html', 'file', 'Alert sounds', sound, '● aloft browser open mockups/sounds.html\n  shown in the right panel'],
+  site: ['Works', 'A web site', 'https://docs.example.com/webhooks', 'globe', 'Retrying webhooks', docs, '● aloft browser open https://docs.example.com/webhooks\n  shown in the right panel'],
+  blank: ['Works', 'Nothing open yet', '', 'search', 'Browser', () => h('div', { class: 'blank' }, h('b', {}, 'Type an address or a file name above'), h('span', {}, 'Or ask an agent to show you something.')), ''],
+  ask: ['Asks', 'A file outside the project', '/tmp/harbor-mockups/deliveries.html', 'file', 'deliveries.html', ask, '● aloft browser open /tmp/harbor-mockups/deliveries.html\n  waiting: the person must allow /tmp/harbor-mockups'],
+  git: ['Refused', 'A file in .git', '.git/config', 'warn', 'Not shown', () => say({ tone: 'error', title: 'Not shown: .git/config', text: 'The Browser never shows files from a .git folder: they can hold passwords. You can still read it in a terminal.', actions: [{ label: 'Back to deliveries.html', primary: true, onclick: () => (location.hash = 'file') }] }), '● aloft browser open .git/config\n  refused: files in .git are never shown'],
+  dot: ['Refused', 'A hidden file', '.env', 'warn', 'Not shown', () => say({ tone: 'error', title: 'Not shown: .env', text: 'Files whose name starts with a dot often hold passwords, so no page can load them. Hidden folders are fine: open a page inside one and it works.', actions: [{ label: 'Back to deliveries.html', primary: true, onclick: () => (location.hash = 'file') }] }), '● aloft browser open .env\n  refused: hidden files are never shown'],
+  down: ['Refused', 'Nothing answers', 'localhost:8080', 'warn', 'localhost:8080', () => say({ tone: 'error', title: 'Nothing answers at localhost:8080', text: 'The server may still be starting, or it uses another port. The page loads by itself once it answers.', actions: [{ label: 'Try again', primary: true, onclick: () => toast('Still nothing at localhost:8080') }] }), '● aloft browser open localhost:8080\n  nothing answers at localhost:8080 yet'],
+  cert: ['Refused', 'A bad certificate', 'https://staging.example.net/', 'warn', 'staging.example.net', () => say({ tone: 'error', title: 'Not shown: the certificate of staging.example.net expired 2 days ago', text: 'agentloft does not open pages with certificate errors. Your own browser lets you decide.', actions: [{ label: 'Open in your browser', primary: true, onclick: () => toast('Opened in your browser') }] }), ''],
+  frame: ['Refused', 'A site that can’t show here (web client)', 'https://github.com/acme/harbor-api/pull/412', 'globe', 'github.com', () => WEB ? say({ tone: 'info', title: 'github.com can’t be shown inside another page', text: 'The site forbids it. It opens in a browser tab instead, or here in the desktop app.', actions: [{ label: 'Open in a new tab', primary: true, onclick: () => toast('Opened in a new tab') }] }) : docs(), '']
 }
-const saveDlg = dialog({ id: 'save', title: 'Save deliveries.csv?', wide: 440, body: [h('p', { style: { margin: 0 } }, 'localhost:5173 (Harbor admin) wants to save a file: 18 KB.'), h('div', { class: 'al-field' }, h('label', { for: 'to' }, 'Save to'), h('select', { id: 'to' }, h('option', {}, '~/Downloads'), h('option', {}, '~/code/harbor-api/tmp')))], foot: [h('button', { onclick: () => saveDlg.close() }, 'Don’t save'), h('button', { class: 'al-primary', onclick: () => { saveDlg.close(); toast('Saved deliveries.csv', [{ label: 'Reveal in Finder' }]) } }, 'Save')] })
+const sys = h('dialog', { class: 'sys', 'aria-labelledby': 'sy' }, h('h1', { id: 'sy' }, 'Allow agentloft to show files from “/tmp/harbor-mockups” in harbor-api?'), h('p', {}, 'Pages opened in harbor-api can load any file in this folder. Allow it only if you just chose “Show this folder”.'), h('div', {}, h('button', { onclick: () => { sys.close(); yes() } }, 'Allow'), h('button', { autofocus: true, onclick: () => sys.close() }, 'Don’t Allow')))
+document.body.append(sys)
+function yes() { allowed = true; if (!folders.includes('/tmp/harbor-mockups')) folders.push('/tmp/harbor-mockups'); toast('Showing files from /tmp/harbor-mockups', [{ label: 'Undo', onclick: () => { allowed = false; route() } }]); route() }
+function grant() { if (WEB) yes(); else sys.showModal() }
+
+const fbody = h('div', {})
+const fdlg = dialog({ id: 'folders', title: 'Folders harbor-api may show', wide: 480, body: fbody })
+function showFolders() {
+  const list = allowed ? folders : []
+  fbody.replaceChildren(h('p', { style: { marginTop: 0 } }, 'Besides its own folder, pages in harbor-api can load files from:'), list.length ? h('ul', { class: 'fl' }, list.map((f) => h('li', {}, h('code', {}, f), h('button', { class: 'al-small', 'aria-label': `Take back ${f}`, onclick: () => { allowed = false; showFolders(); route() } }, 'Take back')))) : h('p', { class: 'al-muted' }, 'No other folder. agentloft asks when an agent wants to show a file from one.'))
+  if (!fdlg.open) fdlg.showModal()
+}
+
+let n = 0
+function browser(id) {
+  const [, , addr, ic, , body] = S[id]
+  const b = (label, i, onclick, off) => h('button', { class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, disabled: off || null, onclick }, icon(i))
+  const more = b('More', 'dots')
+  const menu = makeMenu(`more${++n}`, 'More', [
+    ...Object.entries(PLACES).filter(([k]) => k !== at).map(([k, [l, i]]) => mi({ onclick: () => { at = k; route() } }, icon(i), `Move to ${k === 'panel' ? 'the right panel' : k === 'tab' ? 'a tab' : 'an overlay'}`)),
+    h('hr'), mi({ onclick: showFolders }, icon('folder'), 'Folders this project may show…')], 'end')
+  const input = h('input', { type: 'text', value: addr, 'aria-label': 'Address or file', placeholder: 'Address or file', spellcheck: 'false', onkeydown: (e) => { if (e.key === 'Enter') toast(`Opening ${e.target.value}`) }, onfocus: (e) => e.target.select() })
+  const el = h('div', { class: 'br' }, h('div', { class: 'tbar', role: 'group', 'aria-label': 'Browser controls' }, b('Back', 'chevl', () => history.back(), id === 'blank'), b('Forward', 'chevr', () => {}, true), b('Reload', 'refresh', () => toast('Reloaded'), id === 'blank'),
+    h('div', { class: 'url' }, icon(ic), input), b('Open in your browser', 'external', () => toast('Opened in your browser'), id === 'blank'), more), h('div', { class: 'page', id: 'page' }, body()))
+  el.append(menu); wireMenu(more, menu)
+  return el
+}
+let ov = null
 function route() {
-  const id = S[location.hash.slice(1)] ? location.hash.slice(1) : 'ok'
-  const [, , host, path, via, body] = S[id]
+  const id = S[location.hash.slice(1)] ? location.hash.slice(1) : 'file'
+  const [, , , ic, title, , said] = S[id]
   const nav = document.getElementById('idx'); nav.replaceChildren()
-  for (const g of ['Works', 'Refused']) { nav.append(h('h2', {}, g)); for (const [k, [gg, l]] of Object.entries(S)) if (gg === g) nav.append(h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, l)) }
-  const okv = ['ok', 'popup', 'download'].includes(id)
-  document.getElementById('tbar').replaceChildren(h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Back' }, icon('chevl')), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Forward' }, icon('chevr')), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Reload' }, icon('refresh')),
-    h('div', { class: 'url' }, icon(okv ? 'lock' : 'warn'), h('span', {}, h('b', {}, host), path), h('span', { class: 'via' }, via)), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Open in your browser', title: 'Open in your browser' }, icon('external')))
-  document.getElementById('body').replaceChildren(body())
+  for (const g of ['Works', 'Asks', 'Refused']) { nav.append(h('h2', {}, g)); for (const [k, [gg, l]] of Object.entries(S)) if (gg === g) nav.append(h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, l)) }
+  nav.append(h('h2', {}, 'Where it shows'), ...Object.entries(PLACES).map(([k, [l]]) => h('a', { href: location.hash || '#file', 'aria-current': k === at ? 'page' : null, onclick: (e) => { e.preventDefault(); at = k; route() } }, l)))
+  if (ov) { ov.remove(); ov = null }
+  const tab = (sel, kids) => h('button', { class: 'wt', role: 'tab', 'aria-selected': String(sel) }, kids)
+  document.getElementById('tabs').replaceChildren(h('span', { class: 'pj' }, 'harbor-api'), tab(at !== 'tab', [status('waiting'), h('span', { class: 'l' }, 'webhook retries')]), ...(at === 'tab' ? [tab(true, [icon('browser'), h('span', { class: 'l' }, title)])] : []))
+  const shown = said ? said.replace('the right panel', { panel: 'the right panel', tab: 'a tab', overlay: 'an overlay' }[at]) : ''
+  const term = h('section', { class: 'box t', 'aria-label': 'webhook retries' }, h('pre', { class: 'al-term term' }, `> show me how the deliveries page will look\n\n${shown}\n\n❯ `))
+  const area = document.getElementById('area'); area.dataset.at = at
+  if (at === 'panel') area.replaceChildren(term, h('section', { class: 'box', 'aria-label': 'Right panel' }, h('div', { class: 'ph' }, h('button', { class: 'wt', 'aria-selected': 'true', role: 'tab' }, icon('browser'), h('span', { class: 'l' }, title)), h('span', { class: 'grow' }), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Close the page', title: 'Close the page' }, icon('close'))), browser(id)))
+  else if (at === 'tab') area.replaceChildren(h('section', { class: 'box', 'aria-label': title }, browser(id)))
+  else {
+    area.replaceChildren(term)
+    const close = () => { at = 'panel'; route() }
+    ov = h('dialog', { class: 'ov', 'aria-labelledby': 'ovt' }, h('div', { class: 'ph' }, icon('browser'), h('b', { id: 'ovt', style: { marginLeft: '4px' } }, title), h('span', { class: 'grow' }), h('button', { class: 'al-ghost al-icon al-small', 'aria-label': 'Close the page', title: 'Close the page', onclick: close }, icon('close'))), browser(id))
+    ov.addEventListener('cancel', (e) => { if (e.target === ov) { e.preventDefault(); close() } })
+    document.body.append(ov); ov.showModal()
+  }
 }
+if (Object.keys(PLACES).includes(params.get('at'))) at = params.get('at')
 addEventListener('hashchange', route); route()
 </script>
 </body>
