@@ -9,7 +9,7 @@
 mod access;
 pub(crate) mod agents;
 pub(crate) mod layouts;
-mod pages;
+pub mod pages;
 pub mod plugins;
 mod projects;
 pub(crate) mod settings;

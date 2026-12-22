@@ -103,21 +103,19 @@ test('a file opens in the right panel, by its path, and the typing stays in the 
   expect(seen).toEqual([])
 })
 
-test('a page that keeps taking the keyboard is paused, and the keys stay in the terminal', async ({ page, browserName }) => {
+test('a page that keeps taking the keyboard is paused, and the keys stay in the terminal', async ({ page }) => {
   const terminal = page.getByRole('main').locator('.xterm').first()
   const id = await cli('open', `${folder}/grab.html`)
-  if (browserName === 'chromium') {
-    // Chromium refuses a page the focus until the person has used it: no key is lost.
-    await expect(address(page, id)).toHaveValue('grab.html')
-    await terminal.click()
-    await page.keyboard.type('before', { delay: 40 })
-    await expect.poll(() => fileText(`${daemon.home}/keys`)).toMatch(/before$/)
-    // Once they have, only the window's guard stands: they click in the page, then go back to the terminal.
-    const b = (await box(page, id).locator('iframe').boundingBox())!
-    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
-    await page.waitForTimeout(100)
-    await terminal.click()
-  }
+  // The browser refuses a page the focus until the person has used it: no key is lost.
+  await expect(address(page, id)).toHaveValue('grab.html')
+  await terminal.click()
+  await page.keyboard.type('before', { delay: 40 })
+  await expect.poll(() => fileText(`${daemon.home}/keys`)).toMatch(/before$/)
+  // Once they have, only the window's guard stands: they click in the page, then go back to the terminal.
+  const b = (await box(page, id).locator('iframe').boundingBox())!
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  await page.waitForTimeout(100)
+  await terminal.click()
   await expect(page.getByText('grab.html was paused')).toBeVisible()
   await expect(box(page, id).locator('iframe')).toHaveCount(0)
   await page.keyboard.type('still-here')
@@ -133,6 +131,7 @@ test('a page the person moves gets the keys', async ({ page }) => {
   await menu(page).getByRole('menuitem', { name: 'Move to a tab' }).click()
   await expect(topTab(page, 'keys.html')).toHaveAttribute('aria-selected', 'true')
   await expect(inside(page, id).locator('#k')).toBeAttached()
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
   await page.keyboard.type('ab')
   await expect(inside(page, id).locator('#k')).toHaveText('ab')
 })
