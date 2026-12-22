@@ -77,10 +77,10 @@ Inputs from 3.4:
   - Agents from agents is the smallest form of agents driving agents. Its caps live in the plugin.
 - **The rights are reserved.** `rooms` is already a manifest right, and `ctx.rooms` answers `unavailable` (reason
   `reserved`) in the host library.
-- **A room's auto-pause limit must be a setting.** The owner asked for it (`docs/backlog/room-auto-pause-limit-setting.md`,
-  on main). In cc-cockpit it is a constant 100 deliveries.
-- **The Team plugin's port is Step 4.** The owner called it one of cc-cockpit's most useful plugins, so a paper port of it
-  is worth doing against the rooms API before that API freezes, as 3.3 did for its own.
+- **A room's auto-pause limit must be a setting.** The owner asked for it
+  (`docs/backlog/room-auto-pause-limit-setting.md`, on main). In cc-cockpit it is a constant 100 deliveries.
+- **The Team plugin's port is Step 4.** The owner called it one of cc-cockpit's most useful plugins, so a paper port of
+  it is worth doing against the rooms API before that API freezes, as 3.3 did for its own.
 
 ## Then: Step 3.6, remote
 
