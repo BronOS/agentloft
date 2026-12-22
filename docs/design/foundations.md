@@ -198,8 +198,9 @@ through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin fea
 
 **The Browser (ADRs 0002, 0041):** a page is a pane of the layout. While every client is on the daemon's machine, web
 sites and `localhost` ports load at their own address; the proxy for ports comes with remote access (Step 3.6). The
-desktop app draws a page in a `<webview>` (ADR 0042), the web client in an iframe, or in a new tab when the site refuses
-framing.
+desktop app draws a page in a `<webview>` (ADR 0042), the web client in an iframe inside the daemon's `/page-frame`
+(the one page whose policy may frame the web, so a plugin's page still cannot leave), or in a new tab when the site
+refuses framing. Core gives agents a skill for `aloft browser`.
 
 **Local files (ADR 0043):** the daemon serves each root (the project folder, or a folder the person allowed) on a
 `localhost` port of its own, behind a key per device. Never served: `.git`, files whose name starts with a dot, and a

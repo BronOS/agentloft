@@ -30,8 +30,12 @@ the + menu and Settings › Agents from the adapters; and, from the owner's try-
 picker and completion in New project, the title bar with the project menu and Share, the close button's side and, in the
 desktop app, a project in its own window. No providers: the agent's own config decides (ADR 0037). The owner tried it on
 the Mac with the real Claude Code and Codex; its report, with what is not verified yet (the last by-hand CLI probes, the
-Linux half), is `docs/spikes/step-3.4.md`. Open items are in `docs/backlog/`. Not built yet: rooms, the Browser,
-transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+Linux half), is `docs/spikes/step-3.4.md`. Step 3.5's first half, the Browser, is built (ADRs 0041 to 0043,
+`docs/design/015-browser/`): pages in a panel, a tab, a split or an overlay, `aloft browser`, the daemon's file server
+(a `localhost` port per folder, a key per device), folders outside the project asked for once, a `<webview>` in the
+desktop app and a frame in browsers, and core's own skill for agents; its report is `docs/spikes/step-3.5-browser.md`.
+Open items are in `docs/backlog/`. Not built yet: rooms, the Browser's
+proxy (Step 3.6), transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
 
@@ -54,6 +58,10 @@ screen follows it.
   `bin` (`<data>/bin/`, first on every terminal's PATH, holding only the daemon's own `aloft`).
   `daemon/src/handlers/agents/` are their methods. On disk: `<data>/agents/<adapter>/homes/<terminal>/` and
   `<data>/agents/<adapter>/skills/<project>/<hash>/`.
+- `daemon/src/browser/`: the Browser: `address` (what was typed, and what is kept), `files` (the file server, on ports
+  of its own), `served` (what a page's folder never shows), `framing` (whether a site may be framed).
+  `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
+  `daemon/skills/browser/` is the skill core gives every agent.
 - `daemon/src/layout/`: a project's layout as pure functions (the invariants and caps; a refusal changes nothing).
 - `daemon/src/plugins/`: the plugin runtime, by area (`mod.rs` lists them): backends (`supervisor`, `link`, `deno`,
   `procs`), installs and data (`registry`, `install`, `index`, `words` for the approval's text, `storage`,
@@ -78,7 +86,7 @@ screen follows it.
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
-  `aloft overlay` opens a program over the project's windows, `aloft service` installs the login service,
+  `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft service` installs the login service,
   `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
   (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
   exit 0, at most 2 s).
@@ -89,10 +97,11 @@ screen follows it.
   and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20) and 3.4 (21 to 27), in Chromium and WebKit.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) and the Browser (28), in Chromium and WebKit.
   `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
   `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
-  the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover).
+  the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover), and
+  `client/src/browser/` the Browser's pages.
 - `desktop/`: the Electron app (ADR 0022): project windows onto the local daemon's web client, signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
   See its README.
@@ -208,6 +217,12 @@ screen follows it.
 - The send gate is a property test against a model: at most one delivery per adapter busy→waiting turn, never one
   outside `waiting`, with paste mode off or a draft, and every send settles exactly once (`delivery_property`,
   `refusals_property`, `daemon/src/agents/gate_tests.rs`).
+- A file page's key goes only to the window that loads it: in no file, log, event or frame to anyone else
+  (`a_file_page_s_key_goes_only_to_the_window_that_loads_it`, `daemon/tests/no_secret_anywhere.rs`).
+- The window's CSP frames only its own origin, so a plugin's page cannot leave with what it shows; only `/page-frame`
+  may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
+- A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
+  (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
   environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).
 - Tests never reach the real `claude` or `codex`: a test daemon finds programs on a system-only PATH with the

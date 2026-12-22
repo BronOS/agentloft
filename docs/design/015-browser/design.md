@@ -82,13 +82,22 @@ ADR 0013's rules hold: certificate errors refused, `http`, `https` and nothing e
 browser, permissions refused, downloads only after the save dialog. The keyboard rule of ADR 0032 applies.
 
 Turning on `webviewTag` lets the window's own page ask for a `<webview>`. The main process refuses any whose
-address and session are not the ones above, so a script in the window gains no more than showing a web page.
+address and session are not the ones above, so a script in the window gains no more than showing a web page. A page's
+requests never reach agentloft's own port, nor `file:`.
 
 ## 7. In the web client
 
-An `iframe` with `allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads` and never
+Two frames. The outer one is the daemon's own empty page, `/page-frame`; the inner one is the page, an `iframe` with
+`allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads` and never
 `allow-top-navigation`. `allow-same-origin` gives the page its own origin, never agentloft's, since the port differs;
 agentloft's own address is refused as a page.
+
+- Why two: a window's policy (CSP) covers every frame in it, plugins' included. Opened to the web for the Browser, it
+  would let a plugin's page go to another site with what it shows. So the window's policy stays on its own origin, and
+  only `/page-frame`, which runs no script, may hold a frame of the web.
+- The keyboard: Chromium and WebKit refuse a page the focus until the person has clicked in it. After that the rule of
+  ADR 0032 stands: a grab is taken back, and the second one pauses the page.
+- A page's title is not visible to agentloft here: its tab is named by the file or the site. The desktop app shows it.
 
 - A site that forbids framing cannot be seen from the page, so the daemon asks the site once for its headers and the
   Browser offers a new tab instead. The daemon sends no cookies, and does not ask private or loopback addresses other

@@ -25,8 +25,9 @@ where pages open; use `--tab`, `--panel` or `--overlay` only when they ask for o
 ## What to know
 
 - Put a mock-up in the project. A file outside it is shown only after the person says yes to its folder: `open` then
-  prints a second line, `{"waiting": …}`. Tell them it is waiting, and go on. Hidden files and folders (`.env`,
-  `.git`, `~/.config`), the home folder and `/tmp` themselves are never shown: use a folder of its own.
+  prints a second line, `{"waiting": …}`. Tell them it is waiting, and go on. Never shown: a file whose name
+  starts with a dot (`.env`), anything in `.git`, a hidden folder outside the project, and files directly in the home
+  folder or in `/tmp`. Copy such a page to a folder of its own.
 - A file's page loads nothing from the internet: put its scripts, styles, fonts and images beside it.
 - Start a dev server first, in the background. When nothing answers yet, the page says so and loads by itself once it
   does.

@@ -116,6 +116,51 @@ async fn no_secret_or_credential_is_written_or_sent_anywhere_else() {
     assert!(!asked.contains(&device_credential) && !asked.contains(&guest_credential));
 }
 
+/// The key in a file's address, which opens the project's folder to whoever has it: only the window that loads the page
+/// gets it. It is in no file, no line of stderr, no frame to another connection, and in no event.
+#[tokio::test]
+async fn a_file_page_s_key_goes_only_to_the_window_that_loads_it() {
+    let folder = Folder::new("filekey");
+    let root = folder.0.join("harbor");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("a.html"), "<title>A</title>shown").unwrap();
+    let mut d = Daemon::start(&folder.0);
+    let mut window = tcp(&d).await;
+    window.hello(&d.token).await;
+    let mut shell = unix(&d).await;
+    shell.hello("").await;
+    let project =
+        shell.call("project.add", json!({"folder": root})).await["result"]["id"].as_str().unwrap().to_string();
+    let opened = shell.call("browser.open", json!({"project": project, "address": "a.html"})).await;
+    let page = opened["result"]["page"]["id"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+
+    let load = window.call("browser.load", json!({"page": page})).await;
+    let url = load["result"]["load"]["url"].as_str().unwrap_or_else(|| panic!("{load}")).to_string();
+    let body = reqwest::get(&url).await.unwrap().text().await.unwrap();
+    assert!(body.contains("shown"), "{body}");
+    let key = url.split('/').nth(3).unwrap().to_string();
+    assert_eq!(key.len(), 32, "{url}");
+    let loads = load["result"]["loads"].clone();
+    // The window tells where the page went by that address; the page keeps the path.
+    let told = window.call("browser.report", json!({"page": page, "loads": loads, "url": url, "title": "A"})).await;
+    assert!(told.get("result").is_some(), "{told}");
+    let missing = reqwest::get(url.replace("a.html", ".env")).await.unwrap();
+    assert!(missing.status().is_client_error(), "{}", missing.status());
+    shell.drain(Duration::from_millis(300)).await;
+    window.drain(Duration::from_millis(100)).await;
+    d.stop();
+
+    assert_eq!(window.seen.join("\n").matches(&key).count(), 1, "in the answer to its own load");
+    assert!(!shell.seen.join("\n").contains(&key), "a frame to another connection");
+    assert!(!d.stderr.lock().unwrap().contains(&key), "stderr");
+    let mut files = Vec::new();
+    files_under(&d.data, &mut files);
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains(&key), "{}", f.display());
+    }
+}
+
 /// A plugin's sign-in: the daemon keeps the refresh token and the client secret sealed in its secret store. Neither is
 /// in stderr, `access.log`, any file in the data folder or a frame to another owner connection, and the backend's answer
 /// carries only the access token. The owner's client is the person's browser here: it follows the page the effect
