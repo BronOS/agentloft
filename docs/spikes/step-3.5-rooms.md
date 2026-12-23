@@ -2,7 +2,7 @@
 
 Built on 2026-12-22 on the owner's Linux machine, on the branch `design/016-rooms` (on top of `design/015-browser`), by
 one Claude session without a team. The owner approved the brief, the design with its mock-up, and the rule that lets
-Codex run `aloft room` without asking. The try-out is still to come.
+Codex run `aloft room` without asking. The owner tried it on Linux on 2026-12-23, and the changes from that are below.
 
 ## What was built
 
@@ -32,21 +32,21 @@ serious: a member whose program exited by itself stayed in its room. Not changed
 
 ## Checks, on Linux only
 
-On `19f01a34`, plus a change to one client test file (`Overlays.view.test.tsx`).
+On `07cc8c09`, on 2026-12-23, with every change from the try-out in it.
 
 | Suite | Result |
 |---|---|
-| `cargo test` | 1759 passed, 1 ignored |
+| `cargo test` | 1766 passed, 1 ignored |
 | clippy | clean |
 | SDK | 242 passed, 1 todo |
-| client unit | 743 passed |
-| Chromium e2e | 338 passed, 9 skipped |
-| WebKit e2e (podman) | 201 passed, 10 skipped |
+| client unit | 747 passed |
+| Chromium e2e | 343 passed, 9 skipped |
+| WebKit e2e (podman) | 205 passed, 10 skipped |
 | desktop unit, e2e | 65 passed; 49 passed, 1 skipped |
 | bundled plugins | Claude 41, Codex 35, Latest reply 70 and 27, Agents 26 and 6 |
 | `deno-host` | 57 passed |
 | `scripts/test_check_agent_clis.py` | 59 passed |
-| bench | gates pass: idle 18.4 MB, echo p99 0.39 ms, flood ping p99 0.23 ms |
+| bench | gates pass: idle 18.4 MB, echo p99 0.34 ms (0.41 ms with a busy plugin), flood ping p99 0.20 ms |
 
 ## The first try-out, 2026-12-23
 
@@ -56,9 +56,26 @@ sends messages, and the rooms skill named "sending" among the things to ask the 
 messaging the room's members needs no further permission. The owner
 then repeated it on Linux: the agents communicate in the room.
 
+## What the try-out changed
+
+- Settings › Rooms says where an agent opened into a room goes: in the opener's group (the default), a split or a tab.
+- The room's sign shows on a group's or split's tab too, and a click on a member goes to its tab.
+- A room's ✕ asks whether to end or hide it. Ending can also close the tabs opened for the room, and that choice is
+  remembered. The empty right panel lists hidden rooms.
+- A member whose tab stays open is told that its room ended, or that it was taken out.
+- A side panel names one thing, and the name lists everything open there. The panels' tabs are gone.
+- Found on the way: a menu opened from the keyboard now focuses its first item, and closing another tab leaves the keys
+  with the terminal that had them.
+
+`a_close_types_nothing` (a terminal test, not about rooms) failed once in an earlier full run and passed in every run
+since: `docs/backlog/close-types-nothing-flaky.md`.
+
 ## Not verified
+
+- That a real Claude or Codex behaves well after the line that its room ended: only the stand-in was told.
 
 - Anything on macOS, and Safari itself (Playwright's WebKit on Linux only).
 - That a real Codex session runs `aloft room` without asking: `scripts/check-agent-clis --only codex`, by hand.
-- Real agents in a room, beyond the owner's try-out above: every automatic check used the stand-in, as the test agent. The design also asked for one run as
-  Claude and one as Codex, and for a room in the desktop app; neither has a test yet.
+- Real agents in a room, beyond the owner's try-out above: every automatic check used the stand-in, as the test agent.
+  The design also asked for one run as Claude and one as Codex, and for a room in the desktop app; neither has a test
+  yet.
