@@ -111,7 +111,9 @@ Codex are asked about again in an agentloft tab. Not part of rooms.
 ## 8. What the person sees
 
 A room is a kind of pane, like a page: in the right panel, a tab or an overlay. It opens quietly in the right panel
-when the room is made. Its ✕ asks:
+when the room is made. A side panel names one thing at a time in its header, and the name opens the list of everything
+open there, a ✕ on each row; a room's Pause and menu sit beside its name (Oleg's pick on 2026-12-23, over tabs;
+`docs/ux/screens/panel-tabs.html`). A room's ✕ asks:
 End the room (which cannot be undone; its pane goes too), Hide (the agents go on) or Cancel; Hide has the focus. An
 ended room closes without a question, and Esc on a room in an overlay only hides it. A notice says where to find the
 room again, and the empty right panel lists the open rooms that are hidden; a click shows one there. (Changed in the

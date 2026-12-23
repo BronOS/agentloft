@@ -253,9 +253,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     closed: (terminal, next) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
       // Closed here: the shown tab gives way to the next one, with the keys; closing another tab leaves the keys
-      // with the shown one.
+      // with the terminal that had them (in a panel, or a split's pane), else with the shown one.
       if (terminal !== shown?.terminal) {
-        if (shown) focusTerminal(shown.terminal)
+        const had = focus.terminal
+        if (had !== null && had !== terminal) focusTerminal(had)
+        else if (shown) focusTerminal(shown.terminal)
       } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
       else goNow(p?.id)
     },

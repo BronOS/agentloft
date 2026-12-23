@@ -58,15 +58,11 @@ export function RoomHeader({ room, titleId, extra, onClose }: { room: number; ti
 
 type Asking = { kind: 'remove'; member: RoomMember } | { kind: 'delete' }
 
-/** `titled`: with its name; a header above it says it otherwise. */
-export function RoomPane({ room: id, titled = true }: { room: number; titled?: boolean }): ReactNode {
-  const { model, session } = useApp()
-  const { rooms, notice, ask } = useWin()
-  const [show, setShow] = useState<'log' | 'docs'>('log')
-  const [asking, setAsking] = useState<Asking | null>(null)
-  const room = rooms.get(id)
-  if (!room) return <div className="room" data-room={id} />
-  const call = <M extends 'room.pause' | 'room.resume' | 'room.deliver' | 'room.auto' | 'room.remove' | 'room.delete'>(
+/** Calls a room's method, saying what went wrong. */
+function useCall() {
+  const { session } = useApp()
+  const { notice } = useWin()
+  return <M extends 'room.pause' | 'room.resume' | 'room.deliver' | 'room.auto' | 'room.remove' | 'room.delete'>(
     method: M,
     params: Methods[M]['params'],
     done?: string,
@@ -76,6 +72,60 @@ export function RoomPane({ room: id, titled = true }: { room: number; titled?: b
       (e: unknown) => notice(`That did not work: ${why(e)}`, { error: true }),
     )
   }
+}
+
+/** A room's Pause and its menu: beside its name, wherever that is. */
+export function RoomActions({ room: id }: { room: number }): ReactNode {
+  const { rooms, ask } = useWin()
+  const call = useCall()
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const room = rooms.get(id)
+  if (!room) return null
+  return (
+    <>
+      {room.ended || room.paused ? null : (
+        <button type="button" className="al-small" onClick={() => call('room.pause', { room: id })}>
+          Pause
+        </button>
+      )}
+      <Menu
+        label={`${room.title}: more`}
+        where="end"
+        trigger={(t) => (
+          <button type="button" className="al-ghost al-icon al-small" aria-label={`${room.title}: more`} title="More" {...t}>
+            <Icon name="dots" />
+          </button>
+        )}
+      >
+        <RoomItems room={id} close={false} />
+        <hr />
+        {room.ended ? (
+          <MenuItem danger onSelect={() => setAsking({ kind: 'delete' })}>
+            <Icon name="trash" />
+            <span className="al-lbl">Delete this room…</span>
+          </MenuItem>
+        ) : (
+          <MenuItem danger onSelect={() => ask({ kind: 'endRoom', room: id })}>
+            <Icon name="power" />
+            <span className="al-lbl">End this room…</span>
+          </MenuItem>
+        )}
+      </Menu>
+      <Ask room={room} asking={asking} onClose={() => setAsking(null)} call={call} />
+    </>
+  )
+}
+
+/** `titled`: with its name; a header above it says it otherwise. `head`: false in a side panel, whose own header names the
+ * room and holds its buttons. */
+export function RoomPane({ room: id, titled = true, head = true }: { room: number; titled?: boolean; head?: boolean }): ReactNode {
+  const { model } = useApp()
+  const { rooms } = useWin()
+  const call = useCall()
+  const [show, setShow] = useState<'log' | 'docs'>('log')
+  const [asking, setAsking] = useState<Asking | null>(null)
+  const room = rooms.get(id)
+  if (!room) return <div className="room" data-room={id} />
   const paused = room.paused ? pauseWords(room.paused, model.settings?.roomPauseAfter ?? null) : null
   const tab = (key: 'log' | 'docs', label: string) => (
     <button type="button" role="tab" id={`room-${id}-${key}`} aria-controls={`room-${id}-panel`} aria-selected={show === key} tabIndex={show === key ? 0 : -1} onClick={() => setShow(key)}>
@@ -91,37 +141,12 @@ export function RoomPane({ room: id, titled = true }: { room: number; titled?: b
   }
   return (
     <section className="room" data-room={id} aria-label={`Room ${room.title}`}>
-      <div className="rhead">
-        {titled ? <h2>{room.title}</h2> : <span className="sp" />}
-        {room.ended || room.paused ? null : (
-          <button type="button" className="al-small" onClick={() => call('room.pause', { room: id })}>
-            Pause
-          </button>
-        )}
-        <Menu
-          label="More"
-          where="end"
-          trigger={(t) => (
-            <button type="button" className="al-ghost al-icon al-small" aria-label="More" title="More" {...t}>
-              <Icon name="dots" />
-            </button>
-          )}
-        >
-          <RoomItems room={id} close={false} />
-          <hr />
-          {room.ended ? (
-            <MenuItem danger onSelect={() => setAsking({ kind: 'delete' })}>
-              <Icon name="trash" />
-              <span className="al-lbl">Delete this room…</span>
-            </MenuItem>
-          ) : (
-            <MenuItem danger onSelect={() => ask({ kind: 'endRoom', room: id })}>
-              <Icon name="power" />
-              <span className="al-lbl">End this room…</span>
-            </MenuItem>
-          )}
-        </Menu>
-      </div>
+      {head ? (
+        <div className="rhead">
+          {titled ? <h2>{room.title}</h2> : <span className="sp" />}
+          <RoomActions room={id} />
+        </div>
+      ) : null}
       {room.ended ? (
         <div className="why">
           <Notice tone="off" title="This room has ended" quiet>

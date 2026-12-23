@@ -4,6 +4,9 @@
 .room > .rhead h2 { margin: 0; font-size: var(--al-text-l); font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room > .rhead .sp { flex: 1; }
 .room > .why { padding: 0 10px 8px; }
+/* In a side panel, whose header has its name and buttons. */
+.room > .why:first-child { padding-top: 10px; }
+.room > .rmembers:first-child { padding-top: 6px; }
 .room .rmembers { padding: 0 4px 8px; max-height: 45%; overflow: auto; flex: none; }
 .room .rmembers .al-row { min-height: var(--al-row-h); height: auto; }
 .room .rmembers .al-row-actions { opacity: 1; }

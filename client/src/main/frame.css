@@ -23,16 +23,20 @@
 .tb { position: relative; }
 .tb .run { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--al-status-busy); box-shadow: 0 0 0 2px var(--al-bg-bar); }
 
-/* A panel's header is its tab row. */
-.ch-tabs { display: flex; gap: 2px; margin-left: -4px; min-width: 0; overflow: hidden; }
-.ch-tab { height: 26px; padding: 0 9px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-weight: 500; gap: 6px; white-space: nowrap; }
-.ch-tab[aria-selected='true'] { background: var(--al-surface-3); color: var(--al-fg); }
-.dtab { display: inline-flex; align-items: center; }
-.dtab .x { width: 24px; height: 24px; padding: 0; margin-left: -4px; border: 0; background: none; border-radius: 4px; color: var(--al-fg-subtle); opacity: 0; }
-.dtab:is(:hover, :focus-within) .x, .dtab:has([aria-selected='true']) .x { opacity: 1; }
-.dtab .x:hover { color: var(--al-fg); }
-.dtab .x svg { width: 12px; height: 12px; }
-:root[data-close='left'] .dtab .x { order: -1; margin: 0 -4px 0 0; }
+/* A panel's header: the name of what it shows, which opens the list of all that is open there (.members, bar.css). */
+.ppick { flex: 0 1 auto; min-width: 0; height: 26px; margin-left: -4px; padding: 0 6px; gap: 7px; justify-content: start; border: 0; border-radius: var(--al-radius-s); background: none; font-weight: 600; white-space: nowrap; }
+.ppick:hover, .ppick[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.ppick > * { flex: none; }
+/* The list is where a thing here is closed, so its ✕ always show. */
+.al-menu.panel-open .rx { opacity: 1; }
+.al-menu.panel-open .al-lbl { line-height: 1.5; }
+.ppick .nm { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
+.ppick .of { font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.ppick > svg.al-i { width: 13px; height: 13px; color: var(--al-fg-subtle); }
+/* A narrow panel keeps the name and the arrow; the count goes. */
+.panel { container: side-panel / inline-size; }
+@container side-panel (max-width: 260px) { .ppick .of { display: none; } }
+.ppick .alert { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--al-status-needs-you); color: var(--al-bg); font-weight: 700; font-size: 10px; }
 .ch .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
 
 /* An empty panel says what can go there and gives one way to put it there. */

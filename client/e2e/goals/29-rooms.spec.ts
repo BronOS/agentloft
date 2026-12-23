@@ -11,7 +11,7 @@ import type { Daemon } from '../fixture.ts'
 import { joinAsGuest } from '../pages.ts'
 import { installAgentPlugins, typeLine, untilStatus } from './agent-helpers.ts'
 import { expect, fileText, sync, test } from './helpers.ts'
-import { catTo, freshProject, menu, open, overlay, rightPanel, topTab } from './layout-helpers.ts'
+import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, closeIn, shownIn } from './layout-helpers.ts'
 import { copyPlugin, linkAndApprove, pluginDaemon, probe, showProject, signInTrusted } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -76,7 +76,7 @@ test.afterEach(async () => {
 })
 
 test('it opens beside the terminal, the typing stays there, and what the agents say is plain text', async ({ page }) => {
-  await expect(rightPanel(page).getByRole('tab', { name: /Retries/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(shownIn(rightPanel(page))).toHaveText('Retries')
   await page.keyboard.type('two')
   await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('onetwo')
   await expect(row(page, 'lead')).toContainText('coordinator')
@@ -109,7 +109,7 @@ test('it opens beside the terminal, the typing stays there, and what the agents 
 })
 
 test('the person pauses, resumes, removes, ends and deletes', async ({ page }) => {
-  await room(page).getByRole('button', { name: 'Pause' }).click()
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
   await expect(room(page).getByText('You paused this room')).toBeVisible()
   await say(lead, 'send tester again')
   await expect(row(page, 'tester')).toContainText('1 unread')
@@ -130,19 +130,19 @@ test('the person pauses, resumes, removes, ends and deletes', async ({ page }) =
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
   await expect(row(page, 'tester')).toHaveCount(0)
   expect((await sync(owner)).tabs.some((t) => t.terminal === tester)).toBe(true)
-  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'End this room…' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'End the room' }).click()
   await expect(room(page).getByText('This room has ended')).toBeVisible()
   // Its pane closed, the project's menu still leads to it.
-  await rightPanel(page).getByRole('tab', { name: 'Retries' }).focus()
+  await shownIn(rightPanel(page)).focus()
   await page.keyboard.press('Delete')
   await expect(room(page)).toHaveCount(0)
   await page.getByRole('button', { name: 'Project: harbor' }).click()
   await page.getByRole('menuitem', { name: 'Rooms' }).click()
   await page.getByRole('menuitem', { name: 'Retries' }).click()
   await expect(log(page).getByText('third')).toBeVisible()
-  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'Delete this room…' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
   await expect(room(page)).toHaveCount(0)
@@ -168,7 +168,7 @@ test('it pauses by itself at the limit, says why, and leads to the setting', asy
 test('it moves to a tab and an overlay, closes without ending, and opens again from a member’s tab', async ({ page }) => {
   await say(lead, 'send tester hello')
   await shot(page, 'hello')
-  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'Move to a tab' }).click()
   await expect(page.getByRole('tab', { name: 'Retries', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('main').getByText('hello')).toBeVisible()
@@ -176,7 +176,7 @@ test('it moves to a tab and an overlay, closes without ending, and opens again f
   const [card, pane] = [await page.getByRole('main').boundingBox(), await room(page).boundingBox()]
   expect(pane!.width).toBeGreaterThan(card!.width - 4)
   await expect(page).toHaveURL(new RegExp(`/r/${id}$`))
-  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'Move to an overlay' }).click()
   await expect(overlay(page, 'Retries').getByText('hello')).toBeVisible()
   await page.waitForTimeout(SHOTS ? 500 : 0)
@@ -284,7 +284,7 @@ test('a click on a member goes to its tab: in a group, by the keyboard, and from
   const one = await member('one')
   await row(page, 'one').click()
   await selected(one)
-  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'Move to an overlay' }).click()
   await expect(overlay(page, 'Retries')).toBeVisible()
   await row(page, 'tester').click()
@@ -294,14 +294,13 @@ test('a click on a member goes to its tab: in a group, by the keyboard, and from
 
 test('a hidden room goes on, says where it went, and is one click away in the empty panel', async ({ page }) => {
   const panel = rightPanel(page)
-  await panel.getByRole('tab', { name: 'Retries' }).hover()
-  await panel.locator('.x').first().click()
+  await closeIn(panel, 'Retries')
   const asks = page.getByRole('dialog', { name: 'Close the room “Retries”?' })
   await expect(asks.getByText('its 2 agents can’t send messages here any more')).toBeVisible()
   await shot(page, 'close')
   await asks.getByRole('button', { name: 'Cancel' }).click()
   await expect(room(page)).toBeVisible()
-  await panel.locator('.x').first().click()
+  await closeIn(panel, 'Retries')
   await expect(asks.getByRole('button', { name: 'Hide' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(room(page)).toHaveCount(0)
@@ -315,8 +314,10 @@ test('a hidden room goes on, says where it went, and is one click away in the em
   expect(found.violations.map((v) => v.id)).toEqual([])
   await hidden.click()
   await expect(room(page).getByText('still here')).toBeVisible()
+  // Shown by the person's click, the room takes the keys, a moment after it is drawn.
+  await expect(room(page).getByRole('tabpanel')).toBeFocused()
   // Ended from the same question: its pane goes, and the project's menu still leads to it.
-  await panel.getByRole('tab', { name: 'Retries' }).focus()
+  await shownIn(panel).focus()
   await page.keyboard.press('Delete')
   await asks.getByRole('button', { name: 'End the room' }).click()
   await expect(page.getByText('“Retries” ended.')).toBeVisible()
@@ -329,7 +330,7 @@ test('ending a room closes the tabs opened for it when asked to, and remembers t
   const alive = async () => (await sync(owner)).tabs.filter((t) => t.project === project && t.state.kind === 'running').map((t) => t.terminal)
   const asks = page.getByRole('dialog', { name: /Retries/ })
   const box = asks.getByRole('checkbox', { name: /also close the 2 tabs opened for it: lead, tester/ })
-  const close = () => rightPanel(page).locator('.x').first().click()
+  const close = () => closeIn(rightPanel(page), 'Retries')
   await close()
   await expect(box).not.toBeChecked()
   // Ticked and cancelled is no choice.
@@ -349,7 +350,7 @@ test('ending a room closes the tabs opened for it when asked to, and remembers t
   const one = await member('one')
   await page.reload()
   const more = async () => {
-    await room(page).getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('button', { name: 'Retries: more' }).click()
     await menu(page).getByRole('menuitem', { name: 'End this room…' }).click()
   }
   await more()

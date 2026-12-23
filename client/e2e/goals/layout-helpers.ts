@@ -173,6 +173,23 @@ export async function typeInto(page: Page, where: Locator, line: string): Promis
 
 export const bottomPanel = (page: Page): Locator => page.getByRole('region', { name: 'Bottom panel' })
 export const rightPanel = (page: Page): Locator => page.getByRole('complementary', { name: 'Right panel' })
+/** The name of what a side panel shows; it opens the list of everything open there. */
+export const shownIn = (panel: Locator): Locator => panel.locator('.ppick')
+/** The panel's list, opened, or as it is open already. */
+export async function panelList(panel: Locator): Promise<Locator> {
+  const list = panel.getByRole('menu', { name: /^Open in the / })
+  // Its rows, not its box: one on its way out is still drawn for a moment, without them.
+  await expect(async () => {
+    const rows = list.getByRole('menuitemradio')
+    if ((await rows.count()) === 0) await shownIn(panel).click()
+    await expect(rows.first()).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 8000 })
+  return list
+}
+/** Picks what a side panel shows from its list. */
+export const showIn = async (panel: Locator, name: string | RegExp): Promise<void> => (await panelList(panel)).getByRole('menuitemradio', { name }).click()
+/** Closes one thing in a side panel with its ✕ in the list. */
+export const closeIn = async (panel: Locator, name: string): Promise<void> => (await panelList(panel)).getByRole('menuitem', { name: `Close ${name}`, exact: true }).click()
 /** The bar's button that shows or hides a panel; `aria-pressed` says which. */
 export const panelButton = (page: Page, which: 'Bottom panel' | 'Right panel'): Locator =>
   page.getByRole('button', { name: which, exact: true })

@@ -19,7 +19,7 @@ import {
   tabOf,
   textOf,
   typeInto,
-  untilLayout,
+  untilLayout, panelList, showIn, shownIn,
 } from './layout-helpers.ts'
 
 let daemon: Daemon
@@ -84,7 +84,7 @@ test('an entry made in Settings opens in the bottom panel, once', async ({ page 
   expect(after.main).toEqual([{ kind: 'pane', terminal: t1 }])
   const panel = bottomPanel(page)
   await expect(panel).toBeVisible()
-  await expect(panel.getByRole('tab', { name: /dock shell/ })).toBeVisible()
+  await expect(shownIn(panel)).toContainText('dock shell')
   await typeInto(page, panel, 'echo docked-$((6*7))')
   await expect(textOf(panel)).toContainText('docked-42')
   await expect(textOf(page.getByRole('tabpanel'))).not.toContainText('docked-42')
@@ -116,7 +116,7 @@ test('a docked program that exits closes itself', async ({ page }) => {
     'the shell left the panel',
   )
   expect(await tabOf(owner, shell!.terminal)).toBeUndefined()
-  await expect(panel.getByRole('tab', { name: /dock shell/ })).toHaveCount(0)
+  await expect(shownIn(panel).filter({ hasText: 'dock shell' })).toHaveCount(0)
 })
 
 test('after a daemon restart the panel and its programs are back', async ({ page }) => {
@@ -128,7 +128,7 @@ test('after a daemon restart the panel and its programs are back', async ({ page
   const logs = before.bottom.find((d) => d.entry === 'qa-logs')!.terminal
   const shell = before.bottom.find((d) => d.entry !== 'qa-logs')!.terminal
   // A program opened into a panel becomes the tab the panel shows.
-  await expect(bottomPanel(page).getByRole('tab', { name: /logs/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(shownIn(bottomPanel(page))).toContainText('logs')
   await expect(textOf(bottomPanel(page))).toContainText('logs-up')
 
   await daemon.restart()
@@ -150,8 +150,8 @@ test('after a daemon restart the panel and its programs are back', async ({ page
   // The page draws the panel again; Run again starts the command in its place.
   await expect(page.getByText('Reconnecting to agentloft…')).toBeHidden({ timeout: 20_000 })
   const panel = bottomPanel(page)
-  await expect(panel.getByRole('tab', { name: /logs/ })).toBeVisible()
-  await panel.getByRole('tab', { name: /logs/ }).click()
+  await expect((await panelList(panel)).getByRole('menuitemradio', { name: /logs/ })).toBeVisible()
+  await showIn(panel, /logs/)
   await panel.getByRole('button', { name: 'Run again' }).click()
   await expect(textOf(panel)).toContainText('logs-up')
   expect((await tabOf(owner, logs))?.state.kind).toBe('running')

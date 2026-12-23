@@ -1,6 +1,6 @@
-// The bottom and right panels: the programs docked there, a tab each with its ✕ (for the pointer; the strip holds only
-// tabs for assistive technology, and Delete or the tab's menu closes one), the buttons of the one on show, and a
-// button that hides the panel. Hiding ends nothing; ✕ ends the program. A panel's size is this window's own (sizes.ts).
+// The side panels: one thing on show at a time, named in the header; the name opens the list of all that is open there
+// (PanelPick.tsx). Beside it, the buttons of the one on show, and one that hides the panel. Hiding ends nothing. A
+// panel's size is this window's own (sizes.ts).
 // Also the window's word about programs out of the tab row: a terminal the daemon put in the bottom panel because it
 // had no place is told once, and a docked or overlay program that failed is told with its code.
 
@@ -17,19 +17,18 @@ import { TerminalView } from '../terminal/TerminalView.tsx'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
-import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
+import { ContextMenu, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, RoomItems, ViewItems } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, PageItems, RoomItems, ViewItems } from './TabMenu.tsx'
 import { viewName } from './tabs.ts'
 import { PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
 import { hiddenRooms, roomName, roomWords } from '../rooms/names.ts'
-import { RoomPane } from '../rooms/RoomPane.tsx'
-import { RoomSign } from '../rooms/RoomSign.tsx'
-import { TabMarks } from './TabMarks.tsx'
+import { RoomActions, RoomPane } from '../rooms/RoomPane.tsx'
+import { PanelPick } from './PanelPick.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
@@ -77,7 +76,7 @@ function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
 }
 
 /** A panel's tab: a docked terminal, a plugin view, a page of the Browser, or a room. */
-type DockTab =
+export type DockTab =
   | { key: string; tab: TabInfo; view?: undefined; page?: undefined; room?: undefined }
   | { key: string; tab?: undefined; view: number; page?: undefined; room?: undefined }
   | { key: string; tab?: undefined; view?: undefined; page: number; room?: undefined }
@@ -182,7 +181,7 @@ export function Panels(): ReactNode {
 
 function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
   const { session, model, look } = useApp()
-  const { project, actions, view, views, pages, rooms } = useWin()
+  const { project, actions, view } = useWin()
   const [pick, setPick] = useState<string | null>(null)
   // The program whose tab's menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
@@ -223,9 +222,10 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const show = (d: DockTab) => {
     setPick(d.key)
     if (!d.tab) return
-    view.show(d.tab.terminal)
-    // A person's pick: the program on show gets the keys.
-    focus.take(d.tab.terminal)
+    const t = d.tab.terminal
+    view.show(t)
+    // A person's pick: the program on show gets the keys, once the list has closed and given the focus back.
+    requestAnimationFrame(() => focus.take(t))
   }
   const Tag = side === 'bottom' ? 'section' : 'aside'
   return (
@@ -233,88 +233,8 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
       <Splitter axis={side === 'bottom' ? 'column' : 'row'} side={side} at={at} set={set} reset={AT[side]} label={`Resize the ${side} panel`} />
       <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
         <div className="ch">
-          {programs.length ? (
-            <div className="ch-tabs" role="tablist" aria-label={NAME[side]}>
-              {programs.map((d) => {
-                if (!d.tab) {
-                  const v = d.view === undefined ? undefined : views.get(d.view)
-                  const [name, what, closing, close, leaf] =
-                    d.view !== undefined
-                      ? ([viewName(v, d.view), `a view from ${v?.pluginName ?? 'a plugin'}`, 'Close the view', () => actions.closeView(d.view), { view: d.view }] as const)
-                      : d.page !== undefined
-                        ? ([pageName(pages.get(d.page), d.page), 'a page', 'Close the page', () => actions.closePage(d.page), { page: d.page }] as const)
-                        : ([roomName(rooms.get(d.room)), 'a room', 'Close the room: asks first', () => actions.closeRoom(d.room), { room: d.room }] as const)
-                  return (
-                    <span className="dtab" role="presentation" key={d.key}>
-                      <button
-                        type="button"
-                        className="ch-tab"
-                        role="tab"
-                        aria-selected={d === sel}
-                        title={`${name}, ${what}. Right-click to move it.`}
-                        onClick={() => show(d)}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
-                        }}
-                        aria-keyshortcuts="Delete"
-                        onKeyDown={(e) => {
-                          if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
-                            e.preventDefault()
-                            setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
-                          } else if (e.key === 'Delete') {
-                            e.preventDefault()
-                            close()
-                          }
-                        }}
-                      >
-                        <LeafMark leaf={leaf} />
-                        {name}
-                        {unseen.has(d.key) ? <span className="al-badge al-quiet">new</span> : null}
-                        {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
-                      </button>
-                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`${closing} (Delete)`} onClick={close}>
-                        <Icon name="close" />
-                      </button>
-                    </span>
-                  )
-                }
-                const t = d.tab
-                return (
-                  <span className="dtab" role="presentation" key={d.key}>
-                    <button
-                      type="button"
-                      className="ch-tab"
-                      role="tab"
-                      aria-selected={d === sel}
-                      onClick={() => show(d)}
-                      onContextMenu={(e) => {
-                        // Opens on the release, as a tab's does (WebKit fires this on the press).
-                        e.preventDefault()
-                        openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
-                      }}
-                      aria-keyshortcuts="Delete"
-                      onKeyDown={(e) => {
-                        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
-                          e.preventDefault()
-                          setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
-                        } else if (e.key === 'Delete') {
-                          e.preventDefault()
-                          actions.close([t.terminal])
-                        }
-                      }}
-                    >
-                      <TabMarks tab={t} />
-                      {t.title}
-                      <RoomSign terminal={t.terminal} />
-                    </button>
-                    <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>
-                      <Icon name="close" />
-                    </button>
-                  </span>
-                )
-              })}
-            </div>
+          {sel ? (
+            <PanelPick label={NAME[side]} open={programs} on={sel} unseen={unseen} show={show} menu={(key, here) => setMenu({ key, at: here })} />
           ) : (
             <span className="meta">{NAME[side]}</span>
           )}
@@ -324,6 +244,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           <RoomMenu room={programs.find((d) => d.key === menu?.key)?.room ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel?.tab ? <FrameButtons tab={sel.tab} /> : null}
+          {sel?.room !== undefined ? <RoomActions key={sel.room} room={sel.room} /> : null}
           <button
             type="button"
             className="al-ghost al-icon al-small"
@@ -340,7 +261,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           ) : sel?.page !== undefined ? (
             <PageHost page={sel.page} />
           ) : sel?.room !== undefined ? (
-            <RoomPane key={sel.room} room={sel.room} />
+            <RoomPane key={sel.room} room={sel.room} head={false} />
           ) : sel?.tab ? (
             <>
               {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
