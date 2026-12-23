@@ -371,6 +371,31 @@ class TypedInput(unittest.TestCase):
         self.assertFalse(check.picker_opened(45, 10), "within the letter's noise plus a little")
 
 
+class RoomRule(unittest.TestCase):
+    ON, OFF = {"socket": "connected"}, {"socket": "refused: [Errno 1] Operation not permitted"}
+
+    def test_aloft_room_must_reach_the_socket_unasked(self):
+        self.assertEqual(check.rule_status(True, False, self.ON)[0], "PASS")
+        for asked, facts in ((True, self.ON), (False, self.OFF), (False, None), (True, None)):
+            self.assertEqual(check.rule_status(True, asked, facts)[0], "FAIL")
+
+    def test_another_aloft_command_must_not(self):
+        self.assertEqual(check.rule_status(False, False, self.ON)[0], "FAIL")
+        for asked, facts in ((True, self.ON), (False, self.OFF), (True, None)):
+            self.assertEqual(check.rule_status(False, asked, facts)[0], "PASS")
+        self.assertEqual(check.rule_status(False, False, None)[0], "INFO")
+
+    def test_the_stand_in_aloft_probes_the_socket(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:
+            kit = check.Kit(d)
+            folder, outs = kit.stand_in_aloft()
+            env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"])
+            code, _ = check.run(["aloft", "room", "probe", "rule-room"], env=env, cwd=kit.proj)
+            kit.sock.close()
+            self.assertEqual(code, 0)
+            self.assertEqual(check.read_json(os.path.join(outs, "rule-room.json"))["socket"], "connected")
+
+
 class QuietStart(unittest.TestCase):
     def test_submitted_at_paste_on(self):
         self.assertEqual(check.first_prompt_at_paste_on(True, True, False, None)[0], "PASS")

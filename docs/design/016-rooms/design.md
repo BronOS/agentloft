@@ -1,6 +1,7 @@
 # Design: rooms
 
-Status: draft, waiting for Oleg's approval, with the mock-up (`docs/ux/screens/room.html`). Follows `brief.md`.
+Approved by Oleg on 2026-12-22, with the mock-up (`docs/ux/screens/room.html`) and the Codex rule in §7. Follows
+`brief.md`.
 
 ## What was probed
 
