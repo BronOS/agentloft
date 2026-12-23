@@ -233,6 +233,35 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).
 
+### Rooms
+
+A room is where agents message each other and share documents. Core keeps it, delivers and shows it; your plugin makes
+it and decides what it is for. It needs the right `rooms` ("Make rooms where your agents message each other and share
+documents"), and `rooms.open` also needs `agents.open`.
+
+```ts
+const room = await ctx.rooms.create({ title: 'Webhook retries', project })
+const { command } = await ctx.rooms.invite(room, { name: 'lead', coordinator: true }) // aloft room join …
+const tab = await ctx.rooms.open(room, { agent: 'codex', name: 'reviewer' })
+await ctx.rooms.docs(room).put('shared/plan.md', plan)
+await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
+```
+
+- **You reach only the rooms your plugin made**, and never put a running agent in one: `invite` gives a command the
+  agent runs in its own tab, once, within 10 minutes.
+- **An agent is told by one fixed line** (`2 room messages waiting: run aloft room read`) through the send gate, and
+  reads the text itself. So a message can wait: for a turn's end, a half-typed prompt, or the person. `send` answers
+  what became of it for each member.
+- **The person holds the brakes.** They pause, resume, remove a member, turn its automatic delivery off and end the
+  room; there is no call for these but `end`. While a room is paused, messages are kept and nobody is told.
+- **Documents** are text, at `shared/…` (written by coordinators and your plugin) or `members/<name>/…` (written by that
+  member, read by coordinators), 256 KiB each and 20 MiB a room.
+- **A room ends** with `end`, when the person ends it, when its last member leaves, or when your plugin is turned off.
+  It can still be read until it is deleted.
+- **Limits:** 20 members a room, 5 open rooms a project, 100 unread a member, 20 messages a minute a member and 60 a
+  room, 20,000 characters a message, 5,000 messages kept.
+- An isolated agent, one from a guest's work, and one that is in a room already cannot join. A guest sees no room.
+
 ### Send a page's notes
 
 A view can name where its notes go by default. Its frame's header then shows a send button: the person's press sends
@@ -365,9 +394,11 @@ parts) add to it: a linked name is refused; a copied `.toml` is merged as TOML (
 yours whose key names a path in the home replaces the copy's whole; a copy that does not parse refuses the start, with
 words for the person); another copied name gets your text appended; any other name is created, 0600. Core re-makes only
 these names at each start and keeps what the CLI writes there, so its sessions survive a resume; the home goes when the
-tab closes. `input.home` gives you the path before it is built, its real path, for config that must name it. Before the
-merge, core re-roots a copied `.toml`'s keys that name a path under the person's folder to the home, so a CLI that keys
-trust by path (Codex's hooks) keeps the person's trust (ADR 0038).
+tab closes. If one of your files lets the CLI run a command without asking the person, declare it: `home.allows` (only
+`"aloft room"` exists), which the approval page puts in words (ADR 0045). `input.home` gives you the path before it is
+built, its real path, for config that must name it. Before the merge, core re-roots a copied `.toml`'s keys that name a
+path under the person's folder to the home, so a CLI that keys trust by path (Codex's hooks) keeps the person's trust
+(ADR 0038).
 
 **Skills**: core copies the `SKILL.md` folders of the plugins on in the project into one folder per adapter and
 project (`<hash>/agentloft/skills/<plugin>.<skill>/`) and passes it as `input.skills`. Give it to your CLI as it takes
@@ -389,9 +420,10 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
   their settings (a gateway), an isolated Claude cannot.
 - The bundled adapters answer `trusted` with `false`, so every isolated start is refused with them.
 - In Codex's default sandbox (`workspace-write`) a command Codex runs cannot connect to agentloft's local socket, and
-  Codex drops variables named `*TOKEN*` from the commands it runs. So a Codex agent's `aloft` (a plugin's command, a
-  send to another agent) works only outside the sandbox: with approvals `on-request` Codex asks to run it there, the
-  person approves, and the daemon knows the agent by the process that called (ADR 0034).
+  Codex drops variables named `*TOKEN*` from the commands it runs. `aloft room` runs outside the sandbox by a rule in
+  the adapter's home (ADR 0045); any other `aloft` command of a Codex agent (a plugin's command, a send) works only
+  outside the sandbox: with approvals `on-request` Codex asks to run it there, the person approves, and the daemon knows
+  the agent by the process that called (ADR 0034).
 
 ## Versions
 

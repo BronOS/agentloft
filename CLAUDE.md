@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: Step 3.5 (messaging and the Browser), starting with Shape: read `docs/handoff.md`.
+Next: Step 3.5's checks on the Mac and the owner's try-out: read `docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
@@ -34,7 +34,11 @@ Linux half), is `docs/spikes/step-3.4.md`. Step 3.5's first half, the Browser, i
 `docs/design/015-browser/`): pages in a panel, a tab, a split or an overlay, `aloft browser`, the daemon's file server
 (a `localhost` port per folder, a key per device), folders outside the project asked for once, a `<webview>` in the
 desktop app and a frame in browsers, and core's own skill for agents; its report is `docs/spikes/step-3.5-browser.md`.
-Open items are in `docs/backlog/`. Not built yet: rooms, the Browser's
+Its second half, rooms, is built too (ADRs 0044 and 0045, `docs/design/016-rooms/`): agents message each other and share
+documents with `aloft room`, told only by one fixed line through the send gate; a room is a pane like a page, with the
+person's Pause, Resume, Remove and End and a limit on deliveries without them (Settings › Rooms); plugins make rooms
+through `ctx.rooms`, an agent through `aloft agent room`; its report is `docs/spikes/step-3.5-rooms.md`.
+Open items are in `docs/backlog/`. Not built yet: the Browser's
 proxy (Step 3.6), transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
@@ -62,6 +66,10 @@ screen follows it.
   of its own), `served` (what a page's folder never shows), `framing` (whether a site may be framed).
   `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
   `daemon/skills/browser/` is the skill core gives every agent.
+- `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
+  the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
+  document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
+  `handlers/plugin/host_rooms.rs` have the methods, `daemon/skills/rooms/` is core's skill for agents.
 - `daemon/src/layout/`: a project's layout as pure functions (the invariants and caps; a refusal changes nothing).
 - `daemon/src/plugins/`: the plugin runtime, by area (`mod.rs` lists them): backends (`supervisor`, `link`, `deno`,
   `procs`), installs and data (`registry`, `install`, `index`, `words` for the approval's text, `storage`,
@@ -73,9 +81,9 @@ screen follows it.
 - `deno-host/`: what Deno runs for a backend (the link's frames, calls both ways, `src/ctx/` the plugin API); the
   daemon embeds it. See its README. `runtime/deno.toml` pins the Deno version and its sha256 per platform; the daemon
   never runs a `deno` from PATH.
-- `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent` and the
-  sender `test.sender`), written only against the public API and driven through their commands (`probe`, `qa-agent`,
-  `qa-send`); see its README. None ships to users.
+- `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent`, the
+  sender `test.sender` and `test.rooms`), written only against the public API and driven through their commands (`probe`,
+  `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
 - `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
@@ -86,7 +94,7 @@ screen follows it.
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
-  `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft service` installs the login service,
+  `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft room` is how an agent talks in its room, `aloft service` installs the login service,
   `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
   (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
   exit 0, at most 2 s).
@@ -97,11 +105,11 @@ screen follows it.
   and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) and the Browser (28), in Chromium and WebKit.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28) and rooms (29), in Chromium and WebKit.
   `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
   `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
   the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover), and
-  `client/src/browser/` the Browser's pages.
+  `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
 - `desktop/`: the Electron app (ADR 0022): project windows onto the local daemon's web client, signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
   See its README.
@@ -217,6 +225,9 @@ screen follows it.
 - The send gate is a property test against a model: at most one delivery per adapter busy→waiting turn, never one
   outside `waiting`, with paste mode off or a draft, and every send settles exactly once (`delivery_property`,
   `refusals_property`, `daemon/src/agents/gate_tests.rs`).
+- Room delivery is a property test against a model: at most one line waits per member, none while the room is paused or
+  the member's automatic delivery is off (`delivery_property`, `daemon/src/rooms/book_tests.rs`). No room text reaches
+  stderr or `access.log` (`daemon/tests/rooms.rs`).
 - A file page's key goes only to the window that loads it: in no file, log, event or frame to anyone else
   (`a_file_page_s_key_goes_only_to_the_window_that_loads_it`, `daemon/tests/no_secret_anywhere.rs`).
 - The window's CSP frames only its own origin, so a plugin's page cannot leave with what it shows; only `/page-frame`
