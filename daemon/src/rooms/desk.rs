@@ -11,7 +11,7 @@ use agentloft_protocol::{PluginId, ProjectId, RoomId, TerminalId};
 
 use super::book::{self, Do};
 use crate::agents::gate::Gate;
-use crate::ports::{Clock, RoomChange, Rooms};
+use crate::ports::{Clock, DomainError, RoomChange, Rooms};
 
 /// How long an invite may be used.
 const INVITE_FOR: Duration = Duration::from_secs(600);
@@ -29,6 +29,18 @@ pub struct Invite {
     pub coordinator: bool,
 }
 
+/// What a member that is out of its room, by no act of its own, is told: fixed lines, as the one about messages is.
+/// Short enough to be read whole in the tab's queue.
+pub const ENDED: &str = "Your room has ended: nobody there gets your messages now. No need to answer.";
+pub const REMOVED: &str = "You were taken out of your room: its members no longer get your messages.";
+
+/// A last line for a tab that is in no room now. In memory only: a restart forgets it.
+struct Parting {
+    line: &'static str,
+    /// The gate has it: what the gate types from now on is this line, not one from before.
+    queued: bool,
+}
+
 /// Whose sends are counted: a member's, or the whole room's.
 type Sender = (RoomId, Option<TerminalId>);
 
@@ -38,13 +50,22 @@ pub struct Desk {
     clock: Arc<dyn Clock>,
     /// Held while the book is read and the gate made to match it; never while a text is delivered.
     matching: Mutex<()>,
+    partings: Mutex<HashMap<TerminalId, Parting>>,
     invites: Mutex<Vec<(String, Instant, Invite)>>,
     sends: Mutex<HashMap<Sender, VecDeque<Instant>>>,
 }
 
 impl Desk {
     pub fn new(rooms: Arc<dyn Rooms>, gate: Arc<Gate>, clock: Arc<dyn Clock>) -> Desk {
-        Desk { rooms, gate, clock, matching: Mutex::default(), invites: Mutex::default(), sends: Mutex::default() }
+        Desk {
+            rooms,
+            gate,
+            clock,
+            matching: Mutex::default(),
+            partings: Mutex::default(),
+            invites: Mutex::default(),
+            sends: Mutex::default(),
+        }
     }
 
     pub fn now(&self) -> i64 {
@@ -58,12 +79,22 @@ impl Desk {
         }
     }
 
-    /// Makes the gate hold the member's line, with its count, exactly when the book says it waits.
+    /// Makes the gate hold the member's line, with its count, exactly when the book says it waits; for a tab out of its
+    /// room, its last line.
     pub fn sync(&self, terminal: TerminalId) {
         let queued = {
             let _one = self.matching.lock().expect("rooms lock");
-            match self.rooms.line_waits(terminal) {
-                Some(unread) => self.gate.tell(terminal, book::line(unread)),
+            let mut partings = self.partings.lock().expect("partings lock");
+            // In a room again: the last one's end is no news.
+            if self.rooms.seat(terminal).is_some() {
+                partings.remove(&terminal);
+            }
+            let last = partings.get_mut(&terminal).map(|p| {
+                p.queued = true;
+                p.line.to_string()
+            });
+            match self.rooms.line_waits(terminal).map(book::line).or(last) {
+                Some(line) => self.gate.tell(terminal, line),
                 None => {
                     self.gate.untell(terminal);
                     false
@@ -78,7 +109,9 @@ impl Desk {
 
     /// The gate typed a member's line. `person` gives when the person last pressed Enter in a tab.
     pub fn typed(&self, terminal: TerminalId, person: &dyn Fn(TerminalId) -> Option<Instant>) {
-        let Some(room) = self.rooms.seat(terminal).and_then(|s| self.rooms.room(s.room)) else { return };
+        let Some(room) = self.rooms.seat(terminal).and_then(|s| self.rooms.room(s.room)) else {
+            return self.parted(terminal);
+        };
         let person = room.members.iter().filter_map(|m| person(m.terminal)).max();
         let does = self.rooms.change_room(room.id, RoomChange::Typed { terminal, person });
         self.act(does.unwrap_or_default());
@@ -90,11 +123,51 @@ impl Desk {
     pub fn dropped(&self, terminal: TerminalId) {
         if let Some(seat) = self.rooms.seat(terminal) {
             let _ = self.rooms.change_room(seat.room, RoomChange::Dropped { terminal });
+        } else {
+            self.parted(terminal);
         }
+    }
+
+    /// The gate typed or dropped the line of a tab in no room: its last line, once the gate had it.
+    fn parted(&self, terminal: TerminalId) {
+        let mut partings = self.partings.lock().expect("partings lock");
+        if partings.get(&terminal).is_some_and(|p| p.queued) {
+            partings.remove(&terminal);
+        }
+    }
+
+    /// Ends a room. Its members are told, except those in `closing`, whose tabs close with it, and those the person
+    /// keeps from being typed to ("Deliver automatically" is off).
+    pub fn end(&self, room: RoomId, closing: &[TerminalId]) -> Result<(), DomainError> {
+        let members = self.rooms.room(room).map(|r| r.members).unwrap_or_default();
+        let does = self.rooms.change_room(room, RoomChange::End)?;
+        self.act(does);
+        for m in members.into_iter().filter(|m| m.auto && !closing.contains(&m.terminal)) {
+            self.part(m.terminal, ENDED);
+        }
+        Ok(())
+    }
+
+    /// The person takes a member out of its room; it is told, unless automatic delivery is off.
+    pub fn remove(&self, room: RoomId, terminal: TerminalId) -> Result<(), DomainError> {
+        let member = self.rooms.room(room).and_then(|r| r.members.into_iter().find(|m| m.terminal == terminal));
+        let auto = member.ok_or(DomainError::NotFound)?.auto;
+        let does = self.rooms.leave_room(terminal, Some("the person removed it"), self.now())?;
+        self.act(does);
+        if auto {
+            self.part(terminal, REMOVED);
+        }
+        Ok(())
+    }
+
+    fn part(&self, terminal: TerminalId, line: &'static str) {
+        self.partings.lock().expect("partings lock").insert(terminal, Parting { line, queued: false });
+        self.sync(terminal);
     }
 
     /// A tab's member leaves its room, if it is in one; `why` is told to the coordinators.
     pub fn leave(&self, terminal: TerminalId, why: &str) {
+        self.partings.lock().expect("partings lock").remove(&terminal);
         if self.rooms.seat(terminal).is_none() {
             return;
         }
@@ -108,9 +181,8 @@ impl Desk {
     /// Ends the open rooms whose plugin is not on in the room's project any more.
     pub fn end_unless(&self, on: &dyn Fn(&PluginId, &ProjectId) -> bool) {
         for room in self.rooms.all_rooms().into_iter().filter(|r| !r.ended && !on(&r.plugin, &r.project)) {
-            match self.rooms.change_room(room.id, RoomChange::End) {
-                Ok(does) => self.act(does),
-                Err(e) => eprintln!("rooms: room {} of a plugin turned off was not ended: {e:?}", room.id.0),
+            if let Err(e) = self.end(room.id, &[]) {
+                eprintln!("rooms: room {} of a plugin turned off was not ended: {e:?}", room.id.0);
             }
         }
     }

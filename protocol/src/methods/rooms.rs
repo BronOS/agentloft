@@ -183,8 +183,17 @@ method!(RoomAuto, "room.auto", "Turn a member's automatic delivery on or off.", 
 method!(RoomRemove, "room.remove", "Remove a member. Its tab stays; its unread messages are dropped.", RoomManage,
     RoomMemberParams => Empty, |p| Target::Room(p.room));
 
-method!(RoomEnd, "room.end", "End a room. Its messages and documents can still be read.", RoomManage,
-    RoomParams => Empty, |p| Target::Room(p.room));
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct RoomEndParams {
+    pub room: RoomId,
+    /// Members whose tabs the caller closes next: they are not told that it ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<TerminalId>>")]
+    pub closing: Vec<TerminalId>,
+}
+
+method!(RoomEnd, "room.end", "End a room and tell its members. Its messages and documents can still be read.", RoomManage,
+    RoomEndParams => Empty, |p| Target::Room(p.room));
 
 method!(RoomDelete, "room.delete", "Delete an ended room with its messages and documents.", RoomManage,
     RoomParams => Empty, |p| Target::Room(p.room));

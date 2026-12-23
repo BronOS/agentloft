@@ -63,8 +63,15 @@ impl Rooms for Memory {
             RoomChange::Read { terminal, seqs } => {
                 b.read(terminal, &seqs.into_iter().map(u64::from).collect::<Vec<_>>())
             }
+            RoomChange::End => {
+                let all: Vec<_> = b.members().keys().copied().collect();
+                all.into_iter().flat_map(|t| b.leave(t)).collect()
+            }
             other => panic!("not in this test: {other:?}"),
         })
+    }
+    fn leave_room(&self, terminal: TerminalId, _: Option<&str>, _: i64) -> Result<Vec<Do>, DomainError> {
+        Ok(self.0.lock().unwrap().leave(terminal))
     }
 }
 
@@ -254,6 +261,55 @@ fn changes_that_reach_the_gate_out_of_order_leave_it_right() {
     r.desk.act(first);
     r.desk.act(read);
     assert_eq!(r.previews(TESTER), ["1 room message waiting: run aloft room read"]);
+}
+
+#[test]
+fn a_member_is_told_once_that_its_room_ended_when_its_turn_ends() {
+    let r = rig();
+    let (lead, tester) = (r.starts(LEAD, 1), r.starts(TESTER, 1));
+    r.says(LEAD, 1, AgentStatus::Busy);
+    r.says(TESTER, 1, AgentStatus::Waiting);
+    r.send(LEAD, 1);
+    // The tester's tab closes with the room.
+    r.desk.end(ROOM, &[TESTER]).unwrap();
+    assert_eq!(r.previews(LEAD), [ENDED], "in place of the line about messages it cannot read any more");
+    r.says(LEAD, 1, AgentStatus::Waiting);
+    r.says(LEAD, 1, AgentStatus::Busy);
+    r.says(LEAD, 1, AgentStatus::Waiting);
+    r.desk.sync(LEAD);
+    assert_eq!(typed(&lead), [ENDED]);
+    assert!(typed(&tester).is_empty());
+}
+
+#[test]
+fn a_member_taken_out_is_told_so_and_one_with_delivery_off_is_not() {
+    let r = rig();
+    let (lead, tester) = (r.starts(LEAD, 1), r.starts(TESTER, 1));
+    r.says(LEAD, 1, AgentStatus::Waiting);
+    r.says(TESTER, 1, AgentStatus::Waiting);
+    r.desk.remove(ROOM, TESTER).unwrap();
+    assert_eq!(typed(&tester), [REMOVED]);
+    let does = r.rooms.0.lock().unwrap().set_auto(LEAD, false);
+    r.desk.act(does);
+    r.desk.end(ROOM, &[]).unwrap();
+    assert!(typed(&lead).is_empty() && r.previews(LEAD).is_empty());
+}
+
+#[test]
+fn a_last_line_is_dropped_by_the_person_or_by_a_new_room() {
+    let r = rig();
+    let (lead, tester) = (r.starts(LEAD, 1), r.starts(TESTER, 1));
+    r.says(LEAD, 1, AgentStatus::Busy);
+    r.says(TESTER, 1, AgentStatus::Busy);
+    r.desk.end(ROOM, &[]).unwrap();
+    r.gate.drop_all(LEAD, DropReason::Cleared);
+    r.rooms.0.lock().unwrap().join(TESTER, Member::new("tester".into(), false));
+    r.desk.sync(TESTER);
+    for t in [LEAD, TESTER] {
+        r.says(t, 1, AgentStatus::Waiting);
+        r.desk.sync(t);
+    }
+    assert!(typed(&lead).is_empty() && typed(&tester).is_empty());
 }
 
 #[test]

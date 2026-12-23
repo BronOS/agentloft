@@ -66,6 +66,33 @@ async fn room_when(d: &common::Daemon, id: &Value, done: impl Fn(&Value) -> bool
     }
 }
 
+/// The texts typed into every agent's tab that say a room has ended, once there are `n`.
+async fn told_of_an_end(d: &common::Daemon, folder: &Path, n: usize) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let told: usize = paste_logs(folder).iter().map(|l| l.matches("\"paste\":\"Your room has ended").count()).sum();
+        if told == n {
+            return;
+        }
+        assert!(told < n && Instant::now() < deadline, "told {told}, not {n}\n{}", d.stderr.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Every stand-in's `paste.log` under `folder`.
+fn paste_logs(folder: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok) {
+        let p = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            out.extend(paste_logs(&p));
+        } else if p.ends_with("paste.log") {
+            out.push(std::fs::read_to_string(p).unwrap());
+        }
+    }
+    out
+}
+
 fn member<'a>(room: &'a Value, name: &str) -> &'a Value {
     room["members"].as_array().and_then(|m| m.iter().find(|m| m["name"] == name)).unwrap_or(&Value::Null)
 }
@@ -164,6 +191,23 @@ async fn agents_talk_in_a_room_and_the_person_holds_the_brakes() {
     assert!(log["value"]["messages"].as_array().is_some_and(|m| m.len() >= 3), "{log}");
     assert_eq!(rooms(&d, &project, "delete", json!([id])).await["ok"], true);
     room_when(&d, &id, Value::is_null).await;
+    told_of_an_end(&d, at, 1).await;
+
+    // Ended by the person, who closes one member's tab with it: only the other is told.
+    let id = rooms(&d, &project, "create", json!(["Second"])).await["value"].clone();
+    let mut two = Vec::new();
+    for name in ["stays", "goes"] {
+        let opened = rooms(&d, &project, "open", json!([id, {"agent": "qa", "name": name}])).await;
+        two.push(opened["value"].as_u64().unwrap_or_else(|| panic!("{opened}")));
+    }
+    for t in &two {
+        tab_when(&d, *t, |t| t["agent"]["status"] == "waiting").await;
+    }
+    let ended = owner.call("room.end", json!({"room": id, "closing": [two[1]]})).await;
+    assert!(ended.get("result").is_some(), "{ended}");
+    told_of_an_end(&d, at, 2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    told_of_an_end(&d, at, 2).await;
 
     // No message, document or title in the daemon's own words or its log.
     let log = std::fs::read_to_string(d.data.join("access.log")).unwrap();
@@ -198,4 +242,6 @@ async fn an_agent_makes_a_room_and_opens_another_into_it() {
     let rooms = owner.call("state.sync", json!({})).await["result"]["rooms"].clone();
     owner.call("plugin.enable", json!({"plugin": "agentloft.agents", "project": project, "on": false})).await;
     room_when(&d, &rooms[0]["id"], |r| r["ended"] == true).await;
+    // The lead's tab is still open: agentloft types there that the room has ended.
+    told_of_an_end(&d, at, 2).await;
 }

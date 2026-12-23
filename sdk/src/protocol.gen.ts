@@ -785,6 +785,12 @@ export type RoomDocResult = { text: string, };
 
 export type RoomMemberParams = { room: RoomId, terminal: TerminalId, };
 
+export type RoomEndParams = { room: RoomId, 
+/**
+ * Members whose tabs the caller closes next: they are not told that it ended.
+ */
+closing?: Array<TerminalId>, };
+
 export type RoomAutoParams = { room: RoomId, terminal: TerminalId, on: boolean, };
 
 export type RoomShowParams = { room: RoomId, 
@@ -2625,8 +2631,8 @@ export type Methods = {
   "room.auto": { params: RoomAutoParams; result: Empty };
   /** Remove a member. Its tab stays; its unread messages are dropped. Requires `room.manage`. */
   "room.remove": { params: RoomMemberParams; result: Empty };
-  /** End a room. Its messages and documents can still be read. Requires `room.manage`. */
-  "room.end": { params: RoomParams; result: Empty };
+  /** End a room and tell its members. Its messages and documents can still be read. Requires `room.manage`. */
+  "room.end": { params: RoomEndParams; result: Empty };
   /** Delete an ended room with its messages and documents. Requires `room.manage`. */
   "room.delete": { params: RoomParams; result: Empty };
   /** Show a room in the right panel, a tab or an overlay, or move it there. Requires `room.manage`. */

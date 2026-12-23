@@ -373,7 +373,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     endRoom(room, o) {
       const name = roomName(d.model().rooms[room])
-      d.call('room.end', { room })
+      d.call('room.end', { room, closing: o.close })
         .then(async () => {
           for (const t of o.close) closeOne(t)
           if (!o.hide) return

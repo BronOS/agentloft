@@ -57,7 +57,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `room.deliver` | `room.manage` | Tell one member now that messages wait, whatever it was told before. |
 | `room.auto` | `room.manage` | Turn a member's automatic delivery on or off. |
 | `room.remove` | `room.manage` | Remove a member. Its tab stays; its unread messages are dropped. |
-| `room.end` | `room.manage` | End a room. Its messages and documents can still be read. |
+| `room.end` | `room.manage` | End a room and tell its members. Its messages and documents can still be read. |
 | `room.delete` | `room.manage` | Delete an ended room with its messages and documents. |
 | `room.show` | `room.manage` | Show a room in the right panel, a tab or an overlay, or move it there. |
 | `room.hide` | `room.manage` | Close a room's pane. The room goes on. |

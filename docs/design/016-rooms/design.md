@@ -119,6 +119,10 @@ try-out: a room its ✕ had only hidden looked lost.)
 Ending a room, there or with "End this room…", offers to close the tabs opened for it, each named and said to be still
 working if it is. Off until the person ticks it; their last choice is kept in that browser or app. A tab that joined by
 an invite, the lead's as a rule, always stays: core keeps which members were opened for the room.
+A member whose tab stays is told that its room ended, by the person, its plugin or the plugin's turning off, with one
+fixed line through the send gate: `Your room has ended: …`. One the person removes gets `You were taken out of your
+room: …`. It takes the place of a line about messages, comes at the turn's end, and is not typed to a member with
+"Deliver automatically" off. It is kept in memory only. (Oleg's try-out: a lead waited for agents that were gone.)
 - **On each member's tab:** the room sign, with the number of unread messages. A click opens the room.
 - **A member's row** goes to its tab on a click, as asked in the try-out; a room shown as an overlay steps aside for it.
 - **On a group's or a split's tab:** one sign for each room its members are in, with their unread messages together.

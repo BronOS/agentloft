@@ -13,7 +13,7 @@ use futures_util::FutureExt;
 use super::files::host_of;
 use super::host_agents::{reach, start_agent};
 use crate::access::{Identity, Resolved, allows};
-use crate::ports::{DomainError, LayoutChange, RoomChange};
+use crate::ports::{DomainError, LayoutChange};
 use crate::rooms::book::{MAX_MEMBERS, Member};
 use crate::rooms::desk::Invite;
 use crate::rooms::names::{self, Area};
@@ -157,7 +157,7 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<HostRoomsEnd>(|s, caller, p| {
         own(s, &caller.identity, caller.cause().as_ref(), p.room)?;
-        s.desk.act(s.rooms.change_room(p.room, RoomChange::End)?);
+        s.desk.end(p.room, &[])?;
         Ok(Empty {})
     });
     r.add::<HostRoomsDelete>(|s, caller, p| {

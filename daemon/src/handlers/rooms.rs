@@ -44,11 +44,13 @@ pub fn register(r: &mut Router<State>) {
         if s.rooms.seat(p.terminal).is_none_or(|seat| seat.room != p.room) {
             return Err(HandlerError::bad_params("that tab is not in this room"));
         }
-        let does = s.rooms.leave_room(p.terminal, Some("the person removed it"), s.desk.now())?;
-        s.desk.act(does);
+        s.desk.remove(p.room, p.terminal)?;
         Ok(Empty {})
     });
-    r.add::<RoomEnd>(|s, _, p| change(s, p.room, RoomChange::End));
+    r.add::<RoomEnd>(|s, _, p| {
+        s.desk.end(p.room, &p.closing)?;
+        Ok(Empty {})
+    });
     r.add::<RoomDelete>(|s, _, p| {
         s.rooms.delete_room(p.room)?;
         Ok(Empty {})

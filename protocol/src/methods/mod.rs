@@ -449,6 +449,7 @@ registry! {
         RoomDocParams,
         RoomDocResult,
         RoomMemberParams,
+        RoomEndParams,
         RoomAutoParams,
         RoomShowParams,
         RoomStatusMember,
