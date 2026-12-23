@@ -27,9 +27,11 @@ import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
-import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
+import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, roomOfId, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
 import { pageName, type Pages } from '../browser/names.ts'
+import { roomName, type Rooms } from '../rooms/names.ts'
+import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import './overlays.css'
@@ -109,6 +111,11 @@ function giveKeys(id: OverlayId): void {
   if (web !== null) {
     focus.off()
     return focusWebPage(web)
+  }
+  const room = roomOfId(id)
+  if (room !== null) {
+    focus.off()
+    return focusRoom(room)
   }
   const p = placementOf(id)
   if (p === null) return focus.take(id)
@@ -260,7 +267,8 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
 }
 
 /** The name of an overlay that is not a terminal's. */
-export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages): string {
+export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages, rooms: Rooms): string {
+  if ('room' in o) return roomName(rooms.get(o.room))
   return 'page' in o ? pageName(pages.get(o.page), o.page) : (views.get(o.placement)?.title ?? '')
 }
 
@@ -287,7 +295,7 @@ export function Overlays(): ReactNode {
   const { session, model, look } = useApp()
   const w = useWin()
   const { tab: shownTab } = useHere()
-  const { project, layout, tabs, views, pages, guest } = w
+  const { project, layout, tabs, views, pages, rooms, guest } = w
   const stack = useStack()
   const dialog = useRef<HTMLDialogElement>(null)
   /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
@@ -356,7 +364,7 @@ export function Overlays(): ReactNode {
       focus.onChange(() => {
         const s = state.stack
         // A view's page takes the keys by a click in it, not through the terminals' focus.
-        if (s.top !== null && (placementOf(s.top) !== null || pageOfId(s.top) !== null)) return
+        if (s.top !== null && (placementOf(s.top) !== null || pageOfId(s.top) !== null || roomOfId(s.top) !== null)) return
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
@@ -374,7 +382,8 @@ export function Overlays(): ReactNode {
   const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
   const topView = top && 'placement' in top ? top.placement : null
   const topPage = top && 'page' in top ? top.page : null
-  const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null)
+  const topRoom = top && 'room' in top ? top.room : null
+  const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null || topRoom !== null)
   /** The pages of the views in the stack, for Esc from core's own chrome. */
   const handles = useRef(new Map<number, FrameHandle>())
   const overlayViews = useMemo(() => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : [])), [layout.overlays])
@@ -406,7 +415,7 @@ export function Overlays(): ReactNode {
   const size = top ? sizeOf(top, model.settings?.overlaySize ?? 90) : 90
   const key = hideKey()
   const titleId = top ? `ovl-${overlayId(top)}-t` : undefined
-  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages)))
+  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages, rooms)))
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a modal dialog: a click on its backdrop hides it, and Esc must not close it
     <dialog
@@ -423,6 +432,12 @@ export function Overlays(): ReactNode {
       // Esc is the program's: the dialog never closes on it.
       onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => {
+        // Esc in a room closes its pane; in a menu or a question of the room's, only that.
+        if (e.key === 'Escape' && topRoom !== null && (e.target as Element).closest('dialog, [popover]') === e.currentTarget) {
+          e.preventDefault()
+          w.actions.hideRoom(topRoom)
+          return
+        }
         if (e.target !== e.currentTarget) return
         // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
         // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
@@ -517,6 +532,22 @@ export function Overlays(): ReactNode {
           />
           <div className="ob-body">
             <PagePlace page={topPage} />
+          </div>
+        </>
+      ) : null}
+      {open && top && topRoom !== null ? (
+        <>
+          {Array.from({ length: Math.min(under, 2) }, (_, i) => (
+            <span key={i} className="pile" aria-hidden="true" />
+          ))}
+          <RoomHeader
+            room={topRoom}
+            titleId={titleId}
+            onClose={() => stack.top !== null && state.closing.add(stack.top)}
+            extra={under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
+          />
+          <div className="ob-body">
+            <RoomPane key={topRoom} room={topRoom} titled={false} />
           </div>
         </>
       ) : null}

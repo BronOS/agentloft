@@ -902,8 +902,8 @@ pub trait Rooms: Send + Sync {
     fn delete_room(&self, _: RoomId) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }
-    /// Shows a room at `place`; none: where it is, or the right panel.
-    fn place_room(&self, _: RoomId, _place: Option<PagePlace>) -> Result<(), LayoutError> {
+    /// Shows a room at `place`; none: where it is, or the right panel. `by`: whose act it is.
+    fn place_room(&self, _: RoomId, _place: Option<PagePlace>, _by: Opener) -> Result<(), LayoutError> {
         Err(DomainError::NotFound.into())
     }
     fn hide_room(&self, _: RoomId) -> Result<(), LayoutError> {

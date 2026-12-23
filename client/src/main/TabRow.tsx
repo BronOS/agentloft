@@ -3,6 +3,7 @@
 // it asks once and closes every member. A right click opens the tab's menu. Dragging a tab reorders whole tabs and
 // nothing else: no drop makes a split or a group. A guest only looks: no ✕, no menus, no renaming, no dragging.
 
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import { keyOf } from '@agentloft/sdk/layout.ts'
 import type { TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
@@ -42,7 +43,7 @@ const SLOP = 4
 export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo) => boolean; onOverflow?: (over: boolean) => void }) {
   const { model } = useApp()
   const w = useWin()
-  const { project, layout, tabs, views, pages, guest, actions, view } = w
+  const { project, layout, tabs, views, pages, rooms, guest, actions, view } = w
   const here = useHere()
   const sel = useViewState(view)
   const [pending] = useState<Pending>(() => createPending())
@@ -166,13 +167,13 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
     if (!next || !project) return
     // The arrows show the tab and keep the keys in the row, to go on along it; Enter or a click gives them.
     const leaf = focusedPane(next, sel)
-    const at = typeof leaf === 'number' ? { terminal: leaf } : 'view' in leaf ? { view: leaf.view } : { web: leaf.page }
+    const at = typeof leaf === 'number' ? { terminal: leaf } : 'view' in leaf ? { view: leaf.view } : 'page' in leaf ? { web: leaf.page } : { room: leaf.room }
     navigate(guest ? { page: 'guest', ...at } : { page: 'main', project: project.id, ...at })
     document.getElementById(tabId(keyOf(next)))?.focus()
   }
 
   const close = (top: Top) =>
-    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : askGroup({ kind: 'close', node: top.id })
+    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : top.kind === 'room' ? actions.hideRoom(top.room) : askGroup({ kind: 'close', node: top.id })
   const menuTop = menu ? (byKey.get(menu.key) ?? null) : null
 
   return (
@@ -189,7 +190,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
         }}
       >
         {order.map((top, i) => {
-          const r = rowItem(top, { tabs, views, pages, view: sel }, needs)
+          const r = rowItem(top, { tabs, views, pages, rooms, view: sel }, needs)
           const key = r.key
           const selected = sel.selected === key
           const lone = top.kind === 'pane' ? tabs.get(top.terminal) : undefined
@@ -276,6 +277,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.also ?? ''}
                   </span>
                   {lone ? <IsoShield tab={lone} /> : null}
+                  {lone ? <RoomSign terminal={lone.terminal} /> : null}
                   {top.kind === 'view' && views.get(top.placement)?.badge ? (
                     <span className="al-badge al-quiet" aria-label={`${views.get(top.placement)?.badge} new`}>
                       {views.get(top.placement)?.badge}
@@ -290,7 +292,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   className="x"
                   tabIndex={-1}
                   aria-label={`Close ${r.text}`}
-                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : `Close all ${r.count} tabs: asks first`}
+                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : top.kind === 'room' ? 'Close (the room goes on)' : `Close all ${r.count} tabs: asks first`}
                   onClick={(e) => {
                     e.stopPropagation()
                     close(top)
@@ -339,6 +341,7 @@ function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean
   const more = guest ? '' : ' Right-click for more.'
   if (top.kind === 'view') return `${r.text}, a view from ${views.get(top.placement)?.pluginName ?? 'a plugin'}.${more}`
   if (top.kind === 'page') return `${r.text}, a page.${more}`
+  if (top.kind === 'room') return `${r.text}, a room.${more}`
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
   const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`

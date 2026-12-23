@@ -7,7 +7,7 @@ export type Route =
   | { page: 'open' }
   | { page: 'join' }
   /** `terminal`, `view` (a plugin view's placement) or `web` (a page of the Browser): the tab on show. */
-  | { page: 'main'; project?: string; terminal?: number; view?: number; web?: number }
+  | { page: 'main'; project?: string; terminal?: number; view?: number; web?: number; room?: number }
   /** `sub`: a page inside a section: `plugins/discover`, or the plugin a `plugin/<id>` page shows. */
   | { page: 'settings'; section?: string; sub?: string }
   | { page: 'guest'; terminal?: number; view?: number; web?: number }
@@ -43,7 +43,7 @@ export function parseRoute(pathname: string): Route {
       if (!project) return { page: 'main' }
       const n = idOf(id)
       if (n === undefined) return { page: 'main', project }
-      return t === 't' ? { page: 'main', project, terminal: n } : t === 'v' ? { page: 'main', project, view: n } : t === 'w' ? { page: 'main', project, web: n } : { page: 'main', project }
+      return t === 't' ? { page: 'main', project, terminal: n } : t === 'v' ? { page: 'main', project, view: n } : t === 'w' ? { page: 'main', project, web: n } : t === 'r' ? { page: 'main', project, room: n } : { page: 'main', project }
     }
     default:
       return { page: 'main' }
@@ -66,7 +66,7 @@ export function routePath(route: Route): string {
     case 'main': {
       if (!route.project) return '/'
       const p = `/p/${encodeURIComponent(route.project)}`
-      return route.terminal !== undefined ? `${p}/t/${route.terminal}` : route.view !== undefined ? `${p}/v/${route.view}` : route.web !== undefined ? `${p}/w/${route.web}` : p
+      return route.terminal !== undefined ? `${p}/t/${route.terminal}` : route.view !== undefined ? `${p}/v/${route.view}` : route.web !== undefined ? `${p}/w/${route.web}` : route.room !== undefined ? `${p}/r/${route.room}` : p
     }
   }
 }

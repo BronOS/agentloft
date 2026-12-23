@@ -41,10 +41,10 @@ describe('a plugin view’s tab', () => {
   const v = { placement: 6, plugin: 'dev.x.review', pluginName: 'Reviewer', view: 'review', place: 'tab', title: 'Review', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
   const views = new Map([[6, v]])
   it('is named by its title, else its plugin, and is one tab', () => {
-    expect(itemName({ kind: 'view', placement: 6 }, new Map(), views, new Map())).toBe('Review')
-    expect(itemName({ kind: 'view', placement: 6 }, new Map(), new Map([[6, { ...v, title: '' }]]), new Map())).toBe('Reviewer')
-    expect(itemName({ kind: 'view', placement: 9 }, new Map(), views, new Map())).toBe('View 9')
-    expect(rowItem({ kind: 'view', placement: 6 }, { tabs: new Map(), views, pages: new Map(), view: { selected: null, shown: {}, focused: null } })).toEqual({ key: 'v6', kind: 'view', text: 'Review', count: 1, needs: [] })
+    expect(itemName({ kind: 'view', placement: 6 }, new Map(), views, new Map(), new Map())).toBe('Review')
+    expect(itemName({ kind: 'view', placement: 6 }, new Map(), new Map([[6, { ...v, title: '' }]]), new Map(), new Map())).toBe('Reviewer')
+    expect(itemName({ kind: 'view', placement: 9 }, new Map(), views, new Map(), new Map())).toBe('View 9')
+    expect(rowItem({ kind: 'view', placement: 6 }, { tabs: new Map(), views, pages: new Map(), rooms: new Map(), view: { selected: null, shown: {}, focused: null } })).toEqual({ key: 'v6', kind: 'view', text: 'Review', count: 1, needs: [] })
   })
 
   it('a terminal closed beside a view in a split gives way to the view', () => {

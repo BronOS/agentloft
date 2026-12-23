@@ -53,6 +53,10 @@ export interface Actions {
   openPage(): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
+  /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
+  showRoom(room: number, place?: PagePlace): Promise<void>
+  /** Closes a room's pane; the room goes on. */
+  hideRoom(room: number): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -79,6 +83,8 @@ export interface ActionDeps {
   opened(terminal: number): void
   /** A page opened or moved here: shown where it is, with the keys. */
   openedPage(page: number): void
+  /** A room shown or moved here: shown where it is, with the keys. */
+  openedRoom(room: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
@@ -91,8 +97,8 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [],
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view or a page holds no terminal.
-  if (item.kind === 'view' || item.kind === 'page') return []
+  // A plugin view, a page or a room holds no terminal.
+  if (item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return []
   const find = (t: Top | Item): number[] | null => {
     if (isLone(t)) return null
     if (t.id === item.node) return panes(t)
@@ -310,7 +316,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p || item.kind === 'view' || item.kind === 'page') return
+      if (!p || item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })
@@ -346,6 +352,12 @@ export function createActions(d: ActionDeps): Actions {
     },
     closePage(page) {
       d.call('browser.close', { page }).catch(fail('The page was not closed.'))
+    },
+    async showRoom(room, place) {
+      await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))
+    },
+    hideRoom(room) {
+      d.call('room.hide', { room }).catch(fail('The room was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

@@ -214,16 +214,16 @@ fn a_room_goes_where_it_is_shown_and_closing_it_does_not_end_it() {
     let id = w.room();
     let place = |w: &World| layout::place_of(&w.d.layout(&w.p).unwrap().1, id);
     assert_eq!(place(&w), Some(layout::Place::Panel));
-    w.d.place_room(id, Some(PagePlace::Tab)).unwrap();
+    w.d.place_room(id, Some(PagePlace::Tab), Opener::Shell).unwrap();
     assert_eq!(place(&w), Some(layout::Place::Main));
-    w.d.place_room(id, None).unwrap();
+    w.d.place_room(id, None, Opener::Shell).unwrap();
     assert_eq!(place(&w), Some(layout::Place::Main), "shown where it is");
-    w.d.place_room(id, Some(PagePlace::Overlay)).unwrap();
+    w.d.place_room(id, Some(PagePlace::Overlay), Opener::Shell).unwrap();
     assert_eq!(place(&w), Some(layout::Place::Overlay));
     w.d.hide_room(id).unwrap();
     assert_eq!(place(&w), None);
     assert!(!w.d.room(id).unwrap().ended);
-    w.d.place_room(id, None).unwrap();
+    w.d.place_room(id, None, Opener::Shell).unwrap();
     assert_eq!(place(&w), Some(layout::Place::Panel));
 }
 

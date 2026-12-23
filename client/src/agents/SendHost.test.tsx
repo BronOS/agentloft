@@ -60,7 +60,7 @@ function rig(answers: Record<string, unknown> = {}, tabs: TabInfo[] = TABS, kind
       return v instanceof Error ? Promise.reject(v) : Promise.resolve(v ?? {})
     },
   }
-  const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], pages: [], actions: null } as never)
+  const model = fromSnapshot({ seq: 0, me: 'owner', projects: [project], tabs, layouts: [], settings: null, access: null, recent: null, plugins: null, views: [], pages: [], rooms: [], actions: null } as never)
   const value = { session, model, look: { theme: 'hearth', scheme: 'light' }, guest: false } as unknown as AppContext
   let ask: ((placement: number, plugin: string, a: { text?: string; typed?: string; to?: number }, signal?: AbortSignal) => Promise<unknown>) | null = null
   let split: SplitSend | null = null

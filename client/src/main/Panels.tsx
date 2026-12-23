@@ -22,10 +22,13 @@ import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, ViewItems } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, RoomItems, ViewItems } from './TabMenu.tsx'
 import { viewName } from './tabs.ts'
 import { PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
+import { roomName } from '../rooms/names.ts'
+import { RoomPane } from '../rooms/RoomPane.tsx'
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import { TabMarks } from './TabMarks.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
@@ -69,20 +72,23 @@ function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
   if (body?.contains(at)) return true
   const over = at.closest<HTMLElement>('.vframe')?.dataset
   if (!over || !on) return false
+  // A room is drawn in the panel itself.
   return on.page !== undefined ? over.page === String(on.page) : on.view !== undefined && over.placement === String(on.view)
 }
 
-/** A panel's tab: a docked terminal, a plugin view, or a page of the Browser. */
+/** A panel's tab: a docked terminal, a plugin view, a page of the Browser, or a room. */
 type DockTab =
-  | { key: string; tab: TabInfo; view?: undefined; page?: undefined }
-  | { key: string; tab?: undefined; view: number; page?: undefined }
-  | { key: string; tab?: undefined; view?: undefined; page: number }
+  | { key: string; tab: TabInfo; view?: undefined; page?: undefined; room?: undefined }
+  | { key: string; tab?: undefined; view: number; page?: undefined; room?: undefined }
+  | { key: string; tab?: undefined; view?: undefined; page: number; room?: undefined }
+  | { key: string; tab?: undefined; view?: undefined; page?: undefined; room: number }
 
 /** The terminals the window knows and the views docked on a side, in the layout's order. */
 function docked(layout: Layout, tabs: ReadonlyMap<number, TabInfo>, side: Zone): DockTab[] {
   return layout[side].flatMap((d): DockTab[] => {
     if ('placement' in d) return [{ key: `v${d.placement}`, view: d.placement }]
     if ('page' in d) return [{ key: `w${d.page}`, page: d.page }]
+    if ('room' in d) return [{ key: `r${d.room}`, room: d.room }]
     const t = tabs.get(d.terminal)
     return t ? [{ key: `t${d.terminal}`, tab: t }] : []
   })
@@ -176,7 +182,7 @@ export function Panels(): ReactNode {
 
 function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
   const { session, model, look } = useApp()
-  const { project, actions, view, views, pages } = useWin()
+  const { project, actions, view, views, pages, rooms } = useWin()
   const [pick, setPick] = useState<string | null>(null)
   // The program whose tab's menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
@@ -232,8 +238,12 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
               {programs.map((d) => {
                 if (!d.tab) {
                   const v = d.view === undefined ? undefined : views.get(d.view)
-                  const name = d.view === undefined ? pageName(pages.get(d.page), d.page) : viewName(v, d.view)
-                  const close = () => (d.view === undefined ? actions.closePage(d.page) : actions.closeView(d.view))
+                  const [name, what, closing, close, leaf] =
+                    d.view !== undefined
+                      ? ([viewName(v, d.view), `a view from ${v?.pluginName ?? 'a plugin'}`, 'Close the view', () => actions.closeView(d.view), { view: d.view }] as const)
+                      : d.page !== undefined
+                        ? ([pageName(pages.get(d.page), d.page), 'a page', 'Close the page', () => actions.closePage(d.page), { page: d.page }] as const)
+                        : ([roomName(rooms.get(d.room)), 'a room', 'Close, the room goes on', () => actions.hideRoom(d.room), { room: d.room }] as const)
                   return (
                     <span className="dtab" role="presentation" key={d.key}>
                       <button
@@ -241,7 +251,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                         className="ch-tab"
                         role="tab"
                         aria-selected={d === sel}
-                        title={`${name}, ${d.view === undefined ? 'a page' : `a view from ${v?.pluginName ?? 'a plugin'}`}. Right-click to move it.`}
+                        title={`${name}, ${what}. Right-click to move it.`}
                         onClick={() => show(d)}
                         onContextMenu={(e) => {
                           e.preventDefault()
@@ -258,12 +268,12 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                           }
                         }}
                       >
-                        <LeafMark leaf={d.view === undefined ? { page: d.page } : { view: d.view }} />
+                        <LeafMark leaf={leaf} />
                         {name}
                         {unseen.has(d.key) ? <span className="al-badge al-quiet">new</span> : null}
                         {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
                       </button>
-                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`Close the ${d.view === undefined ? 'page' : 'view'} (Delete)`} onClick={close}>
+                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`${closing} (Delete)`} onClick={close}>
                         <Icon name="close" />
                       </button>
                     </span>
@@ -296,6 +306,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                     >
                       <TabMarks tab={t} />
                       {t.title}
+                      <RoomSign terminal={t.terminal} />
                     </button>
                     <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>
                       <Icon name="close" />
@@ -310,6 +321,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           <PanelTabMenu side={side} tab={programs.find((d) => d.key === menu?.key)?.tab ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <ViewMenu placement={programs.find((d) => d.key === menu?.key)?.view ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <PageMenu page={programs.find((d) => d.key === menu?.key)?.page ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
+          <RoomMenu room={programs.find((d) => d.key === menu?.key)?.room ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel?.tab ? <FrameButtons tab={sel.tab} /> : null}
           <button
@@ -327,6 +339,8 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <ViewHost placement={sel.view} closable={false} />
           ) : sel?.page !== undefined ? (
             <PageHost page={sel.page} />
+          ) : sel?.room !== undefined ? (
+            <RoomPane key={sel.room} room={sel.room} />
           ) : sel?.tab ? (
             <>
               {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
@@ -466,6 +480,16 @@ function ViewMenu({ placement, at, onClose }: { placement: number | null; at: Me
   return (
     <ContextMenu at={placement === null ? null : at} label={`${placement === null ? '' : viewName(views.get(placement), placement)}: panel tab`} onClose={onClose}>
       {placement === null ? null : <ViewItems placement={placement} />}
+    </ContextMenu>
+  )
+}
+
+/** The menu of a room's panel tab. */
+function RoomMenu({ room, at, onClose }: { room: number | null; at: MenuAt | null; onClose: () => void }) {
+  const { rooms } = useWin()
+  return (
+    <ContextMenu at={room === null ? null : at} label={`${room === null ? '' : roomName(rooms.get(room))}: panel tab`} onClose={onClose}>
+      {room === null ? null : <RoomItems room={room} />}
     </ContextMenu>
   )
 }

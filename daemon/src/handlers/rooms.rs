@@ -49,8 +49,9 @@ pub fn register(r: &mut Router<State>) {
         s.rooms.delete_room(p.room)?;
         Ok(Empty {})
     });
-    r.add::<RoomShow>(|s, _, p| {
-        s.rooms.place_room(p.room, p.place).map_err(super::browser::layout_refused)?;
+    r.add::<RoomShow>(|s, c, p| {
+        let by = super::overlay::opener(&c.identity, c.connection);
+        s.rooms.place_room(p.room, p.place, by).map_err(super::browser::layout_refused)?;
         Ok(Empty {})
     });
     r.add::<RoomHide>(|s, _, p| {

@@ -21,7 +21,7 @@ export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): 
     let live = true
     const ask = () =>
       session.call('agents.queue', { terminal: tab.terminal }).then(
-        (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind === 'you' ? 'you' : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
+        (r) => live && setQueue(r.queued.map((q) => ({ send: q.send, from: q.from.kind !== 'plugin' ? q.from.kind : { plugin: q.from.plugin, name: q.from.name }, preview: q.preview }))),
         () => live && setQueue(null),
       )
     const off = session.onClient((c) => void (c && ask()))

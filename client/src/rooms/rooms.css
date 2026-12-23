@@ -1,0 +1,33 @@
+/* A room, from docs/ux/screens/room.html. */
+.room { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; background: var(--al-bg); }
+.room > .rhead { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px 14px; }
+.room > .rhead h2 { margin: 0; font-size: var(--al-text-l); font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room > .rhead .sp { flex: 1; }
+.room > .why { padding: 0 10px 8px; }
+.room .rmembers { padding: 0 4px 8px; max-height: 45%; overflow: auto; flex: none; }
+.room .rmembers .al-row { min-height: var(--al-row-h); height: auto; }
+.room .rmembers .al-row-actions { opacity: 1; }
+.room .rmembers .al-row-title small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
+.room .rmembers .al-row-meta { white-space: normal; }
+.room .rtabs { padding: 0 10px; flex: none; }
+/* Its own code keeps the place in sight (Safari has no scroll anchoring), so the browser's must not move it too. */
+.room .rlog { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 6px 14px 14px; display: flex; flex-direction: column; }
+.room .rlog ol { margin: 0; padding: 0; list-style: none; }
+.room .rlog li { padding: 10px 0; display: grid; gap: 3px; }
+.room .rlog li + li { border-top: 1px solid var(--al-border); }
+.room .rlog header { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.room .rlog header span { color: var(--al-fg-muted); min-width: 0; overflow-wrap: anywhere; }
+.room .rlog time { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.room .rlog p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; }
+.room .rlog .older { align-self: center; flex: none; }
+.room .rdocs { flex: 1; min-height: 0; overflow: auto; padding: 8px 4px; display: flex; flex-direction: column; }
+.room .rdocs h3 { margin: 0; padding: 10px 10px 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); }
+.room .rdocs button.al-row { width: 100%; height: auto; border: 0; background: none; text-align: left; font: inherit; }
+.room .rdocs pre { margin: 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--al-text-m)/1.5 var(--al-font-mono); }
+.room :is(.rlog, .rdocs):focus-visible { outline-offset: -2px; }
+.room .blank { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; color: var(--al-fg-muted); }
+.room .blank b { color: var(--al-fg); }
+.rsign { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--al-fg-muted); cursor: pointer; }
+.rsign:hover { color: var(--al-fg); }
+.rsign svg { width: 13px; height: 13px; }
+@container (min-width: 700px) { .room .rmembers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } }

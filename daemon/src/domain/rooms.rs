@@ -232,22 +232,21 @@ impl SqlDomains {
     }
 
     /// The project's layout with the room's pane taken out (`None`) or put at a place.
-    fn put_room(&self, id: RoomId, project: &ProjectId, place: Option<PagePlace>) -> Result<(), LayoutError> {
+    fn put_room(&self, id: RoomId, project: &ProjectId, place: Option<(PagePlace, Opener)>) -> Result<(), LayoutError> {
         let before = self.read().layouts.get(project).map(|k| k.layout.clone()).unwrap_or_default();
         let shows = Docked::Room { room: id };
         let mint = &mut layouts::new_node;
         let after = match place {
             None => layout::remove(&before, id),
-            Some(PagePlace::Panel) => {
+            Some((PagePlace::Panel, _)) => {
                 layout::insert(&before, shows, &MoveTo::Dock { zone: Zone::Right, before: None }, mint)
                     .map_err(LayoutError::Refused)?
             }
-            Some(PagePlace::Tab) => {
+            Some((PagePlace::Tab, _)) => {
                 layout::insert(&before, shows, &MoveTo::Tab { before: None }, mint).map_err(LayoutError::Refused)?
             }
-            Some(PagePlace::Overlay) => {
-                layout::push_overlay(&before, Overlay { shows, size: None, opener: Opener::Shell })
-                    .map_err(LayoutError::Refused)?
+            Some((PagePlace::Overlay, opener)) => {
+                layout::push_overlay(&before, Overlay { shows, size: None, opener }).map_err(LayoutError::Refused)?
             }
         };
         if after == before {
@@ -318,7 +317,7 @@ impl Rooms for SqlDomains {
         self.write().next_room = u64::from(id.0) + 1;
         self.room_kept(id, room);
         // Shown quietly in the right panel; a full panel only means the person opens it from a member's tab.
-        let _ = self.put_room(id, project, Some(PagePlace::Panel));
+        let _ = self.put_room(id, project, Some((PagePlace::Panel, Opener::Plugin { plugin: plugin.clone() })));
         Ok(id)
     }
 
@@ -544,7 +543,7 @@ impl Rooms for SqlDomains {
         self.drop_room(id, &room.project)
     }
 
-    fn place_room(&self, id: RoomId, place: Option<PagePlace>) -> Result<(), LayoutError> {
+    fn place_room(&self, id: RoomId, place: Option<PagePlace>, by: Opener) -> Result<(), LayoutError> {
         let _emit = self.emitting();
         let project = self.room_copy(id)?.project;
         let now = {
@@ -556,7 +555,7 @@ impl Rooms for SqlDomains {
             (None, Some(_)) => Ok(()),
             (place, _) => {
                 let place = place.unwrap_or(PagePlace::Panel);
-                self.put_room(id, &project, Some(place))
+                self.put_room(id, &project, Some((place, by)))
             }
         }
     }

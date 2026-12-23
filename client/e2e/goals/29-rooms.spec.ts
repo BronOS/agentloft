@@ -1,0 +1,204 @@
+// Goal 29: rooms. A plugin makes a room and its agents talk in it with `aloft room`; the person sees it open beside
+// their terminal without losing the keyboard, reads the messages and documents as plain text, and holds the brakes:
+// pause, resume, remove, end, delete, and a limit on deliveries nobody watched. It moves like a page. A guest sees
+// nothing of it.
+
+import AxeBuilder from '@axe-core/playwright'
+import type { Client } from '@agentloft/sdk/client.ts'
+import type { ProjectId, RoomInfo, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import type { Locator, Page } from '@playwright/test'
+import type { Daemon } from '../fixture.ts'
+import { joinAsGuest } from '../pages.ts'
+import { installAgentPlugins, typeLine, untilStatus } from './agent-helpers.ts'
+import { expect, fileText, sync, test } from './helpers.ts'
+import { catTo, freshProject, menu, open, overlay, rightPanel, topTab } from './layout-helpers.ts'
+import { copyPlugin, linkAndApprove, pluginDaemon, probe, showProject, signInTrusted } from './plugin-helpers.ts'
+
+let daemon: Daemon
+let owner: Client
+let project: ProjectId
+let lead: TerminalId
+let tester: TerminalId
+let id: number
+
+/** One `ctx.rooms` call of QA's plugin. */
+async function rooms(method: string, ...args: unknown[]) {
+  const r = (await probe(owner, project, [method, JSON.stringify(args)], { name: 'qa-rooms' })) as unknown as { ok: boolean; value: never; error?: unknown }
+  expect(r.ok, JSON.stringify(r)).toBe(true)
+  return r.value as unknown
+}
+
+/** `aloft room …`, run by the agent in `terminal` in its own tab. */
+async function say(terminal: TerminalId, args: string) {
+  await untilStatus(owner, terminal, 'waiting')
+  await typeLine(owner, terminal, `run aloft room ${args}`)
+  await untilStatus(owner, terminal, 'waiting')
+}
+
+const info = async (): Promise<RoomInfo | undefined> => (await sync(owner)).rooms.find((r) => r.id === id)
+const room = (page: Page): Locator => page.getByRole('region', { name: 'Room Retries' })
+const SHOTS = process.env.ROOM_SHOTS
+const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: `${SHOTS}/${name}.png` })))
+const row = (page: Page, name: string): Locator => room(page).getByRole('list', { name: 'Members' }).getByRole('listitem').filter({ hasText: name })
+const log = (page: Page): Locator => room(page).getByRole('tabpanel')
+
+test.beforeAll(async () => {
+  daemon = await pluginDaemon()
+  owner = await daemon.trusted()
+  project = (await freshProject(daemon, owner, 'harbor', 0)).project
+  await installAgentPlugins(daemon, [project])
+  await linkAndApprove(daemon, copyPlugin(daemon, 'test.rooms'), [project])
+})
+test.afterAll(() => daemon?.stop())
+test.beforeEach(async ({ context, page }) => {
+  await open(owner, project, 'keys', { launch: catTo(`${daemon.home}/keys`) })
+  await signInTrusted(context, page, daemon)
+  await showProject(page, daemon, project)
+  await topTab(page, 'keys').click()
+  await page.getByRole('main').locator('.xterm').first().click()
+  await page.keyboard.type('one')
+  id = (await rooms('create', 'Retries')) as number
+  lead = (await rooms('open', id, { agent: 'qa', name: 'lead', coordinator: true })) as TerminalId
+  tester = (await rooms('open', id, { agent: 'qa', name: 'tester' })) as TerminalId
+  await untilStatus(owner, lead, 'waiting')
+  await untilStatus(owner, tester, 'waiting')
+})
+test.afterEach(async () => {
+  if ((await info())?.ended === false) await owner.call('room.end', { room: id })
+  if (await info()) await owner.call('room.delete', { room: id })
+  for (const t of (await sync(owner)).tabs) await owner.call('terminal.close', { terminal: t.terminal })
+  await owner.call('settings.set', { key: 'roomPauseAfter', value: 100 })
+})
+
+test('it opens beside the terminal, the typing stays there, and what the agents say is plain text', async ({ page }) => {
+  await expect(rightPanel(page).getByRole('tab', { name: /Retries/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.type('two')
+  await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('onetwo')
+  await expect(row(page, 'lead')).toContainText('coordinator')
+  await say(lead, `send tester '<b id=evil>look</b> at retry.rs'`)
+  await expect(log(page).getByText('<b id=evil>look</b> at retry.rs')).toBeVisible()
+  await expect(page.locator('#evil')).toHaveCount(0)
+  // Told by one line, not read yet; the tab carries the count, and the row has the way to say it again.
+  await expect(row(page, 'tester')).toContainText('1 unread: told, not read yet')
+  await expect(topTab(page, 'tester').or(page.getByRole('tab').filter({ has: page.getByRole('img', { name: 'in the room Retries, 1 unread' }) })).first()).toBeVisible()
+  await expect(row(page, 'tester').getByRole('button', { name: 'Deliver now' })).toBeVisible()
+  await shot(page, 'told')
+  await say(tester, 'read')
+  await expect(row(page, 'tester')).not.toContainText('unread')
+  // Documents, read in place.
+  await say(lead, `doc put shared/plan.md 'step one'`)
+  await room(page).getByRole('tab', { name: 'Documents' }).click()
+  await room(page).getByRole('button', { name: 'plan.md' }).click()
+  await expect(room(page).getByText('step one')).toBeVisible()
+  await say(lead, `doc put shared/plan.md 'step two'`)
+  await expect(room(page).getByText('step two')).toBeVisible()
+  await shot(page, 'doc')
+  await room(page).getByRole('button', { name: 'All documents' }).click()
+  // The tabs answer the arrow keys.
+  await room(page).getByRole('tab', { name: 'Documents' }).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(room(page).getByRole('tab', { name: 'Messages' })).toBeFocused()
+  await expect(log(page).getByText('look')).toBeVisible()
+  const found = await new AxeBuilder({ page }).include('.room').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
+})
+
+test('the person pauses, resumes, removes, ends and deletes', async ({ page }) => {
+  await room(page).getByRole('button', { name: 'Pause' }).click()
+  await expect(room(page).getByText('You paused this room')).toBeVisible()
+  await say(lead, 'send tester again')
+  await expect(row(page, 'tester')).toContainText('1 unread')
+  await expect(row(page, 'tester')).not.toContainText('told')
+  await room(page).getByRole('button', { name: 'Resume' }).click()
+  await expect(row(page, 'tester')).toContainText('told, not read yet')
+  // Automatic delivery off for one member.
+  await say(tester, 'read')
+  await row(page, 'tester').getByRole('button', { name: 'tester: more' }).click()
+  await menu(page).getByRole('menuitemcheckbox', { name: 'Deliver automatically' }).click()
+  await expect(row(page, 'tester')).toContainText('automatic delivery is off')
+  await say(lead, 'send tester third')
+  await expect(row(page, 'tester')).toContainText('you turned automatic delivery off')
+  await row(page, 'tester').getByRole('button', { name: 'Deliver now' }).click()
+  await expect(row(page, 'tester')).toContainText('told, not read yet')
+  await row(page, 'tester').getByRole('button', { name: 'tester: more' }).click()
+  await menu(page).getByRole('menuitem', { name: 'Remove from the room…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(row(page, 'tester')).toHaveCount(0)
+  expect((await sync(owner)).tabs.some((t) => t.terminal === tester)).toBe(true)
+  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await menu(page).getByRole('menuitem', { name: 'End this room…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'End room' }).click()
+  await expect(room(page).getByText('This room has ended')).toBeVisible()
+  await expect(log(page).getByText('third')).toBeVisible()
+  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await menu(page).getByRole('menuitem', { name: 'Delete this room…' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await expect(room(page)).toHaveCount(0)
+  expect(await info()).toBeUndefined()
+})
+
+test('it pauses by itself at the limit, says why, and leads to the setting', async ({ page }) => {
+  await owner.call('settings.set', { key: 'roomPauseAfter', value: 1 })
+  await say(lead, 'send tester first')
+  await expect(room(page).getByText('Paused after 1 delivery without you')).toBeVisible()
+  await shot(page, 'limit')
+  await room(page).getByRole('button', { name: 'Change the limit' }).click()
+  const n = page.getByLabel('Deliveries before it pauses')
+  await expect(n).toHaveValue('1')
+  await n.fill('40')
+  await n.press('Enter')
+  await expect.poll(async () => (await sync(owner)).settings?.roomPauseAfter).toBe(40)
+  await page.getByRole('switch', { name: 'Pause a room that runs without you' }).click()
+  await expect(page.getByText('Rooms no longer stop by themselves')).toBeVisible()
+  await shot(page, 'settings')
+})
+
+test('it moves to a tab and an overlay, closes without ending, and opens again from a member’s tab', async ({ page }) => {
+  await say(lead, 'send tester hello')
+  await shot(page, 'hello')
+  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await menu(page).getByRole('menuitem', { name: 'Move to a tab' }).click()
+  await expect(page.getByRole('tab', { name: 'Retries', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('main').getByText('hello')).toBeVisible()
+  await shot(page, 'tab')
+  const [card, pane] = [await page.getByRole('main').boundingBox(), await room(page).boundingBox()]
+  expect(pane!.width).toBeGreaterThan(card!.width - 4)
+  await expect(page).toHaveURL(new RegExp(`/r/${id}$`))
+  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await menu(page).getByRole('menuitem', { name: 'Move to an overlay' }).click()
+  await expect(overlay(page, 'Retries').getByText('hello')).toBeVisible()
+  await page.waitForTimeout(SHOTS ? 500 : 0)
+  await shot(page, 'overlay')
+  await expect(log(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(room(page)).toHaveCount(0)
+  expect((await info())?.ended).toBe(false)
+  await page.getByRole('img', { name: /in the room Retries/ }).first().click()
+  await expect(rightPanel(page).getByText('hello')).toBeVisible()
+  // A reload draws it again where it was.
+  await page.reload()
+  await expect(rightPanel(page).getByText('hello')).toBeVisible()
+})
+
+test('a restart pauses it and keeps what was unread; a guest sees nothing of it', async ({ browser }) => {
+  await say(lead, 'send tester kept')
+  const invite = await owner.call('access.invite', { project, name: 'Ann', scope: 'all', tabs: [], expires: 'hour' })
+  const guest = await browser.newContext()
+  const g = await joinAsGuest(guest, invite.link)
+  await expect(g.getByRole('tab').first()).toBeVisible()
+  await expect(g.getByText('Retries')).toHaveCount(0)
+  await expect(g.getByRole('img', { name: /in the room/ })).toHaveCount(0)
+  await guest.close()
+  await daemon.restart()
+  owner = await daemon.trusted()
+  // The daemon writes a new local token at each start: a new window signs in with it.
+  const again = await browser.newContext()
+  const page = await again.newPage()
+  await signInTrusted(again, page, daemon)
+  await showProject(page, daemon, project)
+  await shot(page, 'restart')
+  await expect(room(page).getByText('Paused because agentloft restarted')).toBeVisible({ timeout: 20_000 })
+  await expect(row(page, 'tester')).toContainText('1 unread')
+  await expect(log(page).getByText('kept')).toBeVisible()
+  await again.close()
+})
