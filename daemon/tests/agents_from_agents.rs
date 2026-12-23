@@ -139,3 +139,38 @@ async fn an_agent_opens_another_sends_to_it_and_waits_for_its_reply() {
     let out = agent_runs(&d, first, &format!("wait {second} --timeout 1"), &folder.0.join("long2.txt")).await;
     assert!(!out.contains("one wait at a time"), "the slot was freed: {out}");
 }
+
+/// `aloft agent open --room` leaves the place to the person: by default the new agent joins its opener's tab as a
+/// group named after the room.
+#[tokio::test]
+async fn an_agent_opened_into_a_room_goes_where_the_person_chose() {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled").canonicalize().unwrap();
+    let (folder, d, mut owner, project) = with_adapter_knobs("agents-room", json!({"bundledRoots": [bundled]})).await;
+    let staged = owner.call("plugin.stage", json!({"source": {"kind": "bundled", "id": "agentloft.agents"}})).await;
+    let approved = owner.call("plugin.approve", json!({"stage": staged["result"]["stage"], "enableIn": project})).await;
+    assert!(approved.get("result").is_some(), "{staged}\n{approved}");
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 100, "rows": 30});
+    let lead = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
+
+    let out = agent_runs(&d, lead, "room Retries", &folder.0.join("room.txt")).await;
+    let join = out.lines().find_map(|l| l.strip_prefix("aloft room join ")).unwrap_or_else(|| panic!("{out}"));
+    let file = folder.0.join("join.txt");
+    let f = file.display();
+    tab_when(&d, lead, |t| t["agent"]["status"] == "waiting").await;
+    type_line(&d, lead, &format!("run aloft room join {join} > '{f}' 2>&1; echo \"EXIT $?\" >> '{f}'")).await;
+    let joined = written(&d, &file).await;
+    assert!(joined.contains("EXIT 0"), "{joined}");
+
+    let main = |state: &Value| state["result"]["layouts"][0]["layout"]["main"].clone();
+    let out = agent_runs(&d, lead, "open qa --room --name one", &folder.0.join("one.txt")).await;
+    assert!(out.contains("EXIT 0"), "{out}");
+    let group = main(&owner.call("state.sync", json!({})).await);
+    assert_eq!((&group[0]["kind"], &group[0]["name"]), (&json!("group"), &json!("Retries")), "{group}");
+    assert_eq!(group[0]["members"].as_array().map(Vec::len), Some(2), "{group}");
+
+    owner.call("settings.set", json!({"key": "roomMemberPlace", "value": "tab"})).await;
+    let out = agent_runs(&d, lead, "open qa --room --name two", &folder.0.join("two.txt")).await;
+    assert!(out.contains("EXIT 0"), "{out}");
+    let tabs = main(&owner.call("state.sync", json!({})).await);
+    assert_eq!(tabs[1]["kind"], "pane", "{tabs}");
+}

@@ -1,6 +1,7 @@
+import { closeIn, panelList, showIn, shownIn } from './goals/layout-helpers.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
@@ -53,8 +54,8 @@ test('hiding a panel keeps its programs', async ({ page }) => {
 
   // A program in it: the panel is shown at the start.
   await expect(bottom).toBeVisible()
-  await expect(bottom.getByRole('tab', { name: 'logs' })).toHaveAttribute('aria-selected', 'true')
-  await bottom.getByRole('tab', { name: 'logs' }).click()
+  await expect(shownIn(bottom)).toContainText('logs')
+  await showIn(bottom, 'logs')
   await expect(keys(bottom)).toBeFocused()
   await page.keyboard.type('echo kept-$((6*7))')
   await page.keyboard.press('Enter')
@@ -70,7 +71,7 @@ test('hiding a panel keeps its programs', async ({ page }) => {
   await expect(bottom).toContainText('kept-42')
 
   // ✕ on its tab ends it, and the panel says what can go there.
-  await closeX(bottom, 'logs')
+  await closeIn(bottom, 'logs')
   await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
   await expect(bottom.getByRole('button', { name: 'Open here…' })).toBeVisible()
   await expect.poll(async () => (await state()).tabs.some((t) => t.terminal === logs)).toBe(false)
@@ -94,7 +95,7 @@ test('a panel with programs is shown when the window opens, until the person hid
   await expect(button).toHaveAttribute('aria-pressed', 'false')
   await expect(bottom).toBeHidden()
   await button.click()
-  await expect(bottom.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(bottom)).toContainText('kept')
 })
 
 test('a panel with no programs stays closed on a fresh page', async ({ page }) => {
@@ -118,11 +119,11 @@ test('a misplaced terminal is told once', async ({ page }) => {
   await page.goto(`${daemon.url}/p/${project}`)
   await expect(told).toHaveCount(1)
   await expect(told).toContainText('lost')
-  await expect(page.getByRole('region', { name: 'Bottom panel' }).getByRole('tab', { name: /lost/ })).toBeVisible()
+  await expect((await panelList(page.getByRole('region', { name: 'Bottom panel' }))).getByRole('menuitemradio', { name: /lost/ })).toBeVisible()
 
   // Again in this browser: the same terminals are not told twice. The button shows them, so the layout is in.
   await page.reload()
-  await expect(page.getByRole('region', { name: 'Bottom panel' }).getByRole('tab', { name: /lost/ })).toBeVisible()
+  await expect((await panelList(page.getByRole('region', { name: 'Bottom panel' }))).getByRole('menuitemradio', { name: /lost/ })).toBeVisible()
   await expect(told).toHaveCount(0)
 })
 
@@ -192,17 +193,17 @@ test('closing a docked program gives the keys back', async ({ page }) => {
   await expect(bottom).toBeVisible()
 
   // Closed here while it has the keys: they go back to the tab on show.
-  await bottom.getByRole('tab', { name: 'mine' }).click()
+  await showIn(bottom, 'mine')
   await expect(keys(bottom)).toBeFocused()
-  await closeX(bottom, 'mine')
-  await expect(bottom.getByRole('tab', { name: 'mine' })).toHaveCount(0)
+  await closeIn(bottom, 'mine')
+  await expect(shownIn(bottom).filter({ hasText: 'mine' })).toHaveCount(0)
   await expect(keys(centre)).toBeFocused()
   await page.keyboard.type('echo back-$((6*7))')
   await page.keyboard.press('Enter')
   await expect(centre).toContainText('back-42')
 
   // Closed from elsewhere while it has the keys: they stay off until a click.
-  await bottom.getByRole('tab', { name: 'theirs' }).click()
+  await showIn(bottom, 'theirs')
   await expect(keys(bottom)).toBeFocused()
   await owner.call('terminal.close', { terminal: theirs })
   await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
@@ -230,7 +231,7 @@ test('a failed docked program says its code', async ({ page }) => {
   const toasts = page.getByRole('status')
   /** The person ends a job: Enter in it. */
   const end = async (title: string) => {
-    await bottom.getByRole('tab', { name: title }).click()
+    await showIn(bottom, title)
     await expect(keys(bottom)).toBeFocused()
     await page.keyboard.press('Enter')
   }
@@ -263,7 +264,7 @@ test('a program opened into the bottom panel is not drawn in the centre, one ope
   // Opened from the panel's Open here: the panel shows it; the centre and the address stay on the tab before.
   await bottom.getByRole('button', { name: 'Open here…' }).click()
   await page.getByRole('menuitem', { name: /^inpanel/ }).click()
-  await expect(bottom.getByRole('tab', { name: 'inpanel' })).toBeVisible()
+  await expect(shownIn(bottom)).toContainText('inpanel')
   await expect(centre).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
 
@@ -288,18 +289,18 @@ test('a program opened into the bottom panel becomes the one shown, and opens th
 
   // The panel is closed: opening one opens it, with that one shown.
   await plus('pone')
-  await expect(bottom.getByRole('tab', { name: /pone|sleep/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(shownIn(bottom)).toContainText(/pone|sleep/)
   // Another one: it is the one shown now.
   await plus('ptwo')
-  await expect(bottom.getByRole('tab', { name: /ptwo|cat/ })).toHaveAttribute('aria-selected', 'true')
-  await expect(bottom.getByRole('tab', { name: /pone|sleep/ })).toHaveAttribute('aria-selected', 'false')
+  await expect(shownIn(bottom)).toContainText(/ptwo|cat/)
+  await expect((await panelList(bottom)).getByRole('menuitemradio', { name: /pone|sleep/ })).toHaveAttribute('aria-checked', 'false')
 })
 
 test('a program in a panel has a menu on its tab: right click, Shift+F10 and the menu key', async ({ page }) => {
   const logs = await shell('logs')
   await dock(logs)
   const { bottom } = await open(page)
-  const tab = bottom.getByRole('tab', { name: 'logs' })
+  const tab = shownIn(bottom).filter({ hasText: 'logs' })
 
   // Right click: back to the tab row, or to another panel; no move to the panel it is in.
   await tab.click({ button: 'right' })
@@ -312,15 +313,15 @@ test('a program in a panel has a menu on its tab: right click, Shift+F10 and the
   // The keys open it too, on the right panel's tab; Esc gives the focus back to the tab.
   const right = page.getByRole('complementary', { name: 'Right panel' })
   for (const key of ['Shift+F10', 'ContextMenu']) {
-    await right.getByRole('tab', { name: 'logs' }).focus()
+    await shownIn(right).filter({ hasText: 'logs' }).focus()
     await page.keyboard.press(key)
     await expect(page.getByRole('menu', { name: 'logs: panel tab' }).getByRole('menuitem', { name: 'Move to tabs' })).toBeFocused()
     await page.keyboard.press('Escape')
-    await expect(right.getByRole('tab', { name: 'logs' })).toBeFocused()
+    await expect(shownIn(right).filter({ hasText: 'logs' })).toBeFocused()
   }
 
   // Move to tabs: the program is a tab of the row again, and leaves the panel.
-  await right.getByRole('tab', { name: 'logs' }).click({ button: 'right' })
+  await shownIn(right).filter({ hasText: 'logs' }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to tabs' }).click()
   await expect.poll(() => docked('right')).toEqual([])
   await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
@@ -397,20 +398,20 @@ test('a tab moves to the left panel from its menu, between the panels, and back 
   // From the tab row: the left panel opens and shows it; the row no longer has it.
   await row(page).getByRole('tab', { name: 'side' }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to the left panel' }).click()
-  await expect(left.getByRole('tab', { name: 'side' })).toHaveAttribute('aria-selected', 'true')
+  await expect(shownIn(left)).toContainText('side')
   await expect(page.getByRole('button', { name: 'Left panel', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(row(page).getByRole('tab', { name: 'side' })).toHaveCount(0)
   await expect.poll(() => docked('left')).toEqual([side])
 
   // Its panel tab's menu: the other panels and the row, not the left panel it is in.
   const menuOf = async (where: typeof left) => {
-    await where.getByRole('tab', { name: 'side' }).click({ button: 'right' })
+    await shownIn(where).filter({ hasText: 'side' }).click({ button: 'right' })
     return page.getByRole('menu', { name: 'side: panel tab' })
   }
   let menu = await menuOf(left)
   await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the bottom panel', 'Move to the right panel', 'Close'])
   await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
-  await expect(right.getByRole('tab', { name: 'side' })).toBeVisible()
+  await expect(shownIn(right)).toContainText('side')
   await expect(left.getByText('The left panel is empty')).toBeVisible()
   await expect.poll(() => docked('left')).toEqual([])
   await expect.poll(() => docked('right')).toEqual([side])
@@ -418,7 +419,7 @@ test('a tab moves to the left panel from its menu, between the panels, and back 
   // And back from the right to the left.
   menu = await menuOf(right)
   await menu.getByRole('menuitem', { name: 'Move to the left panel' }).click()
-  await expect(left.getByRole('tab', { name: 'side' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('side')
   await expect.poll(() => docked('left')).toEqual([side])
 
   // Move to tabs: a tab of the row again, and gone from the panel.
@@ -435,7 +436,7 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   const left = leftPanel(page)
   const button = page.getByRole('button', { name: 'Left panel', exact: true })
   const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('kept')
   await expect(button).toHaveAttribute('aria-pressed', 'true')
 
   // Dragged wider.
@@ -451,7 +452,7 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
 
   // A reload: shown again, at that size.
   await page.reload()
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('kept')
   await expect(splitter).toHaveAttribute('aria-valuenow', size)
   await expect.poll(async () => Math.round((await left.boundingBox())!.width)).toBe(Math.round(width))
 
@@ -464,7 +465,7 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   await expect(button).toHaveAccessibleDescription(/kept running in it/)
   await expect(left).toHaveCount(0)
   await button.click()
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('kept')
   await expect(splitter).toHaveAttribute('aria-valuenow', size)
 })
 
@@ -473,7 +474,7 @@ test('after a daemon restart the program is still on the left and the panel show
   await dock(kept, 'left')
   await open(page)
   const left = leftPanel(page)
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('kept')
 
   await daemon.restart()
   owner = await daemon.owner()
@@ -481,8 +482,8 @@ test('after a daemon restart the program is still on the left and the panel show
 
   // The open page draws it again once it is back.
   await expect(page.getByText('Reconnecting to agentloft…')).toBeHidden({ timeout: 20_000 })
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
-  await left.getByRole('tab', { name: 'kept' }).click()
+  await expect(shownIn(left)).toContainText('kept')
+  await showIn(left, 'kept')
   await expect(left.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
   await page.keyboard.type('echo left-$((6*7))')
   await page.keyboard.press('Enter')
@@ -490,7 +491,7 @@ test('after a daemon restart the program is still on the left and the panel show
 
   // A page opened now shows it too.
   await page.goto(`${daemon.url}/p/${project}/t/${first}`)
-  await expect(left.getByRole('tab', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(left)).toContainText('kept')
   await expect(row(page).getByRole('tab', { name: 'kept' })).toHaveCount(0)
 })
 
@@ -503,7 +504,7 @@ test('the left, right and bottom panels at once do not overlap each other or the
   const right = page.getByRole('complementary', { name: 'Right panel' })
   const centre = page.getByRole('main', { name: 't1' })
   for (const [panel, name] of [[left, 'on-left'], [right, 'on-right'], [bottom, 'below']] as const)
-    await expect(panel.getByRole('tab', { name })).toBeVisible()
+    await expect(shownIn(panel)).toContainText(name)
 
   const boxes = async () => {
     const [l, c, r, b] = await Promise.all([left, centre, right, bottom].map(async (x) => (await x.boundingBox())!))
@@ -539,8 +540,57 @@ test('the left, right and bottom panels at once do not overlap each other or the
   await check()
 })
 
-/** Clicks the ✕ on a panel tab: a pointer control only (hidden from assistive technology, which closes with Delete on
- * the tab or its menu), so it is found beside the tab, not by role. */
-async function closeX(panel: Locator, tab: string) {
-  await panel.locator('.dtab', { has: panel.page().getByRole('tab', { name: tab }) }).locator('button.x').click()
-}
+test('a panel names one thing and lists all of it, however many and however narrow', async ({ page }) => {
+  const ids: number[] = []
+  for (let i = 1; i <= 9; i++) {
+    ids.push(await shell(`a rather long name ${i}`))
+    await dock(ids.at(-1)!, 'right')
+  }
+  await open(page)
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  const name = shownIn(right)
+  await expect(name).toContainText('1 of 9')
+  await expect(right.getByRole('tab')).toHaveCount(0)
+
+  // The keys: Enter opens it on the first row, Esc gives the focus back; a pick shows it and it gets the keys.
+  await name.focus()
+  await page.keyboard.press('Enter')
+  await expect(right.getByRole('menuitemradio').first()).toBeFocused()
+  await expect(right.getByRole('menuitemradio')).toHaveCount(9)
+  const shots = process.env.ROOM_SHOTS
+  await expect(right.locator('.rx').last()).toHaveCSS('opacity', '1')
+  if (shots) await page.waitForTimeout(300)
+  if (shots) await page.screenshot({ path: `${shots}/list.png` })
+  await page.keyboard.press('Escape')
+  await expect(name).toBeFocused()
+  await expect(right.getByRole('menuitemradio')).toHaveCount(0)
+  await showIn(right, /name 7/)
+  await expect(name).toContainText('7 of 9')
+  await expect(right.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  await page.keyboard.type('echo seven-$((6*7))')
+  await page.keyboard.press('Enter')
+  await expect(right).toContainText('seven-42')
+
+  // A row's ✕ closes that one alone, and the one on show stays.
+  await closeIn(right, 'a rather long name 2')
+  await expect.poll(() => docked('right')).toEqual(ids.filter((_, i) => i !== 1))
+  await expect(name).toContainText('name 7')
+  await expect(name).toContainText('6 of 8')
+  await expect(right.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+
+  // At its narrowest the name gives way, and nothing leaves the panel.
+  const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  await splitter.focus()
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '90')
+  const box = (await right.boundingBox())!
+  const hide = right.getByRole('button', { name: 'Hide the right panel' })
+  const arrow = (await name.locator('svg').last().boundingBox())!
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual((await hide.boundingBox())!.x)
+  for (const b of [name, hide]) {
+    const at = (await b.boundingBox())!
+    expect(at.x).toBeGreaterThanOrEqual(box.x)
+    expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width)
+  }
+  if (shots) await page.screenshot({ path: `${shots}/narrow.png` })
+})

@@ -11,7 +11,7 @@ import './agents.css'
 /** A text waiting for the agent, as the owner's queue lists it. */
 export interface QueuedText {
   send: string
-  from: { plugin: string; name: string } | 'you'
+  from: { plugin: string; name: string } | 'you' | 'room'
   preview: string
 }
 
@@ -164,7 +164,7 @@ function queued(p: AgentNotesProps): Note | null {
       <>
         {(p.queue ?? []).map((q) => (
           <span key={q.send} className="q">
-            From {q.from === 'you' ? 'you' : q.from.name}: “{q.preview}”
+            From {q.from === 'you' ? 'you' : q.from === 'room' ? 'its room' : q.from.name}: “{q.preview}”
           </span>
         ))}
         They go in one at a time, each when it waits for you.

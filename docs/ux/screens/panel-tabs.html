@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel tabs — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* What a side panel's header looks like with one thing open, a few, or many. Two directions, of which
+   B was picked on 2026-12-23; the headings and the
+   captions are the reviewer's, not the app's. */
+.pg { padding: 20px 24px 40px; background: var(--al-bg-bar); min-height: calc(100vh - var(--review-h)); }
+.dir { margin-bottom: 34px; }
+.dir > h2 { margin: 0; font-size: var(--al-text-l); font-weight: 650; }
+.dir > p { margin: 4px 0 14px; max-width: 76ch; color: var(--al-fg-muted); }
+.trio { display: flex; flex-wrap: wrap; gap: 20px; }
+.trio figure { margin: 0; }
+.trio figcaption { padding: 0 2px 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.panel { width: 372px; height: 372px; min-width: 200px; max-width: 760px; resize: horizontal; display: flex; flex-direction: column; overflow: hidden; background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); }
+.ph { flex: none; display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 6px; border-bottom: 1px solid var(--al-border); }
+.grow { flex: 1; }
+
+/* A: tabs, with the ✕ inside, as in the row at the top of the window. */
+.tabs { flex: 0 1 auto; min-width: 0; display: flex; gap: 2px; overflow: clip; overflow-clip-margin: 2px; }
+.t { position: relative; flex: 0 1 auto; min-width: 84px; max-width: 180px; display: flex; align-items: center; border-radius: var(--al-radius-m); }
+.t.on { flex: none; background: var(--al-surface-3); }
+.t:not(.on):hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.t.out { display: none; }
+.t [role='tab'] { flex: 1; min-width: 0; height: 28px; padding: 0 10px 0 26px; gap: 6px; justify-content: start; border: 0; background: none; color: var(--al-fg-muted); font-weight: 500; }
+.t.on [role='tab'] { color: var(--al-fg); }
+.t svg { flex: none; width: 13px; height: 13px; }
+.t .l, .pick .l, .li .al-lbl { line-height: 1.5; }
+.t .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t .x { position: absolute; left: 4px; top: 5px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--al-fg-subtle); opacity: 0; }
+.t .x svg { width: 12px; height: 12px; }
+.t:hover .x, .t.on .x { opacity: 1; }
+.t .x:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 12%, transparent); }
+.all { flex: none; height: 28px; padding: 0 6px; gap: 2px; border: 0; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.all svg { width: 13px; height: 13px; }
+.all:hover, .all[aria-expanded='true'] { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+
+/* B: one name that is also the list. */
+.pick { min-width: 0; height: 28px; padding: 0 8px; gap: 7px; border: 0; background: none; font-weight: 650; }
+.pick:hover, .pick[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.pick svg { flex: none; width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.pick .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .n { font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+
+/* The list both use: a row per thing, its ✕ on the right. */
+.li { display: flex; align-items: center; }
+.li > .al-mi { flex: 1; min-width: 0; }
+.li .rx { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--al-fg-subtle); }
+.li .rx:hover { color: var(--al-fg); }
+.li .rx svg { width: 12px; height: 12px; }
+
+.mem { list-style: none; margin: 0; padding: 8px 6px 4px; }
+.mem small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
+.bar { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--al-border); }
+.bar .al-tabs { border: 0; }
+.log { margin: 0; padding: 10px 16px; list-style: none; overflow: auto; }
+.log header { display: flex; gap: 6px; }
+.log header span { color: var(--al-fg-muted); }
+.log time { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.log p { margin: 3px 0 0; }
+.blank { flex: 1; display: grid; place-content: center; color: var(--al-fg-muted); }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<main class="pg" id="pg"></main>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, toast, reviewStrip, wireMenu, makeMenu, mi, status, agentMark } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Panel tabs', note: 'Tabs, ✕, the lists and the menus work. Drag a panel’s lower right corner to change its width.' }))
+
+const ALL = [['Retries', 'room'], ['Billing export', 'room'], ['localhost:5173', 'globe'], ['Login redesign', 'room'], ['Flaky tests', 'room'], ['API docs', 'globe'], ['Upgrade to Vite 9', 'room'], ['Release notes', 'room'], ['Search index', 'room']]
+let n = 0
+const btn = (label, i, attrs = {}) => h('button', { class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, ...attrs }, icon(i))
+
+function panel(dir, count) {
+  const open = ALL.slice(0, count).map(([name, ic]) => ({ name, ic }))
+  let sel = open[0], view = 'log', paused = false
+  const el = h('section', { class: 'panel', 'aria-label': 'Right panel' })
+  const close = (o) => {
+    const i = open.indexOf(o); open.splice(i, 1); if (sel === o) sel = open[Math.min(i, open.length - 1)]
+    draw(); toast(o.ic === 'room' ? `Here it asks: hide or end “${o.name}”?` : `“${o.name}” closed`)
+  }
+  const list = (t) => {
+    const menu = makeMenu(`l${++n}`, 'Open in this panel', open.map((o) => h('div', { class: 'li', role: 'presentation' },
+      mi({ role: 'menuitemradio', 'aria-checked': String(o === sel), onclick: () => { sel = o; draw() } }, icon(o.ic), h('span', { class: 'al-lbl' }, o.name)),
+      h('button', { class: 'rx', title: `Close ${o.name}`, 'aria-label': `Close ${o.name}`, onclick: (e) => { e.stopPropagation(); close(o) } }, icon('close')))))
+    wireMenu(t, menu); return menu
+  }
+  const more = () => {
+    const b = btn('More', 'dots')
+    const m = makeMenu(`m${++n}`, 'More', [mi({}, icon('window'), 'Move to a tab'), mi({}, icon('stack'), 'Move to an overlay'), mi({ onclick: () => close(sel) }, icon('minus'), 'Hide the room'), h('hr'), mi({}, icon('power'), 'End this room…')], 'end')
+    wireMenu(b, m); return [b, m]
+  }
+  const pause = () => h('button', { class: 'al-small', onclick: () => { paused = !paused; draw() } }, paused ? 'Resume' : 'Pause')
+  const room = () => {
+    const t = (k, l) => h('button', { role: 'tab', 'aria-selected': String(view === k), onclick: () => { view = k; draw() } }, l)
+    const m = (name, kind, coord) => h('li', { class: 'al-row' }, status('waiting'), agentMark(kind), h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, name, coord ? h('small', {}, 'coordinator') : null)), btn(`${name}: more`, 'dots'))
+    return [h('ul', { class: 'mem', 'aria-label': 'Members' }, m('lead', 'claude', true), m('reviewer', 'codex')),
+      h('div', { class: 'bar' }, h('div', { class: 'al-tabs', role: 'tablist', 'aria-label': 'What to show' }, t('log', 'Messages'), t('docs', 'Documents')), h('span', { class: 'grow' }), dir === 'a' ? [pause(), more()] : null),
+      view === 'log' ? h('ol', { class: 'log' }, h('li', {}, h('header', {}, h('b', {}, 'reviewer'), h('span', {}, 'to lead'), h('time', {}, '07:07')), h('p', {}, `Confirmed that ${sel.name} has two members, lead (coordinator) and reviewer (me). No changes made.`))) : h('div', { class: 'blank' }, 'No documents yet')]
+  }
+  const hide = () => btn('Hide the right panel', 'minus', { onclick: () => toast('The panel hides; everything in it goes on') })
+  let tabs, all
+  function draw() {
+    let head
+    if (!sel) head = [h('span', { class: 'al-muted' }, 'Right panel'), h('span', { class: 'grow' }), hide()]
+    else if (dir === 'a') {
+      tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Right panel' }, open.map((o) => h('span', { class: `t${o === sel ? ' on' : ''}`, role: 'presentation' },
+        h('button', { role: 'tab', 'aria-selected': String(o === sel), title: o.name, onclick: () => { sel = o; draw() } }, icon(o.ic), h('span', { class: 'l' }, o.name)),
+        h('button', { class: 'x', tabindex: '-1', 'aria-hidden': 'true', title: `Close ${o.name}`, onclick: () => close(o) }, icon('close')))))
+      all = h('button', { class: 'all', 'aria-label': `All ${open.length} open here`, title: 'All open here' }, icon('chev'), String(open.length))
+      head = [tabs, all, list(all), h('span', { class: 'grow' }), hide()]
+    } else {
+      const p = h('button', { class: 'pick', title: 'Show another' }, icon(sel.ic), h('span', { class: 'l' }, sel.name), open.length > 1 ? h('span', { class: 'n' }, `1 of ${open.length}`.replace('1', String(open.indexOf(sel) + 1))) : null, icon('chev'))
+      head = [p, list(p), h('span', { class: 'grow' }), sel.ic === 'room' ? [pause(), more()] : null, hide()]
+    }
+    el.replaceChildren(h('div', { class: 'ph' }, head), ...(!sel ? [h('div', { class: 'blank' }, 'Nothing open here')] : sel.ic === 'room' ? room().flat() : [h('div', { class: 'blank' }, sel.name)]))
+    fit()
+  }
+  // The tabs that do not fit go to the list; the one on show always stays.
+  function fit() {
+    if (dir !== 'a' || !sel || !el.isConnected) return
+    const ts = [...tabs.children]; ts.forEach((t) => t.classList.remove('out')); all.style.display = 'none'
+    const over = () => tabs.scrollWidth > tabs.clientWidth + 1
+    if (!over()) return
+    all.style.display = ''
+    for (const t of [...ts].reverse()) { if (!over()) break; if (!t.classList.contains('on')) t.classList.add('out') }
+  }
+  new ResizeObserver(fit).observe(el)
+  draw(); return el
+}
+const dir = (key, title, text) => h('section', { class: 'dir' }, h('h2', {}, title), h('p', {}, text),
+  h('div', { class: 'trio' }, [[1, 'One room'], [3, 'Three open'], [9, 'Nine open']].map(([c, l]) => h('figure', {}, h('figcaption', {}, l), panel(key, c)))))
+document.getElementById('pg').append(
+  dir('a', 'A (not picked). Tabs, like the row at the top of the window', 'The ✕ sits inside its tab. The tab on show keeps its full name and the others get shorter; those that no longer fit are in the list behind the arrow. The room’s name is said once, so Pause and the menu move down beside Messages and Documents.'),
+  dir('b', 'B (picked). One name that opens a list', 'No tabs and no ✕ in the header, at any count. A click on the name lists everything open here, with a ✕ on each row. Switching takes two clicks, and you don’t see what else is open.'))
+</script>
+</body>
+</html>

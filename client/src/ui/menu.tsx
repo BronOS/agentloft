@@ -85,12 +85,17 @@ export function Menu({
       const isOpen = (e as ToggleEvent).newState === 'open'
       setOpen(isOpen)
       if (isOpen && !hasAnchor) place(trig, menu, where)
-      if (isOpen && byKeyboard.current) items(menu)[0]?.focus()
-      byKeyboard.current = false
+      if (!isOpen) byKeyboard.current = false
     }
     menu.addEventListener('toggle', onToggle)
     return () => menu.removeEventListener('toggle', onToggle)
   }, [anchor, where])
+
+  // Its items are drawn only once it is open, so the first gets the focus then, not in the toggle above.
+  useEffect(() => {
+    if (open && byKeyboard.current && menuRef.current) items(menuRef.current)[0]?.focus()
+    byKeyboard.current = false
+  }, [open])
 
   const close = useCallback(() => {
     menuRef.current?.hidePopover()

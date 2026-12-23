@@ -351,6 +351,7 @@ fn a_guest_snapshot_has_no_actions() {
         plugins: None,
         views: Vec::new(),
         pages: Vec::new(),
+        rooms: Vec::new(),
         actions: None,
     };
     full.actions = Some(w.actions.infos());

@@ -80,22 +80,16 @@ Built on the branch `design/015-browser`, without a team; its report is `docs/sp
 2. the suites on the Mac;
 3. merge.
 
-## Next: Step 3.5's second half, rooms
+## Now: Step 3.5's second half, rooms
 
-Rooms' core. Like the steps before, it gets its own brief agreed with the owner, then a short design and plan.
+Built on the branch `design/016-rooms`, on top of the Browser's; its report is `docs/spikes/step-3.5-rooms.md`. Left:
+1. `scripts/check-agent-clis --only codex` by hand, on the Mac and on Linux: whether a real Codex runs `aloft room`
+   without asking (ADR 0045);
+2. the owner's try-out, then what it finds;
+3. the suites on the Mac;
+4. merge, after the Browser.
 
-Inputs from 3.4:
-- **Rooms' core is pull only** (foundations §4). An agent gets only a fixed pointer, through the adapter's notify
-  method, and reads the text itself with its own `aloft room read`. Delivery stays behind the send gate.
-  - The adapter API (ADR 0033) has no notify method yet. It is an addition to plugin API 1.0, best made before the
-    release is cut.
-  - Agents from agents is the smallest form of agents driving agents, through `ctx.agents.send` and the gate. Its caps
-    live in the plugin.
-- **The rights are reserved.** `rooms` is already a manifest right, and `ctx.rooms` answers `unavailable` (reason
-  `reserved`) in the host library.
-- **A room's auto-pause limit must be a setting.** The owner asked for it
-  (`docs/backlog/room-auto-pause-limit-setting.md`). In cc-cockpit it is a constant 100 deliveries.
-- **The Team plugin's port is Step 4**, on rooms. The owner called it one of cc-cockpit's most useful plugins.
+The Team plugin's port is Step 4, on rooms. The owner called it one of cc-cockpit's most useful plugins.
 
 ## Then: Step 3.6, remote
 

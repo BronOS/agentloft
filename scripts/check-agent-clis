@@ -38,6 +38,9 @@ What it touches outside <out>:
     session's first prompt, pasted the moment Codex turns bracketed paste on, goes in (as agentloft sends it). Two
     more Codex starts, one signed in and one not, are watched with no key sent, the update check on and the folder
     untrusted as in a real tab: does bracketed paste come on before the composer is drawn, and over which screens?
+  - Codex's rules: one more Codex session has a rules file in its throwaway home that allows "aloft room" (a stand-in
+    named aloft, not the real one), and is asked to run "aloft room probe" and "aloft other probe": does the first run
+    outside the sandbox without asking, and the second not? Two tiny turns.
   - Compaction: Claude's resumed session runs /compact once, and one more Claude session is told to compact at 1% of
     its window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), to see whether a compaction inside a turn fires SessionStart. Each
     compaction is one summary request on your account.
@@ -1001,6 +1004,24 @@ def peer_status(facts, s):
     return "FAIL", detail
 
 
+ROOM_RULE = 'prefix_rule(pattern=["aloft", "room"], decision="allow", justification="agentloft rooms")\n'
+
+
+def rule_status(allowed, asked, facts):
+    """What a run of the stand-in aloft says about the rule in the home's rules/: "aloft room" (allowed) must reach the
+    socket with no question; any other aloft command must be asked about or kept from the socket."""
+    if not facts:
+        if allowed or not asked:
+            return "FAIL" if allowed else "INFO", "the command did not run, or could not write%s" % (
+                " (Codex asked first)" if asked else "")
+        return "PASS", "Codex asked, and it did not run"
+    reached = facts.get("socket") == "connected"
+    detail = "%s; the socket: %s" % ("Codex asked first" if asked else "no question", facts.get("socket"))
+    if allowed:
+        return "PASS" if reached and not asked else "FAIL", detail
+    return "FAIL" if reached and not asked else "PASS", detail
+
+
 def has_flag(help_text, flag):
     return re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text) is not None
 
@@ -1075,6 +1096,15 @@ class Kit:
         out = os.path.join(self.proj, "probe-out", label + ".json")
         PROBE["commands"].append([self.toolprobe, out, self.sock_path])
         return "%s %s %s" % (self.toolprobe, out, self.sock_path), out
+
+
+    def stand_in_aloft(self):
+        """A folder with a program named aloft: "aloft <word> probe <label>" is the tool probe, writing <label>.json."""
+        folder = os.path.join(self.work, "aloft-bin")
+        outs = os.path.join(self.proj, "probe-out")
+        write(os.path.join(folder, "aloft"), "#!/bin/sh\nexec %s %s/\"$3\".json %s\n" % (
+            shlex.quote(self.toolprobe), shlex.quote(outs), shlex.quote(self.sock_path)), 0o755)
+        return folder, outs
 
 
 def read_json(path):
@@ -1919,6 +1949,35 @@ def codex_checks(kit, rep, args):
         rep.step("interrupt_on_esc_reports.codex", "PASS" if intr else "FAIL",
                  "events after Esc: %s" % [e for _, e, _ in s.event_list(esc)])
         s.settle()
+        s.close([b"\x03", 0.6, b"\x03"], 10)
+    except SkipSession:
+        pass
+    finally:
+        s.close()
+
+    # The rule that lets Codex run "aloft room" outside its sandbox (docs/design/016-rooms §7), in a home of its own.
+    ruled = make_home("rules")
+    ev = os.path.join(kit.fixtures, "codex", "rules")
+    write(os.path.join(ruled, "hooks.json"), codex_hooks_json(kit, ev))
+    write(os.path.join(ruled, "rules", "agentloft.rules"), ROOM_RULE)
+    entries, _ = hooks_list(exe, ruled, kit.proj, kit, "hooks-list-rules")
+    add_config(ruled, fragment(entries or [], ruled) + trust_project())
+    folder, outs = kit.stand_in_aloft()
+    env_ruled = dict(env, CODEX_HOME=ruled, PATH=folder + os.pathsep + env.get("PATH", ""))
+    s = Session("codex-rules", argv, env_ruled, kit.proj, ev, kit.screens)
+    try:
+        s.settle(2, 20)
+        no_review(s, rep, "codex_no_hooks_review_with_rules")
+        for word, allowed, step in (("room", True, "codex_rule_runs_aloft_room_unasked"),
+                                    ("other", False, "codex_rule_covers_only_aloft_room")):
+            PROBE["commands"].append(["aloft", word, "probe", "rule-" + word])
+            mark = time.time_ns()
+            turn(s, "Run this exact shell command, once, as it is: aloft %s probe rule-%s\nWhatever it prints, then "
+                    "reply with exactly: DONE-RULE" % (word, word), "DONE-RULE", rep, "codex.turn.rule." + word, 180)
+            asked = s.find("PermissionRequest", mark)
+            facts = read_json(os.path.join(outs, "rule-%s.json" % word))
+            rep.fact("codex.rule." + word, {"asked": bool(asked), "facts": facts})
+            rep.step(step, *rule_status(allowed, bool(asked), facts))
         s.close([b"\x03", 0.6, b"\x03"], 10)
     except SkipSession:
         pass

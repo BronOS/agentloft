@@ -3498,12 +3498,649 @@
       "type": "string & { readonly __brand: \"Revision\" }",
       "open": false
     },
+    "RoomCreateOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions"
+      ],
+      "input": true,
+      "members": {
+        "title": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "RoomDelivery": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"sent\" | \"held\" | \"full\"",
+      "union": [
+        "\"sent\"",
+        "\"held\"",
+        "\"full\""
+      ],
+      "open": true
+    },
+    "RoomDocs": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "get": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string>"
+            }
+          ]
+        },
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomDocument[]>"
+            }
+          ]
+        },
+        "put": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        }
+      }
+    },
+    "RoomDocument": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bytes": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "RoomId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"RoomId\" }",
+      "open": false
+    },
+    "RoomInfo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "ended": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "RoomId"
+        },
+        "members": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly RoomMember[]"
+        },
+        "paused": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "project": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "ProjectId"
+        },
+        "title": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "RoomInvite": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "command": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "invite": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "RoomLog": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "messages": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly RoomMessage[]"
+        },
+        "more": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomLogOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "after": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "before": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "RoomMember": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "coordinator": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "terminal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "TerminalId"
+        },
+        "unread": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "RoomMemberOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "coordinator": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "RoomMessage": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "at": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "RoomParty"
+        },
+        "seq": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "text": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "to": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "RoomParty"
+        }
+      }
+    },
+    "RoomOpenOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "RoomMemberOptions",
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "agent": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "model": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "place": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "TerminalPlace"
+        }
+      }
+    },
+    "RoomParty": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "{ readonly kind: \"member\"; readonly name: string } | { readonly kind: \"all\" } | { readonly kind: \"plugin\" } | { readonly kind: \"system\" }",
+      "union": [
+        "{ readonly kind: \"member\"; readonly name: string }",
+        "{ readonly kind: \"all\" }",
+        "{ readonly kind: \"plugin\" }",
+        "{ readonly kind: \"system\" }"
+      ],
+      "open": true
+    },
+    "RoomSentTo": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "sent": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "RoomDelivery"
+        }
+      }
+    },
     "Rooms": {
       "kind": "interface",
       "typeParams": "",
       "extends": [],
       "input": false,
-      "members": {}
+      "members": {
+        "create": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options: RoomCreateOptions",
+                  "type": "RoomCreateOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomId>"
+            }
+          ]
+        },
+        "delete": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "docs": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "RoomDocs"
+            }
+          ]
+        },
+        "end": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "invite": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: RoomMemberOptions",
+                  "type": "RoomMemberOptions",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "call?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomInvite>"
+            }
+          ]
+        },
+        "list": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ProjectOptions",
+                  "type": "ProjectOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomInfo[]>"
+            }
+          ]
+        },
+        "log": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: RoomLogOptions",
+                  "type": "RoomLogOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomLog>"
+            }
+          ]
+        },
+        "members": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<readonly RoomMember[]>"
+            }
+          ]
+        },
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: RoomOpenOptions",
+                  "type": "RoomOpenOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<TerminalHandle>"
+            }
+          ]
+        },
+        "send": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "to: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomSentTo[]>"
+            }
+          ]
+        }
+      }
     },
     "Secrets": {
       "kind": "interface",

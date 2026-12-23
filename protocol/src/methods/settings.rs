@@ -202,6 +202,10 @@ pub struct Settings {
     pub browser_place: super::PagePlace,
     /// What a new, empty page shows: an address, or empty for none.
     pub browser_home: String,
+    /// Where an agent opened into a room goes when its opener names no place.
+    pub room_member_place: RoomMemberPlace,
+    /// A room pauses after telling its agents of messages this many times with no input from the person; null: never.
+    pub room_pause_after: Option<u32>,
     /// The keyboard preset of each kind of device.
     pub key_preset: KeyPreset,
     /// What an explicit Quit of the desktop app does with the daemon.
@@ -213,6 +217,18 @@ pub struct Settings {
     /// The agents whose offer in the New tab menu the person dismissed, by agent id.
     #[serde(default)]
     pub new_tab_dismissed: Vec<String>,
+}
+
+/// Where an agent opened into a room goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomMemberPlace {
+    /// A tab group with the members there are.
+    Group,
+    /// A split with them.
+    Split,
+    /// A tab of its own.
+    Tab,
 }
 
 /// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
@@ -233,6 +249,8 @@ pub enum SettingChange {
     OverlaySize(u8),
     BrowserPlace(super::PagePlace),
     BrowserHome(String),
+    RoomMemberPlace(RoomMemberPlace),
+    RoomPauseAfter(Option<u32>),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),
     PluginIndex(String),

@@ -37,7 +37,7 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
     const queued: DroppedTexts[] = []
     for (const t of tabs.filter((x) => (x.agent?.queued ?? 0) > 0)) {
       const q = await session.call('agents.queue', { terminal: t.terminal }).catch(() => ({ queued: [] }))
-      const senders = [...new Set(q.queued.map((x) => (x.from.kind === 'you' ? 'You' : x.from.name)))]
+      const senders = [...new Set(q.queued.map((x) => (x.from.kind === 'you' ? 'You' : x.from.kind === 'room' ? 'Its room' : x.from.name)))]
       queued.push({ title: t.title, count: t.agent!.queued, from: senders })
     }
     setOff({ agent: a, running, queued })

@@ -7,7 +7,8 @@ import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { panes, topOf, topOfView, pagesOf, topOfPage } from '@agentloft/sdk/layout.ts'
+import { panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom } from '@agentloft/sdk/layout.ts'
+import { focusRoom } from '../rooms/RoomPane.tsx'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
@@ -67,7 +68,7 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number } }) {
+export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number; room?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   const agents = useAgents()
@@ -108,7 +109,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       go(projectId, leaf)
       focusTerminal(leaf)
     } else if ('view' in leaf) goView(projectId, leaf.view)
-    else goPage(projectId, leaf.page)
+    else if ('page' in leaf) goPage(projectId, leaf.page)
+    else navigate({ page: 'main', project: projectId, room: leaf.room })
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -174,16 +176,32 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     // An overlay's keys are the stack's to give.
     if (topOfPage(l, page) || side) focusWebPage(page)
   }
+  /** As `waitingPage`, for a room. */
+  const waitingRoom = useRef<number | null>(null)
+  const roomPlaced = (l: Layout) => {
+    const room = waitingRoom.current
+    const p = now.current.project
+    if (room === null || !p) return
+    const side = (['left', 'bottom', 'right'] as const).find((z) => l[z].some((d) => roomsOf(d).includes(room)))
+    if (topOfRoom(l, room)) now.current.pick(p.id, { room })
+    else if (side) {
+      setPanel(side, true)
+      showDocked(`r${room}`)
+    } else if (!l.overlays.some((o) => roomsOf(o).includes(room))) return
+    waitingRoom.current = null
+    if (topOfRoom(l, room) || side) focusRoom(room)
+  }
   // Every drawing: cheap, and a no-op once the terminal or the page is placed.
   useEffect(() => {
     placedNow(layout)
     pagePlaced(layout)
+    roomPlaced(layout)
   })
 
-  // A page someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, so a panel
+  // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, so a panel
   // tab the person types in stays too, and the page's is marked. One it loads
   // again comes to the front of its panel, but a panel the person hid stays hidden.
-  const known = useRef<{ project: string | undefined; loads: ReadonlyMap<number, number> }>({ project: undefined, loads: new Map() })
+  const known = useRef<{ project: string | undefined; loads: ReadonlyMap<number, number>; rooms: ReadonlySet<string> }>({ project: undefined, loads: new Map(), rooms: new Set() })
   useEffect(() => {
     const was = known.current
     const loads = new Map<number, number>()
@@ -196,7 +214,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         if (before === undefined) setPanel(side, true)
         if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) showDocked(`w${page}`, true)
       }
-    known.current = { project: project?.id, loads }
+    const rooms = new Set((['left', 'bottom', 'right'] as const).flatMap((side) => layout[side].flatMap((d) => roomsOf(d).map((r) => `${side}/${r}`))))
+    for (const at of rooms) {
+      if (guest || was.project !== project?.id || was.rooms.has(at)) continue
+      const [side, room] = at.split('/') as [Zone, string]
+      setPanel(side, true)
+      showDocked(`r${room}`, true)
+    }
+    known.current = { project: project?.id, loads, rooms }
   })
 
   // Read when an action runs, never while drawing: the actions are made once, for the window's life.
@@ -221,12 +246,18 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       waitingPage.current = page
       pagePlaced(seen.current.now)
     },
+    openedRoom: (room) => {
+      waitingRoom.current = room
+      roomPlaced(seen.current.now)
+    },
     closed: (terminal, next) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
       // Closed here: the shown tab gives way to the next one, with the keys; closing another tab leaves the keys
-      // with the shown one.
+      // with the terminal that had them (in a panel, or a split's pane), else with the shown one.
       if (terminal !== shown?.terminal) {
-        if (shown) focusTerminal(shown.terminal)
+        const had = focus.terminal
+        if (had !== null && had !== terminal) focusTerminal(had)
+        else if (shown) focusTerminal(shown.terminal)
       } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
       else goNow(p?.id)
     },
@@ -298,11 +329,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }, [viewed])
   const routeView = tab ? undefined : route.view
   const routePage = tab ? undefined : route.web
+  const routeRoom = tab ? undefined : route.room
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
     else if (routePage !== undefined) viewed.view.showPage(routePage)
+    else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
     else if (routeView !== undefined) viewed.view.showView(routeView)
-  }, [viewed, tab, routeView, routePage])
+  }, [viewed, tab, routeView, routePage, routeRoom])
 
 
   const handlers = useRef<CommandHandlers>(NONE)
@@ -342,12 +375,14 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     [model.views, projectId],
   )
   const pages = useMemo(() => new Map(Object.values(model.pages).flatMap((p) => (p.project === projectId ? [[p.id, p] as const] : []))), [model.pages, projectId])
+  const rooms = useMemo(() => new Map(Object.values(model.rooms).flatMap((r) => (r.project === projectId ? [[r.id, r] as const] : []))), [model.rooms, projectId])
   const win: Win = {
     project,
     layout,
     tabs: byId,
     views,
     pages,
+    rooms,
     view: viewed.view,
     guest,
     panels,

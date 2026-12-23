@@ -24,6 +24,7 @@ import { why, type Ask } from '../context.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
+import { roomName } from '../rooms/names.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import { askValue, asksBeforeClose, isLone } from './tabs.ts'
@@ -53,6 +54,14 @@ export interface Actions {
   openPage(): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
+  /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
+  showRoom(room: number, place?: PagePlace): Promise<void>
+  /** Hides a room's pane; the room goes on, and a notice says where to find it. */
+  hideRoom(room: number): void
+  /** A room's ✕: asks whether to end the room or hide it; an ended one is only put away. */
+  closeRoom(room: number): void
+  /** Ends a room, then closes these of its members' tabs; `hide` puts its pane away too. The caller has asked. */
+  endRoom(room: number, o: { hide: boolean; close: number[] }): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -79,6 +88,8 @@ export interface ActionDeps {
   opened(terminal: number): void
   /** A page opened or moved here: shown where it is, with the keys. */
   openedPage(page: number): void
+  /** A room shown or moved here: shown where it is, with the keys. */
+  openedRoom(room: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
@@ -91,8 +102,8 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [],
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view or a page holds no terminal.
-  if (item.kind === 'view' || item.kind === 'page') return []
+  // A plugin view, a page or a room holds no terminal.
+  if (item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return []
   const find = (t: Top | Item): number[] | null => {
     if (isLone(t)) return null
     if (t.id === item.node) return panes(t)
@@ -310,7 +321,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p || item.kind === 'view' || item.kind === 'page') return
+      if (!p || item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })
@@ -346,6 +357,30 @@ export function createActions(d: ActionDeps): Actions {
     },
     closePage(page) {
       d.call('browser.close', { page }).catch(fail('The page was not closed.'))
+    },
+    async showRoom(room, place) {
+      await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))
+    },
+    hideRoom(room) {
+      const info = d.model().rooms[room]
+      const said = `“${roomName(info)}” is hidden${info?.ended ? '' : ', its agents go on'}. To see it again: the project menu › Rooms.`
+      d.call('room.hide', { room }).then(() => d.notice(said), fail('The room was not hidden.'))
+    },
+    closeRoom(room) {
+      const info = d.model().rooms[room]
+      if (info && !info.ended) d.ask({ kind: 'closeRoom', room })
+      else this.hideRoom(room)
+    },
+    endRoom(room, o) {
+      const name = roomName(d.model().rooms[room])
+      d.call('room.end', { room, closing: o.close })
+        .then(async () => {
+          for (const t of o.close) closeOne(t)
+          if (!o.hide) return
+          await d.call('room.hide', { room })
+          d.notice(`“${name}” ended. You can still read it: the project menu › Rooms.`)
+        })
+        .catch(fail('The room was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

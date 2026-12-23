@@ -8,8 +8,8 @@
 // member follows the same rule within it. A split's shown member is the one its pane was last chosen in, so going back
 // to the tab chooses that pane again.
 
-import type { Item, Layout as Full, NodeId, PageId, PlacementId, Top } from './protocol.gen.ts'
-import { keyOf, pagesOf, panes, placements, topOf, topOfPage, topOfView } from './layout.ts'
+import type { Item, Layout as Full, NodeId, PageId, RoomId, PlacementId, Top } from './protocol.gen.ts'
+import { keyOf, pagesOf, panes, placements, topOf, topOfPage, topOfRoom, topOfView } from './layout.ts'
 
 /** What a view reads of a layout: the protocol's, or one of terminals only. */
 type Layout = Pick<Full, 'main' | 'left' | 'right' | 'bottom' | 'overlays'>
@@ -29,6 +29,8 @@ export interface ClientView {
   showView(placement: PlacementId): void
   /** As `showView`, for the Browser's page `page`. */
   showPage(page: PageId): void
+  /** As `showView`, for the room `room`. */
+  showRoom(room: RoomId): void
 }
 
 export interface ViewOptions {
@@ -42,7 +44,7 @@ export interface ViewOptions {
   moved(terminal: number): void
 }
 
-type Node = Exclude<Top | Item, { kind: 'pane' } | { kind: 'view' } | { kind: 'page' }>
+type Node = Exclude<Top | Item, { kind: 'pane' } | { kind: 'view' } | { kind: 'page' } | { kind: 'room' }>
 
 const kids = (n: Node): Item[] => (n.kind === 'group' ? n.members : n.children)
 
@@ -50,7 +52,7 @@ const kids = (n: Node): Item[] => (n.kind === 'group' ? n.members : n.children)
 function nodes(l: Layout): Map<NodeId, Node> {
   const out = new Map<NodeId, Node>()
   const walk = (t: Top | Item) => {
-    if (t.kind === 'pane' || t.kind === 'view' || t.kind === 'page') return
+    if (t.kind === 'pane' || t.kind === 'view' || t.kind === 'page' || t.kind === 'room') return
     out.set(t.id, t)
     kids(t).forEach(walk)
   }
@@ -61,7 +63,7 @@ function nodes(l: Layout): Map<NodeId, Node> {
 /** The way down from `t` to `terminal`'s pane (or a view's, by its key), as `[node, member key]` steps; null when it
  * is not in `t`. */
 function path(t: Top | Item, terminal: number | string): [NodeId, string][] | null {
-  if (t.kind === 'pane' || t.kind === 'view' || t.kind === 'page') return (t.kind === 'pane' && terminal === t.terminal) || terminal === keyOf(t) ? [] : null
+  if (t.kind === 'pane' || t.kind === 'view' || t.kind === 'page' || t.kind === 'room') return (t.kind === 'pane' && terminal === t.terminal) || terminal === keyOf(t) ? [] : null
   for (const c of kids(t)) {
     const rest = path(c, terminal)
     if (rest) return [[t.id, keyOf(c)], ...rest]
@@ -74,7 +76,7 @@ function hosts(l: Layout): Map<number, string> {
   const out = new Map<number, string>()
   const walk = (t: Top | Item, host: string) => {
     if (t.kind === 'pane') out.set(t.terminal, host)
-    else if (t.kind !== 'view' && t.kind !== 'page') kids(t).forEach((c) => walk(c, `node:${t.id}`))
+    else if (t.kind !== 'view' && t.kind !== 'page' && t.kind !== 'room') kids(t).forEach((c) => walk(c, `node:${t.id}`))
   }
   l.main.forEach((t) => walk(t, 'main'))
   for (const side of ['left', 'right', 'bottom'] as const) for (const d of l[side]) if ('terminal' in d) out.set(d.terminal, side)
@@ -130,10 +132,10 @@ export function createView(o: ViewOptions): ClientView {
   const lives = (l: Layout, t: number) => hosts(l).has(t)
   const selectedTop = (l: Layout) => l.main.find((t) => keyOf(t) === selected) ?? null
 
-  /** The pane a tab or member draws first: down through the members it shows; null when that is a view or a page. */
+  /** The pane a tab or member draws first: down through the members it shows; null when that is a view, a page or a room. */
   const descend = (t: Top | Item): number | null => {
     if (t.kind === 'pane') return t.terminal
-    if (t.kind === 'view' || t.kind === 'page') return null
+    if (t.kind === 'view' || t.kind === 'page' || t.kind === 'room') return null
     const ks = kids(t)
     return descend(ks.find((c) => keyOf(c) === shown[t.id]) ?? ks[0]!)
   }
@@ -258,5 +260,6 @@ export function createView(o: ViewOptions): ClientView {
     },
     showView: (placement) => showLone(topOfView(o.layout(), placement), `v${placement}`),
     showPage: (page) => showLone(topOfPage(o.layout(), page), `w${page}`),
+    showRoom: (room) => showLone(topOfRoom(o.layout(), room), `r${room}`),
   }
 }

@@ -231,6 +231,7 @@ mod tests {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
             pages: d.clone(),
+            rooms: d.clone(),
             plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));

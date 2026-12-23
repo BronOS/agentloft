@@ -660,10 +660,24 @@
         "aware"
       ]
     },
+    "HomeAllow": {
+      "description": "A command an agent's CLI may be told to run without asking. A closed list: `aloft room` reaches only the agent's own\nroom.",
+      "type": "string",
+      "enum": [
+        "aloft room"
+      ]
+    },
     "HomeDecl": {
       "description": "The home core builds for an adapter's agent: `env` names it, the person's `link` paths are linked into it and\ntheir `copy` paths copied (read only, by core), and `skills` is the folder core fills with the skill folders.\nIsolated: links only. Each name lands at the home's top, by its last part.",
       "type": "object",
       "properties": {
+        "allows": {
+          "description": "The commands the adapter's files let its agent run without asking, outside the agent's own sandbox: said to the\nperson before they approve the plugin.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomeAllow"
+          }
+        },
         "copy": {
           "description": "Paths under the person's home (`~/…`), at most 8.",
           "type": "array",
@@ -753,7 +767,7 @@
           "const": "agents.read"
         },
         {
-          "description": "Reserved for rooms.",
+          "description": "Make rooms, where agents message each other and share documents.",
           "type": "string",
           "const": "rooms"
         }

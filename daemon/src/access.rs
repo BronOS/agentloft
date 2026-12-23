@@ -13,9 +13,9 @@ use agentloft_protocol::{
     AccessChanged, ActionChanged, AgentsChanged, AgentsOutcome, CallFrom, CallId, Capability, ChildId, ClientEffect,
     DeviceId, Event, FrameEvent, FromPrincipal, GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData,
     NoticeShow, PageChanged, PageClosed, PageId, PageInfo, PageState, PlacementId, PluginCall, PluginChanged, PluginId,
-    PluginRemoved, PrincipalKind, ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight,
-    SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target, TerminalChanged, TerminalId, TerminalSize, ViewAskClose,
-    ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
+    PluginRemoved, PrincipalKind, ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged,
+    RoomChangedData, RoomDeleted, RoomDeletedData, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target,
+    TerminalChanged, TerminalId, TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
 pub use crate::layout::Place;
@@ -268,6 +268,12 @@ pub enum Resolved {
         project: ProjectId,
         opener: Identity,
     },
+    /// A room: its project, and the plugin that made it.
+    Room {
+        room: agentloft_protocol::RoomId,
+        project: ProjectId,
+        plugin: PluginId,
+    },
 }
 
 /// Looks a target up in the daemon's state. `None` means it does not exist, which refuses (fail closed).
@@ -321,7 +327,9 @@ fn target_project(target: &Resolved) -> Option<Option<&ProjectId>> {
     match target {
         Resolved::None => Some(None),
         Resolved::Project(p) => Some(Some(p)),
-        Resolved::Terminal { project, .. } | Resolved::Page { project, .. } => Some(Some(project)),
+        Resolved::Terminal { project, .. } | Resolved::Page { project, .. } | Resolved::Room { project, .. } => {
+            Some(Some(project))
+        }
         Resolved::View { project, .. } => Some(project.as_ref()),
         Resolved::Plugin(_) => None,
     }
@@ -333,7 +341,9 @@ fn plugin_may(who: &Grant, target: &Resolved, right: impl Fn(&PluginGrant) -> bo
         (Grant::Plugin(p), R::None | R::Project(_)) => {
             right(p) && target_project(target).is_some_and(|at| plugin_reach(p, at))
         }
-        (Grant::Plugin(_), R::Terminal { .. } | R::View { .. } | R::Page { .. } | R::Plugin(_)) => false,
+        (Grant::Plugin(_), R::Terminal { .. } | R::View { .. } | R::Page { .. } | R::Room { .. } | R::Plugin(_)) => {
+            false
+        }
         (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
     }
 }
@@ -360,23 +370,25 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Owner { .. } | Grant::LocalShell, R::Project(_)) => true,
             (Grant::Guest { project: mine, .. }, R::Project(p)) => mine == p,
             (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
-            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => {
+                false
+            }
         },
         // Adding (no target) and removing (a project) projects: the owner's.
         Capability::ProjectManage => match target {
             R::None | R::Project(_) => owner(who),
-            R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // The project record is the owner's: a guest never renames it.
         Capability::ProjectEdit => match target {
             R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Opening (on a project), closing, renaming and restarting (on a terminal) are the owner's; a guest never
         // starts or ends a process on the owner's machine. A plugin opens terminals by its own capability.
         Capability::TerminalManage => match target {
             R::Project(_) | R::Terminal { .. } => owner(who),
-            R::None | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::None | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Watching: any owner, or a guest for a terminal of its own project within its scope, while it is in the main
         // area (a panel's or the stack's terminal is the owner's alone, whatever the scope). Never a plugin: its
@@ -387,35 +399,42 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                 mine == project && scope.contains(*id) && *place == Place::Main
             }
             (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
-            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => false,
         },
         // Typing and fit: the owner only. Guests are read-only in 3.1; typing guests come with the desktop app.
         Capability::TerminalWrite => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
             (Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_), _) => false,
-            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => false,
         },
         Capability::SettingsRead | Capability::SettingsEdit | Capability::AccessRead | Capability::AccessNarrow => {
             match target {
                 R::None => owner(who),
-                R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+                R::Project(_)
+                | R::Terminal { .. }
+                | R::Plugin(_)
+                | R::View { .. }
+                | R::Page { .. }
+                | R::Room { .. } => false,
             }
         }
         // Inviting a watching guest into a project: any owner device (ADR 0010).
         Capability::AccessInvite => match target {
             R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Widening access (pairing a device): the trusted device and the local shell only.
         Capability::AccessWiden => match target {
             R::None => trusted(who),
-            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => {
+                false
+            }
         },
         // A project's layout, and closing a view's placement in it: the owner's. An agent, a guest and a plugin are
         // refused.
         Capability::LayoutEdit => match target {
             R::Project(_) | R::View { .. } => owner(who),
-            R::None | R::Terminal { .. } | R::Plugin(_) | R::Page { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::Page { .. } | R::Room { .. } => false,
         },
         // Opening an overlay: any owner, or an unbound agent in its own project. A guest never.
         Capability::OverlayOpen => match (who, target) {
@@ -425,7 +444,9 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Project(_)) => {
                 owner(who)
             }
-            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => {
+                false
+            }
         },
         // A frame's title and buttons, and closing an overlay: any owner, or an unbound agent in its own project for
         // its own terminal or one it opened. A guest never.
@@ -441,7 +462,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Terminal { .. }) => {
                 owner(who)
             }
-            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => false,
         },
         // Opening a page, and listing pages (the handler gives an agent its own): any owner, or an unbound agent in its
         // own project. A guest never.
@@ -452,7 +473,9 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Project(_)) => {
                 owner(who)
             }
-            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => {
+                false
+            }
         },
         // Reloading and closing a page: any owner, or the unbound agent that opened it.
         Capability::BrowserEdit => match (who, target) {
@@ -462,43 +485,71 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), R::Page { .. }) => {
                 owner(who)
             }
-            (_, R::None | R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. }) => false,
+            (_, R::None | R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Room { .. }) => false,
         },
         // A page in a window (a file's address holds the device's key): an owner's.
         Capability::BrowserUse => match target {
             R::Page { .. } => owner(who),
-            R::None | R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } => false,
+            R::None | R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Room { .. } => false,
         },
         // Folders outside a project: the owner's. Widening also needs a window's approval (the handler).
         Capability::BrowserFolders => match target {
             R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
+        },
+        // Rooms, their messages and documents: any owner. An agent reads its own room by its own methods; a guest
+        // learns nothing about any.
+        Capability::RoomRead => match target {
+            R::Project(_) | R::Room { .. } => owner(who),
             R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+        },
+        // The person's say over a room, from a window of theirs. Not the local shell: an agent's program that shed its
+        // terminal is one, and it must never resume a room.
+        Capability::RoomManage => match (who, target) {
+            (Grant::Owner { .. }, R::Room { .. }) => true,
+            (
+                Grant::Owner { .. },
+                R::None | R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. },
+            ) => false,
+            (Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+        },
+        // An unbound agent's own room; the handler takes it from the caller's terminal.
+        Capability::RoomUse => match (who, target) {
+            (Grant::Agent { isolated, origin, .. }, R::None) => agent_unbound(*isolated, origin),
+            (Grant::Agent { .. }, _) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), _) => false,
         },
         // Stopping the daemon and every program: the owner's.
         Capability::DaemonStop => match target {
             R::None => owner(who),
-            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => {
+                false
+            }
         },
         // Listing the machine's folders, to complete a project's folder: any owner, as adding a project is. A guest, an
         // agent and a plugin never: it reads the owner's disk outside every project.
         Capability::FoldersRead => match target {
             R::None => owner(who),
-            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => {
+                false
+            }
         },
         // The plugins page: the owner's, on the list or one plugin.
         Capability::PluginRead | Capability::PluginInstall => match target {
             R::None | R::Plugin(_) => owner(who),
-            R::Project(_) | R::Terminal { .. } | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Turning a plugin on, its settings, guests, picks (a project's), restart and uninstall: the owner's.
         Capability::PluginManage => match target {
             R::Plugin(_) | R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } | R::View { .. } | R::Page { .. } => false,
+            R::None | R::Terminal { .. } | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Staging from a folder on this machine: the trusted device and the local shell.
         Capability::PluginLink => match target {
             R::None => trusted(who),
-            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => {
+                false
+            }
         },
         // A view's channel: any owner; a guest for a placement of its project's main area, of a plugin it may see,
         // when it sees every tab (a view is not a tab its scope can list). Never an agent or a plugin.
@@ -512,12 +563,12 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             }
             (Grant::Guest { project: mine, .. }, R::Project(p)) => mine == p,
             (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
-            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::Page { .. }) => false,
+            (_, R::None | R::Terminal { .. } | R::Plugin(_) | R::Page { .. } | R::Room { .. }) => false,
         },
         // Pressing a plugin's action: the owner's.
         Capability::ActionUse => match target {
             R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // A plugin's command: an owner, an unbound agent, the plugin's backend or a program it started. A guest never.
         Capability::CommandRun => match (who, target) {
@@ -527,14 +578,17 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                 agent_unbound(*isolated, origin) || matches!(origin, AgentOrigin::Guest { .. })
             }
             (Grant::Guest { .. }, _) => false,
-            (_, R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (
+                _,
+                R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. },
+            ) => false,
         },
         // A plugin's own things: its backend, where it may reach; its own placements; calls to itself.
         Capability::PluginSelf => match (who, target) {
             (Grant::Plugin(p), R::Plugin(id)) => p.via == Via::Link && &p.id == id,
             (Grant::Plugin(p), R::View { plugin, project, .. }) => &p.id == plugin && plugin_reach(p, project.as_ref()),
             (Grant::Plugin(p), R::None | R::Project(_)) => target_project(target).is_some_and(|at| plugin_reach(p, at)),
-            (Grant::Plugin(_), R::Terminal { .. } | R::Page { .. }) => false,
+            (Grant::Plugin(_), R::Terminal { .. } | R::Page { .. } | R::Room { .. }) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
         Capability::ProcessSpawn => plugin_may(who, target, |p| p.rights.run && not_for_a_guest(p)),
@@ -558,7 +612,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Plugin(_), R::None | R::Project(_)) => plugin_may(who, target, |p| {
                 p.rights.protocol.contains(&ProtocolRight::TerminalsOpen) && not_for_a_guest(p)
             }),
-            (Grant::Plugin(_), R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (Grant::Plugin(_), R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
         // A project's terminals by name and state.
@@ -570,13 +624,18 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                     && not_for_a_guest(p)
                     && plugin_reach(p, Some(project))
             }
-            (Grant::Plugin(_), R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (
+                Grant::Plugin(_),
+                R::None | R::Project(_) | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. },
+            ) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
         // The person's own sends to an agent and its queue: an owner's. The handler resolves the terminal.
         Capability::AgentsSend => match target {
             R::None => owner(who),
-            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } => false,
+            R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => {
+                false
+            }
         },
         // `aloft hook`: an agent, for its own terminal (the handler takes it from the grant). Isolated too: its status
         // is the person's to see. Nobody else, an owner included.
@@ -584,7 +643,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             (Grant::Agent { .. }, R::None) => true,
             (
                 Grant::Agent { .. },
-                R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. },
+                R::Project(_) | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. },
             ) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Plugin(_), _) => false,
         },
@@ -594,7 +653,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                 p.rights.protocol.contains(&ProtocolRight::AgentsRead) && plugin_reach(p, Some(project))
             }
             (Grant::Plugin(_), R::None | R::Project(_)) => plugin_may(who, target, has(ProtocolRight::AgentsRead)),
-            (Grant::Plugin(_), R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (Grant::Plugin(_), R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. }) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
         Capability::HostAgentsOpen => {
@@ -603,6 +662,20 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         Capability::HostAgentsSend => {
             plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::AgentsSend) && not_for_a_guest(p))
         }
+        // Making a room, and working in one it made.
+        Capability::HostRooms => match (who, target) {
+            (Grant::Plugin(p), R::Room { project, plugin, .. }) => {
+                plugin == &p.id
+                    && p.rights.protocol.contains(&ProtocolRight::Rooms)
+                    && not_for_a_guest(p)
+                    && plugin_reach(p, Some(project))
+            }
+            (Grant::Plugin(_), R::None | R::Project(_)) => {
+                plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::Rooms) && not_for_a_guest(p))
+            }
+            (Grant::Plugin(_), R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. }) => false,
+            (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
+        },
     }
 }
 
@@ -874,6 +947,19 @@ impl Visible for PageChanged {
     }
 }
 
+/// Rooms are the owner's: a guest, an agent and a plugin hear nothing.
+impl Visible for RoomChanged {
+    fn view(who: &Grant, data: &RoomChangedData) -> Option<RoomChangedData> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for RoomDeleted {
+    fn view(who: &Grant, data: &RoomDeletedData) -> Option<RoomDeletedData> {
+        owner(who).then(|| data.clone())
+    }
+}
+
 impl Visible for PageClosed {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
@@ -1061,6 +1147,8 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
                     .collect(),
                 // Those its layout shows: a page in a panel or the stack is the owner's alone.
                 pages: full.pages.iter().filter(|p| shown_pages.contains(&p.id)).map(guest_page).collect(),
+                // A guest learns nothing about rooms.
+                rooms: Vec::new(),
                 actions: None,
             }
         }
@@ -1077,6 +1165,7 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
             plugins: None,
             views: Vec::new(),
             pages: Vec::new(),
+            rooms: Vec::new(),
             actions: None,
         },
     }

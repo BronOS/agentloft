@@ -148,7 +148,7 @@ fn valid(l: &Layout, live: &BTreeSet<TerminalId>, views: &BTreeSet<PlacementId>)
     }
     for top in &l.main {
         match top {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {}
             Top::Split(s) => item(&Item::Split(s.clone()), None, &mut ids)?,
             Top::Group(g) => {
                 if g.members.len() < 2 {
@@ -175,6 +175,14 @@ fn valid(l: &Layout, live: &BTreeSet<TerminalId>, views: &BTreeSet<PlacementId>)
     Ok(())
 }
 
+fn placed_rooms(l: &Layout) -> BTreeSet<RoomId> {
+    let room = |leaf| match leaf {
+        Leaf::Room { room } => Some(room),
+        _ => None,
+    };
+    leaves(l).into_iter().filter_map(room).collect()
+}
+
 fn placed_pages(l: &Layout) -> BTreeSet<PageId> {
     let page = |leaf| match leaf {
         Leaf::Page { page } => Some(page),
@@ -198,6 +206,7 @@ struct World {
     live: BTreeSet<TerminalId>,
     views: BTreeSet<PlacementId>,
     pages: BTreeSet<PageId>,
+    rooms: BTreeSet<RoomId>,
     next_terminal: u32,
     next_view: u32,
     next_page: u32,
@@ -213,6 +222,7 @@ impl World {
             live: BTreeSet::new(),
             views: BTreeSet::new(),
             pages: BTreeSet::new(),
+            rooms: BTreeSet::new(),
             next_terminal: 1,
             next_view: 1,
             next_page: 1,
@@ -273,6 +283,7 @@ impl World {
         let mut live = self.live.clone();
         let mut views = self.views.clone();
         let mut pages = self.pages.clone();
+        let mut rooms = self.rooms.clone();
         let result = match op % 12 {
             0 | 1 => {
                 let new = t(self.next_terminal);
@@ -284,8 +295,15 @@ impl World {
             11 => {
                 let new = PageId(self.next_page);
                 self.next_page += 1;
-                pages.insert(new);
-                insert(&self.l, Docked::Page { page: new }, &self.pick_to(b, c, d), &mut mint)
+                // A page or a room, by the same count of ids.
+                let shows = if a % 2 == 0 {
+                    pages.insert(new);
+                    Docked::Page { page: new }
+                } else {
+                    rooms.insert(RoomId(new.0));
+                    Docked::Room { room: RoomId(new.0) }
+                };
+                insert(&self.l, shows, &self.pick_to(b, c, d), &mut mint)
             }
             9 => {
                 let new = v(self.next_view);
@@ -331,15 +349,17 @@ impl World {
                     &node,
                     (b % 3 != 0).then(|| format!("name {c}\n\u{202E}{}", "x".repeat(d as usize))),
                 ),
-                LayoutItem::Terminal { .. } | LayoutItem::View { .. } | LayoutItem::Page { .. } => {
-                    rename(&self.l, &NodeId("never".into()), None)
-                }
+                LayoutItem::Terminal { .. }
+                | LayoutItem::View { .. }
+                | LayoutItem::Page { .. }
+                | LayoutItem::Room { .. } => rename(&self.l, &NodeId("never".into()), None),
             },
             6 => match self.pick_item(a) {
                 LayoutItem::Node { node } => dissolve(&self.l, &node),
-                LayoutItem::Terminal { .. } | LayoutItem::View { .. } | LayoutItem::Page { .. } => {
-                    dissolve(&self.l, &NodeId("never".into()))
-                }
+                LayoutItem::Terminal { .. }
+                | LayoutItem::View { .. }
+                | LayoutItem::Page { .. }
+                | LayoutItem::Room { .. } => dissolve(&self.l, &NodeId("never".into())),
             },
             7 => raise(&self.l, self.pick_leaf(a)),
             _ => {
@@ -348,6 +368,7 @@ impl World {
                     Leaf::Terminal(t) => live.remove(&t),
                     Leaf::View { view } => views.remove(&view),
                     Leaf::Page { page } => pages.remove(&page),
+                    Leaf::Room { room } => rooms.remove(&room),
                 };
                 Ok(remove(&self.l, gone))
             }
@@ -361,6 +382,7 @@ impl World {
                 let placed: BTreeSet<PlacementId> = placements(new).into_iter().collect();
                 assert_eq!(placed, views, "every view placed");
                 assert_eq!(placed_pages(new), pages, "every page placed");
+                assert_eq!(placed_rooms(new), rooms, "every room placed");
                 let before = node_ids(&old);
                 for id in node_ids(new) {
                     if !before.contains(&id) {
@@ -373,6 +395,7 @@ impl World {
                 self.live = live;
                 self.views = views;
                 self.pages = pages;
+                self.rooms = rooms;
             }
             Err(_) => self.refused += 1,
         }
@@ -474,7 +497,7 @@ proptest! {
                 let views = w.views.clone();
                 let new_view = u32::from(matches!(r.0 % 12, 9 | 10));
                 let new_page = u32::from(r.0 % 12 == 11);
-                let mut again = World { l: old, live, views, pages: w.pages.clone(), next_terminal: w.next_terminal - u32::from(r.0 % 12 <= 2), next_view: w.next_view - new_view, next_page: w.next_page - new_page, minted: w.minted, ever: w.ever.clone(), refused: 0 };
+                let mut again = World { l: old, live, views, pages: w.pages.clone(), rooms: w.rooms.clone(), next_terminal: w.next_terminal - u32::from(r.0 % 12 <= 2), next_view: w.next_view - new_view, next_page: w.next_page - new_page, minted: w.minted, ever: w.ever.clone(), refused: 0 };
                 let (_, second) = again.apply(r);
                 prop_assert_eq!(second, Err(why));
             }
@@ -486,7 +509,7 @@ proptest! {
     fn a_layout_survives_its_document(raw in raw_intents(150)) {
         let w = built(&raw);
         let live = terminals(&w.l);
-        let (back, moved) = repair(&doc(&w.l), &live, &w.views, &w.pages, &mut counter());
+        let (back, moved) = repair(&doc(&w.l), &live, &w.views, &w.pages, &w.rooms, &mut counter());
         prop_assert_eq!(back, w.l);
         prop_assert!(moved.is_empty());
     }
@@ -500,6 +523,7 @@ proptest! {
             Leaf::Terminal(t) => keep.contains(&t.0),
             Leaf::View { view } => keep.contains(&(view.0 + 1)),
             Leaf::Page { page } => keep.contains(&(page.0 + 2)),
+            Leaf::Room { room } => keep.contains(&(room.0 + 3)),
         };
         let seen = only(&w.l, &pass);
         let mut main = Vec::new();
@@ -517,7 +541,7 @@ proptest! {
     fn any_bytes_repair_to_a_valid_layout(bytes in ".{0,300}", live in proptest::collection::btree_set(0u32..12, 0..12)) {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (l, moved) = repair(&bytes, &order, &no_views(), &Default::default(), &mut counter());
+        let (l, moved) = repair(&bytes, &order, &no_views(), &Default::default(), &Default::default(), &mut counter());
         prop_assert!(valid(&l, &live, &no_views()).is_ok(), "{:?}", valid(&l, &live, &no_views()));
         prop_assert!(moved.iter().all(|t| l.bottom.iter().any(|d| d.leaf() == Leaf::Terminal(*t))));
     }
@@ -533,7 +557,7 @@ proptest! {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
         let views: BTreeSet<PlacementId> = views.into_iter().map(PlacementId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (out, moved) = repair(&doc(&l), &order, &views, &Default::default(), &mut counter());
+        let (out, moved) = repair(&doc(&l), &order, &views, &Default::default(), &Default::default(), &mut counter());
         prop_assert!(valid(&out, &live, &views).is_ok(), "{:?}\nfrom {:#?}\nto {:#?}", valid(&out, &live, &views), l, out);
         let placed: BTreeSet<TerminalId> = terminals(&l).into_iter().filter(|t| live.contains(t)).collect();
         for t in &live {
@@ -782,7 +806,14 @@ fn a_stored_left_panel_is_restored_in_place() {
         right: vec![docked(4)],
         ..Layout::default()
     };
-    let (out, moved) = repair(&doc(&l), &[t(1), t(2), t(3), t(4)], &no_views(), &Default::default(), &mut counter());
+    let (out, moved) = repair(
+        &doc(&l),
+        &[t(1), t(2), t(3), t(4)],
+        &no_views(),
+        &Default::default(),
+        &Default::default(),
+        &mut counter(),
+    );
     assert_eq!((out, moved), (l, vec![]));
 }
 
@@ -966,13 +997,21 @@ fn places_and_order() {
 #[test]
 fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
     for bytes in ["", "not json", r#"{"v":2,"layout":{"main":[],"left":[],"right":[],"bottom":[],"overlays":[]}}"#] {
-        let (l, moved) = repair(bytes, &[t(2), t(1)], &no_views(), &Default::default(), &mut counter());
+        let (l, moved) =
+            repair(bytes, &[t(2), t(1)], &no_views(), &Default::default(), &Default::default(), &mut counter());
         assert_eq!(l.bottom, vec![docked(2), docked(1)], "{bytes:?}");
         assert_eq!(moved, vec![t(2), t(1)]);
     }
     // A pane of a terminal that is gone is dropped; one with no place is moved and named.
     let stored = Layout { main: vec![group("g", vec![pane(1), pane(9)]), top(2)], ..Layout::default() };
-    let (l, moved) = repair(&doc(&stored), &[t(1), t(2), t(3)], &no_views(), &Default::default(), &mut counter());
+    let (l, moved) = repair(
+        &doc(&stored),
+        &[t(1), t(2), t(3)],
+        &no_views(),
+        &Default::default(),
+        &Default::default(),
+        &mut counter(),
+    );
     assert_eq!(l.main, vec![top(1), top(2)]);
     assert_eq!((l.bottom, moved), (vec![docked(3)], vec![t(3)]));
 }
@@ -983,7 +1022,7 @@ fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
 fn a_3_2_document_still_parses() {
     let stored = r#"{"layout":{"bottom":[{"terminal":5}],"left":[{"entry":"files","terminal":3}],"main":[{"kind":"pane","terminal":1},{"id":"g","kind":"group","members":[{"kind":"pane","terminal":2},{"axis":"row","children":[{"kind":"pane","terminal":6},{"kind":"pane","terminal":7}],"id":"s","kind":"split","name":"Pair"}]}],"overlays":[{"entry":"logs","opener":{"kind":"shell"},"size":80,"terminal":8},{"opener":{"kind":"agent","terminal":1},"terminal":9},{"opener":{"connection":4,"kind":"client"},"terminal":10}],"right":[{"terminal":4}]},"v":1}"#;
     let live: Vec<TerminalId> = (1..=10).map(t).collect();
-    let (l, moved) = repair(stored, &live, &no_views(), &Default::default(), &mut counter());
+    let (l, moved) = repair(stored, &live, &no_views(), &Default::default(), &Default::default(), &mut counter());
     assert!(moved.is_empty(), "{moved:?}");
     assert_eq!(l.left, vec![Docked::Terminal { terminal: t(3), entry: Some(EntryId("files".into())) }]);
     assert_eq!(
@@ -1018,14 +1057,16 @@ fn repair_drops_orphan_views() {
         ..Layout::default()
     };
     let views: BTreeSet<PlacementId> = [2, 4, 7, 8].map(v).into();
-    let (l, moved) = repair(&doc(&stored), &[t(1), t(2)], &views, &Default::default(), &mut counter());
+    let (l, moved) =
+        repair(&doc(&stored), &[t(1), t(2)], &views, &Default::default(), &Default::default(), &mut counter());
     assert!(moved.is_empty());
     assert_eq!(l.main, vec![top(1), vtop(2), top(2)]);
     assert_eq!((l.left, l.bottom), (vec![vdocked(4)], vec![]));
     assert_eq!(l.overlays, vec![voverlay(7, Opener::Shell)]);
     assert_eq!(l.slots, vec![v(8)], "once, and only what exists");
     // No placement at all: every view goes, the terminals stay.
-    let (l, _) = repair(&doc(&stored), &[t(1), t(2)], &no_views(), &Default::default(), &mut counter());
+    let (l, _) =
+        repair(&doc(&stored), &[t(1), t(2)], &no_views(), &Default::default(), &Default::default(), &mut counter());
     assert_eq!(placements(&l), vec![]);
     assert_eq!(terminals(&l), vec![t(1), t(2)]);
 }
@@ -1097,4 +1138,33 @@ fn a_docked_view_split_beside_a_pane_comes_back_as_a_tab() {
     assert_eq!(out.main.len(), 1, "{:?}", out.main);
     let out = mv(&out, &view(2), &tab()).unwrap();
     assert_eq!(out.main, vec![top(1), vtop(2)]);
+}
+
+/// An agent opened into a room joins the members that share a tab, else the first one, and is never refused a start
+/// for want of space.
+#[test]
+fn a_room_s_new_member_goes_to_the_others() {
+    use agentloft_protocol::RoomMemberPlace as P;
+    let l = flat(&[t(1), t(2), t(3)]);
+    assert_eq!(for_member(&l, &[t(2), t(3)], P::Group), into(term(2)), "nobody shares a tab: the first member");
+    assert_eq!(for_member(&l, &[t(2)], P::Split), beside(2, Side::Right));
+    assert_eq!(for_member(&l, &[t(2)], P::Tab), tab());
+    assert_eq!(for_member(&l, &[], P::Group), tab(), "a room with nobody in it");
+    // The first member moved out to a tab of its own: the new one goes to the two that are together.
+    let together = Layout { main: vec![top(1), group("g", vec![pane(2), pane(3)])], ..Layout::default() };
+    assert_eq!(for_member(&together, &[t(1), t(2), t(3)], P::Group), into(term(3)));
+    let split_up =
+        Layout { main: vec![top(1), Top::Split(split("s", Axis::Row, vec![pane(2), pane(3)]))], ..Layout::default() };
+    assert_eq!(for_member(&split_up, &[t(1), t(2), t(3)], P::Split), beside(3, Side::Down));
+    // In a panel only, or no space left: a tab of its own.
+    let docked_one = Layout { right: vec![docked(1)], ..Layout::default() };
+    assert_eq!(for_member(&docked_one, &[t(1)], P::Group), tab());
+    let full = Layout { main: vec![group("g", (1..=MAX_GROUP).map(pane).collect())], ..Layout::default() };
+    assert_eq!(for_member(&full, &[t(1), t(2)], P::Group), tab());
+    let full = Layout {
+        main: vec![Top::Split(split("s", Axis::Row, (1..=MAX_SPLIT).map(pane).collect()))],
+        ..Layout::default()
+    };
+    assert_eq!(for_member(&full, &[t(1), t(2)], P::Split), tab());
+    assert_eq!((group_of(&together, t(3)), group_of(&together, t(1))), (Some(NodeId("g".into())), None));
 }

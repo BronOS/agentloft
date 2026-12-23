@@ -21,6 +21,7 @@ pub mod command;
 pub mod hook;
 pub mod overlay;
 pub mod plugin;
+pub mod room;
 pub mod service;
 
 /// The names `aloft` keeps for itself: no plugin command may take one. One list, in the protocol crate, which the

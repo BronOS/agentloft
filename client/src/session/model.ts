@@ -7,6 +7,7 @@ import type {
   Events,
   Layout,
   PageInfo,
+  RoomInfo,
   PluginInfo,
   PrincipalKind,
   ProjectId,
@@ -37,6 +38,8 @@ export interface Model {
   readonly views: Readonly<Record<number, ViewInfo>>
   /** The Browser's pages, by id. */
   readonly pages: Readonly<Record<number, PageInfo>>
+  /** The rooms, by id (none for a guest). */
+  readonly rooms: Readonly<Record<number, RoomInfo>>
   /** The plugins' actions, with their targets' state. */
   readonly actions: readonly ActionInfo[]
 }
@@ -65,6 +68,7 @@ export function fromSnapshot(s: StateSnapshot): Model {
     plugins: s.plugins,
     views: Object.fromEntries(s.views.map((v) => [v.placement, v])),
     pages: Object.fromEntries(s.pages.map((p) => [p.id, p])),
+    rooms: Object.fromEntries(s.rooms.map((r) => [r.id, r])),
     actions: s.actions ?? [],
   }
 }
@@ -128,6 +132,12 @@ export function apply(m: Model, c: Change): Model {
     case 'browser.closed': {
       const { [c.data.page]: _gone, ...pages } = m.pages
       return { ...m, pages }
+    }
+    case 'room.changed':
+      return { ...m, rooms: { ...m.rooms, [c.data.room.id]: c.data.room } }
+    case 'room.deleted': {
+      const { [c.data.room]: _gone, ...rooms } = m.rooms
+      return { ...m, rooms }
     }
     // A backend's state, a message to one instance, a question, an effect, a notice: for the pieces that draw them,
     // not the model.

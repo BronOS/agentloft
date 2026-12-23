@@ -146,12 +146,6 @@ fn a_core_command_name_is_refused() {
 }
 
 #[test]
-fn reserved_rights_are_refused() {
-    let v = with(minimal(), &["capabilities"], json!({ "protocol": ["rooms"] }));
-    assert!(refused(v).message.contains("reserved"));
-}
-
-#[test]
 fn a_setting_grant_must_name_a_setting_of_its_type() {
     let v = with(full(), &["capabilities", "run", "2"], json!("$setting:server"));
     assert!(refused(v).message.contains("names no setting"));

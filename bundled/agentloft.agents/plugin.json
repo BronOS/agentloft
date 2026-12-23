@@ -6,21 +6,22 @@
   "sdk": "^1.0",
   "scope": "app",
   "main": "backend/main.ts",
-  "description": "Lets your agents start other agents in a project, type instructions into their tabs and wait for their replies, with the aloft agent command. Teaches Claude and Codex the command.",
+  "description": "Lets your agents start other agents, type into their tabs, wait for their replies and work together in a room, with the aloft agent command. Teaches Claude and Codex the command.",
   "author": "agentloft",
   "capabilities": {
     "protocol": [
       "agents.read",
       "agents.open",
-      "agents.send"
+      "agents.send",
+      "rooms"
     ]
   },
   "contributes": {
     "commands": [
       {
         "name": "agent",
-        "summary": "List, start, send to and wait for the agents of this project",
-        "usage": "aloft agent list | open <agent> [--prompt <text>] | send <tab> <text> | wait <tab> [--timeout <s>]",
+        "summary": "List, start, send to and wait for the agents of this project, and make a room for them",
+        "usage": "aloft agent list | open <agent> [--prompt <text>] [--room --name <name>] | room <title> | send <tab> <text> | wait <tab> [--timeout <s>]",
         "stdin": true
       }
     ],

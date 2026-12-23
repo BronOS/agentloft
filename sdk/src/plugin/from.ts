@@ -9,6 +9,8 @@ export type PluginId = string & { readonly __brand: 'PluginId' }
 export type TerminalId = number & { readonly __brand: 'TerminalId' }
 /** A view's place in a project: a tab, a zone, a slot, an overlay or the settings page. */
 export type PlacementId = number & { readonly __brand: 'PlacementId' }
+/** A room's id, never reused. */
+export type RoomId = number & { readonly __brand: 'RoomId' }
 /** One window's copy of a placement: each window that shows a view gets its own instance. */
 export type InstanceId = number & { readonly __brand: 'InstanceId' }
 /** One connection of an app window or a browser tab. */

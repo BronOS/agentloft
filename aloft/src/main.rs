@@ -5,6 +5,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
        aloft overlay close <terminal>
        aloft browser open [<url|file>] [--tab|--panel|--overlay] [--new] | reload | url | close
+       aloft room [status] | join <invite> | leave | read | send <name|all> <text...> | doc ls|get|put|append ...
        aloft service install [--daemon <path>] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
        aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
@@ -23,6 +24,15 @@ async fn main() {
             let (socket, token) = daemon();
             let code = aloft::browser::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
             std::process::exit(code);
+        }
+        Some("room") => {
+            let (socket, token) = daemon();
+            let mut print = |text: &str| {
+                use std::io::Write as _;
+                let mut out = std::io::stdout().lock();
+                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+            };
+            std::process::exit(aloft::room::run(&args[1..], &socket, &token, &mut print).await);
         }
         Some("service") => service(&args[1..]),
         Some("plugin") => plugin(&args[1..]).await,

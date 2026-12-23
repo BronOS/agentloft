@@ -3,6 +3,7 @@
 import { keyOf, pagesOf, panes } from '@agentloft/sdk/layout.ts'
 import type { AskBeforeClose, Item, Layout, Leaf, ProjectInfo, Settings, TabInfo, Top, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { pageName, type Pages } from '../browser/names.ts'
+import { roomName, type Rooms } from '../rooms/names.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import type { Model } from '../session/model.ts'
 import { STATUS_WORDS, statusFromWire } from '../agents/status.ts'
@@ -61,12 +62,13 @@ export function openProjects(m: Model): ProjectInfo[] {
 /** The project and tab a route names, falling back to the first open project and its first tab. */
 export function selection(
   m: Model,
-  route: { project?: string; terminal?: number; view?: number; web?: number },
+  route: { project?: string; terminal?: number; view?: number; web?: number; room?: number },
 ): { project: ProjectInfo | null; tab: TabInfo | null } {
   const open = openProjects(m)
   const project = m.projects.find((p) => p.id === route.project && p.open) ?? open[0] ?? null
   if (!project) return { project: null, tab: null }
-  // A page or a plugin view on show: no terminal is.
+  // A page, a room or a plugin view on show: no terminal is.
+  if (route.room !== undefined && m.rooms[route.room]?.project === project.id) return { project, tab: null }
   if (route.web !== undefined && m.pages[route.web]?.project === project.id) return { project, tab: null }
   if (route.view !== undefined && m.views[route.view]?.project === project.id) return { project, tab: null }
   const tabs = m.tabs[project.id] ?? []
@@ -124,30 +126,31 @@ export function viewName(v: ViewInfo | undefined, placement: number): string {
 }
 
 /** A pane's, split's or group's name: its own, else a group's first member's, else a split's panes joined. */
-export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, views: Views, pages: Pages): string {
+export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, views: Views, pages: Pages, rooms: Rooms): string {
   if (i.kind === 'pane') {
     const t = tabs.get(i.terminal)
     return t ? label(t) : `Terminal ${i.terminal}`
   }
   if (i.kind === 'view') return viewName(views.get(i.placement), i.placement)
   if (i.kind === 'page') return pageName(pages.get(i.page), i.page)
+  if (i.kind === 'room') return roomName(rooms.get(i.room))
   if (i.name) return i.name
-  if (i.kind === 'group') return i.members[0] ? itemName(i.members[0], tabs, views, pages) : 'Group'
+  if (i.kind === 'group') return i.members[0] ? itemName(i.members[0], tabs, views, pages, rooms) : 'Group'
   return leaves(i)
-    .map((l) => itemName(leafItem(l), tabs, views, pages))
+    .map((l) => itemName(leafItem(l), tabs, views, pages, rooms))
     .join(' + ')
 }
 
 /** A terminal's pane, a view's place or a page's, as a layout item. */
 export const leafItem = (l: Leaf): Item =>
-  typeof l === 'number' ? { kind: 'pane', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : { kind: 'page', page: l.page }
+  typeof l === 'number' ? { kind: 'pane', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : 'page' in l ? { kind: 'page', page: l.page } : { kind: 'room', room: l.room }
 
-/** A tab or member that is one pane, not several: a terminal's, a view's or a page's. */
-export type Lone = Extract<Item, { kind: 'pane' | 'view' | 'page' }>
-export const isLone = (i: Top | Item): i is Lone => i.kind === 'pane' || i.kind === 'view' || i.kind === 'page'
+/** A tab or member that is one pane, not several: a terminal's, a view's, a page's or a room's. */
+export type Lone = Extract<Item, { kind: 'pane' | 'view' | 'page' | 'room' }>
+export const isLone = (i: Top | Item): i is Lone => i.kind === 'pane' || i.kind === 'view' || i.kind === 'page' || i.kind === 'room'
 
 /** The leaf of a lone pane. */
-export const leafOf = (i: Lone): Leaf => (i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : { page: i.page })
+export const leafOf = (i: Lone): Leaf => (i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : i.kind === 'page' ? { page: i.page } : { room: i.room })
 
 /** The terminals' panes and views' places of a tab or member, in order (depth first). */
 export function leaves(i: Top | Item): Leaf[] {
@@ -166,7 +169,7 @@ export function currentMember(top: Top, view: Pick<ClientView, 'shown' | 'focuse
 
 export interface RowItem {
   key: string
-  kind: 'tab' | 'view' | 'page' | 'split' | 'group'
+  kind: 'tab' | 'view' | 'page' | 'room' | 'split' | 'group'
   text: string
   /** " · dev-1": a group showing another member than its first. */
   also?: string
@@ -179,12 +182,12 @@ export interface RowItem {
 /** One tab of the tab row as the window draws it: its name, how many it holds, and who out of sight needs the person. */
 export function rowItem(
   top: Top,
-  w: { tabs: ReadonlyMap<number, TabInfo>; views: Views; pages: Pages; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
+  w: { tabs: ReadonlyMap<number, TabInfo>; views: Views; pages: Pages; rooms: Rooms; view: Pick<ClientView, 'selected' | 'shown' | 'focused'> },
   needs: (tab: TabInfo) => boolean = needsYou,
 ): RowItem {
   const key = keyOf(top)
-  const text = itemName(top, w.tabs, w.views, w.pages)
-  if (top.kind === 'view' || top.kind === 'page') return { key, kind: top.kind, text, count: 1, needs: [] }
+  const text = itemName(top, w.tabs, w.views, w.pages, w.rooms)
+  if (top.kind === 'view' || top.kind === 'page' || top.kind === 'room') return { key, kind: top.kind, text, count: 1, needs: [] }
   const named = (ts: number[]) => ts.flatMap((t) => w.tabs.get(t) ?? []).filter(needs).map(label)
   if (top.kind === 'pane') return { key, kind: 'tab', text, count: 1, needs: [] }
   if (top.kind === 'split') {
@@ -194,7 +197,7 @@ export function rowItem(
   }
   const cur = currentMember(top, w.view)
   const first = top.members[0]
-  const also = cur && first && keyOf(cur) !== keyOf(first) ? ` · ${itemName(cur, w.tabs, w.views, w.pages)}` : undefined
+  const also = cur && first && keyOf(cur) !== keyOf(first) ? ` · ${itemName(cur, w.tabs, w.views, w.pages, w.rooms)}` : undefined
   const hidden = top.members.filter((m) => m !== cur).flatMap((m) => panes(m))
   return { key, kind: 'group', text, ...(also ? { also } : {}), count: top.members.length, needs: named(hidden) }
 }

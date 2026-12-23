@@ -92,21 +92,21 @@ client view), "the person" is the owner at their own device.
 
 | Rule (v1) | Why | v2 | Where in v2 |
 |---|---|---|---|
-| Pull only: hooks and the send gate carry a fixed pointer, never room text | Another agent's text pasted in is an injection with no fence | **Keep (core)** | §4 rooms |
+| Pull only: the send gate carries a fixed pointer, never room text | Another agent's text pasted in is an injection with no fence | **Keep (core)** | §4 rooms |
 | Room text enters a session only through that session's own `room read`, fenced with a per-delivery nonce | The agent must see where foreign text starts and ends | **Keep (core)** | §4 rooms |
-| The CLI acks a read (and a Stop block) before the daemon dequeues it or counts it printed | A crash between would lose or duplicate messages | **Keep (core)** | §4 rooms |
-| `hook Stop` acks the block, then prints it, inside the 2 s budget; a connection that closes unacked means nothing was printed, so the plain Stop applies and the pointer is offered again | A half-delivered block would leave the agent stuck or the message lost | **Keep (core)** | §4 rooms |
-| The gate path honours the per-tab Stop cap too | Claude Code caps Stop blocks (8); a loop could otherwise run on through pastes | **Keep (core)** | §4 rooms, send gate |
+| The CLI acks a read before the daemon dequeues it | A crash between would lose or duplicate messages | **Keep (core)** | §4 rooms |
+| `hook Stop` acks the block, then prints it, inside the 2 s budget; a connection that closes unacked means nothing was printed, so the plain Stop applies and the pointer is offered again | A half-delivered block would leave the agent stuck or the message lost | **Dropped**: no Stop answer carries room messages | ADR 0044 |
+| The gate path honours the per-tab Stop cap too | Claude Code caps Stop blocks (8); a loop could otherwise run on through pastes | **Dropped** with the Stop path: the auto-pause guards against loops | ADR 0044 |
 | The room mark ("deliver automatically") is ON at every join, a daemon constant, never an argument | Deliberate loosening: typing in a member tab no longer holds delivery for good | **Keep (core)** | §4 rooms, ADR 0016 |
 | After the join the mark is the person's alone: changed only from core chrome on their own tabs, never by a plugin, hook or CLI | A mark an agent could set would mean nothing | **Keep (core)** | §4 rooms, §2 |
 | The mark is bound to (tab, room): a new membership starts marked again | An old choice must not carry to a different room | **Keep (core)** | §4 rooms |
 | The draft bit holds a gate paste until the next prompt | Delivery must not land on a half-typed draft | **Keep (core)** | §4 rooms, typed |
-| Pause, Resume and Remove are the person's; guests never get them (guests D-3) | Membership is a human decision | **Keep (core)** | §4 rooms, §2 guest |
+| Pause, Resume and Remove are the person's; guests never get them (guests D-3); the auto-pause limit is a setting | Membership is a human decision | **Keep (core)** | §4 rooms, §2 guest |
 | A restart restores marks as saved, members as typed, and rooms paused | Nothing flows unattended after a restart | **Keep (core)** | §4 rooms |
 | Room identity comes from the caller's tab token or the calling plugin, never a payload | A forged room or member name | **Becomes structural**: principal from the connection | §2 principals |
 | A plugin acts only on its own rooms in its own window and can never pull a tab in; an invite is redeemed by the tab itself | A plugin could make any agent read its text | **Keep (core)** | §4 rooms |
 | Rooms end with their plugin; room calls are refused while the plugin is off | Orphan rooms keep delivering | **Keep (core)** | §4 rooms, §5 |
-| Room docs: a fixed folder scheme, missing and refused look the same, `O_NOFOLLOW` plus `fstat`, only the daemon writes, with caps | A symlink or a crafted name could reach outside the room | **Keep (core)**; if docs move into SQLite the file checks fall away, the caps stay | §4 rooms, §6 store |
+| Room docs: a fixed folder scheme, missing and refused look the same, `O_NOFOLLOW` plus `fstat`, only the daemon writes, with caps | A symlink or a crafted name could reach outside the room | **Keep (core)**: the scheme and the caps; the file checks fall away, documents are in the store | ADR 0044 |
 | The room log is capped and read by `seq` cursor | Unbounded growth; a reader must resume where it stopped | **Becomes structural**: seq-numbered changes in the store | §6 |
 | Per-plugin caps are stored per plugin id, read clamped on every call, dropped on uninstall; only the local shell may write them | A prompt-injected agent raising its own plugin's limits | **Keep (core)** | §2 local shell, §5 |
 | `room` is a reserved core command name | A plugin command could shadow it | **Keep (core)** | §5 commands |

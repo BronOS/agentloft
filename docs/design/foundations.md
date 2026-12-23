@@ -307,12 +307,13 @@ alone), prints nothing and exits 0 within 2 s, also when the daemon is down. The
 on the terminal's serializer and calls the adapter in order (2 s; 1.5 s for `onHook` in the host). A terminal holds at
 most 64 hooks and 2 MiB queued; while its adapter restarts they wait and replay in order, while it is off they drop.
 
-**Messaging between agents (rooms' core):** pull only. The adapter's notify method carries a fixed pointer (for
-Claude, a Stop-hook block). Message text enters an agent only through its own `aloft room read`, fenced with a
-per-delivery nonce and acked before it is dequeued. The auto-delivery mark, pause and resume are the person's alone.
-Plugins own rooms; agents join by redeeming an invite. The auto-delivery mark is on at every join (v1's loosening,
-ADR 0016) and the person's alone to turn off; the draft bit still holds a paste until the next prompt, and delivery
-stays pull-only behind the send gate.
+**Messaging between agents (rooms' core):** pull only, through the send gate alone (ADR 0044). Core types one fixed line
+that says how many messages wait; message text enters an agent only through its own `aloft room read`, fenced with a
+per-delivery nonce and acked before it is dequeued. Plugins make rooms; an agent is opened into one or joins by
+redeeming an invite. Pause, resume, remove and end are the person's, as is the auto-delivery mark, which is on at every
+join (ADR 0016). A room pauses itself after a set number of deliveries without the person (Settings › Rooms, 100 by
+default) and at every restart. Messages and documents are in the store. A Codex agent runs `aloft room`, and only that,
+outside its sandbox without asking (ADR 0045).
 
 **Skills:** plugins contribute `SKILL.md` folders, text files only. Core copies those of the plugins on in the project
 into one folder per adapter and project, named by a hash of the content and never rewritten, and passes its path at
@@ -340,7 +341,7 @@ or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and 
 - `capabilities`: `net` (host names, never addresses, or `public`), `files` (`$project` or `$data`, each read or
   write), `run` (programs), each of which may also name a setting of the plugin (below); `oauth` (the hosts it may
   sign the person in to); `protocol` (core rights such as `notify`, `terminals.open`, `links.open`, `agents.read`,
-  `agents.open`, `agents.send`; `rooms` comes with its step);
+  `agents.open`, `agents.send`, `rooms`);
 - `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
   secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
   `uses`, `collects`), overlay types, and `agent` for an adapter (its id, label, mark, extra refused

@@ -81,6 +81,7 @@ pub(crate) fn state_with(d: &Arc<SqlDomains>, change: impl FnOnce(&mut Ports)) -
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
         pages: d.clone(),
+        rooms: d.clone(),
         plugins: crate::plugins::Hub::fake(),
     };
     change(&mut ports);

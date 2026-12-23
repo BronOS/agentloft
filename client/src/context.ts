@@ -1,7 +1,7 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { Layout, LayoutItem, Leaf, PageInfo, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
@@ -72,6 +72,10 @@ export type Ask =
   | { kind: 'close'; terminals: number[] }
   /** Closing a plugin view when the person asked to be asked before every close. */
   | { kind: 'closeViewAsk'; placement: number }
+  /** A room's ✕: end the room, or only hide it. */
+  | { kind: 'closeRoom'; room: number }
+  /** "End this room…": its pane stays. */
+  | { kind: 'endRoom'; room: number }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
@@ -87,6 +91,8 @@ export interface Win {
   views: ReadonlyMap<number, ViewInfo>
   /** The project's pages of the Browser, by id. */
   pages: ReadonlyMap<number, PageInfo>
+  /** The project's rooms, by id (none for a guest). */
+  rooms: ReadonlyMap<number, RoomInfo>
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean

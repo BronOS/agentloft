@@ -113,16 +113,22 @@ fn inside(dir: &str) -> bool {
     !dir.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// Core's own skill: the Browser (`aloft browser`). No plugin's can have its name: theirs are `<id>.<skill>`, and
-/// an id has a dot of its own.
-fn core() -> Skill {
-    let text = include_str!("../../skills/browser/SKILL.md");
-    Skill { name: "agentloft.browser".into(), files: vec![("SKILL.md".into(), text.into())] }
+/// Core's own skills: the Browser (`aloft browser`) and rooms (`aloft room`). No plugin's can have their names: theirs
+/// are `<id>.<skill>`, and an id has a dot of its own.
+fn core() -> Vec<Skill> {
+    let skill = |name: &str, text: &str| Skill {
+        name: format!("agentloft.{name}"),
+        files: vec![("SKILL.md".into(), text.into())],
+    };
+    vec![
+        skill("browser", include_str!("../../skills/browser/SKILL.md")),
+        skill("rooms", include_str!("../../skills/rooms/SKILL.md")),
+    ]
 }
 
-/// Core's skill and those of the plugins on in `project`, sorted by name; each one skipped is logged.
+/// Core's skills and those of the plugins on in `project`, sorted by name; each one skipped is logged.
 pub fn collect(reg: &dyn Registry, project: &ProjectId) -> Vec<Skill> {
-    let mut skills = vec![core()];
+    let mut skills = core();
     for plugin in reg.on_in(project) {
         let (Some(record), Some(package)) = (reg.record(&plugin), reg.package_dir(&plugin)) else { continue };
         for decl in &record.manifest.contributes.skills {

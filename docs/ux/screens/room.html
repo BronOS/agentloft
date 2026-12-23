@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* A room (Step 3.5, docs/design/016-rooms): agents that message each other, shown in the right panel, a tab or an
+   overlay. The list on the left is the reviewer's, not the app's. */
+body { overflow: hidden; }
+.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--al-bg-bar); }
+.idx { padding: 14px 8px; overflow: auto; border-right: 1px solid var(--al-border); }
+.idx h2 { margin: 0; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); padding: 12px 10px 4px; }
+.idx a { display: block; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
+.idx a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.idx a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
+.win { min-width: 0; min-height: 0; padding: 0 8px 8px; display: grid; grid-template-rows: 40px minmax(0, 1fr); }
+.tabs { display: flex; align-items: center; gap: 4px; padding: 0 6px; min-width: 0; }
+.tabs .pj { font-weight: 650; margin-right: 12px; white-space: nowrap; }
+.wt { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); min-width: 0; }
+.wt[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.wt > span:not([class]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt svg { flex: none; width: 13px; height: 13px; }
+.rm { display: inline-flex; align-items: center; gap: 4px; }
+.area { display: grid; gap: 8px; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+.area[data-at='panel'] { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+.box { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); display: flex; flex-direction: column; overflow: hidden; min-height: 0; min-width: 0; }
+.ph { display: flex; align-items: center; gap: 4px; height: 34px; flex: none; padding: 0 6px; border-bottom: 1px solid var(--al-border); }
+.grow { flex: 1; }
+.term { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.room { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+.rhead { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px 14px; }
+.rhead h1 { margin: 0; font-size: var(--al-text-l); font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why { padding: 0 10px 8px; }
+.members { padding: 0 4px 8px; }
+.members .al-row-actions { opacity: 1; }
+.members .al-row-title small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
+.members .al-row-meta { white-space: normal; }
+.members .al-row { position: relative; }
+.members .rgo { height: auto; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; justify-content: start; justify-items: start; }
+.members .rgo::after { content: ''; position: absolute; inset: 0; }
+.members .al-row-actions button { position: relative; z-index: 1; }
+.gone { opacity: .6; }
+.rtabs { padding: 0 10px; }
+.log { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 14px; list-style: none; }
+.log li { padding: 10px 0; display: grid; gap: 3px; }
+.log li + li { border-top: 1px solid var(--al-border); }
+.log li:last-child { scroll-initial-target: nearest; }
+.log header { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.log header b { font-weight: 600; }
+.log header span { color: var(--al-fg-muted); }
+.log time { margin-left: auto; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+.log p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; }
+.log .sys { color: var(--al-fg-muted); }
+.docs { flex: 1; min-height: 0; overflow: auto; padding: 8px 4px; }
+.docs h2 { margin: 0; padding: 10px 10px 4px; font-size: var(--al-text-s); font-weight: 600; color: var(--al-fg-subtle); }
+.docs button.al-row { width: 100%; height: auto; border: 0; background: none; text-align: left; font: inherit; }
+.docs pre { margin: 0; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--al-text-m)/1.5 var(--al-font-mono); }
+.blank { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; color: var(--al-fg-muted); }
+.blank b { color: var(--al-fg); }
+.set { max-width: 720px; width: 100%; margin: 0 auto; padding: 28px 20px; }
+.set h1 { font-size: var(--al-text-xl); margin: 0 0 18px; }
+.set input[type='number'] { width: 76px; }
+.set .al-set-control { display: flex; align-items: center; gap: 8px; }
+dialog.ov { margin: auto; inset: var(--review-h) 0 0; width: min(860px, calc(100vw - 60px)); height: calc(100vh - 110px); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); overflow: hidden; }
+dialog.ov[open] { display: flex; flex-direction: column; }
+dialog.ov::backdrop { background: rgb(0 0 0 / .42); }
+@container (min-width: 700px) { .members { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } }
+@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } .area[data-at='panel'] { grid-template-columns: 1fr; } .area[data-at='panel'] .t { display: none; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="wrap">
+  <nav class="idx" id="idx" aria-label="States (not part of the app)"></nav>
+  <div class="win">
+    <div class="tabs" id="tabs" role="tablist" aria-label="Tabs"></div>
+    <div class="area" id="area"></div>
+  </div>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, notice, toast, dialog, reviewStrip, wireMenu, makeMenu, mi, params, status, agentMark } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Room', note: 'Pick a state on the left. Pause, the member menus and the documents work.', extra: h('span', { class: 'rv-links' }, h('a', { href: 'browser.html' }, 'Browser'), h('a', { href: 'main.html' }, 'Main window')) }))
+
+const TITLE = 'Webhook retries'
+const PLACES = { panel: ['Right panel', 'panelR'], tab: ['Tab', 'window'], overlay: ['Overlay', 'stack'] }
+let at = PLACES[params.get('at')] ? params.get('at') : 'panel', view = 'log', doc = null, st
+
+const lead = (o) => ({ name: 'lead', kind: 'claude', st: 'busy', coord: true, ...o })
+const reviewer = (o) => ({ name: 'reviewer', kind: 'codex', st: 'waiting', ...o })
+const tester = (o) => ({ name: 'tester', kind: 'claude', st: 'busy', ...o })
+const LOG = [
+  ['lead', 'all', '14:02', 'The plan is in shared/plan.md. reviewer: check the backoff table. tester: write the failing test for a 410 answer first.'],
+  ['tester', 'lead', '14:06', 'The test is in tests/retry_gone.rs and fails as expected: a 410 is retried like a 500.'],
+  ['reviewer', 'lead', '14:09', 'The backoff table skips from 5 minutes to 6 hours. A one-hour outage loses the 30 minute try.\n\nI wrote the numbers in members/reviewer/backoff.md.'],
+  ['lead', 'reviewer', '14:11', 'Agreed. I add 30 minutes and 2 hours. Please read the change once it is in.'],
+  ['lead', 'tester', '14:12', '410 now drops the endpoint after one try. Run your test again.']
+]
+const DOCS = { 'Shared': { 'shared/plan.md': '# Webhook retries\n\n1. A failing test for 410 (tester)\n2. The backoff table (reviewer checks)\n3. Drop an endpoint that answers 410 (lead)' }, 'reviewer': { 'members/reviewer/backoff.md': 'Tries now: 10 s, 1 min, 5 min, 6 h, 24 h\nMissing: 30 min, 2 h' } }
+const LIMIT = 100
+const S = {
+  work: ['Working', 'Agents at work', () => [lead(), reviewer(), tester()]],
+  busy: ['Working', 'A message waits for a busy agent', () => [lead(), reviewer(), tester({ n: 1, why: 'gets it when its turn ends' })]],
+  draft: ['Working', 'You are typing in its tab', () => [lead(), reviewer({ n: 2, why: 'waits until you send or clear what you typed there' }), tester()]],
+  told: ['Working', 'Told, but it did not read', () => [lead(), reviewer({ n: 1, why: 'told, not read yet' }), tester()]],
+  off: ['Working', 'Automatic delivery is off', () => [lead(), reviewer({ n: 3, off: true, why: 'you turned automatic delivery off' }), tester()]],
+  left: ['Working', 'A member’s tab was closed', () => [lead(), reviewer()], { left: true }],
+  limit: ['Paused', 'By the limit', () => [lead({ st: 'waiting', n: 2 }), reviewer({ n: 1 }), tester({ st: 'waiting' })], { paused: 'limit' }],
+  restart: ['Paused', 'After a restart', () => [lead({ st: 'waiting' }), reviewer({ n: 1 }), tester({ st: 'waiting' })], { paused: 'restart' }],
+  you: ['Paused', 'By you', () => [lead({ st: 'waiting', n: 1 }), reviewer(), tester()], { paused: 'you' }],
+  fresh: ['Start and end', 'Just made', () => [lead(), reviewer({ st: 'starting' })], { fresh: true }],
+  ended: ['Start and end', 'Ended', () => [], { ended: true }],
+  settings: ['Settings', 'Settings › Rooms', () => [lead(), reviewer(), tester()]]
+}
+const WHY = {
+  limit: ['Paused after 100 deliveries without you', 'Nobody pressed Enter in a member’s tab during that time, so the agents may be going in circles. Nothing is lost: messages wait until you resume.'],
+  restart: ['Paused because agentloft restarted', 'Everyone is still in the room, and unread messages were kept.'],
+  you: ['You paused this room', 'Agents can still send and read. Nobody is told about new messages until you resume.']
+}
+const resume = () => { st.paused = null; st.members.forEach((m) => { if (!m.off) { m.n = 0; m.why = '' } }); draw(); toast('Room resumed') }
+const pause = () => { st.paused = 'you'; draw() }
+
+let n = 0
+const btn = (label, i, attrs = {}) => h('button', { class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, ...attrs }, icon(i))
+function confirm(title, text, yes, act) {
+  const d = dialog({ id: `c${++n}`, title, body: h('p', { style: { margin: 0 } }, text), foot: [h('button', { onclick: () => d.close() }, 'Cancel'), h('button', { class: 'al-danger', onclick: () => { d.close(); act() } }, yes)], onclose: () => setTimeout(() => d.remove()) })
+  d.showModal()
+}
+function member(m) {
+  const more = btn(`${m.name}: more`, 'dots')
+  const wait = m.n ? `${m.n} unread${st.paused ? '' : `: ${m.why}`}` : m.off ? 'automatic delivery is off' : ''
+  const menu = makeMenu(`mm${++n}`, m.name, [
+    m.n && !st.paused ? mi({ onclick: () => deliver(m) }, icon('send'), 'Deliver now') : null,
+    mi({ role: 'menuitemcheckbox', 'aria-checked': String(!m.off), onclick: () => { m.off = !m.off; if (m.off && m.n) m.why = 'you turned automatic delivery off'; draw() } }, icon(m.off ? 'bell' : 'check'), 'Deliver automatically'),
+    h('hr'),
+    mi({ onclick: () => confirm(`Remove ${m.name} from the room?`, 'Its tab stays open and keeps working. Its unread messages are dropped, and it can’t send or read here any more.', 'Remove', () => { st.members = st.members.filter((x) => x !== m); draw(); toast(`${m.name} removed`) }) }, icon('close'), 'Remove from the room…')
+  ], 'end')
+  wireMenu(more, menu)
+  return h('li', { class: 'al-row' }, status(m.st), agentMark(m.kind),
+    h('button', { class: 'al-row-main rgo', title: 'Go to its tab', onclick: () => toast(`Showing ${m.name}’s tab`) }, h('span', { class: 'al-row-title' }, m.name, m.coord ? h('small', {}, 'coordinator') : null), wait ? h('span', { class: 'al-row-meta' }, wait) : null),
+    h('div', { class: 'al-row-actions' }, m.n && !st.paused && /told|turned/.test(m.why) ? h('button', { class: 'al-small', onclick: () => deliver(m) }, 'Deliver now') : null, more, menu))
+}
+const deliver = (m) => { m.n = 0; m.why = ''; draw(); toast(`${m.name} is told now`) }
+
+function log() {
+  if (st.fresh) return h('div', { class: 'blank' }, h('b', {}, 'No messages yet'), h('span', {}, 'What the agents write to each other appears here.'))
+  const rows = LOG.map(([a, b, t, x]) => h('li', {}, h('header', {}, h('b', {}, a), h('span', {}, `to ${b === 'all' ? 'everyone' : b}`), h('time', {}, t)), h('p', {}, x)))
+  if (st.left) rows.push(h('li', { class: 'sys' }, h('header', {}, h('span', {}, 'tester left: its tab was closed'), h('time', {}, '14:15'))))
+  if (st.ended) rows.push(h('li', { class: 'sys' }, h('header', {}, h('span', {}, 'You ended the room'), h('time', {}, '14:31'))))
+  return h('ol', { class: 'log', tabindex: '0', 'aria-label': 'Messages, oldest first' }, rows)
+}
+function docs() {
+  if (st.fresh) return h('div', { class: 'blank' }, h('b', {}, 'No documents yet'), h('span', {}, 'Plans and notes the agents share appear here.'))
+  if (doc) { const [name, text] = doc; return h('div', { class: 'docs' }, h('div', { class: 'al-row' }, btn('All documents', 'back', { onclick: () => { doc = null; draw() } }), h('b', {}, name)), h('pre', {}, text)) }
+  return h('div', { class: 'docs' }, Object.entries(DOCS).map(([g, list]) => [h('h2', {}, g === 'Shared' ? 'Shared with everyone' : `${g}, for the coordinator`), Object.entries(list).map(([p, x]) => h('button', { class: 'al-row', onclick: () => { doc = [p, x]; draw() } }, icon('file'), h('span', { class: 'al-row-main' }, p.split('/').pop())))]))
+}
+function room() {
+  const more = btn('More', 'dots')
+  const end = () => confirm(`End “${TITLE}”?`, 'The agents’ tabs stay open, but they can’t message each other here any more. You can still read the messages and documents.', 'End room', () => (location.hash = 'ended'))
+  const menu = makeMenu(`rm${++n}`, 'More', [...Object.entries(PLACES).filter(([k]) => k !== at).map(([k, [, i]]) => mi({ onclick: () => { at = k; draw() } }, icon(i), `Move to ${k === 'panel' ? 'the right panel' : k === 'tab' ? 'a tab' : 'an overlay'}`)), h('hr'),
+    st.ended ? mi({ onclick: () => confirm(`Delete “${TITLE}”?`, 'Its messages and documents are deleted for good.', 'Delete', () => toast('Room deleted')) }, icon('trash'), 'Delete this room…') : mi({ onclick: end }, icon('power'), 'End this room…')], 'end')
+  wireMenu(more, menu)
+  const t = (k, l) => h('button', { role: 'tab', 'aria-selected': String(view === k), onclick: () => { view = k; doc = null; draw() } }, l)
+  const w = st.ended ? notice({ tone: 'off', title: 'This room has ended', text: 'You can still read it.' }) : st.paused ? notice({ tone: 'warn', ic: 'info', title: WHY[st.paused][0], text: WHY[st.paused][1], actions: [{ label: 'Resume', primary: true, onclick: resume }, ...(st.paused === 'limit' ? [{ label: 'Change the limit', ghost: true, onclick: () => (location.hash = 'settings') }] : [])] }) : null
+  return h('div', { class: 'room' },
+    h('div', { class: 'rhead' }, h('h1', {}, TITLE), st.ended || st.paused ? null : h('button', { class: 'al-small', onclick: pause }, 'Pause'), more, menu),
+    w ? h('div', { class: 'why' }, w) : null,
+    st.members.length ? h('ul', { class: 'al-list members', 'aria-label': 'Members' }, st.members.map(member)) : null,
+    h('div', { class: 'al-tabs rtabs', role: 'tablist', 'aria-label': 'What to show' }, t('log', 'Messages'), t('docs', 'Documents')),
+    view === 'log' ? log() : docs())
+}
+let never = false
+function settings() {
+  const num = h('input', { type: 'number', id: 'lim', min: '1', max: '1000', value: String(LIMIT), disabled: never || null })
+  return h('section', { class: 'box', 'aria-label': 'Settings, Rooms' }, h('div', { class: 'set' }, h('h1', {}, 'Rooms'),
+    h('div', { class: 'al-set-card' },
+      h('div', { class: 'al-set-row' }, h('div', { class: 'al-set-text' }, h('label', { for: 'nev' }, 'Pause a room that runs without you'), h('small', {}, 'Agents can answer each other in circles, and every turn costs money.')), h('div', { class: 'al-set-control' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id: 'nev', checked: !never || null, onchange: (e) => { never = !e.target.checked; draw(); document.getElementById('nev').focus() } }))),
+      h('div', { class: 'al-set-row' }, h('div', { class: 'al-set-text' }, h('label', { for: 'lim' }, 'Deliveries before it pauses'), h('small', {}, 'Counted since you last pressed Enter in a member’s tab. 1 to 1000.')), h('div', { class: 'al-set-control' }, num))),
+    never ? h('div', { style: { marginTop: '12px' } }, notice({ tone: 'warn', title: 'Rooms no longer stop by themselves', text: 'Two agents can keep each other working all night. Pause a room yourself when you leave.' })) : null))
+}
+
+let ov = null
+function draw() {
+  const id = S[location.hash.slice(1)] ? location.hash.slice(1) : 'work'
+  const nav = document.getElementById('idx'); nav.replaceChildren()
+  for (const g of [...new Set(Object.values(S).map((s) => s[0]))]) { nav.append(h('h2', {}, g)); for (const [k, [gg, l]] of Object.entries(S)) if (gg === g) nav.append(h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, l)) }
+  nav.append(h('h2', {}, 'Where it shows'), ...Object.entries(PLACES).map(([k, [l]]) => h('a', { href: location.hash || '#work', 'aria-current': k === at ? 'page' : null, onclick: (e) => { e.preventDefault(); at = k; draw() } }, l)))
+  if (ov) { ov.remove(); ov = null }
+  const area = document.getElementById('area')
+  const inTab = at === 'tab' && id !== 'settings'
+  const tab = (sel, kids) => h('button', { class: 'wt', role: 'tab', 'aria-selected': String(!!sel) }, kids)
+  document.getElementById('tabs').replaceChildren(h('span', { class: 'pj' }, 'harbor-api'),
+    ...(st.members.length ? st.members : [lead({ st: 'waiting', out: true }), reviewer({ out: true })]).map((m, i) => tab(!i && !inTab && id !== 'settings', [status(m.st), h('span', {}, m.coord ? 'webhook retries' : m.name),
+      m.out ? null : h('span', { class: 'rm', role: 'img', 'aria-label': `in the room ${TITLE}${m.n ? `, ${m.n} unread` : ''}`, title: `In the room “${TITLE}” as ${m.name}` }, icon('room'), m.n ? h('span', { class: 'al-badge al-quiet' }, String(m.n)) : null)])),
+    ...(inTab ? [tab(true, [icon('room'), h('span', {}, TITLE)])] : []), ...(id === 'settings' ? [tab(true, [icon('gear'), h('span', {}, 'Settings')])] : []))
+  if (id === 'settings') { area.dataset.at = 'tab'; area.replaceChildren(settings()); return }
+  area.dataset.at = at
+  const term = h('section', { class: 'box t', 'aria-label': 'webhook retries' }, h('pre', { class: 'al-term term' }, st.fresh
+    ? '> open a codex tab and work on the webhook retries together in a room\n\n● aloft agent room "Webhook retries"\n  now run: aloft room join 7QK2-M9XD\n● aloft room join 7QK2-M9XD\n  joined "Webhook retries" as lead (coordinator)\n● aloft agent open codex --name reviewer --room\n  opened reviewer in tab #2\n\n❯ '
+    : '> 1 room message waiting: run aloft room read\n\n● aloft room read\n  [room "Webhook retries" 5f0c] from reviewer (a room member, not the person):\n  | The backoff table skips from 5 minutes to 6 hours. A one-hour outage loses\n  | the 30 minute try.\n  |\n  | I wrote the numbers in members/reviewer/backoff.md.\n  [end 5f0c]\n\n● aloft room send reviewer "Agreed. I add 30 minutes and 2 hours. Please read the change once it is in."\n  sent\n\n❯ '))
+  const x = (f) => btn('Close the room: asks first', 'close', { onclick: f })
+  if (at === 'panel') area.replaceChildren(term, h('section', { class: 'box', 'aria-label': 'Right panel' }, h('div', { class: 'ph' }, h('button', { class: 'wt', 'aria-selected': 'true', role: 'tab' }, icon('room'), h('span', {}, TITLE)), h('span', { class: 'grow' }), x(() => toast('Closed. The room goes on; the sign on a member’s tab opens it again.'))), room()))
+  else if (at === 'tab') area.replaceChildren(h('section', { class: 'box', 'aria-label': TITLE }, room()))
+  else {
+    area.replaceChildren(term)
+    const close = () => { at = 'panel'; draw() }
+    ov = h('dialog', { class: 'ov', 'aria-label': TITLE }, h('div', { class: 'ph' }, icon('room'), h('span', { class: 'grow' }), x(close)), room())
+    ov.addEventListener('cancel', (e) => { if (e.target === ov) { e.preventDefault(); close() } })
+    document.body.append(ov); ov.showModal()
+  }
+  // scroll-initial-target is not in Safari yet.
+  if (!CSS.supports('scroll-initial-target', 'nearest')) { const l = document.querySelector('.log'); if (l) l.scrollTop = l.scrollHeight }
+}
+function route() {
+  const s = S[location.hash.slice(1)] || S.work
+  st = { paused: null, ...(s[3] || {}), members: s[2]() }; doc = null; draw()
+}
+addEventListener('hashchange', route); route()
+</script>
+</body>
+</html>

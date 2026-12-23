@@ -1,5 +1,5 @@
 import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
@@ -15,12 +15,13 @@ const shell = tab(1, 'shell')
 const LAYOUT: Layout = { main: [], left: [], right: [{ placement: 7 }, { terminal: 1 }], bottom: [], overlays: [], slots: [] }
 
 /** The right panel holding a view and a shell; what the window was asked to close. */
-function panel(over: Partial<ViewInfo> = {}) {
+function panel(over: Partial<ViewInfo> = {}, docked = shell) {
   const closed: unknown[] = []
   const win = {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: LAYOUT,
-    tabs: new Map([[1, shell]]),
+    tabs: new Map([[1, docked]]),
+    rooms: new Map(),
     views: new Map([[7, { ...pad, ...over }]]),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
@@ -35,37 +36,59 @@ function panel(over: Partial<ViewInfo> = {}) {
         <Panels />
       </HereContext.Provider>
     </WinContext.Provider>,
-    { tabs: [shell], views: [{ ...pad, ...over }], live: false },
+    { tabs: [docked], views: [{ ...pad, ...over }], live: false },
   )
   return { closed }
 }
 
-/** Whether an element is hidden from assistive technology, by itself or an ancestor. */
-const hidden = (el: Element | null): boolean => (el ? el.getAttribute('aria-hidden') === 'true' || hidden(el.parentElement) : false)
+/** Clicks what opens a menu. happy-dom has no popovers: opening one says so with the toggle event the menu listens for. */
+function opens(button: HTMLElement) {
+  const was = HTMLElement.prototype.togglePopover
+  HTMLElement.prototype.togglePopover = function (this: HTMLElement) {
+    this.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }))
+    return true
+  }
+  try {
+    fireEvent.click(button)
+  } finally {
+    HTMLElement.prototype.togglePopover = was
+  }
+}
 
-describe('a side panel’s tab strip', () => {
-  it('holds only tabs for assistive technology; each ✕ is for the pointer, and Delete on a tab closes it', { timeout: 2000 }, () => {
+describe('a side panel’s name', () => {
+  it('names the one on show, and lists all with a ✕ each; Delete closes the one it is pressed on', { timeout: 2000 }, () => {
+    HTMLElement.prototype.hidePopover ??= () => {}
     const { closed } = panel()
-    const list = screen.getByRole('tablist', { name: /right/i })
-    const controls = [...list.querySelectorAll('button, [role], [tabindex]')].filter((el) => !hidden(el) && el.getAttribute('role') !== 'presentation')
-    expect(controls.map((el) => el.getAttribute('role'))).toEqual(['tab', 'tab'])
-    // The ✕ stays, out of the tab order, named for the pointer's tooltip.
-    for (const x of list.querySelectorAll<HTMLButtonElement>('button.x')) expect([x.tabIndex, hidden(x)]).toEqual([-1, true])
-    const [view, term] = within(list).getAllByRole('tab')
-    fireEvent.keyDown(view!, { key: 'Delete' })
-    fireEvent.keyDown(term!, { key: 'Delete' })
+    const name = screen.getByRole('button', { name: /^Notes/ })
+    expect(name.textContent).toBe('Notes1 of 2')
+    fireEvent.keyDown(name, { key: 'Delete' })
+    opens(name)
+    const rows = screen.getAllByRole('menuitemradio', { hidden: true })
+    expect(rows.map((r) => [r.textContent, r.getAttribute('aria-checked')])).toEqual([
+      ['NotesPad', 'true'],
+      ['$shellshell', 'false'],
+    ])
+    fireEvent.keyDown(rows[1]!, { key: 'Delete' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close Notes', hidden: true }))
     expect(closed).toEqual([
       ['view', 7],
       ['tabs', [1]],
+      ['view', 7],
     ])
   })
 
-  it('a view’s tab says when its backend is restarting or stopped, as a terminal’s says its state', { timeout: 2000 }, () => {
+  it('says when a view’s backend is restarting or stopped, as a terminal’s says its state', { timeout: 2000 }, () => {
     panel({ backend: 'restarting' })
-    expect(screen.getByRole('tab', { name: /Notes/ }).querySelector('[aria-label="Its backend is restarting"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Notes/ }).querySelector('[aria-label="Its backend is restarting"]')).not.toBeNull()
     cleanup()
     panel({ backend: 'stopped' })
-    expect(screen.getByRole('tab', { name: /Notes/ }).querySelector('[aria-label="Its backend stopped"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Notes/ }).querySelector('[aria-label="Its backend stopped"]')).not.toBeNull()
+  })
+
+  it('marks that an agent out of sight there needs the person', { timeout: 2000 }, () => {
+    const agent = tab(1, 'webhooks', { kind: 'agent', agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'needsYou', isolated: false, adapter: 'agentloft.claude', queued: 0, freshOffer: false } })
+    panel({}, agent)
+    expect(screen.getByRole('img', { name: 'webhooks needs you' })).toBeTruthy()
   })
 })
 
@@ -75,6 +98,7 @@ describe('an empty panel’s Open here… menu', () => {
       project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
       layout: { ...LAYOUT, right: [] },
       tabs: new Map(),
+      rooms: new Map(),
       views: new Map(),
       view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
       guest: false,
@@ -102,17 +126,7 @@ describe('an empty panel’s Open here… menu', () => {
       },
     )
     await act(async () => {})
-    // happy-dom has no popovers: opening one says so with the toggle event the menu listens for.
-    const was = HTMLElement.prototype.togglePopover
-    HTMLElement.prototype.togglePopover = function (this: HTMLElement) {
-      this.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }))
-      return true
-    }
-    try {
-      fireEvent.click(screen.getByRole('button', { name: /Open here/ }))
-    } finally {
-      HTMLElement.prototype.togglePopover = was
-    }
+    opens(screen.getByRole('button', { name: /Open here/ }))
     const row = screen.getByRole('menuitem', { name: /claude/, hidden: true })
     expect(row.querySelector('.al-am')?.textContent).toBe('C')
   })
@@ -128,6 +142,7 @@ describe('an agent in a side panel', () => {
       project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
       layout: { ...LAYOUT, right: [{ terminal: 1 }] },
       tabs: new Map([[1, agent]]),
+      rooms: new Map(),
       views: new Map(),
       view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
       guest: false,

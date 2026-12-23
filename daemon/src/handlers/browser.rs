@@ -135,7 +135,7 @@ async fn load(s: &Arc<State>, page: &PageInfo, who: &Identity) -> Result<PageLoa
     Ok(PageLoad::Url { url, refuses_framing })
 }
 
-fn layout_refused(e: LayoutError) -> HandlerError {
+pub(super) fn layout_refused(e: LayoutError) -> HandlerError {
     match e {
         LayoutError::Domain(e) => e.into(),
         LayoutError::Refused(LayoutRefusal::Full { cap }) => {

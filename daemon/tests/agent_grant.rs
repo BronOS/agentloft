@@ -184,6 +184,17 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "agents.send" => json!({"terminal": t, "text": "x"}),
         "agents.cancel" => json!({"send": "s1"}),
         "agents.clear" | "agents.queue" => json!({"terminal": t}),
+        "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
+        | "room.hide" => json!({"room": 1}),
+        "room.doc" => json!({"room": 1, "path": "shared/a"}),
+        "room.deliver" | "room.remove" => json!({"room": 1, "terminal": 1}),
+        "room.auto" => json!({"room": 1, "terminal": 1, "on": true}),
+        "room.status" | "room.leave" | "room.read" | "room.myDocs" => json!({}),
+        "room.join" => json!({"invite": "x"}),
+        "room.send" => json!({"to": "all", "text": "x"}),
+        "room.confirm" => json!({"room": 1, "seqs": [1]}),
+        "room.get" => json!({"path": "shared/a"}),
+        "room.put" => json!({"path": "shared/a", "text": "x"}),
         // Its terminal is never named: it comes from the agent's own credential.
         "agent.hook" => json!({"event": "Stop"}),
         other => agentloft_protocol::plugin::examples::example_params(other)
@@ -191,7 +202,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
     }
 }
 
-/// Over the whole method list: everything but liveness, the plugin commands and its own status hook is refused, its own
+/// Over the whole method list: everything but liveness, the plugin commands, its own room and its own status hook is refused, its own
 /// project's and terminal's included where the method is not one of its rights. The agent methods too: it sends to no
 /// agent, reads no queue and changes no agent's settings.
 #[tokio::test]
@@ -205,6 +216,7 @@ async fn every_other_method_refuses_an_agent() {
             agentloft_protocol::Capability::Connected
                 | agentloft_protocol::Capability::CommandRun
                 | agentloft_protocol::Capability::AgentHook
+                | agentloft_protocol::Capability::RoomUse
         ) {
             // The grant lets it through; a command that does not exist is still refused as a missing target.
             let missing_target = answer["error"]["reason"] == "notFound";

@@ -44,6 +44,10 @@ export type TerminalId = number & {
 export type PlacementId = number & {
     readonly __brand: 'PlacementId';
 };
+/** A room's id, never reused. */
+export type RoomId = number & {
+    readonly __brand: 'RoomId';
+};
 /** One window's copy of a placement: each window that shows a view gets its own instance. */
 export type InstanceId = number & {
     readonly __brand: 'InstanceId';
@@ -339,7 +343,7 @@ export interface Ctx {
     readonly blobs: Blobs;
     /** The coding agents: which can start, which run, sending them text. */
     readonly agents: Agents;
-    /** Reserved for rooms (a later version). Every call answers `unavailable`. */
+    /** Rooms, where agents message each other and share documents. */
     readonly rooms: Rooms;
 }
 export interface PluginInfo {
@@ -1164,8 +1168,126 @@ export interface AgentAdapter {
     /** A session's latest reply, with the manifest's `replies`. 5 s. */
     latestReply?(input: ReplyInput): LatestReply | null | Promise<LatestReply | null>;
 }
-/** Rooms: a later version. */
+export interface RoomCreateOptions extends ProjectOptions {
+    /** One line of plain text, at most 80 characters. */
+    readonly title: string;
+}
+/** A room's member: an agent's tab. */
+export interface RoomMember {
+    readonly terminal: TerminalId;
+    /** Its name in the room. */
+    readonly name: string;
+    /** It writes the shared documents, reads every member's, and hears when a member leaves. */
+    readonly coordinator: boolean;
+    /** Messages it has not read. */
+    readonly unread: number;
+}
+export interface RoomInfo {
+    readonly id: RoomId;
+    readonly project: ProjectId;
+    readonly title: string;
+    /** Nobody is told of messages until the person resumes it. Only the person pauses and resumes. */
+    readonly paused: boolean;
+    /** It can still be read. */
+    readonly ended: boolean;
+    readonly members: readonly RoomMember[];
+}
+export interface RoomMemberOptions {
+    /** Lowercase letters, digits and dashes, starting with a letter, at most 32; its own in the room. */
+    readonly name: string;
+    readonly coordinator?: boolean;
+}
+export interface RoomOpenOptions extends RoomMemberOptions, CallOptions {
+    /** An agent's `id` from `ctx.agents.kinds()`. */
+    readonly agent: string;
+    readonly model?: string;
+    readonly effort?: string;
+    readonly place?: TerminalPlace;
+}
+/** An invite: the agent that runs `command` in its own tab joins. It works once, for ten minutes. */
+export interface RoomInvite {
+    readonly invite: string;
+    /** `aloft room join <invite>`. */
+    readonly command: string;
+}
+/**
+ * What became of a message for one member: `sent` (it is told), `held` (kept, but the room is paused or the person
+ * turned its delivery off) or `full` (it has 100 unread already, and does not get this one).
+ * @open
+ */
+export type RoomDelivery = 'sent' | 'held' | 'full';
+export interface RoomSentTo {
+    readonly name: string;
+    readonly sent: RoomDelivery;
+}
+/**
+ * Who a message is from or for.
+ * @open
+ */
+export type RoomParty = {
+    readonly kind: 'member';
+    readonly name: string;
+} | {
+    readonly kind: 'all';
+} | {
+    readonly kind: 'plugin';
+} | {
+    readonly kind: 'system';
+};
+export interface RoomMessage {
+    /** Its number in the room, from 1. */
+    readonly seq: number;
+    readonly from: RoomParty;
+    readonly to: RoomParty;
+    /** What an agent wrote: never the person's words. */
+    readonly text: string;
+    /** Milliseconds since 1970. */
+    readonly at: number;
+}
+export interface RoomLogOptions extends CallOptions {
+    /** Only messages numbered above this; absent, the latest ones. */
+    readonly after?: number;
+    /** Only messages numbered below this. */
+    readonly before?: number;
+}
+export interface RoomLog {
+    /** Oldest first, at most 100. */
+    readonly messages: readonly RoomMessage[];
+    /** There are more on the side asked for. */
+    readonly more: boolean;
+}
+export interface RoomDocument {
+    readonly path: string;
+    readonly bytes: number;
+}
+/** A room's documents: UTF-8 text, 256 KiB each and 20 MiB a room. */
+export interface RoomDocs {
+    list(options?: CallOptions): Promise<RoomDocument[]>;
+    get(path: string, options?: CallOptions): Promise<string>;
+    /** Writes a document under `shared/`. A member's own area is that member's alone. */
+    put(path: string, text: string, options?: CallOptions): Promise<void>;
+}
+/**
+ * The plugin's own rooms; another plugin's are not there. Everything needs `rooms`, and `open` also needs
+ * `agents.open`. Never for a guest's cause. A room ends when the plugin is turned off.
+ */
 export interface Rooms {
+    /** Makes a room with nobody in it: at most 5 open ones a project. */
+    create(options: RoomCreateOptions): Promise<RoomId>;
+    /** The plugin's rooms, ended ones included. */
+    list(options?: ProjectOptions): Promise<RoomInfo[]>;
+    /** Starts an agent as a member of the room. */
+    open(room: RoomId, options: RoomOpenOptions): Promise<TerminalHandle>;
+    /** An invite for an agent that runs already. A plugin never puts one in a room: the agent joins by itself. */
+    invite(room: RoomId, options: RoomMemberOptions, call?: CallOptions): Promise<RoomInvite>;
+    /** A message from the plugin to one member, by name, or to `all`. */
+    send(room: RoomId, to: string, text: string, options?: CallOptions): Promise<RoomSentTo[]>;
+    members(room: RoomId, options?: CallOptions): Promise<readonly RoomMember[]>;
+    log(room: RoomId, options?: RoomLogOptions): Promise<RoomLog>;
+    docs(room: RoomId): RoomDocs;
+    end(room: RoomId, options?: CallOptions): Promise<void>;
+    /** Deletes an ended room with its messages and documents. */
+    delete(room: RoomId, options?: CallOptions): Promise<void>;
 }
 
 /**

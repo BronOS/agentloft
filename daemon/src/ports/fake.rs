@@ -365,12 +365,12 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
-                    LayoutItem::View { .. } | LayoutItem::Page { .. } => false,
+                    LayoutItem::View { .. } | LayoutItem::Page { .. } | LayoutItem::Room { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
-            Target::View(_) | Target::Page(_) => None,
+            Target::View(_) | Target::Page(_) | Target::Room(_) => None,
         }
     }
 
@@ -398,6 +398,7 @@ impl Model for MemModel {
             plugins: Some(Vec::new()),
             views: Vec::new(),
             pages: Vec::new(),
+            rooms: Vec::new(),
             actions: Some(Vec::new()),
         }
     }
@@ -786,6 +787,8 @@ impl SettingsStore for MemModel {
                 SettingChange::CloseButton(v) => s.close_button = v,
                 SettingChange::BrowserPlace(v) => s.browser_place = v,
                 SettingChange::BrowserHome(v) => s.browser_home = v,
+                SettingChange::RoomMemberPlace(v) => s.room_member_place = v,
+                SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
                 SettingChange::KeyPreset(v) => s.key_preset = v,
@@ -1064,6 +1067,8 @@ impl Fanout for RecordingFanout {
 /// The ports not built yet: revoking answers `failed`, closing a project's terminals does nothing, agent tokens are
 /// empty.
 pub struct NotBuilt;
+
+impl crate::ports::Rooms for NotBuilt {}
 
 impl crate::ports::Pages for NotBuilt {
     fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {

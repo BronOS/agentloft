@@ -42,11 +42,13 @@ use agentloft_protocol::{
     LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
     ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
+use agentloft_protocol::{PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty};
 
 pub use agentloft_protocol::{Launch, TabState};
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
 use crate::outbox::Outbox;
+use crate::rooms::book::{Do, Member};
 
 /// A wall-clock time: milliseconds since the Unix epoch. Daemon-internal (the wire carries RFC 3339 strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -812,6 +814,121 @@ pub trait Pages: Send + Sync {
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String);
     fn page_port(&self, folder: &Path) -> Option<u16>;
     fn keep_page_port(&self, folder: &Path, port: u16);
+}
+
+/// Where a terminal sits in its room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSeat {
+    pub room: RoomId,
+    pub name: String,
+    pub coordinator: bool,
+}
+
+/// What changes a room's delivery.
+#[derive(Debug, Clone)]
+pub enum RoomChange {
+    /// The gate typed a member's line. `person`: their latest Enter in any member's tab.
+    Typed {
+        terminal: TerminalId,
+        person: Option<std::time::Instant>,
+    },
+    /// The gate dropped a member's line, not on the room's word.
+    Dropped {
+        terminal: TerminalId,
+    },
+    Read {
+        terminal: TerminalId,
+        seqs: Vec<u32>,
+    },
+    Pause,
+    Resume,
+    Deliver {
+        terminal: TerminalId,
+    },
+    Auto {
+        terminal: TerminalId,
+        on: bool,
+    },
+    End,
+}
+
+/// A message sent: what became of it for each member, and what the gate does.
+#[derive(Debug)]
+pub struct RoomDone {
+    pub sent: Vec<agentloft_protocol::RoomSentTo>,
+    pub does: Vec<crate::rooms::book::Do>,
+}
+
+/// Rooms. Each change commits, updates memory, then emits, under the emit mutex; what it asks of the send gate is
+/// answered for the caller to do after. The defaults are a daemon without rooms: nothing is there.
+pub trait Rooms: Send + Sync {
+    fn make_room(&self, _project: &ProjectId, _plugin: &PluginId, _title: &str) -> Result<RoomId, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn room(&self, _id: RoomId) -> Option<RoomInfo> {
+        None
+    }
+    fn all_rooms(&self) -> Vec<RoomInfo> {
+        Vec::new()
+    }
+    fn seat(&self, _terminal: TerminalId) -> Option<RoomSeat> {
+        None
+    }
+    /// How many messages the member's waiting line speaks of; none: no line of its should be in the gate.
+    fn line_waits(&self, _terminal: TerminalId) -> Option<usize> {
+        None
+    }
+    fn join_room(&self, _: RoomId, _: TerminalId, _: Member) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// A member leaves; `tell` says why to the coordinators. The last one out ends the room.
+    fn leave_room(&self, _: TerminalId, _tell: Option<&str>, _now: i64) -> Result<Vec<Do>, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// `to`: a member's name, or none for everyone but the sender.
+    fn send_room_message(
+        &self,
+        _: RoomId,
+        _from: RoomParty,
+        _to: Option<&str>,
+        _text: &str,
+        _now: i64,
+    ) -> Result<RoomDone, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn change_room(&self, _: RoomId, _: RoomChange) -> Result<Vec<Do>, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn delete_room(&self, _: RoomId) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// Shows a room at `place`; none: where it is, or the right panel. `by`: whose act it is.
+    fn place_room(&self, _: RoomId, _place: Option<PagePlace>, _by: Opener) -> Result<(), LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    fn hide_room(&self, _: RoomId) -> Result<(), LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    fn room_messages(
+        &self,
+        _: RoomId,
+        _after: Option<u32>,
+        _before: Option<u32>,
+    ) -> Result<(Vec<RoomMessage>, bool), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn unread_messages(&self, _: TerminalId) -> Result<Vec<RoomMessage>, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn room_docs(&self, _: RoomId) -> Result<Vec<RoomDoc>, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn room_doc(&self, _: RoomId, _path: &str) -> Result<String, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn put_room_doc(&self, _: RoomId, _path: &str, _text: &str, _append: bool) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
 }
 
 pub trait Projects: Send + Sync {

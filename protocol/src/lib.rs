@@ -32,6 +32,9 @@
 //! }
 //! ```
 
+#[macro_use]
+mod macros;
+
 mod capability;
 pub mod close;
 mod envelope;

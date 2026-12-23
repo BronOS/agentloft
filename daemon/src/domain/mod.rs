@@ -12,6 +12,7 @@ pub(crate) mod layouts;
 pub mod pages;
 pub mod plugins;
 mod projects;
+mod rooms;
 pub(crate) mod settings;
 mod terminals;
 mod views;
@@ -204,6 +205,9 @@ pub(crate) struct Mem {
     /// The Browser's pages, by id, and the next page id.
     pages: BTreeMap<agentloft_protocol::PageId, agentloft_protocol::PageInfo>,
     next_page: u64,
+    /// Rooms, by id, and the next room id.
+    rooms: BTreeMap<agentloft_protocol::RoomId, rooms::Room>,
+    next_room: u64,
     /// The folders outside a project its pages may show.
     page_folders: BTreeSet<(ProjectId, std::path::PathBuf)>,
     /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
@@ -371,7 +375,8 @@ impl SqlDomains {
             tx.execute(
                 "DELETE FROM invites WHERE used_at < ?1 OR revoked_at < ?1 OR expires_at < ?1",
                 [now.0 - INVITE_RETENTION_MS],
-            )
+            )?;
+            rooms::sweep(tx)
         })?;
         let (mem, repaired, orphans, lost_pages) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
@@ -504,6 +509,10 @@ impl SqlDomains {
 type Loaded = (Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>, Vec<agentloft_protocol::PageId>);
 
 fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
+    let next_room = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_room_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
     let next_page = c
         .query_row("SELECT value FROM meta WHERE key = 'next_page_id'", [], |r| r.get::<_, String>(0))?
         .parse()
@@ -539,6 +548,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         views: views::load(c)?,
         pages: pages::load(c)?,
         next_page,
+        rooms: BTreeMap::new(),
+        next_room,
         page_folders: pages::load_folders(c)?,
         next_placement,
     };
@@ -623,6 +634,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         });
     }
 
+    m.rooms = rooms::load(c, &m.terminals.iter().map(|t| t.id).collect())?;
+
     // Each project's layout, repaired against the terminals it has; one that changed is written back.
     let docs: HashMap<String, String> = c
         .prepare("SELECT project_id, doc_json FROM layouts")?
@@ -639,6 +652,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             &live,
             &placed,
             &pages::of_project(&m.pages, &p.id),
+            &rooms::of_project(&m.rooms, &p.id),
             &mut layouts::new_node,
         );
         if !repaired.is_empty() {
@@ -861,10 +875,16 @@ impl Model for SqlDomains {
                         m.views.get(placement).is_some_and(|r| r.project.as_ref() == Some(project))
                     }
                     LayoutItem::Page { page } => m.pages.get(page).is_some_and(|p| &p.project == project),
+                    LayoutItem::Room { room } => rooms::owner_of(&m, *room).is_some_and(|(p, _)| p == project),
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
+            Target::Room(id) => {
+                let (project, plugin) = rooms::owner_of(&m, *id)?;
+                m.project(project)?;
+                Some(Resolved::Room { room: *id, project: project.clone(), plugin: plugin.clone() })
+            }
             Target::Page(id) => {
                 let p = m.pages.get(id)?;
                 m.project(&p.project)?;
@@ -889,7 +909,7 @@ impl Model for SqlDomains {
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent, layouts, parts, pages) = {
+        let (projects, records, titles, settings, access, recent, layouts, parts, pages, rooms) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
@@ -906,6 +926,7 @@ impl Model for SqlDomains {
                 layouts,
                 parts,
                 pages,
+                rooms::infos(&m),
             )
         };
         let seq = seq();
@@ -925,6 +946,7 @@ impl Model for SqlDomains {
             plugins: Some(Vec::new()),
             views: Vec::new(),
             pages,
+            rooms,
             actions: Some(Vec::new()),
         }
     }

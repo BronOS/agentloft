@@ -1,6 +1,6 @@
-// The bottom and right panels: the programs docked there, a tab each with its ✕ (for the pointer; the strip holds only
-// tabs for assistive technology, and Delete or the tab's menu closes one), the buttons of the one on show, and a
-// button that hides the panel. Hiding ends nothing; ✕ ends the program. A panel's size is this window's own (sizes.ts).
+// The side panels: one thing on show at a time, named in the header; the name opens the list of all that is open there
+// (PanelPick.tsx). Beside it, the buttons of the one on show, and one that hides the panel. Hiding ends nothing. A
+// panel's size is this window's own (sizes.ts).
 // Also the window's word about programs out of the tab row: a terminal the daemon put in the bottom panel because it
 // had no place is told once, and a docked or overlay program that failed is told with its code.
 
@@ -17,16 +17,18 @@ import { TerminalView } from '../terminal/TerminalView.tsx'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
-import { ContextMenu, Menu, MenuItem, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
+import { ContextMenu, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, ViewItems } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, PageItems, RoomItems, ViewItems } from './TabMenu.tsx'
 import { viewName } from './tabs.ts'
 import { PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
-import { TabMarks } from './TabMarks.tsx'
+import { hiddenRooms, roomName, roomWords } from '../rooms/names.ts'
+import { RoomActions, RoomPane } from '../rooms/RoomPane.tsx'
+import { PanelPick } from './PanelPick.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
 
@@ -69,20 +71,23 @@ function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
   if (body?.contains(at)) return true
   const over = at.closest<HTMLElement>('.vframe')?.dataset
   if (!over || !on) return false
+  // A room is drawn in the panel itself.
   return on.page !== undefined ? over.page === String(on.page) : on.view !== undefined && over.placement === String(on.view)
 }
 
-/** A panel's tab: a docked terminal, a plugin view, or a page of the Browser. */
-type DockTab =
-  | { key: string; tab: TabInfo; view?: undefined; page?: undefined }
-  | { key: string; tab?: undefined; view: number; page?: undefined }
-  | { key: string; tab?: undefined; view?: undefined; page: number }
+/** A panel's tab: a docked terminal, a plugin view, a page of the Browser, or a room. */
+export type DockTab =
+  | { key: string; tab: TabInfo; view?: undefined; page?: undefined; room?: undefined }
+  | { key: string; tab?: undefined; view: number; page?: undefined; room?: undefined }
+  | { key: string; tab?: undefined; view?: undefined; page: number; room?: undefined }
+  | { key: string; tab?: undefined; view?: undefined; page?: undefined; room: number }
 
 /** The terminals the window knows and the views docked on a side, in the layout's order. */
 function docked(layout: Layout, tabs: ReadonlyMap<number, TabInfo>, side: Zone): DockTab[] {
   return layout[side].flatMap((d): DockTab[] => {
     if ('placement' in d) return [{ key: `v${d.placement}`, view: d.placement }]
     if ('page' in d) return [{ key: `w${d.page}`, page: d.page }]
+    if ('room' in d) return [{ key: `r${d.room}`, room: d.room }]
     const t = tabs.get(d.terminal)
     return t ? [{ key: `t${d.terminal}`, tab: t }] : []
   })
@@ -176,7 +181,7 @@ export function Panels(): ReactNode {
 
 function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
   const { session, model, look } = useApp()
-  const { project, actions, view, views, pages } = useWin()
+  const { project, actions, view } = useWin()
   const [pick, setPick] = useState<string | null>(null)
   // The program whose tab's menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
@@ -217,9 +222,10 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
   const show = (d: DockTab) => {
     setPick(d.key)
     if (!d.tab) return
-    view.show(d.tab.terminal)
-    // A person's pick: the program on show gets the keys.
-    focus.take(d.tab.terminal)
+    const t = d.tab.terminal
+    view.show(t)
+    // A person's pick: the program on show gets the keys, once the list has closed and given the focus back.
+    requestAnimationFrame(() => focus.take(t))
   }
   const Tag = side === 'bottom' ? 'section' : 'aside'
   return (
@@ -227,91 +233,18 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
       <Splitter axis={side === 'bottom' ? 'column' : 'row'} side={side} at={at} set={set} reset={AT[side]} label={`Resize the ${side} panel`} />
       <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
         <div className="ch">
-          {programs.length ? (
-            <div className="ch-tabs" role="tablist" aria-label={NAME[side]}>
-              {programs.map((d) => {
-                if (!d.tab) {
-                  const v = d.view === undefined ? undefined : views.get(d.view)
-                  const name = d.view === undefined ? pageName(pages.get(d.page), d.page) : viewName(v, d.view)
-                  const close = () => (d.view === undefined ? actions.closePage(d.page) : actions.closeView(d.view))
-                  return (
-                    <span className="dtab" role="presentation" key={d.key}>
-                      <button
-                        type="button"
-                        className="ch-tab"
-                        role="tab"
-                        aria-selected={d === sel}
-                        title={`${name}, ${d.view === undefined ? 'a page' : `a view from ${v?.pluginName ?? 'a plugin'}`}. Right-click to move it.`}
-                        onClick={() => show(d)}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
-                        }}
-                        aria-keyshortcuts="Delete"
-                        onKeyDown={(e) => {
-                          if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
-                            e.preventDefault()
-                            setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
-                          } else if (e.key === 'Delete') {
-                            e.preventDefault()
-                            close()
-                          }
-                        }}
-                      >
-                        <LeafMark leaf={d.view === undefined ? { page: d.page } : { view: d.view }} />
-                        {name}
-                        {unseen.has(d.key) ? <span className="al-badge al-quiet">new</span> : null}
-                        {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
-                      </button>
-                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`Close the ${d.view === undefined ? 'page' : 'view'} (Delete)`} onClick={close}>
-                        <Icon name="close" />
-                      </button>
-                    </span>
-                  )
-                }
-                const t = d.tab
-                return (
-                  <span className="dtab" role="presentation" key={d.key}>
-                    <button
-                      type="button"
-                      className="ch-tab"
-                      role="tab"
-                      aria-selected={d === sel}
-                      onClick={() => show(d)}
-                      onContextMenu={(e) => {
-                        // Opens on the release, as a tab's does (WebKit fires this on the press).
-                        e.preventDefault()
-                        openOnRelease(e, (here) => setMenu({ key: d.key, at: here }))
-                      }}
-                      aria-keyshortcuts="Delete"
-                      onKeyDown={(e) => {
-                        if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
-                          e.preventDefault()
-                          setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
-                        } else if (e.key === 'Delete') {
-                          e.preventDefault()
-                          actions.close([t.terminal])
-                        }
-                      }}
-                    >
-                      <TabMarks tab={t} />
-                      {t.title}
-                    </button>
-                    <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close: ends the program (Delete)" onClick={() => actions.close([t.terminal])}>
-                      <Icon name="close" />
-                    </button>
-                  </span>
-                )
-              })}
-            </div>
+          {sel ? (
+            <PanelPick label={NAME[side]} open={programs} on={sel} unseen={unseen} show={show} menu={(key, here) => setMenu({ key, at: here })} />
           ) : (
             <span className="meta">{NAME[side]}</span>
           )}
           <PanelTabMenu side={side} tab={programs.find((d) => d.key === menu?.key)?.tab ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <ViewMenu placement={programs.find((d) => d.key === menu?.key)?.view ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <PageMenu page={programs.find((d) => d.key === menu?.key)?.page ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
+          <RoomMenu room={programs.find((d) => d.key === menu?.key)?.room ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel?.tab ? <FrameButtons tab={sel.tab} /> : null}
+          {sel?.room !== undefined ? <RoomActions key={sel.room} room={sel.room} /> : null}
           <button
             type="button"
             className="al-ghost al-icon al-small"
@@ -327,6 +260,8 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <ViewHost placement={sel.view} closable={false} />
           ) : sel?.page !== undefined ? (
             <PageHost page={sel.page} />
+          ) : sel?.room !== undefined ? (
+            <RoomPane key={sel.room} room={sel.room} head={false} />
           ) : sel?.tab ? (
             <>
               {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
@@ -384,11 +319,32 @@ function PanelTabMenu({ side, tab, at: placed, onClose }: { side: Side; tab: Tab
 /** An empty panel says what can go there and offers one way to put something there. */
 function Empty({ side }: { side: Side }) {
   const { model } = useApp()
-  const { project, actions } = useWin()
+  const { project, rooms, layout, actions } = useWin()
+  // Rooms open in this panel, so it is where one that was hidden is looked for.
+  const hidden = side === 'right' ? hiddenRooms(rooms, layout) : []
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
   const agents = useAgents()
   return (
     <div className="pempty">
+      {hidden.length ? (
+        <section className="hrooms" aria-label="Hidden rooms">
+          <b>Hidden rooms</b>
+          <p>Their agents go on. Click a room to show it here.</p>
+          <ul className="al-list">
+            {hidden.map((r) => (
+              <li key={r.id}>
+                <button type="button" className="al-row" onClick={() => void actions.showRoom(r.id, 'panel')}>
+                  <Icon name="room" />
+                  <span className="al-row-main">
+                    <span className="al-row-title">{r.title}</span>
+                    <span className="al-row-meta">{roomWords(r)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <b>The {side} panel is empty</b>
       <p>
         Move a tab here from its right-click menu, or open a program here.{side === 'right' ? ' Plugins put their views here too.' : ''}
@@ -466,6 +422,16 @@ function ViewMenu({ placement, at, onClose }: { placement: number | null; at: Me
   return (
     <ContextMenu at={placement === null ? null : at} label={`${placement === null ? '' : viewName(views.get(placement), placement)}: panel tab`} onClose={onClose}>
       {placement === null ? null : <ViewItems placement={placement} />}
+    </ContextMenu>
+  )
+}
+
+/** The menu of a room's panel tab. */
+function RoomMenu({ room, at, onClose }: { room: number | null; at: MenuAt | null; onClose: () => void }) {
+  const { rooms } = useWin()
+  return (
+    <ContextMenu at={room === null ? null : at} label={`${room === null ? '' : roomName(rooms.get(room))}: panel tab`} onClose={onClose}>
+      {room === null ? null : <RoomItems room={room} />}
     </ContextMenu>
   )
 }

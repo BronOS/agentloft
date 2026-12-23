@@ -414,12 +414,13 @@ impl Method for AgentsClear {
     }
 }
 
-/// Who queued a text: the person, or a plugin by its name.
+/// Who queued a text: the person, a plugin by its name, or the agent's room (its messages wait).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum QueuedFrom {
     You,
     Plugin { plugin: PluginId, name: String },
+    Room,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

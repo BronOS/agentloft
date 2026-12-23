@@ -12,7 +12,7 @@ import type { FrameLocator, Locator, Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { joinAsGuest, recordViolations } from '../pages.ts'
 import { aloft, expect, fileText, sync, test } from './helpers.ts'
-import { catTo, freshProject, menu, open, overlay, rightPanel, topTab } from './layout-helpers.ts'
+import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, showIn, shownIn } from './layout-helpers.ts'
 import { showProject, signInTrusted } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -110,13 +110,13 @@ test('an agent’s page never takes the place of a panel’s terminal the person
   await side.click()
   await page.keyboard.type('one')
   const id = await cli('open', `${folder}/mock.html`)
-  const tab = rightPanel(page).getByRole('tab', { name: 'mock.html new' })
-  await expect(tab).toHaveAttribute('aria-selected', 'false')
+  // Said on the panel's name, which stays the terminal's.
+  await expect(shownIn(rightPanel(page))).toHaveText(/side1 of 2new$/)
   await page.keyboard.type('two')
   await expect.poll(() => fileText(`${daemon.home}/side`)).toContain('onetwo')
-  await tab.click()
+  await showIn(rightPanel(page), /mock\.html new/)
   await expect(inside(page, id).getByText('part loaded')).toBeVisible()
-  await expect(rightPanel(page).getByRole('tab', { name: 'mock.html', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(shownIn(rightPanel(page))).toHaveText(/^mock\.html2 of 2$/)
   await owner.call('terminal.close', { terminal: t })
 })
 

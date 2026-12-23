@@ -85,6 +85,7 @@ pub struct Ports {
     pub layouts: Arc<dyn Layouts>,
     /// The Browser's pages.
     pub pages: Arc<dyn crate::ports::Pages>,
+    pub rooms: Arc<dyn crate::ports::Rooms>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
 }
@@ -107,6 +108,7 @@ impl Ports {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: model,
             pages: not_built.clone(),
+            rooms: not_built.clone(),
             plugins: crate::plugins::Hub::fake(),
         }
     }
@@ -127,6 +129,7 @@ pub struct State {
     /// The Browser's pages, and the file server behind local ones.
     pub pages: Arc<dyn crate::ports::Pages>,
     pub files: crate::browser::files::Files,
+    pub rooms: Arc<dyn crate::ports::Rooms>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
@@ -135,6 +138,8 @@ pub struct State {
     pub agents: Arc<crate::agents::Agents>,
     /// Texts waiting for their agents.
     pub gate: Arc<crate::agents::Gate>,
+    /// Rooms at the gate, their invites and send rates.
+    pub desk: Arc<crate::rooms::desk::Desk>,
     /// The adapters' checks running now, and the last that failed.
     pub detect: crate::agents::detect::Checks,
     /// The agents' resumed runs, for the offer of a new session.
@@ -368,9 +373,11 @@ impl State {
             clock,
             layouts,
             pages,
+            rooms,
             plugins,
         } = ports;
         let model_too = model.clone();
+        let (rooms_too, clock_too, gate) = (rooms.clone(), clock.clone(), Arc::<crate::agents::Gate>::default());
         let alive: crate::browser::files::Alive = Arc::new(move |who| model_too.grant(who).is_some());
         let files = crate::browser::files::Files::new(plugins.fence.clone(), alive);
         State {
@@ -386,11 +393,13 @@ impl State {
             clock,
             layouts,
             pages,
+            rooms,
             files,
             plugins,
             terminals: Terminals::default(),
             agents: Arc::default(),
-            gate: Arc::default(),
+            desk: Arc::new(crate::rooms::desk::Desk::new(rooms_too, gate.clone(), clock_too)),
+            gate,
             detect: Default::default(),
             resumes: Arc::default(),
             spawner,
@@ -815,7 +824,7 @@ impl State {
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
-        let agents = self.agents.clone();
+        let (agents, desk) = (self.agents.clone(), self.desk.clone());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
@@ -867,6 +876,7 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
+                        desk.leave(id, "its tab closed");
                         let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters, &agents);
                         settle(&ended, id, true);
                         if closed {
@@ -1019,6 +1029,7 @@ impl State {
             });
         }
         let _settle = SettleOnDrop(&self.ended, id);
+        self.desk.leave(id, "its tab closed");
         match run {
             Some(run) => {
                 close_tab(run, &self.terminals, &self.records, self.agent_tokens.as_ref(), &self.setters, &self.agents);

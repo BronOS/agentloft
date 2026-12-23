@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
+import { CloseRoom } from '../rooms/CloseRoom.tsx'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
@@ -45,7 +46,7 @@ const subscribe = (l: () => void) => {
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
   const { model, session } = useApp()
-  const { project, tabs, guest, actions, layout, notice } = useWin()
+  const { project, tabs, rooms, guest, actions, layout, notice } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
@@ -58,6 +59,8 @@ export function DialogHost() {
   const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
+  // Ended or deleted meanwhile, elsewhere: nothing left to ask.
+  const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
@@ -124,6 +127,19 @@ export function DialogHost() {
               }
               if (closingOne) actions.close([closingOne.terminal], { asked: true })
               else if (closingView) actions.closeView(closingView.placement, { asked: true })
+            }}
+          />
+          <CloseRoom
+            room={closingRoom && !closingRoom.ended ? closingRoom : null}
+            onCancel={done}
+            onHide={(r) => {
+              back()
+              actions.hideRoom(r)
+            }}
+            hides={asked?.kind === 'closeRoom'}
+            onEnd={(r, close) => {
+              back()
+              actions.endRoom(r, { hide: asked?.kind === 'closeRoom', close })
             }}
           />
           <CloseMany

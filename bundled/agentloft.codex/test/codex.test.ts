@@ -101,7 +101,7 @@ Deno.test("hooks.json: every mapped event, 5 s (3 s for Interrupt, as Codex clam
 
 Deno.test("home_files_are_hooks_json_and_one_trust_table_a_hook_keyed_by_the_home", async () => {
   const files = await homeFiles(INPUT);
-  eq(files.map((f) => f.name), ["hooks.json", "config.toml"]);
+  eq(files.map((f) => f.name), ["hooks.json", "config.toml", "rules/agentloft.rules"]);
   const toml = files[1].text;
   const doc = JSON.parse(files[0].text);
   for (const event of Object.keys(doc.hooks)) {
@@ -115,6 +115,13 @@ Deno.test("home_files_are_hooks_json_and_one_trust_table_a_hook_keyed_by_the_hom
   eq((await homeFiles({ ...INPUT, home: undefined })).length, 0, "no home, no files");
   const other = (await homeFiles({ ...INPUT, home: "/d/agents/agentloft.codex/homes/8" }))[1].text;
   eq(other.includes("/homes/7/"), false, "each terminal's home names only itself");
+});
+
+Deno.test("the_rule_for_rooms_allows_aloft_room_alone_and_an_isolated_agent_has_none", async () => {
+  const rule = (await homeFiles(INPUT)).find((f) => f.name === "rules/agentloft.rules")!.text;
+  eq(rule.match(/pattern=\[[^\]]*\]/g), ['pattern=["aloft", "room"]']);
+  const isolated = await homeFiles({ ...INPUT, isolated: true });
+  eq(isolated.map((f) => f.name), ["hooks.json", "config.toml"]);
 });
 
 Deno.test("a home path with a quote is written as TOML reads it", async () => {

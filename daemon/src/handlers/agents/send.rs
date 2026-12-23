@@ -224,6 +224,7 @@ fn ports(s: &State) -> StatePorts {
         fanout: s.fanout.clone(),
         agents: s.agents.clone(),
         hub: s.plugins.clone(),
+        desk: s.desk.clone(),
         // Captured here, on the daemon's runtime: a report or a drop may come from a thread that is not.
         rt: tokio::runtime::Handle::try_current().ok(),
     }
@@ -237,6 +238,7 @@ struct StatePorts {
     fanout: Arc<dyn crate::ports::Fanout>,
     agents: Arc<crate::agents::Agents>,
     hub: crate::plugins::Hub,
+    desk: Arc<crate::rooms::desk::Desk>,
     rt: Option<tokio::runtime::Handle>,
 }
 
@@ -324,6 +326,20 @@ impl GatePorts for StatePorts {
 
     fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool {
         plugin_may_send(&*self.model, key, project)
+    }
+
+    fn room_line(&self, id: TerminalId, typed: bool) {
+        if !typed {
+            return self.desk.dropped(id);
+        }
+        self.desk.typed(id, &|t| {
+            let live = self.terminals.lock().expect("terminals lock").get(&t).cloned()?;
+            Some(crate::agents::gate::Line::view(&*live).submit?.at)
+        });
+    }
+
+    fn room_sync(&self, id: TerminalId) {
+        self.desk.sync(id);
     }
 
     fn sends_per_minute(&self) -> u32 {

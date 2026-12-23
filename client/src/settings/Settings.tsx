@@ -14,6 +14,7 @@ import { Access } from './Access.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
 import { Keyboard } from './Keyboard.tsx'
+import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
 
@@ -56,6 +57,13 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     render: ({ sub, from }) => <AgentsSection from={from} {...(sub ? { focus: sub } : {})} />,
     finds: ['Agents', 'Check again', 'On here', 'Get more agents'],
     tail: () => <AgentsTail />,
+  },
+  {
+    id: 'rooms',
+    label: 'Rooms',
+    icon: 'room',
+    render: () => <Rooms />,
+    finds: ['Pause a room that runs without you', 'Deliveries before it pauses'],
   },
   {
     id: 'access',
