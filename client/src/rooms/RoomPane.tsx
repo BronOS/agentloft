@@ -5,6 +5,7 @@
 import type { AgentStatus, Methods, RoomDoc, RoomInfo, RoomMember, RoomMessage, RoomParty } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useApp, useHere, useWin, why } from '../context.ts'
+import { hideOverlays } from '../main/Overlays.tsx'
 import { RoomItems } from '../main/TabMenu.tsx'
 import { tabStatus } from '../main/tabs.ts'
 import { navigate } from '../router.ts'
@@ -163,24 +164,30 @@ export function RoomPane({ room: id, titled = true }: { room: number; titled?: b
 type Call = (method: 'room.deliver' | 'room.auto' | 'room.remove' | 'room.end' | 'room.delete', params: never, done?: string) => void
 
 function Member({ room, m, call, onRemove }: { room: RoomInfo; m: RoomMember; call: Call; onRemove: () => void }): ReactNode {
-  const { tabs, project } = useWin()
+  const { tabs, project, layout } = useWin()
   const { pick } = useHere()
   const tab = tabs.get(m.terminal)
   const st = tab ? tabStatus(tab) : null
   const wait = waitWords(m, room.paused !== undefined, tab?.agent?.status as AgentStatus | undefined)
   const deliver = () => call('room.deliver', { room: room.id, terminal: m.terminal } as never)
   const canDeliver = m.unread > 0 && !room.paused
+  const goTo = () => {
+    if (!project) return
+    // Shown over the tabs, the room would cover the one asked for.
+    if (layout.overlays.some((o) => 'room' in o && o.room === room.id)) hideOverlays()
+    pick(project.id, m.terminal)
+  }
   return (
     <li className="al-row">
       {st ? <Status st={st.st} label={st.label} /> : null}
       {tab?.agent ? <AgentMark glyph={tab.agent.mark} /> : null}
-      <div className="al-row-main">
+      <button type="button" className="al-row-main rgo" title="Go to its tab" onClick={goTo}>
         <span className="al-row-title">
           {m.name}
           {m.coordinator ? <small>coordinator</small> : null}
         </span>
         {wait ? <span className="al-row-meta">{wait}</span> : null}
-      </div>
+      </button>
       <div className="al-row-actions">
         {canDeliver && m.wait ? (
           <button type="button" className="al-small" onClick={deliver}>
@@ -196,10 +203,6 @@ function Member({ room, m, call, onRemove }: { room: RoomInfo; m: RoomMember; ca
             </button>
           )}
         >
-          <MenuItem onSelect={() => project && pick(project.id, m.terminal)}>
-            <Icon name="term" />
-            <span className="al-lbl">Go to its tab</span>
-          </MenuItem>
           {canDeliver ? (
             <MenuItem onSelect={deliver}>
               <Icon name="send" />

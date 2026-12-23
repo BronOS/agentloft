@@ -252,3 +252,34 @@ test('new members open in the group, the split or the tab the person chose, and 
   })
   await shot(page, 'split')
 })
+
+test('a click on a member goes to its tab: in a group, by the keyboard, and from an overlay', async ({ page }) => {
+  // The tab with the keys: the terminal that typing goes to.
+  const selected = (terminal: TerminalId) => expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-terminal]')?.getAttribute('data-terminal'))).toBe(String(terminal))
+  // Anywhere on the row, not only on the name; its own buttons do their own thing.
+  const box = (await row(page, 'tester').boundingBox())!
+  expect((await row(page, 'tester').getByText('tester').boundingBox())!.x - box.x, 'the name is on the left').toBeLessThan(70)
+  await page.mouse.click(box.x + 6, box.y + box.height / 2)
+  await selected(tester)
+  await row(page, 'lead').getByRole('button', { name: 'lead: more' }).click()
+  await expect(menu(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(topTab(page, 'tester')).toHaveAttribute('aria-selected', 'true')
+  await row(page, 'lead').getByRole('button', { name: /^lead/ }).first().focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await shot(page, 'row')
+  await page.keyboard.press('Enter')
+  await selected(lead)
+  // A member of a group that shows another one.
+  await owner.call('settings.set', { key: 'roomMemberPlace', value: 'group' })
+  const one = await member('one')
+  await row(page, 'one').click()
+  await selected(one)
+  await room(page).getByRole('button', { name: 'More', exact: true }).click()
+  await menu(page).getByRole('menuitem', { name: 'Move to an overlay' }).click()
+  await expect(overlay(page, 'Retries')).toBeVisible()
+  await row(page, 'tester').click()
+  await expect(overlay(page, 'Retries')).toBeHidden()
+  await selected(tester)
+})

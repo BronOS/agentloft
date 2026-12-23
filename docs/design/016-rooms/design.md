@@ -113,6 +113,7 @@ Codex are asked about again in an agentloft tab. Not part of rooms.
 A room is a kind of pane, like a page: in the right panel, a tab or an overlay. It opens quietly in the right panel
 when the room is made. Closing it does not end the room.
 - **On each member's tab:** the room sign, with the number of unread messages. A click opens the room.
+- **A member's row** goes to its tab on a click, as asked in the try-out; a room shown as an overlay steps aside for it.
 - **On a group's or a split's tab:** one sign for each room its members are in, with their unread messages together.
 - **In the project's menu:** Rooms lists them, the ended ones too, so a room
   whose pane was closed is never out of reach.

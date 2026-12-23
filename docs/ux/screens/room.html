@@ -39,6 +39,10 @@ body { overflow: hidden; }
 .members .al-row-actions { opacity: 1; }
 .members .al-row-title small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
 .members .al-row-meta { white-space: normal; }
+.members .al-row { position: relative; }
+.members .rgo { height: auto; border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; justify-content: start; justify-items: start; }
+.members .rgo::after { content: ''; position: absolute; inset: 0; }
+.members .al-row-actions button { position: relative; z-index: 1; }
 .gone { opacity: .6; }
 .rtabs { padding: 0 10px; }
 .log { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 14px; list-style: none; }
@@ -131,7 +135,6 @@ function member(m) {
   const more = btn(`${m.name}: more`, 'dots')
   const wait = m.n ? `${m.n} unread${st.paused ? '' : `: ${m.why}`}` : m.off ? 'automatic delivery is off' : ''
   const menu = makeMenu(`mm${++n}`, m.name, [
-    mi({ onclick: () => toast(`Showing ${m.name}’s tab`) }, icon('term'), 'Go to its tab'),
     m.n && !st.paused ? mi({ onclick: () => deliver(m) }, icon('send'), 'Deliver now') : null,
     mi({ role: 'menuitemcheckbox', 'aria-checked': String(!m.off), onclick: () => { m.off = !m.off; if (m.off && m.n) m.why = 'you turned automatic delivery off'; draw() } }, icon(m.off ? 'bell' : 'check'), 'Deliver automatically'),
     h('hr'),
@@ -139,7 +142,7 @@ function member(m) {
   ], 'end')
   wireMenu(more, menu)
   return h('li', { class: 'al-row' }, status(m.st), agentMark(m.kind),
-    h('div', { class: 'al-row-main' }, h('span', { class: 'al-row-title' }, m.name, m.coord ? h('small', {}, 'coordinator') : null), wait ? h('span', { class: 'al-row-meta' }, wait) : null),
+    h('button', { class: 'al-row-main rgo', title: 'Go to its tab', onclick: () => toast(`Showing ${m.name}’s tab`) }, h('span', { class: 'al-row-title' }, m.name, m.coord ? h('small', {}, 'coordinator') : null), wait ? h('span', { class: 'al-row-meta' }, wait) : null),
     h('div', { class: 'al-row-actions' }, m.n && !st.paused && /told|turned/.test(m.why) ? h('button', { class: 'al-small', onclick: () => deliver(m) }, 'Deliver now') : null, more, menu))
 }
 const deliver = (m) => { m.n = 0; m.why = ''; draw(); toast(`${m.name} is told now`) }

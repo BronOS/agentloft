@@ -9,6 +9,14 @@
 .room .rmembers .al-row-actions { opacity: 1; }
 .room .rmembers .al-row-title small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
 .room .rmembers .al-row-meta { white-space: normal; }
+/* The name is a button whose area is the whole row; the row's own buttons stay above it. */
+.room .rmembers .al-row { position: relative; }
+.room .rmembers .rgo { height: auto; border: 0; padding: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; justify-content: start; justify-items: start; cursor: pointer; }
+.room .rmembers .rgo::after { content: ''; position: absolute; inset: 0; border-radius: var(--al-radius-s); }
+.room .rmembers .rgo:focus-visible { outline: none; }
+.room .rmembers .rgo:focus-visible::after { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.room .rmembers .al-row:has(.rgo:active) { background: color-mix(in srgb, var(--al-fg) 9%, transparent); }
+.room .rmembers .al-row-actions button { position: relative; z-index: 1; }
 .room .rtabs { padding: 0 10px; flex: none; }
 /* Its own code keeps the place in sight (Safari has no scroll anchoring), so the browser's must not move it too. */
 .room .rlog { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 6px 14px 14px; display: flex; flex-direction: column; }
