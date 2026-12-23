@@ -1,6 +1,7 @@
 // A room in words: its name, who a message is from and for, and why a member's messages wait.
 
-import type { AgentStatus, RoomInfo, RoomMember, RoomPause } from '@agentloft/sdk/protocol.gen.ts'
+import { roomsOf } from '@agentloft/sdk/layout.ts'
+import type { Layout, AgentStatus, RoomInfo, RoomMember, RoomPause } from '@agentloft/sdk/protocol.gen.ts'
 
 /** The rooms a window knows, by id. */
 export type Rooms = ReadonlyMap<number, RoomInfo>
@@ -23,6 +24,19 @@ export function seatsOf(rooms: Rooms, terminals: readonly number[]): { room: Roo
     const members = room.ended ? [] : room.members.filter((m) => terminals.includes(m.terminal))
     return members.length ? [{ room, members, unread: members.reduce((n, m) => n + m.unread, 0) }] : []
   })
+}
+
+/** The open rooms with no pane anywhere: their agents go on, and the person has to find them again. */
+export function hiddenRooms(rooms: Rooms, l: Layout): RoomInfo[] {
+  const shown = new Set([...l.main, ...l.left, ...l.right, ...l.bottom, ...l.overlays].flatMap(roomsOf))
+  return [...rooms.values()].filter((r) => !r.ended && !shown.has(r.id))
+}
+
+/** A room in a few words: how many agents, and what waits. */
+export function roomWords(r: RoomInfo): string {
+  const n = r.members.length
+  const unread = r.members.reduce((sum, m) => sum + m.unread, 0)
+  return [n === 1 ? '1 agent' : `${n} agents`, ...(unread ? [`${unread} unread`] : []), ...(r.paused ? ['paused'] : [])].join(', ')
 }
 
 /** What a member's row says of its unread messages: how many, and what they wait for. Null: nothing to say. */

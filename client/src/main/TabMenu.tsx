@@ -470,7 +470,7 @@ export function RoomItems({ room, close = true }: { room: number; close?: boolea
           <hr />
           <MenuItem onSelect={() => actions.hideRoom(room)}>
             <Icon name="close" />
-            <span className="al-lbl">Close (the room goes on)</span>
+            <span className="al-lbl">Hide the room (its agents go on)</span>
           </MenuItem>
         </>
       ) : null}

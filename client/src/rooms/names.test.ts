@@ -1,6 +1,6 @@
 import type { RoomInfo, RoomMember } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { docGroups, pauseWords, seatOf, seatsOf, waitWords } from './names.ts'
+import { docGroups, hiddenRooms, pauseWords, roomWords, seatOf, seatsOf, waitWords } from './names.ts'
 import { merge } from './useLog.ts'
 
 const m = (over: Partial<RoomMember> = {}): RoomMember => ({ terminal: 2, name: 'tests', coordinator: false, unread: 1, auto: true, ...over })
@@ -32,6 +32,16 @@ it('a group’s tab has one sign a room, counting its members’ unread together
   const other = room({ id: 2, title: 'Other', members: [m({ terminal: 4, unread: 0 })] })
   const seats = seatsOf(new Map([[1, two], [2, other], [3, room({ id: 3, ended: true })]]), [2, 3, 4])
   expect(seats.map((s) => [s.room.id, s.members.map((x) => x.name), s.unread])).toEqual([[1, ['tests', 'docs'], 3], [2, ['tests'], 0]])
+})
+
+it('an open room with no pane anywhere is hidden, and is told in a few words', () => {
+  const none = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
+  const all = new Map([[1, room()], [2, room({ id: 2, ended: true })]])
+  expect(hiddenRooms(all, none).map((r) => r.id)).toEqual([1])
+  expect(hiddenRooms(all, { ...none, right: [{ room: 1 }] })).toEqual([])
+  expect(hiddenRooms(all, { ...none, main: [{ kind: 'group', id: 'g', members: [{ kind: 'pane', terminal: 5 }, { kind: 'room', room: 1 }] }] })).toEqual([])
+  expect(roomWords(room())).toBe('1 agent, 1 unread')
+  expect(roomWords(room({ members: [m({ unread: 0 }), m({ terminal: 3, unread: 0 })], paused: 'person' }))).toBe('2 agents, paused')
 })
 
 it('a pause names the limit it reached', () => {

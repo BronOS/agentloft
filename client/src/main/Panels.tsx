@@ -26,7 +26,7 @@ import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, RoomItems, ViewItems } fro
 import { viewName } from './tabs.ts'
 import { PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
-import { roomName } from '../rooms/names.ts'
+import { hiddenRooms, roomName, roomWords } from '../rooms/names.ts'
 import { RoomPane } from '../rooms/RoomPane.tsx'
 import { RoomSign } from '../rooms/RoomSign.tsx'
 import { TabMarks } from './TabMarks.tsx'
@@ -243,7 +243,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                       ? ([viewName(v, d.view), `a view from ${v?.pluginName ?? 'a plugin'}`, 'Close the view', () => actions.closeView(d.view), { view: d.view }] as const)
                       : d.page !== undefined
                         ? ([pageName(pages.get(d.page), d.page), 'a page', 'Close the page', () => actions.closePage(d.page), { page: d.page }] as const)
-                        : ([roomName(rooms.get(d.room)), 'a room', 'Close, the room goes on', () => actions.hideRoom(d.room), { room: d.room }] as const)
+                        : ([roomName(rooms.get(d.room)), 'a room', 'Hide the room (its agents go on)', () => actions.hideRoom(d.room), { room: d.room }] as const)
                   return (
                     <span className="dtab" role="presentation" key={d.key}>
                       <button
@@ -398,11 +398,32 @@ function PanelTabMenu({ side, tab, at: placed, onClose }: { side: Side; tab: Tab
 /** An empty panel says what can go there and offers one way to put something there. */
 function Empty({ side }: { side: Side }) {
   const { model } = useApp()
-  const { project, actions } = useWin()
+  const { project, rooms, layout, actions } = useWin()
+  // Rooms open in this panel, so it is where one that was hidden is looked for.
+  const hidden = side === 'right' ? hiddenRooms(rooms, layout) : []
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
   const agents = useAgents()
   return (
     <div className="pempty">
+      {hidden.length ? (
+        <section className="hrooms" aria-label="Hidden rooms">
+          <b>Hidden rooms</b>
+          <p>Their agents go on. Click a room to show it here.</p>
+          <ul className="al-list">
+            {hidden.map((r) => (
+              <li key={r.id}>
+                <button type="button" className="al-row" onClick={() => void actions.showRoom(r.id, 'panel')}>
+                  <Icon name="room" />
+                  <span className="al-row-main">
+                    <span className="al-row-title">{r.title}</span>
+                    <span className="al-row-meta">{roomWords(r)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <b>The {side} panel is empty</b>
       <p>
         Move a tab here from its right-click menu, or open a program here.{side === 'right' ? ' Plugins put their views here too.' : ''}

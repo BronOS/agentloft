@@ -24,6 +24,7 @@ import { why, type Ask } from '../context.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
+import { roomName } from '../rooms/names.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import { askValue, asksBeforeClose, isLone } from './tabs.ts'
@@ -55,7 +56,7 @@ export interface Actions {
   closePage(page: number): void
   /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
   showRoom(room: number, place?: PagePlace): Promise<void>
-  /** Closes a room's pane; the room goes on. */
+  /** Hides a room's pane; the room goes on, and a notice says where to find it. */
   hideRoom(room: number): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
@@ -357,7 +358,9 @@ export function createActions(d: ActionDeps): Actions {
       await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))
     },
     hideRoom(room) {
-      d.call('room.hide', { room }).catch(fail('The room was not closed.'))
+      const info = d.model().rooms[room]
+      const said = `“${roomName(info)}” is hidden${info?.ended ? '' : ', its agents go on'}. To see it again: the project menu › Rooms.`
+      d.call('room.hide', { room }).then(() => d.notice(said), fail('The room was not hidden.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

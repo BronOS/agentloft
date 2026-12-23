@@ -91,3 +91,9 @@ body.resizing.v { cursor: row-resize; }
   .window > .sep { display: none !important; }
   .window > .panel { grid-column: 1 !important; grid-row: auto !important; width: auto !important; height: auto !important; margin: 0 6px 6px !important; }
 }
+/* Hidden rooms, in the empty right panel: a list to click, above what else can go there. */
+.pempty .hrooms { display: grid; justify-items: center; gap: 8px; width: min(320px, 100%); padding-bottom: 20px; margin-bottom: 12px; border-bottom: 1px solid var(--al-border); }
+.pempty .hrooms .al-list { width: 100%; }
+.pempty .hrooms button.al-row { width: 100%; height: auto; border: 1px solid var(--al-border); background: none; text-align: left; font: inherit; cursor: pointer; }
+.pempty .hrooms button.al-row:hover { background: color-mix(in srgb, var(--al-fg) 5%, transparent); }
+.pempty .hrooms li + li { margin-top: 6px; }

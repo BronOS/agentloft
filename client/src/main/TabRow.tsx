@@ -291,8 +291,8 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   type="button"
                   className="x"
                   tabIndex={-1}
-                  aria-label={`Close ${r.text}`}
-                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : top.kind === 'room' ? 'Close (the room goes on)' : `Close all ${r.count} tabs: asks first`}
+                  aria-label={`${top.kind === 'room' ? 'Hide' : 'Close'} ${r.text}`}
+                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : top.kind === 'room' ? 'Hide the room (its agents go on)' : `Close all ${r.count} tabs: asks first`}
                   onClick={(e) => {
                     e.stopPropagation()
                     close(top)

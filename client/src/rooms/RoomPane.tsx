@@ -43,8 +43,8 @@ export function RoomHeader({ room, titleId, extra, onClose }: { room: number; ti
       <button
         type="button"
         className="fx"
-        aria-label={`Close ${name}`}
-        title="Close (the room goes on)"
+        aria-label={`Hide ${name}`}
+        title="Hide the room (its agents go on)"
         onClick={() => {
           onClose?.()
           actions.hideRoom(room)
