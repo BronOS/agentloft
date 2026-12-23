@@ -116,6 +116,9 @@ End the room (which cannot be undone; its pane goes too), Hide (the agents go on
 ended room closes without a question, and Esc on a room in an overlay only hides it. A notice says where to find the
 room again, and the empty right panel lists the open rooms that are hidden; a click shows one there. (Changed in the
 try-out: a room its ✕ had only hidden looked lost.)
+Ending a room, there or with "End this room…", offers to close the tabs opened for it, each named and said to be still
+working if it is. Off until the person ticks it; their last choice is kept in that browser or app. A tab that joined by
+an invite, the lead's as a rule, always stays: core keeps which members were opened for the room.
 - **On each member's tab:** the room sign, with the number of unread messages. A click opens the room.
 - **A member's row** goes to its tab on a click, as asked in the try-out; a room shown as an overlay steps aside for it.
 - **On a group's or a split's tab:** one sign for each room its members are in, with their unread messages together.

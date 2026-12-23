@@ -74,6 +74,8 @@ export type Ask =
   | { kind: 'closeViewAsk'; placement: number }
   /** A room's ✕: end the room, or only hide it. */
   | { kind: 'closeRoom'; room: number }
+  /** "End this room…": its pane stays. */
+  | { kind: 'endRoom'; room: number }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */

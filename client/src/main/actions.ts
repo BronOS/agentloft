@@ -60,8 +60,8 @@ export interface Actions {
   hideRoom(room: number): void
   /** A room's ✕: asks whether to end the room or hide it; an ended one is only put away. */
   closeRoom(room: number): void
-  /** Ends a room and puts its pane away; the caller has asked. */
-  endRoom(room: number): void
+  /** Ends a room, then closes these of its members' tabs; `hide` puts its pane away too. The caller has asked. */
+  endRoom(room: number, o: { hide: boolean; close: number[] }): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -371,11 +371,16 @@ export function createActions(d: ActionDeps): Actions {
       if (info && !info.ended) d.ask({ kind: 'closeRoom', room })
       else this.hideRoom(room)
     },
-    endRoom(room) {
+    endRoom(room, o) {
       const name = roomName(d.model().rooms[room])
       d.call('room.end', { room })
-        .then(() => d.call('room.hide', { room }))
-        .then(() => d.notice(`“${name}” ended. You can still read it: the project menu › Rooms.`), fail('The room was not closed.'))
+        .then(async () => {
+          for (const t of o.close) closeOne(t)
+          if (!o.hide) return
+          await d.call('room.hide', { room })
+          d.notice(`“${name}” ended. You can still read it: the project menu › Rooms.`)
+        })
+        .catch(fail('The room was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

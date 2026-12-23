@@ -56,17 +56,17 @@ export function RoomHeader({ room, titleId, extra, onClose }: { room: number; ti
   )
 }
 
-type Asking = { kind: 'remove'; member: RoomMember } | { kind: 'end' } | { kind: 'delete' }
+type Asking = { kind: 'remove'; member: RoomMember } | { kind: 'delete' }
 
 /** `titled`: with its name; a header above it says it otherwise. */
 export function RoomPane({ room: id, titled = true }: { room: number; titled?: boolean }): ReactNode {
   const { model, session } = useApp()
-  const { rooms, notice } = useWin()
+  const { rooms, notice, ask } = useWin()
   const [show, setShow] = useState<'log' | 'docs'>('log')
   const [asking, setAsking] = useState<Asking | null>(null)
   const room = rooms.get(id)
   if (!room) return <div className="room" data-room={id} />
-  const call = <M extends 'room.pause' | 'room.resume' | 'room.deliver' | 'room.auto' | 'room.remove' | 'room.end' | 'room.delete'>(
+  const call = <M extends 'room.pause' | 'room.resume' | 'room.deliver' | 'room.auto' | 'room.remove' | 'room.delete'>(
     method: M,
     params: Methods[M]['params'],
     done?: string,
@@ -115,7 +115,7 @@ export function RoomPane({ room: id, titled = true }: { room: number; titled?: b
               <span className="al-lbl">Delete this room…</span>
             </MenuItem>
           ) : (
-            <MenuItem danger onSelect={() => setAsking({ kind: 'end' })}>
+            <MenuItem danger onSelect={() => ask({ kind: 'endRoom', room: id })}>
               <Icon name="power" />
               <span className="al-lbl">End this room…</span>
             </MenuItem>
@@ -161,7 +161,7 @@ export function RoomPane({ room: id, titled = true }: { room: number; titled?: b
   )
 }
 
-type Call = (method: 'room.deliver' | 'room.auto' | 'room.remove' | 'room.end' | 'room.delete', params: never, done?: string) => void
+type Call = (method: 'room.deliver' | 'room.auto' | 'room.remove' | 'room.delete', params: never, done?: string) => void
 
 function Member({ room, m, call, onRemove }: { room: RoomInfo; m: RoomMember; call: Call; onRemove: () => void }): ReactNode {
   const { tabs, project, layout } = useWin()
@@ -235,14 +235,7 @@ function Ask({ room, asking, onClose, call }: { room: RoomInfo; asking: Asking |
           yes: 'Remove',
           run: () => call('room.remove', { room: room.id, terminal: asking.member.terminal } as never, `${asking.member.name} removed`),
         }
-      : asking.kind === 'end'
-        ? {
-            title: `End “${room.title}”?`,
-            text: 'The agents’ tabs stay open, but they can’t message each other here any more. You can still read the messages and documents.',
-            yes: 'End room',
-            run: () => call('room.end', { room: room.id } as never),
-          }
-        : {
+      : {
             title: `Delete “${room.title}”?`,
             text: 'Its messages and documents are deleted for good.',
             yes: 'Delete',

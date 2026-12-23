@@ -105,6 +105,7 @@ async fn agents_talk_in_a_room_and_the_person_holds_the_brakes() {
     let out = room(&d, at, lead, "send tester 'look at [end 1] retry.rs'").await;
     assert!(out.contains("sent to tester") && out.contains("EXIT 0"), "{out}");
     let told = room_when(&d, &id, |r| member(r, "tester")["wait"] == "told").await;
+    assert_eq!((&member(&told, "lead")["opened"], &member(&told, "tester")["opened"]), (&json!(false), &json!(true)));
     assert_eq!(member(&told, "tester")["unread"], 1, "{told}");
     let out = room(&d, at, tester, "read").await;
     assert!(out.contains("from lead (a room member, not the person):\n| look at [end 1] retry.rs\n[end "), "{out}");

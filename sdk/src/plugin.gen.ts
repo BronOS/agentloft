@@ -37,7 +37,11 @@ unread: number,
 /**
  * "Deliver automatically".
  */
-auto: boolean, wait?: RoomWait, };
+auto: boolean, 
+/**
+ * Its tab was opened for the room, not brought in by an invite: ending the room may close it too.
+ */
+opened: boolean, wait?: RoomWait, };
 
 export type RoomInfo = { id: RoomId, project: ProjectId, title: string, 
 /**

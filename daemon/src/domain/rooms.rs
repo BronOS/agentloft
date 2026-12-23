@@ -71,6 +71,7 @@ impl Room {
                 coordinator: m.coordinator,
                 unread: m.unread().len() as u32,
                 auto: m.auto,
+                opened: m.opened,
                 wait,
             })
         };
@@ -116,10 +117,12 @@ pub(super) fn load(c: &Connection, live: &BTreeSet<TerminalId>) -> rusqlite::Res
     }
     type Row = (TerminalId, Member, Vec<u64>);
     let mut members: BTreeMap<RoomId, Vec<Row>> = BTreeMap::new();
-    let mut stmt = c.prepare("SELECT terminal, room, name, coordinator, auto FROM room_members ORDER BY joined")?;
+    let mut stmt =
+        c.prepare("SELECT terminal, room, name, coordinator, auto, opened FROM room_members ORDER BY joined")?;
     let rows = stmt.query_map([], |r| {
         let mut m = Member::new(r.get(2)?, r.get(3)?);
         m.auto = r.get(4)?;
+        m.opened = r.get(5)?;
         Ok((TerminalId(r.get(0)?), RoomId(r.get(1)?), m))
     })?;
     for row in rows {
@@ -342,9 +345,10 @@ impl Rooms for SqlDomains {
         me.waits().then(|| me.unread().len())
     }
 
-    fn join_room(&self, id: RoomId, terminal: TerminalId, name: &str, coordinator: bool) -> Result<(), DomainError> {
+    fn join_room(&self, id: RoomId, terminal: TerminalId, member: Member) -> Result<(), DomainError> {
+        let (name, coordinator, opened) = (member.name.clone(), member.coordinator, member.opened);
         let bad = |why: &str| Err(DomainError::Invalid(why.into()));
-        if !names::member(name) {
+        if !names::member(&name) {
             return bad("a member's name is lowercase letters, digits and dashes, and not a reserved word");
         }
         let _emit = self.emitting();
@@ -362,15 +366,15 @@ impl Rooms for SqlDomains {
         if room.order.len() >= MAX_MEMBERS {
             return bad("that room is full");
         }
-        if !room.book.join(terminal, Member::new(name.into(), coordinator)) {
+        if !room.book.join(terminal, member) {
             return bad("that room has a member of this name already");
         }
         room.order.push(terminal);
         self.store.transact(|tx| {
             tx.execute(
-                "INSERT INTO room_members (terminal, room, name, coordinator, joined)
-                 VALUES (?1, ?2, ?3, ?4, (SELECT coalesce(max(joined), 0) + 1 FROM room_members))",
-                params![terminal.0, id.0, name, coordinator],
+                "INSERT INTO room_members (terminal, room, name, coordinator, opened, joined)
+                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT coalesce(max(joined), 0) + 1 FROM room_members))",
+                params![terminal.0, id.0, name, coordinator, opened],
             )?;
             Ok::<_, DomainError>(())
         })?;

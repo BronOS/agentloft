@@ -34,6 +34,7 @@ impl Rooms for Memory {
             coordinator: m.coordinator,
             unread: m.unread().len() as u32,
             auto: m.auto,
+            opened: m.opened,
             wait: None,
         };
         Some(RoomInfo {

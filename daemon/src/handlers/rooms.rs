@@ -12,6 +12,7 @@ use agentloft_protocol::{
 
 use crate::access::Identity;
 use crate::ports::{DomainError, RoomChange, RoomSeat};
+use crate::rooms::book::Member;
 use crate::rooms::fence::{self, From, Message};
 use crate::rooms::names;
 use crate::router::{Caller, HandlerError, Router};
@@ -174,7 +175,7 @@ fn join(s: &State, terminal: TerminalId, text: &str) -> Answer<RoomStatusResult>
     let gone = || HandlerError::bad_params("this invite does not work: it was used, or it is older than ten minutes");
     // Taken before the join, so two tabs never use one invite; a join that is refused gives it back.
     let (at, invite) = s.desk.take_invite(text, now).ok_or_else(gone)?;
-    if let Err(e) = seat_agent(s, invite.room, terminal, &invite.name, invite.coordinator) {
+    if let Err(e) = seat_agent(s, invite.room, terminal, Member::new(invite.name.clone(), invite.coordinator)) {
         s.desk.give_back(text, at, invite);
         return Err(e);
     }
@@ -183,12 +184,12 @@ fn join(s: &State, terminal: TerminalId, text: &str) -> Answer<RoomStatusResult>
 }
 
 /// Seats an agent's tab in a room.
-pub(crate) fn seat_agent(s: &State, room: RoomId, terminal: TerminalId, name: &str, coordinator: bool) -> Answer<()> {
+pub(crate) fn seat_agent(s: &State, room: RoomId, terminal: TerminalId, member: Member) -> Answer<()> {
     // Its line goes into an agent's prompt: another program has none.
     if s.records.claim(terminal).is_none() {
         return Err(HandlerError::bad_params("only an agent's tab can be in a room"));
     }
-    Ok(s.rooms.join_room(room, terminal, name, coordinator)?)
+    Ok(s.rooms.join_room(room, terminal, member)?)
 }
 
 /// A message into a room, from a member's terminal or from its plugin (none).

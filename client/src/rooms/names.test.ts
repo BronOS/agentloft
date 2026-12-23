@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { docGroups, hiddenRooms, pauseWords, roomWords, seatOf, seatsOf, waitWords } from './names.ts'
 import { merge } from './useLog.ts'
 
-const m = (over: Partial<RoomMember> = {}): RoomMember => ({ terminal: 2, name: 'tests', coordinator: false, unread: 1, auto: true, ...over })
+const m = (over: Partial<RoomMember> = {}): RoomMember => ({ terminal: 2, name: 'tests', coordinator: false, unread: 1, auto: true, opened: false, ...over })
 const room = (over: Partial<RoomInfo> = {}) => ({ id: 1, project: 'p1', title: 'Retries', plugin: 'a', ended: false, members: [m()], last: 0, docs: 0, ...over }) as RoomInfo
 const at = (seq: number) => ({ seq, from: { kind: 'system' as const }, to: { kind: 'all' as const }, text: `${seq}`, at: 0 })
 

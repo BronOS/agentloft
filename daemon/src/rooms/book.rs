@@ -43,6 +43,8 @@ pub struct Member {
     pub coordinator: bool,
     /// "Deliver automatically": the person's alone to turn off.
     pub auto: bool,
+    /// Its tab was opened for the room.
+    pub opened: bool,
     /// The messages it has not confirmed, oldest first, by their number in the room.
     unread: Vec<u64>,
     line: Line,
@@ -52,7 +54,7 @@ pub struct Member {
 
 impl Member {
     pub fn new(name: String, coordinator: bool) -> Member {
-        Member { name, coordinator, auto: true, unread: Vec::new(), line: Line::None, asked: false }
+        Member { name, coordinator, auto: true, opened: false, unread: Vec::new(), line: Line::None, asked: false }
     }
 
     pub fn unread(&self) -> &[u64] {

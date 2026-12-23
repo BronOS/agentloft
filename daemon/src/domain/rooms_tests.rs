@@ -63,13 +63,27 @@ fn three(w: &World) -> (RoomId, [TerminalId; 3]) {
     let id = w.room();
     let t = [w.tab(), w.tab(), w.tab()];
     for (t, (name, lead)) in t.iter().zip([("lead", true), ("tester", false), ("reviewer", false)]) {
-        w.d.join_room(id, *t, name, lead).unwrap();
+        w.d.join_room(id, *t, Member::new(name.into(), lead)).unwrap();
     }
     (id, t)
 }
 
 fn invalid<T: std::fmt::Debug>(r: Result<T, DomainError>) {
     assert!(matches!(r, Err(DomainError::Invalid(_))), "{r:?}");
+}
+
+/// Whose tab may close with the room: kept over a restart, and nobody's in a store from before it was kept.
+#[test]
+fn a_member_opened_for_its_room_is_known_as_one_after_a_restart() {
+    let w = world();
+    let (id, [lead, ..]) = three(&w);
+    let new = w.tab();
+    let mut member = Member::new("opened".into(), false);
+    member.opened = true;
+    w.d.join_room(id, new, member).unwrap();
+    let w = w.restart();
+    let opened: Vec<_> = w.d.room(id).unwrap().members.into_iter().filter(|m| m.opened).map(|m| m.terminal).collect();
+    assert_eq!(opened, [new], "not {lead:?}, which joined by an invite");
 }
 
 #[test]
@@ -141,11 +155,11 @@ fn one_room_an_agent_one_name_a_member_and_the_caps() {
     let w = world();
     let (id, [lead, ..]) = three(&w);
     let new = w.tab();
-    invalid(w.d.join_room(id, new, "tester", false));
-    invalid(w.d.join_room(id, new, "all", false));
+    invalid(w.d.join_room(id, new, Member::new("tester".into(), false)));
+    invalid(w.d.join_room(id, new, Member::new("all".into(), false)));
     let other = w.room();
-    invalid(w.d.join_room(other, lead, "lead", true));
-    w.d.join_room(other, new, "lead", true).unwrap();
+    invalid(w.d.join_room(other, lead, Member::new("lead".into(), true)));
+    w.d.join_room(other, new, Member::new("lead".into(), true)).unwrap();
     invalid(w.d.send_room_message(other, RoomParty::Member { name: "lead".into() }, Some("lead"), "me", 1));
     invalid(w.d.send_room_message(other, RoomParty::Member { name: "lead".into() }, None, "nobody", 1));
     for _ in 2..MAX_OPEN {

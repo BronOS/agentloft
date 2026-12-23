@@ -42,6 +42,8 @@ pub struct RoomMember {
     pub unread: u32,
     /// "Deliver automatically".
     pub auto: bool,
+    /// Its tab was opened for the room, not brought in by an invite: ending the room may close it too.
+    pub opened: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub wait: Option<RoomWait>,

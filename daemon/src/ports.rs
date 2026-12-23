@@ -48,7 +48,7 @@ pub use agentloft_protocol::{Launch, TabState};
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
 use crate::outbox::Outbox;
-use crate::rooms::book::Do;
+use crate::rooms::book::{Do, Member};
 
 /// A wall-clock time: milliseconds since the Unix epoch. Daemon-internal (the wire carries RFC 3339 strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -878,7 +878,7 @@ pub trait Rooms: Send + Sync {
     fn line_waits(&self, _terminal: TerminalId) -> Option<usize> {
         None
     }
-    fn join_room(&self, _: RoomId, _: TerminalId, _name: &str, _coordinator: bool) -> Result<(), DomainError> {
+    fn join_room(&self, _: RoomId, _: TerminalId, _: Member) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }
     /// A member leaves; `tell` says why to the coordinators. The last one out ends the room.

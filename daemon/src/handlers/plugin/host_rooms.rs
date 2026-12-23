@@ -14,7 +14,7 @@ use super::files::host_of;
 use super::host_agents::{reach, start_agent};
 use crate::access::{Identity, Resolved, allows};
 use crate::ports::{DomainError, LayoutChange, RoomChange};
-use crate::rooms::book::MAX_MEMBERS;
+use crate::rooms::book::{MAX_MEMBERS, Member};
 use crate::rooms::desk::Invite;
 use crate::rooms::names::{self, Area};
 use crate::router::{HandlerError, Limit, Router};
@@ -104,7 +104,9 @@ pub fn register(r: &mut Router<State>) {
                 name: Some(p.name.clone()),
             };
             let opened = start_agent(&s, &call.identity, call.cause.as_ref(), open, otherwise).await?;
-            let seated = crate::handlers::rooms::seat_agent(&s, p.room, opened.terminal, &p.name, p.coordinator);
+            let mut member = Member::new(p.name, p.coordinator);
+            member.opened = true;
+            let seated = crate::handlers::rooms::seat_agent(&s, p.room, opened.terminal, member);
             // Its name or its place went while it started: no agent is left that thinks it is in the room.
             if let Err(e) = seated {
                 let _ = s.close(opened.terminal);
