@@ -3,8 +3,8 @@
 // it asks once and closes every member. A right click opens the tab's menu. Dragging a tab reorders whole tabs and
 // nothing else: no drop makes a split or a group. A guest only looks: no ✕, no menus, no renaming, no dragging.
 
-import { RoomSign } from '../rooms/RoomSign.tsx'
-import { keyOf } from '@agentloft/sdk/layout.ts'
+import { RoomSign, RoomSigns } from '../rooms/RoomSign.tsx'
+import { keyOf, panes } from '@agentloft/sdk/layout.ts'
 import type { TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
@@ -277,7 +277,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.also ?? ''}
                   </span>
                   {lone ? <IsoShield tab={lone} /> : null}
-                  {lone ? <RoomSign terminal={lone.terminal} /> : null}
+                  {lone ? <RoomSign terminal={lone.terminal} /> : <RoomSigns terminals={panes(top)} />}
                   {top.kind === 'view' && views.get(top.placement)?.badge ? (
                     <span className="al-badge al-quiet" aria-label={`${views.get(top.placement)?.badge} new`}>
                       {views.get(top.placement)?.badge}

@@ -4,19 +4,28 @@
 import { useContext, type ReactNode } from 'react'
 import { WinContext } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
-import { seatOf } from './names.ts'
+import { seatsOf } from './names.ts'
 
-/** `still`: only a sign, in a menu's item that does something else. */
-export function RoomSign({ terminal, still = false }: { terminal: number; still?: boolean }): ReactNode {
+/** A group's or a split's tab: one sign for each room its members are in. */
+export function RoomSigns({ terminals }: { terminals: readonly number[] }): ReactNode {
   const win = useContext(WinContext)
-  const seat = win ? seatOf(win.rooms, terminal) : null
+  if (!win) return null
+  return seatsOf(win.rooms, terminals).map((s) => (
+    <RoomSign key={s.room.id} terminal={s.members[0]!.terminal} among={terminals} />
+  ))
+}
+
+/** `among`: the terminals counted together, a group's. `still`: only a sign, in a menu's item that does something else. */
+export function RoomSign({ terminal, among, still = false }: { terminal: number; among?: readonly number[]; still?: boolean }): ReactNode {
+  const win = useContext(WinContext)
+  const seat = win ? seatsOf(win.rooms, among ?? [terminal]).find((s) => s.members.some((m) => m.terminal === terminal)) : null
   if (!win || !seat) return null
-  const { room, member } = seat
-  const label = `in the room ${room.title}${member.unread ? `, ${member.unread} unread` : ''}`
+  const { room, members, unread } = seat
+  const label = `in the room ${room.title}${unread ? `, ${unread} unread` : ''}`
   const inside = (
     <>
       <Icon name="room" />
-      {member.unread ? <span className="al-badge al-quiet">{member.unread}</span> : null}
+      {unread ? <span className="al-badge al-quiet">{unread}</span> : null}
     </>
   )
   if (still)
@@ -33,7 +42,7 @@ export function RoomSign({ terminal, still = false }: { terminal: number; still?
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a drawn mark with a count, not a picture
       role="img"
       aria-label={label}
-      title={`In the room “${room.title}” as ${member.name}. Click to open it.`}
+      title={`In the room “${room.title}” as ${members.map((m) => m.name).join(', ')}. Click to open it.`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation()

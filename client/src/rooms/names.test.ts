@@ -1,6 +1,6 @@
 import type { RoomInfo, RoomMember } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { docGroups, pauseWords, seatOf, waitWords } from './names.ts'
+import { docGroups, pauseWords, seatOf, seatsOf, waitWords } from './names.ts'
 import { merge } from './useLog.ts'
 
 const m = (over: Partial<RoomMember> = {}): RoomMember => ({ terminal: 2, name: 'tests', coordinator: false, unread: 1, auto: true, ...over })
@@ -25,6 +25,13 @@ it('a tab’s sign is for the open room it is in', () => {
   expect(seatOf(new Map([[1, room()]]), 2)?.member.name).toBe('tests')
   expect(seatOf(new Map([[1, room()]]), 3)).toBeNull()
   expect(seatOf(new Map([[1, room({ ended: true })]]), 2)).toBeNull()
+})
+
+it('a group’s tab has one sign a room, counting its members’ unread together', () => {
+  const two = room({ members: [m({ unread: 2 }), m({ terminal: 3, name: 'docs' }), m({ terminal: 9, name: 'elsewhere', unread: 5 })] })
+  const other = room({ id: 2, title: 'Other', members: [m({ terminal: 4, unread: 0 })] })
+  const seats = seatsOf(new Map([[1, two], [2, other], [3, room({ id: 3, ended: true })]]), [2, 3, 4])
+  expect(seats.map((s) => [s.room.id, s.members.map((x) => x.name), s.unread])).toEqual([[1, ['tests', 'docs'], 3], [2, ['tests'], 0]])
 })
 
 it('a pause names the limit it reached', () => {

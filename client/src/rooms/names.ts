@@ -17,6 +17,14 @@ export function seatOf(rooms: Rooms, terminal: number): { room: RoomInfo; member
   return null
 }
 
+/** The rooms these terminals are in, each once, with the members here and what they have not read together. */
+export function seatsOf(rooms: Rooms, terminals: readonly number[]): { room: RoomInfo; members: RoomMember[]; unread: number }[] {
+  return [...rooms.values()].flatMap((room) => {
+    const members = room.ended ? [] : room.members.filter((m) => terminals.includes(m.terminal))
+    return members.length ? [{ room, members, unread: members.reduce((n, m) => n + m.unread, 0) }] : []
+  })
+}
+
 /** What a member's row says of its unread messages: how many, and what they wait for. Null: nothing to say. */
 export function waitWords(m: RoomMember, paused: boolean, status: AgentStatus | undefined): string | null {
   if (m.unread === 0) return m.auto ? null : 'automatic delivery is off'

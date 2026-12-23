@@ -234,7 +234,12 @@ test('new members open in the group, the split or the tab the person chose, and 
   await expect.poll(async () => (await layout()).find((t) => t.kind === 'group')).toMatchObject({ members: [{ terminal: lead }, { terminal: one }, { terminal: two }] })
   await page.keyboard.type('three')
   await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('three')
-  await page.getByRole('tab', { description: /^Tab group/ }).click()
+  const grouped = page.getByRole('tab', { description: /^Tab group/ })
+  await expect(grouped.getByRole('img', { name: 'in the room Retries', exact: true })).toBeVisible()
+  await say(tester, 'send one hi')
+  await say(tester, 'send two hi')
+  await expect(grouped.getByRole('img', { name: 'in the room Retries, 2 unread' })).toBeVisible()
+  await grouped.locator('.lbl').click()
   await shot(page, 'group')
   for (const t of [one, two]) await owner.call('terminal.close', { terminal: t })
   // Split: the first on the lead's right, the next below it.
