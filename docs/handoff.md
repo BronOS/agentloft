@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-22, the Browser of Step 3.5 built)
+# Handoff: what is next (2026-12-23, Step 3.5 merged)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -73,25 +73,18 @@ Backlog items filed in Step 3.4:
 - `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
 - `remote-public-address-and-listen.md`: for Step 3.6, below.
 
-## Now: Step 3.5's first half, the Browser
+## Step 3.5, the Browser and rooms: merged on 2026-12-23
 
-Built on the branch `design/015-browser`, without a team; its report is `docs/spikes/step-3.5-browser.md`. Left:
-1. the owner's try-out, then what it finds;
-2. the suites on the Mac;
-3. merge.
-
-## Now: Step 3.5's second half, rooms
-
-Built on the branch `design/016-rooms`, on top of the Browser's; its report is `docs/spikes/step-3.5-rooms.md`. Left:
-1. `scripts/check-agent-clis --only codex` by hand, on the Mac and on Linux: whether a real Codex runs `aloft room`
-   without asking (ADR 0045);
-2. the owner's try-out, then what it finds;
-3. the suites on the Mac;
-4. merge, after the Browser.
+Built without a team and tried by the owner on Linux; the reports are `docs/spikes/step-3.5-browser.md` and
+`docs/spikes/step-3.5-rooms.md`. Merged on Linux's checks alone, by the owner's choice: nothing of it has run on a Mac
+yet. Left, when the owner is next at the Mac:
+1. the suites there, and a page and a room in Safari and the desktop app; what fails is fixed there;
+2. `scripts/check-agent-clis --only codex` by hand, on the Mac and on Linux: whether a real Codex runs `aloft room`
+   without asking (ADR 0045).
 
 The Team plugin's port is Step 4, on rooms. The owner called it one of cc-cockpit's most useful plugins.
 
-## Then: Step 3.6, remote
+## Now: Step 3.6, remote
 
 It also gets the Browser's proxy for ports and sharing a page with a guest (ADR 0041).
 

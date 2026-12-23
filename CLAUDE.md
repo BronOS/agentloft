@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: Step 3.5's checks on the Mac and the owner's try-out: read `docs/handoff.md`.
+Next: Step 3.6 (remote); Step 3.5 is merged but has not run on the Mac yet: read `docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
