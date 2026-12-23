@@ -34,6 +34,7 @@ pub mod plugins;
 pub mod ports;
 pub mod projects;
 pub mod restore;
+pub mod rooms;
 pub mod router;
 pub mod server;
 pub mod state;
