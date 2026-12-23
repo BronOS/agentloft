@@ -35,6 +35,9 @@ async function say(terminal: TerminalId, args: string) {
   await untilStatus(owner, terminal, 'waiting')
 }
 
+/** Opens one more agent into the room, naming no place. */
+const member = async (name: string) => (await rooms('open', id, { agent: 'qa', name })) as TerminalId
+
 const info = async (): Promise<RoomInfo | undefined> => (await sync(owner)).rooms.find((r) => r.id === id)
 const room = (page: Page): Locator => page.getByRole('region', { name: 'Room Retries' })
 const SHOTS = process.env.ROOM_SHOTS
@@ -57,6 +60,8 @@ test.beforeEach(async ({ context, page }) => {
   await topTab(page, 'keys').click()
   await page.getByRole('main').locator('.xterm').first().click()
   await page.keyboard.type('one')
+  // Tabs of their own here: what follows names each one. How members open together has its own test.
+  await owner.call('settings.set', { key: 'roomMemberPlace', value: 'tab' })
   id = (await rooms('create', 'Retries')) as number
   lead = (await rooms('open', id, { agent: 'qa', name: 'lead', coordinator: true })) as TerminalId
   tester = (await rooms('open', id, { agent: 'qa', name: 'tester' })) as TerminalId
@@ -208,4 +213,37 @@ test('a restart pauses it and keeps what was unread; a guest sees nothing of it'
   await expect(row(page, 'tester')).toContainText('1 unread')
   await expect(log(page).getByText('kept')).toBeVisible()
   await again.close()
+})
+
+test('new members open in the group, the split or the tab the person chose, and take no keyboard', async ({ page }) => {
+  const layout = async () => (await sync(owner)).layouts.find((l) => l.project === project)!.layout.main
+  await page.keyboard.type('two')
+  await page.goto(`${daemon.url}/settings/rooms`)
+  await page.getByText('A tab group', { exact: true }).click()
+  await expect.poll(async () => (await sync(owner)).settings?.roomMemberPlace).toBe('group')
+  await shot(page, 'settings')
+  await showProject(page, daemon, project)
+  await topTab(page, 'keys').click()
+  await page.getByRole('main').locator('.xterm').first().click()
+  // The room's title names the group made for it, and the person stays where they were.
+  const one = await member('one')
+  await expect.poll(async () => (await layout()).find((t) => t.kind === 'group')).toMatchObject({
+    name: 'Retries', members: [{ kind: 'pane', terminal: lead }, { kind: 'pane', terminal: one }],
+  })
+  const two = await member('two')
+  await expect.poll(async () => (await layout()).find((t) => t.kind === 'group')).toMatchObject({ members: [{ terminal: lead }, { terminal: one }, { terminal: two }] })
+  await page.keyboard.type('three')
+  await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('three')
+  await page.getByRole('tab', { description: /^Tab group/ }).click()
+  await shot(page, 'group')
+  for (const t of [one, two]) await owner.call('terminal.close', { terminal: t })
+  // Split: the first on the lead's right, the next below it.
+  await owner.call('settings.set', { key: 'roomMemberPlace', value: 'split' })
+  const right = await member('right')
+  const below = await member('below')
+  await expect.poll(async () => (await layout()).find((t) => t.kind === 'split')).toMatchObject({
+    axis: 'row',
+    children: [{ kind: 'pane', terminal: lead }, { kind: 'split', axis: 'column', children: [{ terminal: right }, { terminal: below }] }],
+  })
+  await shot(page, 'split')
 })

@@ -30,7 +30,7 @@ const settings: Settings = {
   closeOnExit: 'success',
   askBeforeClose: 'whenRunning',
   closeButton: 'left',
-  overlaySize: 90, browserPlace: 'panel', browserHome: '', roomPauseAfter: 100,
+  overlaySize: 90, browserPlace: 'panel', browserHome: '', roomMemberPlace: 'group', roomPauseAfter: 100,
   keyPreset: { mac: 'cmd', other: 'ctrl' },
   whenAppQuits: 'keep',
   pluginIndex: 'https://github.com/BronOS/agentloft-plugins',

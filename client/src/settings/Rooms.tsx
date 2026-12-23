@@ -1,4 +1,4 @@
-// Settings › Rooms: when a room that runs without the person pauses.
+// Settings › Rooms: where its agents open, and when a room that runs without the person pauses.
 
 import { useId, useState } from 'react'
 import { useApp } from '../context.ts'
@@ -13,6 +13,7 @@ export function Rooms() {
   const set = useSet()
   const id = useId()
   const limit = model.settings?.roomPauseAfter
+  const place = model.settings?.roomMemberPlace
   // The number the switch brings back.
   const [last, setLast] = useState(limit ?? DEFAULT)
   if (limit === undefined) return null
@@ -23,6 +24,25 @@ export function Rooms() {
   return (
     <>
       <Head title="Rooms" sub="Agents that message each other. A plugin or an agent makes a room; you see all of it." />
+      <Group title="Members">
+        <Row label="Open new members in" help="An agent opened into a room joins the others there. When there is no space left, it gets its own tab.">
+          <fieldset className="al-seg">
+            <legend className="al-sr">Open new members in</legend>
+            {(
+              [
+                ['group', 'A tab group'],
+                ['split', 'A split'],
+                ['tab', 'Their own tabs'],
+              ] as const
+            ).map(([v, l]) => (
+              <label key={v}>
+                <input type="radio" name="room-members" checked={place === v} onChange={() => set({ key: 'roomMemberPlace', value: v })} />
+                {l}
+              </label>
+            ))}
+          </fieldset>
+        </Row>
+      </Group>
       <Group title="Pausing">
         <Row id={`${id}-on`} label="Pause a room that runs without you" help="Agents can answer each other in circles, and every turn costs money.">
           <Switch id={`${id}-on`} checked={limit !== null} onChange={(e) => save(e.target.checked ? last : null)} />

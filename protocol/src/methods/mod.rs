@@ -417,6 +417,7 @@ registry! {
         FrameWhat,
         FrameEventData,
         PagePlace,
+        RoomMemberPlace,
         PageState,
         PageInfo,
         PageLoad,

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use agentloft_protocol::{
     Axis, Docked, EntryId, Group, Item, Layout, LayoutItem, LayoutRefusal, Leaf, MoveTo, NodeId, Opener, Overlay,
-    PageId, PlacementId, PluginId, RoomId, Side, Split, TerminalId, Top, Zone,
+    PageId, PlacementId, PluginId, RoomId, RoomMemberPlace, Side, Split, TerminalId, Top, Zone,
 };
 
 /// Tabs in one group, every pane of a split member counted.
@@ -793,6 +793,47 @@ pub fn insert(l: &Layout, pane: Docked, to: &MoveTo, mint: Mint) -> R {
     // A leaf already placed is moved rather than placed twice.
     let _ = take(&mut out, &LayoutItem::from(leaf));
     put(out, Taken::Pane { leaf, entry: pane.entry().cloned() }, to, Missing::LastTab, mint)
+}
+
+/// Where an agent opened into a room goes, by the person's setting; `members` are the room's, in the order they joined.
+/// It goes to those that share a tab already, else to the first one: into its group, or beside it (the first on the
+/// right, the next ones below the last, so columns do not get narrower each time). A tab of its own when no member is
+/// in the main area, or when a cap leaves no place there.
+pub fn for_member(l: &Layout, members: &[TerminalId], how: RoomMemberPlace) -> MoveTo {
+    let tab = MoveTo::Tab { before: None };
+    let main: Vec<(usize, TerminalId)> =
+        members.iter().filter_map(|t| Some((top_index(l, &LayoutItem::Terminal { terminal: *t })?, *t))).collect();
+    let shares = |(top, t): &&(usize, TerminalId)| main.iter().any(|(i, other)| i == top && other != t);
+    let (anchor, shared) = match (main.iter().rev().find(shares), main.first()) {
+        (Some((_, t)), _) => (*t, true),
+        (None, Some((_, t))) => (*t, false),
+        (None, None) => return tab,
+    };
+    let to = match how {
+        RoomMemberPlace::Tab => return tab,
+        RoomMemberPlace::Group => MoveTo::Into { target: LayoutItem::Terminal { terminal: anchor }, before: None },
+        RoomMemberPlace::Split => {
+            MoveTo::Beside { pane: anchor.into(), side: if shared { Side::Down } else { Side::Right } }
+        }
+    };
+    let mut n = 0;
+    let mut mint = || {
+        n += 1;
+        NodeId(format!("try-{n}"))
+    };
+    // Tried first: a full group or split must not cost the agent its start.
+    match insert(l, Docked::terminal(TerminalId(u32::MAX)), &to, &mut mint) {
+        Ok(_) => to,
+        Err(_) => tab,
+    }
+}
+
+/// The group a terminal is in.
+pub fn group_of(l: &Layout, terminal: TerminalId) -> Option<NodeId> {
+    match l.main.get(top_index(l, &LayoutItem::Terminal { terminal })?)? {
+        Top::Group(g) => Some(g.id.clone()),
+        _ => None,
+    }
 }
 
 /// Puts a view in the window's slots, after `before` (else last).

@@ -4,7 +4,8 @@
 use agentloft_protocol::{
     Capability, ErrorCode, HostAgentsOpenParams, HostRoomsCreate, HostRoomsCreateResult, HostRoomsDelete, HostRoomsDoc,
     HostRoomsDocs, HostRoomsEnd, HostRoomsInvite, HostRoomsInviteResult, HostRoomsList, HostRoomsListResult,
-    HostRoomsLog, HostRoomsOpen, HostRoomsPutDoc, HostRoomsSend, RoomInfo, RoomParty, WireError,
+    HostRoomsLog, HostRoomsOpen, HostRoomsPutDoc, HostRoomsSend, LayoutItem, MoveTo, RoomInfo, RoomMemberPlace,
+    RoomParty, WireError,
 };
 use agentloft_protocol::{Empty, RoomDocResult, RoomDocsResult, RoomId, RoomMessagesResult};
 use futures_util::FutureExt;
@@ -12,7 +13,7 @@ use futures_util::FutureExt;
 use super::files::host_of;
 use super::host_agents::{reach, start_agent};
 use crate::access::{Identity, Resolved, allows};
-use crate::ports::{DomainError, RoomChange};
+use crate::ports::{DomainError, LayoutChange, RoomChange};
 use crate::rooms::book::MAX_MEMBERS;
 use crate::rooms::desk::Invite;
 use crate::rooms::names::{self, Area};
@@ -85,6 +86,15 @@ pub fn register(r: &mut Router<State>) {
                 return Err(HandlerError(WireError::new(ErrorCode::Refused, "opening agents needs agents.open")));
             }
             may_seat(&room, &p.name)?;
+            // Its opener named no place: the person's setting has it, with the other members or in a tab of its own.
+            let members: Vec<_> = room.members.iter().map(|m| m.terminal).collect();
+            let how = s.settings().map_or(RoomMemberPlace::Group, |s| s.room_member_place);
+            let layout = s.layouts.layout(&room.project).map(|(_, l)| l).unwrap_or_default();
+            let otherwise = crate::layout::for_member(&layout, &members, how);
+            let new_group = p.place.is_none()
+                && matches!(&otherwise, MoveTo::Into { target: LayoutItem::Terminal { terminal }, .. }
+                    if crate::layout::group_of(&layout, *terminal).is_none());
+            let project = room.project.clone();
             let open = HostAgentsOpenParams {
                 project: Some(room.project),
                 agent: p.agent,
@@ -93,12 +103,19 @@ pub fn register(r: &mut Router<State>) {
                 place: p.place,
                 name: Some(p.name.clone()),
             };
-            let opened = start_agent(&s, &call.identity, call.cause.as_ref(), open).await?;
+            let opened = start_agent(&s, &call.identity, call.cause.as_ref(), open, otherwise).await?;
             let seated = crate::handlers::rooms::seat_agent(&s, p.room, opened.terminal, &p.name, p.coordinator);
             // Its name or its place went while it started: no agent is left that thinks it is in the room.
             if let Err(e) = seated {
                 let _ = s.close(opened.terminal);
                 return Err(e);
+            }
+            // A group made for the room carries its title; one that was there keeps its name, or none.
+            if new_group
+                && let Some((_, l)) = s.layouts.layout(&project)
+                && let Some(node) = crate::layout::group_of(&l, opened.terminal)
+            {
+                let _ = s.layouts.change(&project, LayoutChange::Rename { node, name: room.title });
             }
             Ok(opened)
         }

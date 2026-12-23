@@ -247,6 +247,8 @@ await ctx.rooms.docs(room).put('shared/plan.md', plan)
 await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
 ```
 
+- **`rooms.open` without a `place`** opens the agent where the person chose in Settings › Rooms: in a group or a split
+  with the other members, or in its own tab. Name a `place` only when your plugin needs that one.
 - **You reach only the rooms your plugin made**, and never put a running agent in one: `invite` gives a command the
   agent runs in its own tab, once, within 10 minutes.
 - **Core's skill tells every member** that it may message the room and write its documents without asking the person,

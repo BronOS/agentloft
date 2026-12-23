@@ -754,6 +754,7 @@ fn full_snapshot() -> StateSnapshot {
             overlay_size: 90,
             browser_place: agentloft_protocol::PagePlace::Panel,
             browser_home: String::new(),
+            room_member_place: agentloft_protocol::RoomMemberPlace::Group,
             room_pause_after: Some(100),
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,

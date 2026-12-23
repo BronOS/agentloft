@@ -86,6 +86,12 @@ first try-out a real Codex read a message and did not answer, for want of that p
   coordinator.
 - `aloft agent open codex --name reviewer --room --prompt "…"` opens a new agent into that room.
 
+**Where a new member opens** is the person's setting, Settings › Rooms › Open new members in: a tab group (the default),
+a split, or its own tab (Oleg, 2026-12-23). It goes to the members that share a tab, else to the first one; a group made
+this way gets the room's title, and in a split the first goes on the right and the next ones below it. With no member in
+the main area, or no space left, it gets its own tab. A plugin that names a `place` gets that place. An agent that joins
+by an invite stays where it is.
+
 `ctx.rooms` for plugins: `create`, `open`, `invite`, `send`, `members`, `log`, `docs`, `end`, `delete`, each on the
 plugin's own rooms only, behind the `rooms` right. `open` also needs `agents.open`.
 

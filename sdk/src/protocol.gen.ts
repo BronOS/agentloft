@@ -319,6 +319,10 @@ browserPlace: PagePlace,
  */
 browserHome: string, 
 /**
+ * Where an agent opened into a room goes when its opener names no place.
+ */
+roomMemberPlace: RoomMemberPlace, 
+/**
  * A room pauses after telling its agents of messages this many times with no input from the person; null: never.
  */
 roomPauseAfter: number | null, 
@@ -343,7 +347,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomPauseAfter", "value": number | null } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomMemberPlace", "value": RoomMemberPlace } | { "key": "roomPauseAfter", "value": number | null } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 
@@ -596,6 +600,8 @@ export type FrameWhat = { "kind": "pressed", button: string, } | { "kind": "ende
 export type FrameEventData = { terminal: TerminalId, what: FrameWhat, };
 
 export type PagePlace = "panel" | "tab" | "overlay";
+
+export type RoomMemberPlace = "group" | "split" | "tab";
 
 export type PageState = { "kind": "waiting" } | { "kind": "loaded" } | { "kind": "asksFolder", folder: string, } | { "kind": "failed", reason: string, };
 

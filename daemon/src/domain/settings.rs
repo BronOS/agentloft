@@ -63,6 +63,7 @@ pub fn defaults() -> Settings {
         overlay_size: 90,
         browser_place: agentloft_protocol::PagePlace::Panel,
         browser_home: String::new(),
+        room_member_place: agentloft_protocol::RoomMemberPlace::Group,
         room_pause_after: Some(100),
         key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
         when_app_quits: WhenAppQuits::Keep,
@@ -211,6 +212,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("overlaySize", v(&s.overlay_size)),
         ("browserPlace", v(&s.browser_place)),
         ("browserHome", v(&s.browser_home)),
+        ("roomMemberPlace", v(&s.room_member_place)),
         ("roomPauseAfter", v(&s.room_pause_after)),
         ("keyPreset", v(&s.key_preset)),
         ("whenAppQuits", v(&s.when_app_quits)),
@@ -270,6 +272,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::BrowserPlace(v) => s.browser_place = v,
         SettingChange::BrowserHome(v) => s.browser_home = v.trim().into(),
+        SettingChange::RoomMemberPlace(v) => s.room_member_place = v,
         SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
         SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
@@ -344,6 +347,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::OverlaySize(_)
         | SettingChange::BrowserPlace(_)
         | SettingChange::BrowserHome(_)
+        | SettingChange::RoomMemberPlace(_)
         | SettingChange::RoomPauseAfter(_)
         | SettingChange::KeyPreset(_)
         | SettingChange::WhenAppQuits(_) => Ok(()),

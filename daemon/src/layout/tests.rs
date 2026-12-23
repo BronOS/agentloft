@@ -1139,3 +1139,32 @@ fn a_docked_view_split_beside_a_pane_comes_back_as_a_tab() {
     let out = mv(&out, &view(2), &tab()).unwrap();
     assert_eq!(out.main, vec![top(1), vtop(2)]);
 }
+
+/// An agent opened into a room joins the members that share a tab, else the first one, and is never refused a start
+/// for want of space.
+#[test]
+fn a_room_s_new_member_goes_to_the_others() {
+    use agentloft_protocol::RoomMemberPlace as P;
+    let l = flat(&[t(1), t(2), t(3)]);
+    assert_eq!(for_member(&l, &[t(2), t(3)], P::Group), into(term(2)), "nobody shares a tab: the first member");
+    assert_eq!(for_member(&l, &[t(2)], P::Split), beside(2, Side::Right));
+    assert_eq!(for_member(&l, &[t(2)], P::Tab), tab());
+    assert_eq!(for_member(&l, &[], P::Group), tab(), "a room with nobody in it");
+    // The first member moved out to a tab of its own: the new one goes to the two that are together.
+    let together = Layout { main: vec![top(1), group("g", vec![pane(2), pane(3)])], ..Layout::default() };
+    assert_eq!(for_member(&together, &[t(1), t(2), t(3)], P::Group), into(term(3)));
+    let split_up =
+        Layout { main: vec![top(1), Top::Split(split("s", Axis::Row, vec![pane(2), pane(3)]))], ..Layout::default() };
+    assert_eq!(for_member(&split_up, &[t(1), t(2), t(3)], P::Split), beside(3, Side::Down));
+    // In a panel only, or no space left: a tab of its own.
+    let docked_one = Layout { right: vec![docked(1)], ..Layout::default() };
+    assert_eq!(for_member(&docked_one, &[t(1)], P::Group), tab());
+    let full = Layout { main: vec![group("g", (1..=MAX_GROUP).map(pane).collect())], ..Layout::default() };
+    assert_eq!(for_member(&full, &[t(1), t(2)], P::Group), tab());
+    let full = Layout {
+        main: vec![Top::Split(split("s", Axis::Row, (1..=MAX_SPLIT).map(pane).collect()))],
+        ..Layout::default()
+    };
+    assert_eq!(for_member(&full, &[t(1), t(2)], P::Split), tab());
+    assert_eq!((group_of(&together, t(3)), group_of(&together, t(1))), (Some(NodeId("g".into())), None));
+}

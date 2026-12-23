@@ -157,12 +157,14 @@ fn refused(why: &str) -> HandlerError {
     HandlerError(WireError::new(ErrorCode::Refused, why))
 }
 
-/// Starts an agent for a backend's call, as the person would from the + menu.
+/// Starts an agent for a backend's call, as the person would from the + menu; `otherwise` is its place when the call
+/// names none.
 pub(super) async fn start_agent(
     s: &std::sync::Arc<State>,
     who: &Identity,
     cause: Option<&CallFrom>,
     p: agentloft_protocol::HostAgentsOpenParams,
+    otherwise: MoveTo,
 ) -> Result<HostTerminalsOpenResult, HandlerError> {
     let key = host_of(who).map_err(HandlerError)?;
     let project = p
@@ -173,15 +175,18 @@ pub(super) async fn start_agent(
     if !reach(s, who, &key, Some(project.clone()), cause).contains(&project) {
         return Err(refused("the plugin is not on in that project"));
     }
-    let at = match p.place.unwrap_or(TerminalPlace::Tab) {
-        TerminalPlace::Tab => At::Main(MoveTo::Tab { before: None }),
-        TerminalPlace::Beside { terminal } => {
+    let at = match p.place {
+        None => At::Main(otherwise),
+        Some(TerminalPlace::Tab) => At::Main(MoveTo::Tab { before: None }),
+        Some(TerminalPlace::Beside { terminal }) => {
             At::Main(MoveTo::Beside { pane: terminal.into(), side: agentloft_protocol::Side::Right })
         }
-        TerminalPlace::Into { terminal } => {
+        Some(TerminalPlace::Into { terminal }) => {
             At::Main(MoveTo::Into { target: LayoutItem::Terminal { terminal }, before: None })
         }
-        TerminalPlace::Overlay { size } => At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } },
+        Some(TerminalPlace::Overlay { size }) => {
+            At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } }
+        }
     };
     let open = crate::state::Open {
         project,
@@ -278,7 +283,8 @@ pub fn register(r: &mut Router<State>) {
     // Waits for the adapter (a cold start included); the whole start within its own limit.
     r.add_later::<HostAgentsOpen>(Limit::taking(crate::agents::start::START_CALL.as_secs()), |s, call, p| {
         let s = s.clone();
-        async move { start_agent(&s, &call.identity, call.cause.as_ref(), p).await }.boxed()
+        async move { start_agent(&s, &call.identity, call.cause.as_ref(), p, MoveTo::Tab { before: None }).await }
+            .boxed()
     });
 }
 

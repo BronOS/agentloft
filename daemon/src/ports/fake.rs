@@ -787,6 +787,7 @@ impl SettingsStore for MemModel {
                 SettingChange::CloseButton(v) => s.close_button = v,
                 SettingChange::BrowserPlace(v) => s.browser_place = v,
                 SettingChange::BrowserHome(v) => s.browser_home = v,
+                SettingChange::RoomMemberPlace(v) => s.room_member_place = v,
                 SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
                 SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
                 SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),

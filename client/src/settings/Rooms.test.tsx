@@ -8,7 +8,7 @@ afterEach(cleanup)
 function show(roomPauseAfter: number | null) {
   const call = vi.fn(() => Promise.resolve({}))
   render(
-    <App.Provider value={{ session: { call }, model: { settings: { roomPauseAfter } } } as unknown as AppContext}>
+    <App.Provider value={{ session: { call }, model: { settings: { roomPauseAfter, roomMemberPlace: 'group' } } } as unknown as AppContext}>
       <Rooms />
     </App.Provider>,
   )
@@ -33,4 +33,11 @@ it('turned off, it warns and the number rests', () => {
   expect((screen.getByLabelText('Deliveries before it pauses') as HTMLInputElement).disabled).toBe(true)
   fireEvent.click(screen.getByRole('switch'))
   expect(call).toHaveBeenCalledWith('settings.set', { key: 'roomPauseAfter', value: 100 })
+})
+
+it('says where new members open, and saves another place', () => {
+  const call = show(100)
+  expect((screen.getByLabelText('A tab group') as HTMLInputElement).checked).toBe(true)
+  fireEvent.click(screen.getByLabelText('A split'))
+  expect(call).toHaveBeenCalledWith('settings.set', { key: 'roomMemberPlace', value: 'split' })
 })
