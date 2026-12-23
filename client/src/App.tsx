@@ -90,7 +90,7 @@ export function App({ session }: { session: Session }) {
             route.page === 'main'
               ? route
               : route.page === 'guest'
-                ? { ...(route.terminal !== undefined && { terminal: route.terminal }), ...(route.view !== undefined && { view: route.view }) }
+                ? { ...(route.terminal !== undefined && { terminal: route.terminal }), ...(route.view !== undefined && { view: route.view }), ...(route.web !== undefined && { web: route.web }) }
                 : {}
           }
         />

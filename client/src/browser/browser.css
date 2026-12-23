@@ -1,0 +1,18 @@
+/* The Browser: its controls over the page, from docs/ux/screens/browser.html. */
+.br { height: 100%; display: flex; flex-direction: column; background: var(--al-bg); }
+.br .tbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 5px 6px; border-bottom: 1px solid var(--al-border); }
+.br .addr { flex: 1; min-width: 60px; position: relative; display: flex; align-items: center; margin: 0 4px; }
+.br .addr svg { position: absolute; left: 9px; width: 13px; height: 13px; color: var(--al-fg-subtle); pointer-events: none; }
+.br .addr input { width: 100%; min-width: 0; height: 28px; padding-left: 28px; text-overflow: ellipsis; }
+.br .pg { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: auto; }
+/* A page brings its own colours; one that sets none expects white under it. */
+.br .pg :is(iframe, webview) { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; display: flex; }
+.br .pg :is(iframe, webview)[hidden] { display: none; }
+.br .say { max-width: 520px; margin: 48px auto; padding: 0 20px; overflow-wrap: anywhere; }
+.br .blank { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; color: var(--al-fg-muted); }
+.br .blank b { color: var(--al-fg); }
+.br-folders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.br-folders li { display: flex; align-items: center; gap: 10px; }
+.br-folders code { flex: 1; min-width: 0; font-family: var(--al-font-mono); overflow-wrap: anywhere; }
+.br .wv { flex: 1; min-height: 0; display: flex; }
+.br .wv[hidden] { display: none; }

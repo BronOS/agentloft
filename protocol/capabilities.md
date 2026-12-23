@@ -38,6 +38,17 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `overlay.close` | `frame.edit` | End an overlay's program and close it; refused for a terminal that is not an overlay now. |
 | `frame.set` | `frame.edit` | Set a frame's title or buttons; the buttons last as long as this connection. |
 | `frame.press` | `terminal.write` | A person pressed a frame's button: told to whoever set it, and nothing else. |
+| `browser.open` | `browser.open` | Show a web page or a local file in a project. An agent's next open replaces its last page, unless `new`. |
+| `browser.go` | `browser.use` | The person typed another address in a page's address field. |
+| `browser.load` | `browser.use` | What this window loads to show a page now. |
+| `browser.report` | `browser.use` | How a page's load went in this window: its title, where it moved, or why it failed. |
+| `browser.reload` | `browser.edit` | Load a page again in every window that shows it. |
+| `browser.place` | `browser.use` | Move a page to the right panel, a tab of its own or an overlay; one already there stays. |
+| `browser.close` | `browser.edit` | Close a page. |
+| `browser.list` | `browser.open` | A project's pages; an agent gets the ones it opened. |
+| `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
+| `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
+| `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
 | `agents.check` | `settings.edit` | "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. |
 | `agents.sendText` | `agents.send` | The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. |
@@ -164,6 +175,8 @@ A connection receives an event only if its principal holds the capability on the
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
+| `browser.changed` | `project.read` | A page opened, went to another address, or loads again. |
+| `browser.closed` | `project.read` | A page closed. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
@@ -196,6 +209,7 @@ the one-time secret in its body, `socket` by the credential in `hello`, `ticket`
 | `GET /open` | `static` | Redeems a pairing link from its fragment (the page; the secret never reaches the server here). |
 | `GET /join` | `static` | Redeems an invite from its fragment (the page; the secret never reaches the server here). |
 | `GET /assets/{*rest}` | `static` | The client's hashed, immutable files. |
+| `GET /page-frame` | `static` | An empty page the client frames the Browser's pages in: the one page that may frame the web. |
 | `GET /boot.js` | `static` | Sets the theme before the first paint. |
 | `GET /theme/{*rest}` | `static` | The component stylesheet and theme files (readable cross-origin, like `/sdk/`). |
 | `GET /sdk/{*rest}` | `static` | The plugin SDK's released files: `/sdk/<M.m.p>/…` (immutable) or `/sdk/<major>/…`, the newest release of that major this daemon carries (`no-cache`, an ETag). Readable cross-origin, sandboxed when opened. |

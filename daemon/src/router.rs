@@ -325,7 +325,9 @@ fn admit<M: Method, S: Lookup>(
             // A guest's act stays in the guest's project (S41), whatever else the backend's own grant reaches. Past
             // the grant check, so it tells the caller nothing about what exists.
             let there = match r {
-                crate::access::Resolved::Project(p) | crate::access::Resolved::Terminal { project: p, .. } => Some(p),
+                crate::access::Resolved::Project(p)
+                | crate::access::Resolved::Terminal { project: p, .. }
+                | crate::access::Resolved::Page { project: p, .. } => Some(p),
                 crate::access::Resolved::View { project, .. } => project.as_ref(),
                 crate::access::Resolved::None | crate::access::Resolved::Plugin(_) => None,
             };
@@ -628,6 +630,13 @@ mod tests {
             | "agents.list"
             | "daemon.stop"
             | "access.windowTicket" => json!({}),
+            "browser.open" => json!({"project": "p1", "address": ""}),
+            "browser.list" | "browser.folders" => json!({"project": "p1"}),
+            "browser.go" => json!({"page": 1, "address": ""}),
+            "browser.load" | "browser.reload" | "browser.close" => json!({"page": 1}),
+            "browser.place" => json!({"page": 1, "place": "tab"}),
+            "browser.report" => json!({"page": 1, "loads": 1}),
+            "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
             "access.approve" => json!({"what": {"kind": "pair"}}),
             "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
             "layout.move" => {
@@ -913,7 +922,7 @@ mod tests {
             })
             .map(|m| m.name)
             // A plugin's grant and guests' sight widen with an approval of their own.
-            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility"])
+            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility", "browser.allowFolder"])
             .collect();
         assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
         for method in widening {

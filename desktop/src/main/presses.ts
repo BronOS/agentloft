@@ -19,12 +19,13 @@ interface MouseSource {
 const last = new WeakMap<object, Press>()
 
 /** Keep the last press of a window's contents. `origin`: where its contents start on the screen. An event's own `x`
- * and `y` are the frame's it went to, a plugin's included; its screen point less the origin is the window's. */
-export function watchPresses(wc: MouseSource, origin: () => { x: number; y: number }, now: () => number = Date.now): void {
+ * and `y` are the frame's it went to, a plugin's included; its screen point less the origin is the window's. `as`: the
+ * window's contents, when these are a page of the Browser inside it. */
+export function watchPresses(wc: MouseSource, origin: () => { x: number; y: number }, now: () => number = Date.now, as: object = wc): void {
   wc.on('before-mouse-event', (_e, m) => {
     if (m.type !== 'mouseDown' || m.globalX === undefined || m.globalY === undefined) return
     const o = origin()
-    last.set(wc, { at: now(), x: m.globalX - o.x, y: m.globalY - o.y })
+    last.set(as, { at: now(), x: m.globalX - o.x, y: m.globalY - o.y })
   })
 }
 

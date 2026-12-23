@@ -5,6 +5,10 @@ import type { CommandId } from './commands.ts'
 import type { Approve, ProjectId } from './protocol.gen.ts'
 
 /** A window of the desktop app, and which project it shows; `here`: the window asking. */
+/** The session the Browser's pages have in the desktop app, apart from the window's: agentloft's sign-in is not in
+ * it. */
+export const BROWSER_PARTITION = 'persist:browser'
+
 export interface OpenWindow {
   window: number
   project: ProjectId | null

@@ -8,7 +8,7 @@ import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
 import type { TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { where } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
@@ -22,8 +22,10 @@ import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { saveRestore, sizesFor, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, ViewItems, ViewMark } from './TabMenu.tsx'
+import { dock, DOCK_ICON, DOCKS, LeafMark, PageItems, ViewItems } from './TabMenu.tsx'
 import { viewName } from './tabs.ts'
+import { PageHost } from '../browser/PageHost.tsx'
+import { pageName } from '../browser/names.ts'
 import { TabMarks } from './TabMarks.tsx'
 import { useViewState } from './TabRow.tsx'
 import './frame.css'
@@ -47,20 +49,40 @@ export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
 
 /** A panel tab to show, by its key (`v6`), asked for by something other than a click on it (a plugin's reveal). */
 const wanted = new EventTarget()
+interface Ask {
+  key: string
+  /** Not the person's act (an agent's page): a panel tab the person types in stays, and the new one is marked. */
+  quiet: boolean
+}
 /** Kept until a panel holding it takes it: the panel may open only after it is asked for. */
-let pendingTab: string | null = null
-export function showDocked(key: string): void {
-  pendingTab = key
-  wanted.dispatchEvent(new CustomEvent('show', { detail: key }))
+let pendingTab: Ask | null = null
+export function showDocked(key: string, quiet = false): void {
+  pendingTab = { key, quiet }
+  wanted.dispatchEvent(new CustomEvent('show', { detail: pendingTab }))
 }
 
-/** A panel's tab: a docked terminal, or a plugin view. */
-type DockTab = { key: string; tab: TabInfo; view?: undefined } | { key: string; tab?: undefined; view: number }
+/** Whether the panel's tab on show has the keys: its terminal in `body`, or its view or page, drawn in the layer over
+ * the window. */
+function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
+  const at = document.activeElement
+  if (!at || at === document.body) return false
+  if (body?.contains(at)) return true
+  const over = at.closest<HTMLElement>('.vframe')?.dataset
+  if (!over || !on) return false
+  return on.page !== undefined ? over.page === String(on.page) : on.view !== undefined && over.placement === String(on.view)
+}
+
+/** A panel's tab: a docked terminal, a plugin view, or a page of the Browser. */
+type DockTab =
+  | { key: string; tab: TabInfo; view?: undefined; page?: undefined }
+  | { key: string; tab?: undefined; view: number; page?: undefined }
+  | { key: string; tab?: undefined; view?: undefined; page: number }
 
 /** The terminals the window knows and the views docked on a side, in the layout's order. */
 function docked(layout: Layout, tabs: ReadonlyMap<number, TabInfo>, side: Zone): DockTab[] {
   return layout[side].flatMap((d): DockTab[] => {
     if ('placement' in d) return [{ key: `v${d.placement}`, view: d.placement }]
+    if ('page' in d) return [{ key: `w${d.page}`, page: d.page }]
     const t = tabs.get(d.terminal)
     return t ? [{ key: `t${d.terminal}`, tab: t }] : []
   })
@@ -154,7 +176,7 @@ export function Panels(): ReactNode {
 
 function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
   const { session, model, look } = useApp()
-  const { project, actions, view, views } = useWin()
+  const { project, actions, view, views, pages } = useWin()
   const [pick, setPick] = useState<string | null>(null)
   // The program whose tab's menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
@@ -166,18 +188,31 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
     if (focused !== null && programs.some((t) => t.tab?.terminal === focused)) setPick(`t${focused}`)
   }
   const keys = programs.map((d) => d.key).join(',')
+  const body = useRef<HTMLDivElement>(null)
+  /** The tab on show, for the asks below. */
+  const onShow = useRef<DockTab | null>(null)
+  /** Tabs that came, or loaded again, while the person typed in another one here: marked until shown. */
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    const take = (key: string | null) => {
-      if (key === null || !keys.split(',').includes(key)) return
+    const take = (ask: Ask | null) => {
+      if (ask === null || !keys.split(',').includes(ask.key)) return
       pendingTab = null
-      setPick(key)
+      if (!ask.quiet || !hasKeys(body.current, onShow.current)) return setPick(ask.key)
+      // The one on show stays by name: the pick may have been the panel's own.
+      if (onShow.current?.key === ask.key) return
+      setPick(onShow.current?.key ?? null)
+      setUnseen((was) => new Set(was).add(ask.key))
     }
     take(pendingTab)
-    const on = (e: Event) => take((e as CustomEvent<string>).detail)
+    const on = (e: Event) => take((e as CustomEvent<Ask>).detail)
     wanted.addEventListener('show', on)
     return () => wanted.removeEventListener('show', on)
   }, [keys])
   const sel = programs.find((t) => t.key === pick) ?? programs.find((t) => t.tab && t.tab.terminal === view.focused) ?? programs[0] ?? null
+  useLayoutEffect(() => {
+    onShow.current = sel
+  })
+  if (sel && unseen.has(sel.key)) setUnseen(new Set([...unseen].filter((k) => k !== sel.key)))
   const size = side === 'left' ? { width: `${at * 100}vw` } : side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
   const show = (d: DockTab) => {
     setPick(d.key)
@@ -196,8 +231,9 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <div className="ch-tabs" role="tablist" aria-label={NAME[side]}>
               {programs.map((d) => {
                 if (!d.tab) {
-                  const v = views.get(d.view)
-                  const name = viewName(v, d.view)
+                  const v = d.view === undefined ? undefined : views.get(d.view)
+                  const name = d.view === undefined ? pageName(pages.get(d.page), d.page) : viewName(v, d.view)
+                  const close = () => (d.view === undefined ? actions.closePage(d.page) : actions.closeView(d.view))
                   return (
                     <span className="dtab" role="presentation" key={d.key}>
                       <button
@@ -205,7 +241,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                         className="ch-tab"
                         role="tab"
                         aria-selected={d === sel}
-                        title={`${name}, a view from ${v?.pluginName ?? 'a plugin'}. Right-click to move it.`}
+                        title={`${name}, ${d.view === undefined ? 'a page' : `a view from ${v?.pluginName ?? 'a plugin'}`}. Right-click to move it.`}
                         onClick={() => show(d)}
                         onContextMenu={(e) => {
                           e.preventDefault()
@@ -218,15 +254,16 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                             setMenu({ key: d.key, at: menuUnder(e.currentTarget) })
                           } else if (e.key === 'Delete') {
                             e.preventDefault()
-                            actions.closeView(d.view)
+                            close()
                           }
                         }}
                       >
-                        <ViewMark placement={d.view} />
+                        <LeafMark leaf={d.view === undefined ? { page: d.page } : { view: d.view }} />
                         {name}
+                        {unseen.has(d.key) ? <span className="al-badge al-quiet">new</span> : null}
                         {v?.badge ? <span className="al-badge al-quiet">{v.badge}</span> : null}
                       </button>
-                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title="Close the view (Delete)" onClick={() => actions.closeView(d.view)}>
+                      <button type="button" className="x" tabIndex={-1} aria-hidden="true" title={`Close the ${d.view === undefined ? 'page' : 'view'} (Delete)`} onClick={close}>
                         <Icon name="close" />
                       </button>
                     </span>
@@ -272,6 +309,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
           )}
           <PanelTabMenu side={side} tab={programs.find((d) => d.key === menu?.key)?.tab ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <ViewMenu placement={programs.find((d) => d.key === menu?.key)?.view ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
+          <PageMenu page={programs.find((d) => d.key === menu?.key)?.page ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
           <span className="sp" />
           {sel?.tab ? <FrameButtons tab={sel.tab} /> : null}
           <button
@@ -284,9 +322,11 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
             <Icon name="minus" />
           </button>
         </div>
-        <div className="pb">
+        <div className="pb" ref={body}>
           {sel?.view !== undefined ? (
             <ViewHost placement={sel.view} closable={false} />
+          ) : sel?.page !== undefined ? (
+            <PageHost page={sel.page} />
           ) : sel?.tab ? (
             <>
               {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
@@ -426,6 +466,16 @@ function ViewMenu({ placement, at, onClose }: { placement: number | null; at: Me
   return (
     <ContextMenu at={placement === null ? null : at} label={`${placement === null ? '' : viewName(views.get(placement), placement)}: panel tab`} onClose={onClose}>
       {placement === null ? null : <ViewItems placement={placement} />}
+    </ContextMenu>
+  )
+}
+
+/** The menu of a page's panel tab. */
+function PageMenu({ page, at, onClose }: { page: number | null; at: MenuAt | null; onClose: () => void }) {
+  const { pages } = useWin()
+  return (
+    <ContextMenu at={page === null ? null : at} label={`${page === null ? '' : pageName(pages.get(page), page)}: panel tab`} onClose={onClose}>
+      {page === null ? null : <PageItems page={page} />}
     </ContextMenu>
   )
 }

@@ -76,7 +76,7 @@ export function terminalId(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 0xffff_ffff
 }
 
-/** What `confirmWiden` may ask for: exactly `{ kind: 'pair' }` or `{ kind: 'invite', project }`. */
+/** What `confirmWiden` may ask for: one of the protocol's approvals, in its exact shape. */
 export function approveOf(v: unknown): Approve | null {
   if (!plainObject(v)) return null
   if (v.kind === 'pair' && exactKeys(v, ['kind'])) return { kind: 'pair' }
@@ -89,6 +89,10 @@ export function approveOf(v: unknown): Approve | null {
     const sorted = [...new Set(tabs as number[])].toSorted((a, b) => a - b)
     if ((scope === 'all') !== (sorted.length === 0)) return null
     return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
+  }
+  if (v.kind === 'browserFolder' && exactKeys(v, ['kind', 'project', 'folder']) && projectId(v.project)) {
+    const { folder } = v
+    return typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'browserFolder', project: v.project, folder } : null
   }
   if (v.kind === 'install') {
     // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in): the daemon

@@ -96,6 +96,10 @@ fn view(placement: u32, plugin: &str, project: Option<&str>, place: Place) -> Re
     Resolved::View { placement: PlacementId(placement), plugin: pid(plugin), project: project.map(p), place }
 }
 
+fn page(id: u32, project: &str, opener: Identity) -> Resolved {
+    Resolved::Page { page: agentloft_protocol::PageId(id), project: p(project), opener }
+}
+
 fn by_plugin(id: &str) -> Identity {
     Identity::Plugin { id: pid(id), project: None }
 }
@@ -159,6 +163,9 @@ fn every_target() -> Vec<Resolved> {
         view(3, "a", Some("p2"), Place::Main),
         view(4, "b", Some("p1"), Place::Main),
         view(5, "a", None, Place::Nowhere),
+        page(1, "p1", Identity::LocalShell),
+        page(2, "p1", by_agent(1)),
+        page(3, "p2", by_agent(1)),
     ]
 }
 
@@ -207,6 +214,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Terminal,
         Plugin,
         View,
+        Page,
     }
     let on = match target {
         Resolved::None => On::Nothing,
@@ -214,20 +222,24 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Resolved::Terminal { .. } => On::Terminal,
         Resolved::Plugin(_) => On::Plugin,
         Resolved::View { .. } => On::View,
+        Resolved::Page { .. } => On::Page,
     };
     let target_project = match target {
         Resolved::None | Resolved::Plugin(_) => None,
-        Resolved::Project(p) | Resolved::Terminal { project: p, .. } => Some(p),
+        Resolved::Project(p) | Resolved::Terminal { project: p, .. } | Resolved::Page { project: p, .. } => Some(p),
         Resolved::View { project, .. } => project.as_ref(),
     };
     let (id, place, opener) = match target {
         Resolved::Terminal { id, place, opener, .. } => (Some(*id), Some(*place), Some(opener)),
         Resolved::View { place, .. } => (None, Some(*place), None),
+        Resolved::Page { opener, .. } => (None, None, Some(opener)),
         Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) => (None, None, None),
     };
     // Which targets each capability takes at all.
     let takes = match cap {
-        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View],
+        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page],
+        Capability::BrowserOpen | Capability::BrowserFolders => vec![On::Project],
+        Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::ProjectRead | Capability::ProjectEdit | Capability::AccessInvite => vec![On::Project],
         Capability::ProjectManage => vec![On::Nothing, On::Project],
         Capability::TerminalManage => vec![On::Project, On::Terminal],
@@ -300,7 +312,12 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::Connected | Capability::AgentHook => true,
                 // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
                 Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
-                Capability::OverlayOpen => unbound && target_project == Some(project),
+                Capability::OverlayOpen | Capability::BrowserOpen => unbound && target_project == Some(project),
+                Capability::BrowserEdit => {
+                    unbound
+                        && target_project == Some(project)
+                        && opener == Some(&Identity::Agent { terminal: *terminal })
+                }
                 Capability::FrameEdit => {
                     unbound
                         && target_project == Some(project)
@@ -706,6 +723,8 @@ fn full_snapshot() -> StateSnapshot {
             ask_before_close: agentloft_protocol::AskBeforeClose::WhenRunning,
             close_button: agentloft_protocol::CloseButton::Left,
             overlay_size: 90,
+            browser_place: agentloft_protocol::PagePlace::Panel,
+            browser_home: String::new(),
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
                 other: agentloft_protocol::Preset::Ctrl,
@@ -725,7 +744,21 @@ fn full_snapshot() -> StateSnapshot {
             view_info(4, "a", Some("p2"), ViewHost::Tab),
             view_info(5, "a", None, ViewHost::Settings),
         ],
+        pages: vec![page_info(1, "p1")],
         actions: Some(Vec::new()),
+    }
+}
+
+/// A page of a file, whose address and state name the owner's folder.
+fn page_info(id: u32, project: &str) -> agentloft_protocol::PageInfo {
+    agentloft_protocol::PageInfo {
+        id: agentloft_protocol::PageId(id),
+        project: p(project),
+        address: format!("{FOLDER}/a.html"),
+        title: FOLDER.into(),
+        state: agentloft_protocol::PageState::AsksFolder { folder: FOLDER.into() },
+        opened_by: Some(TerminalId(1)),
+        loads: 3,
     }
 }
 
@@ -810,6 +843,14 @@ fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
             .zip(layouts)
             .map(|(pr, layout)| ProjectLayout { project: pr.id.clone(), rev: 5, layout, repaired: Vec::new() })
             .collect();
+        // In each project a page as a tab (10, 20, …) and one in a panel (11, 21, …).
+        full.pages = Vec::new();
+        for (n, l) in (1u32..).zip(&mut full.layouts) {
+            let (tab, docked) = (page_info(n * 10, &l.project.0), page_info(n * 10 + 1, &l.project.0));
+            l.layout.main.push(agentloft_protocol::Top::Page { page: tab.id });
+            l.layout.right.push(agentloft_protocol::Docked::Page { page: docked.id });
+            full.pages.extend([tab, docked]);
+        }
         full.tabs = full
             .layouts
             .iter()
@@ -871,6 +912,15 @@ proptest! {
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
         prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
+        // Pages: that its project's main-area ones are open, to a guest of every tab; nothing of what they show.
+        let pages: Vec<_> = full
+            .pages
+            .iter()
+            .filter(|p| &p.project == project && p.id.0.is_multiple_of(10) && *scope == Scope::All)
+            .map(|p| p.id)
+            .collect();
+        prop_assert_eq!(seen.pages.iter().map(|p| p.id).collect::<Vec<_>>(), pages);
+        prop_assert!(seen.pages.iter().all(|p| p.opened_by.is_none() && p.title.is_empty() && p.loads == 0));
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
@@ -1050,7 +1100,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
             Item::Pane { terminal } => scope.contains(*terminal),
             // A view hidden from a guest of all tabs does not hide its node's name: a name that went when a view
             // joined would be a channel from the plugin to the guest. Guests of some tabs see no name at all.
-            Item::View { .. } => true,
+            Item::View { .. } | Item::Page { .. } => true,
             Item::Split(s) => node(s.name.as_ref(), &s.children, scope, out),
         }
     }
@@ -1062,7 +1112,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for t in &full.main {
         match t {
-            Top::Pane { .. } | Top::View { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {}
             Top::Split(s) => {
                 node(s.name.as_ref(), &s.children, scope, &mut out);
             }

@@ -76,7 +76,7 @@ fn skills_text_only() {
     }
     let built = w.build(false).expect("one skill is good");
     assert!(built.ends_with("agentloft"), "{built:?}");
-    assert_eq!(w.names(&built), ["p.tools.good"]);
+    assert_eq!(w.names(&built), ["agentloft.browser", "p.tools.good"]);
     let skill = built.join("skills/p.tools.good");
     assert_eq!(fs::read(skill.join("ref/notes.md")).unwrap(), "é ok".as_bytes());
     let mode = fs::metadata(skill.join("SKILL.md")).unwrap().permissions().mode() & 0o777;
@@ -96,7 +96,11 @@ fn skills_refuse_links() {
     std::os::unix::fs::symlink(&secret, pkg.join("inner/leak.md")).unwrap();
     std::os::unix::fs::symlink(pkg.join("fine"), pkg.join("whole")).unwrap();
     let built = w.build(false).unwrap();
-    assert_eq!(w.names(&built), ["p.tools.fine"], "a link skips its whole skill, and a linked skill folder too");
+    assert_eq!(
+        w.names(&built),
+        ["agentloft.browser", "p.tools.fine"],
+        "a link skips its whole skill, and a linked skill folder too"
+    );
 }
 
 #[test]
@@ -106,9 +110,21 @@ fn isolated_gets_no_skills() {
     w.file("p.tools", "skills/good/SKILL.md", b"# Good");
     assert_eq!(w.build(true), None);
     assert!(!w.data().join("agents").exists(), "nothing is built for an isolated agent");
-    // A project with no skill on: none either.
+    // A project with no plugin's skill on: core's own.
     let empty = World::new();
-    assert_eq!(empty.build(false), None);
+    assert_eq!(empty.names(&empty.build(false).unwrap()), ["agentloft.browser"]);
+}
+
+/// The Browser's skill names only commands `aloft browser` has.
+#[test]
+fn the_browser_skill_is_about_real_commands() {
+    let text = String::from_utf8(core().files[0].1.clone()).unwrap();
+    assert!(text.starts_with("---\nname: agentloft-browser\ndescription: "), "{text}");
+    for verb in ["open", "reload", "url", "close"] {
+        assert!(text.contains(&format!("`aloft browser {verb}")), "{verb}");
+    }
+    let max = format!("a project holds {}", crate::domain::pages::MAX_PAGES);
+    assert!(text.contains(&max), "{max}");
 }
 
 /// A changed skill is a new folder; the one a run uses stays as it was until it is released.

@@ -32,7 +32,7 @@ export function permissionLine(p: Permission): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
 }
 
-function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: PluginSeen): { message: string; detail: string } | null {
+function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browserFolder' }>, seen: PluginSeen): { message: string; detail: string } | null {
   if (what.kind === 'install') {
     const st = seen.staged
     // The approval binds to the manifest the daemon staged: a page naming another one gets nothing asked.
@@ -84,7 +84,7 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' }>, seen: 
   }
 }
 
-/** What main itself holds for the project an invite names: its name and its tabs' titles. */
+/** What main itself holds for the project an invite or a folder names: its name and its tabs' titles. */
 export interface ProjectSeen {
   name: string
   tabs: readonly { terminal: number; title: string }[]
@@ -104,6 +104,13 @@ export function widenWords(what: Approve, project: ProjectSeen | null, plugin: P
       detail:
         'A sign-in link for another device will be created. That device gets full access to your projects and ' +
         'terminals. Allow it only if you just chose “Pair a device”.',
+    }
+  }
+  if (what.kind === 'browserFolder') {
+    if (project === null) return null
+    return {
+      message: `Allow agentloft to show files from “${clean(what.folder, '?', 160)}” in ${clean(project.name)}?`,
+      detail: `Pages opened in ${clean(project.name)} can load any file in this folder. Allow it only if you just chose “Show this folder”.`,
     }
   }
   // A plugin's install, a granting setting and guests' sight of a plugin: worded from what main read from the daemon.

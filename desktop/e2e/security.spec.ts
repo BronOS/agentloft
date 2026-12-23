@@ -20,6 +20,8 @@ async function prefs(app: ElectronApplication) {
 }
 
 const LOCKED = { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, webSecurity: true }
+/** A project window may ask for a webview; main vets each (`browser.spec.ts`). */
+const PROJECT = { ...LOCKED, webviewTag: true }
 
 test('each window is locked', async () => {
   const sb = sandbox()
@@ -33,7 +35,7 @@ test('each window is locked', async () => {
   }
   const r = await running()
   try {
-    expect(await prefs(r.app)).toEqual([LOCKED])
+    expect(await prefs(r.app)).toEqual([PROJECT])
     // A permission the page asks for is refused, except the clipboard of its own origin.
     const notify = await r.page.evaluate(() => Notification.requestPermission())
     expect(notify).not.toBe('granted')

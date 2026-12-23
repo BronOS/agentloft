@@ -64,12 +64,17 @@ pub struct BlobRef {
     pub kind: String,
 }
 
-/// A leaf of a project's layout: a terminal's pane, or a view's placement.
+/// A Browser page's id, minted by the daemon and never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+pub struct PageId(pub u32);
+
+/// A leaf of a project's layout: a terminal's pane, a view's placement, or a Browser page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Leaf {
     Terminal(TerminalId),
     View { view: PlacementId },
+    Page { page: PageId },
 }
 
 impl From<TerminalId> for Leaf {
@@ -84,11 +89,17 @@ impl From<PlacementId> for Leaf {
     }
 }
 
+impl From<PageId> for Leaf {
+    fn from(page: PageId) -> Leaf {
+        Leaf::Page { page }
+    }
+}
+
 impl Leaf {
     pub fn terminal(self) -> Option<TerminalId> {
         match self {
             Leaf::Terminal(t) => Some(t),
-            Leaf::View { .. } => None,
+            Leaf::View { .. } | Leaf::Page { .. } => None,
         }
     }
 }

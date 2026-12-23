@@ -83,6 +83,8 @@ pub struct Ports {
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
     pub layouts: Arc<dyn Layouts>,
+    /// The Browser's pages.
+    pub pages: Arc<dyn crate::ports::Pages>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
 }
@@ -101,9 +103,10 @@ impl Ports {
             project_store: model.clone(),
             settings_store: model.clone(),
             fanout,
-            agent_tokens: not_built,
+            agent_tokens: not_built.clone(),
             clock: Arc::new(crate::ports::SystemClock),
             layouts: model,
+            pages: not_built.clone(),
             plugins: crate::plugins::Hub::fake(),
         }
     }
@@ -121,6 +124,9 @@ pub struct State {
     pub agent_tokens: Arc<dyn AgentTokens>,
     pub clock: Arc<dyn Clock>,
     pub layouts: Arc<dyn Layouts>,
+    /// The Browser's pages, and the file server behind local ones.
+    pub pages: Arc<dyn crate::ports::Pages>,
+    pub files: crate::browser::files::Files,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
@@ -361,8 +367,12 @@ impl State {
             agent_tokens,
             clock,
             layouts,
+            pages,
             plugins,
         } = ports;
+        let model_too = model.clone();
+        let alive: crate::browser::files::Alive = Arc::new(move |who| model_too.grant(who).is_some());
+        let files = crate::browser::files::Files::new(plugins.fence.clone(), alive);
         State {
             model,
             records,
@@ -375,6 +385,8 @@ impl State {
             agent_tokens,
             clock,
             layouts,
+            pages,
+            files,
             plugins,
             terminals: Terminals::default(),
             agents: Arc::default(),

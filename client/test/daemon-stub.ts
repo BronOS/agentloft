@@ -105,6 +105,7 @@ export function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
   const s: Omit<StateSnapshot, 'layouts'> = {
     seq: 0,
     me: { kind: 'owner', device: 'd1', trusted: false },
+    pages: [],
     projects: [{ id: 'p1', name: 'harbor', color: 'blue', open: true, folder: '/tmp/harbor' }],
     tabs: [],
     settings: null,

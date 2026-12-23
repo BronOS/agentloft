@@ -13,6 +13,7 @@ import type {
   Methods,
   MoveTo,
   NodeId,
+  PagePlace,
   ProjectId,
   ProjectInfo,
   Top,
@@ -25,7 +26,7 @@ import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
-import { askValue, asksBeforeClose } from './tabs.ts'
+import { askValue, asksBeforeClose, isLone } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -48,6 +49,10 @@ export interface Actions {
    * other one asks here. `asked`: the person already said yes.
    */
   closeView(placement: number, o?: { asked?: boolean }): void
+  /** Opens an empty page of the Browser (or its home page), where the settings say. */
+  openPage(): Promise<void>
+  placePage(page: number, place: PagePlace): Promise<void>
+  closePage(page: number): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
   /** Opens, hides or (without `open`) toggles a panel of this window. */
@@ -72,6 +77,8 @@ export interface ActionDeps {
   panel(which: Zone, open?: boolean): void
   /** A terminal this window opened (the person's act): the window may switch to it. */
   opened(terminal: number): void
+  /** A page opened or moved here: shown where it is, with the keys. */
+  openedPage(page: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
@@ -84,10 +91,10 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [],
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view holds no terminal.
-  if (item.kind === 'view') return []
+  // A plugin view or a page holds no terminal.
+  if (item.kind === 'view' || item.kind === 'page') return []
   const find = (t: Top | Item): number[] | null => {
-    if (t.kind === 'pane' || t.kind === 'view') return null
+    if (isLone(t)) return null
     if (t.id === item.node) return panes(t)
     for (const c of t.kind === 'group' ? t.members : t.children) {
       const hit = find(c)
@@ -303,7 +310,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p || item.kind === 'view') return
+      if (!p || item.kind === 'view' || item.kind === 'page') return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })
@@ -328,6 +335,17 @@ export function createActions(d: ActionDeps): Actions {
       const dirty = d.model().views[placement]?.dirty === true
       if (p && !o.asked && !dirty && askValue(p, d.model().settings) === 'always') return d.ask({ kind: 'closeViewAsk', placement })
       if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
+    },
+    async openPage() {
+      const p = d.project()
+      if (!p) return
+      await d.call('browser.open', { project: p.id, address: '', new: true }).then((r) => d.openedPage(r.page.id), fail('The Browser did not open.'))
+    },
+    async placePage(page, place) {
+      await d.call('browser.place', { page, place }).then(() => d.openedPage(page), fail('It did not move.'))
+    },
+    closePage(page) {
+      d.call('browser.close', { page }).catch(fail('The page was not closed.'))
     },
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))

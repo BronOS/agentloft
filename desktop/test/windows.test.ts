@@ -120,6 +120,7 @@ test('every window is locked', () => {
   assert.equal(p.nodeIntegration, false)
   assert.equal(p.nodeIntegrationInSubFrames, false)
   assert.equal(p.webviewTag, false)
+  assert.equal(preferences('/p', [], true).webviewTag, true, 'a project window, for the Browser')
   assert.equal(p.webSecurity, true)
 })
 

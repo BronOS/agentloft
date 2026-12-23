@@ -1,4 +1,4 @@
-//! The skill folders of the plugins on in a project, for one adapter's agents there. One folder per content, named by
+//! The skill folders of core and of the plugins on in a project, for one adapter's agents there. One folder per content, named by
 //! its hash and never rewritten: a new content is a new folder, so no folder is swapped under a running agent. A
 //! folder goes when no live run uses it (and every one at the daemon's start, before any run).
 //!
@@ -113,9 +113,16 @@ fn inside(dir: &str) -> bool {
     !dir.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// The skills of the plugins on in `project`, sorted by name; each one skipped is logged.
+/// Core's own skill: the Browser (`aloft browser`). No plugin's can have its name: theirs are `<id>.<skill>`, and
+/// an id has a dot of its own.
+fn core() -> Skill {
+    let text = include_str!("../../skills/browser/SKILL.md");
+    Skill { name: "agentloft.browser".into(), files: vec![("SKILL.md".into(), text.into())] }
+}
+
+/// Core's skill and those of the plugins on in `project`, sorted by name; each one skipped is logged.
 pub fn collect(reg: &dyn Registry, project: &ProjectId) -> Vec<Skill> {
-    let mut skills = Vec::new();
+    let mut skills = vec![core()];
     for plugin in reg.on_in(project) {
         let (Some(record), Some(package)) = (reg.record(&plugin), reg.package_dir(&plugin)) else { continue };
         for decl in &record.manifest.contributes.skills {
@@ -172,8 +179,7 @@ fn write_all(temp: &Path, skills: &[Skill]) -> io::Result<()> {
     Ok(())
 }
 
-/// Builds (or reuses) the skill folder for an adapter's agent in a project. `None` when isolated or when no plugin on
-/// there has a skill.
+/// Builds (or reuses) the skill folder for an adapter's agent in a project. `None` when isolated.
 pub fn build(
     data: &Path,
     reg: &dyn Registry,
@@ -184,11 +190,7 @@ pub fn build(
     if isolated {
         return Ok(None);
     }
-    let skills = collect(reg, project);
-    if skills.is_empty() {
-        return Ok(None);
-    }
-    place(&root(data, adapter, project), &skills).map(Some)
+    place(&root(data, adapter, project), &collect(reg, project)).map(Some)
 }
 
 /// A skill folder [`build`] returned, no longer used by any run: it goes. Anything else is left alone.

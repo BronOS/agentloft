@@ -363,7 +363,7 @@ const DENIED: [&str; 9] =
 /// ignored them, so `.g\u{200c}it` was `.git` there), then each character upper- then lower-cased, which folds the
 /// Kelvin sign to `k` and the long s to `s`. Normalization (NFC) changes no name on the list: composing never yields
 /// an ASCII letter and no ASCII letter decomposes, so a name equal to one of them after NFC is already equal before.
-fn fold(name: &OsStr) -> String {
+pub(crate) fn fold(name: &OsStr) -> String {
     name.to_string_lossy()
         .chars()
         .filter(|&c| !matches!(c as u32, 0x00ad | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff))

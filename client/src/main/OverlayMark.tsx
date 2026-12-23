@@ -7,17 +7,17 @@ import type { ReactNode } from 'react'
 import { useWin } from '../context.ts'
 import { where } from '../keys.ts'
 import { Icon, Status } from '../ui/kit.tsx'
-import { showFromMark, useStack } from './Overlays.tsx'
+import { overlayName, showFromMark, useStack } from './Overlays.tsx'
 import { outOfSight } from './stack.ts'
 import { needsYou as needs } from './tabs.ts'
 
 export function OverlayMark({ needsYou = needs }: { needsYou?: (t: TabInfo) => boolean }): ReactNode {
-  const { layout, tabs, views, guest, project } = useWin()
+  const { layout, tabs, views, pages, guest, project } = useWin()
   const stack = useStack()
   if (guest || !project) return null
   const { count, needs: one } = outOfSight(stack, layout.overlays, tabs, needsYou)
   if (count === 0) return null
-  const names = layout.overlays.flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : (views.get(o.placement)?.title ?? []))).join(', ')
+  const names = layout.overlays.flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages))).join(', ')
   const key = keyOf('overlays', where())
   return (
     <button

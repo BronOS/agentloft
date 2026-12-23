@@ -208,6 +208,7 @@ fn rig_as(
         agent_tokens: not_built,
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
+        pages: d.clone(),
         plugins,
     };
     let backend = crate::terminal::fake::FakeBackend::new(script);

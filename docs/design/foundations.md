@@ -30,7 +30,7 @@ silos plus services, git-pinned installs, tests with fakes and temp dirs that ne
 ## Non-goals of the foundation
 
 - Windows (macOS and Linux only; the engine no longer blocks it, ADR 0022).
-- Streamed web views: no Chromium on the server (the Browser is a proxy, the client draws).
+- Streamed web views: no Chromium on the server (the client draws the Browser's pages).
 - A compatibility layer for v1 plugins (clean break, ADR 0001).
 - Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files and Speak are later runs (Latest reply, with
   Annotate's notes on a reply, is bundled since Step 3.4). The foundation provides the APIs they need, checked by paper
@@ -41,12 +41,12 @@ silos plus services, git-pinned installs, tests with fakes and temp dirs that ne
 **One daemon per OS user per machine**, written in Rust, run as a user service (launchd agent on macOS, systemd
 user unit on Linux), started at login or by the desktop app when it is not running. It owns everything with state or
 authority: ptys and their terminal grids, the state store, the permission table, every child process (plugin hosts,
-agents, language servers), the HTTP and WebSocket listener, and the proxy for local files and ports.
+agents, language servers), the HTTP and WebSocket listener, and the Browser's file server.
 
 **Clients draw and ask:**
 - **Web client:** a TS single-page app in React, served by the daemon itself, so a client always matches its daemon.
 - **Desktop:** Electron (ADR 0022). A window per project loads the web client from the local daemon or a remote one,
-  plus native extras: menu bar, notifications, Dock, native child web views for the Browser, file drops. The web client
+  plus native extras: menu bar, notifications, Dock, web views for the Browser, file drops. The web client
   gets no Node: sandboxed windows and a small typed preload bridge.
 - **`aloft`:** a small Rust CLI that talks to the daemon over a local socket. Hooks call it, so it starts fast and
   exits 0 silently when the daemon is down.
@@ -179,8 +179,8 @@ between the hosts its manifest lists without a reload.
 `from: { principal, client }`; shared state lives in the backend.
 
 **Sandbox:** an iframe with an opaque origin (no `allow-same-origin`), the daemon's CSP, and a ticket in the path
-per device or guest and plugin (ADR 0028). The desktop app uses the same iframe; only the Browser's proxied pages use
-native child web views. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
+per device or guest and plugin (ADR 0028). The desktop app uses the same iframe; only the Browser's pages use
+a `<webview>`. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
 blocks that, a browser cannot, and the install words say so. A page never takes the keyboard by itself: focus enters
 its frame only by the person's press, Tab or the window's own move; any other entry is taken back, and the second in
 one load pauses the page until the person shows it again (ADR 0032).
@@ -196,15 +196,22 @@ done elsewhere (another client, a plugin, an exit) moves a client's keyboard to 
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
 through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin features of later runs.
 
-**The Browser (ADR 0002):** the daemon proxies its local files and ports, each port on its own origin; the desktop app
-shows them in a native child web view, the web client in an iframe, or in a new tab when the page refuses framing.
-External `https://` pages load directly in the client.
+**The Browser (ADRs 0002, 0041):** a page is a pane of the layout. While every client is on the daemon's machine, web
+sites and `localhost` ports load at their own address; the proxy for ports comes with remote access (Step 3.6). The
+desktop app draws a page in a `<webview>` (ADR 0042), the web client in an iframe inside the daemon's `/page-frame`
+(the one page whose policy may frame the web, so a plugin's page still cannot leave), or in a new tab when the site
+refuses framing. Core gives agents a skill for `aloft browser`.
 
-**Proxy reach (ADR 0013):** only ports opened by the person or an agent (`aloft browser open`); guests only ports
-shared with them explicitly; loopback only (never the LAN, never the daemon's own port); files only inside the project
-folder (symlinks resolved and checked, `.git` refused, the outside-files rule of v1); HTTP and WebSocket only.
+**Local files (ADR 0043):** the daemon serves each root (the project folder, or a folder the person allowed) on a
+`localhost` port of its own, behind a key per device. Never served: `.git`, files whose name starts with a dot, and a
+hidden folder no opened page is in. Such a page loads nothing from the internet. A folder outside the project is asked
+for once, and only the person says yes.
 
-**Desktop web views** (Browser pages, proxied or external; ADRs 0013, 0022): no preload, bridge or IPC for page content;
+**Proxy reach (ADR 0013), when it exists:** only ports opened by the person or an agent (`aloft browser open`); guests
+only ports shared with them explicitly; loopback only (never the LAN, never the daemon's own port); HTTP and WebSocket
+only.
+
+**Desktop web views** (ADRs 0013, 0042): no preload, bridge or IPC for page content;
 certificate errors rejected, no click-through; no `file://` navigation; new windows open in the system browser;
 downloads go through the save gate; JS dialogs, file choosers and auth prompts are allowed (a person is at the
 screen).

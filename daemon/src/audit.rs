@@ -82,6 +82,7 @@ fn target_name(target: &Target) -> String {
         Target::Layout { project, .. } => format!("layout of project {}", project.0),
         Target::Plugin(p) => format!("plugin {}", p.0),
         Target::View(v) => format!("view {}", v.0),
+        Target::Page(p) => format!("page {}", p.0),
     }
 }
 
@@ -181,6 +182,11 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("plugin".into(), plugin.0.clone().into());
             fields.insert("project".into(), project.as_ref().map(|p| p.0.clone()).into());
             fields.insert("key".into(), key.clone().into())
+        }
+        Approve::BrowserFolder { project, folder } => {
+            fields.insert("what".into(), "browserFolder".into());
+            fields.insert("project".into(), project.0.clone().into());
+            fields.insert("folder".into(), folder.clone().into())
         }
         Approve::Visibility { plugin, project } => {
             fields.insert("what".into(), "visibility".into());

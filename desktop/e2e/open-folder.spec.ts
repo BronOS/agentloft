@@ -163,7 +163,10 @@ test("a tab of another project found by Search all tabs… opens in that project
 
 async function closeProject(page: Page, name: string): Promise<void> {
   await press(page, page.getByRole('button', { name: new RegExp(`^Project: ${name}`) }))
-  await press(page, page.getByRole('menuitem', { name: 'Close project' }))
+  // The release closes the project's windows, this one too: it may be gone before the driver has its answer.
+  await press(page, page.getByRole('menuitem', { name: 'Close project' })).catch((e: unknown) => {
+    if (!page.isClosed()) throw e
+  })
 }
 
 test("Close project closes the project's windows while another window remains", async () => {

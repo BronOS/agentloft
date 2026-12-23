@@ -132,10 +132,18 @@ pub enum Class {
     Shared,
     /// `/v/`: a view's pages and blobs. As `Shared`, and never stored.
     View,
+    /// [`PAGE_FRAME`]: the empty page the client frames the Browser's pages in.
+    PageFrame,
 }
 
+/// An empty page of our origin that the client puts one frame in: a page of the Browser, sandboxed. Only this page may
+/// frame the web; it runs no script, so a plugin's frame that goes to it gets a blank page and no way on.
+pub const PAGE_FRAME: &str = "/page-frame";
+
 pub fn class(path: &str) -> Class {
-    if path.starts_with("/v/") {
+    if path == PAGE_FRAME {
+        Class::PageFrame
+    } else if path.starts_with("/v/") {
         Class::View
     } else if path.starts_with("/sdk/") || path.starts_with("/theme/") {
         Class::Shared
@@ -191,6 +199,19 @@ pub fn shared_headers(class: Class) -> Vec<(&'static str, &'static str)> {
     headers
 }
 
+/// The headers of [`PAGE_FRAME`]: framed by our origin only, and it loads nothing but frames of the web.
+pub fn page_frame_headers() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "content-security-policy",
+            "default-src 'none'; frame-src http: https:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+        ),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        ("cross-origin-resource-policy", "same-origin"),
+    ]
+}
+
 /// The headers on every response, refusals and redirects included. `no_store` is for the pages and routes that see
 /// a secret (`/open`, `/join`, `/auth/*`). No `Set-Cookie` and no `Access-Control-*`, ever.
 pub fn security_headers(no_store: bool) -> Vec<(&'static str, &'static str)> {
@@ -199,7 +220,9 @@ pub fn security_headers(no_store: bool) -> Vec<(&'static str, &'static str)> {
             "content-security-policy",
             // Inline styles are allowed because the terminal library injects its styles at run time from the theme
             // (no hash or nonce fits), and its DOM renderer, the fallback when WebGL fails, is unusable without
-            // them. Scripts stay strict, and Trusted Types are enforced for them.
+            // them. Scripts stay strict, and Trusted Types are enforced for them. Frames stay on our
+            // origin: this is what stops a plugin's page from taking what it shows to another site. The Browser's
+            // pages are framed inside `/page-frame`, which has a policy of its own.
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; \
              frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; \
              require-trusted-types-for 'script'",
@@ -451,6 +474,22 @@ mod tests {
         assert!(shared.contains(&("access-control-allow-origin", "*")));
         assert!(shared.iter().all(|(k, _)| *k != "set-cookie" && *k != "x-frame-options" && *k != "cache-control"));
         assert!(shared_headers(Class::View).contains(&("cache-control", "no-store")));
+    }
+
+    /// A plugin's page is in a frame of the client's: were other origins allowed there, it could go to one with what
+    /// it shows in the address.
+    #[test]
+    fn only_the_page_frame_may_frame_the_web() {
+        let csp = |h: Vec<(&str, &'static str)>| h.iter().find(|(n, _)| *n == "content-security-policy").unwrap().1;
+        for no_store in [true, false] {
+            let app = csp(security_headers(no_store));
+            assert!(app.starts_with("default-src 'self';") && !app.contains("frame-src"), "{app}");
+        }
+        let frame = csp(page_frame_headers());
+        assert!(frame.contains("default-src 'none'") && !frame.contains("script-src"), "{frame}");
+        assert!(frame.contains("frame-src http: https:") && frame.contains("frame-ancestors 'self'"), "{frame}");
+        assert_eq!(class("/page-frame"), Class::PageFrame);
+        assert_eq!(class("/page-frame/x"), Class::App);
     }
 
     #[test]

@@ -19,6 +19,8 @@ struct World {
     other: u64,
     b: String,
     elsewhere: u64,
+    /// A page the owner opened in the agent's project.
+    page: u64,
     token: String,
     _folder: Folder,
 }
@@ -47,6 +49,8 @@ async fn world() -> World {
     let mine = open(&mut owner, &a, json!(["sh", "-c", script])).await;
     let other = open(&mut owner, &a, json!(["sleep", "300"])).await;
     let elsewhere = open(&mut owner, &b, json!(["sleep", "300"])).await;
+    let page = owner.call("browser.open", json!({"project": a, "address": ""})).await;
+    let page = page["result"]["page"]["id"].as_u64().unwrap_or_else(|| panic!("{page}"));
     let deadline = Instant::now() + WAIT;
     let token = loop {
         let t = std::fs::read_to_string(&file).unwrap_or_default();
@@ -56,7 +60,7 @@ async fn world() -> World {
         assert!(Instant::now() < deadline, "the tab's program wrote its token");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    World { d, a, mine, other, b, elsewhere, token, _folder: folder }
+    World { d, a, mine, other, b, elsewhere, page, token, _folder: folder }
 }
 
 async fn agent(w: &World) -> Ws<tokio::net::UnixStream> {
@@ -99,6 +103,39 @@ async fn an_agent_reaches_only_its_own() {
     }
 }
 
+/// An agent opens pages in its own project, and reloads, asks about and closes the ones it opened: never the person's,
+/// and it never says yes to a folder, whoever asked.
+#[tokio::test]
+async fn an_agent_reaches_only_the_pages_it_opened() {
+    let w = world().await;
+    let mut ag = agent(&w).await;
+    let opened = ag.call("browser.open", json!({"project": w.a, "address": "localhost:1"})).await;
+    let mine = opened["result"]["page"]["id"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    assert_ne!(mine, w.page, "never in the person's page");
+    let listed = ag.call("browser.list", json!({"project": w.a})).await;
+    let pages: Vec<_> = listed["result"]["pages"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+    assert_eq!(pages, [json!(mine)], "{listed}");
+    for method in ["browser.load", "browser.place", "browser.go", "browser.report"] {
+        let mut params = json!({"page": mine, "address": "", "place": "tab", "loads": 1});
+        params.as_object_mut().unwrap().retain(|k, _| {
+            k == "page"
+                || matches!(
+                    (method, k.as_str()),
+                    ("browser.place", "place") | ("browser.go", "address") | ("browser.report", "loads")
+                )
+        });
+        let answer = ag.call(method, params).await;
+        assert!(refused(&answer), "{method}: {answer}");
+    }
+    let folder = ag.call("browser.allowFolder", json!({"project": w.a, "folder": "/srv/x"})).await;
+    assert!(refused(&folder), "{folder}");
+    for method in ["browser.reload", "browser.close"] {
+        assert!(refused(&ag.call(method, json!({"page": w.page})).await), "{method} on the person's");
+        let answer = ag.call(method, json!({"page": mine})).await;
+        assert!(answer.get("result").is_some(), "{method}: {answer}");
+    }
+}
+
 /// Params for every method, aimed at what is not the agent's: the owner's terminal in its project, or the other
 /// project for an overlay.
 fn aimed_elsewhere(w: &World, method: &str) -> Value {
@@ -120,6 +157,13 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "overlay.close" => json!({"terminal": t}),
         "frame.set" => json!({"terminal": t, "title": "x"}),
         "frame.press" => json!({"terminal": w.mine, "button": "b"}),
+        "browser.open" | "browser.list" => json!({"project": w.b, "address": ""}),
+        "browser.go" => json!({"page": w.page, "address": "a.html"}),
+        "browser.place" => json!({"page": w.page, "place": "tab"}),
+        "browser.load" | "browser.reload" | "browser.close" => json!({"page": w.page}),
+        "browser.report" => json!({"page": w.page, "loads": 1}),
+        "browser.folders" => json!({"project": a}),
+        "browser.allowFolder" | "browser.forgetFolder" => json!({"project": a, "folder": "/srv/x"}),
         "project.add" => json!({"folder": "/"}),
         "folders.list" => json!({"path": "/"}),
         "project.update" => json!({"project": a, "name": "x"}),

@@ -74,6 +74,7 @@ pub const ROUTES: &[Route] = &[
     page("/open", "Redeems a pairing link from its fragment (the page; the secret never reaches the server here)."),
     page("/join", "Redeems an invite from its fragment (the page; the secret never reaches the server here)."),
     page("/assets/{*rest}", "The client's hashed, immutable files."),
+    page("/page-frame", "An empty page the client frames the Browser's pages in: the one page that may frame the web."),
     page("/boot.js", "Sets the theme before the first paint."),
     page("/theme/{*rest}", "The component stylesheet and theme files (readable cross-origin, like `/sdk/`)."),
     page(

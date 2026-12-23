@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-22, after Step 3.4)
+# Handoff: what is next (2026-12-22, the Browser of Step 3.5 built)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -73,11 +73,16 @@ Backlog items filed in Step 3.4:
 - `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
 - `remote-public-address-and-listen.md`: for Step 3.6, below.
 
-## Next: Step 3.5, messaging and the Browser
+## Now: Step 3.5's first half, the Browser
 
-From the roadmap (`foundations.md` §8, Step 3 item 5): rooms' core and the proxy Browser. Like the steps before, it
-gets its own short design and plan, and runs as a team. Use the team-lead skill, which starts with Shape: a brief
-agreed with the owner before anyone is hired.
+Built on the branch `design/015-browser`, without a team; its report is `docs/spikes/step-3.5-browser.md`. Left:
+1. the owner's try-out, then what it finds;
+2. the suites on the Mac;
+3. merge.
+
+## Next: Step 3.5's second half, rooms
+
+Rooms' core. Like the steps before, it gets its own brief agreed with the owner, then a short design and plan.
 
 Inputs from 3.4:
 - **Rooms' core is pull only** (foundations §4). An agent gets only a fixed pointer, through the adapter's notify
@@ -93,6 +98,8 @@ Inputs from 3.4:
 - **The Team plugin's port is Step 4**, on rooms. The owner called it one of cc-cockpit's most useful plugins.
 
 ## Then: Step 3.6, remote
+
+It also gets the Browser's proxy for ports and sharing a page with a guest (ADR 0041).
 
 Its brief starts with the owner's two requirements from the Step 3.4 try-out
 (`docs/backlog/remote-public-address-and-listen.md`):

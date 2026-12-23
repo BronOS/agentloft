@@ -167,17 +167,7 @@ async fn execute(cmd: Cmd, socket: &Path, token: &str, out: &mut dyn FnMut(&str)
         }
         Cmd::Open(open) => open,
     };
-    let project = match &welcome["principal"] {
-        p if p["kind"] == "agent" => p["project"].as_str().ok_or("the daemon named no project")?.to_string(),
-        _ => {
-            let here = match &open.project {
-                Some(path) => path.clone(),
-                None => std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?,
-            };
-            let (state, _) = request(&mut ws, "state.sync", json!({})).await?;
-            holding(&state["projects"], &here).ok_or_else(|| format!("no open project holds {}", here.display()))?
-        }
-    };
+    let project = project_of(&mut ws, &welcome, open.project.as_deref()).await?;
     let mut params = json!({"project": project, "launch": open.launch});
     if let Some(title) = &open.title {
         params["title"] = json!(title);
@@ -225,8 +215,22 @@ fn heard(message: &Value, terminal: u64) -> Option<String> {
     }
 }
 
+/// The project a command is about: an agent's own, else the open one that holds `asked` or the current folder.
+pub(crate) async fn project_of(ws: &mut Ws, welcome: &Value, asked: Option<&Path>) -> Result<String, String> {
+    let principal = &welcome["principal"];
+    if principal["kind"] == "agent" {
+        return Ok(principal["project"].as_str().ok_or("the daemon named no project")?.to_string());
+    }
+    let here = match asked {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?,
+    };
+    let (state, _) = request(ws, "state.sync", json!({})).await?;
+    holding(&state["projects"], &here).ok_or_else(|| format!("no open project holds {}", here.display()))
+}
+
 /// One request and its result, with the messages that came before it (an overlay's end can).
-async fn request(ws: &mut Ws, method: &str, params: Value) -> Result<(Value, Vec<Value>), String> {
+pub(crate) async fn request(ws: &mut Ws, method: &str, params: Value) -> Result<(Value, Vec<Value>), String> {
     let request = json!({"type": "request", "id": 1, "method": method, "params": params});
     ws.send(Message::text(request.to_string())).await.map_err(|e| format!("talking to the daemon: {e}"))?;
     let mut before = Vec::new();

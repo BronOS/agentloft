@@ -198,6 +198,10 @@ pub struct Settings {
     pub close_button: CloseButton,
     /// An overlay's size when it names none: 100, 90, 80, 70 or 60 percent of the window.
     pub overlay_size: u8,
+    /// Where a page opens when its opener names no place.
+    pub browser_place: super::PagePlace,
+    /// What a new, empty page shows: an address, or empty for none.
+    pub browser_home: String,
     /// The keyboard preset of each kind of device.
     pub key_preset: KeyPreset,
     /// What an explicit Quit of the desktop app does with the daemon.
@@ -227,6 +231,8 @@ pub enum SettingChange {
     AskBeforeClose(AskBeforeClose),
     CloseButton(CloseButton),
     OverlaySize(u8),
+    BrowserPlace(super::PagePlace),
+    BrowserHome(String),
     KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),
     PluginIndex(String),

@@ -16,6 +16,8 @@ pub fn guest_layout(full: &ProjectLayout, scope: &Scope, views: &BTreeSet<Placem
     let keep = |leaf: Leaf| match leaf {
         Leaf::Terminal(terminal) => scope.contains(terminal),
         Leaf::View { view } => *scope == Scope::All && views.contains(&view),
+        // That a page is open, never what it shows (`guest_page`).
+        Leaf::Page { .. } => *scope == Scope::All,
     };
     let mut layout = crate::layout::only(&full.layout, &keep);
     if matches!(scope, Scope::Only(_)) {
@@ -31,7 +33,7 @@ pub fn guest_layout(full: &ProjectLayout, scope: &Scope, views: &BTreeSet<Placem
 
 fn unname_top(top: &mut Top) {
     match top {
-        Top::Pane { .. } | Top::View { .. } => {}
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {}
         Top::Split(s) => {
             s.name = None;
             s.children.iter_mut().for_each(unname_item);

@@ -5,8 +5,8 @@
 
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
-import { panes } from '@agentloft/sdk/layout.ts'
-import type { EntryId, Methods, Overlay, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
+import type { EntryId, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
@@ -27,7 +27,9 @@ import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
-import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
+import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
+import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
+import { pageName, type Pages } from '../browser/names.ts'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import './overlays.css'
@@ -103,6 +105,11 @@ function showStack(): void {
 /** The keys to the overlay `id`: its terminal, or its view's page (drawn in the overlay's own frame layer, which may
  * draw it only after the dialog shows). */
 function giveKeys(id: OverlayId): void {
+  const web = pageOfId(id)
+  if (web !== null) {
+    focus.off()
+    return focusWebPage(web)
+  }
   const p = placementOf(id)
   if (p === null) return focus.take(id)
   focus.off()
@@ -252,6 +259,11 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
   }
 }
 
+/** The name of an overlay that is not a terminal's. */
+export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages): string {
+  return 'page' in o ? pageName(pages.get(o.page), o.page) : (views.get(o.placement)?.title ?? '')
+}
+
 /** A key typed before the overlay's view has the focus, as the terminal reads it: text, Enter, Backspace, Tab, Esc and
  * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took, or one with Alt or ⌘, arrows and the
  * like: those wait for the view. */
@@ -275,7 +287,7 @@ export function Overlays(): ReactNode {
   const { session, model, look } = useApp()
   const w = useWin()
   const { tab: shownTab } = useHere()
-  const { project, layout, tabs, views, guest } = w
+  const { project, layout, tabs, views, pages, guest } = w
   const stack = useStack()
   const dialog = useRef<HTMLDialogElement>(null)
   /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
@@ -344,7 +356,7 @@ export function Overlays(): ReactNode {
       focus.onChange(() => {
         const s = state.stack
         // A view's page takes the keys by a click in it, not through the terminals' focus.
-        if (s.top !== null && placementOf(s.top) !== null) return
+        if (s.top !== null && (placementOf(s.top) !== null || pageOfId(s.top) !== null)) return
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
@@ -361,10 +373,13 @@ export function Overlays(): ReactNode {
   const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => overlayId(o) === stack.top) ?? null) : null
   const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
   const topView = top && 'placement' in top ? top.placement : null
-  const open = !guest && top !== null && (topTab !== null || topView !== null)
+  const topPage = top && 'page' in top ? top.page : null
+  const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null)
   /** The pages of the views in the stack, for Esc from core's own chrome. */
-  const pages = useRef(new Map<number, FrameHandle>())
+  const handles = useRef(new Map<number, FrameHandle>())
   const overlayViews = useMemo(() => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : [])), [layout.overlays])
+
+  const overlayPages = useMemo(() => layout.overlays.flatMap(pagesOf), [layout.overlays])
 
   // Shown in the top layer: the window behind is inert. showModal focuses the first button (✕), where a space would
   // close the overlay, so the focus moves at once: to the program when the overlay has the keys (its view, or the
@@ -391,7 +406,7 @@ export function Overlays(): ReactNode {
   const size = top ? sizeOf(top, model.settings?.overlaySize ?? 90) : 90
   const key = hideKey()
   const titleId = top ? `ovl-${overlayId(top)}-t` : undefined
-  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : (views.get(o.placement)?.title ?? [])))
+  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages)))
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a modal dialog: a click on its backdrop hides it, and Esc must not close it
     <dialog
@@ -417,10 +432,15 @@ export function Overlays(): ReactNode {
         if (e.key === 'Escape' && topView !== null) {
           e.preventDefault()
           const view = topView
-          const page = pages.current.get(view)
+          const page = handles.current.get(view)
           void (page ? page.escape() : Promise.resolve(false)).then((used) => {
             if (!used) w.actions.closeView(view)
           })
+          return
+        }
+        if (e.key === 'Escape' && topPage !== null) {
+          e.preventDefault()
+          w.actions.closePage(topPage)
           return
         }
         const to = open ? (stack.keys && topTab ? topTab.terminal : null) : focus.terminal
@@ -475,6 +495,32 @@ export function Overlays(): ReactNode {
           </div>
         </>
       ) : null}
+      {open && top && topPage !== null ? (
+        <>
+          {Array.from({ length: Math.min(under, 2) }, (_, i) => (
+            <span key={i} className="pile" aria-hidden="true" />
+          ))}
+          <PageHeader
+            page={topPage}
+            titleId={titleId}
+            onClose={() => stack.top !== null && state.closing.add(stack.top)}
+            extra={
+              <>
+                {under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
+                {stack.keys ? null : (
+                  <span className="nokeys" title="It opened without the keys, so your typing stayed where it was. Click it to type here.">
+                    from {openerWords(top, tabs)} · click to type
+                  </span>
+                )}
+              </>
+            }
+          />
+          <div className="ob-body">
+            <PagePlace page={topPage} />
+          </div>
+        </>
+      ) : null}
+      <PageLayer pages={overlayPages} under={UNDER_CORE_DIALOGS} className="ovl-layer" />
       <ViewLayer
         placements={overlayViews}
         under={UNDER_CORE_DIALOGS}
@@ -482,8 +528,8 @@ export function Overlays(): ReactNode {
         // An Esc the page did not use, with the keys in the page: the view closes, as on core's chrome.
         onEscape={(p) => w.actions.closeView(p)}
         handle={(p, h) => {
-          if (h) pages.current.set(p, h)
-          else pages.current.delete(p)
+          if (h) handles.current.set(p, h)
+          else handles.current.delete(p)
         }}
       />
       {open && top && topTab ? (

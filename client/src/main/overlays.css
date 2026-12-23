@@ -49,6 +49,9 @@ dialog.ovl[data-nokeys] { cursor: text; }
 dialog.ovl .ob-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   dialog.ovl[open] { animation: ovl-rise 0.14s ease-out; }
+  /* A frame is placed by the window's measure, which a scaled dialog would shift: with one in it, it only fades. */
+  dialog.ovl[open]:has(> .frame-layer > .vframe) { animation-name: ovl-fade; }
+  @keyframes ovl-fade { from { opacity: 0; } }
   @keyframes ovl-rise { from { scale: 0.985; opacity: 0; } }
 }
 

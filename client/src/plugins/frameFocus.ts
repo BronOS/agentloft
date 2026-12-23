@@ -1,5 +1,5 @@
-// Focus enters a plugin's frame only when the person moved it there: a press with the pointer on that frame, Tab, or
-// this window's own move (a view opened with the keys). A page that focuses itself from its own script would otherwise
+// Focus enters a plugin's frame, or a page of the Browser, only when the person moved it there: a press with the
+// pointer on that frame, Tab, or this window's own move (a view opened with the keys). A page that focuses itself from its own script would otherwise
 // take the keys the person is typing into a terminal; then the focus goes back where it was.
 //
 // This window cannot see a press inside a frame, only that the pointer came over it. A pointer that came over a frame
@@ -9,23 +9,23 @@
 
 import type { Bridge } from '@agentloft/sdk/bridge.ts'
 
-const FRAME = '.vframe iframe'
+const FRAME = '.vframe iframe, .vframe webview'
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
 
 /** Who hears of a frame whose page took the focus on its own: its view pauses it. */
-const grabbed = new Set<(frame: HTMLIFrameElement) => void>()
+const grabbed = new Set<(frame: HTMLElement) => void>()
 
 /** Hear of each page that took the focus without the person's move, after the window took it back. */
-export function onFrameGrab(fn: (frame: HTMLIFrameElement) => void): () => void {
+export function onFrameGrab(fn: (frame: HTMLElement) => void): () => void {
   grabbed.add(fn)
   return () => void grabbed.delete(fn)
 }
 
 /** The one frame this window itself is moving the focus into, for that one move. */
-let given: HTMLIFrameElement | null = null
+let given: HTMLElement | null = null
 
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
-export function giveFrameFocus(frame: HTMLIFrameElement): void {
+export function giveFrameFocus(frame: HTMLElement): void {
   given = frame
   frame.focus()
 }
@@ -33,11 +33,11 @@ export function giveFrameFocus(frame: HTMLIFrameElement): void {
 export interface GuardOptions {
   /** Where the window may see no pointer (the desktop app): whether the person pressed inside this frame a moment ago,
    * by the app's own reading of the mouse. */
-  pressedIn?: (frame: HTMLIFrameElement) => Promise<boolean>
+  pressedIn?: (frame: HTMLElement) => Promise<boolean>
 }
 
 /** Whether the app's last press fell inside the frame's box. */
-export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLIFrameElement): Promise<boolean> {
+export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLElement): Promise<boolean> {
   const p = await app.lastPress()
   if (!p) return false
   const r = frame.getBoundingClientRect()
@@ -54,7 +54,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   // and the focus stays), read once its keydown is done, and only until the move it makes has been checked.
   let tab = false
   // The frame the person (or this window) moved the focus into, for as long as it stays there.
-  let entered: HTMLIFrameElement | null = null
+  let entered: HTMLElement | null = null
   let was: HTMLElement | null = null
 
   const onOver = (e: PointerEvent) => {
@@ -87,7 +87,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   }
   const check = () => {
     const a = doc.activeElement
-    if (!(a instanceof win.HTMLIFrameElement) || !a.matches(FRAME) || a === entered) return
+    if (!(a instanceof win.HTMLElement) || !a.matches(FRAME) || a === entered) return
     const moved = given === a || tab || (over === a && !typed)
     given = null
     tab = false
@@ -104,7 +104,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     }
     takeBack(a)
   }
-  const takeBack = (a: HTMLIFrameElement) => {
+  const takeBack = (a: HTMLElement) => {
     // The focus moved on meanwhile (an answer from the app comes later): nothing to take back.
     if (doc.activeElement !== a || a === entered) return
     // The frame holds the keys until this window takes them back: its element alone is not enough.

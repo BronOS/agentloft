@@ -126,7 +126,9 @@ pub fn register(r: &mut Router<State>) {
                 EntryPlace::Bottom => (At::Main(MoveTo::Dock { zone: Zone::Bottom, before: None }), true),
                 EntryPlace::Right => (At::Main(MoveTo::Dock { zone: Zone::Right, before: None }), true),
                 EntryPlace::Left => (At::Main(MoveTo::Dock { zone: Zone::Left, before: None }), true),
-                EntryPlace::Overlay => (At::Overlay { size: entry.size, opener: opener(caller) }, true),
+                EntryPlace::Overlay => {
+                    (At::Overlay { size: entry.size, opener: opener(&caller.identity, caller.connection) }, true)
+                }
             };
             let overlay = entry.place == EntryPlace::Overlay;
             // Its label is its title, wherever it opens, and an overlay's frame says it too.

@@ -19,7 +19,7 @@ export function openSwitcher(w: Pick<Win, 'ask'>, back = false): void {
 }
 
 export function Switcher({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
-  const { layout, tabs, views, view, project } = useWin()
+  const { layout, tabs, views, pages, view, project } = useWin()
   const { pick } = useHere()
   const ref = useRef<HTMLDialogElement>(null)
   const listId = useId()
@@ -116,7 +116,7 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
                     <TabMarks tab={tab} />
                     <span className="nm">{label(tab)}</span>
                     <span className="g">
-                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views)}”` : ''}
+                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views, pages)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views, pages)}”` : ''}
                     </span>
                   </button>
                   {/* The selected row's plugin buttons ("From <plugin>"), beside it: a button never sits in another. */}

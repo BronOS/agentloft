@@ -6,7 +6,7 @@
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
-import { topOf } from '@agentloft/sdk/layout.ts'
+import { keyOf as keyOfTop, topOf } from '@agentloft/sdk/layout.ts'
 import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
 import { useApp, useWin, why, type Win } from '../context.ts'
@@ -17,7 +17,7 @@ import { Menu, MenuItem } from '../ui/menu.tsx'
 import { paneCommands } from './Centre.tsx'
 import { where } from '../keys.ts'
 import { agentGlyph, useAgents } from './agents.ts'
-import { entriesFor, launchHint, PLACE_WORDS } from './entries.ts'
+import { entriesFor, launchHint, PAGE_WORDS, PLACE_WORDS } from './entries.ts'
 import { openEntryByKey } from './Overlays.tsx'
 import { OverlayMark } from './OverlayMark.tsx'
 import { PanelButtons } from './Panels.tsx'
@@ -59,7 +59,9 @@ export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand 
     closeTab: owner
       ? () => {
           const t = focusedInRow()
+          const top = w.layout.main.find((x) => keyOfTop(x) === w.view.selected)
           if (t !== null) w.actions.close([t])
+          else if (top?.kind === 'page') w.actions.closePage(top.page)
         }
       : null,
     // Both keys open the switcher: every tab, most recent first.
@@ -133,6 +135,7 @@ export function Bar() {
               }}
               onLaunch={(launch, title) => void w.actions.open(launch, { title })}
               onCommand={() => ask({ kind: 'command' })}
+              onPage={() => void w.actions.openPage()}
             />
           )}
           {overflow ? (
@@ -164,12 +167,14 @@ function PlusMenu({
   onOpen,
   onLaunch,
   onCommand,
+  onPage,
 }: {
   project: ProjectInfo
   onOpen: (entry: MenuEntry) => void
   /** Opens one agent in a tab of its own, from Agent and model…. */
   onLaunch: (launch: Launch, title: string) => void
   onCommand: () => void
+  onPage: () => void
 }) {
   const { model, session } = useApp()
   const agents = useAgents()
@@ -259,6 +264,12 @@ function PlusMenu({
       <MenuItem onSelect={onCommand}>
         <Icon name="term" />
         <span className="al-lbl">Command…</span>
+      </MenuItem>
+      <div className="al-menu-cap">Page</div>
+      <MenuItem onSelect={onPage}>
+        <Icon name="browser" />
+        <span className="al-lbl">Browser</span>
+        <span className="al-hint">{PAGE_WORDS[model.settings?.browserPlace ?? 'panel']}</span>
       </MenuItem>
       <hr />
       <MenuItem onSelect={() => navigate({ page: 'settings', section: 'new-tab' })}>

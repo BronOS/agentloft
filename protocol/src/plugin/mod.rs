@@ -73,14 +73,14 @@ pub use view::*;
 pub const MAX_PLUGIN_MESSAGE: usize = 1024 * 1024;
 
 /// `aloft`'s own subcommands: no plugin command may use one, as `aloft` answers them itself.
-pub const ALOFT_COMMANDS: &[&str] = &["open", "overlay", "service", "plugin", "help", "hook"];
+pub const ALOFT_COMMANDS: &[&str] = &["open", "overlay", "browser", "service", "plugin", "help", "hook"];
 
 /// The names later steps take: only a plugin bundled with agentloft may use one (`agent` is its agents plugin's).
 pub const LATER_COMMANDS: &[&str] = &["secrets", "agent", "room"];
 
 /// Every reserved name: `aloft`'s own, then the later steps'. A plugin from anywhere but agentloft's bundle takes none.
 pub const CORE_COMMANDS: &[&str] =
-    &["open", "overlay", "service", "plugin", "help", "hook", "secrets", "agent", "room"];
+    &["open", "overlay", "browser", "service", "plugin", "help", "hook", "secrets", "agent", "room"];
 
 /// Converts a project option to the grant check's target: the project when named, else nothing in particular (a
 /// project-scoped backend's own project, or an app backend's own work).

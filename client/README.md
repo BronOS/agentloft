@@ -11,6 +11,9 @@ at compile time, so a client always matches its daemon.
 - `public/boot.js` puts the stored theme and scheme on `<html>` before anything paints. It is the only classic
   script; the daemon's CSP allows scripts from files only.
 - `src/` is the app. The terminal pieces it shares with `desktop/` are in `sdk/src/xterm/`.
+- `src/browser/` is the Browser: `PageFrame.tsx` is a page and its controls, `WebFrame.tsx` a browser's frame for it
+  (inside the daemon's `/page-frame`), `WebView.tsx` the desktop app's `<webview>`, `PageHost.tsx` the places a page is
+  drawn over. Pages and plugin views are drawn by the same layer (`plugins/FrameLayer.tsx`), each kind its own.
 - `e2e/` runs the real daemon in a browser (Playwright): `fixture.ts` starts one on throwaway data, serving the client
   it embeds, and signs in through `aloft open --print`. Axe runs in both schemes; the CSP check in WebKit too.
 - `test/` checks the dependency allowlist and the built `dist/`: no inline script, the stable theme paths, and the
