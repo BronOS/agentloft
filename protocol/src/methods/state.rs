@@ -35,6 +35,9 @@ pub struct StateSnapshot {
     /// The Browser's pages; a guest's without address, title or state.
     #[serde(default)]
     pub pages: Vec<super::PageInfo>,
+    /// The projects' rooms, ended ones included; none for a guest.
+    #[serde(default)]
+    pub rooms: Vec<super::RoomInfo>,
     /// Plugins' actions; `null` for a caller who gets none.
     #[serde(default)]
     pub actions: Option<Vec<crate::plugin::ActionInfo>>,

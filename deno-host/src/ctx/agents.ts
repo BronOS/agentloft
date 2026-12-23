@@ -54,6 +54,22 @@ function outcomeOf(p: Record<string, unknown>): SendOutcome {
   return o as unknown as SendOutcome;
 }
 
+/** The handle of an agent's tab the daemon just opened. */
+export function opened(host: Host, r: { terminal: TerminalId; sub: number }): TerminalHandle {
+  const ended = outcome<TerminalEnded>(
+    host,
+    r.sub,
+    (s) =>
+      s.ended !== undefined
+        ? { code: (s.ended as TerminalEnded).code ?? null }
+        : s.closed !== undefined
+        ? { code: null }
+        : undefined,
+    { code: null },
+  );
+  return { terminal: r.terminal, ended };
+}
+
 export function agents(host: Host, router: Router, routes: OutcomeRoutes): Agents {
   /** The sends whose handle still waits for its outcome, by send id. */
   const waiting = new Map<string, (o: SendOutcome) => void>();
@@ -108,18 +124,7 @@ export function agents(host: Host, router: Router, routes: OutcomeRoutes): Agent
         place: options.place,
         name: options.name,
       }, options);
-      const ended = outcome<TerminalEnded>(
-        host,
-        r.sub,
-        (s) =>
-          s.ended !== undefined
-            ? { code: (s.ended as TerminalEnded).code ?? null }
-            : s.closed !== undefined
-            ? { code: null }
-            : undefined,
-        { code: null },
-      );
-      return { terminal: r.terminal, ended };
+      return opened(host, r);
     },
     async send(terminal: TerminalId, text: string, options?: CallOptions): Promise<SendHandle> {
       if (typeof text !== "string") throw bad("send takes the text as a string");

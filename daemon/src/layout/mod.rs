@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use agentloft_protocol::{
     Axis, Docked, EntryId, Group, Item, Layout, LayoutItem, LayoutRefusal, Leaf, MoveTo, NodeId, Opener, Overlay,
-    PageId, PlacementId, PluginId, Side, Split, TerminalId, Top, Zone,
+    PageId, PlacementId, PluginId, RoomId, Side, Split, TerminalId, Top, Zone,
 };
 
 /// Tabs in one group, every pane of a split member counted.
@@ -72,7 +72,7 @@ pub fn normalize(l: Layout) -> Layout {
 
 fn norm_top(top: Top) -> Option<Top> {
     match top {
-        leaf @ (Top::Pane { .. } | Top::View { .. } | Top::Page { .. }) => Some(leaf),
+        leaf @ (Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. }) => Some(leaf),
         Top::Split(s) => norm_split(s).map(Top::from),
         Top::Group(g) => {
             let members: Vec<Item> = g.members.into_iter().filter_map(norm_item).collect();
@@ -87,7 +87,7 @@ fn norm_top(top: Top) -> Option<Top> {
 
 fn norm_item(item: Item) -> Option<Item> {
     match item {
-        leaf @ (Item::Pane { .. } | Item::View { .. } | Item::Page { .. }) => Some(leaf),
+        leaf @ (Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. }) => Some(leaf),
         Item::Split(s) => norm_split(s),
     }
 }
@@ -146,7 +146,7 @@ pub fn placements(l: &Layout) -> Vec<PlacementId> {
         .into_iter()
         .filter_map(|leaf| match leaf {
             Leaf::View { view } => Some(view),
-            Leaf::Terminal(_) | Leaf::Page { .. } => None,
+            Leaf::Terminal(_) | Leaf::Page { .. } | Leaf::Room { .. } => None,
         })
         .collect()
 }
@@ -169,7 +169,7 @@ pub fn leaves(l: &Layout) -> Vec<Leaf> {
 pub fn only(l: &Layout, keep: &dyn Fn(Leaf) -> bool) -> Layout {
     fn item(i: &Item, keep: &dyn Fn(Leaf) -> bool) -> Option<Item> {
         match i {
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => {
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => {
                 i.leaf().filter(|leaf| keep(*leaf)).map(Item::from)
             }
             Item::Split(s) => Some(Item::Split(Split {
@@ -182,7 +182,7 @@ pub fn only(l: &Layout, keep: &dyn Fn(Leaf) -> bool) -> Layout {
         .main
         .iter()
         .filter_map(|t| match t {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {
                 t.leaf().filter(|leaf| keep(*leaf)).map(Top::from)
             }
             Top::Split(s) => item(&Item::Split(s.clone()), keep).map(Top::from),
@@ -201,7 +201,7 @@ fn panels(l: &Layout) -> impl Iterator<Item = &Docked> {
 
 fn top_leaves(t: &Top, out: &mut Vec<Leaf>) {
     match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => out.extend(t.leaf()),
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => out.extend(t.leaf()),
         Top::Split(s) => s.children.iter().for_each(|c| item_leaves(c, out)),
         Top::Group(g) => g.members.iter().for_each(|m| item_leaves(m, out)),
     }
@@ -209,7 +209,7 @@ fn top_leaves(t: &Top, out: &mut Vec<Leaf>) {
 
 fn item_leaves(i: &Item, out: &mut Vec<Leaf>) {
     match i {
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => out.extend(i.leaf()),
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => out.extend(i.leaf()),
         Item::Split(s) => s.children.iter().for_each(|c| item_leaves(c, out)),
     }
 }
@@ -223,7 +223,9 @@ fn top_has(t: &Top, leaf: Leaf) -> bool {
 /// Whether `what` is this item or inside it.
 fn item_holds(i: &Item, what: &LayoutItem) -> bool {
     match (i, what) {
-        (Item::Pane { .. } | Item::View { .. } | Item::Page { .. }, _) => i.leaf().is_some() && i.leaf() == what.leaf(),
+        (Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. }, _) => {
+            i.leaf().is_some() && i.leaf() == what.leaf()
+        }
         (Item::Split(s), LayoutItem::Node { node }) if &s.id == node => true,
         (Item::Split(s), _) => s.children.iter().any(|c| item_holds(c, what)),
     }
@@ -232,7 +234,9 @@ fn item_holds(i: &Item, what: &LayoutItem) -> bool {
 /// Whether `what` is this top tab or inside it.
 fn top_holds(t: &Top, what: &LayoutItem) -> bool {
     match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => t.leaf().is_some() && t.leaf() == what.leaf(),
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {
+            t.leaf().is_some() && t.leaf() == what.leaf()
+        }
         Top::Split(s) => item_holds(&Item::Split(s.clone()), what),
         Top::Group(g) => {
             matches!(what, LayoutItem::Node { node } if node == &g.id) || g.members.iter().any(|m| item_holds(m, what))
@@ -258,7 +262,7 @@ fn inside(l: &Layout, item: &LayoutItem, what: &LayoutItem) -> bool {
     let LayoutItem::Node { node } = item else { return false };
     l.main.iter().any(|t| match t {
         Top::Group(g) if &g.id == node => top_holds(t, what),
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
         Top::Split(s) => find_split(&Item::Split(s.clone()), node).is_some_and(|s| item_holds(&Item::Split(s), what)),
         Top::Group(g) => {
             g.members.iter().any(|m| find_split(m, node).is_some_and(|s| item_holds(&Item::Split(s), what)))
@@ -268,7 +272,7 @@ fn inside(l: &Layout, item: &LayoutItem, what: &LayoutItem) -> bool {
 
 fn find_split(i: &Item, node: &NodeId) -> Option<Split> {
     match i {
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => None,
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => None,
         Item::Split(s) if &s.id == node => Some(s.clone()),
         Item::Split(s) => s.children.iter().find_map(|c| find_split(c, node)),
     }
@@ -278,14 +282,14 @@ fn find_split(i: &Item, node: &NodeId) -> Option<Split> {
 
 fn item_depth(i: &Item) -> u32 {
     match i {
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => 0,
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => 0,
         Item::Split(s) => 1 + s.children.iter().map(item_depth).max().unwrap_or(0),
     }
 }
 
 fn top_depth(t: &Top) -> u32 {
     match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => 0,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => 0,
         Top::Split(s) => item_depth(&Item::Split(s.clone())),
         Top::Group(g) => 1 + g.members.iter().map(item_depth).max().unwrap_or(0),
     }
@@ -300,7 +304,7 @@ fn item_count(i: &Item) -> u32 {
 /// Whether every split in `i` holds at most [`MAX_SPLIT`] panes.
 fn splits_fit(i: &Item) -> bool {
     match i {
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => true,
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => true,
         Item::Split(s) => item_count(i) <= MAX_SPLIT && s.children.iter().all(splits_fit),
     }
 }
@@ -309,7 +313,7 @@ fn splits_fit(i: &Item) -> bool {
 fn top_over(t: &Top) -> Option<LayoutRefusal> {
     let full = |cap| Some(LayoutRefusal::Full { cap });
     let (fits, group) = match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => (true, 0),
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => (true, 0),
         Top::Split(s) => (splits_fit(&Item::Split(s.clone())), 0),
         Top::Group(g) => (g.members.iter().all(splits_fit), g.members.iter().map(item_count).sum::<u32>()),
     };
@@ -386,7 +390,7 @@ impl Taken {
 /// every other id still finds its node meanwhile.
 fn take(l: &mut Layout, what: &LayoutItem) -> Option<Taken> {
     match what {
-        LayoutItem::Terminal { .. } | LayoutItem::View { .. } | LayoutItem::Page { .. } => {
+        LayoutItem::Terminal { .. } | LayoutItem::View { .. } | LayoutItem::Page { .. } | LayoutItem::Room { .. } => {
             let leaf = what.leaf()?;
             if let Some(i) = l.main.iter().position(|x| x.leaf() == Some(leaf)) {
                 l.main.remove(i);
@@ -394,7 +398,7 @@ fn take(l: &mut Layout, what: &LayoutItem) -> Option<Taken> {
             }
             for top in &mut l.main {
                 let items = match top {
-                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => continue,
+                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => continue,
                     Top::Split(s) => &mut s.children,
                     Top::Group(g) => &mut g.members,
                 };
@@ -421,17 +425,17 @@ fn take(l: &mut Layout, what: &LayoutItem) -> Option<Taken> {
             if let Some(i) = l.main.iter().position(|x| match x {
                 Top::Split(s) => &s.id == node,
                 Top::Group(g) => &g.id == node,
-                Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+                Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
             }) {
                 return match l.main.remove(i) {
                     Top::Split(s) => Some(Taken::Split(s)),
                     Top::Group(g) => Some(Taken::Group(g)),
-                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => None,
+                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => None,
                 };
             }
             for top in &mut l.main {
                 let items = match top {
-                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => continue,
+                    Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => continue,
                     Top::Split(s) => &mut s.children,
                     Top::Group(g) => &mut g.members,
                 };
@@ -451,7 +455,7 @@ fn take_pane(items: &mut Vec<Item>, leaf: Leaf) -> bool {
     }
     items.iter_mut().any(|x| match x {
         Item::Split(s) => take_pane(&mut s.children, leaf),
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => false,
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => false,
     })
 }
 
@@ -459,12 +463,12 @@ fn take_split(items: &mut Vec<Item>, node: &NodeId) -> Option<Split> {
     if let Some(i) = items.iter().position(|x| matches!(x, Item::Split(s) if &s.id == node)) {
         return match items.remove(i) {
             Item::Split(s) => Some(s),
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => None,
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => None,
         };
     }
     items.iter_mut().find_map(|x| match x {
         Item::Split(s) => take_split(&mut s.children, node),
-        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => None,
+        Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => None,
     })
 }
 
@@ -595,6 +599,7 @@ fn item_of(t: Top) -> Item {
         Top::Pane { terminal } => Item::Pane { terminal },
         Top::View { placement } => Item::View { placement },
         Top::Page { page } => Item::Page { page },
+        Top::Room { room } => Item::Room { room },
         Top::Split(s) => Item::Split(s),
         Top::Group(_) => unreachable!("a group target keeps its own members"),
     }
@@ -622,7 +627,7 @@ fn replace_pane(l: &mut Layout, t: Leaf, f: &mut dyn FnMut(Item) -> Item) {
             return;
         }
         let done = match top {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
             Top::Split(s) => items(&mut s.children, t, f),
             Top::Group(g) => items(&mut g.members, t, f),
         };
@@ -666,7 +671,9 @@ pub fn move_item(l: &Layout, item: &LayoutItem, to: &MoveTo, mint: Mint) -> R {
 /// Whether `item` is this top tab itself.
 fn is_top(t: &Top, item: &LayoutItem) -> bool {
     match (t, item) {
-        (Top::Pane { .. } | Top::View { .. } | Top::Page { .. }, _) => t.leaf().is_some() && t.leaf() == item.leaf(),
+        (Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. }, _) => {
+            t.leaf().is_some() && t.leaf() == item.leaf()
+        }
         (Top::Split(s), LayoutItem::Node { node }) => &s.id == node,
         (Top::Group(g), LayoutItem::Node { node }) => &g.id == node,
         _ => false,
@@ -691,7 +698,7 @@ fn node_ids(l: &Layout) -> BTreeSet<NodeId> {
     let mut out = BTreeSet::new();
     for t in &l.main {
         match t {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {}
             Top::Split(s) => item(&Item::Split(s.clone()), &mut out),
             Top::Group(g) => {
                 out.insert(g.id.clone());
@@ -711,7 +718,7 @@ pub fn rename(l: &Layout, node: &NodeId, name: Option<String>) -> R {
     }
     fn item(i: &mut Item, node: &NodeId, name: &Option<String>) -> bool {
         match i {
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => false,
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => false,
             Item::Split(s) if &s.id == node => {
                 s.name = name.clone();
                 true
@@ -721,7 +728,7 @@ pub fn rename(l: &Layout, node: &NodeId, name: Option<String>) -> R {
     }
     let mut out = l.clone();
     let found = out.main.iter_mut().any(|t| match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
         Top::Split(s) if &s.id == node => {
             s.name = name.clone();
             true
@@ -753,25 +760,25 @@ pub fn dissolve(l: &Layout, node: &NodeId) -> R {
         }
         list.iter_mut().any(|x| match x {
             Item::Split(s) => items(&mut s.children, node),
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => false,
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => false,
         })
     }
     let mut out = l.clone();
     if let Some(i) = out.main.iter().position(|t| match t {
         Top::Split(s) => &s.id == node,
         Top::Group(g) => &g.id == node,
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
     }) {
         let tops: Vec<Top> = match out.main.remove(i) {
             Top::Split(s) => panes(&s).into_iter().map(Top::from).collect(),
             Top::Group(g) => g.members.into_iter().map(Top::from).collect(),
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => Vec::new(),
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => Vec::new(),
         };
         out.main.splice(i..i, tops);
         return checked(out);
     }
     let found = out.main.iter_mut().any(|t| match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
         Top::Split(s) => items(&mut s.children, node),
         Top::Group(g) => items(&mut g.members, node),
     });
@@ -832,7 +839,7 @@ pub fn doc(l: &Layout) -> String {
     serde_json::json!({ "v": DOC_VERSION, "layout": l }).to_string()
 }
 
-/// Reads a stored document against the terminals, view placements and pages that exist (`live`, `views`, `pages`), and answers a
+/// Reads a stored document against the terminals, view placements, pages and rooms that exist, and answers a
 /// valid layout whatever the bytes: panes of terminals that are gone, views whose placement is gone, and anything
 /// already placed are dropped; a node id seen twice gets a fresh one; names are
 /// cleaned (too long: dropped); a top tab past a cap gives its panes back as plain tabs; overlays past their caps go to
@@ -845,6 +852,7 @@ pub fn repair(
     live: &[TerminalId],
     views: &BTreeSet<PlacementId>,
     pages: &BTreeSet<PageId>,
+    rooms: &BTreeSet<RoomId>,
     mint: Mint,
 ) -> (Layout, Vec<TerminalId>) {
     #[derive(serde::Deserialize)]
@@ -854,7 +862,7 @@ pub fn repair(
     }
     let stored = serde_json::from_str::<Stored>(doc).ok().filter(|s| s.v == DOC_VERSION).map(|s| s.layout);
     let live_set: BTreeSet<TerminalId> = live.iter().copied().collect();
-    let mut r = Repair { live: &live_set, views, pages, seen: BTreeSet::new(), ids: BTreeSet::new(), mint };
+    let mut r = Repair { live: &live_set, views, pages, rooms, seen: BTreeSet::new(), ids: BTreeSet::new(), mint };
     let mut out = Layout::default();
     let mut moved = Vec::new();
     if let Some(l) = stored {
@@ -900,6 +908,7 @@ struct Repair<'a, 'm> {
     live: &'a BTreeSet<TerminalId>,
     views: &'a BTreeSet<PlacementId>,
     pages: &'a BTreeSet<PageId>,
+    rooms: &'a BTreeSet<RoomId>,
     seen: BTreeSet<Leaf>,
     ids: BTreeSet<NodeId>,
     mint: Mint<'m>,
@@ -912,6 +921,7 @@ impl Repair<'_, '_> {
             Leaf::Terminal(t) => self.live.contains(&t),
             Leaf::View { view } => self.views.contains(&view),
             Leaf::Page { page } => self.pages.contains(&page),
+            Leaf::Room { room } => self.rooms.contains(&room),
         };
         exists && self.seen.insert(leaf)
     }
@@ -936,7 +946,7 @@ impl Repair<'_, '_> {
 
     fn item(&mut self, i: Item) -> Option<Item> {
         match i {
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => {
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => {
                 i.leaf().filter(|&leaf| self.claim(leaf)).map(Item::from)
             }
             Item::Split(s) => {
@@ -949,7 +959,7 @@ impl Repair<'_, '_> {
 
     fn top(&mut self, t: Top) -> Option<Top> {
         match t {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {
                 t.leaf().filter(|&leaf| self.claim(leaf)).map(Top::from)
             }
             Top::Split(s) => self.item(Item::Split(s)).map(Top::from),

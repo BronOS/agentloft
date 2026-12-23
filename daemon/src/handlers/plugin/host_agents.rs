@@ -157,6 +157,49 @@ fn refused(why: &str) -> HandlerError {
     HandlerError(WireError::new(ErrorCode::Refused, why))
 }
 
+/// Starts an agent for a backend's call, as the person would from the + menu.
+pub(super) async fn start_agent(
+    s: &std::sync::Arc<State>,
+    who: &Identity,
+    cause: Option<&CallFrom>,
+    p: agentloft_protocol::HostAgentsOpenParams,
+) -> Result<HostTerminalsOpenResult, HandlerError> {
+    let key = host_of(who).map_err(HandlerError)?;
+    let project = p
+        .project
+        .clone()
+        .or_else(|| key.project.clone())
+        .ok_or_else(|| HandlerError(WireError::new(ErrorCode::BadParams, "name a project")))?;
+    if !reach(s, who, &key, Some(project.clone()), cause).contains(&project) {
+        return Err(refused("the plugin is not on in that project"));
+    }
+    let at = match p.place.unwrap_or(TerminalPlace::Tab) {
+        TerminalPlace::Tab => At::Main(MoveTo::Tab { before: None }),
+        TerminalPlace::Beside { terminal } => {
+            At::Main(MoveTo::Beside { pane: terminal.into(), side: agentloft_protocol::Side::Right })
+        }
+        TerminalPlace::Into { terminal } => {
+            At::Main(MoveTo::Into { target: LayoutItem::Terminal { terminal }, before: None })
+        }
+        TerminalPlace::Overlay { size } => At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } },
+    };
+    let open = crate::state::Open {
+        project,
+        launch: Launch::Agent { agent: p.agent, model: p.model, effort: p.effort },
+        title: None,
+        frame_title: None,
+        at,
+        entry: None,
+        size: None,
+        colours: Default::default(),
+        cwd: None,
+        name: agent_name(p.name)?,
+    };
+    let (terminal, _) = crate::agents::start::open(s.clone(), who, cause, open).await?;
+    let sub = super::host_terminals::outcome(s, &key, terminal)?;
+    Ok(HostTerminalsOpenResult { terminal, sub })
+}
+
 pub fn register(r: &mut Router<State>) {
     r.add::<HostAgentsKinds>(|s, caller, _| {
         host_of(&caller.identity).map_err(HandlerError)?;
@@ -235,46 +278,7 @@ pub fn register(r: &mut Router<State>) {
     // Waits for the adapter (a cold start included); the whole start within its own limit.
     r.add_later::<HostAgentsOpen>(Limit::taking(crate::agents::start::START_CALL.as_secs()), |s, call, p| {
         let s = s.clone();
-        async move {
-            let key = host_of(&call.identity).map_err(HandlerError)?;
-            let project = p
-                .project
-                .clone()
-                .or_else(|| key.project.clone())
-                .ok_or_else(|| HandlerError(WireError::new(ErrorCode::BadParams, "name a project")))?;
-            if !reach(&s, &call.identity, &key, Some(project.clone()), call.cause.as_ref()).contains(&project) {
-                return Err(refused("the plugin is not on in that project"));
-            }
-            let at = match p.place.unwrap_or(TerminalPlace::Tab) {
-                TerminalPlace::Tab => At::Main(MoveTo::Tab { before: None }),
-                TerminalPlace::Beside { terminal } => {
-                    At::Main(MoveTo::Beside { pane: terminal.into(), side: agentloft_protocol::Side::Right })
-                }
-                TerminalPlace::Into { terminal } => {
-                    At::Main(MoveTo::Into { target: LayoutItem::Terminal { terminal }, before: None })
-                }
-                TerminalPlace::Overlay { size } => {
-                    At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } }
-                }
-            };
-            let open = crate::state::Open {
-                project,
-                launch: Launch::Agent { agent: p.agent, model: p.model, effort: p.effort },
-                title: None,
-                frame_title: None,
-                at,
-                entry: None,
-                size: None,
-                colours: Default::default(),
-                cwd: None,
-                name: agent_name(p.name)?,
-            };
-            let (terminal, _) =
-                crate::agents::start::open(s.clone(), &call.identity, call.cause.as_ref(), open).await?;
-            let sub = super::host_terminals::outcome(&s, &key, terminal)?;
-            Ok(HostTerminalsOpenResult { terminal, sub })
-        }
-        .boxed()
+        async move { start_agent(&s, &call.identity, call.cause.as_ref(), p).await }.boxed()
     });
 }
 

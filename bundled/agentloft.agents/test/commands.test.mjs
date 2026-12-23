@@ -46,6 +46,12 @@ function fakeHost({ agents = [], kinds, reply = null, outcome = { outcome: 'deli
       record: async (_p, terminal, { by, depth }) => void state.tabs.push({ terminal, by, depth }),
       of: (_p, terminal) => state.tabs.find((t) => t.terminal === terminal),
     },
+    rooms: {
+      create: async (project, title) => (asked.push(['room', project, title]), 9),
+      invite: async (room, name) => (asked.push(['invite', room, name]), 'aloft room join abc'),
+      list: async () => state.rooms ?? [],
+      open: async (room, agent, { name }) => (asked.push(['openIn', room, agent, name]), state.next++),
+    },
     limits: newLimits(),
     now: () => state.now,
   }
@@ -356,4 +362,41 @@ test('usage', async () => {
   assert.equal(r.code, 1)
   assert.match(r.stdout, /aloft agent list/)
   assert.match((await run(fakeHost(), call(['launch']))).stdout, /no such subcommand: launch/)
+})
+
+const roomOf = (coordinator, more = {}) => ({ id: 9, project: 'p1', title: 'Retries', paused: false, ended: false, members: [{ terminal: 1, name: 'lead', coordinator, unread: 0 }], ...more })
+
+test('room makes one for the calling agent to join, once', async () => {
+  const h = fakeHost({ agents: [agent(1)] })
+  const r = await run(h, call(['room', 'Retries']))
+  assert.equal(r.code, 0, r.stdout)
+  assert.match(r.stdout, /made the room "Retries".*\naloft room join abc\n$/)
+  assert.deepEqual(h.asked.slice(-2), [['room', 'p1', 'Retries'], ['invite', 9, 'lead']])
+  assert.deepEqual(JSON.parse((await run(h, call(['room', 'Retries', '--name', 'boss', '--json']))).stdout), { room: 9, join: 'aloft room join abc' })
+  assert.deepEqual(h.asked.at(-1), ['invite', 9, 'boss'])
+  const made = h.asked.length
+  assert.equal((await run(h, call(['room']))).code, 1)
+  assert.match((await run(h, call(['room', 'x'], shell))).stdout, /an agent makes a room/)
+  h.state.rooms = [roomOf(false)]
+  assert.match((await run(h, call(['room', 'x']))).stdout, /in the room "Retries" already/)
+  h.state.agents = [agent(1, 'waiting', { isolated: true })]
+  assert.match((await run(h, call(['room', 'x']))).stdout, /isolated/)
+  assert.equal(h.asked.slice(made).some((a) => a[0] === 'room'), false)
+})
+
+test('open --room opens into the room the caller coordinates, under the same caps, and says so in the prompt', async () => {
+  const h = fakeHost({ agents: [agent(1)] })
+  const into = ['open', 'codex', '--room', '--name', 'reviewer', '--prompt', 'review it']
+  for (const rooms of [[], [roomOf(false)], [roomOf(true, { ended: true })]]) {
+    h.state.rooms = rooms
+    assert.match((await run(h, call(into))).stdout, /--room is for the coordinator/)
+  }
+  h.state.rooms = [roomOf(true)]
+  assert.match((await run(h, call(['open', 'codex', '--room']))).stdout, /--room needs --name/)
+  const r = await run(h, call(into))
+  assert.equal(r.code, 0, r.stdout)
+  const did = h.asked.filter((a) => ['open', 'openIn', 'send'].includes(a[0]))
+  const text = 'From the agent in tab "Claude":\nYou are "reviewer" in the room "Retries" (aloft room shows it).\nreview it'
+  assert.deepEqual(did, [['openIn', 9, 'codex', 'reviewer'], ['send', 50, text]])
+  assert.equal(h.state.tabs.length, 1, 'it counts as an opened tab')
 })

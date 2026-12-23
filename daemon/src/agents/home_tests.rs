@@ -40,6 +40,7 @@ fn decl(link: &[&str], copy: &[&str]) -> HomeDecl {
         link: link.iter().map(|s| s.to_string()).collect(),
         copy: copy.iter().map(|s| s.to_string()).collect(),
         skills: Some("skills".into()),
+        allows: vec![],
     }
 }
 

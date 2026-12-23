@@ -327,7 +327,8 @@ fn admit<M: Method, S: Lookup>(
             let there = match r {
                 crate::access::Resolved::Project(p)
                 | crate::access::Resolved::Terminal { project: p, .. }
-                | crate::access::Resolved::Page { project: p, .. } => Some(p),
+                | crate::access::Resolved::Page { project: p, .. }
+                | crate::access::Resolved::Room { project: p, .. } => Some(p),
                 crate::access::Resolved::View { project, .. } => project.as_ref(),
                 crate::access::Resolved::None | crate::access::Resolved::Plugin(_) => None,
             };
@@ -637,6 +638,17 @@ mod tests {
             "browser.place" => json!({"page": 1, "place": "tab"}),
             "browser.report" => json!({"page": 1, "loads": 1}),
             "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
+            "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
+            | "room.hide" => json!({"room": 1}),
+            "room.doc" => json!({"room": 1, "path": "shared/a"}),
+            "room.deliver" | "room.remove" => json!({"room": 1, "terminal": 1}),
+            "room.auto" => json!({"room": 1, "terminal": 1, "on": true}),
+            "room.status" | "room.leave" | "room.read" | "room.myDocs" => json!({}),
+            "room.join" => json!({"invite": "x"}),
+            "room.send" => json!({"to": "all", "text": "x"}),
+            "room.confirm" => json!({"seqs": [1]}),
+            "room.get" => json!({"path": "shared/a"}),
+            "room.put" => json!({"path": "shared/a", "text": "x"}),
             "access.approve" => json!({"what": {"kind": "pair"}}),
             "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
             "layout.move" => {

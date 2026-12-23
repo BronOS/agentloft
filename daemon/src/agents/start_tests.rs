@@ -209,6 +209,7 @@ fn rig_as(
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
         pages: d.clone(),
+        rooms: d.clone(),
         plugins,
     };
     let backend = crate::terminal::fake::FakeBackend::new(script);

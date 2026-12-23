@@ -1,0 +1,26 @@
+{
+  "api": 2,
+  "id": "test.rooms",
+  "name": "Test rooms",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Calls ctx.rooms from its command. For agentloft's own tests.",
+  "capabilities": {
+    "protocol": [
+      "agents.open",
+      "rooms"
+    ]
+  },
+  "contributes": {
+    "commands": [
+      {
+        "name": "qa-rooms",
+        "summary": "Call one ctx.rooms method",
+        "usage": "qa-rooms <method> [json arguments, as an array]",
+        "stdin": false
+      }
+    ]
+  }
+}

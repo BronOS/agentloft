@@ -385,6 +385,10 @@ class RoomRule(unittest.TestCase):
             self.assertEqual(check.rule_status(False, asked, facts)[0], "PASS")
         self.assertEqual(check.rule_status(False, False, None)[0], "INFO")
 
+    def test_the_rule_is_the_adapter_s(self):
+        with open(os.path.join(HERE, "../bundled/agentloft.codex/backend/codex.ts"), encoding="utf-8") as f:
+            self.assertIn("'%s\\n'" % check.ROOM_RULE.rstrip("\n"), f.read())
+
     def test_the_stand_in_aloft_probes_the_socket(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as d:
             kit = check.Kit(d)

@@ -10,7 +10,7 @@ use super::{ProjectId, TabInfo, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
-use crate::plugin::{Leaf, PageId, PlacementId, PluginId};
+use crate::plugin::{Leaf, PageId, PlacementId, PluginId, RoomId};
 
 /// A split's or a group's id, minted by the daemon. It lives as long as its node and is never reused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -51,7 +51,7 @@ pub struct Group {
     pub members: Vec<Item>,
 }
 
-/// What a split or a group holds: a terminal's pane, a plugin view's placement, a page, or a split. A pane's identity is its
+/// What a split or a group holds: a terminal's pane, a plugin view's placement, a page, a room, or a split. A pane's identity is its
 /// terminal; a view's, its placement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -59,6 +59,7 @@ pub enum Item {
     Pane { terminal: TerminalId },
     View { placement: PlacementId },
     Page { page: PageId },
+    Room { room: RoomId },
     Split(Split),
 }
 
@@ -69,6 +70,7 @@ impl Item {
             Item::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
             Item::View { placement } => Some(Leaf::View { view: *placement }),
             Item::Page { page } => Some(Leaf::Page { page: *page }),
+            Item::Room { room } => Some(Leaf::Room { room: *room }),
             Item::Split(_) => None,
         }
     }
@@ -80,6 +82,7 @@ impl From<Leaf> for Item {
             Leaf::Terminal(terminal) => Item::Pane { terminal },
             Leaf::View { view } => Item::View { placement: view },
             Leaf::Page { page } => Item::Page { page },
+            Leaf::Room { room } => Item::Room { room },
         }
     }
 }
@@ -91,6 +94,7 @@ pub enum Top {
     Pane { terminal: TerminalId },
     View { placement: PlacementId },
     Page { page: PageId },
+    Room { room: RoomId },
     Split(Split),
     Group(Group),
 }
@@ -102,6 +106,7 @@ impl Top {
             Top::Pane { terminal } => Some(Leaf::Terminal(*terminal)),
             Top::View { placement } => Some(Leaf::View { view: *placement }),
             Top::Page { page } => Some(Leaf::Page { page: *page }),
+            Top::Room { room } => Some(Leaf::Room { room: *room }),
             Top::Split(_) | Top::Group(_) => None,
         }
     }
@@ -113,6 +118,7 @@ impl From<Item> for Top {
             Item::Pane { terminal } => Top::Pane { terminal },
             Item::View { placement } => Top::View { placement },
             Item::Page { page } => Top::Page { page },
+            Item::Room { room } => Top::Room { room },
             Item::Split(split) => Top::Split(split),
         }
     }
@@ -142,6 +148,9 @@ pub enum Docked {
     Page {
         page: PageId,
     },
+    Room {
+        room: RoomId,
+    },
 }
 
 impl Docked {
@@ -155,6 +164,7 @@ impl Docked {
             Docked::Terminal { terminal, .. } => Leaf::Terminal(*terminal),
             Docked::View { placement } => Leaf::View { view: *placement },
             Docked::Page { page } => Leaf::Page { page: *page },
+            Docked::Room { room } => Leaf::Room { room: *room },
         }
     }
 
@@ -162,7 +172,7 @@ impl Docked {
     pub fn entry(&self) -> Option<&EntryId> {
         match self {
             Docked::Terminal { entry, .. } => entry.as_ref(),
-            Docked::View { .. } | Docked::Page { .. } => None,
+            Docked::View { .. } | Docked::Page { .. } | Docked::Room { .. } => None,
         }
     }
 
@@ -172,6 +182,7 @@ impl Docked {
             Leaf::Terminal(terminal) => Docked::Terminal { terminal, entry },
             Leaf::View { view } => Docked::View { placement: view },
             Leaf::Page { page } => Docked::Page { page },
+            Leaf::Room { room } => Docked::Room { room },
         }
     }
 }
@@ -239,6 +250,7 @@ pub enum LayoutItem {
     Terminal { terminal: TerminalId },
     View { placement: PlacementId },
     Page { page: PageId },
+    Room { room: RoomId },
     Node { node: NodeId },
 }
 
@@ -249,6 +261,7 @@ impl LayoutItem {
             LayoutItem::Terminal { terminal } => Some(Leaf::Terminal(*terminal)),
             LayoutItem::View { placement } => Some(Leaf::View { view: *placement }),
             LayoutItem::Page { page } => Some(Leaf::Page { page: *page }),
+            LayoutItem::Room { room } => Some(Leaf::Room { room: *room }),
             LayoutItem::Node { .. } => None,
         }
     }
@@ -260,6 +273,7 @@ impl From<Leaf> for LayoutItem {
             Leaf::Terminal(terminal) => LayoutItem::Terminal { terminal },
             Leaf::View { view } => LayoutItem::View { placement: view },
             Leaf::Page { page } => LayoutItem::Page { page },
+            Leaf::Room { room } => LayoutItem::Room { room },
         }
     }
 }

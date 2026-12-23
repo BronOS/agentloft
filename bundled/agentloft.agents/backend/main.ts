@@ -1,10 +1,10 @@
 // Agents from agents: the `aloft agent` command, so an agent (or the person in their own shell) lists the project's
-// agent tabs, opens a new one, sends it text and waits for its reply. Only the public plugin API: `agents.read`,
-// `agents.open` and `agents.send`; every text goes through core's send gate, and a tab it opens takes the caller's
+// agent tabs, opens a new one, sends it text and waits for its reply, and makes a room for its agents. Only the public
+// plugin API: `agents.read`, `agents.open`, `agents.send` and `rooms`; every text goes through core's send gate, and a tab it opens takes the caller's
 // origin (core sets it from the call). The work is in `commands.js`; this file gives it `ctx`.
 
 import { definePlugin } from 'agentloft:plugin'
-import type { AgentInfo, Ctx, Json, ProjectId, SendHandle, SendOutcome, TerminalId } from 'agentloft:plugin'
+import type { AgentInfo, Ctx, Json, ProjectId, RoomId, SendHandle, SendOutcome, TerminalId } from 'agentloft:plugin'
 import { newLimits, OPENS_A_MINUTE, run } from './commands.js'
 
 /** The store's keys: when this plugin's last text reached each tab, and the tabs it opened with its recent opens. */
@@ -109,6 +109,13 @@ export default definePlugin({
         },
         /** Who opened a tab this plugin opened, and how deep it is; none: not opened this way. */
         of: (_project: ProjectId, terminal: number) => depths[String(terminal)],
+      },
+      rooms: {
+        create: (project: ProjectId, title: string) => ctx.rooms.create({ project, title }),
+        invite: async (room: RoomId, name: string) => (await ctx.rooms.invite(room, { name, coordinator: true })).command,
+        list: (project: ProjectId) => ctx.rooms.list({ project }),
+        open: async (room: RoomId, agent: string, o: { model?: string; effort?: string; name: string }) =>
+          (await ctx.rooms.open(room, { agent, ...o, place: { kind: 'tab' } })).terminal,
       },
       limits: newLimits(),
       now: () => Date.now(),

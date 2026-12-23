@@ -34,6 +34,8 @@ export const SIGN_MAX = 64
 export const USAGE = [
   'aloft agent list [--json]',
   'aloft agent open <agent> [--name <name>] [--model <id>] [--effort <id>] [--prompt <text>] [--json]',
+  'aloft agent room "<title>" [--name <name>] [--json]     (makes a room for you to join as its coordinator)',
+  'aloft agent open <agent> --room --name <name> ...       (the new agent is a member of your room)',
   'aloft --stdin agent open <agent> ...     (the prompt is read from stdin)',
   'aloft agent send [--json] <tab> <text...>      (options before the tab; quote the text)',
   'aloft --stdin agent send <tab>           (the text is read from stdin)',
@@ -49,10 +51,10 @@ export function newLimits() {
 }
 
 /**
- * `--name value` options and the words left, from `argv`; `--json` alone takes no value. `--` ends the options;
+ * `--name value` options and the words left, from `argv`; `--json` and `flags` take no value. `--` ends the options;
  * with `leading`, so does the first word (a text after it is the text, whatever it holds).
  */
-export function parse(argv, valued, { leading = false } = {}) {
+export function parse(argv, valued, { leading = false, flags = [] } = {}) {
   const words = []
   const opts = {}
   for (let i = 0; i < argv.length; i++) {
@@ -64,9 +66,9 @@ export function parse(argv, valued, { leading = false } = {}) {
     if (a.startsWith('--') && a.length > 2) {
       const eq = a.indexOf('=')
       const name = eq < 0 ? a.slice(2) : a.slice(2, eq)
-      if (name === 'json') {
-        if (eq >= 0) throw new Refusal('--json takes no value')
-        opts.json = true
+      if (name === 'json' || flags.includes(name)) {
+        if (eq >= 0) throw new Refusal(`--${name} takes no value`)
+        opts[name] = true
       } else if (!valued.includes(name)) throw new Refusal(`unknown option --${name}\n\n${USAGE}`)
       else if (eq >= 0) opts[name] = a.slice(eq + 1)
       else if (i + 1 < argv.length) opts[name] = argv[++i]
@@ -94,7 +96,9 @@ const missing = (terminal) => new Refusal(`no agent in tab #${terminal} of this 
  * The command. `host` is `{ list(project), kinds(), open(project, agent, { model, effort, name }) -> terminal,
  * send(terminal, text) -> { id }, outcome(id, ms) -> outcome | null, latestReply(terminal), watch(project, handler) ->
  * dispose, delivered(terminal) -> ms | undefined, opened: { count(project, listed), allow(project, now),
- * record(project, terminal, { by, depth }), of(project, terminal) -> { by, depth } | undefined }, limits, now() }`;
+ * record(project, terminal, { by, depth }), of(project, terminal) -> { by, depth } | undefined }, rooms: {
+ * create(project, title) -> room, invite(room, name) -> command, list(project), open(room, agent, { model, effort,
+ * name }) -> terminal }, limits, now() }`;
  * `call` is `{ argv, stdin, from }`. Answers `{ stdout, code }`.
  */
 export async function run(host, call) {
@@ -121,7 +125,9 @@ function work(host, { argv, stdin, from }) {
     case 'list':
       return list(host, caller, parse(rest, []))
     case 'open':
-      return open(host, caller, parse(rest, ['name', 'model', 'effort', 'prompt']), piped)
+      return open(host, caller, parse(rest, ['name', 'model', 'effort', 'prompt'], { flags: ['room'] }), piped)
+    case 'room':
+      return room(host, caller, parse(rest, ['name']))
     case 'send':
       return send(host, caller, parse(rest, [], { leading: true }), piped)
     case 'wait':
@@ -196,6 +202,29 @@ const tabName = (a) => Array.from(oneLine(a.title ?? a.name ?? a.label)).slice(0
  */
 const signed = (self, text) => (self === undefined ? text : `From the agent in tab "${tabName(self)}":\n${text}`)
 
+/** The name of the agent that makes a room, unless it gives one. */
+const LEAD = 'lead'
+
+/** Makes a room; the caller joins it itself, as its coordinator, with the command this prints. */
+async function room(host, caller, { words, opts }) {
+  const title = words.join(' ')
+  if (title.trim() === '') throw new Refusal(`give the room a title: aloft agent room "<title>"\n\n${USAGE}`)
+  if (caller.me === undefined) throw new Refusal('an agent makes a room and coordinates it: ask one of yours to')
+  await mayDrive(host, caller)
+  const inOne = (await host.rooms.list(caller.project)).find((r) => !r.ended && r.members.some((m) => m.terminal === caller.me))
+  if (inOne) throw new Refusal(`you are in the room "${oneLine(inOne.title)}" already: aloft room leave first`)
+  const id = await host.rooms.create(caller.project, title)
+  const command = await host.rooms.invite(id, opts.name ?? LEAD)
+  return out(opts.json, { room: id, join: command }, `made the room "${oneLine(title)}"; join it now as its coordinator:\n${command}`)
+}
+
+/** The room an agent opens others into: the one it coordinates. */
+async function coordinated(host, caller) {
+  const mine = (await host.rooms.list(caller.project)).find((r) => !r.ended && r.members.some((m) => m.terminal === caller.me && m.coordinator))
+  if (!mine) throw new Refusal('--room is for the coordinator of a room made with aloft agent room "<title>", once it has joined')
+  return mine
+}
+
 async function open(host, caller, { words, opts }, piped) {
   const { project } = caller
   const [agent, ...extra] = words
@@ -204,6 +233,8 @@ async function open(host, caller, { words, opts }, piped) {
   if (opts.prompt !== undefined && piped !== null) throw new Refusal('give the prompt once: --prompt or stdin, not both')
   const prompt = opts.prompt ?? piped ?? undefined
   const self = await mayDrive(host, caller)
+  if (opts.room && opts.name === undefined) throw new Refusal('--room needs --name <name>: its name in the room')
+  const into = opts.room ? await coordinated(host, caller) : undefined
   const depth = caller.me === undefined ? 0 : (host.opened.of(project, caller.me)?.depth ?? 0)
   if (depth >= MAX_DEPTH) {
     throw new Refusal(`an agent opened by an agent opened by an agent opens no more agents (at most ${MAX_DEPTH} levels)`)
@@ -228,13 +259,15 @@ async function open(host, caller, { words, opts }, piped) {
   host.limits.opening.set(project, (host.limits.opening.get(project) ?? 0) + 1)
   let terminal
   try {
-    terminal = await host.open(project, agent, { model: opts.model, effort: opts.effort, name: opts.name })
+    const how = { model: opts.model, effort: opts.effort, name: opts.name }
+    terminal = into ? await host.rooms.open(into.id, agent, how) : await host.open(project, agent, how)
     // A tab the person opens is level 0, as one from the + menu; an agent's is one deeper than its opener.
     await host.opened.record(project, terminal, { by: caller.me ?? null, depth: caller.me === undefined ? 0 : depth + 1 })
   } finally {
     host.limits.opening.set(project, (host.limits.opening.get(project) ?? 1) - 1)
   }
-  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(self, prompt)) : undefined
+  const told = into ? `You are "${opts.name}" in the room "${oneLine(into.title)}" (aloft room shows it).\n${prompt}` : prompt
+  const sent = prompt !== undefined && prompt.trim() !== '' ? await host.send(terminal, signed(self, told)) : undefined
   // A prompt the gate refuses is refused at once: say so, as nothing will be typed.
   const outcome = sent ? await host.outcome(sent.id, PROMPT_CHECK_MS) : null
   if (outcome && outcome.outcome !== 'delivered') {

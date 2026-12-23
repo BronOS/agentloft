@@ -91,6 +91,7 @@ async fn the_backend_cannot_read_home_auth() {
         link: vec!["~/.tool/auth.json".into()],
         copy: vec!["~/.tool/config.toml".into()],
         skills: None,
+        allows: vec![],
     };
     let files = [HomeFile { name: "notes.txt".into(), text: "home-secret".into() }];
     let adapter = PluginId("a.tool".into());

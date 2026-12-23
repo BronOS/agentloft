@@ -58,6 +58,7 @@ function snapshot(seq: number): StateSnapshot {
     plugins: [],
     views: [],
     pages: [],
+    rooms: [],
     actions: [],
   }
 }

@@ -83,6 +83,7 @@ fn target_name(target: &Target) -> String {
         Target::Plugin(p) => format!("plugin {}", p.0),
         Target::View(v) => format!("view {}", v.0),
         Target::Page(p) => format!("page {}", p.0),
+        Target::Room(r) => format!("room {}", r.0),
     }
 }
 

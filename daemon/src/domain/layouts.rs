@@ -84,12 +84,12 @@ pub(crate) fn place_in(l: Option<&Layout>, terminal: TerminalId) -> Place {
 pub(crate) fn has_node(l: &Layout, node: &NodeId) -> bool {
     fn item(i: &Item, node: &NodeId) -> bool {
         match i {
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } => false,
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => false,
             Item::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         }
     }
     l.main.iter().any(|t| match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
         Top::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         Top::Group(g) => &g.id == node || g.members.iter().any(|m| item(m, node)),
     })

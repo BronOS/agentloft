@@ -35,7 +35,10 @@
         "copy": [
           "~/.codex/config.toml"
         ],
-        "skills": "skills"
+        "skills": "skills",
+        "allows": [
+          "aloft room"
+        ]
       }
     }
   }

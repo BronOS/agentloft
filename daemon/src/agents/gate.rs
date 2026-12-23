@@ -442,6 +442,10 @@ pub trait GatePorts: Send + Sync {
     fn sends_per_minute(&self) -> u32 {
         SENDS_PER_MINUTE
     }
+    /// A room's line went in, or was dropped (not because the agent ended).
+    fn room_line(&self, _id: TerminalId, _typed: bool) {}
+    /// The agent's first report of a run: its room's line may wait for it.
+    fn room_sync(&self, _id: TerminalId) {}
     /// Whether a plugin's backend may send to an agent of `project` now: on there, with the right.
     fn may_send(&self, key: &HostKey, project: &ProjectId) -> bool;
     fn now(&self) -> Instant;
@@ -598,6 +602,8 @@ enum Effect {
     Watch(TerminalId, u32, u64),
     Touch(TerminalId),
     Tick(TerminalId),
+    /// A new run: the room's line, if one should wait here, is queued for it.
+    RoomSync(TerminalId),
     /// An id minted for a view's popover went unsent: its placement's plugin hears it dropped, `cancelled`.
     Unsent(Minted),
 }
@@ -720,7 +726,7 @@ impl Gate {
             };
             let over = match &origin {
                 SendOrigin::Plugin(key) => !core.count(&key.plugin, now, cap),
-                SendOrigin::Person { .. } => false,
+                SendOrigin::Person { .. } | SendOrigin::Room => false,
             };
             let refused = if over {
                 Some(SendRefusal::Limited)
@@ -785,6 +791,56 @@ impl Gate {
             })),
         };
         Ok((sent, then))
+    }
+
+    /// Puts a room's line in the tab's queue, or gives the one waiting there this text: at most one waits. It counts
+    /// against no sender's cap. True when it waits; the caller then calls [`Gate::try_deliver`]. No agent there: not
+    /// queued (its next run asks for it).
+    pub fn tell(&self, id: TerminalId, text: String) -> bool {
+        let Some(ports) = self.ports() else { return false };
+        let Some(run) = ports.agent(id).map(|a| a.run) else { return false };
+        let (send, tab) = {
+            let mut core = lock(&self.inner.core);
+            (core.mint(), core.tab(id))
+        };
+        let mut effects = Vec::new();
+        {
+            let mut t = lock(&tab);
+            if let Some(w) = t.queue.iter_mut().find(|w| w.origin == SendOrigin::Room) {
+                (w.text, w.run) = (text, run);
+                return true;
+            }
+            let origin = SendOrigin::Room;
+            t.queue.push_back(Waiting { id: send, run, text, typed: None, origin, placement: None, view: None });
+            self.set_count(id, t.queue.len());
+            effects.push(Effect::Touch(id));
+            if !std::mem::replace(&mut t.ticking, true) {
+                effects.push(Effect::Tick(id));
+            }
+        }
+        self.run(&ports, effects);
+        // Its program ended meanwhile, after its end emptied the queue.
+        if ports.agent(id).is_none() {
+            self.untell(id);
+            self.forget_unheard(id);
+            return false;
+        }
+        true
+    }
+
+    /// Takes a room's line back, unsaid.
+    pub fn untell(&self, id: TerminalId) {
+        let Some(tab) = self.tab(id) else { return };
+        let gone = {
+            let mut t = lock(&tab);
+            let before = t.queue.len();
+            t.queue.retain(|w| w.origin != SendOrigin::Room);
+            self.set_count(id, t.queue.len());
+            t.queue.len() < before
+        };
+        if gone && let Some(ports) = self.ports() {
+            self.run(&ports, vec![Effect::Touch(id)]);
+        }
     }
 
     /// The view's backend answered with a minted id's text: the id may now be spent, and only by a send carrying the
@@ -855,6 +911,7 @@ impl Gate {
                     effects.push(Effect::Touch(id));
                 }
                 (t.run, t.armed, t.busy_seen, t.turns, t.waiting_at) = (run, true, false, Turns::default(), None);
+                effects.push(Effect::RoomSync(id));
                 if t.stalled.take().is_some() {
                     self.set_stalled(id, false);
                     effects.push(Effect::Touch(id));
@@ -1215,6 +1272,7 @@ impl Gate {
             .map(|(send, origin, preview)| {
                 let from = match origin {
                     SendOrigin::Person { .. } => QueuedFrom::You,
+                    SendOrigin::Room => QueuedFrom::Room,
                     SendOrigin::Plugin(key) => QueuedFrom::Plugin { name: name(&key.plugin), plugin: key.plugin },
                 };
                 QueuedSend { send, from, preview }
@@ -1238,6 +1296,9 @@ impl Gate {
                 Effect::Outcome { terminal, send, outcome, reason } => {
                     let Waiting { id, origin, placement, view, .. } = send;
                     match origin {
+                        // An agent that ended is told once it runs again.
+                        SendOrigin::Room if reason == Some(SendReason::Dropped(DropReason::Closed)) => {}
+                        SendOrigin::Room => ports.room_line(terminal, outcome == SendOutcomeKind::Delivered),
                         SendOrigin::Person { conn } => {
                             ports.to_person(conn, AgentsOutcomeData { send: id.clone(), terminal, outcome, reason });
                             if let Some((key, view)) = view {
@@ -1277,6 +1338,7 @@ impl Gate {
                 }
                 Effect::Touch(id) => ports.touch(id),
                 Effect::Tick(id) => self.tick(ports, id),
+                Effect::RoomSync(id) => ports.room_sync(id),
                 Effect::Unsent(m) => {
                     if let Some((key, view)) = ports.view_of(m.placement) {
                         let data = SendOutcomeData {

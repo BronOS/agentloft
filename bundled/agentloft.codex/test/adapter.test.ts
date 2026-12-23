@@ -161,11 +161,11 @@ Deno.test("launch: the argv, no token through config, and the home's files keyed
   const l = await a.launch(INPUT);
   eq(l.argv, ["codex", "--no-daemon", "--model", "gpt-6.2-sol", "--config", "model_reasoning_effort=high"]);
   eq([l.env, l.sessionId], [undefined, undefined], "Codex names its own session; no env carries the token");
-  eq(l.homeFiles?.map((f) => f.name), ["hooks.json", "config.toml"]);
+  eq(l.homeFiles?.map((f) => f.name), ["hooks.json", "config.toml", "rules/agentloft.rules"]);
   eq(l.homeFiles?.[1].text.includes('[hooks.state."' + HOME + '/hooks.json:stop:0:0"]'), true);
   const r = await a.resume({ ...INPUT, sessionId: "019a-uuid" });
   eq(r.argv, ["codex", "resume", "--no-daemon", "019a-uuid"]);
-  eq(r.homeFiles?.map((f) => f.name), ["hooks.json", "config.toml"], "a resume's home is made again");
+  eq(r.homeFiles?.map((f) => f.name), l.homeFiles?.map((f) => f.name), "a resume's home is made again");
   eq([l.quietUntilPrompt, r.quietUntilPrompt], [true, true], "Codex runs no hook before its first prompt");
   eq(await a.trusted("/work/app"), false);
 });
@@ -305,6 +305,7 @@ Deno.test("the manifest: the home, and a dollar refused", () => {
     link: ["~/.codex/auth.json", "~/.codex/plugins"],
     copy: ["~/.codex/config.toml"],
     skills: "skills",
+    allows: ["aloft room"],
   });
   eq(m.contributes.agent.refuses, ["$"], "a skill mention");
   eq([m.contributes.agent.isolated, m.contributes.agent.replies, m.capabilities.run], [true, true, ["codex"]]);

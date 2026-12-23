@@ -68,13 +68,18 @@ pub struct BlobRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct PageId(pub u32);
 
-/// A leaf of a project's layout: a terminal's pane, a view's placement, or a Browser page.
+/// A room's id, minted by the daemon and never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+pub struct RoomId(pub u32);
+
+/// A leaf of a project's layout: a terminal's pane, a view's placement, a Browser page, or a room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Leaf {
     Terminal(TerminalId),
     View { view: PlacementId },
     Page { page: PageId },
+    Room { room: RoomId },
 }
 
 impl From<TerminalId> for Leaf {
@@ -95,11 +100,17 @@ impl From<PageId> for Leaf {
     }
 }
 
+impl From<RoomId> for Leaf {
+    fn from(room: RoomId) -> Leaf {
+        Leaf::Room { room }
+    }
+}
+
 impl Leaf {
     pub fn terminal(self) -> Option<TerminalId> {
         match self {
             Leaf::Terminal(t) => Some(t),
-            Leaf::View { .. } | Leaf::Page { .. } => None,
+            Leaf::View { .. } | Leaf::Page { .. } | Leaf::Room { .. } => None,
         }
     }
 }

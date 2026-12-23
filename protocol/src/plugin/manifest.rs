@@ -156,17 +156,12 @@ pub enum ProtocolRight {
     AgentsOpen,
     #[serde(rename = "agents.send")]
     AgentsSend,
-    /// Reserved for rooms.
+    /// Make rooms, where agents message each other and share documents.
     #[serde(rename = "rooms")]
     Rooms,
 }
 
 impl ProtocolRight {
-    /// The rights a later step owns: refused in a manifest today.
-    pub fn reserved(self) -> bool {
-        matches!(self, ProtocolRight::Rooms)
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             ProtocolRight::Notify => "notify",
@@ -393,6 +388,27 @@ pub struct HomeDecl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub skills: Option<String>,
+    /// The commands the adapter's files let its agent run without asking, outside the agent's own sandbox: said to the
+    /// person before they approve the plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<HomeAllow>>")]
+    pub allows: Vec<HomeAllow>,
+}
+
+/// A command an agent's CLI may be told to run without asking. A closed list: `aloft room` reaches only the agent's own
+/// room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+pub enum HomeAllow {
+    #[serde(rename = "aloft room")]
+    AloftRoom,
+}
+
+impl HomeAllow {
+    pub fn command(self) -> &'static str {
+        match self {
+            HomeAllow::AloftRoom => "aloft room",
+        }
+    }
 }
 
 /// A folder holding `SKILL.md`, installed for agents by their adapters.

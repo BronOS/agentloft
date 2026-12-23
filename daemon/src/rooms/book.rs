@@ -59,6 +59,11 @@ impl Member {
         &self.unread
     }
 
+    /// Whether its line waits in the gate.
+    pub fn waits(&self) -> bool {
+        self.line == Line::Queued
+    }
+
     /// It was told of everything unread, and has not read it.
     pub fn told(&self) -> bool {
         self.line == Line::Typed && !self.unread.is_empty()
@@ -72,6 +77,14 @@ pub enum Do {
     Tell { terminal: TerminalId, unread: usize },
     /// Take the waiting line back.
     Withdraw { terminal: TerminalId },
+}
+
+impl Do {
+    pub fn terminal(&self) -> TerminalId {
+        match self {
+            Do::Tell { terminal, .. } | Do::Withdraw { terminal } => *terminal,
+        }
+    }
 }
 
 /// Why a message did not reach a member's queue.

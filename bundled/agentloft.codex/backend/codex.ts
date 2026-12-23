@@ -157,8 +157,15 @@ function sorted(v: unknown): unknown {
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 /**
- * The home's files: hooks.json, and one trust table a hook, which core merges into the copied config.toml (or makes
- * it, when isolated). Nothing else: no project trust, no token.
+ * Codex's own rule that lets its agent run `aloft room ...` without asking, outside the sandbox that keeps it from the
+ * daemon's socket. Only that command: `aloft agent` and `aloft browser` start programs and open addresses, which Codex
+ * asks about. `scripts/check-agent-clis` checks this line against the real CLI.
+ */
+export const ROOM_RULE = 'prefix_rule(pattern=["aloft", "room"], decision="allow", justification="agentloft rooms")\n';
+
+/**
+ * The home's files: hooks.json, one trust table a hook, which core merges into the copied config.toml (or makes
+ * it, when isolated), and the rule for rooms, never for an isolated agent. No project trust, no token.
  */
 export async function homeFiles(input: LaunchInput): Promise<HomeFile[]> {
   if (!input.home) return [];
@@ -171,7 +178,9 @@ export async function homeFiles(input: LaunchInput): Promise<HomeFile[]> {
         tomlStr(await trustHash(doc, event)),
     );
   }
-  return [{ name: "hooks.json", text: hooks }, { name: "config.toml", text: tables.join("\n\n") + "\n" }];
+  const files = [{ name: "hooks.json", text: hooks }, { name: "config.toml", text: tables.join("\n\n") + "\n" }];
+  if (!input.isolated) files.push({ name: "rules/agentloft.rules", text: ROOM_RULE });
+  return files;
 }
 
 type Payload = Record<string, unknown>;

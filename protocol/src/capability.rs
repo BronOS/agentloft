@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::methods::{LayoutItem, ProjectId, TerminalId};
-use crate::plugin::{PageId, PlacementId, PluginId};
+use crate::plugin::{PageId, PlacementId, PluginId, RoomId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -50,6 +50,13 @@ pub enum Capability {
     BrowserUse,
     /// The folders outside a project its pages may show. The owner's.
     BrowserFolders,
+    /// See a project's rooms, their messages and documents. The owner's.
+    RoomRead,
+    /// Pause, resume, end and delete a room, remove a member, turn its automatic delivery off, show it. The person's,
+    /// from a window: not even the local shell, which an agent's own program can reach.
+    RoomManage,
+    /// An agent's own room: join, leave, send, read, its documents. An unbound agent; nobody else.
+    RoomUse,
     /// Stop the daemon and every program it runs.
     DaemonStop,
     /// List the folders on the daemon's machine, to complete a project's folder as the person types it. The owner's.
@@ -105,11 +112,13 @@ pub enum Capability {
     HostAgentsOpen,
     /// A plugin's backend sending text to an agent through the send gate; never for a guest's cause.
     HostAgentsSend,
+    /// A plugin's backend making rooms and working in its own; never for a guest's cause.
+    HostRooms,
 }
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 47] = [
+    pub const ALL: [Capability; 51] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -130,6 +139,9 @@ impl Capability {
         Capability::BrowserEdit,
         Capability::BrowserUse,
         Capability::BrowserFolders,
+        Capability::RoomRead,
+        Capability::RoomManage,
+        Capability::RoomUse,
         Capability::DaemonStop,
         Capability::FoldersRead,
         Capability::PluginRead,
@@ -157,6 +169,7 @@ impl Capability {
         Capability::HostAgentsRead,
         Capability::HostAgentsOpen,
         Capability::HostAgentsSend,
+        Capability::HostRooms,
     ];
 
     /// The name used in the generated capability table and in `access.log`.
@@ -182,6 +195,9 @@ impl Capability {
             Capability::BrowserEdit => "browser.edit",
             Capability::BrowserUse => "browser.use",
             Capability::BrowserFolders => "browser.folders",
+            Capability::RoomRead => "room.read",
+            Capability::RoomManage => "room.manage",
+            Capability::RoomUse => "room.use",
             Capability::DaemonStop => "daemon.stop",
             Capability::FoldersRead => "folders.read",
             Capability::PluginRead => "plugin.read",
@@ -209,6 +225,7 @@ impl Capability {
             Capability::HostAgentsRead => "host.agents.read",
             Capability::HostAgentsOpen => "host.agents.open",
             Capability::HostAgentsSend => "host.agents.send",
+            Capability::HostRooms => "host.rooms",
         }
     }
 }
@@ -233,4 +250,6 @@ pub enum Target {
     View(PlacementId),
     /// The method acts on one Browser page; the daemon looks up its project and who opened it.
     Page(PageId),
+    /// The method acts on one room; the daemon looks up its project.
+    Room(RoomId),
 }

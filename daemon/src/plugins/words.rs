@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use agentloft_protocol::{Access, CoreIcon, Manifest, Permission, ProtocolRight, WordPart};
+use agentloft_protocol::{Access, CoreIcon, HomeAllow, Manifest, Permission, ProtocolRight, WordPart};
 
 /// One part of a line: plain text, or a name drawn as code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +72,8 @@ pub struct Caps {
     /// The person's files its agents' home links (the agent reads and changes the person's own) and copies (read).
     pub linked: Vec<String>,
     pub copied: Vec<String>,
+    /// The commands its files let its agents run without asking.
+    pub allows: Vec<HomeAllow>,
 }
 
 const SETTING: &str = "$setting:";
@@ -125,8 +127,9 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
         ProtocolRight::AgentsSend => {
             ("warn", vec![t("Type instructions into your agents, which act on them as if you asked")])
         }
-        // Reserved for a later step: a manifest asking for it is refused today, but the words exist.
-        ProtocolRight::Rooms => ("link", vec![t("Join your agents' rooms")]),
+        ProtocolRight::Rooms => {
+            ("link", vec![t("Make rooms where your agents message each other and share documents")])
+        }
     }
 }
 
@@ -167,6 +170,15 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             "files",
             text,
             None,
+        ));
+    }
+    for allow in &caps.allows {
+        out.push(line(
+            format!("allow:{}", allow.command()),
+            Tone::Run,
+            "warn",
+            vec![t("Lets its agents run "), c(allow.command()), t(" without asking you, outside their own sandbox")],
+            Some("With it an agent messages the agents in its room, and can send them any file you can read."),
         ));
     }
     if caps.protocol.contains(&ProtocolRight::TerminalsOpen) {
@@ -348,6 +360,7 @@ pub fn caps(m: &Manifest) -> Caps {
         adapter: m.contributes.agent.is_some(),
         linked: home.map(|h| h.link.clone()).unwrap_or_default(),
         copied: home.map(|h| h.copy.clone()).unwrap_or_default(),
+        allows: home.map(|h| h.allows.clone()).unwrap_or_default(),
     }
 }
 
@@ -623,6 +636,7 @@ mod tests {
             adapter: false,
             linked: vec![],
             copied: vec![],
+            allows: vec![],
         }
     }
 
@@ -928,6 +942,13 @@ mod scope_tests {
             render(&lines(&caps(&adapter(&["cli"], &[], &[])))),
             ["Run Starts `cli` as you, with settings it chooses"]
         );
+        // A command its files allow without a question is said, and an update that adds it asks.
+        let mut allows = adapter(&["cli"], &[], &[]);
+        allows.contributes.agent.as_mut().unwrap().home.as_mut().unwrap().allows = vec![HomeAllow::AloftRoom];
+        let said = "Run Lets its agents run `aloft room` without asking you, outside their own sandbox";
+        assert_eq!(render(&lines(&caps(&allows)))[1], said);
+        let fresh = widening_lines(&caps(&adapter(&["cli"], &[], &[])), &caps(&allows));
+        assert_eq!(render(&fresh), [said.replacen("Run", "Run new", 1)]);
         // A program the person picks in its settings: still started by the adapter, with settings it chooses.
         assert_eq!(
             render(&lines(&caps(&adapter(&["$setting:agent"], &[], &[])))),

@@ -25,6 +25,86 @@ export type AgentsListResult = { agents: Array<AgentInfo>, };
 
 export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
 
+export type RoomPause = "person" | "limit" | "restart";
+
+export type RoomWait = "told" | "off";
+
+export type RoomMember = { terminal: TerminalId, name: string, coordinator: boolean, 
+/**
+ * Messages it has not read.
+ */
+unread: number, 
+/**
+ * "Deliver automatically".
+ */
+auto: boolean, wait?: RoomWait, };
+
+export type RoomInfo = { id: RoomId, project: ProjectId, title: string, 
+/**
+ * The plugin that made it.
+ */
+plugin: PluginId, paused?: RoomPause, ended: boolean, 
+/**
+ * In the order they joined.
+ */
+members: Array<RoomMember>, 
+/**
+ * The number of its latest message: a window fetches those after the last it has.
+ */
+last: number, 
+/**
+ * Grows with each change to its documents.
+ */
+docs: number, };
+
+export type RoomParty = { "kind": "member", name: string, } | { "kind": "all" } | { "kind": "plugin" } | { "kind": "system" };
+
+export type RoomMessage = { 
+/**
+ * Its number in the room, from 1.
+ */
+seq: number, from: RoomParty, to: RoomParty, text: string, 
+/**
+ * Milliseconds since 1970.
+ */
+at: number, };
+
+export type RoomDoc = { path: string, bytes: number, };
+
+export type RoomParams = { room: RoomId, };
+
+export type RoomMessagesParams = { room: RoomId, 
+/**
+ * Only messages numbered above this. Absent: the latest ones.
+ */
+after?: number, 
+/**
+ * Only messages numbered below this, for scrolling back.
+ */
+before?: number, };
+
+export type RoomMessagesResult = { 
+/**
+ * Oldest first, at most 100.
+ */
+messages: Array<RoomMessage>, 
+/**
+ * There are more on the side asked for.
+ */
+more: boolean, };
+
+export type RoomDocsResult = { docs: Array<RoomDoc>, };
+
+export type RoomDocParams = { room: RoomId, path: string, };
+
+export type RoomDocResult = { text: string, };
+
+export type RoomSent = "sent" | "held" | "full";
+
+export type RoomSentTo = { name: string, sent: RoomSent, };
+
+export type RoomSendResult = { to: Array<RoomSentTo>, };
+
 export type AgentId = string;
 
 export type Choice = { id: string, label: string, };
@@ -86,6 +166,8 @@ export type AgentsSendResult = { send: SendId, };
 export type PluginId = string;
 
 export type PlacementId = number;
+
+export type RoomId = number;
 
 export type InstanceId = number;
 
@@ -318,7 +400,14 @@ copy?: Array<string>,
 /**
  * One folder name in the home that core fills with the skill folders.
  */
-skills?: string, };
+skills?: string, 
+/**
+ * The commands the adapter's files let its agent run without asking, outside the agent's own sandbox: said to the
+ * person before they approve the plugin.
+ */
+allows?: Array<HomeAllow>, };
+
+export type HomeAllow = "aloft room";
 
 export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, 
 /**
@@ -463,6 +552,48 @@ export type HostAgentsLatestReplyResult = {
  * Absent: no reply yet, no session, or the adapter keeps none.
  */
 reply: LatestReply | null, };
+
+export type HostRoomsCreateParams = { project?: ProjectId, 
+/**
+ * One line of plain text, at most 80 characters.
+ */
+title: string, };
+
+export type HostRoomsCreateResult = { room: RoomId, };
+
+export type HostRoomsListParams = { project?: ProjectId, };
+
+export type HostRoomsListResult = { rooms: Array<RoomInfo>, };
+
+export type HostRoomsOpenParams = { room: RoomId, agent: AgentId, 
+/**
+ * The member's name, and the agent's.
+ */
+name: string, coordinator?: boolean, model?: string, effort?: string, place?: TerminalPlace, };
+
+export type HostRoomsInviteParams = { room: RoomId, 
+/**
+ * The name the member will have.
+ */
+name: string, coordinator?: boolean, };
+
+export type HostRoomsInviteResult = { 
+/**
+ * What `aloft room join` takes: once, within ten minutes, in the tab that joins.
+ */
+invite: string, };
+
+export type HostRoomsSendParams = { room: RoomId, 
+/**
+ * A member's name, or `all`.
+ */
+to: string, text: string, };
+
+export type HostRoomsPutDocParams = { room: RoomId, 
+/**
+ * Under `shared/`: a member's own area is that member's.
+ */
+path: string, text: string, };
 
 export type SettingsDecl = { fields: Array<Field>, };
 
@@ -1071,6 +1202,28 @@ export type HostMethods = {
   "host.agents.cancel": { params: HostAgentsCancelParams; result: Empty };
   /** An agent's latest reply, from its adapter. */
   "host.agents.latestReply": { params: HostAgentsLatestReplyParams; result: HostAgentsLatestReplyResult };
+  /** Make a room in a project. Nobody is in it yet. */
+  "host.rooms.create": { params: HostRoomsCreateParams; result: HostRoomsCreateResult };
+  /** The plugin's own rooms, ended ones included. */
+  "host.rooms.list": { params: HostRoomsListParams; result: HostRoomsListResult };
+  /** Start an agent as a member of a room. Also needs `agents.open`. */
+  "host.rooms.open": { params: HostRoomsOpenParams; result: HostTerminalsOpenResult };
+  /** An invite for an agent that runs already: it joins by itself. */
+  "host.rooms.invite": { params: HostRoomsInviteParams; result: HostRoomsInviteResult };
+  /** Send a message as the plugin. */
+  "host.rooms.send": { params: HostRoomsSendParams; result: RoomSendResult };
+  /** A room's messages, oldest first, at most 100 a call. */
+  "host.rooms.log": { params: RoomMessagesParams; result: RoomMessagesResult };
+  /** Every document of a room. */
+  "host.rooms.docs": { params: RoomParams; result: RoomDocsResult };
+  /** One document of a room. */
+  "host.rooms.doc": { params: RoomDocParams; result: RoomDocResult };
+  /** Write a shared document of a room. */
+  "host.rooms.putDoc": { params: HostRoomsPutDocParams; result: Empty };
+  /** End a room. It can still be read. */
+  "host.rooms.end": { params: RoomParams; result: Empty };
+  /** Delete an ended room with its messages and documents. */
+  "host.rooms.delete": { params: RoomParams; result: Empty };
   /** Open an http(s) address in the person's browser, on one client. */
   "host.links.open": { params: HostLinksOpenParams; result: Empty };
   /** The backend's first call: who it is and where. */

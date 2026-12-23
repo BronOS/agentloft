@@ -399,9 +399,24 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.actions.update')[0]!.params, { action: 'save', state: { busy: true, badge: '2' } })
   })
 
-  it('reserved_namespaces_are_unavailable', T, async () => {
-    const { ctx } = setup()
-    await rejectsWith((ctx.rooms as Record<string, () => Promise<unknown>>)['join']!(), 'unavailable', 'reserved')
+  it('rooms reach the daemon by the room, and members come from the list', T, async () => {
+    const { rpc, ctx } = setup()
+    rpc.answer('host.rooms.create', { room: 3 })
+    const room = await ctx.rooms.create({ title: 'Retries' })
+    assert.equal(room, 3)
+    const member = { terminal: 7, name: 'lead', coordinator: true, unread: 2, auto: true, wait: 'told' }
+    const info = { id: 3, project: 'p', title: 'Retries', plugin: 'x', paused: 'limit', ended: false, members: [member], last: 4, docs: 0 }
+    rpc.answer('host.rooms.list', { rooms: [info] })
+    const seen = { terminal: 7, name: 'lead', coordinator: true, unread: 2 }
+    assert.deepEqual(await ctx.rooms.list(), [{ id: 3, project: 'p', title: 'Retries', paused: true, ended: false, members: [seen] }])
+    assert.deepEqual(await ctx.rooms.members(room), [seen])
+    await rejectsWith(ctx.rooms.members(9 as typeof room), 'badParams')
+    rpc.answer('host.rooms.invite', { invite: 'abc' })
+    assert.deepEqual(await ctx.rooms.invite(room, { name: 'lead', coordinator: true }), { invite: 'abc', command: 'aloft room join abc' })
+    rpc.answer('host.rooms.doc', { text: 'plan' })
+    assert.equal(await ctx.rooms.docs(room).get('shared/plan.md'), 'plan')
+    assert.deepEqual(rpc.of('host.rooms.doc')[0]!.params, { room: 3, path: 'shared/plan.md' })
+    await rejectsWith(ctx.rooms.send(room, 'all', 5 as unknown as string), 'badParams')
   })
 
   it('errors and deadlines', T, async () => {

@@ -63,6 +63,7 @@ pub fn defaults() -> Settings {
         overlay_size: 90,
         browser_place: agentloft_protocol::PagePlace::Panel,
         browser_home: String::new(),
+        room_pause_after: Some(100),
         key_preset: KeyPreset { mac: Preset::Cmd, other: Preset::Ctrl },
         when_app_quits: WhenAppQuits::Keep,
         plugin_index: PLUGIN_INDEX.into(),
@@ -210,6 +211,7 @@ fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
         ("overlaySize", v(&s.overlay_size)),
         ("browserPlace", v(&s.browser_place)),
         ("browserHome", v(&s.browser_home)),
+        ("roomPauseAfter", v(&s.room_pause_after)),
         ("keyPreset", v(&s.key_preset)),
         ("whenAppQuits", v(&s.when_app_quits)),
         ("newTabDismissed", v(&s.new_tab_dismissed)),
@@ -268,6 +270,7 @@ fn apply(s: &mut Settings, change: SettingChange) {
         SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::BrowserPlace(v) => s.browser_place = v,
         SettingChange::BrowserHome(v) => s.browser_home = v.trim().into(),
+        SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
         SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
         SettingChange::PluginIndex(v) => s.plugin_index = v,
@@ -314,6 +317,9 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         SettingChange::BrowserHome(v) if v.len() > 2048 || v.chars().any(char::is_control) => {
             invalid("browserHome is one address of at most 2048 characters".into())
         }
+        SettingChange::RoomPauseAfter(Some(v)) if !(1..=1000).contains(v) => {
+            invalid("roomPauseAfter is 1 to 1000, or null".into())
+        }
         SettingChange::OverlaySize(v) if !OVERLAY_SIZES.contains(v) => {
             invalid("overlaySize is 100, 90, 80, 70 or 60".into())
         }
@@ -338,6 +344,7 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
         | SettingChange::OverlaySize(_)
         | SettingChange::BrowserPlace(_)
         | SettingChange::BrowserHome(_)
+        | SettingChange::RoomPauseAfter(_)
         | SettingChange::KeyPreset(_)
         | SettingChange::WhenAppQuits(_) => Ok(()),
     }

@@ -15,6 +15,7 @@ pub mod files;
 pub mod host_actions;
 pub mod host_agents;
 pub mod host_core;
+pub mod host_rooms;
 pub mod host_terminals;
 pub mod host_views;
 pub mod hosts;
@@ -43,6 +44,7 @@ pub fn register(r: &mut Router<State>) {
 pub fn register_with(r: &mut Router<State>, links: Arc<Links>) {
     host_core::register(r);
     host_agents::register(r);
+    host_rooms::register(r);
     hosts::register(r);
     commands::register(r);
     services::register(r);

@@ -248,9 +248,6 @@ impl Manifest {
         let mut rights = BTreeSet::new();
         for (i, p) in caps.protocol.iter().enumerate() {
             let at = format!("capabilities.protocol[{i}]");
-            if p.reserved() {
-                return err(at, format!("{} is reserved for a later agentloft", p.name()));
-            }
             if !rights.insert(*p) {
                 return err(at, "listed twice");
             }
@@ -449,6 +446,12 @@ impl Manifest {
                 if !names.insert(name) {
                     return err(at, format!("two paths are named {name}: each lands at the home's top by its name"));
                 }
+            }
+        }
+        if !home.allows.is_empty() {
+            used.note("contributes.agent.home.allows");
+            if home.allows.len() > 1 {
+                return err(format!("{at}.allows"), "each command once");
             }
         }
         if let Some(skills) = &home.skills {

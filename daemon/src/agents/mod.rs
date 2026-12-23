@@ -68,6 +68,8 @@ pub enum SendOrigin {
     },
     /// A plugin's backend; an agent sending through a plugin's command is that plugin.
     Plugin(crate::plugins::ports::HostKey),
+    /// Rooms: the one line that says messages wait.
+    Room,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +138,7 @@ mod tests {
         let t = TerminalId(1);
         assert!(Agents::default().view(t).is_none());
         let data = Path::new("/d");
-        let decl = HomeDecl { env: "X_HOME".into(), link: vec![], copy: vec![], skills: None };
+        let decl = HomeDecl { env: "X_HOME".into(), link: vec![], copy: vec![], skills: None, allows: vec![] };
         let adapter = PluginId("a".into());
         assert_eq!(home::path(data, &adapter, t), Path::new("/d/agents/a/homes/1"));
         let _ = decl;

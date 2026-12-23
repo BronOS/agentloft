@@ -49,6 +49,27 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
 | `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
 | `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
+| `room.messages` | `room.read` | A room's messages, oldest first, at most 100 a call. |
+| `room.docs` | `room.read` | Every document of a room. |
+| `room.doc` | `room.read` | One document of a room. |
+| `room.pause` | `room.manage` | Pause a room: its agents are not told of messages until it is resumed. |
+| `room.resume` | `room.manage` | Resume a paused room, and tell everyone with unread messages. |
+| `room.deliver` | `room.manage` | Tell one member now that messages wait, whatever it was told before. |
+| `room.auto` | `room.manage` | Turn a member's automatic delivery on or off. |
+| `room.remove` | `room.manage` | Remove a member. Its tab stays; its unread messages are dropped. |
+| `room.end` | `room.manage` | End a room. Its messages and documents can still be read. |
+| `room.delete` | `room.manage` | Delete an ended room with its messages and documents. |
+| `room.show` | `room.manage` | Show a room in the right panel, a tab or an overlay, or move it there. |
+| `room.hide` | `room.manage` | Close a room's pane. The room goes on. |
+| `room.status` | `room.use` | The caller's own room: its title, its members and what waits for each. |
+| `room.join` | `room.use` | Join the room an invite names, as the member it names. An invite works once. |
+| `room.leave` | `room.use` | Leave the caller's room. Its unread messages are dropped. |
+| `room.send` | `room.use` | Send a message to one member of the caller's room, or to every other one. |
+| `room.read` | `room.use` | The caller's unread messages, fenced. They stay unread until confirmed. |
+| `room.confirm` | `room.use` | The caller printed these messages: they are read. |
+| `room.myDocs` | `room.use` | The documents of the caller's room it may read. |
+| `room.get` | `room.use` | One document of the caller's room. One it may not read answers as a missing one. |
+| `room.put` | `room.use` | Write a document of the caller's room, or add to its end. |
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
 | `agents.check` | `settings.edit` | "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. |
 | `agents.sendText` | `agents.send` | The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. |
@@ -113,6 +134,17 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.agents.send` | `host.agents.send` | Send text to an agent through the send gate; the outcome comes back as a `sendOutcome` call. |
 | `host.agents.cancel` | `host.agents.send` | Take back one of the plugin's queued sends: it is dropped, `cancelled`. |
 | `host.agents.latestReply` | `host.agents.read` | An agent's latest reply, from its adapter. |
+| `host.rooms.create` | `host.rooms` | Make a room in a project. Nobody is in it yet. |
+| `host.rooms.list` | `host.rooms` | The plugin's own rooms, ended ones included. |
+| `host.rooms.open` | `host.rooms` | Start an agent as a member of a room. Also needs `agents.open`. |
+| `host.rooms.invite` | `host.rooms` | An invite for an agent that runs already: it joins by itself. |
+| `host.rooms.send` | `host.rooms` | Send a message as the plugin. |
+| `host.rooms.log` | `host.rooms` | A room's messages, oldest first, at most 100 a call. |
+| `host.rooms.docs` | `host.rooms` | Every document of a room. |
+| `host.rooms.doc` | `host.rooms` | One document of a room. |
+| `host.rooms.putDoc` | `host.rooms` | Write a shared document of a room. |
+| `host.rooms.end` | `host.rooms` | End a room. It can still be read. |
+| `host.rooms.delete` | `host.rooms` | Delete an ended room with its messages and documents. |
 | `host.links.open` | `links.open` | Open an http(s) address in the person's browser, on one client. |
 | `host.ready` | `plugin.self` | The backend's first call: who it is and where. |
 | `host.reply` | `plugin.self` | Answer a call the daemon made (`plugin.call`). |
@@ -177,6 +209,8 @@ A connection receives an event only if its principal holds the capability on the
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
 | `browser.changed` | `project.read` | A page opened, went to another address, or loads again. |
 | `browser.closed` | `project.read` | A page closed. |
+| `room.changed` | `room.read` | A room was made, or its members, messages, documents or pause changed. |
+| `room.deleted` | `room.read` | A room was deleted. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |

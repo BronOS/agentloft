@@ -22,6 +22,9 @@ there. It starts with a line saying it came from you, by your tab's name as the 
   agent (`claude`, `codex`, or another id from the error's list) in this project. Prints `opened … in tab #<tab>`. The
   prompt is typed once the agent is ready; a prompt refused at once (it starts with `/`, say) exits 1 and says why.
   `--name` names the agent for the person (`reviewer`): one line, at most 64 characters.
+- `aloft agent room "<title>"`: makes a room, where agents message each other and share documents. It prints an
+  `aloft room join …` command: run it, and you are in the room as its coordinator. Then
+  `aloft agent open <agent> --room --name <name> --prompt "<text>"` opens each new agent straight into it.
 - `aloft agent send <tab> "<text>"`: types the text into that agent's tab. Quote the text: everything after the tab is
   the text, `--json` included, so options go before the tab (`aloft agent send --json 4 "..."`). Prints
   `delivered`, `queued` (typed when it next waits for input), or exits 1 with why it was refused or dropped.
@@ -44,6 +47,12 @@ aloft agent wait <tab>        # the tab number the open printed; while it exits 
 ```
 
 Then tell the person what the other agent answered, in your own words; quote it where the exact words matter.
+
+## One agent, or a room
+
+For one agent with one task, `open` and `wait`. When several work together for longer, or ask each other things, make a
+room: you are told when a message comes, so you do not wait. Put what everyone needs in `shared/` documents, and give
+each agent its part in `--prompt`. The skill about rooms has the `aloft room` commands.
 
 ## Rules
 

@@ -4,7 +4,6 @@
 
 import type { Ctx, Log } from "../../../sdk/src/plugin/ctx.ts";
 import type { Json } from "../../../sdk/src/plugin/base.ts";
-import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
 import { branded, Host, type HostInfo, Router, type Rpc } from "./host.ts";
 import { actions } from "./actions.ts";
 import { agents, outcomeRoutes } from "./agents.ts";
@@ -18,6 +17,7 @@ import { notify } from "./notify.ts";
 import { oauth } from "./oauth.ts";
 import { processes } from "./processes.ts";
 import { projects } from "./projects.ts";
+import { rooms } from "./rooms.ts";
 import { secrets } from "./secrets.ts";
 import { services } from "./services.ts";
 import { settings } from "./settings.ts";
@@ -37,19 +37,6 @@ export interface Context {
   readonly ctx: Ctx;
   /** At stop: every handler, watch, hold and handle the plugin registered ends; later calls reject `cancelled`. */
   release(): void;
-}
-
-/** A namespace kept for a later version: every call answers `unavailable`. */
-function reserved(name: string): object {
-  return new Proxy(Object.freeze({}), {
-    get(_t, prop) {
-      if (typeof prop !== "string" || prop === "then") return undefined;
-      return () =>
-        Promise.reject(
-          new AgentloftError("unavailable", `ctx.${name} comes in a later version`, { reason: "reserved" }),
-        );
-    },
-  });
 }
 
 function log(): Log {
@@ -98,7 +85,7 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
     links: links(host),
     blobs: blobs(host),
     agents: agents(host, router, outcomes),
-    rooms: reserved("rooms"),
+    rooms: rooms(host),
   });
   return {
     ctx,

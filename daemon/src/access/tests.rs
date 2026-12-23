@@ -67,6 +67,7 @@ fn all_rights() -> Rights {
             ProtocolRight::AgentsRead,
             ProtocolRight::AgentsOpen,
             ProtocolRight::AgentsSend,
+            ProtocolRight::Rooms,
         ]),
         run: true,
         files_read: true,
@@ -164,13 +165,16 @@ fn every_target() -> Vec<Resolved> {
         view(4, "b", Some("p1"), Place::Main),
         view(5, "a", None, Place::Nowhere),
         page(1, "p1", Identity::LocalShell),
+        room(1, "p1", "a"),
+        room(2, "p2", "a"),
+        room(3, "p1", "b"),
         page(2, "p1", by_agent(1)),
         page(3, "p2", by_agent(1)),
     ]
 }
 
 /// The capabilities only a plugin's backend holds.
-const PLUGIN_ONLY: [Capability; 16] = [
+const PLUGIN_ONLY: [Capability; 17] = [
     Capability::PluginSelf,
     Capability::ProcessSpawn,
     Capability::FilesRead,
@@ -187,13 +191,14 @@ const PLUGIN_ONLY: [Capability; 16] = [
     Capability::HostAgentsRead,
     Capability::HostAgentsOpen,
     Capability::HostAgentsSend,
+    Capability::HostRooms,
 ];
 
 /// The capabilities only an agent holds.
-const AGENT_ONLY: [Capability; 1] = [Capability::AgentHook];
+const AGENT_ONLY: [Capability; 2] = [Capability::AgentHook, Capability::RoomUse];
 
 /// The capabilities a plugin acting for a guest loses.
-const NOT_FOR_A_GUEST: [Capability; 9] = [
+const NOT_FOR_A_GUEST: [Capability; 10] = [
     Capability::ProcessSpawn,
     Capability::FilesWrite,
     Capability::OAuthSignIn,
@@ -203,6 +208,7 @@ const NOT_FOR_A_GUEST: [Capability; 9] = [
     Capability::HostTerminalsReveal,
     Capability::HostAgentsOpen,
     Capability::HostAgentsSend,
+    Capability::HostRooms,
 ];
 
 /// The grant rule written a second way, as a table of who holds what, for the property test to compare with.
@@ -215,6 +221,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Plugin,
         View,
         Page,
+        Room,
     }
     let on = match target {
         Resolved::None => On::Nothing,
@@ -223,23 +230,31 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Resolved::Plugin(_) => On::Plugin,
         Resolved::View { .. } => On::View,
         Resolved::Page { .. } => On::Page,
+        Resolved::Room { .. } => On::Room,
     };
     let target_project = match target {
         Resolved::None | Resolved::Plugin(_) => None,
-        Resolved::Project(p) | Resolved::Terminal { project: p, .. } | Resolved::Page { project: p, .. } => Some(p),
+        Resolved::Project(p)
+        | Resolved::Terminal { project: p, .. }
+        | Resolved::Page { project: p, .. }
+        | Resolved::Room { project: p, .. } => Some(p),
         Resolved::View { project, .. } => project.as_ref(),
     };
     let (id, place, opener) = match target {
         Resolved::Terminal { id, place, opener, .. } => (Some(*id), Some(*place), Some(opener)),
         Resolved::View { place, .. } => (None, Some(*place), None),
         Resolved::Page { opener, .. } => (None, None, Some(opener)),
-        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) => (None, None, None),
+        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) | Resolved::Room { .. } => (None, None, None),
     };
     // Which targets each capability takes at all.
     let takes = match cap {
-        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page],
+        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room],
         Capability::BrowserOpen | Capability::BrowserFolders => vec![On::Project],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
+        Capability::RoomRead => vec![On::Project, On::Room],
+        Capability::RoomManage => vec![On::Room],
+        Capability::HostRooms => vec![On::Nothing, On::Project, On::Room],
+        Capability::RoomUse => vec![On::Nothing],
         Capability::ProjectRead | Capability::ProjectEdit | Capability::AccessInvite => vec![On::Project],
         Capability::ProjectManage => vec![On::Nothing, On::Project],
         Capability::TerminalManage => vec![On::Project, On::Terminal],
@@ -282,7 +297,9 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
     }
     let plugin_only = PLUGIN_ONLY.contains(&cap) || AGENT_ONLY.contains(&cap);
     match who {
-        Grant::LocalShell | Grant::Owner { trusted: true } => !plugin_only,
+        // A room is run from a window: an agent's program can be the local shell, never a device.
+        Grant::LocalShell => !plugin_only && cap != Capability::RoomManage,
+        Grant::Owner { trusted: true } => !plugin_only,
         Grant::Owner { trusted: false } => {
             !plugin_only && cap != Capability::AccessWiden && cap != Capability::PluginLink
         }
@@ -312,6 +329,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::Connected | Capability::AgentHook => true,
                 // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
                 Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
+                Capability::RoomUse => unbound,
                 Capability::OverlayOpen | Capability::BrowserOpen => unbound && target_project == Some(project),
                 Capability::BrowserEdit => {
                     unbound
@@ -369,6 +387,10 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::HostAgentsRead => right(ProtocolRight::AgentsRead) && reach,
                 Capability::HostAgentsOpen => right(ProtocolRight::AgentsOpen) && reach,
                 Capability::HostAgentsSend => right(ProtocolRight::AgentsSend) && reach,
+                Capability::HostRooms => {
+                    let own = !matches!(target, Resolved::Room { plugin, .. } if plugin != &g.id);
+                    right(ProtocolRight::Rooms) && reach && own
+                }
                 _ => false,
             }
         }
@@ -416,8 +438,9 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::AgentsRead,
             ProtocolRight::AgentsOpen,
             ProtocolRight::AgentsSend,
+            ProtocolRight::Rooms,
         ],
-        0..=9,
+        0..=10,
     );
     (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
         protocol: protocol.into_iter().collect(),
@@ -468,7 +491,13 @@ fn any_target() -> impl Strategy<Value = Resolved> {
             view_place
         )
             .prop_map(|(n, plugin, proj, place)| view(n, plugin, proj, place)),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")], prop_oneof![Just("a"), Just("b")])
+            .prop_map(|(n, proj, plugin)| room(n, proj, plugin)),
     ]
+}
+
+fn room(id: u32, of: &str, by: &str) -> Resolved {
+    Resolved::Room { room: agentloft_protocol::RoomId(id), project: p(of), plugin: pid(by) }
 }
 
 proptest! {
@@ -725,6 +754,7 @@ fn full_snapshot() -> StateSnapshot {
             overlay_size: 90,
             browser_place: agentloft_protocol::PagePlace::Panel,
             browser_home: String::new(),
+            room_pause_after: Some(100),
             key_preset: agentloft_protocol::KeyPreset {
                 mac: agentloft_protocol::Preset::Cmd,
                 other: agentloft_protocol::Preset::Ctrl,
@@ -745,7 +775,23 @@ fn full_snapshot() -> StateSnapshot {
             view_info(5, "a", None, ViewHost::Settings),
         ],
         pages: vec![page_info(1, "p1")],
+        rooms: vec![room_info(1, "p1")],
         actions: Some(Vec::new()),
+    }
+}
+
+/// A room of the guest's own project, titled with the owner's folder.
+fn room_info(id: u32, project: &str) -> agentloft_protocol::RoomInfo {
+    agentloft_protocol::RoomInfo {
+        id: agentloft_protocol::RoomId(id),
+        project: p(project),
+        title: FOLDER.into(),
+        plugin: pid("a"),
+        paused: None,
+        ended: false,
+        members: Vec::new(),
+        last: 1,
+        docs: 0,
     }
 }
 
@@ -1100,7 +1146,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
             Item::Pane { terminal } => scope.contains(*terminal),
             // A view hidden from a guest of all tabs does not hide its node's name: a name that went when a view
             // joined would be a channel from the plugin to the guest. Guests of some tabs see no name at all.
-            Item::View { .. } | Item::Page { .. } => true,
+            Item::View { .. } | Item::Page { .. } | Item::Room { .. } => true,
             Item::Split(s) => node(s.name.as_ref(), &s.children, scope, out),
         }
     }
@@ -1112,7 +1158,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for t in &full.main {
         match t {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {}
             Top::Split(s) => {
                 node(s.name.as_ref(), &s.children, scope, &mut out);
             }
