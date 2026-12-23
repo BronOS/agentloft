@@ -256,16 +256,19 @@ fn changes_that_reach_the_gate_out_of_order_leave_it_right() {
 }
 
 #[test]
-fn an_invite_works_until_it_is_spent_or_old() {
+fn an_invite_works_once_until_it_is_old_and_comes_back_when_its_join_fails() {
     let r = rig();
     let now = Instant::now();
     let invite = Invite { room: ROOM, name: "x".into(), coordinator: false };
     let text = r.desk.invite(invite.clone(), now).unwrap();
-    assert_eq!(r.desk.invited(&text, now), Some(invite.clone()));
-    assert_eq!(r.desk.invited("nope", now), None);
-    assert_eq!(r.desk.invited(&text, now + INVITE_FOR), None);
-    r.desk.spend(&text);
-    assert_eq!(r.desk.invited(&text, now), None);
+    assert_eq!(r.desk.take_invite("nope", now), None);
+    assert_eq!(r.desk.take_invite(&text, now + INVITE_FOR), None);
+    let later = now + INVITE_FOR / 2;
+    assert_eq!(r.desk.take_invite(&text, later), Some((now, invite.clone())));
+    assert_eq!(r.desk.take_invite(&text, later), None, "taken");
+    r.desk.give_back(&text, now, invite.clone());
+    assert_eq!(r.desk.take_invite(&text, now + INVITE_FOR), None, "as old as it was");
+    assert_eq!(r.desk.take_invite(&text, later), Some((now, invite)));
 }
 
 #[test]

@@ -433,6 +433,10 @@ impl Rooms for SqlDomains {
             RoomParty::Member { name } => room.book.named(name),
             _ => None,
         };
+        // Removed since its call began: nothing goes out in the name of one who left.
+        if own.is_none() && matches!(from, RoomParty::Member { .. }) {
+            return Err(DomainError::Invalid("this tab is not in a room".into()));
+        }
         let recipients: Vec<TerminalId> = match to {
             Some(name) => {
                 let t = room.book.named(name).filter(|t| Some(*t) != own);

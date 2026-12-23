@@ -113,6 +113,10 @@ export default definePlugin({
       rooms: {
         create: (project: ProjectId, title: string) => ctx.rooms.create({ project, title }),
         invite: async (room: RoomId, name: string) => (await ctx.rooms.invite(room, { name, coordinator: true })).command,
+        drop: async (room: RoomId) => {
+          await ctx.rooms.end(room)
+          await ctx.rooms.delete(room)
+        },
         list: (project: ProjectId) => ctx.rooms.list({ project }),
         open: async (room: RoomId, agent: string, o: { model?: string; effort?: string; name: string }) =>
           (await ctx.rooms.open(room, { agent, ...o, place: { kind: 'tab' } })).terminal,

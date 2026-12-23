@@ -28,6 +28,7 @@
 .room .blank { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 20px; text-align: center; color: var(--al-fg-muted); }
 .room .blank b { color: var(--al-fg); }
 .rsign { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--al-fg-muted); cursor: pointer; }
-.rsign:hover { color: var(--al-fg); }
+.rsign.still { cursor: inherit; }
+.rsign:not(.still):hover { color: var(--al-fg); }
 .rsign svg { width: 13px; height: 13px; }
 @container (min-width: 700px) { .room .rmembers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } }

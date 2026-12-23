@@ -824,7 +824,7 @@ impl State {
         let (records, tokens, terminals) = (self.records.clone(), self.agent_tokens.clone(), self.terminals.clone());
         let (shutting_down, model, status) = (self.shutting_down.clone(), self.model.clone(), self.live_status());
         let (ended, layouts, setters) = (self.ended.clone(), self.layouts.clone(), self.setters.clone());
-        let agents = self.agents.clone();
+        let (agents, desk) = (self.agents.clone(), self.desk.clone());
         let run = Arc::downgrade(&live);
         live.watch_exit_then(move || {
             let Some(live) = run.upgrade() else { return };
@@ -876,6 +876,7 @@ impl State {
                 // Committed before the tab goes: a failed delete keeps the exited view, as "never" would.
                 match records.delete_terminal(id) {
                     Ok(()) => {
+                        desk.leave(id, "its tab closed");
                         let closed = close_tab(live, &terminals, &records, tokens.as_ref(), &setters, &agents);
                         settle(&ended, id, true);
                         if closed {

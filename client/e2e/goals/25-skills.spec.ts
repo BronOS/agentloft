@@ -115,7 +115,7 @@ test('a skill with a file that is not text, or with a link, is left out whole; f
   // What the agent got holds no link and only the skill's own files.
   const listed = tree(skillsDir(session))
   expect(listed.filter((l) => l.endsWith(' link'))).toEqual([])
-  expect(listed.filter((l) => l.endsWith(' file')).map((l) => l.split('/').at(-1))).toEqual(['SKILL.md file', 'SKILL.md file'])
+  expect(listed.filter((l) => l.endsWith(' file')).map((l) => l.split('/').at(-1))).toEqual(['SKILL.md file', 'SKILL.md file', 'SKILL.md file'])
 })
 
 test('a plugin that is off in the project brings no skill there', async () => {

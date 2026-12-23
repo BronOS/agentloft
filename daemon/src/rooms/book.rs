@@ -255,7 +255,6 @@ impl Book {
         if self.paused.is_some() {
             return Vec::new();
         }
-        self.typed = 0;
         let Some(m) = self.members.get_mut(&terminal) else { return Vec::new() };
         m.asked = !m.unread.is_empty();
         if m.line == Line::Typed {

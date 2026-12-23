@@ -3,6 +3,7 @@
 // Picking a row shows that member in its group, or moves the focus to its pane; which one is shown is this window's
 // own. A guest gets the rows only. `!` on ▾ marks a member out of sight that needs the person.
 
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import { keyOf, panes } from '@agentloft/sdk/layout.ts'
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Item, Top } from '@agentloft/sdk/protocol.gen.ts'
@@ -119,6 +120,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
             >
               {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : m.kind === 'page' ? <Icon name="browser" /> : m.kind === 'room' ? <Icon name="room" /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
               <span className="al-lbl">{n}</span>
+              {m.kind === 'pane' ? <RoomSign terminal={m.terminal} still /> : null}
               <span className="al-hint">
                 {w.text}
                 {on ? (group ? ' · shown' : ' · focused') : ''}

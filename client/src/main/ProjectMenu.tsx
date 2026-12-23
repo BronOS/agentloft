@@ -1,5 +1,5 @@
 // The project dropdown at the start of the bar: the open projects, each with how many of its tabs need the person;
-// then Open a folder…, Open in a new window, Search all tabs…, Settings, and Close project (its sessions keep running).
+// then Rooms (when the project has any, ended ones too), Open a folder…, Open in a new window, Search all tabs…, Settings, and Close project (its sessions keep running).
 // Picking a project switches this window to it in a browser; in the desktop app it opens in its own window, or brings
 // that window to the front (a project open in another window says so). On Linux the app's dropdown ends with Quit agentloft. A guest's is the
 // project's name only.
@@ -11,7 +11,7 @@ import { useApp, useWin, why } from '../context.ts'
 import { runCommand } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { Icon, Status } from '../ui/kit.tsx'
-import { Menu, MenuItem } from '../ui/menu.tsx'
+import { Menu, MenuItem, SubMenu } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { projectColour } from './entries.ts'
 import { needsYou, openProjects } from './tabs.ts'
@@ -34,7 +34,7 @@ function useOtherWindows(bridge: Bridge | null): Map<string, number> {
 
 export function ProjectMenu({ bridge = appBridge, needs = needsYou }: { bridge?: Bridge | null; needs?: (t: TabInfo) => boolean }) {
   const { model, session } = useApp()
-  const { project, guest, ask, actions } = useWin()
+  const { project, rooms, guest, ask, actions } = useWin()
   const elsewhere = useOtherWindows(bridge)
   // With no project open, the owner's dropdown still opens a folder or Settings.
   if (!project && guest) return null
@@ -113,6 +113,17 @@ export function ProjectMenu({ bridge = appBridge, needs = needsYou }: { bridge?:
         )
       })}
       <hr />
+      {rooms.size ? (
+        <SubMenu label="Rooms" icon="room">
+          {[...rooms.values()].map((r) => (
+            <MenuItem key={r.id} onSelect={() => void actions.showRoom(r.id)}>
+              <Icon name="room" />
+              <span className="al-lbl">{r.title}</span>
+              {r.ended ? <span className="al-hint">ended</span> : r.paused ? <span className="al-hint">paused</span> : null}
+            </MenuItem>
+          ))}
+        </SubMenu>
+      ) : null}
       <MenuItem onSelect={() => ask({ kind: 'openProject' })}>
         <Icon name="folder" />
         <span className="al-lbl">Open a folder…</span>

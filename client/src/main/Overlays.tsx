@@ -3,6 +3,7 @@
 // attached; the ones under it peek out above it. Esc goes to the program (D1); the overlay key or a click on the dim
 // hides the whole stack, and ✕ ends the top one.
 
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
@@ -574,6 +575,7 @@ export function Overlays(): ReactNode {
             <span className="t" id={titleId}>
               {topTab.title}
             </span>
+            <RoomSign terminal={topTab.terminal} />
             {under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
             {stack.keys ? null : (
               <span className="nokeys" title="It opened without the keys, so your typing stayed where it was. Click it to type here.">

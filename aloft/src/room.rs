@@ -179,7 +179,7 @@ async fn execute(cmd: Cmd, socket: &Path, token: &str, out: Out<'_>) -> Result<i
         } else {
             say(answer["text"].as_str().unwrap_or_default())?;
         }
-        request(&mut ws, "room.confirm", json!({"seqs": answer["seqs"]})).await?;
+        request(&mut ws, "room.confirm", json!({"room": answer["room"], "seqs": answer["seqs"]})).await?;
         if !cmd.json && answer["left"].as_u64().is_some_and(|n| n > 0) {
             say(&format!("{} more: run aloft room read again\n", answer["left"]))?;
         }

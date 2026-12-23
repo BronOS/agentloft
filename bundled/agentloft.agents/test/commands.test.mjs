@@ -48,7 +48,12 @@ function fakeHost({ agents = [], kinds, reply = null, outcome = { outcome: 'deli
     },
     rooms: {
       create: async (project, title) => (asked.push(['room', project, title]), 9),
-      invite: async (room, name) => (asked.push(['invite', room, name]), 'aloft room join abc'),
+      invite: async (room, name) => {
+        asked.push(['invite', room, name])
+        if (name === 'All') throw new Error('not a name')
+        return 'aloft room join abc'
+      },
+      drop: async (room) => void asked.push(['drop', room]),
       list: async () => state.rooms ?? [],
       open: async (room, agent, { name }) => (asked.push(['openIn', room, agent, name]), state.next++),
     },
@@ -382,6 +387,12 @@ test('room makes one for the calling agent to join, once', async () => {
   h.state.agents = [agent(1, 'waiting', { isolated: true })]
   assert.match((await run(h, call(['room', 'x']))).stdout, /isolated/)
   assert.equal(h.asked.slice(made).some((a) => a[0] === 'room'), false)
+})
+
+test('a room whose invite is refused is not left behind', async () => {
+  const h = fakeHost({ agents: [agent(1)] })
+  await run(h, call(['room', 'x', '--name', 'All'])).catch(() => {})
+  assert.deepEqual(h.asked.slice(-2), [['invite', 9, 'All'], ['drop', 9]])
 })
 
 test('open --room opens into the room the caller coordinates, under the same caps, and says so in the prompt', async () => {

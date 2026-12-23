@@ -129,6 +129,13 @@ test('the person pauses, resumes, removes, ends and deletes', async ({ page }) =
   await menu(page).getByRole('menuitem', { name: 'End this room…' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'End room' }).click()
   await expect(room(page).getByText('This room has ended')).toBeVisible()
+  // Its pane closed, the project's menu still leads to it.
+  await rightPanel(page).getByRole('tab', { name: 'Retries' }).focus()
+  await page.keyboard.press('Delete')
+  await expect(room(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Project: harbor' }).click()
+  await page.getByRole('menuitem', { name: 'Rooms' }).click()
+  await page.getByRole('menuitem', { name: 'Retries' }).click()
   await expect(log(page).getByText('third')).toBeVisible()
   await room(page).getByRole('button', { name: 'More', exact: true }).click()
   await menu(page).getByRole('menuitem', { name: 'Delete this room…' }).click()

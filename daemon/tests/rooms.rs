@@ -141,6 +141,19 @@ async fn agents_talk_in_a_room_and_the_person_holds_the_brakes() {
     let out = room(&d, at, lead, "read").await;
     assert!(out.contains("from system (agentloft itself") && out.contains("tester"), "{out}");
 
+    // So is one whose own program exits.
+    let opened = rooms(&d, &project, "open", json!([id, {"agent": "qa", "name": "brief"}])).await;
+    let brief = opened["value"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    tab_when(&d, brief, |t| t["agent"]["status"] == "waiting").await;
+    type_line(&d, brief, "exit").await;
+    room_when(&d, &id, |r| member(r, "brief").is_null()).await;
+
+    // A text that prints far longer than it is would be cut by the agent's CLI: refused when sent.
+    std::fs::write(at.join("tall.txt"), "a\n".repeat(9_900)).unwrap();
+    let tall = at.join("tall.txt");
+    let out = room(&d, at, lead, &format!("send all --file '{}'", tall.display())).await;
+    assert!(out.contains("prints too long") && out.contains("EXIT 1"), "{out}");
+
     // Ended by its plugin: it can be read, nobody is in it, and only then can it be deleted.
     let early = rooms(&d, &project, "delete", json!([id])).await;
     assert_eq!(early["ok"], false, "{early}");

@@ -127,15 +127,20 @@ impl Desk {
         Some(text)
     }
 
-    /// What an invite names, while it may be used.
-    pub fn invited(&self, text: &str, now: Instant) -> Option<Invite> {
-        let all = self.invites.lock().expect("invites lock");
+    /// Takes an invite out, while it may be used, with when it was made: no one else can use it now.
+    pub fn take_invite(&self, text: &str, now: Instant) -> Option<(Instant, Invite)> {
+        let mut all = self.invites.lock().expect("invites lock");
         let fresh = |at: &Instant| now.saturating_duration_since(*at) < INVITE_FOR;
-        all.iter().find(|(t, at, _)| t == text && fresh(at)).map(|(.., i)| i.clone())
+        let at = all.iter().position(|(t, at, _)| t == text && fresh(at))?;
+        let (_, made, invite) = all.remove(at);
+        Some((made, invite))
     }
 
-    pub fn spend(&self, text: &str) {
-        self.invites.lock().expect("invites lock").retain(|(t, ..)| t != text);
+    /// Puts back an invite whose join was refused, as old as it was.
+    pub fn give_back(&self, text: &str, made: Instant, invite: Invite) {
+        let mut all = self.invites.lock().expect("invites lock");
+        let at = all.partition_point(|(_, m, _)| *m <= made);
+        all.insert(at, (text.into(), made, invite));
     }
 
     /// Counts a send from a member, or from the plugin (none); false when it is over the minute's cap, uncounted.

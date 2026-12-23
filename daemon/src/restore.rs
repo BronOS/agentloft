@@ -38,6 +38,8 @@ impl State {
             if overlay {
                 if let Err(e) = self.records.remove_terminal(record.id) {
                     eprintln!("restore: overlay terminal {} not removed: {e:?}", record.id.0);
+                } else {
+                    self.desk.leave(record.id, "its tab closed");
                 }
                 continue;
             }

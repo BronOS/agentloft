@@ -260,7 +260,8 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
   It can still be read until it is deleted.
 - **Limits:** 20 members a room, 5 open rooms a project, 100 unread a member, 20 messages a minute a member and 60 a
   room, 20,000 characters a message, 5,000 messages kept.
-- An isolated agent, one from a guest's work, and one that is in a room already cannot join. A guest sees no room.
+- An isolated agent, one from a guest's work, and one that is in a room already cannot join. A guest sees no
+  room, but does see what an agent prints in a tab the person shared with them, room messages included.
 
 ### Send a page's notes
 

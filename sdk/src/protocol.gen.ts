@@ -807,6 +807,10 @@ export type RoomReadResult = {
  */
 text: string, 
 /**
+ * The room they are of, to confirm with: a number means nothing in another room.
+ */
+room: RoomId, 
+/**
  * The numbers to confirm once printed.
  */
 seqs: Array<number>, 
@@ -815,7 +819,7 @@ seqs: Array<number>,
  */
 left: number, };
 
-export type RoomConfirmParams = { seqs: Array<number>, };
+export type RoomConfirmParams = { room: RoomId, seqs: Array<number>, };
 
 export type RoomGetParams = { path: string, };
 

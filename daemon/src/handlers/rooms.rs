@@ -19,9 +19,12 @@ use crate::state::State;
 
 /// The most characters of a message.
 pub const MAX_MESSAGE: usize = 20_000;
-/// The most one read prints (its first message always whole): an agent's CLI cuts a command's output not far past it,
-/// and a message cut there would be lost once confirmed.
+/// The most characters one read prints: an agent's CLI cuts a command's output not far past it, and a message cut
+/// there would be lost once confirmed. A message that alone would print longer is refused when it is sent.
 const READ_CHARS: usize = 24_000;
+
+/// Room left in a read for the title and the nonce in a message's fence.
+const FENCE_ROOM: usize = 1_000;
 
 type Answer<T> = Result<T, HandlerError>;
 
@@ -77,6 +80,10 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<RoomConfirm>(|s, caller, p| {
         let (terminal, me) = seat(s, caller)?;
+        // It left and joined another between its read and this: those went when it left.
+        if me.room != p.room {
+            return Ok(Empty {});
+        }
         change(s, me.room, RoomChange::Read { terminal, seqs: p.seqs })
     });
     r.add::<RoomMyDocs>(|s, caller, _| {
@@ -106,12 +113,17 @@ pub fn register(r: &mut Router<State>) {
 /// Ends a room when its plugin is turned off in the room's project, or removed.
 pub async fn follow_plugins(state: std::sync::Weak<State>) {
     let Some(mut changes) = state.upgrade().map(|s| s.plugins.registry.changes()) else { return };
-    while changes.changed().await.is_ok() {
+    // Once at the start too: the daemon may have stopped between a plugin's turning off and its rooms' end.
+    loop {
         let Some(s) = state.upgrade() else { return };
         let on = |plugin: &agentloft_protocol::PluginId, project: &agentloft_protocol::ProjectId| {
             s.plugins.registry.record(plugin).is_some_and(|r| r.on.contains(project))
         };
         s.desk.end_unless(&on);
+        drop(s);
+        if changes.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -160,10 +172,12 @@ fn status(s: &State, me: &RoomSeat) -> Answer<RoomStatusResult> {
 fn join(s: &State, terminal: TerminalId, text: &str) -> Answer<RoomStatusResult> {
     let now = Instant::now();
     let gone = || HandlerError::bad_params("this invite does not work: it was used, or it is older than ten minutes");
-    let invite = s.desk.invited(text, now).ok_or_else(gone)?;
-    seat_agent(s, invite.room, terminal, &invite.name, invite.coordinator)?;
-    // Only a join that worked spends it. A second tab with the same invite is refused: its name is taken.
-    s.desk.spend(text);
+    // Taken before the join, so two tabs never use one invite; a join that is refused gives it back.
+    let (at, invite) = s.desk.take_invite(text, now).ok_or_else(gone)?;
+    if let Err(e) = seat_agent(s, invite.room, terminal, &invite.name, invite.coordinator) {
+        s.desk.give_back(text, at, invite);
+        return Err(e);
+    }
     let me = s.rooms.seat(terminal).ok_or(DomainError::NotFound)?;
     status(s, &me)
 }
@@ -193,6 +207,13 @@ pub(crate) fn send(
         let why = "a message is at most 20,000 characters: put a longer text in a document and send its path";
         return Err(HandlerError::bad_params(why));
     }
+    // Every line gets a mark and hidden characters print as escapes, so a text can print far longer than it is.
+    let from_words = says(&from);
+    if fence::print("", "", &[Message { from: &from_words, text }]).chars().count() > READ_CHARS - FENCE_ROOM {
+        let why = "the message prints too long, with its many lines or control characters: put it in a document and \
+                   send its path";
+        return Err(HandlerError::bad_params(why));
+    }
     if !s.desk.may_send(room, member, Instant::now()) {
         return Err(HandlerError::bad_params("too many messages in a minute: wait, then send again"));
     }
@@ -202,25 +223,31 @@ pub(crate) fn send(
     Ok(RoomSendResult { to: done.sent })
 }
 
+/// Who a message is from, as its fence says it.
+fn says(from: &RoomParty) -> From {
+    match from {
+        RoomParty::Member { name } => From::Member(name.clone()),
+        RoomParty::Plugin => From::Plugin,
+        RoomParty::System | RoomParty::All => From::System,
+    }
+}
+
 fn read(s: &State, terminal: TerminalId, room: RoomId) -> Answer<RoomReadResult> {
     let title = s.rooms.room(room).ok_or(DomainError::NotFound)?.title;
     let all = s.rooms.unread_messages(terminal)?;
     let nonce = crate::auth::Secret::mint().map_err(|_| HandlerError::failed("no random numbers"))?;
     let nonce = &nonce.text()[..8];
-    let (mut text, mut seqs) = (String::new(), Vec::new());
+    let (mut text, mut printed, mut seqs) = (String::new(), 0, Vec::new());
     for m in &all {
-        let from = match &m.from {
-            RoomParty::Member { name } => From::Member(name.clone()),
-            RoomParty::Plugin => From::Plugin,
-            RoomParty::System | RoomParty::All => From::System,
-        };
+        let from = says(&m.from);
         let one = fence::print(&title, nonce, &[Message { from: &from, text: &m.text }]);
-        if !seqs.is_empty() && text.len() + one.len() > READ_CHARS {
+        if !seqs.is_empty() && printed + one.chars().count() > READ_CHARS {
             break;
         }
+        printed += one.chars().count();
         text.push_str(&one);
         seqs.push(m.seq);
     }
     let left = (all.len() - seqs.len()) as u32;
-    Ok(RoomReadResult { text, seqs, left })
+    Ok(RoomReadResult { text, room, seqs, left })
 }

@@ -177,7 +177,7 @@ proptest! {
                 Op::Pause => { does = b.pause(Paused::Person); prop_assert_eq!(b.paused(), Some(Paused::Person)) }
                 Op::Resume => { run = 0; does = b.resume(); prop_assert_eq!(b.paused(), None) }
                 Op::Auto(t, on) => { asked.insert(t, false); does = b.set_auto(TerminalId(t), on) }
-                Op::Now(t) => if b.paused().is_none() { run = 0; asked.insert(t, true); does = b.deliver_now(TerminalId(t)) },
+                Op::Now(t) => if b.paused().is_none() { asked.insert(t, true); does = b.deliver_now(TerminalId(t)) },
                 Op::Enter => { run = 0; b.person_acted() }
                 Op::Leave(t) => { does = b.leave(TerminalId(t)); unread.remove(&t); asked.remove(&t); }
                 Op::Join(t) => if b.join(TerminalId(t), Member::new(format!("m{t}"), false)) { unread.insert(t, vec![]); },

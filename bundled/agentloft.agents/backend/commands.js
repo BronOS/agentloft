@@ -214,7 +214,14 @@ async function room(host, caller, { words, opts }) {
   const inOne = (await host.rooms.list(caller.project)).find((r) => !r.ended && r.members.some((m) => m.terminal === caller.me))
   if (inOne) throw new Refusal(`you are in the room "${oneLine(inOne.title)}" already: aloft room leave first`)
   const id = await host.rooms.create(caller.project, title)
-  const command = await host.rooms.invite(id, opts.name ?? LEAD)
+  let command
+  try {
+    command = await host.rooms.invite(id, opts.name ?? LEAD)
+  } catch (e) {
+    // A name the room refuses: no empty room is left behind.
+    await host.rooms.drop(id)
+    throw e
+  }
   return out(opts.json, { room: id, join: command }, `made the room "${oneLine(title)}"; join it now as its coordinator:\n${command}`)
 }
 

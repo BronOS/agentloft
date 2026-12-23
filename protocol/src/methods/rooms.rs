@@ -270,6 +270,8 @@ method!(RoomSend, "room.send", "Send a message to one member of the caller's roo
 pub struct RoomReadResult {
     /// The messages, fenced, as `aloft room read` prints them. Empty: none wait.
     pub text: String,
+    /// The room they are of, to confirm with: a number means nothing in another room.
+    pub room: RoomId,
     /// The numbers to confirm once printed.
     pub seqs: Vec<u32>,
     /// How many more wait after these.
@@ -281,6 +283,7 @@ method!(RoomRead, "room.read", "The caller's unread messages, fenced. They stay 
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct RoomConfirmParams {
+    pub room: RoomId,
     pub seqs: Vec<u32>,
 }
 

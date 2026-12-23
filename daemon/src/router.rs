@@ -646,7 +646,7 @@ mod tests {
             "room.status" | "room.leave" | "room.read" | "room.myDocs" => json!({}),
             "room.join" => json!({"invite": "x"}),
             "room.send" => json!({"to": "all", "text": "x"}),
-            "room.confirm" => json!({"seqs": [1]}),
+            "room.confirm" => json!({"room": 1, "seqs": [1]}),
             "room.get" => json!({"path": "shared/a"}),
             "room.put" => json!({"path": "shared/a", "text": "x"}),
             "access.approve" => json!({"what": {"kind": "pair"}}),

@@ -3,6 +3,7 @@
 // program. Whatever an opener sets is drawn as text, its buttons in the plainest look, and ✕ keeps its place at the
 // end, so a frame can never pass for one of agentloft's own dialogs.
 
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
 import { useWin } from '../context.ts'
@@ -62,6 +63,7 @@ export function Frame(p: { tab: TabInfo; note?: string; compact?: boolean; child
         {tab.agent?.model ? <span className="meta">{tab.agent.model}</span> : null}
         {note ? <span className="meta">{note}</span> : null}
         <IsoChip tab={tab} />
+        <RoomSign terminal={tab.terminal} />
         <span className="sp" />
         <FrameButtons tab={tab} />
         {guest ? null : (
