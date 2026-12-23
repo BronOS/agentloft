@@ -119,7 +119,7 @@ export default definePlugin({
         },
         list: (project: ProjectId) => ctx.rooms.list({ project }),
         open: async (room: RoomId, agent: string, o: { model?: string; effort?: string; name: string }) =>
-          (await ctx.rooms.open(room, { agent, ...o, place: { kind: 'tab' } })).terminal,
+          (await ctx.rooms.open(room, { agent, ...o })).terminal,
       },
       limits: newLimits(),
       now: () => Date.now(),
