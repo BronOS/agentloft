@@ -49,7 +49,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
   }
   // The member whose own menu is open, and where.
   const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
-  const closeOne = (m: Item) => (m.kind === 'pane' ? actions.close([m.terminal]) : m.kind === 'view' ? actions.closeView(m.placement) : m.kind === 'page' ? actions.closePage(m.page) : m.kind === 'room' ? actions.hideRoom(m.room) : actions.close(panes(m)))
+  const closeOne = (m: Item) => (m.kind === 'pane' ? actions.close([m.terminal]) : m.kind === 'view' ? actions.closeView(m.placement) : m.kind === 'page' ? actions.closePage(m.page) : m.kind === 'room' ? actions.closeRoom(m.room) : actions.close(panes(m)))
 
   return (
     <Menu

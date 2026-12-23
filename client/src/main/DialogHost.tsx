@@ -1,7 +1,7 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { RoomInfo, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
@@ -45,7 +45,7 @@ const subscribe = (l: () => void) => {
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
   const { model, session } = useApp()
-  const { project, tabs, guest, actions, layout, notice } = useWin()
+  const { project, tabs, rooms, guest, actions, layout, notice } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
@@ -58,6 +58,8 @@ export function DialogHost() {
   const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
+  // Ended or deleted meanwhile, elsewhere: nothing left to ask.
+  const closingRoom = asked?.kind === 'closeRoom' ? rooms.get(asked.room) : undefined
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
@@ -126,6 +128,18 @@ export function DialogHost() {
               else if (closingView) actions.closeView(closingView.placement, { asked: true })
             }}
           />
+          <CloseRoom
+            room={closingRoom && !closingRoom.ended ? closingRoom : null}
+            onCancel={done}
+            onHide={(r) => {
+              back()
+              actions.hideRoom(r)
+            }}
+            onEnd={(r) => {
+              back()
+              actions.endRoom(r)
+            }}
+          />
           <CloseMany
             tabs={closing.length > 1 ? closing : null}
             onCancel={back}
@@ -141,6 +155,39 @@ export function DialogHost() {
         </>
       )}
     </>
+  )
+}
+
+/** A room's ✕: ending cannot be undone and hiding loses nothing, so Hide has the focus. */
+function CloseRoom({ room, onCancel, onHide, onEnd }: { room: RoomInfo | null; onCancel: () => void; onHide: (room: number) => void; onEnd: (room: number) => void }) {
+  const n = room?.members.length ?? 0
+  return (
+    <Dialog
+      open={room !== null}
+      onClose={onCancel}
+      title={`Close the room “${room?.title ?? ''}”?`}
+      width={460}
+      foot={
+        <>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" data-autofocus onClick={() => room && onHide(room.id)}>
+            Hide
+          </button>
+          <button type="button" className="al-danger" onClick={() => room && onEnd(room.id)}>
+            End the room
+          </button>
+        </>
+      }
+    >
+      <p style={{ margin: '0 0 8px' }}>
+        <b>End it:</b> {n === 0 ? 'nobody can join it any more' : `${n === 1 ? 'its agent keeps its tab but can’t' : `its ${n} agents keep their tabs but can’t`} send messages here any more`}. You can still read the room. This can’t be undone.
+      </p>
+      <p style={{ margin: 0 }}>
+        <b>Hide it:</b> the room goes on, and you can open it again.
+      </p>
+    </Dialog>
   )
 }
 

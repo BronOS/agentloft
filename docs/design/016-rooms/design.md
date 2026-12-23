@@ -111,9 +111,11 @@ Codex are asked about again in an agentloft tab. Not part of rooms.
 ## 8. What the person sees
 
 A room is a kind of pane, like a page: in the right panel, a tab or an overlay. It opens quietly in the right panel
-when the room is made. Its ✕ hides it, and says so: the agents go
-on, and a notice says where to find the room again. The empty right panel lists the open rooms that are hidden; a click
-shows one there. (Changed in the try-out: a closed room looked lost.)
+when the room is made. Its ✕ asks:
+End the room (which cannot be undone; its pane goes too), Hide (the agents go on) or Cancel; Hide has the focus. An
+ended room closes without a question, and Esc on a room in an overlay only hides it. A notice says where to find the
+room again, and the empty right panel lists the open rooms that are hidden; a click shows one there. (Changed in the
+try-out: a room its ✕ had only hidden looked lost.)
 - **On each member's tab:** the room sign, with the number of unread messages. A click opens the room.
 - **A member's row** goes to its tab on a click, as asked in the try-out; a room shown as an overlay steps aside for it.
 - **On a group's or a split's tab:** one sign for each room its members are in, with their unread messages together.

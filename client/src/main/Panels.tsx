@@ -243,7 +243,7 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                       ? ([viewName(v, d.view), `a view from ${v?.pluginName ?? 'a plugin'}`, 'Close the view', () => actions.closeView(d.view), { view: d.view }] as const)
                       : d.page !== undefined
                         ? ([pageName(pages.get(d.page), d.page), 'a page', 'Close the page', () => actions.closePage(d.page), { page: d.page }] as const)
-                        : ([roomName(rooms.get(d.room)), 'a room', 'Hide the room (its agents go on)', () => actions.hideRoom(d.room), { room: d.room }] as const)
+                        : ([roomName(rooms.get(d.room)), 'a room', 'Close the room: asks first', () => actions.closeRoom(d.room), { room: d.room }] as const)
                   return (
                     <span className="dtab" role="presentation" key={d.key}>
                       <button

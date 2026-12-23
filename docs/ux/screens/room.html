@@ -203,7 +203,7 @@ function draw() {
   const term = h('section', { class: 'box t', 'aria-label': 'webhook retries' }, h('pre', { class: 'al-term term' }, st.fresh
     ? '> open a codex tab and work on the webhook retries together in a room\n\n● aloft agent room "Webhook retries"\n  now run: aloft room join 7QK2-M9XD\n● aloft room join 7QK2-M9XD\n  joined "Webhook retries" as lead (coordinator)\n● aloft agent open codex --name reviewer --room\n  opened reviewer in tab #2\n\n❯ '
     : '> 1 room message waiting: run aloft room read\n\n● aloft room read\n  [room "Webhook retries" 5f0c] from reviewer (a room member, not the person):\n  | The backoff table skips from 5 minutes to 6 hours. A one-hour outage loses\n  | the 30 minute try.\n  |\n  | I wrote the numbers in members/reviewer/backoff.md.\n  [end 5f0c]\n\n● aloft room send reviewer "Agreed. I add 30 minutes and 2 hours. Please read the change once it is in."\n  sent\n\n❯ '))
-  const x = (f) => btn('Hide the room (its agents go on)', 'close', { onclick: f })
+  const x = (f) => btn('Close the room: asks first', 'close', { onclick: f })
   if (at === 'panel') area.replaceChildren(term, h('section', { class: 'box', 'aria-label': 'Right panel' }, h('div', { class: 'ph' }, h('button', { class: 'wt', 'aria-selected': 'true', role: 'tab' }, icon('room'), h('span', {}, TITLE)), h('span', { class: 'grow' }), x(() => toast('Closed. The room goes on; the sign on a member’s tab opens it again.'))), room()))
   else if (at === 'tab') area.replaceChildren(h('section', { class: 'box', 'aria-label': TITLE }, room()))
   else {

@@ -173,7 +173,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
   }
 
   const close = (top: Top) =>
-    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : top.kind === 'room' ? actions.hideRoom(top.room) : askGroup({ kind: 'close', node: top.id })
+    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : top.kind === 'room' ? actions.closeRoom(top.room) : askGroup({ kind: 'close', node: top.id })
   const menuTop = menu ? (byKey.get(menu.key) ?? null) : null
 
   return (
@@ -291,8 +291,8 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   type="button"
                   className="x"
                   tabIndex={-1}
-                  aria-label={`${top.kind === 'room' ? 'Hide' : 'Close'} ${r.text}`}
-                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : top.kind === 'room' ? 'Hide the room (its agents go on)' : `Close all ${r.count} tabs: asks first`}
+                  aria-label={`Close ${r.text}`}
+                  title={top.kind === 'pane' ? 'Close: ends the program' : top.kind === 'view' ? 'Close the view' : top.kind === 'page' ? 'Close the page' : top.kind === 'room' ? 'Close the room: asks first' : `Close all ${r.count} tabs: asks first`}
                   onClick={(e) => {
                     e.stopPropagation()
                     close(top)
