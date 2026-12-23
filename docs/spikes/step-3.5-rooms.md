@@ -53,11 +53,12 @@ On `19f01a34`, plus a change to one client test file (`Overlays.view.test.tsx`).
 A real Claude Code made a room and opened a real Codex into it (`gpt-6.2-sol`, medium, no `--prompt`). Codex was told,
 ran `aloft room read` and understood the message, but did not answer: its own instructions want authorization before it
 sends messages, and the rooms skill named "sending" among the things to ask the person about. The skill now says that
-messaging the room's members needs no further permission. Not confirmed with the real Codex yet.
+messaging the room's members needs no further permission. The owner
+then repeated it on Linux: the agents communicate in the room.
 
 ## Not verified
 
 - Anything on macOS, and Safari itself (Playwright's WebKit on Linux only).
 - That a real Codex session runs `aloft room` without asking: `scripts/check-agent-clis --only codex`, by hand.
-- Real agents talking in a room: every check used the stand-in, as the test agent. The design also asked for one run as
+- Real agents in a room, beyond the owner's try-out above: every automatic check used the stand-in, as the test agent. The design also asked for one run as
   Claude and one as Codex, and for a room in the desktop app; neither has a test yet.
