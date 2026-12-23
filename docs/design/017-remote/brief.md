@@ -1,6 +1,6 @@
 # Brief: reaching agentloft from elsewhere
 
-A draft of 2026-12-23, not agreed yet. Not a design: what and why, never how. The first half of Step 3.6.
+Agreed with Oleg on 2026-12-23. Not a design: what and why, never how. The first half of Step 3.6.
 
 ## Problem
 
@@ -63,13 +63,10 @@ to the internet, or access to the domain's DNS, so it would not work with a forw
 
 ## Open questions
 
-For Oleg:
-1. **How his machine will be reached:** through something he already runs, by agentloft listening itself, or both. The
-   draft says both.
-2. **What a paired device from elsewhere may do** (ADR 0021). It can open a terminal, and a terminal can do anything the
-   owner can, adding more devices included. The draft accepts that: a paired device is the owner, pairing says so, and
-   every new device is announced. The other way is devices that only watch, which makes a phone or a second computer
-   much less useful.
+Answered by Oleg on 2026-12-23:
+1. **How his machine will be reached:** both ways: through something he already runs, or agentloft listening itself.
+2. **What a paired device from elsewhere may do** (ADR 0021): it is the owner. Pairing says so in plain words, and every
+   new device is announced.
 
 For the design:
 - Whether pairing goes on using a one-time link, or the code shown on both devices as in the mock-up.
