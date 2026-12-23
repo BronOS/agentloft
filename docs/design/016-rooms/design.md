@@ -76,6 +76,11 @@ coordinators read). UTF-8 text, 256 KiB each, 20 MiB a room, last write wins. Mi
 Long text comes from `--file <file>`, or from stdin with `-`. The skill teaches `--file`, because Codex would ask the
 person about a command with a heredoc.
 
+The skill also says that a member may message its room and write its documents without asking the person: that is what
+a room is for. It is core's text, so it does not come from a message, and a message still gives no permission: deleting,
+pushing, secrets, settings and sending anything outside the room stay the person's to decide. (Added 2026-12-23: in the
+first try-out a real Codex read a message and did not answer, for want of that permission.)
+
 **The Agents plugin starts rooms**, when the person asks for one:
 - `aloft agent room "<title>"` makes a room and prints the `aloft room join …` that puts the caller in it as
   coordinator.

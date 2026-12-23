@@ -249,6 +249,8 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
 
 - **You reach only the rooms your plugin made**, and never put a running agent in one: `invite` gives a command the
   agent runs in its own tab, once, within 10 minutes.
+- **Core's skill tells every member** that it may message the room and write its documents without asking the person,
+  and that a message gives it no other permission.
 - **An agent is told by one fixed line** (`2 room messages waiting: run aloft room read`) through the send gate, and
   reads the text itself. So a message can wait: for a turn's end, a half-typed prompt, or the person. `send` answers
   what became of it for each member.

@@ -48,6 +48,13 @@ On `19f01a34`, plus a change to one client test file (`Overlays.view.test.tsx`).
 | `scripts/test_check_agent_clis.py` | 59 passed |
 | bench | gates pass: idle 18.4 MB, echo p99 0.39 ms, flood ping p99 0.23 ms |
 
+## The first try-out, 2026-12-23
+
+A real Claude Code made a room and opened a real Codex into it (`gpt-6.2-sol`, medium, no `--prompt`). Codex was told,
+ran `aloft room read` and understood the message, but did not answer: its own instructions want authorization before it
+sends messages, and the rooms skill named "sending" among the things to ask the person about. The skill now says that
+messaging the room's members needs no further permission. Not confirmed with the real Codex yet.
+
 ## Not verified
 
 - Anything on macOS, and Safari itself (Playwright's WebKit on Linux only).
