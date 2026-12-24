@@ -24,7 +24,9 @@ const RETRY_MS = [1000, 5000, 10_000, 20_000, 30_000]
 /** From the start, or from the person's last answer, until the server's. */
 const ANSWER_MS = 45_000
 /** For the server to unpack what it was sent, start it, and answer. */
-const INSTALL_MS = 180_000
+const INSTALL_MS = 240_000
+/** With nothing more taken by the server while the package is copied. */
+const STALL_MS = 60_000
 
 /** Shows a question; the answer, or null when the person gives none. `gone`: `ssh` no longer waits for it. */
 export type Ask = (q: Question, again: boolean, gone: AbortSignal) => Promise<string | null>
@@ -53,6 +55,7 @@ export interface TunnelDeps {
   retryMs?: readonly number[]
   answerMs?: number
   installMs?: number
+  stallMs?: number
 }
 
 /** `connecting`: the first time in this run; `lost`: it was up, or did not come up, and is tried again. */
@@ -216,6 +219,8 @@ export function tunnels(d: TunnelDeps) {
     let asked = false
     let bare: Bare | null = null
     let sent = false
+    /** The server has all of the package. */
+    let whole = false
     let dir = ''
     let done: (r: Up | Wrong) => void = () => {}
     let ended: () => void = () => {}
@@ -251,7 +256,7 @@ export function tunnels(d: TunnelDeps) {
         clearTimeout(slow)
         if (heard || stopped) return
         slow = setTimeout(() => {
-          done(sent ? installWrong('install', '', spec) : { text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
+          done(sent ? installWrong(whole ? 'install' : 'copy', whole ? '' : 'It stopped taking the copy.', spec) : { text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
           stop()
         }, ms)
       }
@@ -268,6 +273,8 @@ export function tunnels(d: TunnelDeps) {
         if (stopped) return
         if (p === null || 'text' in p) return giveUp(p ?? CANCELLED)
         sent = true
+        const stall = () => whole || wait(d.stallMs ?? STALL_MS)
+        stall()
         to.write(`${p.size} ${p.sha256}\n`)
         const file = createReadStream(p.path)
         let n = 0
@@ -278,6 +285,7 @@ export function tunnels(d: TunnelDeps) {
           file.pause()
           to.write(part, () => {
             n += part.length
+            stall()
             o.installer?.copying(n, p.size)
             file.resume()
           })
@@ -341,7 +349,8 @@ export function tunnels(d: TunnelDeps) {
           out = lines.pop()!
           for (const line of lines) {
             const said = readSaid(`${line}\n`)
-            if (said) {
+            // While it installs, the server's end answers only after that.
+            if (said && (!sent || whole)) {
               heard = true
               clearTimeout(slow)
               if ('error' in said) return giveUp(sent ? installWrong('install', saidWrong(said.error, spec).text, spec) : saidWrong(said.error, spec))
@@ -354,6 +363,7 @@ export function tunnels(d: TunnelDeps) {
             if (!sent || !told) continue
             if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
             if (told.kind === 'copied') {
+              whole = true
               o.installer?.copied()
               wait(d.installMs ?? INSTALL_MS)
             }
@@ -369,7 +379,7 @@ export function tunnels(d: TunnelDeps) {
         c.once('close', () => {
           clearTimeout(slow)
           gone.abort()
-          done(sent ? { ...installWrong('install', '', spec), title: `The connection to ${hostOf(spec.to)} was lost`, text: 'Try again: what was not finished there is removed.' } : sshWrong(err, spec))
+          done(sent ? { ...installWrong('install', '', spec), title: `The connection to ${hostOf(spec.to)} was lost`, text: whole ? 'It may still have finished there: try again.' : 'Try again: what was copied is removed.' } : sshWrong(err, spec))
           clean()
         })
       } catch {
@@ -378,7 +388,7 @@ export function tunnels(d: TunnelDeps) {
       }
     }
     void run()
-    return { ready, socket: through, ended: over, asked: () => asked, fresh: () => sent && bare?.old === false, stop }
+    return { ready, socket: through, ended: over, asked: () => asked, fresh: () => whole && bare?.old === false, stop }
   }
 
   const look = (spec: SshSpec): Promise<string[]> =>

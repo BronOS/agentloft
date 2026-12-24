@@ -25,9 +25,20 @@ is, is yours to choose. An allowed client can do everything you can, terminals i
 
 ## Over SSH
 
-The desktop app needs nothing set up on a server you can sign in to with `ssh`, once agentloft runs there. Choose
+The desktop app needs nothing set up on a server you can sign in to with `ssh`. Choose
 Connect to another computer › Over SSH and type what you type after `ssh`: `you@my-server`, or a name from your SSH
 config. The app opens a tunnel, signs in and reconnects by itself.
+
+If the server has no agentloft, the app offers to install it, and offers an update when the one there is too old:
+
+- It goes into your home folder (`~/.local/share/agentloft/versions/`) and starts by itself. No `sudo`, and the server
+  needs no internet.
+- It needs Linux with systemd and glibc 2.28 or newer (Ubuntu 20.04, Debian 12, AlmaLinux 8 and later), on Intel, AMD
+  or ARM. On another Mac, install it there yourself.
+- Some servers stop your programs when you log out. The app then shows the command an administrator runs once.
+- An update restarts agentloft there: programs in its tabs stop, agents resume.
+- To remove it: `~/.local/share/agentloft/bin/aloft service uninstall` on the server.
+
 
 - **My SSH setup** does what `ssh` does in your terminal. **A key file** uses that key. **A password** is asked for at each
   connection, as agentloft does not keep it.

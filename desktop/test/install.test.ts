@@ -81,7 +81,7 @@ test('the server’s command unpacks what it is sent, installs it and goes on as
   assert.deepEqual(lines.slice(1).map((l) => readTold(l)?.kind ?? l), ['copied', 'stays', SAID])
   assert.deepEqual(r.versions(), ['0.1.0-test'], 'nothing else is left')
   assert.equal(statSync(r.data).mode & 0o777, 0o700, 'the daemon refuses another')
-  assert.equal(readFileSync(r.at('installs'), 'utf8'), 'service install\n')
+  assert.equal(readFileSync(r.at('installs'), 'utf8'), 'service install --restart\n')
   assert.match(readFileSync(r.at('loginctl'), 'utf8'), /^enable-linger\n/)
 })
 
@@ -223,6 +223,39 @@ test('a package is the one this app knows, carried or downloaded once, or none',
   assert.equal((await p.here('linux-aarch64'))?.path, r.at('carried/agentloft-linux-aarch64.tar.gz'))
   const off = packages({ carried: r.at('carried'), cache: r.at('cache'), from: 'http://127.0.0.1:1', fetch: (u, i) => fetch(u, i) })
   assert.deepEqual(await off.download('linux-aarch64', signal, () => {}), { failed: 'GitHub did not answer' })
+})
+
+test('a download and a copy that stand still are given up', async (t) => {
+  const r = rig(t)
+  const s = createServer((_, a) => void a.writeHead(200, { 'content-length': 100 }).write('x'))
+  await new Promise<void>((up) => s.listen(0, '127.0.0.1', up))
+  t.after(() => (s.closeAllConnections(), s.close()))
+  r.put(r.at('carried/agentloft-linux-x86_64.tar.gz.sha256'), `${r.pkg.sha256}  x\n`)
+  const p = packages({ carried: r.at('carried'), cache: r.at('cache'), from: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, stallMs: 80, fetch: (u, i) => fetch(u, i) })
+  assert.deepEqual(await p.download('linux-x86_64', new AbortController().signal, () => {}), { failed: 'The download was cut off' })
+
+  const big = r.at('big')
+  writeFileSync(big, Buffer.alloc(1 << 20))
+  // It answers for a tunnel before it has the package: not believed.
+  r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h\necho '${SAID}'\nsleep 5\n`)
+  const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, stallMs: 150 })
+  const installer: Installer = { offer: async () => ({ path: big, size: 1 << 20, sha256: 'x' }), copying: () => {}, copied: () => {}, stops: () => {}, started: () => {} }
+  const got = await tun.connect('http://box.localhost:28123', { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
+  await tun.stop('http://box.localhost:28123')
+  assert.deepEqual(got, { title: 'It could not be copied to box', text: 'It stopped taking the copy.', step: 'copy' })
+})
+
+test('a server that ends programs at logout is told of, by the next try too', async () => {
+  const told: Progress[] = []
+  const one = () => installing({ spec: { to: 'you@far', auth: 'auto' }, tell: (p) => told.push(p), ask: async () => 'yes', packages: { has: async () => true, here: async () => ({ path: '', size: 1, sha256: '' }), download: async () => assert.fail() } })
+  const first = one()
+  await first.installer.offer(bare, new AbortController().signal)
+  first.installer.stops('you')
+  first.installer.started()
+  assert.equal(first.end({ text: 'no sign-in' }).stay, false)
+  assert.deepEqual(one().end(null), { wrong: null, stay: true })
+  assert.deepEqual(told.at(-1), { step: 'end', wrong: null, stops: 'you' })
+  assert.deepEqual(one().end(null), { wrong: null, stay: false }, 'once')
 })
 
 test('the page is asked before anything, and hears the steps there are', async () => {

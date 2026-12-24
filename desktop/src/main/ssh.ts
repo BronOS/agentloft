@@ -109,8 +109,8 @@ export function remoteCommand(link: boolean): string {
     'echo "aloftTunnel copied"',
     'case "$(sha256sum <"$T/p")" in "$h "*) ;; *) f sum ;; esac',
     'E=$(tar -xzo -f "$T/p" -C "$T" 2>&1) || f copy "$E"; rm "$T/p"',
-    'a="$D/versions/$(cat "$T/agentloft/VERSION")/aloft"; R=; if [ $S = old ]; then R=--restart; fi',
-    'E=$("$T/agentloft/aloft" service install $R 2>&1) || f install "$E"',
+    'a="$D/versions/$(cat "$T/agentloft/VERSION")/aloft"',
+    'E=$("$T/agentloft/aloft" service install --restart 2>&1) || f install "$E"',
     'loginctl enable-linger >/dev/null 2>&1; echo "aloftTunnel stays $(loginctl show-user "$(id -un)" -p Linger 2>/dev/null) $(id -un)"',
     `x; "$a" ${end}`,
   ]

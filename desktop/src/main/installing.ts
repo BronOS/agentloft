@@ -14,6 +14,10 @@ export type Progress =
   | { step: InstallStep; state: 'busy' | 'done'; got?: number; of?: number }
   | { step: 'end'; wrong: Wrong | null; stops: string | null }
 
+/** That a server ends programs at logout, not told yet because the install then failed: the next try finds agentloft
+ * there and would not learn it. */
+const untold = new Map<string, string>()
+
 /** How often the page hears of bytes. */
 const EVERY_MS = 100
 
@@ -64,9 +68,12 @@ export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tel
     installer,
     /** The connection came to its end. `stay`: the page stays, to say that it stops at logout. */
     end(said: Wrong | null): { wrong: Wrong | null; stay: boolean } {
-      if (!current) return { wrong: said, stay: false }
-      const wrong = said && !said.cancelled ? { ...said, step: said.step ?? current } : said
-      if (!wrong) d.tell({ step: current, state: 'done' })
+      if (stops === null && !said) stops = untold.get(d.spec.to) ?? null
+      if (stops !== null) untold.set(d.spec.to, stops)
+      if (!said) untold.delete(d.spec.to)
+      if (!current && !(stops !== null && !said)) return { wrong: said, stay: false }
+      const wrong = said && !said.cancelled ? { ...said, ...(said.step ?? current ? { step: said.step ?? current! } : {}) } : said
+      if (!wrong && current) d.tell({ step: current, state: 'done' })
       d.tell({ step: 'end', wrong, stops })
       return { wrong, stay: !wrong && stops !== null }
     },

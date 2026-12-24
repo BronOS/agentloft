@@ -82,8 +82,8 @@ fn a_daemon() -> PathBuf {
 
 fn session(os: Os) -> Session {
     match os {
-        Os::Mac => Session { graphical: false, path: Some("/usr/bin:/bin".into()) },
-        Os::Linux => Session { graphical: true, path: None },
+        Os::Mac => Session { graphical: false, path: Some("/usr/bin:/bin".into()), data_home: None },
+        Os::Linux => Session { graphical: true, path: None, data_home: None },
     }
 }
 
@@ -255,8 +255,18 @@ fn the_files_are_golden() {
     let daemon = Path::new("/opt/agentloft/agentloft-daemon");
     let path = Some("/opt/homebrew/bin:/usr/bin:/bin".to_string());
     let cases = [
-        (Os::Mac, "/Users/u", Session { graphical: false, path }, include_str!("service/dev.agentloft.daemon.plist")),
-        (Os::Linux, "/home/u", Session { graphical: true, path: None }, include_str!("service/agentloft.service")),
+        (
+            Os::Mac,
+            "/Users/u",
+            Session { graphical: false, path, ..Session::default() },
+            include_str!("service/dev.agentloft.daemon.plist"),
+        ),
+        (
+            Os::Linux,
+            "/home/u",
+            Session { graphical: true, ..Session::default() },
+            include_str!("service/agentloft.service"),
+        ),
         (Os::Linux, "/home/u", Session::default(), include_str!("service/agentloft-server.service")),
     ];
     for (os, home, s, golden) in cases {
@@ -343,8 +353,12 @@ fn the_system_accepts_the_files() {
     let mut checked = 0;
     if exists("systemd-analyze") {
         for graphical in [true, false] {
-            let (_, bytes) =
-                service::file(Os::Linux, &Dirs::at(&folder.0), &a_daemon(), &Session { graphical, path: None });
+            let (_, bytes) = service::file(
+                Os::Linux,
+                &Dirs::at(&folder.0),
+                &a_daemon(),
+                &Session { graphical, ..Session::default() },
+            );
             let unit = folder.0.join("agentloft.service");
             std::fs::write(&unit, bytes).unwrap();
             let out = Command::new("systemd-analyze").args(["--user", "verify"]).arg(&unit).output().unwrap();
@@ -367,7 +381,7 @@ fn the_system_accepts_the_files() {
         assert!(out.status.success() && !said.contains("dollar.service:"), "a $ in the path: {said}");
     }
     if exists("plutil") {
-        let s = Session { graphical: false, path: Some("/usr/bin:/bin".into()) };
+        let s = Session { graphical: false, path: Some("/usr/bin:/bin".into()), ..Session::default() };
         let (_, bytes) = service::file(Os::Mac, &Dirs::at(&folder.0), &a_daemon(), &s);
         let plist = folder.0.join("dev.agentloft.daemon.plist");
         std::fs::write(&plist, bytes).unwrap();
@@ -435,10 +449,30 @@ fn a_failed_update_keeps_the_earlier_file() {
     }
 }
 
+/// The service keeps its data where the person's own `aloft` looks for it, and an update that failed is taken back.
+#[test]
+fn the_unit_knows_the_data_folder_and_goes_back() {
+    let daemon = Path::new("/opt/agentloft/agentloft-daemon");
+    let folder = Folder::new();
+    let dirs = Dirs::at(&folder.0);
+    let s = Session { data_home: Some("/srv/my data".into()), ..Session::default() };
+    let (path, unit) = service::file(Os::Linux, &dirs, daemon, &s);
+    assert!(unit.contains("\nEnvironment=\"XDG_DATA_HOME=/srv/my data\"\nRestart="), "{unit}");
+    assert_eq!(service::written(Os::Linux, &dirs), None);
+    service::install(Os::Linux, &dirs, &a_daemon(), &Session::default(), &FakeManager::fine()).unwrap();
+    let before = service::written(Os::Linux, &dirs).unwrap();
+    std::fs::write(&path, unit).unwrap();
+    let m = FakeManager::fine();
+    service::put_back(&dirs, &before, &m).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let did: Vec<String> = m.calls().iter().map(|c| c[2].clone()).collect();
+    assert_eq!(did, ["stop", "reset-failed", "daemon-reload", "reenable", "start"]);
+}
+
 /// An unpacked release goes to its own folder under the data folder, whole; what is no release stays where it is.
 #[test]
 fn a_release_goes_to_its_place() {
-    use aloft::package::{Package, at, place, sweep, versions};
+    use aloft::package::{Package, at, lock, place, sweep, versions};
     let folder = Folder::new();
     let data = folder.0.join("data");
     let unpacked = |at: &Path, version: &str| {
@@ -453,6 +487,7 @@ fn a_release_goes_to_its_place() {
     unpacked(&down, "0.1.0-aa");
     let first = at(&down).unwrap();
     assert_eq!(first, Package { root: down.clone(), version: "0.1.0-aa".into() });
+    let turn = lock(&data).unwrap();
     let to = place(&first, &data).unwrap();
     assert_eq!(to, versions(&data).join("0.1.0-aa"));
     assert_eq!(std::fs::read(to.join("plugins/p/plugin.json")).unwrap(), b"0.1.0-aa");
@@ -475,8 +510,25 @@ fn a_release_goes_to_its_place() {
     unpacked(&received, "0.2.0-bb");
     let newer = place(&at(&received).unwrap(), &data).unwrap();
     assert!(!received.exists());
+    // Again, over a damaged one: what was received has been checked.
+    std::fs::write(newer.join("deno"), "damaged").unwrap();
+    unpacked(&received, "0.2.0-bb");
+    assert_eq!(place(&at(&received).unwrap(), &data).unwrap(), newer);
+    assert_eq!(std::fs::read(newer.join("deno")).unwrap(), b"0.2.0-bb");
     sweep(&data, &newer);
-    assert_eq!(names(&versions(&data)), [".new.1", "0.2.0-bb"], "what is just being unpacked stays");
+    assert_eq!(names(&versions(&data)), [".lock", ".new.1", "0.2.0-bb"], "what is just being unpacked stays");
+
+    // One install at a time.
+    let (told, heard) = std::sync::mpsc::channel();
+    let (theirs, d) = (told.clone(), data.clone());
+    let second = std::thread::spawn(move || {
+        let _turn = lock(&d).unwrap();
+        theirs.send("second").unwrap();
+    });
+    assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+    drop(turn);
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok("second"));
+    second.join().unwrap();
 
     // Never a path of the package's choosing, and never half a package.
     for version in ["../x", "", ".x", "0/1", "x"] {

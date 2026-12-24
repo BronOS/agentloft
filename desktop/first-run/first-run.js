@@ -437,6 +437,8 @@ function installed(w, stops = null) {
   installing.over = true
   if (!w) {
     if (stops === null) return
+    // A try again may find it finished there, with no steps of its own.
+    for (const step of rows.keys()) setRow(step, 'done')
     $('stops-text').textContent = `${installing.host} stops your programs when you log out, agentloft too. To keep it running, an administrator runs this there once:`
     $('stops').querySelector('code').textContent = `sudo loginctl enable-linger ${stops}`.trim()
     $('progress-title').textContent = `agentloft is on ${installing.host}`

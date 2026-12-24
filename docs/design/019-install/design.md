@@ -1,0 +1,49 @@
+# Design: installing agentloft from the app
+
+Approved by Oleg on 2026-12-24, with the mock-up (`docs/ux/screens/reach.html`, "Installing on a server"). Follows
+`brief.md`. The decision is ADR 0051.
+
+## On a server
+
+1. The server's command (`remoteCommand` in `desktop/src/main/ssh.ts`) finds `aloft` and runs `aloft tunnel --needs N`.
+   One too old for that prints its usage and exits 2.
+2. With none, or one too old, the command prints `aloftTunnel missing|old <system> <machine> <C library> <systemd>` and
+   waits. The app picks the package, or says why there is none for that server.
+3. The app asks. A no closes the connection, and nothing there has changed.
+4. The app sends `<size> <sha256>` and the package. The command puts it in `versions/.new.<pid>/`, checks it, unpacks it
+   and runs its `aloft service install --restart`. A trap removes the folder whatever happens.
+5. The command allows the service to stay after logout (`loginctl enable-linger`), says whether that worked, and goes
+   on as `aloft tunnel`.
+
+`--restart` puts the new version beside the old one, points the service at it and restarts it. Once the new daemon
+answers, the other versions are removed. If it does not start, the service's file and daemon are as before. A daemon
+that runs outside the service is stopped first. A lock in `versions/` lets one install run at a time.
+
+Cancel, or a connection lost, before the server has the whole package leaves nothing there. After that the install ends
+by itself, and the next try finds it done.
+
+## On this computer
+
+The same `aloft service install`, from the package inside the app. "Only when I open the app" still runs the daemon
+from the app itself.
+
+## Packages
+
+`desktop/src/main/packages.ts`. The app has a `packages` folder: a `.sha256` for every platform, and its own platform's
+package. Another is downloaded from `releases/download/v<version>/` into the app's data, and its sum is checked at each
+use. In a build from this repository the folder is `target/dist`; `AGENTLOFT_PACKAGES` and `AGENTLOFT_RELEASES` name
+others, never in a packed app.
+
+`.github/workflows/release.yml` makes a **draft** release from a `v*` tag. Publishing it is done by hand.
+
+## What the page shows
+
+The steps as they go, from `installing.ts`: download (only when needed), copy, start, sign in. The end is told on the
+same channel as the steps, since the answer to the page's own call may overtake them. Try again takes the yes as given.
+A known server that has lost its agentloft is not installed again from its window: that would be another installation.
+
+## Not built
+
+- The app's own installers (dmg, deb, AppImage), which fill its `packages` folder, and its updates. With them: a local
+  service that still runs an older version after the app was updated.
+- A Mac as the server. Uninstalling from the app: `aloft service uninstall` there.

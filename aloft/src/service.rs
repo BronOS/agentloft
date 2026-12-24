@@ -61,6 +61,9 @@ pub struct Session {
     pub graphical: bool,
     /// macOS: the login shell's `PATH`, since launchd's own is `/usr/bin:/bin:/usr/sbin:/sbin`.
     pub path: Option<String>,
+    /// Linux: the person's own `XDG_DATA_HOME`. The user manager may not have it, and the service would then keep its
+    /// data in another folder than the one `aloft` looks in.
+    pub data_home: Option<String>,
 }
 
 /// Who wrote the file at the service's path.
@@ -128,7 +131,7 @@ impl Dirs {
 pub fn file(os: Os, dirs: &Dirs, daemon: &Path, s: &Session) -> (PathBuf, String) {
     match os {
         Os::Mac => (plist_path(&dirs.home), plist(&dirs.home, daemon, s.path.as_deref())),
-        Os::Linux => (unit_path(dirs), unit(daemon, s.graphical)),
+        Os::Linux => (unit_path(dirs), unit(daemon, s)),
     }
 }
 
@@ -189,8 +192,10 @@ fn plist(home: &Path, daemon: &Path, path: Option<&str>) -> String {
     )
 }
 
-fn unit(daemon: &Path, graphical: bool) -> String {
-    let target = if graphical { "graphical-session.target" } else { "default.target" };
+fn unit(daemon: &Path, s: &Session) -> String {
+    let data_home =
+        s.data_home.as_ref().map(|d| format!("Environment={}\n", systemd_word(&format!("XDG_DATA_HOME={d}"))));
+    let target = if s.graphical { "graphical-session.target" } else { "default.target" };
     format!(
         "# {MARKER}
 [Unit]
@@ -201,7 +206,7 @@ After={target}
 Type=simple
 ExecStart={exec}
 Environment=AGENTLOFT_SERVICE=1
-Restart=on-failure
+{data_home}Restart=on-failure
 RestartPreventExitStatus=2
 UMask=0077
 
@@ -209,6 +214,7 @@ UMask=0077
 WantedBy={target}
 ",
         exec = systemd_word(&daemon.to_string_lossy()),
+        data_home = data_home.unwrap_or_default(),
     )
 }
 
@@ -335,6 +341,36 @@ pub fn install(os: Os, dirs: &Dirs, daemon: &Path, s: &Session, m: &dyn Manager)
     Ok(())
 }
 
+/// The service's file as it is, when it is ours.
+pub fn written(os: Os, dirs: &Dirs) -> Option<String> {
+    let path = match os {
+        Os::Mac => plist_path(&dirs.home),
+        Os::Linux => unit_path(dirs),
+    };
+    (state(&path) == Ok(FileState::Ours)).then(|| std::fs::read_to_string(&path).ok()).flatten()
+}
+
+/// Linux: whether the user's service manager answers at all, before anything is stopped for it.
+pub fn answers(m: &dyn Manager) -> Result<(), String> {
+    ok(m.run(SYSTEMCTL, &["--user", "daemon-reload"]), "systemctl daemon-reload").map(|_| ())
+}
+
+/// Linux: whether systemd has given up starting the service.
+pub fn gave_up(m: &dyn Manager) -> bool {
+    m.run(SYSTEMCTL, &["--user", "is-failed", UNIT])
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "failed")
+}
+
+/// Linux: the service as it was before an update that did not start: its file, and its daemon.
+pub fn put_back(dirs: &Dirs, before: &str, m: &dyn Manager) -> Result<(), String> {
+    let path = unit_path(dirs);
+    write_atomic(&path, before)?;
+    // The new one may have used up the starts systemd allows.
+    let _ = m.run(SYSTEMCTL, &["--user", "stop", UNIT]);
+    let _ = m.run(SYSTEMCTL, &["--user", "reset-failed", UNIT]);
+    activate(Os::Linux, &path, m)
+}
+
 /// Linux: ends the service's daemon and starts it again, from the file as it is now.
 pub fn restart(m: &dyn Manager) -> Result<(), String> {
     ok(m.run(SYSTEMCTL, &["--user", "restart", UNIT]), "systemctl restart").map(|_| ())
@@ -410,12 +446,15 @@ pub fn session(os: Os, shell: Option<&str>, m: &dyn Manager) -> Session {
                 .run(SYSTEMCTL, &["--user", "is-active", "graphical-session.target"])
                 .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "active"),
             path: None,
+            data_home: std::env::var("XDG_DATA_HOME")
+                .ok()
+                .filter(|d| d.starts_with('/') && !d.chars().any(char::is_control)),
         },
         Os::Mac => {
             let shell = shell.filter(|s| s.starts_with('/')).unwrap_or("/bin/zsh");
             let script = format!("printf '\\n{PATH_MARK}%s' \"$PATH\"");
             let path = m.run(shell, &["-l", "-c", &script]).ok().and_then(|o| login_path(&o.stdout));
-            Session { graphical: false, path }
+            Session { graphical: false, path, data_home: None }
         }
     }
 }

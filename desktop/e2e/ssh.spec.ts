@@ -339,7 +339,7 @@ test('a server without agentloft: asked first, installed through the same connec
     p.up()
     await box(app)
     await expect.poll(() => app.windows().some((w) => w.url().startsWith(APP))).toBe(false)
-    expect(readFileSync(join(s.sb.dir, 'installing'), 'utf8')).toBe('service install\n')
+    expect(readFileSync(join(s.sb.dir, 'installing'), 'utf8')).toBe('service install --restart\n')
   } finally {
     p.up()
     await app.close().catch(() => {})

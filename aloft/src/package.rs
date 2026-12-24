@@ -2,6 +2,7 @@
 //! here and on a server alike. `aloft service install`, run from an unpacked package (scripts/build-release) anywhere
 //! else, puts that package there first, so the service never runs from a folder that may move or go.
 
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -10,6 +11,7 @@ use std::time::{Duration, SystemTime};
 const VERSION: &str = "VERSION";
 /// What every package has beside it.
 const PARTS: [&str; 4] = ["agentloft-daemon", "aloft", "deno", "plugins"];
+const LOCK: &str = ".lock";
 /// What is still being put in place begins with a dot. One this old belongs to nobody.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -39,22 +41,39 @@ pub fn at(root: &Path) -> Option<Package> {
     whole.then(|| Package { root: root.to_path_buf(), version })
 }
 
-/// Puts `package` at its place under `data` and returns that folder. One that is there already stays as it is: it may
-/// be running. A package unpacked inside `versions/` is moved, any other is copied.
+/// Held for a whole install: a second one waits, so neither removes what the other has just started.
+pub struct Lock(#[allow(dead_code)] std::fs::File);
+
+/// Waits for its turn to install under `data`, which is made when it is not there.
+pub fn lock(data: &Path) -> Result<Lock, String> {
+    let all = versions(data);
+    let said = |e: std::io::Error| format!("{}: {e}", all.display());
+    // Private from the start: the daemon refuses a data folder that others may enter.
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&all).map_err(said)?;
+    let file = std::fs::File::create(all.join(LOCK)).map_err(said)?;
+    // SAFETY: the descriptor is this file's, open until the lock is dropped.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(said(std::io::Error::last_os_error()));
+    }
+    Ok(Lock(file))
+}
+
+/// Puts `package` at its place under `data` and returns that folder. A package unpacked inside `versions/` (received
+/// over ssh, its sum checked) is moved there, over one of the same version. Any other is copied, unless that version is
+/// there already: it may be running.
 pub fn place(package: &Package, data: &Path) -> Result<PathBuf, String> {
     let all = versions(data);
     let to = all.join(&package.version);
     let said = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    if at(&to).is_some_and(|p| p.version == package.version) {
+    let real = |p: &Path| p.canonicalize().ok();
+    let received = real(&all).is_some_and(|all| real(&package.root).is_some_and(|p| p.starts_with(all)));
+    if real(&package.root).is_some_and(|p| Some(p) == real(&to)) || (!received && at(&to).is_some()) {
         return Ok(to);
     }
-    // Private from the start: the daemon refuses a data folder that others may enter.
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&all).map_err(|e| said(&all, e))?;
     if to.symlink_metadata().is_ok() {
         std::fs::remove_dir_all(&to).map_err(|e| said(&to, e))?;
     }
-    let inside = |p: &Path| Some(p.canonicalize().ok()?.starts_with(all.canonicalize().ok()?));
-    if inside(&package.root) == Some(true) {
+    if received {
         std::fs::rename(&package.root, &to).map_err(|e| said(&to, e))?;
         return Ok(to);
     }
@@ -96,7 +115,7 @@ pub fn sweep(data: &Path, keep: &Path) {
     for entry in std::fs::read_dir(versions(data)).into_iter().flatten().flatten() {
         let path = entry.path();
         let unfinished = entry.file_name().to_string_lossy().starts_with('.');
-        if path != keep && (!unfinished || old(&path)) {
+        if path != keep && entry.file_name() != LOCK && (!unfinished || old(&path)) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }

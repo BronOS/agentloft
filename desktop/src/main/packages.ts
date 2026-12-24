@@ -21,9 +21,13 @@ export interface PackagesDeps {
   cache: string
   /** Where this version's packages are, without a slash at the end. */
   from: string
+  /** Shorter in tests. */
+  stallMs?: number
   fetch: (url: string, init: { signal: AbortSignal; credentials: 'omit' }) => Promise<Response>
 }
 
+/** With no byte from there. */
+const STALL_MS = 30_000
 /** Larger than any package: a download stops there. */
 const MAX_BYTES = 512 * 1024 * 1024
 
@@ -60,13 +64,24 @@ export function packages(d: PackagesDeps) {
     async download(p: Platform, signal: AbortSignal, progress: (got: number, of: number) => void): Promise<Package | { failed: string }> {
       const sha256 = await sum(p)
       if (sha256 === null) return { failed: 'This app does not know that package' }
+      const stalled = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const alive = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => stalled.abort(), d.stallMs ?? STALL_MS)
+      }
+      alive()
       let answer: Response
       try {
-        answer = await d.fetch(`${d.from}/${nameOf(p)}`, { signal, credentials: 'omit' })
+        answer = await d.fetch(`${d.from}/${nameOf(p)}`, { signal: AbortSignal.any([signal, stalled.signal]), credentials: 'omit' })
       } catch {
+        clearTimeout(timer)
         return { failed: 'GitHub did not answer' }
       }
-      if (!answer.ok || !answer.body) return { failed: `GitHub answered ${answer.status}` }
+      if (!answer.ok || !answer.body) {
+        clearTimeout(timer)
+        return { failed: `GitHub answered ${answer.status}` }
+      }
       const of = Number(answer.headers.get('content-length')) || 0
       const path = join(d.cache, nameOf(p))
       const part = `${path}.${process.pid}.part`
@@ -77,6 +92,7 @@ export function packages(d: PackagesDeps) {
         const file = await open(part, 'w', 0o600)
         try {
           for await (const bytes of answer.body as unknown as AsyncIterable<Uint8Array>) {
+            alive()
             got += bytes.length
             if (got > MAX_BYTES) return { failed: 'What GitHub sent is not the package' }
             hash.update(bytes)
@@ -92,6 +108,7 @@ export function packages(d: PackagesDeps) {
       } catch (e) {
         return { failed: (e as NodeJS.ErrnoException).code === 'ENOSPC' ? 'This computer has no room for it' : 'The download was cut off' }
       } finally {
+        clearTimeout(timer)
         await rm(part, { force: true })
       }
     },

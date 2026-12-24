@@ -189,13 +189,21 @@ async fn service(args: &[String]) {
                 fail("--restart is built for Linux only");
             }
             let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
+            let patient = SystemManager { limit: Duration::from_secs(60) };
+            if replace && let Err(e) = service::answers(&manager) {
+                fail(&e);
+            }
+            let mut turn = None;
             let daemon = match rest {
                 [] | ["--restart"] => {
                     let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("where is aloft? {e}")));
                     let beside = exe.parent().unwrap_or(&exe);
                     // An unpacked release goes to its place first; a build runs from where it is.
                     match aloft::package::at(beside) {
-                        Some(package) => aloft::package::place(&package, &data).unwrap_or_else(|e| fail(&e)),
+                        Some(package) => {
+                            turn = Some(aloft::package::lock(&data).unwrap_or_else(|e| fail(&e)));
+                            aloft::package::place(&package, &data).unwrap_or_else(|e| fail(&e))
+                        }
                         None => beside.to_path_buf(),
                     }
                     .join("agentloft-daemon")
@@ -203,28 +211,49 @@ async fn service(args: &[String]) {
                 ["--daemon", path] => std::path::absolute(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))),
                 _ => fail(USAGE),
             };
+            // The login shell gets 5 s to say its PATH (macOS); a slow profile leaves launchd's own.
+            let shell = std::env::var("SHELL").ok();
+            let session = service::session(os, shell.as_deref(), &SystemManager { limit: Duration::from_secs(5) });
+            let before = service::written(os, &dirs);
             let (socket, token) = self::daemon();
             let ran = replace && service::status(os, &dirs, &manager).running;
             if replace && !ran {
                 stop_other(&socket, &token).await;
             }
-            // The login shell gets 5 s to say its PATH (macOS); a slow profile leaves launchd's own.
-            let shell = std::env::var("SHELL").ok();
-            let session = service::session(os, shell.as_deref(), &SystemManager { limit: Duration::from_secs(5) });
             if let Err(e) = service::install(os, &dirs, &daemon, &session, &manager) {
                 fail(&e);
             }
             if replace {
-                if ran && let Err(e) = service::restart(&SystemManager { limit: Duration::from_secs(60) }) {
-                    fail(&e);
+                let up = match ran.then(|| service::restart(&patient)) {
+                    Some(Err(e)) => Err(e),
+                    _ if serves(&manager, &socket, &token, Duration::from_secs(60)).await => Ok(()),
+                    _ => Err("it did not answer".to_string()),
+                };
+                if let Err(why) = up {
+                    let back = match before.as_ref().filter(|_| ran) {
+                        Some(before) => {
+                            service::put_back(&dirs, before, &patient).is_ok()
+                                && serves(&manager, &socket, &token, Duration::from_secs(30)).await
+                        }
+                        None => false,
+                    };
+                    // The one that did not start goes, unless it is the earlier one, received again.
+                    let new = daemon.parent().filter(|_| back && turn.is_some());
+                    if let Some(new) =
+                        new.filter(|_| before.as_ref() != Some(&service::file(os, &dirs, &daemon, &session).1))
+                    {
+                        let _ = std::fs::remove_dir_all(new);
+                    }
+                    let now = if back { "; the earlier one runs again" } else { "" };
+                    fail(&format!(
+                        "the new agentloft did not start ({why}){now}. Its log: journalctl --user -u agentloft"
+                    ));
                 }
-                if !wait_for(&socket, true, Duration::from_secs(30), || true).await {
-                    fail("the new agentloft did not start; its log: journalctl --user -u agentloft");
-                }
-                if let Some(version) = daemon.parent() {
+                if let Some(version) = daemon.parent().filter(|_| turn.is_some()) {
                     aloft::package::sweep(&data, version);
                 }
             }
+            drop(turn);
             println!("installed: agentloft starts at login, and now");
         }
         _ => fail(USAGE),
@@ -242,6 +271,21 @@ async fn stop_other(socket: &std::path::Path, token: &str) {
     if !wait_for(socket, false, Duration::from_secs(20), || true).await {
         fail("the agentloft that runs there did not stop");
     }
+}
+
+/// Waits until the daemon on `socket` answers a request: it listens before it has read its store and its tabs.
+async fn serves(manager: &dyn aloft::service::Manager, socket: &std::path::Path, token: &str, limit: Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        if aloft::tunnel::answer(socket, token, false).await["error"].is_null() {
+            return true;
+        }
+        if aloft::service::gave_up(manager) {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    false
 }
 
 /// Waits until a daemon listens on `socket`, or none does, while `on` holds: whether it came to that.

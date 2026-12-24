@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-24, Step 3.6: connecting over SSH built)
+# Handoff: what is next (2026-12-24, Step 3.6 built)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -92,7 +92,9 @@ phone, a second computer, a tunnel.
 ## Next: Step 3.6, second half
 
 - Connecting over SSH is built (ADR 0049, report `docs/spikes/step-3.6-ssh.md`, with what is not checked yet).
-- `install-the-daemon-on-a-server-over-ssh.md`: installing and updating the daemon on a server.
+- Installing and updating agentloft on a Linux server from the app is built (ADR 0051, report
+  `docs/spikes/step-3.6-install.md`). No release is published yet: until one is, the app has only the packages built here.
+- `the-app-s-own-installers.md` (dmg, deb or AppImage, and updates) and `install-on-a-mac-over-ssh.md`.
 - `secrets-keychain-backend-and-migrate.md`.
 - The Browser's proxy for ports, and sharing a page with a guest (ADR 0041).
 
@@ -117,8 +119,7 @@ A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.
 Worth doing:
 - Terminal fidelity: `dead-key-accent-doubled.md`, `emoji-newer-than-unicode-11-width.md`,
   `tab-stops-per-screen-and-on-resize.md`.
-- Features asked for: `install-the-daemon-on-a-server-over-ssh.md`,
-  `slots-inside-a-plugin-view.md`.
+- Features asked for: `slots-inside-a-plugin-view.md`.
 - Tests that fill `/tmp`: `sdk-test-bins-left-in-tmp-when-killed.md`, `desktop-e2e-fixture-leaves-tmp-on-timeout.md`,
   `suites-leave-tmp-as-they-found-it.md`.
 - `e2e-flaky-on-the-mac.md`: two Chromium specs that fail now and then on the Mac.

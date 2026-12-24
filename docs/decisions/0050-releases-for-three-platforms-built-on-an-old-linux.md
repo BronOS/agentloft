@@ -15,7 +15,7 @@ Debian 12 or AlmaLinux 9.
 - **One package**: a folder with the daemon, `aloft`, the pinned Deno and the bundled plugins, laid out as the daemon
   looks for them. About 53 MB packed.
 - **Each package is started on old and new systems** before it is kept.
-- **The job publishes nothing.** Where people get releases from is decided with the install over SSH.
+- **The job publishes nothing.** ADR 0051: a `v*` tag makes a draft release, published by hand.
 
 ## Alternatives
 - **A static build with musl** (not tried): Deno needs glibc anyway.
