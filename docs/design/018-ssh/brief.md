@@ -1,6 +1,6 @@
 # Brief: connecting to a server over SSH
 
-A draft to agree with Oleg (2026-12-24). Not a design: what and why, never how. Part of the second half of Step 3.6.
+Agreed with Oleg on 2026-12-24. Not a design: what and why, never how. Part of the second half of Step 3.6.
 
 ## Problem
 
@@ -27,6 +27,11 @@ Somebody who has SSH to a server already has a safe way in, and should not have 
 
 - One-time links, the smaller bridge and storage per daemon stay as they are (ADRs 0047, 0048).
 - The front door stays exact. It gets one more kind of name, for tunnels, which no website can have.
+- **The system's `ssh` is run** (Oleg, 2026-12-24). cc-cockpit had its own client and a rule never to do this. The
+  person's config, agent, hardware keys and jump hosts then work as in their terminal, and its security fixes come with
+  the system. What is typed is checked and never goes through a shell on this computer.
+- Nothing here may rule out Windows as a client later: one `ssh` command for the tunnel and the sign-in, as Microsoft's
+  build is not known to share a connection between two.
 - No test touches the person's `~/.ssh`.
 
 ## What was probed
@@ -41,10 +46,3 @@ On Linux, 2026-12-24, OpenSSH 10.6, with a throwaway SSH server on loopback and 
 - A frozen connection was noticed after 14 s, with a check every 5 s. A taken local port ends `ssh` at once.
 
 Not probed: macOS's own `ssh`, a password, a second factor, a jump host, a real network.
-
-## To decide
-
-**Which SSH.** cc-cockpit had its own SSH client and a rule never to run the system's. Recommended here: run the system's
-`ssh`. The person's config, agent, hardware keys and jump hosts then work as in their terminal, and its security fixes
-come with the system. The reason for the old rule, words from outside reaching a shell, is kept out another way: what is
-typed is checked, and never goes through a shell on this computer.

@@ -232,13 +232,24 @@ const first = () => mid(h('h1', {}, 'Welcome to agentloft'), h('p', {}, 'Your te
       h('label', {}, h('input', { type: 'radio', name: 'w', value: 'here', checked: true }), h('b', {}, 'Run agentloft on this computer'), h('p', {}, 'Starts the daemon here. Projects, terminals and agents live on this computer.')),
       h('label', {}, h('input', { type: 'radio', name: 'w', value: 'far' }), h('b', {}, 'Connect to another computer'), h('p', {}, 'A server or another computer that already runs it. Nothing is installed or started here.'))),
     h('div', { class: 'ends' }, h('button', { type: 'submit', class: 'al-primary' }, 'Continue'))))
-function connect(err) {
-  const box = h('input', { id: 'lk', class: 'mono', value: err ? URL_ : '', placeholder: `${URL_}/open#…`, autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'lk-h', ...(err ? { 'aria-invalid': 'true' } : {}) })
-  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'In a terminal on that computer, run this. It prints a link that works once.'), cmd('aloft link'),
-    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(/#./.test(box.value) ? 'winfar' : 'nolink') } },
-      h('div', { class: 'al-field' }, h('label', { for: 'lk' }, 'Link'), box, err ? h('span', { class: 'err' }, 'This is only the address. Signing in needs the whole link, with the part after #.') : null, h('span', { class: 'al-help', id: 'lk-h' }, 'After this, the app stays signed in.')),
-      h('div', { class: 'ends' }, btn('Back', () => go('first')), h('button', { type: 'submit', class: 'al-primary' }, 'Connect'))))
+// One field takes both: a name for ssh, or a pasted link. The app tells them apart.
+const SSH = 'oleg@my-server', LOCAL = 'my-server.localhost'
+function connect({ value = '', err, cmdline, busy } = {}) {
+  const box = h('input', { id: 'lk', name: 'to', class: 'mono', value, placeholder: 'you@my-server', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off', readonly: busy || null, 'aria-describedby': err ? 'lk-e lk-h' : 'lk-h', ...(err ? { 'aria-invalid': 'true' } : {}) })
+  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'It already runs agentloft. Nothing is installed or started here.'),
+    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); const v = box.value.trim(); go(/^https?:/.test(v) ? (/#./.test(v) ? 'winfar' : 'nolink') : 'sshbusy') } },
+      h('div', { class: 'al-field' }, h('label', { for: 'lk' }, 'Server or link'), box, err ? h('span', { class: 'err', id: 'lk-e' }, err) : null, cmdline ? cmd(cmdline) : null,
+        h('span', { class: 'al-help', id: 'lk-h' }, 'What you type after ssh, such as you@my-server or a name from your SSH config. Or paste a link from aloft link.')),
+      h('div', { class: 'ends' }, busy ? h('span', { class: 'al-subtle', role: 'status', style: { marginRight: 'auto', alignSelf: 'center' } }, busy) : null, btn(busy ? 'Cancel' : 'Back', () => go(busy ? 'connect' : 'first')), h('button', { type: 'submit', class: 'al-primary', disabled: busy || null }, 'Connect'))))
 }
+const askKey = () => simple('Is this my-server?', [
+  h('p', { style: { margin: 0 } }, 'This computer has not connected to it before. Its key is:'), h('code', { class: 'mono', style: { overflowWrap: 'anywhere' } }, 'SHA256:eXeZp3BzDqTCm78SxhV5gF1rn3Bzs7aZqI1S1FNtVII'),
+  h('p', { class: 'al-subtle', style: { margin: 0 } }, 'ssh remembers your answer, so it asks once.')], [btn('Cancel', () => go('connect')), btn('Connect', () => go('sshpass'), 'al-primary')], 480)
+const askPass = () => simple('Passphrase for your key', [
+  h('div', { class: 'al-field' }, h('label', { for: 'pp' }, '~/.ssh/id_ed25519'), h('input', { id: 'pp', type: 'password', autocomplete: 'off' }), h('span', { class: 'al-help' }, 'ssh asks for it. agentloft does not keep it.'))], [btn('Cancel', () => go('connect')), btn('Continue', () => go('winssh'), 'al-primary')], 440)
+const sshRow = (sub = 'over SSH · connected · 2 projects', ...more) => row('server', SRV, `${SSH} · ${sub}`, more.length ? more : [btn('Open', () => go('winssh'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
+const lost = () => appWin(true, h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, 'The connection to my-server was lost'), h('p', {}, 'Your terminals and agents go on there. Trying again every few seconds. The window comes back by itself.'), h('div', {}, btn('Daemons…', () => go('sshlist'))))))
+const lostAsk = () => appWin(true, h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, 'my-server needs you to sign in again'), h('p', {}, 'Your terminals and agents go on there. ssh has a question before it connects.'), h('div', {}, btn('Connect', () => go('sshpass'), 'al-primary')))))
 const install = () => mid(h('h1', {}, 'Install the daemon on this computer'), h('p', {}, 'Projects, terminals and agents can then live here too. It listens on localhost only. Your other connections stay.'),
   h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); toast('Installed and running'); go('conns') } },
     h('fieldset', { class: 'pick' }, h('legend', { class: 'al-sr' }, 'When it starts'),
@@ -276,7 +287,17 @@ const STATES = {
   'set-web-network': ['Settings', 'In a browser', () => [settings('web', 'network')]],
   first: ['The desktop app', 'First start', () => [first()]],
   connect: ['The desktop app', 'Connect to another computer', () => [connect()]],
-  nolink: ['The desktop app', '…with the address only', () => [connect(true)]],
+  nolink: ['The desktop app', '…with a link’s address only', () => [connect({ value: URL_, err: 'This is only the address. Signing in needs the whole link, with the part after #.' })]],
+  sshbusy: ['Over SSH', 'Connecting', () => [connect({ value: SSH, busy: 'Connecting to my-server…' })]],
+  sshkey: ['Over SSH', '…a server not seen before', () => [connect({ value: SSH, busy: 'Connecting to my-server…' }), askKey()]],
+  sshpass: ['Over SSH', '…a key with a passphrase', () => [connect({ value: SSH, busy: 'Connecting to my-server…' }), askPass()]],
+  winssh: ['Over SSH', 'Connected', () => [menu(true)]],
+  sshlist: ['Over SSH', 'In the list of daemons', () => [conns([hereRow(), sshRow()])]],
+  sshlost: ['Over SSH', 'The connection drops', () => [lost()]],
+  sshagain: ['Over SSH', '…and ssh has to ask again', () => [lostAsk()]],
+  sshno: ['Over SSH', 'Wrong: ssh is refused', () => [connect({ value: SSH, err: 'my-server did not let you in: Permission denied (publickey). Check that this works in a terminal:', cmdline: `ssh ${SSH}` })]],
+  sshnone: ['Over SSH', 'Wrong: no agentloft there', () => [connect({ value: SSH, err: 'my-server has no agentloft. Install it there first, then connect again.' })]],
+  sshstopped: ['Over SSH', 'Wrong: it is not running', () => [connect({ value: SSH, err: 'agentloft is on my-server, but it is not running. Start it there:', cmdline: 'aloft service install' })]],
   install: ['The desktop app', 'Install the daemon here later', () => [install()]],
   win: ['Project menu', 'In a window on this computer', () => [menu(false)]],
   winfar: ['Project menu', 'In a window on my-server', () => [menu(true)]],
@@ -311,7 +332,7 @@ for (const w of ['home', 'srv', 'thn', 'web']) for (const [k] of [...CLIENT, ...
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.remove())
   const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
-  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
+  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'Over SSH', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
   const [view, d] = STATES[id][2]()
   document.getElementById('stage').replaceChildren(view); d?.showModal()
   // Closed, the page under it is the one to go on from.
