@@ -178,7 +178,7 @@ async function reconnect() {
 
 const NOT_KEPT = 'ssh asks for it. agentloft does not keep it.'
 const ASKS = {
-  hostKey: () => ({ title: `Is this ${HOST($('to').value)}?`, text: 'This computer has not connected to it before. Its key is:', yes: 'Connect', note: 'ssh remembers your answer, so it asks once.' }),
+  hostKey: (q) => ({ title: `Is this ${q.host}?`, text: 'This computer has not connected to it before. Its key is:', yes: 'Connect', note: 'ssh remembers your answer, so it asks once.' }),
   passphrase: (q) => ({ title: 'Passphrase for your key', label: q.key, yes: 'Continue', help: NOT_KEPT }),
   password: (q) => ({ title: 'Password', label: q.who, yes: 'Continue', help: NOT_KEPT }),
   text: (q) => ({ title: 'ssh asks', label: q.text, yes: 'Continue', help: NOT_KEPT }),

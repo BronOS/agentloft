@@ -951,6 +951,8 @@ pub trait SettingsStore: Send + Sync {
 
 /// The network settings; `None` until they are first changed.
 pub trait NetworkStore: Send + Sync {
+    /// Names this installation; made with its store.
+    fn install_id(&self) -> String;
     fn network(&self) -> Option<agentloft_protocol::NetworkSettings>;
     fn keep_network(&self, settings: &agentloft_protocol::NetworkSettings) -> Result<(), DomainError>;
 }

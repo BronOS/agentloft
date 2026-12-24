@@ -124,7 +124,7 @@ test('a name from the SSH config: the server’s key once, then in; back at the 
     await page.getByRole('textbox', { name: 'Server' }).fill('box')
     await shot(page, 'form')
     await go(page)
-    const ask = page.getByRole('dialog', { name: 'Is this box?' })
+    const ask = page.getByRole('dialog', { name: /^Is this .+\?$/ })
     await expect(ask).toContainText(/SHA256:[A-Za-z0-9+/]{43}/)
     await shot(page, 'key')
     await ask.getByRole('button', { name: 'Cancel' }).click()

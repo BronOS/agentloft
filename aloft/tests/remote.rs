@@ -116,7 +116,10 @@ async fn the_server_s_end_of_a_tunnel_says_the_port_and_makes_a_link() {
     let port = said["port"].as_u64().unwrap() as u16;
     tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     assert_eq!(said["link"], serde_json::Value::Null);
+    let install = said["install"].clone();
+    assert_eq!(install.as_str().map(str::len), Some(32), "{said}");
     let said = aloft::tunnel::answer(&socket, "", true).await;
+    assert_eq!(said["install"], install);
     assert!(said["link"].as_str().unwrap().contains("/open#"), "{said}");
 
     let said = aloft::tunnel::answer(&dir.0.join("none.sock"), "", true).await;

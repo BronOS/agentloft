@@ -17,6 +17,7 @@ const access = {
 }
 
 const network = {
+  installId: '0'.repeat(32),
   computer: 'studio',
   settings: { listen: '127.0.0.1', port: 7433, allow: '', publicUrl: '' },
   state: { kind: 'listening' },

@@ -38,22 +38,25 @@ pub fn parse(args: &[String]) -> Result<bool, String> {
     }
 }
 
-/// The line the app reads: the port, and the link when asked for; or `error`, `notRunning` or `refused`.
+/// The line the app reads: the daemon's port and its installation's id, and the link when asked for; or `error`, `notRunning` or `refused`.
 pub async fn answer(socket: &Path, token: &str, link: bool) -> Value {
     let said = |error: &str, why: String| json!({"aloftTunnel": 1, "error": error, "why": why});
     let mut ws = match connect(socket, token).await {
         Ok(ws) => ws,
         Err(why) => return said("notRunning", why),
     };
-    let port = match call(&mut ws, "network.get", json!({})).await {
-        Ok(info) => info["settings"]["port"].clone(),
+    let mut line = match call(&mut ws, "network.get", json!({})).await {
+        Ok(info) => json!({"aloftTunnel": 1, "port": info["settings"]["port"], "install": info["installId"]}),
         Err(why) => return said("refused", why),
     };
     if !link {
-        return json!({"aloftTunnel": 1, "port": port});
+        return line;
     }
     match call(&mut ws, "access.pairLink", json!({"client": true})).await {
-        Ok(made) => json!({"aloftTunnel": 1, "port": port, "link": made["link"]}),
+        Ok(made) => {
+            line["link"] = made["link"].clone();
+            line
+        }
         Err(why) => said("refused", why),
     }
 }

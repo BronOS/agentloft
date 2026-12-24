@@ -4,18 +4,22 @@
 // A connection that drops is made again by itself, unless `ssh` has to ask: then it waits for the person, who is asked
 // only after a click. Questions reach the app over a socket of its own (`SSH_ASKPASS` is this app's `aloft`), and an
 // answer lives no longer than the attempt it was typed for.
+//
+// The page's port here is the app's own for as long as it has the server, up or not: a page's sign-in belongs to that
+// port, so no other program may answer there. `ssh` never has it. It listens on a socket in a private folder, and the app
+// passes on to that what comes to the port.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer, type Server, type Socket } from 'node:net'
+import { connect as dial, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { hostOf, lookupArgs, parseQuestion, readSaid, saidWrong, sshArgs, sshWrong, whoFrom, type Question, type SshSpec, type Wrong } from './ssh.ts'
+import { anotherOne, CANCELLED, hostOf, lookupArgs, parseQuestion, readSaid, saidWrong, sshArgs, sshWrong, whoFrom, type Question, type SshSpec, type Wrong } from './ssh.ts'
 
 /** The daemon's port when nothing else is known; the server's end says the real one. */
 const USUAL_PORT = 7433
 const RETRY_MS = [1000, 5000, 10_000, 20_000, 30_000]
-/** From the start until the server's answer, with nobody asked anything. */
+/** From the start, or from the person's last answer, until the server's. */
 const ANSWER_MS = 45_000
 
 /** Shows a question; the answer, or null when the person gives none. `gone`: `ssh` no longer waits for it. */
@@ -30,6 +34,7 @@ export interface TunnelDeps {
   changed: (origin: string, up: boolean) => void
   /** Shorter in tests. */
   retryMs?: readonly number[]
+  answerMs?: number
 }
 
 /** `connecting`: the first time in this run; `lost`: it was up, or did not come up, and is tried again. */
@@ -37,26 +42,37 @@ export type TunnelState = { kind: 'connecting' } | { kind: 'up' } | { kind: 'los
 
 interface Tunnel {
   spec: SshSpec
-  local: number
+  /** The installation the app signed in to there; undefined before the first time. */
+  install: string | undefined
+  door: Door
   remote: number
   state: TunnelState
   /** It has been up in this run. */
   was: boolean
-  /** The last time it came up nobody was asked anything. */
+  /** The last time it came up nobody was asked anything that would be asked again. */
   quiet: boolean
   now: Attempt | null
+  /** The `open` that works on it: one that finds another here has been given up. */
+  run: object | null
   timer: ReturnType<typeof setTimeout> | null
   tries: number
 }
 
+interface Up {
+  port: number
+  install: string
+  link?: string
+}
+
 interface Attempt {
-  ready: Promise<{ port: number; link?: string } | Wrong>
+  ready: Promise<Up | Wrong>
+  /** Where `ssh` listens, once it is ready. */
+  socket: () => string
   ended: Promise<void>
   asked: () => boolean
   stop: () => void
 }
 
-const CANCELLED: Wrong = { text: '', cancelled: true }
 const isWrong = (v: object): v is Wrong => 'text' in v
 
 /** Whether nobody on this computer listens on the port, at either address of `localhost`. */
@@ -82,6 +98,86 @@ export async function pickPort(taken: ReadonlySet<number>): Promise<number> {
   throw new Error('no free port on this computer')
 }
 
+/** What was answered for one click, for the second run of `ssh` that the click may need. */
+interface Answers {
+  /** Typed into the form for this server, until it is used. */
+  password: string | undefined
+  /** By the question. Only what is the same the next time: null for one that was asked twice in the same words, since two
+   * hosts may have. */
+  known: Map<string, string | null>
+}
+
+/** The port here that a server's pages load from. */
+interface Door {
+  /** Whether it is the app's; asked again when it was another program's. */
+  hold: () => Promise<boolean>
+  /** Where what comes goes on to; null lets nobody in and cuts who is. */
+  to: (socket: string | null) => void
+  close: () => void
+}
+
+function doorAt(port: number): Door {
+  let servers: Server[] = []
+  let held: Promise<boolean> | null = null
+  let target: string | null = null
+  let closed = false
+  const inside = new Set<Socket>()
+  const serve = (s: Socket) => {
+    s.on('error', () => {})
+    if (target === null) return void s.destroy()
+    const far = dial(target)
+    for (const [a, b] of [[s, far], [far, s]] as const) {
+      inside.add(a)
+      a.on('error', () => {})
+      a.on('close', () => {
+        inside.delete(a)
+        b.destroy()
+      })
+      a.setNoDelay(true)
+      a.pipe(b)
+    }
+  }
+  const shut = () => {
+    for (const s of servers) s.close()
+    servers = []
+  }
+  const listen = async (): Promise<boolean> => {
+    for (const host of ['127.0.0.1', '::1']) {
+      const s = createServer(serve)
+      const code = await new Promise<string>((done) => {
+        s.once('error', (e: NodeJS.ErrnoException) => done(e.code ?? 'error'))
+        s.listen({ port, host, exclusive: true }, () => done(''))
+      })
+      if (code === '') servers.push(s)
+      // A computer without IPv6 has no `::1`.
+      else if (host === '127.0.0.1' || code === 'EADDRINUSE') {
+        shut()
+        return false
+      }
+      s.on('error', () => {})
+    }
+    if (closed) shut()
+    return !closed
+  }
+  return {
+    hold: async () => {
+      held ??= listen()
+      const ok = await held
+      if (!ok) held = null
+      return ok
+    },
+    to(socket) {
+      target = socket
+      if (socket === null) for (const s of inside) s.destroy()
+    },
+    close() {
+      closed = true
+      this.to(null)
+      shut()
+    },
+  }
+}
+
 export function tunnels(d: TunnelDeps) {
   const all = new Map<string, Tunnel>()
   const retryMs = d.retryMs ?? RETRY_MS
@@ -93,17 +189,19 @@ export function tunnels(d: TunnelDeps) {
   }
 
   /** Runs `ssh` once. `ask` null: nobody is there, so its first question ends it. */
-  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; password?: string | undefined; known: Map<string, string> }): Attempt {
+  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; said: Answers }): Attempt {
     let child: ChildProcess | null = null
     let server: Server | null = null
     let stopped = false
     let asked = false
-    let done: (r: { port: number; link?: string } | Wrong) => void = () => {}
+    let dir = ''
+    let done: (r: Up | Wrong) => void = () => {}
     let ended: () => void = () => {}
-    const ready = new Promise<{ port: number; link?: string } | Wrong>((ok) => (done = ok))
+    const ready = new Promise<Up | Wrong>((ok) => (done = ok))
     const over = new Promise<void>((ok) => (ended = ok))
     const gone = new AbortController()
-    const { spec, local, remote } = t
+    const { spec, remote } = t
+    const through = () => join(dir, 't')
 
     const stop = () => {
       stopped = true
@@ -118,51 +216,65 @@ export function tunnels(d: TunnelDeps) {
       }
     }
 
+    const clean = () => {
+      server?.close()
+      if (dir) void rm(dir, { recursive: true, force: true })
+      ended()
+    }
     const run = async () => {
-      if (!(await isFree(local))) return done({ text: `Another program on this computer uses port ${local}, which the connection to ${hostOf(spec.to)} needs.` })
-      const dir = await mkdtemp(join(tmpdir(), 'al-ssh-'))
-      const clean = () => {
-        server?.close()
-        void rm(dir, { recursive: true, force: true })
-        ended()
+      // The deadline stands still while the person is asked.
+      let slow: ReturnType<typeof setTimeout> | undefined
+      let heard = false
+      const wait = () => {
+        clearTimeout(slow)
+        if (heard || stopped) return
+        slow = setTimeout(() => {
+          done({ text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
+          stop()
+        }, d.answerMs ?? ANSWER_MS)
       }
       try {
-        let mine: string[] = []
-        let password = o.password
-        if (password !== undefined) mine = await look(spec)
+        dir = await mkdtemp(join(tmpdir(), 'al-ssh-'))
+        const { known } = o.said
+        const mine = o.said.password === undefined ? [] : await look(spec)
         const seen = new Set<string>()
         const answer = async (prompt: string, kind: string, left: AbortSignal): Promise<string | null> => {
           const q = parseQuestion(prompt, kind)
           const again = seen.has(prompt)
           seen.add(prompt)
+          // A second run for the same click asks nothing twice.
+          const had = known.get(prompt)
+          if (typeof had === 'string' && !again) return had
           // Typed into the form for this server: never handed to a jump host that asks first.
-          if (q.kind === 'password' && password !== undefined && mine.includes(q.who.toLowerCase())) {
-            const typed = password
-            password = undefined
-            o.known.set(prompt, typed)
+          if (q.kind === 'password' && o.said.password !== undefined && mine.includes(q.who.toLowerCase())) {
+            const typed = o.said.password
+            o.said.password = undefined
+            known.set(prompt, typed)
             return typed
           }
-          // A second run for the same person's same click asks nothing twice.
-          const known = o.known.get(prompt)
-          if (known !== undefined && !again) return known
-          asked = true
+          // A new server's key is asked about once, ever.
+          if (q.kind !== 'hostKey') asked = true
           if (!o.ask) {
             done({ text: '', asks: true })
             stop()
             return null
           }
+          clearTimeout(slow)
           const said = await o.ask(q, again, AbortSignal.any([left, gone.signal]))
+          wait()
           if (said === null && q.kind !== 'notice') {
             done(CANCELLED)
             stop()
-          } else if (said !== null) o.known.set(prompt, said)
+          } else if (q.kind === 'passphrase') known.set(prompt, said)
+          // Never a one-time code: it is spent.
+          else if (q.kind === 'password') known.set(prompt, known.has(prompt) ? null : said)
           return said
         }
         server = createServer((s) => void serve(s, answer))
         const socket = join(dir, 's')
         await new Promise<void>((ok, fail) => server!.once('error', fail).listen(socket, ok))
         if (stopped) return clean()
-        const c = spawn(d.ssh, sshArgs(spec, { local, remote, link: o.link, config: d.config }), {
+        const c = spawn(d.ssh, sshArgs(spec, { socket: through(), remote, link: o.link, config: d.config }), {
           // A session of its own: no terminal it could ask on.
           detached: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -170,12 +282,7 @@ export function tunnels(d: TunnelDeps) {
         })
         child = c
         let [out, err] = ['', '']
-        let heard = false
-        const slow = setTimeout(() => {
-          if (asked) return
-          done({ text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
-          stop()
-        }, ANSWER_MS)
+        wait()
         c.stdin!.on('error', () => {})
         c.stdout!.on('data', (b: Buffer) => {
           if (heard || out.length > 64 * 1024) return
@@ -196,7 +303,7 @@ export function tunnels(d: TunnelDeps) {
         c.once('close', () => {
           clearTimeout(slow)
           gone.abort()
-          done(sshWrong(err, spec, local))
+          done(sshWrong(err, spec))
           clean()
         })
       } catch {
@@ -204,46 +311,57 @@ export function tunnels(d: TunnelDeps) {
         clean()
       }
     }
-    void run().then(() => {
-      if (!child) ended()
-    })
-    return { ready, ended: over, asked: () => asked, stop }
+    void run()
+    return { ready, socket: through, ended: over, asked: () => asked, stop }
   }
 
   const look = (spec: SshSpec): Promise<string[]> =>
     new Promise((done) => execFile(d.ssh, lookupArgs(spec, d.config), { env: d.env, timeout: 5000 }, (e, out) => done(e ? [] : whoFrom(out, spec))))
 
   /** Until the server's end has answered and the tunnel leads to the daemon's real port. */
-  async function open(origin: string, t: Tunnel, o: { link: boolean; ask: Ask | null; password?: string | undefined }): Promise<{ link?: string } | Wrong> {
-    const known = new Map<string, string>()
+  async function open(origin: string, t: Tunnel, o: { link: boolean; ask: Ask | null; password?: string | undefined; signal?: AbortSignal }): Promise<Up | Wrong> {
+    const run = (t.run = {})
+    const givenUp = () => t.run !== run || o.signal?.aborted === true
+    const said: Answers = { password: o.password, known: new Map() }
     let asked = false
+    if (!(await t.door.hold())) {
+      const { port } = new URL(origin)
+      return givenUp() ? CANCELLED : { text: `Another program on this computer uses port ${port}, which the connection to ${hostOf(t.spec.to)} needs.` }
+    }
     for (let turn = 0; ; turn++) {
-      const a = attempt(t, { ...o, known })
+      if (givenUp()) return CANCELLED
+      const a = attempt(t, { link: o.link, ask: o.ask, said })
       t.now = a
+      o.signal?.addEventListener('abort', a.stop)
       const r = await a.ready
+      o.signal?.removeEventListener('abort', a.stop)
       asked ||= a.asked()
-      if (isWrong(r)) {
+      const wrong = isWrong(r) ? r : t.install !== undefined && r.install !== t.install ? anotherOne(t.spec) : null
+      if (wrong || givenUp()) {
+        a.stop()
         await a.ended
-        return r
+        return givenUp() ? CANCELLED : wrong!
       }
-      if (r.port !== t.remote && turn === 0) {
+      const up = r as Up
+      if (up.port !== t.remote && turn === 0) {
         // Its daemon listens on another port than the one the tunnel was made for: once more, to the right one.
         a.stop()
         await a.ended
-        if (t.now !== a) return CANCELLED
-        t.remote = r.port
+        t.remote = up.port
         continue
       }
-      if (t.now !== a) return CANCELLED
       t.quiet = !asked
       t.tries = 0
+      t.install = up.install
+      t.door.to(a.socket())
       set(origin, t, { kind: 'up' })
       void a.ended.then(() => {
         if (t.now !== a) return
         t.now = null
+        t.door.to(null)
         again(origin, t, `The connection to ${hostOf(t.spec.to)} was lost.`, 0)
       })
-      return r.link === undefined ? {} : { link: r.link }
+      return up
     }
   }
 
@@ -277,8 +395,28 @@ export function tunnels(d: TunnelDeps) {
     t.timer = null
     const { now } = t
     t.now = null
+    t.run = null
+    t.door.to(null)
     now?.stop()
     await now?.ended
+  }
+
+  const fresh = (origin: string, spec: SshSpec, old: Tunnel | undefined, install: string | undefined): Tunnel => {
+    const t: Tunnel = {
+      spec,
+      install,
+      door: old?.door ?? doorAt(Number(new URL(origin).port)),
+      remote: old?.remote ?? USUAL_PORT,
+      state: { kind: 'connecting' },
+      was: old?.was ?? false,
+      quiet: false,
+      now: null,
+      run: null,
+      timer: null,
+      tries: 0,
+    }
+    all.set(origin, t)
+    return t
   }
 
   return {
@@ -286,19 +424,16 @@ export function tunnels(d: TunnelDeps) {
     isUp: (origin: string): boolean => all.get(origin)?.state.kind === 'up',
 
     /** Keeps a known server's connection from now on. */
-    start(origin: string, spec: SshSpec): void {
-      if (all.has(origin)) return
-      const t: Tunnel = { spec, local: Number(new URL(origin).port), remote: USUAL_PORT, state: { kind: 'connecting' }, was: false, quiet: false, now: null, timer: null, tries: 0 }
-      all.set(origin, t)
-      void auto(origin, t)
+    start(origin: string, spec: SshSpec, install?: string): void {
+      if (!all.has(origin)) void auto(origin, fresh(origin, spec, undefined, install))
     },
 
-    /** Connects because the person said so: they answer what `ssh` asks. */
-    async connect(origin: string, spec: SshSpec, o: { link: boolean; ask: Ask; password?: string }): Promise<{ link?: string } | Wrong> {
+    /** Connects because the person said so: they answer what `ssh` asks, and `signal` is their Cancel. `install`: the
+     * installation the app has a sign-in for; another one is refused. */
+    async connect(origin: string, spec: SshSpec, o: { link: boolean; ask: Ask; password?: string; signal?: AbortSignal; install?: string | undefined }): Promise<Up | Wrong> {
       const old = all.get(origin)
+      const t = fresh(origin, spec, old, o.install)
       if (old) await halt(old)
-      const t: Tunnel = { spec, local: Number(new URL(origin).port), remote: old?.remote ?? USUAL_PORT, state: { kind: 'connecting' }, was: old?.was ?? false, quiet: false, now: null, timer: null, tries: 0 }
-      all.set(origin, t)
       const r = await open(origin, t, o)
       if (isWrong(r) && all.get(origin) === t) {
         t.now = null
@@ -308,17 +443,17 @@ export function tunnels(d: TunnelDeps) {
       return r
     },
 
-    /** Gives up what `connect` is doing. */
-    cancel(origin: string): void {
-      const t = all.get(origin)
-      if (t && t.state.kind !== 'up') t.now?.stop()
-    },
-
-    /** Its daemon has not answered through a tunnel that is up: it may listen on another port by now. */
+    /** Its daemon has not answered through a tunnel that is up: it may listen on another port by now. Made again, by the
+     * person when `ssh` would ask. */
     renew(origin: string): void {
       const t = all.get(origin)
-      if (!t?.quiet || t.state.kind !== 'up') return
-      void halt(t).then(() => again(origin, t, '', 0))
+      if (t?.state.kind !== 'up') return
+      const { quiet } = t
+      void halt(t).then(() => {
+        if (all.get(origin) !== t) return
+        if (quiet) again(origin, t, '', 0)
+        else set(origin, t, { kind: 'asks', why: `agentloft on ${hostOf(t.spec.to)} stopped answering.`, was: true })
+      })
     },
 
     /** The computer woke up, or has a network again: no waiting. */
@@ -333,11 +468,15 @@ export function tunnels(d: TunnelDeps) {
     async stop(origin: string): Promise<void> {
       const t = all.get(origin)
       all.delete(origin)
+      t?.door.close()
       if (t) await halt(t)
     },
 
     stopAll(): void {
-      for (const t of all.values()) void halt(t)
+      for (const t of all.values()) {
+        t.door.close()
+        void halt(t)
+      }
       all.clear()
     },
   }

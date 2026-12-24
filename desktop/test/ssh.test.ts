@@ -39,13 +39,13 @@ test('what the app kept is read as strictly', () => {
 })
 
 test('the server is an argument of its own after --, and the tunnel is this computer’s only', () => {
-  const args = sshArgs({ to: 'you@box', port: 2222, auth: 'key', key: '~/.ssh/a%b' }, { local: 21500, remote: 7433, link: true })
+  const args = sshArgs({ to: 'you@box', port: 2222, auth: 'key', key: '~/.ssh/a%b' }, { socket: '/tmp/x/t', remote: 7433, link: true })
   assert.deepEqual(args.slice(-3), ['--', 'you@box', remoteCommand(true)])
-  assert.equal(args[args.indexOf('-L') + 1], 'localhost:21500:127.0.0.1:7433')
+  assert.equal(args[args.indexOf('-L') + 1], '/tmp/x/t:127.0.0.1:7433')
   assert.equal(args[args.indexOf('-i') + 1], `${homedir()}/.ssh/a%%b`)
   assert.equal(args[args.indexOf('-p') + 1], '2222')
   assert.ok(args.includes('IdentitiesOnly=yes') && !args.includes('PubkeyAuthentication=no'))
-  assert.ok(!sshArgs(auto('box'), { local: 1, remote: 2, link: false }).some((a) => /Identit|Authentications/.test(a)), 'the person’s own setup')
+  assert.ok(!sshArgs(auto('box'), { socket: '/t', remote: 2, link: false }).some((a) => /Identit|Authentications/.test(a)), 'the person’s own setup')
 })
 
 test('the server’s command holds one pair of quotes, and is a script a shell reads', () => {
@@ -59,8 +59,10 @@ test('the server’s command holds one pair of quotes, and is a script a shell r
 })
 
 test('the server’s line is found among what its login prints', () => {
+  const ID = 'a1'.repeat(16)
+  assert.deepEqual(readSaid('{"aloftTunnel":1,"port":7433}\n'), { error: 'old' })
   assert.equal(readSaid('Welcome!\n{"aloftTunnel":1,"port":7433'), null, 'not whole yet')
-  assert.deepEqual(readSaid('Welcome!\n{"x":1}\n{"aloftTunnel":1,"port":7434,"link":"http://localhost:7434/open#k"}\n'), { port: 7434, link: 'http://localhost:7434/open#k' })
+  assert.deepEqual(readSaid('Welcome!\n{"x":1}\n{"aloftTunnel":1,"port":7434,"install":"' + ID + '","link":"http://localhost:7434/open#k"}\n'), { port: 7434, install: ID, link: 'http://localhost:7434/open#k' })
   assert.deepEqual(readSaid('{"aloftTunnel":1,"error":"notRunning","why":"x"}\n'), { error: 'notRunning' })
   assert.deepEqual(readSaid('aloftTunnel missing\n'), { error: 'missing' })
   assert.equal(readSaid('{"aloftTunnel":1,"port":"7433"}\n{"aloftTunnel":1,"port":99999}\n{aloftTunnel\n'), null)
@@ -69,7 +71,7 @@ test('the server’s line is found among what its login prints', () => {
 })
 
 test('why ssh ended is said in words, and what the person has to settle is not tried again', () => {
-  const says = (stderr: string, spec = auto('you@box')) => sshWrong(stderr, spec, 21500)
+  const says = (stderr: string, spec = auto('you@box')) => sshWrong(stderr, spec)
   const denied = says('Permission denied, please try again.\nyou@box: Permission denied (publickey).\r\n', { to: 'you@box', port: 2222, auth: 'key', key: "/k's" })
   assert.ok(denied.asks)
   assert.equal(denied.text, 'box did not let you in: Permission denied (publickey). Check that this works in a terminal:')
@@ -85,7 +87,6 @@ test('why ssh ended is said in words, and what the person has to settle is not t
     ['ssh: connect to host box port 2200: Connection refused', /does not accept ssh on port 2200\./, undefined],
     ['ssh: connect to host box port 22: Connection timed out', /does not answer/, undefined],
     ['Timeout, server box not responding.', /does not answer/, undefined],
-    ['bind [127.0.0.1]:21500: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 21500\nCould not request local forwarding.', /^Another program on this computer uses port 21500/, undefined],
     ['bind [127.0.0.1]:5432: Address already in use\nCould not request local forwarding.', /^Your SSH config opens a port.*5432/, undefined],
     ['usage: aloft open [--print]\n   aloft more', /older than this app/, undefined],
     ['odd \u001b[31mthing\u0007', /^ssh could not connect: odd  \[31mthing$/, undefined],
@@ -99,11 +100,14 @@ test('why ssh ended is said in words, and what the person has to settle is not t
 
 test('ssh’s questions are told apart', () => {
   const unknown = "The authenticity of host '[127.0.0.1]:7522 ([127.0.0.1]:7522)' can't be established.\nED25519 key fingerprint is: SHA256:eXeZp3BzDqTCm78SxhV5gF1rn3Bzs7aZqI1S1FNtVII\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "
-  assert.deepEqual(parseQuestion(unknown, ''), { kind: 'hostKey', fingerprint: 'SHA256:eXeZp3BzDqTCm78SxhV5gF1rn3Bzs7aZqI1S1FNtVII' })
+  assert.deepEqual(parseQuestion(unknown, ''), { kind: 'hostKey', host: '[127.0.0.1]:7522', fingerprint: 'SHA256:eXeZp3BzDqTCm78SxhV5gF1rn3Bzs7aZqI1S1FNtVII' })
   assert.deepEqual(parseQuestion(`Enter passphrase for key '${homedir()}/.ssh/id_ed25519': `, ''), { kind: 'passphrase', key: '~/.ssh/id_ed25519' })
   assert.deepEqual(parseQuestion("you@box's password: ", ''), { kind: 'password', who: 'you@box' })
   assert.deepEqual(parseQuestion('(you@box) Password: ', ''), { kind: 'password', who: 'you@box' })
   assert.deepEqual(parseQuestion('(you@box) Verification code: ', ''), { kind: 'text', text: '(you@box) Verification code:' })
+  // What a server says itself never looks like a question of ssh's own.
+  for (const theirs of ["(you@box) Enter passphrase for key '/home/you/.ssh/id':", "(you@box) me@jump's password:", '(you@box) Continue (yes/no)?']) assert.deepEqual(parseQuestion(theirs, ''), { kind: 'text', text: theirs })
+  assert.deepEqual(parseQuestion('Accept updated hostkeys? (yes/no): ', ''), { kind: 'confirm', text: 'Accept updated hostkeys? (yes/no):' })
   assert.deepEqual(parseQuestion('Confirm user presence for key ED25519-SK', 'none'), { kind: 'notice', text: 'Confirm user presence for key ED25519-SK' })
   assert.deepEqual(parseQuestion('Allow use of key x?', 'confirm'), { kind: 'confirm', text: 'Allow use of key x?' })
 })
@@ -111,6 +115,7 @@ test('ssh’s questions are told apart', () => {
 test('a password is for the server as ssh reads its name', () => {
   assert.deepEqual(whoFrom('user you\nhostname real.example\nport 22\n', auto('Box')), ['you@real.example', 'you@box'])
   assert.deepEqual(whoFrom('', auto('box')), [])
+  assert.deepEqual(whoFrom('user you\nhostname box\nproxyjump you@box:2222\n', auto('box')), [], 'a jump host may ask in the same words')
 })
 
 test('names and keys', () => {

@@ -10,5 +10,9 @@ installed locally. Its first run offers "Use this computer" and "Connect to anot
 it), then pair this app with it as a device.
 
 Belongs to Step 3.6 (remote: the SSH and direct picker, packaging). Step 3.2 only keeps the way open: the app never
-assumes a local daemon, offers the local service install instead of doing it silently, and reads the local data
-folder only when it connects to the local daemon.
+assumes a local daemon, offers the local service install instead of doing it silently, and reads the local data folder
+only when it connects to the local daemon.
+
+Connecting over SSH is built (2026-12-24, ADR 0049); this item is now the install and the update. It needs release
+builds for the servers' systems. The app already tells the cases apart: no agentloft there, not running, or too old
+(`saidWrong` in `desktop/src/main/ssh.ts`).

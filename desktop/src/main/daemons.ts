@@ -6,7 +6,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DaemonReport } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { hostOf, parseSpec, type SshSpec } from './ssh.ts'
+import { hostOf, isInstall, parseSpec, type SshSpec } from './ssh.ts'
 
 /** This computer's own daemon, among the others' origins. */
 export const HERE = 'here'
@@ -20,6 +20,8 @@ export interface Known {
   last?: ProjectId
   /** Reached over SSH, and how. */
   ssh?: SshSpec
+  /** Over SSH: the installation the app signed in to there. */
+  install?: string
 }
 
 /** How a daemon's address is shown: its URL, or what `ssh` is told. */
@@ -118,12 +120,12 @@ export function parseKnown(text: string): Known[] {
   if (!Array.isArray(v)) return []
   const out = new Map<string, Known>()
   for (const d of v.slice(0, 64)) {
-    const { origin, name, last, ssh: how } = (d ?? {}) as Record<string, unknown>
+    const { origin, name, last, ssh: how, install } = (d ?? {}) as Record<string, unknown>
     if (!isOrigin(origin) || out.has(origin)) continue
     const ssh = how === undefined ? null : parseSpec(how)
     // One whose way there cannot be read is no daemon at that address.
-    if (how !== undefined && (!ssh || !isTunnel(origin))) continue
-    const at = { origin, ...(ssh ? { ssh } : {}) }
+    if (how !== undefined && (!ssh || !isTunnel(origin) || !isInstall(install))) continue
+    const at = { origin, ...(ssh ? { ssh, install: install as string } : {}) }
     out.set(origin, { ...at, name: plainName(name, hostName(at)), ...(typeof last === 'string' && PROJECT.test(last) ? { last } : {}) })
   }
   return [...out.values()]
@@ -156,7 +158,7 @@ export async function knownList(userData: string): Promise<KnownList> {
     get: (origin) => list.find((d) => d.origin === origin),
     put(d) {
       const old = list.find((x) => x.origin === d.origin)
-      if (old && old.name === d.name && old.last === d.last && JSON.stringify(old.ssh) === JSON.stringify(d.ssh)) return writes
+      if (old && old.name === d.name && old.last === d.last && old.install === d.install && JSON.stringify(old.ssh) === JSON.stringify(d.ssh)) return writes
       list = old ? list.map((x) => (x === old ? d : x)) : [...list, d]
       return save()
     },

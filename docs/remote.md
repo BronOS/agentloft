@@ -36,6 +36,9 @@ config. The app opens a tunnel, signs in and reconnects by itself.
 - If your config opens a port for that server (`LocalForward`) and a terminal has it open already, `ssh` refuses the
   app's connection. Give the app a name of its own in the config, without that line.
 
+- "Leads to another agentloft": the name now reaches another installation than the one you signed in to. If that is
+  right, remove the server from the list and connect again.
+
 A browser or a phone cannot do this: they need a link, and an address they can reach.
 
 ## A proxy on the same computer

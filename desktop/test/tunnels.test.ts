@@ -5,7 +5,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Question, SshSpec } from '../src/main/ssh.ts'
@@ -36,7 +36,9 @@ s.on('data', (b) => (t += b)).on('error', () => process.exit(1)).on('close', () 
   process.stdout.write(a + '\\n')
 })
 `
-const SAID = '{"aloftTunnel":1,"port":7433,"link":"http://localhost:7433/open#k"}\n'
+const ID = 'a1'.repeat(16)
+const SAID = `{"aloftTunnel":1,"port":7433,"install":"${ID}","link":"http://localhost:7433/open#k"}\n`
+const UP = { port: 7433, install: ID, link: 'http://localhost:7433/open#k' }
 const box: SshSpec = { to: 'you@box', auth: 'auto' }
 const nobody: Ask = async () => assert.fail('nobody is asked')
 
@@ -55,6 +57,7 @@ async function rig(t: TestContext) {
     env: { PATH: process.env.PATH!, DIR: dir },
     changed: (o) => changes.push(tun.state(o)?.kind ?? 'none'),
     retryMs: [20, 60],
+    answerMs: 1500,
   })
   t.after(async () => {
     await tun.stop(origin)
@@ -72,7 +75,7 @@ async function rig(t: TestContext) {
 
 test('a connection is up until it is stopped, and its program goes with it', async (t) => {
   const r = await rig(t)
-  assert.deepEqual(await r.tun.connect(r.origin, box, { link: true, ask: nobody }), { link: 'http://localhost:7433/open#k' })
+  assert.deepEqual(await r.tun.connect(r.origin, box, { link: true, ask: nobody }), UP)
   assert.ok(r.tun.isUp(r.origin))
   const pid = Number(r.lines('runs')[0])
   process.kill(pid, 0)
@@ -129,7 +132,7 @@ test('a dropped connection comes back by itself; one that has to ask waits for t
   assert.equal(r.lines('runs').length, runs, 'no more tries')
   assert.deepEqual(r.lines('answers'), [])
 
-  assert.deepEqual(await r.tun.connect(r.origin, box, { link: false, ask: async () => 'x' }), { link: 'http://localhost:7433/open#k' })
+  assert.deepEqual(await r.tun.connect(r.origin, box, { link: false, ask: async () => 'x' }), UP)
   assert.ok(r.tun.isUp(r.origin))
 })
 
@@ -149,12 +152,14 @@ test('refused is not tried again, and a password is not even tried', async (t) =
 test('no answer and Cancel end the try', async (t) => {
   const r = await rig(t)
   r.put('prompts', 'Enter passphrase for key /k:\n')
+  const cancel = new AbortController()
   assert.deepEqual(await r.tun.connect(r.origin, box, { link: false, ask: async () => null }), { text: '', cancelled: true })
   let gone = false
   const trying = r.tun.connect(r.origin, box, {
     link: false,
+    signal: cancel.signal,
     ask: (_q, _again, left) => {
-      setTimeout(() => r.tun.cancel(r.origin), 20)
+      setTimeout(() => cancel.abort(), 20)
       return new Promise((done) => left.addEventListener('abort', () => ((gone = true), done(null))))
     },
   })
@@ -175,4 +180,85 @@ test('a port that another program has is never used', async (t) => {
     await new Promise((ok) => other.close(ok))
   }
   assert.deepEqual(r.lines('runs'), [])
+})
+
+test('the port here is the app’s while it has the server, and leads there only while the tunnel is up', async (t) => {
+  const r = await rig(t)
+  const port = Number(new URL(r.origin).port)
+  const visit = () =>
+    new Promise<string>((done) => {
+      let text = ''
+      const s = connect(port, '127.0.0.1', () => s.write('hi'))
+      s.on('data', (b) => (text += b)).on('error', () => {}).on('close', () => done(text))
+    })
+  await r.tun.connect(r.origin, box, { link: false, ask: nobody })
+  // What `ssh` would listen on.
+  const socket = / -L (\S+):127\.0\.0\.1:7433 /.exec(` ${r.lines('args')[0]} `)![1]!
+  const far = createServer((s) => void s.on('error', () => {}).on('data', (b) => s.end(`far ${b}`)))
+  await new Promise<void>((ok) => far.listen(socket, ok))
+  t.after(() => far.close())
+  assert.equal(await visit(), 'far hi')
+
+  r.put('fail', 'ssh: connect to host box port 22: Connection timed out\n')
+  process.kill(Number(r.lines('runs')[0]))
+  await r.until('lost', () => r.tun.state(r.origin)?.kind === 'lost')
+  assert.equal(await isFree(port), false, 'no other program can take it')
+  assert.equal(await visit(), '', 'nobody is let in')
+  await r.tun.stop(r.origin)
+  assert.equal(await isFree(port), true)
+})
+
+test('a name that leads to another installation gets nothing of the first one’s', async (t) => {
+  const r = await rig(t)
+  await r.tun.connect(r.origin, box, { link: false, ask: nobody, install: ID })
+  r.put('said', SAID.replace(ID, 'b2'.repeat(16)))
+  process.kill(Number(r.lines('runs')[0]))
+  await r.until('waits', () => r.tun.state(r.origin)?.kind === 'asks')
+  assert.ok(!r.changes.slice(1).includes('up'))
+  const got = await r.tun.connect(r.origin, box, { link: true, ask: nobody, install: ID })
+  assert.match('text' in got ? got.text : '', /leads to another agentloft/)
+  assert.ok(!r.tun.isUp(r.origin))
+})
+
+test('Cancel between the two runs ends both, and a server silent after an answer is given up', async (t) => {
+  const r = await rig(t)
+  r.put('said', SAID.replace('"port":7433', '"port":7500'))
+  const cancel = new AbortController()
+  const trying = r.tun.connect(r.origin, box, { link: false, ask: nobody, signal: cancel.signal })
+  // The first run is there; its answer, and so the second, is some milliseconds away.
+  while (r.lines('runs')[0] === undefined) await new Promise((ok) => setImmediate(ok))
+  cancel.abort()
+  assert.deepEqual(await trying, { text: '', cancelled: true })
+  for (const pid of r.lines('runs')) assert.throws(() => process.kill(Number(pid), 0))
+
+  r.put('said', '')
+  r.put('prompts', 'Enter passphrase for key /k:\n')
+  const got = await r.tun.connect(r.origin, box, { link: false, ask: async () => 'x' })
+  assert.equal('text' in got && got.text, 'box does not answer.')
+})
+
+test('a one-time code is asked for again by the second run, a password is not', async (t) => {
+  const r = await rig(t)
+  r.put('said', SAID.replace('"port":7433', '"port":7500'))
+  r.put('prompts', '(you@box) Password:\n(you@box) Verification code:\n')
+  const asked: string[] = []
+  await r.tun.connect(r.origin, box, { link: false, ask: async (q) => (asked.push(q.kind), String(asked.length)) })
+  assert.deepEqual(asked, ['password', 'text', 'text'])
+  assert.ok(r.tun.isUp(r.origin))
+})
+
+test('a daemon that moved to another port is found again, by the person when ssh would ask', async (t) => {
+  const r = await rig(t)
+  r.put('prompts', "The authenticity of host 'box (10.0.0.1)' can't be established. SHA256:x (yes/no)?\n")
+  await r.tun.connect(r.origin, box, { link: false, ask: async () => 'yes' })
+  r.put('prompts', null)
+  r.put('said', SAID.replace('"port":7433', '"port":7500'))
+  r.tun.renew(r.origin)
+  await r.until('up at the new port', () => r.lines('runs').length === 3 && r.tun.isUp(r.origin))
+  assert.match(r.lines('args').at(-1)!, /127\.0\.0\.1:7500/)
+
+  r.put('prompts', 'Enter passphrase for key /k:\n')
+  await r.tun.connect(r.origin, box, { link: false, ask: async () => 'x' })
+  r.tun.renew(r.origin)
+  await r.until('waits', () => r.tun.state(r.origin)?.kind === 'asks')
 })

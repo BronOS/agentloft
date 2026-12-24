@@ -449,6 +449,11 @@ async function bootHere(windows: 'restore' | 'show' = 'restore'): Promise<void> 
 function appPage(page: AppPage): void {
   const r = [...wins.values()].find((w) => w.kind.kind === 'firstRun' && !w.window.isDestroyed())
   if (!r) return void open({ kind: 'firstRun', page })
+  // It is connecting, and may show a question of `ssh`'s: nothing takes that away.
+  if (underway) {
+    if (r.window.isMinimized()) r.window.restore()
+    return r.window.focus()
+  }
   if (r.kind.kind === 'firstRun') r.kind.page = page
   // Asked for again, it starts over: the same address alone would change nothing.
   if (r.window.webContents.getURL() === startUrl(r.kind)) r.window.webContents.reload()
@@ -656,7 +661,7 @@ const handlers: Handlers = {
     if (page === 'reconnect') {
       const on = remoteOf(e)
       if (!on || !known.get(on)?.ssh) throw new Error('this window is not over SSH')
-      reconnecting = on
+      if (!underway) reconnecting = on
     }
     appPage(page)
   },
@@ -775,6 +780,8 @@ async function firstRunStart(e: IpcMainInvokeEvent, ...[how]: [How]): Promise<vo
 
 /** The server the app's page connects again. */
 let reconnecting: string | null = null
+/** The app's page is making a connection. */
+let underway = false
 /** What `ssh` asks now, and who waits for the answer. One at a time: one connection is made at a time. */
 let question: { id: number; answer: (value: string | null) => void } | null = null
 let questions = 0
@@ -805,7 +812,11 @@ const askThere: Ask = (q: Question, again, gone) =>
 /** Runs one connection from the app's page: the page closed gives it up, and once it is there the page goes. */
 async function connecting(e: IpcMainInvokeEvent, run: () => Promise<Wrong | null>): Promise<Wrong | null> {
   const page = Windows.fromWebContents(e.sender)
+  // The page closed or loaded anew: nobody is there for it any more.
+  const wc = page?.webContents
   page?.once('closed', cancelConnect)
+  wc?.once('did-navigate', cancelConnect)
+  underway = true
   try {
     const wrong = await run()
     if (wrong === null) {
@@ -816,7 +827,9 @@ async function connecting(e: IpcMainInvokeEvent, run: () => Promise<Wrong | null
     }
     return wrong
   } finally {
+    underway = false
     page?.off('closed', cancelConnect)
+    if (page && !page.isDestroyed()) wc?.off('did-navigate', cancelConnect)
   }
 }
 

@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-24, Step 3.6's first half merged)
+# Handoff: what is next (2026-12-24, Step 3.6: connecting over SSH built)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -91,7 +91,8 @@ phone, a second computer, a tunnel.
 
 ## Next: Step 3.6, second half
 
-- `install-the-daemon-on-a-server-over-ssh.md`: connecting through SSH, installing and updating the daemon on a server.
+- Connecting over SSH is built (ADR 0049, report `docs/spikes/step-3.6-ssh.md`, with what is not checked yet).
+- `install-the-daemon-on-a-server-over-ssh.md`: installing and updating the daemon on a server.
 - `secrets-keychain-backend-and-migrate.md`.
 - The Browser's proxy for ports, and sharing a page with a guest (ADR 0041).
 

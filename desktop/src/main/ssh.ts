@@ -27,6 +27,9 @@ export interface Wrong {
   cancelled?: boolean
 }
 
+/** The person gave it up. */
+export const CANCELLED: Wrong = { text: '', cancelled: true }
+
 const HOST = /^[A-Za-z0-9_:][A-Za-z0-9_.:%-]{0,252}$/
 const USER = /^[A-Za-z0-9_.+][A-Za-z0-9_.+@\\-]{0,63}$/
 
@@ -91,7 +94,7 @@ function common(spec: SshSpec, config: string | undefined): string[] {
 
 /** `ssh`'s arguments for the tunnel. What the person's config says stands, except what would stop this command from
  * being the connection's one owner. */
-export function sshArgs(spec: SshSpec, o: { local: number; remote: number; link: boolean; config?: string | undefined }): string[] {
+export function sshArgs(spec: SshSpec, o: { socket: string; remote: number; link: boolean; config?: string | undefined }): string[] {
   const set = {
     BatchMode: 'no',
     LogLevel: 'ERROR',
@@ -102,6 +105,10 @@ export function sshArgs(spec: SshSpec, o: { local: number; remote: number; link:
     ControlMaster: 'no',
     ControlPath: 'none',
     RemoteCommand: 'none',
+    SessionType: 'default',
+    StdinNull: 'no',
+    ForkAfterAuthentication: 'no',
+    ClearAllForwardings: 'no',
     PermitLocalCommand: 'no',
     ForwardAgent: 'no',
     ForwardX11: 'no',
@@ -115,7 +122,7 @@ export function sshArgs(spec: SshSpec, o: { local: number; remote: number; link:
     // `%` begins one of ssh's own tokens in a file's name.
     ...(spec.auth === 'key' ? ['-i', homePath(spec.key!).replaceAll('%', '%%')] : []),
     '-L',
-    `localhost:${o.local}:127.0.0.1:${o.remote}`,
+    `${o.socket}:127.0.0.1:${o.remote}`,
     '--',
     spec.to,
     remoteCommand(o.link),
@@ -125,15 +132,20 @@ export function sshArgs(spec: SshSpec, o: { local: number; remote: number; link:
 /** `ssh -G`: how `ssh` itself reads the name, without connecting. */
 export const lookupArgs = (spec: SshSpec, config?: string): string[] => ['-G', ...common(spec, config), '--', spec.to]
 
-/** Who a password typed for `spec` is for, from `ssh -G`: `you@the.real.host`, and the name as typed. */
+/** Who a password typed for `spec` is for, from `ssh -G`: `you@the.real.host`, and the name as typed. Nobody when
+ * another host is on the way: it may ask first, in the very same words. */
 export function whoFrom(printed: string, spec: SshSpec): string[] {
   const field = (name: string) => new RegExp(`^${name} (.+)$`, 'm').exec(printed)?.[1]
+  if ([field('proxyjump'), field('proxycommand')].some((v) => v && v !== 'none')) return []
   const user = field('user')
   return user ? [field('hostname'), hostOf(spec.to)].flatMap((h) => (h ? [`${user}@${h}`.toLowerCase()] : [])) : []
 }
 
 /** The server's one line. */
-export type Said = { port: number; link?: string } | { error: string }
+export type Said = { port: number; install: string; link?: string } | { error: string }
+
+/** An installation of agentloft's own id. */
+export const isInstall = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v)
 
 /** The answer in what the server has printed so far, or null while there is none: a login script may print around it. */
 export function readSaid(out: string): Said | null {
@@ -143,7 +155,8 @@ export function readSaid(out: string): Said | null {
     try {
       const v = JSON.parse(line) as Record<string, unknown>
       if (typeof v.error === 'string') return { error: v.error }
-      if (isPort(v.port)) return { port: v.port, ...(typeof v.link === 'string' ? { link: v.link } : {}) }
+      if (isPort(v.port) && !isInstall(v.install)) return { error: 'old' }
+      if (isPort(v.port)) return { port: v.port, install: v.install as string, ...(typeof v.link === 'string' ? { link: v.link } : {}) }
     } catch {
       // Not ours.
     }
@@ -151,11 +164,21 @@ export function readSaid(out: string): Said | null {
   return null
 }
 
+const older = (host: string): Wrong => ({ text: `The agentloft on ${host} is older than this app. Update it there.` })
+
+/** The name leads to another computer than the one the app signed in to: its sign-in is not for this one. */
+export const anotherOne = (spec: SshSpec): Wrong => ({
+  text: `${hostOf(spec.to)} leads to another agentloft than the one this app signed in to. If that is right, remove it from the list of daemons and connect again.`,
+  field: 'to',
+  asks: true,
+})
+
 /** What the server's end said instead of a port. */
 export function saidWrong(error: string, spec: SshSpec): Wrong {
   const host = hostOf(spec.to)
   if (error === 'missing') return { text: `${host} has no agentloft. Install it there first, then connect again.` }
   if (error === 'notRunning') return { text: `agentloft is on ${host}, but it is not running. Start it there:`, command: 'aloft service install' }
+  if (error === 'old') return older(host)
   return { text: `agentloft on ${host} did not let this app in.` }
 }
 
@@ -166,7 +189,7 @@ export const typed = (spec: SshSpec): string =>
   ['ssh', ...(spec.port === undefined ? [] : ['-p', String(spec.port)]), ...(spec.auth === 'key' ? ['-i', /^[\w./~@+-]+$/.test(spec.key!) ? spec.key! : `'${spec.key!.replaceAll("'", `'\\''`)}'`] : []), spec.to].join(' ')
 
 /** Why `ssh` ended without an answer, from what it wrote. */
-export function sshWrong(stderr: string, spec: SshSpec, local: number): Wrong {
+export function sshWrong(stderr: string, spec: SshSpec): Wrong {
   const host = hostOf(spec.to)
   const lines = stderr.split('\n').map((l) => plain(l)).filter((l) => l !== '' && !/^@+$/.test(l))
   const line = (re: RegExp) => lines.find((l) => re.test(l))
@@ -181,21 +204,18 @@ export function sshWrong(stderr: string, spec: SshSpec, local: number): Wrong {
   if (denied) return { text: `${host} did not let you in: ${denied.replace(/^\S+@\S+: /, '')} Check that this works in a terminal:`, command: typed(spec), field: 'to', asks: true }
   if (line(/Could not resolve hostname/)) return { text: `No computer named ${host} was found.`, field: 'to' }
   const taken = line(/cannot listen to port|Address already in use|Could not request local forwarding/)
-  if (taken) {
-    if (stderr.includes(`port: ${local}`)) return { text: `Another program on this computer uses port ${local}, which the connection to ${host} needs.` }
-    return { text: `Your SSH config opens a port for ${host} that is already in use on this computer: ${taken}` }
-  }
+  if (taken) return { text: `Your SSH config opens a port for ${host} that is already in use on this computer: ${taken}` }
   const refused = line(/Connection refused/)
   if (refused) return { text: `${host} does not accept ssh on port ${/ port (\d+)/.exec(refused)?.[1] ?? spec.port ?? 22}.`, field: 'port' }
   if (line(/timed out|No route to host|unreachable|not responding|Connection (closed|reset)|Broken pipe/)) return { text: `${host} does not answer.`, field: 'to' }
   // The server ran the command, and its `aloft` does not know it.
-  if (line(/^usage: aloft/)) return { text: `The agentloft on ${host} is older than this app. Update it there.` }
+  if (line(/^usage: aloft/)) return older(host)
   return { text: lines.length ? `ssh could not connect: ${lines.at(-1)}` : `The connection to ${host} ended before it was ready.`, field: 'to' }
 }
 
 /** A question of `ssh`'s, as the app shows it. */
 export type Question =
-  | { kind: 'hostKey'; fingerprint: string }
+  | { kind: 'hostKey'; host: string; fingerprint: string }
   | { kind: 'passphrase'; key: string }
   | { kind: 'password'; who: string }
   /** Anything else it wants typed: a one-time code. */
@@ -207,11 +227,15 @@ export type Question =
 export function parseQuestion(prompt: string, kind: string): Question {
   const text = plain(prompt, 600)
   if (kind === 'none') return { kind: 'notice', text }
-  if (/\(yes\/no/.test(prompt)) return { kind: 'hostKey', fingerprint: /\b(SHA256:[A-Za-z0-9+/=]+|MD5:[0-9a-f:]+)/.exec(prompt)?.[1] ?? '' }
-  if (kind === 'confirm') return { kind: 'confirm', text }
-  const key = /passphrase for (?:key )?'?(.+?)'?\s*:?\s*$/i.exec(text)
+  // The host that asks may be one on the way, so its name comes from the question.
+  const host = /^The authenticity of host '([^' ]+)/.exec(text)
+  if (host) return { kind: 'hostKey', host: host[1]!, fingerprint: /\b(SHA256:[A-Za-z0-9+/=]+|MD5:[0-9a-f:]+)/.exec(prompt)?.[1] ?? '' }
+  // A server's own words come after `(you@box) `: whatever they look like, they are shown as they are.
+  const theirs = /^\(\S+@\S+\) /.test(text)
+  if (kind === 'confirm' || (!theirs && /\(yes\/no/.test(prompt))) return { kind: 'confirm', text }
+  const key = /^Enter passphrase for (?:key )?'?(.+?)'?\s*:?\s*$/i.exec(text)
   if (key) return { kind: 'passphrase', key: key[1]!.replace(`${homedir()}/`, '~/') }
-  const pass = /^\(?([^\s()]+@[^\s()]+?)\)? ?(?:'s )?password(?: for [^:]*)?:?$/i.exec(text)
+  const pass = /^\(([^\s()]+@[^\s()]+)\) password(?: for [^:]*)?:?$/i.exec(text) ?? /^([^\s()]+@[^\s()]+)'s password:?$/i.exec(text)
   if (pass) return { kind: 'password', who: pass[1]! }
   return { kind: 'text', text }
 }

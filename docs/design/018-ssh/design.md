@@ -7,18 +7,21 @@ decision is ADR 0049.
 
 `desktop/src/main/ssh.ts` holds the rules as plain functions, `tunnels.ts` runs `ssh`.
 
-1. The app picks a free port here (21000 to 28999, below what systems hand out) and runs
-   `ssh -L localhost:<port>:127.0.0.1:7433 -- you@my-server <the server's command>`.
+1. The app takes a port here (21000 to 28999, below what systems hand out), keeps it as long as it has the server, and
+   runs `ssh -L <a private socket>:127.0.0.1:7433 -- you@my-server <the server's command>`. What comes to the port
+   goes on to the socket, only while the tunnel is up.
 2. The server's command looks for `aloft` in the data folder's `bin/`, on the PATH and in the usual folders, and runs
-   `aloft tunnel --link`. That prints one line of JSON (the daemon's port and a one-time link, or what is wrong) and
-   stays until its input closes. Lines around it, from a login script, are skipped.
-3. If the daemon there listens on another port, `ssh` is run once more with that one. Nothing is asked twice.
+   `aloft tunnel --link`. That prints one line of JSON (the daemon's port, its installation's id and a one-time link,
+   or what is wrong) and stays until its input closes. Lines around it, from a login script, are skipped.
+3. If the daemon there listens on another port, `ssh` is run once more with that one. No passphrase or password is
+   asked for twice; a one-time code is.
 4. The app opens `http://my-server.localhost:<port>/open#…` in a hidden window and goes on as with a pasted link.
 
-The daemon's list (`daemons.json`) keeps the server, its port, the way to sign in and the key file's path. No secret.
+The daemon's list (`daemons.json`) keeps the server, its port, the way to sign in, the key file's path and the
+installation's id. No secret.
 
-What the person's SSH config says stands, except for what would take the connection out of this command's hands: a shared
-connection, a command of the config's own, and agent and X11 forwarding are off.
+What the person's SSH config says stands, except for what would take the connection out of this command's hands: a
+shared connection, a command of the config's own, and agent and X11 forwarding are off.
 
 ## States
 
@@ -31,14 +34,16 @@ connection, a command of the config's own, and agent and X11 forwarding are off.
 
 - A frozen connection is noticed after about 15 s (a check every 5 s, three missed).
 - With a password the app does not even try by itself. A refusal is not tried again: some servers lock out who knocks.
-- A daemon that does not answer through a tunnel that is up may have moved to another port: after about 30 s the tunnel
-  is made again, unless that would ask something.
+- A daemon that does not answer through a tunnel that is up may have moved to another port: after about 30 s the
+  tunnel is made again. If that would ask something, the window says so and shows Connect.
 
 ## Questions
 
 `ssh` runs `aloft` as its askpass program, which passes the question over a socket in a private folder. The app's page
 shows it: a new server's key, a passphrase, a password, a one-time code, a yes or no, or a notice (touch your security
-key). They appear only while the person is connecting from that page, never by themselves. Closing the page gives up.
+key). The host whose key is asked about is named as `ssh` names it, since it may be a jump host. What a server words
+itself is shown as it is, with `ssh`'s `(you@box)` before it. Questions appear only while the person is connecting
+from that page, never by themselves. Closing the page gives up.
 
 ## Not built
 
