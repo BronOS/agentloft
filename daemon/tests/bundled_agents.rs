@@ -17,9 +17,19 @@ use common::{Daemon, Folder};
 const WAIT: Duration = Duration::from_secs(20);
 const AGENTS: [(&str, &str); 2] = [("agentloft.claude", "claude"), ("agentloft.codex", "codex")];
 
-fn knobs() -> Value {
+/// The bundled plugins where an installed daemon has them: in its version's folder, inside the data folder (ADR 0051).
+/// Any other version's folder goes, as at an update.
+fn knobs(dir: &Path, version: &str) -> Value {
     let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled").canonicalize().unwrap();
-    json!({ "bundledRoots": [bundled] })
+    let versions = dir.join("data/versions");
+    let _ = std::fs::remove_dir_all(&versions);
+    let to = versions.join(version);
+    std::fs::create_dir_all(&to).unwrap();
+    std::fs::set_permissions(dir.join("data"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    assert!(
+        std::process::Command::new("cp").arg("-R").args([&bundled, &to.join("plugins")]).status().unwrap().success()
+    );
+    json!({ "bundledRoots": [to.join("plugins")] })
 }
 
 /// Stages a bundled plugin and approves it, on in `project`, as Settings › Plugins does.
@@ -170,7 +180,7 @@ async fn with_bundled(tag: &str) -> (Folder, Daemon, String) {
     let dir = via(&folder);
     seed_home(&dir);
     std::fs::create_dir_all(dir.join("project")).unwrap();
-    let d = plugins::start(&dir, knobs());
+    let d = plugins::start(&dir, knobs(&dir, "1"));
     let added = plugins::owner(&d).await.call("project.add", json!({"folder": dir.join("project")})).await;
     let project = added["result"]["id"].as_str().unwrap().to_string();
     for (id, _) in AGENTS {
@@ -194,7 +204,7 @@ async fn bundled_agents_are_listed_before_approval_as_not_approved() {
     let folder = Folder::new("bnd0");
     let dir = via(&folder);
     std::fs::create_dir_all(dir.join("project")).unwrap();
-    let mut d = plugins::start(&dir, knobs());
+    let mut d = plugins::start(&dir, knobs(&dir, "1"));
     let claude = agent_entry(&d, "agentloft.claude").await;
     let codex = agent_entry(&d, "agentloft.codex").await;
     assert_eq!(
@@ -290,7 +300,7 @@ async fn bundled_agents_run_a_turn_and_resume_after_a_restart() {
     assert_eq!(runs.len(), 2, "{runs:?}");
     d.stop();
     drop(d);
-    let mut d = plugins::start(&dir, knobs());
+    let mut d = plugins::start(&dir, knobs(&dir, "2"));
     for (_, t) in &terminals {
         waiting(&d, *t).await;
     }
