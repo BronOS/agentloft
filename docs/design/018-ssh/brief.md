@@ -1,0 +1,50 @@
+# Brief: connecting to a server over SSH
+
+A draft to agree with Oleg (2026-12-24). Not a design: what and why, never how. Part of the second half of Step 3.6.
+
+## Problem
+
+The desktop app reaches another computer's daemon only when that daemon listens to the network or has a proxy in front.
+Somebody who has SSH to a server already has a safe way in, and should not have to open anything or paste a link.
+
+## Goals
+
+- **Type `user@server`, or a name from the person's SSH config, and be connected.** No link to paste, no setting to
+  change on the server, nothing opened to the network.
+- **It is one more daemon in the list**, with everything that has today: windows, the project menu, Remove.
+- **SSH's own questions are asked by the app** in plain words: a new server's key, a key's passphrase, a password.
+  agentloft keeps none of the answers.
+- **It comes back by itself** when the connection drops or the computer wakes, and says so in the window meanwhile.
+- **It says what is wrong**: no such server, refused, not signed in, agentloft is not installed there, or not running.
+- The daemon knows such a client is elsewhere.
+
+## Non-goals
+
+- Installing or updating agentloft on the server: next, on top of this.
+- SSH from a browser or a phone; a list of tunnels to manage; a tunnel the person made by hand (public URL does that).
+
+## Constraints
+
+- One-time links, the smaller bridge and storage per daemon stay as they are (ADRs 0047, 0048).
+- The front door stays exact. It gets one more kind of name, for tunnels, which no website can have.
+- No test touches the person's `~/.ssh`.
+
+## What was probed
+
+On Linux, 2026-12-24, OpenSSH 10.6, with a throwaway SSH server on loopback and keys of its own:
+- Through `ssh -L`, `http://box.localhost:<port>` reaches the daemon once that name is let in. Plain `localhost:<port>`
+  is refused (403), and so is any other name.
+- One connection carries the tunnel and commands: the second command took 6 ms and asked nothing again.
+- `aloft link` run over SSH answers with a link.
+- `ssh` hands its questions (an unknown key with its fingerprint, a passphrase) to a program the app names.
+- A program is not found over SSH unless it is in the system's folders: `aloft` has to be looked for.
+- A frozen connection was noticed after 14 s, with a check every 5 s. A taken local port ends `ssh` at once.
+
+Not probed: macOS's own `ssh`, a password, a second factor, a jump host, a real network.
+
+## To decide
+
+**Which SSH.** cc-cockpit had its own SSH client and a rule never to run the system's. Recommended here: run the system's
+`ssh`. The person's config, agent, hardware keys and jump hosts then work as in their terminal, and its security fixes
+come with the system. The reason for the old rule, words from outside reaching a shell, is kept out another way: what is
+typed is checked, and never goes through a shell on this computer.
