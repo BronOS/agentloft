@@ -418,6 +418,76 @@ fn a_failed_install_leaves_nothing() {
     }
 }
 
+/// An update the manager refuses leaves the service as it was.
+#[test]
+fn a_failed_update_keeps_the_earlier_file() {
+    for os in BOTH {
+        let folder = Folder::new();
+        let dirs = Dirs::at(&folder.0);
+        service::install(os, &dirs, &a_daemon(), &session(os), &FakeManager::fine()).unwrap();
+        let path = where_(os, &folder.0);
+        let before = std::fs::read(&path).unwrap();
+        let newer = folder.0.join("agentloft-daemon");
+        std::fs::write(&newer, "").unwrap();
+        let refuses = FakeManager::new(|_| (1, ""));
+        assert!(service::install(os, &dirs, &newer, &session(os), &refuses).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{os:?}");
+    }
+}
+
+/// An unpacked release goes to its own folder under the data folder, whole; what is no release stays where it is.
+#[test]
+fn a_release_goes_to_its_place() {
+    use aloft::package::{Package, at, place, sweep, versions};
+    let folder = Folder::new();
+    let data = folder.0.join("data");
+    let unpacked = |at: &Path, version: &str| {
+        std::fs::create_dir_all(at.join("plugins/p")).unwrap();
+        for f in ["agentloft-daemon", "aloft", "deno", "plugins/p/plugin.json"] {
+            std::fs::write(at.join(f), version).unwrap();
+        }
+        std::fs::set_permissions(at.join("aloft"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(at.join("VERSION"), format!("{version}\n")).unwrap();
+    };
+    let down = folder.0.join("down");
+    unpacked(&down, "0.1.0-aa");
+    let first = at(&down).unwrap();
+    assert_eq!(first, Package { root: down.clone(), version: "0.1.0-aa".into() });
+    let to = place(&first, &data).unwrap();
+    assert_eq!(to, versions(&data).join("0.1.0-aa"));
+    assert_eq!(std::fs::read(to.join("plugins/p/plugin.json")).unwrap(), b"0.1.0-aa");
+    assert_eq!(std::fs::metadata(to.join("aloft")).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(std::fs::metadata(&data).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(at(&down).is_some(), "copied, not moved");
+
+    // There already, and maybe running: left alone, and installing from there is no copy.
+    std::fs::write(to.join("deno"), "as it was").unwrap();
+    assert_eq!(place(&first, &data).unwrap(), to);
+    assert_eq!(place(&at(&to).unwrap(), &data).unwrap(), to);
+    assert_eq!(std::fs::read(to.join("deno")).unwrap(), b"as it was");
+    // Half of one is made again.
+    std::fs::remove_file(to.join("deno")).unwrap();
+    place(&first, &data).unwrap();
+    assert!(at(&to).is_some());
+
+    // Received over ssh inside `versions/`: moved.
+    let received = versions(&data).join(".new.1/agentloft");
+    unpacked(&received, "0.2.0-bb");
+    let newer = place(&at(&received).unwrap(), &data).unwrap();
+    assert!(!received.exists());
+    sweep(&data, &newer);
+    assert_eq!(names(&versions(&data)), [".new.1", "0.2.0-bb"], "what is just being unpacked stays");
+
+    // Never a path of the package's choosing, and never half a package.
+    for version in ["../x", "", ".x", "0/1", "x"] {
+        std::fs::write(down.join("VERSION"), version).unwrap();
+        assert_eq!(at(&down), None, "{version:?}");
+    }
+    std::fs::write(down.join("VERSION"), "1").unwrap();
+    std::fs::remove_dir_all(down.join("plugins")).unwrap();
+    assert_eq!(at(&down), None);
+}
+
 /// Stops the transient unit when the test ends, whatever happened.
 struct Transient(String);
 

@@ -9,8 +9,8 @@ import type { DaemonReport, DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
-import { CANCELLED, hostOf, labelOf, sameServer, type SshSpec, type Wrong } from './ssh.ts'
-import { pickPort, type Ask, type Tunnels } from './tunnels.ts'
+import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type SshSpec, type Wrong } from './ssh.ts'
+import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
 
 export type Project = Extract<WindowKind, { kind: 'project' }>
@@ -254,7 +254,7 @@ export function remotes(d: RemoteDeps) {
   const knownAs = (spec: SshSpec): Known | undefined => d.known.all().find((k) => k.ssh && sameServer(k.ssh, spec))
 
   /** Connects over SSH: the tunnel, then the sign-in with the link its other end made. Null, or what went wrong. */
-  async function connectSsh(spec: SshSpec, ask: Ask, password?: string): Promise<Wrong | null> {
+  async function connectSsh(spec: SshSpec, ask: Ask, password?: string, installer?: Installer): Promise<Wrong | null> {
     if (busy.size) return { text: 'Something else is still under way. Try again in a moment.' }
     const known = knownAs(spec)
     // Held from here on: a second click finds it.
@@ -265,7 +265,7 @@ export function remotes(d: RemoteDeps) {
     try {
       origin ??= `http://${labelOf(spec.to)}.localhost:${await pickPort(new Set(d.known.all().map((k) => Number(new URL(k.origin).port))))}`
       busy.add(origin)
-      const r = await d.tunnels.connect(origin, spec, { link: true, ask, signal, install: known?.install, ...(password === undefined ? {} : { password }) })
+      const r = await d.tunnels.connect(origin, spec, { link: true, ask, signal, install: known?.install, installer, ...(password === undefined ? {} : { password }) })
       let wrong: Wrong | null = 'text' in r ? r : null
       if (!('text' in r)) {
         const secret = URL.canParse(r.link ?? '') ? new URL(r.link!).hash : ''
@@ -287,14 +287,17 @@ export function remotes(d: RemoteDeps) {
   }
 
   /** The person is there to answer: connects a server the app has, whose sign-in it keeps. */
-  async function reconnect(origin: string, ask: Ask): Promise<Wrong | null> {
+  async function reconnect(origin: string, ask: Ask, installer?: Installer): Promise<Wrong | null> {
     const known = d.known.get(origin)
     if (!known?.ssh) return { text: 'The app does not have that server any more.' }
     if (busy.size) return { text: 'Something else is still under way. Try again in a moment.' }
     busy.add(origin)
     trying = new AbortController()
     try {
-      const r = await d.tunnels.connect(origin, known.ssh, { link: false, ask, signal: trying.signal, install: known.install })
+      // An update keeps the sign-in this app has there; an install would need a new one.
+      const { ssh } = known
+      const update = installer && { ...installer, offer: async (b: Bare, gone: AbortSignal) => (b.old ? installer.offer(b, gone) : saidWrong('missing', ssh)) }
+      const r = await d.tunnels.connect(origin, ssh, { link: false, ask, signal: trying.signal, install: known.install, installer: update })
       if ('text' in r) return r
       show(origin, undefined)
       return null

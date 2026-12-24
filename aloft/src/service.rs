@@ -306,7 +306,7 @@ fn ok(out: Result<Output, String>, what: &str) -> Result<Output, String> {
 }
 
 /// Installs the service and starts it. Beside a daemon that already runs, the new one says so and exits 0, so neither
-/// manager loops. A failure after the file was written removes it again.
+/// manager loops. After a failure the file is as it was before: gone, or the earlier one of ours.
 pub fn install(os: Os, dirs: &Dirs, daemon: &Path, s: &Session, m: &dyn Manager) -> Result<(), String> {
     check_daemon(daemon)?;
     let (path, bytes) = file(os, dirs, daemon, s);
@@ -321,14 +321,23 @@ pub fn install(os: Os, dirs: &Dirs, daemon: &Path, s: &Session, m: &dyn Manager)
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("{}: {e}", logs.display()))?;
     }
+    let before = std::fs::read_to_string(&path).ok();
     write_atomic(&path, &bytes)?;
     if let Err(e) = activate(os, &path, m) {
         if state(&path) == Ok(FileState::Ours) {
-            let _ = std::fs::remove_file(&path);
+            let _ = match before {
+                Some(before) => write_atomic(&path, &before),
+                None => std::fs::remove_file(&path).map_err(|e| e.to_string()),
+            };
         }
         return Err(e);
     }
     Ok(())
+}
+
+/// Linux: ends the service's daemon and starts it again, from the file as it is now.
+pub fn restart(m: &dyn Manager) -> Result<(), String> {
+    ok(m.run(SYSTEMCTL, &["--user", "restart", UNIT]), "systemctl restart").map(|_| ())
 }
 
 fn activate(os: Os, path: &Path, m: &dyn Manager) -> Result<(), String> {

@@ -1,5 +1,7 @@
 //! `aloft`'s entry point; `lib.rs` says what each command does.
 
+use std::time::Duration;
+
 const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [--size 40-100] [--title <t>] [--project <path>] [--wait [--button id=Label]...] -- <argv...>
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
@@ -8,7 +10,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft room [status] | join <invite> | leave | read | send <name|all> <text...> | doc ls|get|put|append ...
        aloft remote [status] | set ... | reset | test   (reaching agentloft from elsewhere)
        aloft link [--yes]                               (let another browser or app in)
-       aloft service install [--daemon <path>] | uninstall | status
+       aloft service install [--daemon <path> | --restart] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
        aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
 
@@ -40,7 +42,7 @@ async fn main() {
             };
             std::process::exit(aloft::room::run(&args[1..], &socket, &token, &mut print).await);
         }
-        Some("service") => service(&args[1..]),
+        Some("service") => service(&args[1..]).await,
         Some("plugin") => plugin(&args[1..]).await,
         Some("remote") => remote(aloft::remote::parse(&args[1..])).await,
         Some("link") => remote(aloft::remote::parse_link(&args[1..])).await,
@@ -89,6 +91,10 @@ async fn tunnel(args: &[String]) {
         std::process::exit(2)
     });
     let (socket, token) = daemon();
+    // Signing in may be what starts it there: the service is up before the daemon answers.
+    if std::env::var_os(agentloft_protocol::paths::DATA_DIR_VAR).is_none() {
+        wait_for(&socket, true, Duration::from_secs(20), service_runs).await;
+    }
     let line = aloft::tunnel::answer(&socket, &token, link).await;
     println!("{line}");
     if line["error"].is_null() {
@@ -152,9 +158,8 @@ fn daemon() -> (std::path::PathBuf, String) {
     (socket, token)
 }
 
-fn service(args: &[String]) {
+async fn service(args: &[String]) {
     use aloft::service::{self, Os, SystemManager};
-    use std::time::Duration;
 
     let command = args.first().map(String::as_str).unwrap_or_default();
     if !matches!(command, "install" | "uninstall" | "status") {
@@ -179,23 +184,86 @@ fn service(args: &[String]) {
             Err(e) => fail(&e),
         },
         rest if command == "install" => {
+            let replace = rest == ["--restart"];
+            if replace && os != Os::Linux {
+                fail("--restart is built for Linux only");
+            }
+            let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
             let daemon = match rest {
-                [] => std::env::current_exe()
-                    .map(|exe| exe.with_file_name("agentloft-daemon"))
-                    .unwrap_or_else(|e| fail(&format!("where is aloft? {e}"))),
+                [] | ["--restart"] => {
+                    let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("where is aloft? {e}")));
+                    let beside = exe.parent().unwrap_or(&exe);
+                    // An unpacked release goes to its place first; a build runs from where it is.
+                    match aloft::package::at(beside) {
+                        Some(package) => aloft::package::place(&package, &data).unwrap_or_else(|e| fail(&e)),
+                        None => beside.to_path_buf(),
+                    }
+                    .join("agentloft-daemon")
+                }
                 ["--daemon", path] => std::path::absolute(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))),
                 _ => fail(USAGE),
             };
+            let (socket, token) = self::daemon();
+            let ran = replace && service::status(os, &dirs, &manager).running;
+            if replace && !ran {
+                stop_other(&socket, &token).await;
+            }
             // The login shell gets 5 s to say its PATH (macOS); a slow profile leaves launchd's own.
             let shell = std::env::var("SHELL").ok();
             let session = service::session(os, shell.as_deref(), &SystemManager { limit: Duration::from_secs(5) });
             if let Err(e) = service::install(os, &dirs, &daemon, &session, &manager) {
                 fail(&e);
             }
+            if replace {
+                if ran && let Err(e) = service::restart(&SystemManager { limit: Duration::from_secs(60) }) {
+                    fail(&e);
+                }
+                if !wait_for(&socket, true, Duration::from_secs(30), || true).await {
+                    fail("the new agentloft did not start; its log: journalctl --user -u agentloft");
+                }
+                if let Some(version) = daemon.parent() {
+                    aloft::package::sweep(&data, version);
+                }
+            }
             println!("installed: agentloft starts at login, and now");
         }
         _ => fail(USAGE),
     }
+}
+
+/// Ends a daemon that runs outside the service: started by hand, or by the desktop app.
+async fn stop_other(socket: &std::path::Path, token: &str) {
+    if tokio::net::UnixStream::connect(socket).await.is_err() {
+        return;
+    }
+    if let Ok(mut ws) = aloft::connect(socket, token).await {
+        let _ = aloft::call(&mut ws, "daemon.stop", serde_json::json!({})).await;
+    }
+    if !wait_for(socket, false, Duration::from_secs(20), || true).await {
+        fail("the agentloft that runs there did not stop");
+    }
+}
+
+/// Waits until a daemon listens on `socket`, or none does, while `on` holds: whether it came to that.
+async fn wait_for(socket: &std::path::Path, up: bool, limit: Duration, on: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        if tokio::net::UnixStream::connect(socket).await.is_ok() == up {
+            return true;
+        }
+        if start.elapsed() > limit || !on() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Whether the login service runs now.
+fn service_runs() -> bool {
+    use aloft::service::{Dirs, Os, SystemManager, status};
+    let (Some(os), Some(home)) = (Os::current(), std::env::var_os("HOME")) else { return false };
+    let dirs = Dirs::new(std::path::Path::new(&home), std::env::var_os("XDG_CONFIG_HOME").as_deref());
+    status(os, &dirs, &SystemManager { limit: Duration::from_secs(5) }).running
 }
 
 fn fail(message: &str) -> ! {

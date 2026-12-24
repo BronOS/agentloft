@@ -10,20 +10,37 @@
 // passes on to that what comes to the port.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { createReadStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { connect as dial, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { anotherOne, CANCELLED, hostOf, lookupArgs, parseQuestion, readSaid, saidWrong, sshArgs, sshWrong, whoFrom, type Question, type SshSpec, type Wrong } from './ssh.ts'
+import type { Package } from './packages.ts'
+import { anotherOne, CANCELLED, hostOf, installWrong, lookupArgs, parseQuestion, readSaid, readTold, saidWrong, sshArgs, sshWrong, whoFrom, type Bare, type Question, type SshSpec, type Wrong } from './ssh.ts'
 
 /** The daemon's port when nothing else is known; the server's end says the real one. */
 const USUAL_PORT = 7433
 const RETRY_MS = [1000, 5000, 10_000, 20_000, 30_000]
 /** From the start, or from the person's last answer, until the server's. */
 const ANSWER_MS = 45_000
+/** For the server to unpack what it was sent, start it, and answer. */
+const INSTALL_MS = 180_000
 
 /** Shows a question; the answer, or null when the person gives none. `gone`: `ssh` no longer waits for it. */
 export type Ask = (q: Question, again: boolean, gone: AbortSignal) => Promise<string | null>
+
+/** Installs agentloft on a server that has none, or too old a one, through the connection being made. */
+export interface Installer {
+  /** Asks the person and gets the package; null when they say no. */
+  offer: (bare: Bare, gone: AbortSignal) => Promise<Package | Wrong | null>
+  copying: (sent: number, of: number) => void
+  /** All of it is there, and is being unpacked and started. */
+  copied: () => void
+  /** The server ends the person's programs when they log out, agentloft too. */
+  stops: (user: string) => void
+  /** It answers. */
+  started: () => void
+}
 
 export interface TunnelDeps {
   ssh: string
@@ -35,6 +52,7 @@ export interface TunnelDeps {
   /** Shorter in tests. */
   retryMs?: readonly number[]
   answerMs?: number
+  installMs?: number
 }
 
 /** `connecting`: the first time in this run; `lost`: it was up, or did not come up, and is tried again. */
@@ -70,6 +88,8 @@ interface Attempt {
   socket: () => string
   ended: Promise<void>
   asked: () => boolean
+  /** agentloft was put where there was none: whatever answers there is new. */
+  fresh: () => boolean
   stop: () => void
 }
 
@@ -189,11 +209,13 @@ export function tunnels(d: TunnelDeps) {
   }
 
   /** Runs `ssh` once. `ask` null: nobody is there, so its first question ends it. */
-  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; said: Answers }): Attempt {
+  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; said: Answers; installer?: Installer | undefined }): Attempt {
     let child: ChildProcess | null = null
     let server: Server | null = null
     let stopped = false
     let asked = false
+    let bare: Bare | null = null
+    let sent = false
     let dir = ''
     let done: (r: Up | Wrong) => void = () => {}
     let ended: () => void = () => {}
@@ -225,13 +247,41 @@ export function tunnels(d: TunnelDeps) {
       // The deadline stands still while the person is asked.
       let slow: ReturnType<typeof setTimeout> | undefined
       let heard = false
-      const wait = () => {
+      const wait = (ms = d.answerMs ?? ANSWER_MS) => {
         clearTimeout(slow)
         if (heard || stopped) return
         slow = setTimeout(() => {
-          done({ text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
+          done(sent ? installWrong('install', '', spec) : { text: `${hostOf(spec.to)} does not answer.`, field: 'to' })
           stop()
-        }, d.answerMs ?? ANSWER_MS)
+        }, ms)
+      }
+      const giveUp = (w: Wrong) => {
+        done(w)
+        stop()
+      }
+      /** The server has no agentloft that this app can use, and waits for one. */
+      const install = async (b: Bare, to: NodeJS.WritableStream) => {
+        bare = b
+        clearTimeout(slow)
+        if (!o.installer) return giveUp(saidWrong(b.old ? 'old' : 'missing', spec))
+        const p = await o.installer.offer(b, gone.signal)
+        if (stopped) return
+        if (p === null || 'text' in p) return giveUp(p ?? CANCELLED)
+        sent = true
+        to.write(`${p.size} ${p.sha256}\n`)
+        const file = createReadStream(p.path)
+        let n = 0
+        file.on('error', () => giveUp({ ...installWrong('copy', 'The package on this computer could not be read.', spec) }))
+        gone.signal.addEventListener('abort', () => file.destroy())
+        file.on('data', (part) => {
+          // The next part once `ssh` has taken this one, so what is counted has left.
+          file.pause()
+          to.write(part, () => {
+            n += part.length
+            o.installer?.copying(n, p.size)
+            file.resume()
+          })
+        })
       }
       try {
         dir = await mkdtemp(join(tmpdir(), 'al-ssh-'))
@@ -287,12 +337,28 @@ export function tunnels(d: TunnelDeps) {
         c.stdout!.on('data', (b: Buffer) => {
           if (heard || out.length > 64 * 1024) return
           out += b.toString()
-          const said = readSaid(out)
-          if (!said) return
-          heard = true
-          clearTimeout(slow)
-          done('error' in said ? saidWrong(said.error, spec) : said)
-          if ('error' in said) stop()
+          const lines = out.split('\n')
+          out = lines.pop()!
+          for (const line of lines) {
+            const said = readSaid(`${line}\n`)
+            if (said) {
+              heard = true
+              clearTimeout(slow)
+              if ('error' in said) return giveUp(sent ? installWrong('install', saidWrong(said.error, spec).text, spec) : saidWrong(said.error, spec))
+              if (sent) o.installer?.started()
+              return done(said)
+            }
+            const told = readTold(line)
+            // Each only where it belongs: a login script prints what it likes.
+            if (told?.kind === 'bare' && !bare) void install(told.bare, c.stdin!)
+            if (!sent || !told) continue
+            if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
+            if (told.kind === 'copied') {
+              o.installer?.copied()
+              wait(d.installMs ?? INSTALL_MS)
+            }
+            if (told.kind === 'stays' && !told.stays) o.installer?.stops(told.user)
+          }
         })
         c.stderr!.on('data', (b: Buffer) => void (err = (err + b.toString()).slice(-16 * 1024)))
         c.once('error', () => {
@@ -303,7 +369,7 @@ export function tunnels(d: TunnelDeps) {
         c.once('close', () => {
           clearTimeout(slow)
           gone.abort()
-          done(sshWrong(err, spec))
+          done(sent ? { ...installWrong('install', '', spec), title: `The connection to ${hostOf(spec.to)} was lost`, text: 'Try again: what was not finished there is removed.' } : sshWrong(err, spec))
           clean()
         })
       } catch {
@@ -312,14 +378,14 @@ export function tunnels(d: TunnelDeps) {
       }
     }
     void run()
-    return { ready, socket: through, ended: over, asked: () => asked, stop }
+    return { ready, socket: through, ended: over, asked: () => asked, fresh: () => sent && bare?.old === false, stop }
   }
 
   const look = (spec: SshSpec): Promise<string[]> =>
     new Promise((done) => execFile(d.ssh, lookupArgs(spec, d.config), { env: d.env, timeout: 5000 }, (e, out) => done(e ? [] : whoFrom(out, spec))))
 
   /** Until the server's end has answered and the tunnel leads to the daemon's real port. */
-  async function open(origin: string, t: Tunnel, o: { link: boolean; ask: Ask | null; password?: string | undefined; signal?: AbortSignal }): Promise<Up | Wrong> {
+  async function open(origin: string, t: Tunnel, o: { link: boolean; ask: Ask | null; password?: string | undefined; signal?: AbortSignal; installer?: Installer | undefined }): Promise<Up | Wrong> {
     const run = (t.run = {})
     const givenUp = () => t.run !== run || o.signal?.aborted === true
     const said: Answers = { password: o.password, known: new Map() }
@@ -330,12 +396,13 @@ export function tunnels(d: TunnelDeps) {
     }
     for (let turn = 0; ; turn++) {
       if (givenUp()) return CANCELLED
-      const a = attempt(t, { link: o.link, ask: o.ask, said })
+      const a = attempt(t, { link: o.link, ask: o.ask, said, installer: o.installer })
       t.now = a
       o.signal?.addEventListener('abort', a.stop)
       const r = await a.ready
       o.signal?.removeEventListener('abort', a.stop)
       asked ||= a.asked()
+      if (a.fresh() && !isWrong(r)) t.install = r.install
       const wrong = isWrong(r) ? r : t.install !== undefined && r.install !== t.install ? anotherOne(t.spec) : null
       if (wrong || givenUp()) {
         a.stop()
@@ -430,7 +497,7 @@ export function tunnels(d: TunnelDeps) {
 
     /** Connects because the person said so: they answer what `ssh` asks, and `signal` is their Cancel. `install`: the
      * installation the app has a sign-in for; another one is refused. */
-    async connect(origin: string, spec: SshSpec, o: { link: boolean; ask: Ask; password?: string; signal?: AbortSignal; install?: string | undefined }): Promise<Up | Wrong> {
+    async connect(origin: string, spec: SshSpec, o: { link: boolean; ask: Ask; password?: string; signal?: AbortSignal; install?: string | undefined; installer?: Installer | undefined }): Promise<Up | Wrong> {
       const old = all.get(origin)
       const t = fresh(origin, spec, old, o.install)
       if (old) await halt(old)

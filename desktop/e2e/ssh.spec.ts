@@ -3,7 +3,7 @@
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { answerDialogs, BIN, daemon, exited, freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
@@ -28,7 +28,7 @@ interface Server {
 }
 
 /** A server at `box`: `client` is the sandbox of the app that connects to it. */
-async function server(client: Sandbox): Promise<Server> {
+async function server(client: Sandbox, standsIn = false): Promise<Server> {
   if (!SSHD) throw new Error('these tests need OpenSSH’s sshd (on Ubuntu: apt install openssh-server)')
   const sb = sandbox()
   const [port, daemonPort] = [await freePort(), await freePort()]
@@ -42,7 +42,7 @@ async function server(client: Sandbox): Promise<Server> {
     if (name !== 'stranger') appendFileSync(at('allowed'), readFileSync(join(client.home, '.ssh', `${name}.pub`)))
   }
   writeFileSync(client.env.AGENTLOFT_SSH_CONFIG!, `UserKnownHostsFile ${join(client.dir, 'known_hosts')}\nGlobalKnownHostsFile none\nIdentityAgent none\nHost box\n  HostName 127.0.0.1\n  Port ${port}\n  User ${me}\n  IdentityFile ${join(client.home, '.ssh/id_ed25519')}\nHost 127.0.0.1\n  IdentityFile none\n`)
-  writeFileSync(at('sshd'), [`ListenAddress 127.0.0.1`, `Port ${port}`, `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('allowed')}`, 'PidFile none', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'StrictModes no', `SetEnv "HOME=${sb.home}" "XDG_DATA_HOME=${join(sb.home, '.local/share')}" "AGENTLOFT_DATA_DIR=${sb.data}"`, ''].join('\n'))
+  writeFileSync(at('sshd'), [`ListenAddress 127.0.0.1`, `Port ${port}`, `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('allowed')}`, 'PidFile none', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'StrictModes no', `SetEnv "HOME=${sb.home}" "XDG_DATA_HOME=${join(sb.home, '.local/share')}" "AGENTLOFT_DATA_DIR=${sb.data}"${standsIn ? ` "PATH=${at('path')}:/usr/bin:/bin"` : ''}`, ''].join('\n'))
   // Where an install has it: over SSH it is on no PATH.
   const bin = join(sb.home, '.local/share/agentloft/bin/aloft')
   mkdirSync(dirname(bin), { recursive: true })
@@ -245,15 +245,11 @@ test('what is wrong is said where it was typed: refused, not running, no agentlo
     await expect(wrong).toContainText('agentloft is on box, but it is not running.')
     await shot(page, 'stopped')
 
+    // This app was given no packages.
     writeFileSync(join(s.sb.home, '.local/share/agentloft/bin/aloft'), '#!/bin/sh\necho "usage: aloft open [--print]" >&2\nexit 2\n')
     await go(page)
-    await expect(wrong).toContainText('The agentloft on box is older than this app.')
-    chmodSync(join(s.sb.home, '.local/share/agentloft/bin/aloft'), 0o600)
-    // This machine may have one installed for itself.
-    if (!['/usr/local/bin/aloft', '/opt/homebrew/bin/aloft'].some(existsSync)) {
-      await go(page)
-      await expect(wrong).toContainText('box has no agentloft.')
-    }
+    await expect(wrong).toContainText('The agentloft on box is older than this app')
+    await expect(wrong).toContainText('without a package')
 
     await s.stopSshd()
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(s.sb.dir, 'host2')])
@@ -265,6 +261,120 @@ test('what is wrong is said where it was typed: refused, not running, no agentlo
     await expect(wrong).toContainText('box has another key than the one this computer remembers')
     await expect(wrong.locator('code')).toHaveText(`ssh-keygen -R '[127.0.0.1]:${s.port}'`)
     expect(existsSync(join(sb.data, 'desktop/daemons.json')), 'nothing was kept').toBe(false)
+  } finally {
+    await app.close().catch(() => {})
+    await s.done()
+    sb.done()
+  }
+})
+
+/** A package whose `aloft` installs nothing on this machine: it goes to its place, says so in `installing`, and waits for
+ * `up`, once the test has started a daemon for it. */
+function standIn(s: Server, sb: Sandbox): { tar: string; installing: () => boolean; up: () => void } {
+  const at = (...p: string[]) => join(s.sb.dir, ...p)
+  const own = join(s.sb.home, '.local/share/agentloft')
+  mkdirSync(at('pkg/agentloft'), { recursive: true })
+  writeFileSync(at('pkg/agentloft/VERSION'), '0.1.0-test\n')
+  writeFileSync(at('pkg/agentloft/aloft'), `#!/bin/sh
+[ "$1" = service ] || exec "${BIN.aloft}" "$@"
+echo "$*" > "${at('installing')}"
+while [ ! -f "${at('up')}" ]; do sleep 0.05; done
+mv "$(dirname "$0")" "${own}/versions/0.1.0-test"
+mkdir -p "${own}/bin"; ln -sf ../versions/0.1.0-test/aloft "${own}/bin/aloft"
+`, { mode: 0o755 })
+  mkdirSync(at('packages'))
+  const tar = at('packages', `agentloft-linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}.tar.gz`)
+  // Something to copy, so that the bar is seen.
+  execFileSync('dd', ['if=/dev/urandom', `of=${at('pkg/agentloft/deno')}`, 'bs=1M', 'count=8', 'status=none'])
+  execFileSync('tar', ['-czf', tar, '-C', at('pkg'), 'agentloft'])
+  writeFileSync(`${tar}.sha256`, execFileSync('sha256sum', [tar], { encoding: 'utf8' }))
+  sb.env.AGENTLOFT_PACKAGES = at('packages')
+  // `loginctl` would change this machine: the server's command finds a stand-in first.
+  mkdirSync(at('path'))
+  writeFileSync(at('path/loginctl'), `#!/bin/sh\necho "$*" >> "${at('loginctl')}"\n[ "$1" = show-user ] && echo "Linger=$(cat "${at('linger')}")"\nexit 0\n`, { mode: 0o755 })
+  writeFileSync(at('linger'), 'yes')
+  return { tar, installing: () => existsSync(at('installing')), up: () => writeFileSync(at('up'), '') }
+}
+const linuxHere = process.platform === 'linux' && existsSync('/run/systemd/system')
+const elsewhere = ['/usr/local/bin/aloft', '/opt/homebrew/bin/aloft'].some(existsSync)
+
+test('a server without agentloft: asked first, installed through the same connection, and in', async () => {
+  test.skip(!linuxHere || elsewhere, 'needs Linux with systemd, and no agentloft of its own')
+  const sb = sandbox()
+  const s = await server(sb, true)
+  const p = standIn(s, sb)
+  expect(execFileSync('ssh', ['-F', sb.env.AGENTLOFT_SSH_CONFIG!, '-o', 'StrictHostKeyChecking=no', 'box', 'command -v loginctl'], { encoding: 'utf8' }).trim(), 'never the real one').toBe(join(s.sb.dir, 'path/loginctl'))
+  await s.stopDaemon()
+  execFileSync('rm', [join(s.sb.home, '.local/share/agentloft/bin/aloft')])
+  const app = await launch(sb)
+  try {
+    const page = await form(app)
+    await page.getByRole('textbox', { name: 'Server' }).fill('box')
+    await go(page)
+    const ask = page.getByRole('dialog', { name: 'box has no agentloft' })
+    await expect(ask.getByRole('button', { name: 'Install' })).toBeFocused()
+    await shot(page, 'install-ask')
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.locator('#wrong')).toBeHidden()
+    await expect(page.getByRole('textbox', { name: 'Server' })).toBeEnabled()
+    expect(existsSync(join(s.sb.home, '.local/share/agentloft/versions')), 'a no changes nothing').toBe(false)
+
+    // Its download fails: the package is not here, and nobody answers where it is looked for.
+    renameSync(p.tar, `${p.tar}.away`)
+    await go(page)
+    await ask.getByRole('button', { name: 'Install' }).click()
+    await expect(page.getByRole('alert')).toContainText('The download failed')
+    await expect(page.getByText('GitHub did not answer')).toBeVisible()
+    await shot(page, 'install-no-download')
+    renameSync(`${p.tar}.away`, p.tar)
+
+    // Try again asks nothing twice.
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByRole('heading', { name: 'Installing agentloft on box' })).toBeVisible()
+    await expect.poll(p.installing).toBe(true)
+    await expect(page.getByRole('listitem').filter({ hasText: 'Copying it to box' }).getByRole('img', { name: 'done' })).toBeVisible()
+    await expect(page.getByRole('listitem').filter({ hasText: 'Starting it there' }).getByRole('img', { name: 'working' })).toBeVisible()
+    await shot(page, 'install-steps')
+    await s.startDaemon()
+    p.up()
+    await box(app)
+    await expect.poll(() => app.windows().some((w) => w.url().startsWith(APP))).toBe(false)
+    expect(readFileSync(join(s.sb.dir, 'installing'), 'utf8')).toBe('service install\n')
+  } finally {
+    p.up()
+    await app.close().catch(() => {})
+    await s.done()
+    sb.done()
+  }
+})
+
+test('an older agentloft is updated after a warning, and one that stops at logout says so', async () => {
+  test.skip(!linuxHere || elsewhere, 'needs Linux with systemd, and no agentloft of its own')
+  const sb = sandbox()
+  const s = await server(sb, true)
+  const p = standIn(s, sb)
+  writeFileSync(join(s.sb.dir, 'linger'), 'no')
+  writeFileSync(join(s.sb.home, '.local/share/agentloft/bin/aloft'), '#!/bin/sh\necho "usage: aloft open [--print]" >&2\nexit 2\n')
+  p.up()
+  const app = await launch(sb)
+  try {
+    const page = await form(app)
+    await page.getByRole('textbox', { name: 'Server' }).fill('box')
+    await go(page)
+    await page.getByRole('dialog', { name: /^Is this/ }).getByRole('button', { name: 'Connect' }).click()
+    const ask = page.getByRole('dialog', { name: 'Update agentloft on box?' })
+    await expect(ask).toContainText('programs running in its tabs stop')
+    await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await shot(page, 'update-ask')
+    await ask.getByRole('button', { name: 'Update' }).click()
+    await expect(page.getByRole('heading', { name: 'agentloft is on box' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('#stops code')).toHaveText(`sudo loginctl enable-linger ${me}`)
+    await shot(page, 'install-stops')
+    expect(readFileSync(join(s.sb.dir, 'installing'), 'utf8')).toBe('service install --restart\n')
+    // The click closes its own window.
+    await page.getByRole('button', { name: 'Open agentloft' }).click().catch(() => {})
+    await box(app)
+    await expect.poll(() => app.windows().some((w) => w.url().startsWith(APP))).toBe(false)
   } finally {
     await app.close().catch(() => {})
     await s.done()

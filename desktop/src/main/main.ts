@@ -23,8 +23,10 @@ import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
 import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
-import { tunnels, type Ask, type Tunnels } from './tunnels.ts'
+import { tunnels, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
+import { installing } from './installing.ts'
+import { packages, type Packages } from './packages.ts'
 import { lastPress } from './presses.ts'
 import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
@@ -36,6 +38,8 @@ if (electron.app.isPackaged) {
   delete process.env.AGENTLOFT_DAEMON
   delete process.env.AGENTLOFT_ALOFT
   delete process.env.AGENTLOFT_SSH_CONFIG
+  delete process.env.AGENTLOFT_PACKAGES
+  delete process.env.AGENTLOFT_RELEASES
 }
 const env = process.env
 const mac = process.platform === 'darwin'
@@ -79,6 +83,7 @@ const wins = new Map<number, Win>()
 let known: KnownList
 let far: ReturnType<typeof remotes>
 let ssh: Tunnels
+let releases: Packages
 /** Whether this computer has a daemon of its own, running or not. */
 let installed = false
 /** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
@@ -810,18 +815,27 @@ const askThere: Ask = (q: Question, again, gone) =>
   })
 
 /** Runs one connection from the app's page: the page closed gives it up, and once it is there the page goes. */
-async function connecting(e: IpcMainInvokeEvent, run: () => Promise<Wrong | null>): Promise<Wrong | null> {
+async function connecting(e: IpcMainInvokeEvent, spec: SshSpec, run: (i: Installer) => Promise<Wrong | null>): Promise<Wrong | null> {
   const page = Windows.fromWebContents(e.sender)
   // The page closed or loaded anew: nobody is there for it any more.
   const wc = page?.webContents
   page?.once('closed', cancelConnect)
   wc?.once('did-navigate', cancelConnect)
   underway = true
+  const there = installing({
+    spec,
+    ask: askThere,
+    packages: releases,
+    tell: (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send(EVENTS.installing, p)
+    },
+  })
   try {
-    const wrong = await run()
+    const { wrong, stay } = there.end(await run(there.installer))
     if (wrong === null) {
       page?.off('closed', cancelConnect)
-      closeAppPage()
+      if (stay && page && !page.isDestroyed()) page.focus()
+      else closeAppPage()
       broadcastWindows()
       void saveWindows()
     }
@@ -843,12 +857,13 @@ const firstRun: FirstRunHandlers = {
     const spec: SshSpec | Wrong = parseForm(form)
     if ('text' in spec) return spec
     if (spec.auth === 'pass' && form.password === '') return { text: 'Type the password.', field: 'pass' }
-    return connecting(e, () => far.connectSsh(spec, askThere, spec.auth === 'pass' ? form.password : undefined))
+    return connecting(e, spec, (i) => far.connectSsh(spec, askThere, spec.auth === 'pass' ? form.password : undefined, i))
   },
   reconnecting: async () => (reconnecting && known.get(reconnecting)?.ssh) || null,
   reconnect: async (e) => {
     const on = reconnecting
-    return on ? connecting(e, () => far.reconnect(on, askThere)) : { text: 'No window asked for it.' }
+    const spec = on && known.get(on)?.ssh
+    return on && spec ? connecting(e, spec, (i) => far.reconnect(on, askThere, i)) : { text: 'No window asked for it.' }
   },
   cancelConnect: async () => cancelConnect(),
   answer: async (_e, ...[id, value]: [number, string | null]) => {
@@ -969,6 +984,13 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     own = await keeper(userData(), mac)
     known = await knownList(userData())
+    releases = packages({
+      carried: env.AGENTLOFT_PACKAGES || (app.isPackaged ? join(process.resourcesPath, 'packages') : resolve(app.getAppPath(), '../target/dist')),
+      cache: join(userData(), 'packages'),
+      from: env.AGENTLOFT_RELEASES || `https://github.com/BronOS/agentloft/releases/download/v${app.getVersion()}`,
+      // The system's proxy settings count, as in any browser.
+      fetch: (url, init) => electron.net.fetch(url, init),
+    })
     ssh = tunnels({
       ssh: 'ssh',
       aloft: bins.aloft,

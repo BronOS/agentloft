@@ -67,6 +67,9 @@ export function sandbox(): Sandbox {
     AGENTLOFT_ALOFT: BIN.aloft,
     // `ssh` finds the person's ~/.ssh by their account, not by HOME: under test it reads this file only.
     AGENTLOFT_SSH_CONFIG: join(dir, 'ssh_config'),
+    // No package to install elsewhere, and nobody to download one from.
+    AGENTLOFT_PACKAGES: join(dir, 'packages'),
+    AGENTLOFT_RELEASES: 'http://127.0.0.1:1',
   })
   writeFileSync(env.AGENTLOFT_SSH_CONFIG!, `UserKnownHostsFile ${join(dir, 'known_hosts')}\nGlobalKnownHostsFile none\nIdentityFile none\nIdentityAgent none\n`)
   let ended = false

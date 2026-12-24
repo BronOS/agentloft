@@ -25,6 +25,10 @@ export interface Wrong {
   field?: 'to' | 'port' | 'key' | 'pass' | 'link'
   asks?: boolean
   cancelled?: boolean
+  /** While it was being installed there: the step that failed, a title over `text`, and what the step itself says. */
+  step?: 'download' | 'copy' | 'start' | 'signin'
+  title?: string
+  detail?: string
 }
 
 /** The person gave it up. */
@@ -80,10 +84,91 @@ export function labelOf(to: string): string {
   return s || 'server'
 }
 
-/** The server's own command, the same for everyone: finds `aloft` there (over SSH the PATH is often only the system's)
- * and runs the server's end. In single quotes for whatever shell the account has, so it holds none, and no `!` or `\`. */
-export const remoteCommand = (link: boolean): string =>
-  `sh -c 'for a in "\${XDG_DATA_HOME:-$HOME/.local/share}/agentloft/bin/aloft" "$HOME/Library/Application Support/agentloft/bin/aloft" "$(command -v aloft)" "$HOME/.local/bin/aloft" /usr/local/bin/aloft /opt/homebrew/bin/aloft; do if [ -x "$a" ]; then exec "$a" tunnel${link ? ' --link' : ''}; fi; done; echo aloftTunnel missing'`
+/** What the app needs the server's `aloft` to do (`SPEAKS` in aloft/src/tunnel.rs): one that does less is updated. */
+const NEEDS = 1
+
+/** The server's own command, the same for everyone. It finds `aloft` there (over SSH the PATH is often only the
+ * system's) and runs the server's end. Where there is none, or one too old for this app, it says what the server is and
+ * waits: a line with a package's size and sum, and the package after it, or the end. It unpacks that, lets it install
+ * itself, and goes on as the server's end. In single quotes for whatever shell the account has, so it holds none, and no
+ * `!` or `\`. */
+export function remoteCommand(link: boolean): string {
+  const end = `tunnel --needs ${NEEDS}${link ? ' --link' : ''}`
+  const script = [
+    'D="${XDG_DATA_HOME:-$HOME/.local/share}/agentloft"; S=missing',
+    'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"',
+    `for a in "$D/bin/aloft" "$HOME/Library/Application Support/agentloft/bin/aloft" "$(command -v aloft)" "$HOME/.local/bin/aloft" /usr/local/bin/aloft /opt/homebrew/bin/aloft; do if [ -x "$a" ]; then "$a" ${end}; c=$?; [ $c = 2 ] || exit $c; S=old; break; fi; done`,
+    'L=$(getconf GNU_LIBC_VERSION 2>/dev/null); I=none; if [ -d /run/systemd/system ]; then I=systemd; fi',
+    'echo "aloftTunnel $S $(uname -s) $(uname -m) ${L:-none} $I"',
+    'read -r n h || exit 0; [ -n "$h" ] || exit 0',
+    'umask 077; T="$D/versions/.new.$$"; x() { rm -rf "$T"; }; trap x EXIT; trap "exit 1" HUP INT TERM PIPE',
+    'f() { x; echo "aloftTunnel failed $1 $(echo "$2" | tail -n 1)"; exit 1; }',
+    'E=$(mkdir -p "$T" 2>&1) || f copy "$E"',
+    'E=$(head -c "$n" 2>&1 >"$T/p") || f copy "$E"',
+    '[ "$(wc -c <"$T/p")" -eq "$n" ] || exit 1',
+    'echo "aloftTunnel copied"',
+    'case "$(sha256sum <"$T/p")" in "$h "*) ;; *) f sum ;; esac',
+    'E=$(tar -xzo -f "$T/p" -C "$T" 2>&1) || f copy "$E"; rm "$T/p"',
+    'a="$D/versions/$(cat "$T/agentloft/VERSION")/aloft"; R=; if [ $S = old ]; then R=--restart; fi',
+    'E=$("$T/agentloft/aloft" service install $R 2>&1) || f install "$E"',
+    'loginctl enable-linger >/dev/null 2>&1; echo "aloftTunnel stays $(loginctl show-user "$(id -un)" -p Linger 2>/dev/null) $(id -un)"',
+    `x; "$a" ${end}`,
+  ]
+  return `sh -c '${script.join('; ')}'`
+}
+
+export type Platform = 'linux-x86_64' | 'linux-aarch64'
+
+/** What a server without a usable agentloft says of itself. `old`: it has one, too old for this app. */
+export interface Bare {
+  old: boolean
+  system: string
+  machine: string
+  /** Its C library, as `[2, 35]`; null for another kind. */
+  glibc: [number, number] | null
+  systemd: boolean
+}
+
+/** A line of the server's while it installs, or null: a login script's, or the server's end's own. */
+export type Told = { kind: 'bare'; bare: Bare } | { kind: 'copied' } | { kind: 'stays'; stays: boolean; user: string } | { kind: 'failed'; at: 'copy' | 'sum' | 'install'; why: string }
+
+export function readTold(line: string): Told | null {
+  const l = line.trim()
+  const b = /^aloftTunnel (missing|old) (\S+) (\S+) (?:none|glibc (\d+)\.(\d+)\S*) (systemd|none)$/.exec(l)
+  if (b) return { kind: 'bare', bare: { old: b[1] === 'old', system: b[2]!, machine: b[3]!, glibc: b[4] ? [Number(b[4]), Number(b[5])] : null, systemd: b[6] === 'systemd' } }
+  if (l === 'aloftTunnel copied') return { kind: 'copied' }
+  const s = /^aloftTunnel stays (?:Linger=(\w+))? ?(\S*)$/.exec(l)
+  if (s) return { kind: 'stays', stays: s[1] === 'yes', user: /^[\w.][\w.-]*$/.test(s[2]!) ? s[2]! : '' }
+  const f = /^aloftTunnel failed (copy|sum|install) ?(.*)$/.exec(l)
+  return f ? { kind: 'failed', at: f[1] as 'copy', why: plain(f[2]!).replace(/^aloft: /, '') } : null
+}
+
+/** The oldest C library a release runs with (scripts/build-release). */
+const GLIBC = [2, 28] as const
+
+/** Which package a server needs, or why there is none for it. */
+export function platformOf(b: Bare, spec: SshSpec): Platform | Wrong {
+  const host = hostOf(spec.to)
+  const has = b.old ? `The agentloft on ${host} is older than this app` : `${host} has no agentloft`
+  const no = (text: string): Wrong => ({ text, field: 'to', asks: true })
+  if (b.system === 'Darwin') return no(`${has}. The app cannot install it on another Mac yet: do it there, then connect again.`)
+  const machine = { x86_64: 'x86_64', amd64: 'x86_64', aarch64: 'aarch64', arm64: 'aarch64' }[b.machine]
+  const fits = b.glibc !== null && (b.glibc[0] > GLIBC[0] || (b.glibc[0] === GLIBC[0] && b.glibc[1] >= GLIBC[1]))
+  if (b.system !== 'Linux' || !machine || !fits) return no(`${has}, and it cannot be installed there: it needs Linux with glibc 2.28 or newer, on Intel, AMD or ARM.`)
+  if (!b.systemd) return no(`${has}, and it cannot be installed there: it needs systemd to run in the background.`)
+  return `linux-${machine}` as Platform
+}
+
+export const PLATFORM_NAMES: Record<Platform, string> = { 'linux-x86_64': 'Linux', 'linux-aarch64': 'Linux on ARM' }
+
+/** Why the server could not install what it was sent. */
+export function installWrong(at: 'copy' | 'sum' | 'install', why: string, spec: SshSpec): Wrong {
+  const host = hostOf(spec.to)
+  const step = at === 'install' ? 'start' : 'copy'
+  if (/No space left|quota/i.test(why)) return { title: `${host} has no room for it`, text: 'It needs about 200 MB in your home folder. What was copied is removed again.', step, detail: why }
+  if (at === 'sum') return { title: 'It did not arrive whole', text: 'What was copied is removed again.', step }
+  return { title: at === 'copy' ? `It could not be copied to ${host}` : `It could not be started on ${host}`, text: why || 'The server did not say why.', step }
+}
 
 export const homePath = (p: string): string => (p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
 
@@ -150,7 +235,6 @@ export const isInstall = (v: unknown): v is string => typeof v === 'string' && /
 /** The answer in what the server has printed so far, or null while there is none: a login script may print around it. */
 export function readSaid(out: string): Said | null {
   for (const line of out.split('\n').slice(0, -1)) {
-    if (line.trim() === 'aloftTunnel missing') return { error: 'missing' }
     if (!line.startsWith('{') || !line.includes('"aloftTunnel"')) continue
     try {
       const v = JSON.parse(line) as Record<string, unknown>
@@ -164,7 +248,7 @@ export function readSaid(out: string): Said | null {
   return null
 }
 
-const older = (host: string): Wrong => ({ text: `The agentloft on ${host} is older than this app. Update it there.` })
+const older = (host: string): Wrong => ({ text: `The agentloft on ${host} is older than this app. Update it there.`, asks: true })
 
 /** The name leads to another computer than the one the app signed in to: its sign-in is not for this one. */
 export const anotherOne = (spec: SshSpec): Wrong => ({
@@ -176,7 +260,7 @@ export const anotherOne = (spec: SshSpec): Wrong => ({
 /** What the server's end said instead of a port. */
 export function saidWrong(error: string, spec: SshSpec): Wrong {
   const host = hostOf(spec.to)
-  if (error === 'missing') return { text: `${host} has no agentloft. Install it there first, then connect again.` }
+  if (error === 'missing') return { text: `${host} has no agentloft any more. To install it again, remove it from the list of daemons, then connect to it.`, asks: true }
   if (error === 'notRunning') return { text: `agentloft is on ${host}, but it is not running. Start it there:`, command: 'aloft service install' }
   if (error === 'old') return older(host)
   return { text: `agentloft on ${host} did not let this app in.` }
@@ -223,6 +307,8 @@ export type Question =
   | { kind: 'confirm'; text: string }
   /** Nothing to answer: touch your security key. */
   | { kind: 'notice'; text: string }
+  /** The app's own: whether to install agentloft there, or a newer one. */
+  | { kind: 'install'; host: string; old: boolean }
 
 export function parseQuestion(prompt: string, kind: string): Question {
   const text = plain(prompt, 600)

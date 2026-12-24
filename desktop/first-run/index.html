@@ -26,7 +26,7 @@
   <!-- Another computer's daemon: over SSH, or by its one-time link. Only the chosen way shows its fields. -->
   <form class="col" id="connect" novalidate hidden aria-labelledby="connect-title">
     <h1 tabindex="-1" id="connect-title">Connect to another computer</h1>
-    <p class="lede">It already runs agentloft. Nothing is installed or started here.</p>
+    <p class="lede">Your projects, terminals and agents are there. Nothing is installed on this computer.</p>
     <fieldset class="choices ways">
       <legend class="al-sr">How to connect</legend>
       <label class="choice"><input type="radio" name="way" value="ssh" checked><span class="ic"><svg class="al-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9l3 3-3 3M12 15h5"/></svg></span><b>Over SSH</b><span></span><p>You can sign in to it with ssh. Nothing has to be opened there.</p></label>
@@ -133,7 +133,11 @@
         <pre class="log" id="log" hidden></pre>
       </div>
     </div>
-    <div class="foot"><span class="note" id="progress-note">This takes a few seconds the first time.</span></div>
+    <div class="col" id="stops" hidden>
+      <p class="lede" id="stops-text"></p>
+      <div class="cmd"><code></code><button type="button" class="al-small" data-copy>Copy</button></div>
+    </div>
+    <div class="foot"><span class="note" id="progress-note">This takes a few seconds the first time.</span><button type="button" id="progress-back" hidden></button><button type="button" class="al-primary" id="progress-open" hidden>Open agentloft</button></div>
     <p class="al-sr" aria-live="polite" id="said"></p>
   </section>
 </main>
