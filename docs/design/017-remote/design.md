@@ -2,6 +2,9 @@
 
 Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
+Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start and Connect to another computer, as
+in the mock-up. Next: the Network page.
+
 The first draft asked "through a proxy, or directly?" in a dialog. Oleg found it harder to follow than the settings it
 stood for: the people who need this know what a listen address is. So it is now those settings, by their own names. The
 second draft assumed that a daemon runs on the person's own computer. Many will have it on a server only, with nothing
@@ -194,10 +197,10 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 
 ## 9. The screens
 
-In Settings › Devices and guests of a daemon, as in the mock-up:
-- "Network settings of <name>": the five settings as one plain form in the page, with Save and Reset to localhost only,
-  and one line saying what it listens on now;
-- Add a device; Disconnect in a device's row;
+In a daemon's Settings, as in the mock-up:
+- **Network**, a page of its own: the five settings as one plain form, with Save and Reset to localhost only, and one
+  line saying what it listens on now. Its first line names the computer;
+- **Devices and guests**: Add a device; Disconnect in a device's row;
 - Share: the link starts as §1 says. If it starts with `localhost`, a notice says that it works only on that computer.
   With a self-signed certificate it says what the guest will see, with the fingerprint.
 

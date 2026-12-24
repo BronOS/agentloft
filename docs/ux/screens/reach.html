@@ -138,15 +138,17 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
 const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }, SELF = { ...DIRECT, tls: 'self' }
 
 // ── The settings page ──
-const page = (first, { top, away, off } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
+const netPage = (form, { away } = {}) => h('div', { class: 'content' },
+  h('div', { class: 'phead' }, h('h1', {}, 'Network'), h('div', { class: 'sub' }, `Where agentloft on ${away ? SRV : HOME} listens, and the URL its links use.`)),
+  h('div', { class: 'al-set-card' }, form))
+const page = ({ top, away, off } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
   h('div', { class: 'phead' }, h('h1', {}, 'Devices and guests'), h('div', { class: 'sub' }, `Who can reach agentloft on ${away ? SRV : HOME}. Any of your devices can remove access.`)),
-  group(`Network settings of ${away ? SRV : HOME}`, `Where agentloft on ${away ? SRV : HOME} listens, and the URL its links use.`, first),
   group('Your devices', `Each can do everything you can on ${away ? SRV : HOME}.`,
     away ? row('server', `A terminal on ${SRV}`, 'you, signed in there', h('small', {}, 'Always has access')) : row('window', `The desktop app on ${HOME}`, 'where this agentloft runs', h('small', {}, 'Always has access')),
     away ? row('window', `The desktop app on ${HOME}`, 'this app, connected now · paired 2026-12-23', btn('Sign out', () => go('conns'), 'al-small al-danger')) : null,
     off ? null : row('phone', 'Safari on iPhone', 'connected now, from elsewhere · paired 2026-12-23', [btn('Disconnect', () => toast('Disconnected. It stays paired.'), 'al-small'), btn('Remove', () => toast('Removed: it is signed out'), 'al-small al-danger')]),
     away ? null : row('window', 'Firefox on Linux', `seen Dec 21, on ${HOME}`+' · paired 2026-12-18', btn('Remove', () => toast('Removed'), 'al-small al-danger')),
-    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Add a device'), h('small', {}, away ? `Done on ${SRV} itself.` : off ? 'Set a listen address or a public URL first.' : 'A phone or another computer of yours.')), btn('Add…', () => go(away ? 'awayadd' : 'add'), 'al-primary al-small', { disabled: off }))),
+    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Add a device'), h('small', {}, away ? `Done on ${SRV} itself.` : off ? 'Set a listen address or a public URL in Network first.' : 'A phone or another computer of yours.')), btn('Add…', () => go(away ? 'awayadd' : 'add'), 'al-primary al-small', { disabled: off }))),
   group('Guests in harbor-api', 'A guest sees one project’s shared tabs, and watches only.',
     h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Invite a guest'), h('small', {}, 'A link for one person, once, that expires.')), btn('Invite…', () => go('share'), 'al-primary al-small'))))
 
@@ -165,7 +167,7 @@ const add = () => simple('Add a device', [
 const share = (local) => simple('Share harbor-api', [
   notice({ tone: 'ok', title: 'Link for Sam', text: 'Works once, until 13:05. Watch only: webhooks, api docs. It is shown only now: copy it before you close this.' }),
   linkBox(local ? 'http://localhost:7433/join#h7Q2…' : `${local === false ? `https://${LAN}:7433` : URL_}/join#h7Q2…`),
-  local ? notice({ tone: 'warn', title: `This link works on ${HOME} only`, text: 'Set a listen address or a public URL to send links to others.', actions: [{ label: 'Network settings', onclick: () => go('off') }] }) : null,
+  local ? notice({ tone: 'warn', title: `This link works on ${HOME} only`, text: 'Set a listen address or a public URL to send links to others.', actions: [{ label: 'Settings › Network', onclick: () => go('off') }] }) : null,
   local === false ? notice({ tone: 'info', title: 'Sam’s browser will warn about the certificate', text: h('span', {}, 'It is self-signed. Send Sam this fingerprint another way, to compare: ', h('span', { class: 'fp' }, FP)) }) : null])
 
 // ── The desktop app's own pages: they need no daemon ──
@@ -219,25 +221,25 @@ const STATES = {
   down: ['The desktop app', '…the server does not answer', () => [conns([farRow('not answering, trying again', btn('Try now', () => toast('Trying…'), 'al-small'), btn('Remove', () => {}, 'al-small al-danger')), noneRow()])]],
   cert: ['The desktop app', '…its certificate changed', () => [conns([farRow('refused', btn('Remove', () => {}, 'al-small al-danger')), noneRow()], notice({ tone: 'error', title: `Not connected: ${SRV} has another certificate`, text: 'It was made again there, or something sits between you. To accept the new one, run aloft remote add-device on it and connect with the new link.', actions: [{ label: 'Use a new link…', primary: true, onclick: () => go('connect') }] }))]],
   server: ['On a server', 'Set up over SSH', () => [term()]],
-  off: ['Network', 'Default', () => [page(net(), { off: true })]],
-  proxy: ['Network', 'Behind a proxy', () => [page(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' }))]],
-  direct: ['Network', 'On the network, plain HTTP', () => [page(net(DIRECT))]],
-  self: ['Network', 'On the network, self-signed', () => [page(net(SELF))]],
-  files: ['Network', 'On the network, own certificate', () => [page(net({ listen: '0.0.0.0', url: 'https://example.com:7433', tls: 'files' }))]],
-  confirm: ['Saving', 'The system asks (desktop app)', () => [page(net(PROXY), { off: true }), simple('Change agentloft’s network settings?', [h('p', { style: { margin: 0 } }, 'Drawn by the system, not by the page.'), h('p', { style: { margin: 0 } }, `Public URL: none → ${URL_}`), h('p', { style: { margin: 0 } }, 'People with a link you make can then sign in from there.')], [btn('Cancel', () => go('off')), btn('Change', () => go('proxy'))], 440)]],
-  command: ['Saving', 'In a browser on this computer', () => [page(net(PROXY), { off: true }), simple('Finish in a terminal', [h('p', { style: { margin: 0 } }, `A web page may not change these settings by itself. Run this in a terminal on ${HOME}. It shows what changes and asks first.`), cmd(`aloft remote set --public-url ${URL_}`)])]],
-  wrong: ['Saving', 'Wrong values', () => [page(net({ listen: '0.0.0.0', allow: '10.0.0/8', url: 'https://example.com/app' }, { err: { allow: '10.0.0/8 is not an address or a range. Did you mean 10.0.0.0/8?', url: 'Leave out the path: https://example.com' }, state: 'Not saved. Listening on 127.0.0.1:7433' }), { off: true })]],
-  badproxy: ['Something is wrong', 'The proxy changes the host', () => [page(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') }))]],
-  taken: ['Something is wrong', 'The address cannot be used', () => [page(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}: this computer no longer has that address. localhost still works.` }))]],
-  add: ['Devices', 'Add a device', () => [page(net(PROXY)), add()]],
-  added: ['Devices', 'A new device is announced', () => [page(net(PROXY), { top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
-  away: ['On a server', 'Its settings, from your app', () => [page(net(PROXY, { away: true }), { away: true })]],
-  awaysave: ['On a server', '…Save', () => [page(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true }), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `Network settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
-  awayadd: ['On a server', '…Add a device', () => [page(net(PROXY, { away: true }), { away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
+  off: ['Network', 'Default', () => [netPage(net())]],
+  proxy: ['Network', 'Behind a proxy', () => [netPage(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' }))]],
+  direct: ['Network', 'On the network, plain HTTP', () => [netPage(net(DIRECT))]],
+  self: ['Network', 'On the network, self-signed', () => [netPage(net(SELF))]],
+  files: ['Network', 'On the network, own certificate', () => [netPage(net({ listen: '0.0.0.0', url: 'https://example.com:7433', tls: 'files' }))]],
+  confirm: ['Saving', 'The system asks (desktop app)', () => [netPage(net(PROXY)), simple('Change agentloft’s network settings?', [h('p', { style: { margin: 0 } }, 'Drawn by the system, not by the page.'), h('p', { style: { margin: 0 } }, `Public URL: none → ${URL_}`), h('p', { style: { margin: 0 } }, 'People with a link you make can then sign in from there.')], [btn('Cancel', () => go('off')), btn('Change', () => go('proxy'))], 440)]],
+  command: ['Saving', 'In a browser on this computer', () => [netPage(net(PROXY)), simple('Finish in a terminal', [h('p', { style: { margin: 0 } }, `A web page may not change these settings by itself. Run this in a terminal on ${HOME}. It shows what changes and asks first.`), cmd(`aloft remote set --public-url ${URL_}`)])]],
+  wrong: ['Saving', 'Wrong values', () => [netPage(net({ listen: '0.0.0.0', allow: '10.0.0/8', url: 'https://example.com/app' }, { err: { allow: '10.0.0/8 is not an address or a range. Did you mean 10.0.0.0/8?', url: 'Leave out the path: https://example.com' }, state: 'Not saved. Listening on 127.0.0.1:7433' }))]],
+  badproxy: ['Something is wrong', 'The proxy changes the host', () => [netPage(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') }))]],
+  taken: ['Something is wrong', 'The address cannot be used', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}: this computer no longer has that address. localhost still works.` }))]],
+  add: ['Devices', 'Add a device', () => [page(), add()]],
+  added: ['Devices', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
+  away: ['On a server', 'Its settings, from your app', () => [netPage(net(PROXY, { away: true }), { away: true })]],
+  awaysave: ['On a server', '…Save', () => [netPage(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true }), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `Network settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
+  awayadd: ['On a server', '…Add a device', () => [page({ away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
   gone: ['Devices', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],
-  share: ['Guests', 'A link that works elsewhere', () => [page(net(PROXY)), share()]],
-  sharepin: ['Guests', '…with a self-signed certificate', () => [page(net(SELF)), share(false)]],
-  sharelocal: ['Guests', '…on localhost only', () => [page(net(), { off: true }), share(true)]],
+  share: ['Guests', 'A link that works elsewhere', () => [page(), share()]],
+  sharepin: ['Guests', '…with a self-signed certificate', () => [page(), share(false)]],
+  sharelocal: ['Guests', '…on localhost only', () => [page({ off: true }), share(true)]],
   local: ['From elsewhere', 'A localhost page', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'localhost:5173'), h('p', {}, 'This page runs on the computer where agentloft is. It cannot be shown on other devices yet.')))]]
 }
 function route() {
