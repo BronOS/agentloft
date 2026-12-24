@@ -65,6 +65,10 @@ Rules:
 - **`localhost` always works**, over plain HTTP, whatever is set: the desktop app needs it. With `0.0.0.0` it is the
   same listener, and a connection whose local address is loopback is never TLS. With one of the other addresses it is a
   second listener on the same port.
+- **The listen address is typed or picked:** a text field with a list of the addresses this computer has now. An address
+  it does not have now (a VPN that is down) is accepted. The daemon listens on it as soon as it appears, goes on with
+  `localhost` until then, and does the same each time it goes and comes back. The page says "Waiting for ...", which is
+  not an error. Only something that is no IP address is refused.
 - **Allowed IPs** is checked against the connection's peer address, before anything is read. Loopback is always allowed.
   Behind a proxy the peer is the proxy, so callers are filtered there; the field says so. Forwarding headers are never
   believed. Narrowing it ends the connections it no longer allows.

@@ -40,6 +40,10 @@ body { overflow: hidden; }
 .netform select, .netform input { width: 100%; min-width: 0; height: 30px; box-sizing: border-box; }
 .netform .say:empty, .netform [hidden], .netform .al-help:empty { display: none; }
 .two { align-items: start; }
+.combo { position: relative; } .combo input { padding-inline-end: 32px; }
+.combo > button { position: absolute; inset: 1px 1px 1px auto; width: 28px; height: 28px; padding: 0; border: 0; background: none; box-shadow: none; display: grid; place-items: center; color: var(--al-fg-muted); } .combo svg { width: 14px; height: 14px; }
+.opts { position: absolute; z-index: 5; inset: calc(100% + 4px) 0 auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
+.opts li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--al-radius-s); cursor: pointer; } .opts li:hover, .opts [aria-selected='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); } .opts small { color: var(--al-fg-subtle); }
 .say { font-size: var(--al-text-s); color: var(--al-fg-muted); }
 .say.warn { color: var(--al-fg); }
 .say.warn b { font-weight: 600; }
@@ -108,13 +112,31 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
   const field = (key, label, control, help) => h('div', { class: 'al-field' }, h('label', { for: `${key}${k}` }, label), control, err[key] ? h('span', { class: 'err', id: `${key}${k}-e` }, err[key]) : null, help)
   const inp = (key, more = {}) => h('input', { id: `${key}${k}`, name: key, type: 'text', value: v[key], oninput: set(key), ...plain, ...(err[key] ? { 'aria-invalid': 'true', 'aria-describedby': `${key}${k}-e` } : { 'aria-describedby': `${key}${k}-h` }), ...more })
   const sel = (key, opts) => h('select', { id: `${key}${k}`, name: key, onchange: set(key) }, opts.map(([o, l]) => h('option', { value: o, selected: v[key] === o }, l)))
+  // A text field with the addresses this computer has now: pick one, or type one that is not up yet.
+  const UP = [['127.0.0.1', 'localhost only'], ['0.0.0.0', 'all interfaces'], [LAN, 'ens18']]
+  function combo() {
+    const input = inp('listen', { role: 'combobox', 'aria-expanded': 'false', 'aria-controls': `listen${k}-l`, 'aria-autocomplete': 'none' })
+    const list = h('ul', { class: 'opts', role: 'listbox', id: `listen${k}-l`, 'aria-label': 'Addresses of this computer', hidden: true })
+    let at = -1
+    const show = (on) => { list.hidden = !on; input.setAttribute('aria-expanded', String(on)); at = on ? UP.findIndex(([a]) => a === v.listen) : -1; mark() }
+    const mark = () => { [...list.children].forEach((o, n) => o.setAttribute('aria-selected', String(n === at))); at >= 0 ? input.setAttribute('aria-activedescendant', list.children[at].id) : input.removeAttribute('aria-activedescendant') }
+    const take = (n) => { v.listen = input.value = UP[n][0]; show(false); hints() }
+    list.append(...UP.map(([a, l], n) => h('li', { role: 'option', id: `listen${k}-${n}`, onmousedown: (e) => { e.preventDefault(); take(n) } }, h('span', { class: 'mono' }, a), h('small', {}, l))))
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) return show(true); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + UP.length) % UP.length; mark() }
+      else if (e.key === 'Enter' && !list.hidden && at >= 0) { e.preventDefault(); take(at) } else if (e.key === 'Escape') show(false)
+    })
+    input.addEventListener('input', () => show(false)); input.addEventListener('blur', () => show(false))
+    return h('div', { class: 'combo' }, input, h('button', { type: 'button', tabindex: '-1', 'aria-label': 'Show addresses', onmousedown: (e) => { e.preventDefault(); input.focus(); show(list.hidden) } }, icon('chev')), list)
+  }
   const hint = (key, text = '') => h('span', { class: 'al-help', id: `${key}${k}-h` }, text)
-  const urlHint = hint('url'), portHint = hint('port'), warn = h('div', { class: 'say warn', role: 'status' }), files = h('div', { class: 'form' }), test = h('div', { class: 'say', role: 'status' }, result || null)
+  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), warn = h('div', { class: 'say warn', role: 'status' }), files = h('div', { class: 'form' }), test = h('div', { class: 'say', role: 'status' }, result || null)
   const scheme = () => v.tls === 'off' ? 'http' : 'https'
   function hints() {
     const host = v.listen === '127.0.0.1' ? null : v.listen === '0.0.0.0' ? LAN : v.listen
     const auto = host ? `${scheme()}://${host}:${v.port}` : `http://localhost:${v.port}`
     const link = v.url || auto
+    listenHint.textContent = v.listen && !UP.some(([a]) => a === v.listen) ? 'Not up on this computer now. The daemon starts listening on it when it appears.' : ''
     urlHint.textContent = v.url ? 'Links start with this, and its host name is accepted.' : `Empty: links start with ${auto}`
     portHint.textContent = v.port !== (values.port || DEF.port) ? 'Browsers that use localhost will have to sign in again.' : ''
     warn.replaceChildren(...(link.startsWith('http://') && !link.startsWith('http://localhost') ? [h('b', {}, 'Not encrypted. '), 'Others on the network can read your sign-in and what you type, unless a VPN protects it.'] : []))
@@ -124,7 +146,7 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
   const f = h('form', { class: 'form netform', 'aria-label': 'Daemon', onsubmit: (e) => { e.preventDefault(); go(away ? 'awaysave' : 'confirm') } },
     extra || null,
     h('div', { class: 'two' },
-      field('listen', 'Listen address', sel('listen', [['127.0.0.1', '127.0.0.1 (localhost only)'], ['0.0.0.0', '0.0.0.0 (all interfaces)'], [LAN, `${LAN} (ens18)`], ['100.64.0.7', '100.64.0.7 (tailscale0)']])),
+      field('listen', 'Listen address', combo(), listenHint),
       field('port', 'Port', inp('port', { inputmode: 'numeric' }), portHint)),
     field('allow', 'Allowed IPs', inp('allow', { placeholder: 'any' }), hint('allow', 'Addresses or ranges, such as 10.0.0.0/8, separated by commas. Behind a proxy, filter there: agentloft sees only the proxy’s address.')),
     field('url', 'Public URL', h('div', { class: 'link' }, inp('url', { inputmode: 'url', placeholder: URL_ }), btn('Test', () => test.replaceChildren(v.url ? 'Works: agentloft answered there.' : 'Enter a public URL first.'))), [urlHint, test]),
@@ -238,7 +260,8 @@ const STATES = {
   command: ['Saving', 'In a browser on this computer', () => [netPage(net(PROXY)), simple('Finish in a terminal', [h('p', { style: { margin: 0 } }, `A web page may not change these settings by itself. Run this in a terminal on ${HOME}. It shows what changes and asks first.`), cmd(`aloft remote set --public-url ${URL_}`)])]],
   wrong: ['Saving', 'Wrong values', () => [netPage(net({ listen: '0.0.0.0', allow: '10.0.0/8', url: 'https://example.com/app' }, { err: { allow: '10.0.0/8 is not an address or a range. Did you mean 10.0.0.0/8?', url: 'Leave out the path: https://example.com' }, state: 'Not saved. Listening on 127.0.0.1:7433' }))]],
   badproxy: ['Something is wrong', 'The proxy changes the host', () => [netPage(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') }))]],
-  taken: ['Something is wrong', 'The address cannot be used', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}: this computer no longer has that address. localhost still works.` }))]],
+  waiting: ['Daemon settings', 'A VPN address that is down', () => [netPage(net({ listen: '100.64.0.7' }, { state: 'Waiting for 100.64.0.7. Listening on localhost:7433 meanwhile.' }))]],
+  taken: ['Something is wrong', 'The port is taken', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}:7433: another program uses it. localhost still works.` }))]],
   add: ['Devices', 'Add a device', () => [page(), add()]],
   added: ['Devices', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
   away: ['On a server', 'Its daemon, and none here', () => [netPage(net(PROXY, { away: true }), { away: true, local: true })]],
