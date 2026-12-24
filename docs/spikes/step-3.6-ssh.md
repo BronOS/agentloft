@@ -41,6 +41,6 @@ as a question, so the tunnel was not made again; and with a passphrase the windo
 ## Not checked
 
 - macOS's `ssh`, and a server on macOS.
-- A real network, a real second computer, waking from sleep.
+- A real network, a real second computer, waking from sleep. (The owner connected from the app to this machine's own `sshd`.)
 - Two-factor sign-in, hardware keys and jump hosts against real ones.
 - Windows: not a client yet.
