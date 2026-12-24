@@ -33,7 +33,6 @@ body { overflow: hidden; }
 .form { display: grid; gap: 16px; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }
 .mono, .form input.mono { font-family: var(--al-font-mono); font-size: 12px; }
-.fp { font: 12px/1.6 var(--al-font-mono); overflow-wrap: anywhere; }
 .netform { padding: 16px 14px; }
 .netform .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .netform .foot small { flex: 1; min-width: 180px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
@@ -94,14 +93,14 @@ body { overflow: hidden; }
 const { h, icon, notice, toast, dialog, reviewStrip } = UI
 document.getElementById('review').replaceWith(reviewStrip({ page: 'Network and devices', note: 'Pick a state on the left. The buttons work too.' }))
 const go = (id) => { location.hash = id }
-const HOME = 'studio', SRV = 'my-server', URL_ = 'https://example.com', LAN = '10.0.0.24', FP = '53:0B:EA:01:8A:FB:08:2C:01:8C:C0:DF:E9:5D:70:E7:BB:FF:EA:F0:11:29:D8:00:42:9B:97:51:D8:2E:9B:D4'
+const HOME = 'studio', SRV = 'my-server', URL_ = 'https://example.com', LAN = '10.0.0.24'
 const btn = (l, onclick, cls = '', more = {}) => h('button', { type: 'button', class: cls, onclick, ...more }, l)
 const group = (title, desc, ...kids) => h('section', { class: 'al-set-group', 'aria-label': title }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, title), desc ? h('p', {}, desc) : null)), h('div', { class: 'al-set-card' }, kids))
 const row = (ic, title, sub, ...right) => h('div', { class: 'dev-row' }, icon(ic), h('div', { class: 't' }, h('b', {}, title), h('small', {}, sub)), right)
 const cmd = (text) => h('div', { class: 'cmd' }, h('code', {}, text), btn('Copy', () => toast('Copied'), 'al-small'))
 
 // ── The network form ──
-const DEF = { listen: '127.0.0.1', port: '7433', allow: '', url: '', tls: 'off' }
+const DEF = { listen: '127.0.0.1', port: '7433', allow: '', url: '' }
 let n = 0
 function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
   const v = { ...DEF, ...values }, k = ++n
@@ -128,16 +127,13 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
     return h('div', { class: 'combo' }, input, h('button', { type: 'button', tabindex: '-1', 'aria-label': 'Show addresses', onmousedown: (e) => { e.preventDefault(); input.focus(); show(list.hidden) } }, icon('chev')), list)
   }
   const hint = (key, text = '') => h('span', { class: 'al-help', id: `${key}${k}-h` }, text)
-  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), files = h('div', { class: 'form' }), test = h('div', { class: 'say', role: 'status' }, result || null)
-  const scheme = () => v.tls === 'off' ? 'http' : 'https'
+  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), test = h('div', { class: 'say', role: 'status' }, result || null)
   function hints() {
     const host = v.listen === '127.0.0.1' ? null : v.listen === '0.0.0.0' ? LAN : v.listen
-    const auto = host ? `${scheme()}://${host}:${v.port}` : `http://localhost:${v.port}`
+    const auto = host ? `http://${host}:${v.port}` : `http://localhost:${v.port}`
     listenHint.textContent = v.listen && !UP.some(([a]) => a === v.listen) ? 'Not up on this computer now. The daemon starts listening on it when it appears.' : ''
     urlHint.textContent = v.url ? 'Links start with this, and its host name is accepted.' : `Empty: links start with ${auto}`
     portHint.textContent = v.port !== (values.port || DEF.port) ? 'Browsers that use localhost will have to sign in again.' : ''
-    files.hidden = v.tls === 'off'
-    if (files.dataset.v !== v.tls) { files.dataset.v = v.tls; files.replaceChildren(...(v.tls === 'files' ? [field('cert', 'Certificate file', inp('cert', { value: '/etc/ssl/agentloft/fullchain.pem' })), field('key', 'Key file', inp('key', { value: '/etc/ssl/agentloft/privkey.pem' }))] : v.tls === 'self' ? [h('span', { class: 'al-help' }, 'Browsers warn about it the first time. Its fingerprint, to compare: ', h('span', { class: 'fp' }, FP))] : [])) }
   }
   const f = h('form', { class: 'form netform', 'aria-label': 'Daemon', onsubmit: (e) => { e.preventDefault(); go(away ? 'awaysave' : 'confirm') } },
     extra || null,
@@ -146,14 +142,12 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
       field('port', 'Port', inp('port', { inputmode: 'numeric' }), portHint)),
     field('allow', 'Allowed IPs', inp('allow', { placeholder: 'any' }), hint('allow', 'Addresses or ranges, such as 10.0.0.0/8, separated by commas. Behind a proxy, filter there: agentloft sees only the proxy’s address.')),
     field('url', 'Public URL', h('div', { class: 'link' }, inp('url', { inputmode: 'url', placeholder: URL_ }), btn('Test', () => test.replaceChildren(v.url ? 'Works: agentloft answered there.' : 'Enter a public URL first.'))), [urlHint, test]),
-    field('tls', 'TLS', sel('tls', [['off', 'Off'], ['self', 'Self-signed certificate'], ['files', 'Certificate files']]), h('span', { class: 'al-help' }, 'Leave it off when a proxy does HTTPS. localhost is always plain HTTP.')),
-    files,
     h('div', { class: 'foot' }, h('small', { class: bad ? 'err' : '' }, state || `Listening on ${v.listen}:${v.port}`),
       v.listen !== '127.0.0.1' || v.url || away ? btn('Reset to localhost only', () => { toast('Everyone from elsewhere is disconnected'); go('off') }) : null,
       h('button', { type: 'submit', class: 'al-primary' }, 'Save')))
   hints(); return f
 }
-const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }, SELF = { ...DIRECT, tls: 'self' }
+const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }
 
 // ── The settings page ──
 const netPage = (form, { away, local } = {}) => h('div', { class: 'content' },
@@ -185,9 +179,8 @@ const add = () => simple('Add a device', [
   h('div', { class: 'pairing' }, qr(), h('div', {}, h('p', {}, 'Scan this with the phone, or open the link on the other computer: in a browser, or in its desktop app.'), linkBox(`${URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15.')))])
 const share = (local) => simple('Share harbor-api', [
   notice({ tone: 'ok', title: 'Link for Sam', text: 'Works once, until 13:05. Watch only: webhooks, api docs. It is shown only now: copy it before you close this.' }),
-  linkBox(local ? 'http://localhost:7433/join#h7Q2…' : `${local === false ? `https://${LAN}:7433` : URL_}/join#h7Q2…`),
-  local ? notice({ tone: 'warn', title: `This link works on ${HOME} only`, text: 'Set a listen address or a public URL to send links to others.', actions: [{ label: 'Settings › Daemon', onclick: () => go('off') }] }) : null,
-  local === false ? notice({ tone: 'info', title: 'Sam’s browser will warn about the certificate', text: h('span', {}, 'It is self-signed. Send Sam this fingerprint another way, to compare: ', h('span', { class: 'fp' }, FP)) }) : null])
+  linkBox(local ? 'http://localhost:7433/join#h7Q2…' : `${URL_}/join#h7Q2…`),
+  local ? notice({ tone: 'warn', title: `This link works on ${HOME} only`, text: 'Set a listen address or a public URL to send links to others.', actions: [{ label: 'Settings › Daemon', onclick: () => go('off') }] }) : null])
 
 // ── The desktop app's own pages: they need no daemon ──
 const app = (...kids) => h('div', { class: 'app' }, kids)
@@ -245,14 +238,11 @@ const STATES = {
   conns: ['The desktop app', 'Connections: both', () => [conns([hereRow(), farRow()])]],
   thin: ['The desktop app', 'Connections: a server only', () => [conns([farRow(), noneRow()])]],
   down: ['The desktop app', '…the server does not answer', () => [conns([farRow('not answering, trying again', btn('Try now', () => toast('Trying…'), 'al-small'), btn('Remove', () => {}, 'al-small al-danger')), noneRow()])]],
-  cert: ['The desktop app', '…its certificate changed', () => [conns([farRow('refused', btn('Remove', () => {}, 'al-small al-danger')), noneRow()], notice({ tone: 'error', title: `Not connected: ${SRV} has another certificate`, text: 'It was made again there, or something sits between you. To accept the new one, run aloft remote add-device on it and connect with the new link.', actions: [{ label: 'Use a new link…', primary: true, onclick: () => go('connect') }] }))]],
   server: ['On a server', 'Set up over SSH', () => [term()]],
   off: ['Daemon settings', 'Default', () => [netPage(net())]],
   proxyfar: ['Daemon settings', 'Behind a proxy on another computer', () => [netPage(net({ listen: '0.0.0.0', url: URL_ }, { result: 'Works: agentloft answered there.' }))]],
   proxy: ['Daemon settings', 'Behind a proxy on the same one', () => [netPage(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' }))]],
   direct: ['Daemon settings', 'On the network, plain HTTP', () => [netPage(net(DIRECT))]],
-  self: ['Daemon settings', 'On the network, self-signed', () => [netPage(net(SELF))]],
-  files: ['Daemon settings', 'On the network, own certificate', () => [netPage(net({ listen: '0.0.0.0', url: 'https://example.com:7433', tls: 'files' }))]],
   confirm: ['Saving', 'The system asks (desktop app)', () => [netPage(net(PROXY)), simple('Change the daemon’s settings?', [h('p', { style: { margin: 0 } }, 'Drawn by the system, not by the page.'), h('p', { style: { margin: 0 } }, `Public URL: none → ${URL_}`), h('p', { style: { margin: 0 } }, 'People with a link you make can then sign in from there.')], [btn('Cancel', () => go('off')), btn('Change', () => go('proxy'))], 440)]],
   command: ['Saving', 'In a browser on this computer', () => [netPage(net(PROXY)), simple('Finish in a terminal', [h('p', { style: { margin: 0 } }, `A web page may not change these settings by itself. Run this in a terminal on ${HOME}. It shows what changes and asks first.`), cmd(`aloft remote set --public-url ${URL_}`)])]],
   wrong: ['Saving', 'Wrong values', () => [netPage(net({ listen: '0.0.0.0', allow: '10.0.0/8', url: 'https://example.com/app' }, { err: { allow: '10.0.0/8 is not an address or a range. Did you mean 10.0.0.0/8?', url: 'Leave out the path: https://example.com' }, state: 'Not saved. Listening on 127.0.0.1:7433' }))]],
@@ -266,7 +256,6 @@ const STATES = {
   awayadd: ['On a server', '…Add a device', () => [page({ away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
   gone: ['Devices', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],
   share: ['Guests', 'A link that works elsewhere', () => [page(), share()]],
-  sharepin: ['Guests', '…with a self-signed certificate', () => [page(), share(false)]],
   sharelocal: ['Guests', '…on localhost only', () => [page({ off: true }), share(true)]],
   local: ['From elsewhere', 'A localhost page', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'localhost:5173'), h('p', {}, 'This page runs on the computer where agentloft is. It cannot be shown on other devices yet.')))]]
 }

@@ -1,7 +1,7 @@
 # Brief: reaching agentloft from elsewhere
 
 Agreed with Oleg on 2026-12-23. Not a design: what and why, never how. The first half of Step 3.6. Changed with Oleg on
-2026-12-24: plain settings in place of a choice of ways in, and plain HTTP allowed; and the desktop app
+2026-12-24: plain settings in place of a choice of ways in, and no TLS in the daemon; and the desktop app
 connects to a daemon on another computer, with or without one of its own.
 
 ## Problem
@@ -21,12 +21,12 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
 
 ## Goals
 
-- **Plain settings, by their own names:** listen address, port, allowed IPs, public URL, TLS. The people who need this
+- **Plain settings, by their own names:** listen address, port, allowed IPs, public URL. The people who need this
   know them.
 - **Public URL:** `http` or `https`, a host and an optional port, such as `https://example.com`. Every invite and
   pairing link starts with it.
 - **What stands in front is not agentloft's business:** a proxy, a tunnel or port forwarding is the owner's own.
-- **HTTPS when wanted:** the owner's own certificate files, or a self-signed one whose fingerprint can be compared.
+- **No TLS in the daemon:** HTTPS is the job of what stands in front. TLS of its own may come later.
 - **The desktop app connects to daemons, local or not:** a list of connections, and a first start that can skip the
   local daemon.
 - **Only from the trusted device** can these settings change, behind the system's own
@@ -36,7 +36,7 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
 - **Devices** can be disconnected without being removed, and removing one ends its connections at once.
 - **Guessing does not pay:** sign-in is slowed after failures, without ever locking the owner out, and connections that
   never sign in are limited.
-- **It says what is wrong:** Settings shows what it listens on, whether the certificate is valid and until when, and a
+- **It says what is wrong:** Settings shows what it listens on, and a
   link that can only work on this machine says so before it is sent.
 - Going back to localhost only ends every connection from elsewhere.
 - What does not work from another machine yet says so in its place, rather than showing an empty pane.
@@ -52,9 +52,6 @@ Not in Step 3.6:
 - guests who type;
 - a relay or an account service of agentloft's own;
 - file transfers.
-
-Not in this half, and open for later: getting a certificate automatically (Let's Encrypt). It needs port 80 or 443 open
-to the internet, or access to the domain's DNS, so it would not work with a forwarded port such as 8443.
 
 ## Constraints
 
@@ -76,15 +73,14 @@ Answered by Oleg on 2026-12-23:
 For the design:
 - Whether pairing goes on using a one-time link, or the code shown on both devices as in the mock-up.
 - Whether the access log should resist a paired device.
-- What a browser shows for agentloft's own certificate, and what the invite tells the guest about it.
 
 ## Done looks like
 
 On his own machines, Oleg:
-1. sets the public URL, sends an invite, and it opens on another machine over HTTPS with only the chosen tabs;
+1. sets the public URL, sends an invite, and it opens on another machine with only the chosen tabs;
 2. pairs a phone or a second computer, sees the notice here, and types in a tab from it;
 3. disconnects that device, then removes it, and it is out at once;
-4. listens on his network with a self-signed certificate and compares its fingerprint;
+4. listens on his network and opens it there by its IP address;
 5. resets to localhost only, and the other machine loses its connection;
 6. uses the desktop app on a computer with no daemon, connected to one on a server;
 7. tries to change any of this from the paired device's page, and is refused with the reason.

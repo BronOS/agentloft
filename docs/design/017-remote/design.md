@@ -17,18 +17,13 @@ On Linux, 2026-12-23, with throwaway servers on this machine only:
   adds no forwarding header. **Caddy** (`caddy:alpine`, a bare `reverse_proxy`) keeps `Host` and the upgrade, and adds
   `Via` and `X-Forwarded-*`. So nginx needs three lines of its own, and a wrong proxy has to be recognised.
 - A listener on all networks cannot take the port that `127.0.0.1` already holds ("Address already in use").
-- **A certificate made by `rcgen`, served with `tokio-rustls` under axum:** Chromium and Playwright's WebKit refuse the
-  page until it is accepted; then the page, a WebSocket and the clipboard work. A client that sends half a request is
-  cut at the set time.
 - The client at 390 px, as a phone with touch, in Chromium: opening a project, a tab and typing work.
 - One listener on `0.0.0.0` tells a connection to `127.0.0.1` from one to the network's address by the socket's own
   local address. Swapping the listener between the two while a connection is open works, and that connection lives on
   (2026-12-24).
-- **An Electron window accepts one self-signed certificate and no other**, for the page and its WebSocket, by the
-  certificate's fingerprint; the page is then a secure context (2026-12-24, Linux).
 - `ufw` is active on the owner's Linux machine: a port may be closed to other machines however agentloft listens.
 
-Not probed: Safari itself, above all on an iPhone, with agentloft's own certificate; cloudflared and Tailscale; macOS's
+Not probed: Safari itself, above all on an iPhone; cloudflared and Tailscale; macOS's
 firewall; a phone's own keyboard, which has no Esc, Ctrl or arrows.
 
 ## 0. A daemon and a client
@@ -54,17 +49,18 @@ Every screen of a daemon names the computer it is on. None says "this computer" 
 | Port | `7433` | One port, for `localhost` too |
 | Allowed IPs | any | The callers let in: addresses and CIDR ranges, comma separated (`10.0.0.0/8`) |
 | Public URL | none | Scheme, host and optional port, `http` or `https`: links start with it, and its name is let in |
-| TLS | off | Off, a self-signed certificate, or your own certificate and key files |
 
 What stands in front (a proxy, a tunnel, a router's port forwarding) is not agentloft's business, and it does not ask.
 - A proxy on this computer: set the public URL only.
-- A proxy on another computer: the listen address too; TLS off is fine if the proxy does HTTPS.
-- No proxy: the listen address, TLS if wanted, and the public URL if there is a name.
+- A proxy on another computer: the listen address too.
+- No proxy: the listen address, and the public URL if there is a name.
 
 Rules:
+- **The daemon speaks plain HTTP and knows nothing of TLS.** HTTPS is what stands in front: a proxy or a tunnel. An
+  `https` public URL says how the outside looks, and that is all. TLS of its own may come later (backlog). (Oleg,
+  2026-12-24.)
 - **`localhost` always works**, over plain HTTP, whatever is set: the desktop app needs it. With `0.0.0.0` it is the
-  same listener, and a connection whose local address is loopback is never TLS. With one of the other addresses it is a
-  second listener on the same port.
+  same listener. With one of the other addresses it is a second listener on the same port.
 - **The listen address is typed or picked:** a text field with a list of the addresses this computer has now. An address
   it does not have now (a VPN that is down) is accepted. The daemon listens on it as soon as it appears, goes on with
   `localhost` until then, and does the same each time it goes and comes back. The page says "Waiting for ...", which is
@@ -89,7 +85,7 @@ Rules:
 ## 2. The front door
 
 - It accepts these origins and no other: `http://localhost:<port>`; the public URL; and the address the connection
-  arrived at, as a number, with the scheme that is in use. The last is safe without a setting: a hostile site can point
+  arrived at, as a number, over `http`. The last is safe without a setting: a hostile site can point
   its own *name* at this computer, but the browser then sends that name. An unknown name is refused, as today.
 - Each connection is **here** or **elsewhere**. Here means that it arrived at loopback and asked for `localhost`. A
   request that names `localhost` but carries a forwarding header (`Forwarded`, `Via`, `X-Forwarded-*`) is refused: it is
@@ -97,24 +93,14 @@ Rules:
 - "Here" gives no right by itself. As today, every caller signs in.
 - A plugin page's policy is written for the origin that asked for it, so plugin views work from elsewhere.
 - Limits for elsewhere, separate from this computer's so nobody outside can use up the owner's: 256 connections, 32 from
-  one peer unless the peer is loopback, 32 that have not signed in, 10 seconds for the handshake and the request's head.
+  one peer unless the peer is loopback, 32 that have not signed in, 10 seconds for the request's head.
   Connections from here get the same time limit.
 - Guessing a link stays as it is: 256-bit secrets, misses slowed in one bucket, and a right link always works. No
   lockout.
 - Over plain HTTP a browser has no `crypto.randomUUID` and no `navigator.clipboard`. The client makes its ids another
   way (three places today), and Copy selects the text when it cannot copy it.
 
-## 3. The certificate
-
-- **Self-signed:** made by agentloft for the public URL's host and the address it listens on, valid 825 days (Apple's
-  limit for one trusted by hand), made again when those change or 30 days before its end. The key is in the data folder,
-  readable only by the owner. Its SHA-256 fingerprint is in Settings and in `aloft remote`, as browsers show it.
-  Browsers warn about it; the invite says so and gives the fingerprint.
-- **Your own files:** a certificate chain and a key, by path. Read again when they change, so a renewal needs no
-  restart. A pair that does not match, has ended or is for another name is refused when set, with the reason.
-- TLS 1.2 and 1.3 only. No HSTS: it would outlast turning this off.
-
-## 4. Who may change it
+## 3. Who may change it
 
 Two things are done only on the daemon's own computer: changing the network settings, and adding a device.
 - **In the desktop app there**, the system's own dialog lists the values that change, and the approval covers exactly
@@ -132,7 +118,7 @@ connection.
 
 Inviting a guest stays open to any of the owner's devices, as today, so a thin client can share.
 
-## 5. A paired device is the owner
+## 4. A paired device is the owner
 
 This settles ADR 0021 by its last option. A paired device can open a terminal, and a terminal can do anything the owner
 can. The trusted-device rule stays as a guard against a mistake or a script in a page, and the documents say that it is
@@ -153,7 +139,7 @@ to pair, open to the whole internet.
 
 Guests are unchanged: one project, chosen tabs, watching only.
 
-## 6. Test
+## 5. Test
 
 **Test** beside the public URL, also run after a save: the daemon opens a WebSocket to the public URL with a random
 mark, and looks for it at its own front door. No secret is sent. It ends as:
@@ -165,7 +151,7 @@ mark, and looks for it at its own front door. No secret is sent. It ends as:
 
 agentloft never changes a firewall. The page for people has the lines for nginx and Caddy.
 
-## 7. What does not work from elsewhere yet
+## 6. What does not work from elsewhere yet
 
 - A page of this machine's `localhost`, or a file: a notice in its place. Its address would mean the *other* computer
   there, so neither the address nor a file page's key is sent to that window.
@@ -174,9 +160,9 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 - A folder of the client's computer dropped on a window, or picked in the system's dialog: the page's own folder picker
   shows the daemon's folders instead.
 
-## 8. The desktop app's connections
+## 7. The desktop app's connections
 
-- **A connection** is a name (the daemon's host name), a URL and, for a self-signed certificate, its fingerprint. The
+- **A connection** is a name (the daemon's host name) and a URL. The
   list is the app's own, in its own folder. It holds no secret.
 - **The first start asks** "Run agentloft on this computer" or "Connect to another computer". The second asks for a link
   and nothing else: no daemon is installed or started. Either can be added later: with no daemon on this computer, the
@@ -184,9 +170,7 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
   which installs only when the person presses Install there; the server's page can only open it.
 - **Connecting** takes the one-time link from `aloft remote add-device`. The page behind it signs in as in a browser and
   keeps its credential in storage that belongs to that connection only.
-- **A self-signed certificate:** the link carries its fingerprint, so the app accepts exactly that certificate and asks
-  nothing. If it changes, the app refuses, and a new link is the way to accept the new one. There is no "continue
-  anyway".
+- **HTTPS** is checked as a browser checks it, by the certificates this computer trusts. There is no "continue anyway".
 - **The Connections window** is the app's own page, so it works with no daemon at all: each connection with its state,
   Open, and Remove. It shows when there is something to choose or to fix: at a start with no connection that answers, or
   from "Connections…" in the project menu. With one connection that works it is never in the way.
@@ -201,14 +185,13 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 - The daemon's version may differ from the app's. The page always comes from the daemon, so it always matches it; the
   bridge is checked part by part, and Connections says when one side is older.
 
-## 9. The screens
+## 8. The screens
 
 In a daemon's Settings, as in the mock-up:
-- **Daemon**, a page of its own, titled "Daemon on <computer>" so that it is plain whose settings these are: the five
+- **Daemon**, a page of its own, titled "Daemon on <computer>" so that it is plain whose settings these are: the four
   settings as one plain form, with Save and Reset to localhost only, and one line saying what it listens on now.
 - **Devices and guests**: Add a device; Disconnect in a device's row;
 - Share: the link starts as §1 says. If it starts with `localhost`, a notice says that it works only on that computer.
-  With a self-signed certificate it says what the guest will see, with the fingerprint.
 
 In the desktop app: the first start, Connect, Connections, the computer's name in the title bar.
 
@@ -217,23 +200,23 @@ In the desktop app: the first start, Connect, Connections, the computer's name i
 In the second half of Step 3.6: connecting through SSH, and installing or updating the daemon on a server from the app.
 Until then the daemon is put on a server by hand.
 
-Let's Encrypt; more than one listen address or public URL; a public URL with a path; trusting forwarding headers for a
-caller's address; a password.
+TLS in the daemon, and with it certificates; more than one listen address or public URL; a public URL with a path;
+trusting forwarding headers for a caller's address; a password.
 
 ## Order of work
 
 1. The front door by origin: here and elsewhere, the limits, the plugin pages' policy. Property test: only the origins
    of §2 ever pass.
-2. The settings, their approval, the listener, the allowed IPs and the certificates, changed while running.
+2. The settings, their approval, the listener and the allowed IPs, changed while running.
 3. `aloft remote`, the test of the public URL.
 4. Devices: links for elsewhere with the QR code, the announcement, Disconnect.
-5. The daemon's screens, the desktop dialog, the notices of §7.
+5. The daemon's screens, the desktop dialog, the notices of §6.
 6. The desktop app's connections: the first start, the list, windows on another daemon, the smaller bridge.
-7. Goal 30 in Chromium and WebKit, on `127.0.0.1` under another name, over HTTPS and over plain HTTP; a proxy test with
-   a small one of our own that behaves as nginx and as Caddy did; the desktop app with no daemon of its own against one
-   it is given a link to. A security review by a fresh reader and by Codex.
+7. Goal 30 in Chromium and WebKit, on `127.0.0.1` under another name, over plain HTTP; a proxy test, HTTPS in front,
+   with a small one of our own that behaves as nginx and as Caddy did; the desktop app with no daemon of its own against
+   one it is given a link to. A security review by a fresh reader and by Codex.
 8. ADRs (the network settings, plain HTTP allowed; the app's connections; ADR 0021's end), foundations §1 and §2, a page
    for people on setting up a proxy, the report.
 
-By hand, on the owner's machines: a phone, a second computer, Safari with agentloft's own certificate, a real proxy or
+By hand, on the owner's machines: a phone, a second computer, Safari, a real proxy or
 tunnel, a firewall.
