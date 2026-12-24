@@ -9,6 +9,9 @@ publish.workspace = true
 agentloft-protocol = { version = "0.1.0", path = "../protocol" }
 alacritty_terminal = "0.26.0"
 axum = { version = "0.8", features = ["ws"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower-service = "0.3"
 base64 = "0.22"
 bytes = "1.12.2"
 futures-util = "0.3.34"

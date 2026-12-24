@@ -18,7 +18,7 @@ pub mod tickets;
 pub mod token_file;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use agentloft_protocol::{DeviceId, TerminalId};
 use rand::TryRngCore;
@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use agentloft_protocol::Approve;
 
+use front_door::{Doors, Origin, Place};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::Identity;
@@ -108,7 +109,7 @@ pub struct Links {
     pub approvals: approvals::Approvals<Approve>,
     /// Fired once `daemon.stop` has answered: the daemon then ends as on SIGTERM.
     pub stop: Arc<tokio::sync::Notify>,
-    port: OnceLock<u16>,
+    doors: RwLock<Option<Doors>>,
 }
 
 impl Links {
@@ -119,26 +120,40 @@ impl Links {
         links
     }
 
-    /// Records the bound port, once.
+    /// Records the port the daemon listens on now.
     pub fn bound(&self, port: u16) {
-        let _ = self.port.set(port);
+        let mut doors = self.doors.write().expect("doors lock");
+        let public = doors.take().and_then(|d| d.public);
+        *doors = Some(Doors { port, public });
+    }
+
+    /// Sets the public URL's origin. Nothing before the daemon listens.
+    pub fn set_public(&self, public: Option<Origin>) {
+        if let Some(doors) = self.doors.write().expect("doors lock").as_mut() {
+            doors.public = public;
+        }
     }
 
     /// The bound port, or `None` before the daemon listens.
     pub fn port(&self) -> Option<u16> {
-        self.port.get().copied()
+        self.doors().map(|d| d.port)
+    }
+
+    /// What the front door's checks go by, or `None` before the daemon listens.
+    pub fn doors(&self) -> Option<Doors> {
+        self.doors.read().expect("doors lock").clone()
     }
 
     /// `http://localhost:<port>`, or `None` before the daemon listens.
     pub fn origin(&self) -> Option<String> {
-        self.port.get().map(|p| front_door::canonical_origin(*p))
+        self.port().map(front_door::canonical_origin)
     }
 }
 
 /// Which listener a `hello` arrived on: the TCP front door (browsers, Tauri, tests) or the local socket (`aloft`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    Tcp,
+    Tcp(front_door::Place),
     Socket,
 }
 
@@ -319,7 +334,8 @@ pub struct SignedIn {
 ///
 /// - **TCP:** the token file's token is the trusted device `local`; a paired browser's credential is its device; a
 ///   redeemed invite's credential is its guest; last, a desktop window's ticket is the trusted device `local`, once.
-///   An empty token or an agent's token names no one here.
+///   An empty token or an agent's token names no one here. The token file and tickets are for this computer: from
+///   elsewhere they name no one, and a ticket is not used up.
 /// - **Socket:** a terminal's token is that terminal's agent. No token is decided by where the connecting process
 ///   runs (`peer`, read at accept; see [`peer::place`]): inside a terminal the daemon started, that terminal's agent;
 ///   started by the daemon outside any live run, unreadable, or no peer at all, no one; anything else, the local
@@ -395,12 +411,12 @@ impl Credentials {
     pub fn authenticate(&self, token: &str, transport: Transport, lineage: Option<&peer::Lineage>) -> Option<SignedIn> {
         let credential = |who| Some(SignedIn { who, by: SignInBy::Credential, run: None });
         match transport {
-            Transport::Tcp => {
+            Transport::Tcp(place) => {
                 if token.is_empty() {
                     return None;
                 }
                 let h = hash(token);
-                if h == self.local {
+                if place == Place::Here && h == self.local {
                     return credential(Identity::Owner { device: DeviceId::local() });
                 }
                 if let Some(who) = self.seeded.get(&h) {
@@ -413,7 +429,7 @@ impl Credentials {
                     return credential(Identity::Guest { id: g.id });
                 }
                 // Last, so no other sign-in ever uses a ticket up.
-                self.tickets.redeem(token, self.clock.now().0).then(|| SignedIn {
+                (place == Place::Here && self.tickets.redeem(token, self.clock.now().0)).then(|| SignedIn {
                     who: Identity::Owner { device: DeviceId::local() },
                     by: SignInBy::Ticket,
                     run: None,

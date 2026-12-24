@@ -27,7 +27,7 @@ use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, Plugi
 
 use crate::access::Identity;
 use crate::auth::Transport;
-use crate::auth::front_door::Bucket;
+use crate::auth::front_door::{Bucket, Place};
 use crate::router::ConnectionId;
 
 /// The daemon's log, installed once at start (`lib::run`). Before that, and in tests that install none, lines go to
@@ -116,7 +116,8 @@ pub fn not_found(connection: ConnectionId, who: &Identity, method: &str, target:
 /// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
 pub fn hello_failed(transport: Transport) {
     let transport = match transport {
-        Transport::Tcp => "tcp",
+        Transport::Tcp(Place::Here) => "tcp",
+        Transport::Tcp(Place::Elsewhere) => "tcp, from elsewhere",
         Transport::Socket => "socket",
     };
     limited(Source::Unconnected, "hello-refused", object([("transport", transport.into())]));

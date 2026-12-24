@@ -210,7 +210,12 @@ mod tests {
     use crate::auth::peer::{Peer, Proc, Procs};
 
     use crate::access::Identity;
-    use crate::auth::Transport::{Socket, Tcp};
+    use crate::auth::Transport::{self, Socket};
+    use crate::auth::front_door::Place;
+
+    #[allow(non_upper_case_globals)]
+    const Tcp: Transport = Transport::Tcp(Place::Here);
+    const ELSEWHERE: Transport = Transport::Tcp(Place::Elsewhere);
 
     #[test]
     fn an_empty_token_on_tcp_is_refused() {
@@ -344,6 +349,8 @@ mod tests {
         let local = Identity::Owner { device: agentloft_protocol::DeviceId::local() };
         let (ticket, _) = f.tickets.mint(1_000).unwrap();
         assert_eq!(f.who(ticket.text(), Socket), None, "a ticket on the socket");
+        assert_eq!(f.who(ticket.text(), ELSEWHERE), None, "a ticket is for this computer, and is not used up");
+        assert_eq!(f.who(f.local.text(), ELSEWHERE), None, "and so is the token file");
         let signed = f.credentials.authenticate(ticket.text(), Tcp, None);
         assert_eq!(signed, Some(SignedIn { who: local.clone(), by: SignInBy::Ticket, run: None }));
         assert_eq!(f.who(ticket.text(), Tcp), None, "used up");

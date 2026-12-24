@@ -6,9 +6,16 @@
 //!   POST must carry our exact origin, and an upgrade from a browser (which always sends `Origin`) must too. There
 //!   are no cookies at all, so nothing ambient rides along.
 //!
-//! One origin is canonical, `http://localhost:<port>`, because `localStorage` (where a browser keeps its credential)
-//! is per origin. A static page asked for through `127.0.0.1` or `[::1]` is redirected there; a POST or upgrade
-//! carrying another origin is refused.
+//! The origins that are ours ([`Doors`]): `http://localhost:<port>`; the public URL, when one is set; and the address
+//! the connection arrived at, as a number, over `http`. The last needs no setting to be safe: a hostile site can point
+//! its own name at this computer, but the browser then sends that name. On loopback the canonical origin is
+//! `http://localhost:<port>`, because `localStorage` (where a browser keeps its credential) is per origin: a page asked
+//! for through `127.0.0.1` or `[::1]` is redirected there, and a POST or upgrade from another origin is refused.
+//!
+//! Each request is [`Place::Here`] or [`Place::Elsewhere`]. Here is a connection that arrived at loopback and asked for
+//! `localhost`; it gives no right by itself.
+
+use std::net::IpAddr;
 
 use tokio::time::Instant;
 
@@ -22,15 +29,15 @@ pub enum Kind {
     /// A WebSocket upgrade (`GET /ws`).
     Upgrade,
     /// A request under `/v/` (a view's files and blobs, a page's blob upload): its ticket is the capability, so any
-    /// Origin passes (a sandboxed page's is `null`); the canonical Host only, and never a redirect.
+    /// Origin passes (a sandboxed page's is `null`); a Host of ours only, and never a redirect.
     Ticket,
 }
 
 /// What the HTTP layer does with a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// Route it.
-    Pass,
+    /// Route it: it asked for `origin`, one of ours, from `place`.
+    Pass { origin: String, place: Place },
     /// Answer 308 with this `Location` (same path and query, on the canonical origin; the browser keeps the
     /// fragment).
     Redirect(String),
@@ -43,84 +50,173 @@ pub enum Decision {
 pub enum Why {
     Host,
     Origin,
+    /// It names `localhost` and carries a forwarding header: a proxy that changed the name.
+    Forwarded,
 }
 
-/// The origin a browser page of this daemon has.
-pub fn canonical_origin(port: u16) -> String {
-    format!("http://localhost:{port}")
-}
-
-/// Which of our names a `Host` header is: the canonical one, a loopback alias, or none of ours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Host {
-    Canonical,
-    Alias,
-    Foreign,
-}
-
-fn host(header: Option<&str>, port: u16) -> Host {
-    let Some(h) = header else { return Host::Foreign };
-    // `name:port`, with the port required and exactly ours. Names are compared without case; nothing is parsed with
-    // a pattern.
-    let Some((name, p)) = h.rsplit_once(':') else { return Host::Foreign };
-    if p != port.to_string() {
-        return Host::Foreign;
-    }
-    if name.eq_ignore_ascii_case("localhost") {
-        Host::Canonical
-    } else if name == "127.0.0.1" || name == "[::1]" {
-        Host::Alias
-    } else {
-        Host::Foreign
+impl Why {
+    pub fn word(self) -> &'static str {
+        match self {
+            Why::Host => "host",
+            Why::Origin => "origin",
+            Why::Forwarded => "forwarded as localhost",
+        }
     }
 }
 
-/// The one decision for a request on the TCP listener. `path_and_query` is the request target's path and query (a
-/// redirect keeps them); `host` and `origin` are the headers as sent (`None` when absent or not text).
-pub fn decide(
-    kind: Kind,
-    host_header: Option<&str>,
-    origin: Option<&str>,
-    path_and_query: &str,
+/// Where a caller is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// On this computer: it arrived at loopback and asked for `localhost`.
+    Here,
+    /// Through the public URL, or at one of this computer's other addresses.
+    Elsewhere,
+}
+
+/// An origin as a browser writes it: the host in lower case (IPv6 in brackets), the scheme's own port left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    https: bool,
+    host: String,
     port: u16,
-) -> Decision {
-    let h = host(host_header, port);
-    if h == Host::Foreign {
-        return Decision::Refuse(Why::Host);
+}
+
+impl Origin {
+    /// `http://<ip>:<port>`.
+    pub fn of_address(ip: IpAddr, port: u16) -> Origin {
+        let host = match ip {
+            IpAddr::V4(ip) => ip.to_string(),
+            IpAddr::V6(ip) => format!("[{ip}]"),
+        };
+        Origin { https: false, host, port }
     }
-    let ours = canonical_origin(port);
-    match kind {
-        Kind::Static => {
-            if h == Host::Alias {
-                let path = if path_and_query.starts_with('/') { path_and_query } else { "/" };
-                return Decision::Redirect(format!("{ours}{path}"));
-            }
-            Decision::Pass
+
+    /// `http://localhost:<port>`.
+    pub fn localhost(port: u16) -> Origin {
+        Origin { https: false, host: "localhost".into(), port }
+    }
+
+    /// A public URL as a person types it: `http` or `https`, a host and maybe a port, and nothing else. `Err` says what
+    /// is wrong with it.
+    pub fn public(text: &str) -> Result<Origin, &'static str> {
+        const SHAPE: &str = "a public URL looks like https://example.com";
+        let url = reqwest::Url::parse(text.trim()).map_err(|_| SHAPE)?;
+        let https = match url.scheme() {
+            "https" => true,
+            "http" => false,
+            _ => return Err("a public URL starts with http:// or https://"),
+        };
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err("a public URL has no user name or password");
         }
+        if url.path() != "/" {
+            return Err("a public URL has no path: agentloft needs a host name of its own");
+        }
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err("a public URL ends after the host name and port");
+        }
+        let host = url.host_str().ok_or(SHAPE)?;
+        // The host goes into a policy header: only what a name or an address is made of.
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._[]:".contains(c);
+        if host.is_empty() || !host.chars().all(plain) {
+            return Err(SHAPE);
+        }
+        Ok(Origin { https, host: host.into(), port: url.port_or_known_default().ok_or(SHAPE)? })
+    }
+
+    fn own_port(&self) -> bool {
+        self.port == if self.https { 443 } else { 80 }
+    }
+
+    /// Whether a `Host` header names this origin. Compared whole and without case; nothing is parsed.
+    fn is_host(&self, header: &str) -> bool {
+        header.eq_ignore_ascii_case(&format!("{}:{}", self.host, self.port))
+            || (self.own_port() && header.eq_ignore_ascii_case(&self.host))
+    }
+}
+
+impl std::fmt::Display for Origin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}://{}", if self.https { "https" } else { "http" }, self.host)?;
+        if self.own_port() { Ok(()) } else { write!(f, ":{}", self.port) }
+    }
+}
+
+/// What the checks go by: the port the daemon listens on, and the public URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doors {
+    pub port: u16,
+    pub public: Option<Origin>,
+}
+
+/// A request, as the checks see it.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    pub kind: Kind,
+    /// The headers as sent; `None` when absent or not text.
+    pub host: Option<&'a str>,
+    pub origin: Option<&'a str>,
+    /// Whether it carries a forwarding header ([`is_forwarding`]).
+    pub forwarded: bool,
+    /// The request target's path and query, which a redirect keeps.
+    pub path_and_query: &'a str,
+    /// The address of this computer the connection arrived at.
+    pub arrived: IpAddr,
+}
+
+/// Whether a header (its name in lower case) is one a proxy adds. They are never believed; one on a request for
+/// `localhost` tells that a proxy changed the name.
+pub fn is_forwarding(name: &str) -> bool {
+    name == "forwarded" || name == "via" || name.starts_with("x-forwarded-")
+}
+
+/// The origin a browser page on this computer has.
+pub fn canonical_origin(port: u16) -> String {
+    Origin::localhost(port).to_string()
+}
+
+/// The one decision for a request on the TCP listener.
+pub fn decide(asked: &Asked<'_>, doors: &Doors) -> Decision {
+    let Some(host) = asked.host else { return Decision::Refuse(Why::Host) };
+    let arrived = asked.arrived.to_canonical();
+    let localhost = Origin::localhost(doors.port);
+    let loopback = |ip: &str| ip.parse().is_ok_and(|ip| Origin::of_address(ip, doors.port).is_host(host));
+    // Which of our origins it asked for, from where, and whether by a loopback address in place of the name.
+    let (ours, place, alias) = if arrived.is_loopback() && localhost.is_host(host) {
+        (localhost, Place::Here, false)
+    } else if let Some(public) = doors.public.as_ref().filter(|p| p.is_host(host)) {
+        (public.clone(), Place::Elsewhere, false)
+    } else if arrived.is_loopback() && (loopback("127.0.0.1") || loopback("::1")) {
+        (localhost, Place::Here, true)
+    } else {
+        let address = Origin::of_address(arrived, doors.port);
+        if arrived.is_loopback() || !address.is_host(host) {
+            return Decision::Refuse(Why::Host);
+        }
+        (address, Place::Elsewhere, false)
+    };
+    if place == Place::Here && asked.forwarded {
+        return Decision::Refuse(Why::Forwarded);
+    }
+    let ours = ours.to_string();
+    match asked.kind {
+        Kind::Static if alias => {
+            let path = if asked.path_and_query.starts_with('/') { asked.path_and_query } else { "/" };
+            return Decision::Redirect(format!("{ours}{path}"));
+        }
+        Kind::Static => {}
         // A browser always sends Origin on a POST; a request without one is not a page of ours.
-        Kind::Post => {
-            if origin == Some(ours.as_str()) {
-                Decision::Pass
-            } else {
-                Decision::Refuse(Why::Origin)
-            }
-        }
-        // Browsers always send Origin on an upgrade, so a missing one is a non-browser client (`aloft`, tests,
-        // Tauri), which proves itself at hello. A present one must be ours exactly.
-        Kind::Upgrade => match origin {
-            None => Decision::Pass,
-            Some(o) if o == ours => Decision::Pass,
-            Some(_) => Decision::Refuse(Why::Origin),
-        },
-        // A frame's address is always the canonical origin's; an alias is no page of ours and gets no redirect.
-        Kind::Ticket => {
-            if h == Host::Canonical {
-                Decision::Pass
-            } else {
-                Decision::Refuse(Why::Host)
-            }
-        }
+        Kind::Post if asked.origin != Some(ours.as_str()) => return Decision::Refuse(Why::Origin),
+        Kind::Post => {}
+        // Browsers always send Origin on an upgrade, so a missing one is a non-browser client (`aloft`, tests), which
+        // proves itself at hello. A present one must be ours exactly.
+        Kind::Upgrade if asked.origin.is_some_and(|o| o != ours) => return Decision::Refuse(Why::Origin),
+        Kind::Upgrade => {}
+        // A frame's address is always its page's origin; an alias is no page of ours and gets no redirect.
+        Kind::Ticket if alias => return Decision::Refuse(Why::Host),
+        Kind::Ticket => {}
     }
+    Decision::Pass { origin: ours, place }
 }
 
 /// Which header set a response gets, by its path.
@@ -329,6 +425,174 @@ mod tests {
 
     const P: u16 = 7433;
 
+    /// A request on this computer, with no public URL set.
+    fn decide(kind: Kind, host: Option<&str>, origin: Option<&str>, path_and_query: &str, port: u16) -> Decision {
+        let arrived = IpAddr::from([127, 0, 0, 1]);
+        super::decide(
+            &Asked { kind, host, origin, forwarded: false, path_and_query, arrived },
+            &Doors { port, public: None },
+        )
+    }
+
+    fn here(port: u16) -> Decision {
+        Decision::Pass { origin: format!("http://localhost:{port}"), place: Place::Here }
+    }
+
+    /// A request as the property and the tables below build it.
+    #[derive(Debug, Clone)]
+    struct Ask {
+        kind: Kind,
+        host: Option<String>,
+        origin: Option<String>,
+        forwarded: bool,
+        arrived: IpAddr,
+    }
+
+    impl Ask {
+        fn at(&self, doors: &Doors) -> Decision {
+            let asked = Asked {
+                kind: self.kind,
+                host: self.host.as_deref(),
+                origin: self.origin.as_deref(),
+                forwarded: self.forwarded,
+                path_and_query: "/x",
+                arrived: self.arrived,
+            };
+            super::decide(&asked, doors)
+        }
+    }
+
+    fn doors(public: &str) -> Doors {
+        Doors { port: P, public: Some(Origin::public(public).unwrap()) }
+    }
+
+    #[test]
+    fn a_public_url_is_a_scheme_a_host_and_maybe_a_port() {
+        for (typed, kept) in [
+            ("https://example.com", "https://example.com"),
+            (" https://Example.com/ ", "https://example.com"),
+            ("https://example.com:443", "https://example.com"),
+            ("http://example.com:8080", "http://example.com:8080"),
+            ("http://192.168.1.20:7433", "http://192.168.1.20:7433"),
+            ("http://[fd00::1]:7433", "http://[fd00::1]:7433"),
+            ("https://büro.example", "https://xn--bro-hoa.example"),
+        ] {
+            assert_eq!(Origin::public(typed).map(|o| o.to_string()), Ok(kept.into()), "{typed}");
+        }
+        for refused in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "https://",
+            "https://example.com/loft",
+            "https://example.com/?a=1",
+            "https://example.com/#a",
+            "https://me@example.com",
+            "https://me:pw@example.com",
+            "https://a;b.example",
+            "https://*.example.com",
+        ] {
+            assert!(Origin::public(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_public_url_and_the_address_arrived_at_are_elsewhere() {
+        let lan: IpAddr = "192.168.1.20".parse().unwrap();
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let ask = |host: &str, origin: Option<&str>, arrived| Ask {
+            kind: Kind::Upgrade,
+            host: Some(host.into()),
+            origin: origin.map(Into::into),
+            forwarded: true,
+            arrived,
+        };
+        let pass = |origin: &str| Decision::Pass { origin: origin.into(), place: Place::Elsewhere };
+        let d = doors("https://example.com");
+        for arrived in [lan, local] {
+            assert_eq!(ask("example.com", Some("https://example.com"), arrived).at(&d), pass("https://example.com"));
+            assert_eq!(ask("EXAMPLE.com:443", None, arrived).at(&d), pass("https://example.com"));
+            for (host, origin, why) in [
+                ("example.com", Some("http://example.com"), Why::Origin),
+                ("example.com", Some("http://localhost:7433"), Why::Origin),
+                ("example.com:7433", None, Why::Host),
+                ("example.com.evil.example", None, Why::Host),
+            ] {
+                assert_eq!(ask(host, origin, arrived).at(&d), Decision::Refuse(why), "{host} {origin:?}");
+            }
+        }
+        let address = "http://192.168.1.20:7433";
+        assert_eq!(ask("192.168.1.20:7433", Some(address), lan).at(&d), pass(address));
+        let mapped = "::ffff:192.168.1.20".parse().unwrap();
+        assert_eq!(ask("192.168.1.20:7433", Some(address), mapped).at(&d), pass(address), "a v4 caller on a v6 socket");
+        assert_eq!(ask("192.168.1.21:7433", None, lan).at(&d), Decision::Refuse(Why::Host), "another address");
+        assert_eq!(ask("192.168.1.20:7433", None, local).at(&d), Decision::Refuse(Why::Host), "not where it arrived");
+        for host in ["localhost:7433", "127.0.0.1:7433", "[::1]:7433"] {
+            assert_eq!(ask(host, None, lan).at(&d), Decision::Refuse(Why::Host), "{host} from the network");
+            assert_eq!(ask(host, None, local).at(&d), Decision::Refuse(Why::Forwarded), "{host} through a proxy");
+        }
+    }
+
+    #[test]
+    fn the_headers_a_proxy_adds() {
+        for name in ["forwarded", "via", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"] {
+            assert!(is_forwarding(name), "{name}");
+        }
+        for name in ["host", "origin", "x-real", "forwarded-for"] {
+            assert!(!is_forwarding(name), "{name}");
+        }
+    }
+
+    proptest::proptest! {
+        /// Whatever is asked, what passes asked for one of the three origins, and a browser's page was of that origin.
+        #[test]
+        fn only_our_origins_ever_pass(
+            kind in proptest::sample::select(vec![Kind::Static, Kind::Post, Kind::Upgrade, Kind::Ticket]),
+            name in proptest::sample::select(vec![
+                "localhost", "LOCALHOST", "127.0.0.1", "[::1]", "192.168.1.20", "192.168.1.21", "0.0.0.0", "example.com",
+                "evil.example", "localhost.evil.example", "[fd00::1]", "",
+            ]),
+            port in proptest::sample::select(vec!["", ":7433", ":443", ":80", ":7434", ":07433"]),
+            origin in proptest::option::of(proptest::sample::select(vec![
+                "http://localhost:7433", "https://localhost:7433", "https://example.com", "http://example.com",
+                "http://192.168.1.20:7433", "http://127.0.0.1:7433", "http://[fd00::1]:7433", "http://evil.example",
+                "null", "",
+            ])),
+            forwarded in proptest::bool::ANY,
+            arrived in proptest::sample::select(vec!["127.0.0.1", "::1", "192.168.1.20", "fd00::1"]),
+            public in proptest::option::of(proptest::sample::select(vec!["https://example.com", "http://example.com:7433"])),
+        ) {
+            let arrived: IpAddr = arrived.parse().unwrap();
+            let doors = Doors { port: P, public: public.map(|p| Origin::public(p).unwrap()) };
+            let ask = Ask {
+                kind,
+                host: Some(format!("{name}{port}")),
+                origin: origin.map(Into::into),
+                forwarded,
+                arrived,
+            };
+            let host = ask.host.clone().unwrap().to_lowercase();
+            if let Decision::Pass { origin: ours, place } = ask.at(&doors) {
+                let address = Origin::of_address(arrived, P).to_string();
+                let here = ours == "http://localhost:7433";
+                assert_eq!(place, if here { Place::Here } else { Place::Elsewhere });
+                if here {
+                    assert!(arrived.is_loopback() && !forwarded, "{ask:?}");
+                    assert!(["localhost:7433", "127.0.0.1:7433", "[::1]:7433"].contains(&host.as_str()), "{ask:?}");
+                } else if Some(ours.as_str()) == public {
+                    assert!(host.starts_with("example.com"), "{ask:?}");
+                } else {
+                    assert!(ours == address && !arrived.is_loopback() && ours == format!("http://{host}"), "{ask:?}");
+                }
+                match kind {
+                    Kind::Post => assert_eq!(ask.origin.as_deref(), Some(ours.as_str())),
+                    Kind::Upgrade => assert!(ask.origin.as_ref().is_none_or(|o| *o == ours), "{ask:?}"),
+                    Kind::Static | Kind::Ticket => {}
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_foreign_host_is_refused() {
         for kind in [Kind::Static, Kind::Post, Kind::Upgrade] {
@@ -354,11 +618,11 @@ mod tests {
     #[test]
     fn our_names_pass() {
         for host in ["localhost:7433", "LOCALHOST:7433"] {
-            assert_eq!(decide(Kind::Static, Some(host), None, "/", P), Decision::Pass);
-            assert_eq!(decide(Kind::Upgrade, Some(host), None, "/ws", P), Decision::Pass);
+            assert_eq!(decide(Kind::Static, Some(host), None, "/", P), here(P));
+            assert_eq!(decide(Kind::Upgrade, Some(host), None, "/ws", P), here(P));
         }
         for host in ["127.0.0.1:7433", "[::1]:7433"] {
-            assert_eq!(decide(Kind::Upgrade, Some(host), None, "/ws", P), Decision::Pass, "non-browser clients");
+            assert_eq!(decide(Kind::Upgrade, Some(host), None, "/ws", P), here(P), "non-browser clients");
         }
     }
 
@@ -399,16 +663,13 @@ mod tests {
                 "{origin}"
             );
         }
-        assert_eq!(
-            decide(Kind::Upgrade, Some("localhost:7433"), Some("http://localhost:7433"), "/ws", P),
-            Decision::Pass
-        );
+        assert_eq!(decide(Kind::Upgrade, Some("localhost:7433"), Some("http://localhost:7433"), "/ws", P), here(P));
     }
 
     #[test]
     fn a_post_needs_our_exact_origin() {
         let post = |origin| decide(Kind::Post, Some("localhost:7433"), origin, "/auth/redeem", P);
-        assert_eq!(post(Some("http://localhost:7433")), Decision::Pass);
+        assert_eq!(post(Some("http://localhost:7433")), here(P));
         for origin in [None, Some("http://localhost:3000"), Some("http://evil.example"), Some("null")] {
             assert_eq!(post(origin), Decision::Refuse(Why::Origin), "{origin:?}");
         }
@@ -416,7 +677,7 @@ mod tests {
 
     #[test]
     fn the_port_in_the_checks_is_the_bound_one() {
-        assert_eq!(decide(Kind::Static, Some("localhost:50123"), None, "/", 50123), Decision::Pass);
+        assert_eq!(decide(Kind::Static, Some("localhost:50123"), None, "/", 50123), here(50123));
         assert_eq!(decide(Kind::Static, Some("localhost:7433"), None, "/", 50123), Decision::Refuse(Why::Host));
         assert_eq!(canonical_origin(50123), "http://localhost:50123");
     }
@@ -424,7 +685,7 @@ mod tests {
     #[test]
     fn a_ticket_request_takes_any_origin_and_only_the_canonical_host() {
         for origin in [None, Some("null"), Some("http://evil.example"), Some("http://localhost:7433")] {
-            assert_eq!(decide(Kind::Ticket, Some("localhost:7433"), origin, "/v/t/blob", P), Decision::Pass);
+            assert_eq!(decide(Kind::Ticket, Some("localhost:7433"), origin, "/v/t/blob", P), here(P));
             for alias in ["127.0.0.1:7433", "[::1]:7433"] {
                 assert_eq!(
                     decide(Kind::Ticket, Some(alias), origin, "/v/t/a@1.0.0/index.html", P),

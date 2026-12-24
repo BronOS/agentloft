@@ -45,7 +45,9 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
     let (Some(files), Some((ticket, rest))) = (front.views.clone(), ticket_of(req.uri().path())) else {
         return empty(StatusCode::NOT_FOUND);
     };
-    let origin = front_door::canonical_origin(front.port());
+    let Some(origin) = req.extensions().get::<super::Asker>().map(|a| a.origin.clone()) else {
+        return empty(StatusCode::NOT_FOUND);
+    };
     // A slot per read, across every page and within its ticket's share, held until its body is sent (V1, P1).
     let slot = match front.reads.take(&ticket, files.guest(&ticket)) {
         Ok(slot) => slot,

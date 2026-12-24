@@ -120,7 +120,7 @@ async fn start_full(
         Some(d) => front.with_body_deadline(d),
         None => front,
     });
-    tokio::spawn(serve(listener, app(daemon, front)));
+    tokio::spawn(crate::conns::serve(listener, app(daemon, front), Arc::default()));
     Live { addr, port: addr.port(), mem, links, local: local.text().to_string(), state, _dir: dir }
 }
 
@@ -458,6 +458,34 @@ async fn an_alias_host_is_redirected_and_a_foreign_one_refused() {
         assert_eq!(raw.status, 403, "{host}");
         assert!(raw.body.is_empty());
     }
+}
+
+/// Through a proxy on this computer that keeps the name: the public URL's page signs in there and nowhere else, and a
+/// view's policy names the origin that asked.
+#[tokio::test]
+async fn the_public_url_is_served_and_named_in_a_view_s_policy() {
+    let live = start(Some(CLIENT)).await;
+    let page = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}\r\nX-Forwarded-For: 203.0.113.9");
+    assert_eq!(send(live.addr, &page("example.com"), b"").await.status, 403, "not set yet");
+    live.links.set_public(Some(front_door::Origin::public("https://example.com").unwrap()));
+    assert_eq!(send(live.addr, &page("example.com"), b"").await.status, 200);
+    let renamed = send(live.addr, &page(&format!("localhost:{}", live.port)), b"").await;
+    assert_eq!(renamed.status, 403, "a proxy that changes the name");
+
+    let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell).unwrap();
+    let ask = |origin: &str| {
+        format!("POST /auth/redeem HTTP/1.1\r\nHost: example.com\r\nOrigin: {origin}\r\nContent-Type: application/json")
+    };
+    let body = format!(r#"{{"kind":"pair","secret":"{}"}}"#, secret.text());
+    for origin in ["http://example.com".to_string(), format!("http://localhost:{}", live.port)] {
+        assert_eq!(send(live.addr, &ask(&origin), body.as_bytes()).await.status, 403, "{origin}");
+    }
+    assert_eq!(send(live.addr, &ask("https://example.com"), body.as_bytes()).await.status, 200);
+
+    let miss = send(live.addr, &format!("GET /v/{}/x HTTP/1.1\r\nHost: example.com", "0".repeat(32)), b"").await;
+    let csp = miss.header("content-security-policy").unwrap();
+    assert!(csp.ends_with("frame-ancestors https://example.com"), "{csp}");
 }
 
 /// A request naming two Hosts or two Origins is refused: no check gets to pick which it reads.

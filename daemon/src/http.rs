@@ -23,9 +23,10 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::Lookup;
-use crate::auth::front_door::{self, Bucket, Decision, Kind};
+use crate::auth::front_door::{self, Asked, Bucket, Decision, Doors, Kind, Place};
 use crate::auth::pairing::device_name;
 use crate::auth::{Links, Secret, Transport};
+use crate::conns::Conn;
 use crate::ports::{AccessStore, Clock};
 use crate::server::{self, Connections, Daemon};
 
@@ -227,9 +228,16 @@ impl Front {
         self
     }
 
-    fn port(&self) -> u16 {
-        self.links.port().expect("the front door runs only once the port is bound")
+    fn doors(&self) -> Doors {
+        self.links.doors().expect("the front door runs only once the port is bound")
     }
+}
+
+/// Who a routed request is from: which of our origins it asked for, and where it is.
+#[derive(Debug, Clone)]
+struct Asker {
+    origin: String,
+    place: Place,
 }
 
 fn empty(status: StatusCode) -> Response {
@@ -273,7 +281,9 @@ fn handler<S: Lookup + Connections + 'static>(
         }
         (HttpMethod::Get, Auth::Socket, "/ws") => {
             let daemon = daemon.clone();
-            get(move |upgrade: WebSocketUpgrade| async move { socket(daemon, upgrade) })
+            get(move |axum::Extension(asker): axum::Extension<Asker>, upgrade: WebSocketUpgrade| async move {
+                socket(daemon, upgrade, Transport::Tcp(asker.place))
+            })
         }
         _ => panic!("no HTTP handler for {} {path}", method.name()),
     }
@@ -396,9 +406,13 @@ fn missed(front: &Front) -> Response {
     empty(StatusCode::NOT_FOUND)
 }
 
-/// `GET /ws`: at most [`server::MAX_BEFORE_HELLO`] connections wait for their hello; past that, 503.
-fn socket<S: Lookup + Connections + 'static>(daemon: Arc<Daemon<S>>, upgrade: WebSocketUpgrade) -> Response {
-    let Some(waiting) = daemon.before_hello(Transport::Tcp) else {
+/// `GET /ws`: only so many connections wait for their hello ([`server::Daemon::before_hello`]); past that, 503.
+fn socket<S: Lookup + Connections + 'static>(
+    daemon: Arc<Daemon<S>>,
+    upgrade: WebSocketUpgrade,
+    transport: Transport,
+) -> Response {
+    let Some(waiting) = daemon.before_hello(transport) else {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
     upgrade.max_message_size(server::MAX_CLIENT_MESSAGE).max_frame_size(server::MAX_CLIENT_MESSAGE).on_upgrade(
@@ -406,7 +420,7 @@ fn socket<S: Lookup + Connections + 'static>(daemon: Arc<Daemon<S>>, upgrade: We
             let (tx, rx) = ws.split();
             let tx = tx.with(|m: Message| std::future::ready(Ok::<_, axum::Error>(to_axum(m))));
             let rx = rx.map(|m| m.map(from_axum));
-            if let Err(e) = server::connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
+            if let Err(e) = server::connection(tx, rx, transport, &daemon, waiting).await {
                 eprintln!("connection ended: {e}");
             }
         },
@@ -439,21 +453,11 @@ fn from_axum(m: ws::Message) -> Message {
     }
 }
 
-/// Serves `app` on `listener` until the task is dropped. Nagle is off: frames are small and latency matters.
-pub async fn serve(listener: tokio::net::TcpListener, app: axum::Router) {
-    use axum::serve::ListenerExt;
-    let listener = listener.tap_io(|tcp| {
-        let _ = tcp.set_nodelay(true);
-    });
-    if let Err(e) = axum::serve(listener, app).await {
-        eprintln!("http: {e}");
-    }
-}
-
 /// The front door: every request passes here first, and every response leaves through here.
 async fn front_door(
     axum::extract::State(front): axum::extract::State<Arc<Front>>,
-    req: Request,
+    axum::Extension(conn): axum::Extension<Conn>,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let headers = req.headers();
@@ -471,14 +475,36 @@ async fn front_door(
         // A POST, and any other method (which no route takes), must prove our Origin.
         _ => Kind::Post,
     };
-    let path_and_query = req.uri().path_and_query().map_or("/", |p| p.as_str());
-    let decision = front_door::decide(kind, text(header::HOST), text(header::ORIGIN), path_and_query, front.port());
+    let doors = front.doors();
+    let decision = front_door::decide(
+        &Asked {
+            kind,
+            host: text(header::HOST),
+            origin: text(header::ORIGIN),
+            forwarded: headers.keys().any(|name| front_door::is_forwarding(name.as_str())),
+            path_and_query: req.uri().path_and_query().map_or("/", |p| p.as_str()),
+            arrived: conn.arrived,
+        },
+        &doors,
+    );
+    // The origin a view's policy names: the one that asked.
+    let mut ours = front_door::canonical_origin(doors.port);
     let mut response = match decision {
         _ if duplicate => {
             crate::audit::front_door_refused("any", "duplicate header");
             empty(StatusCode::BAD_REQUEST)
         }
-        Decision::Pass => next.run(req).await,
+        Decision::Pass { place: Place::Elsewhere, .. } if !conn.elsewhere() => {
+            crate::audit::front_door_refused("connection", "too many from elsewhere");
+            let mut busy = empty(StatusCode::SERVICE_UNAVAILABLE);
+            busy.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+            busy
+        }
+        Decision::Pass { origin, place } => {
+            ours.clone_from(&origin);
+            req.extensions_mut().insert(Asker { origin, place });
+            next.run(req).await
+        }
         Decision::Redirect(location) => match HeaderValue::try_from(location) {
             Ok(location) => (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response(),
             Err(_) => empty(StatusCode::BAD_REQUEST),
@@ -490,11 +516,7 @@ async fn front_door(
                 Kind::Upgrade => "upgrade",
                 Kind::Ticket => "ticket",
             };
-            let why = match why {
-                front_door::Why::Host => "host",
-                front_door::Why::Origin => "origin",
-            };
-            crate::audit::front_door_refused(kind, why);
+            crate::audit::front_door_refused(kind, why.word());
             empty(StatusCode::FORBIDDEN)
         }
     };
@@ -516,8 +538,8 @@ async fn front_door(
             }
             // A served page has its own CSP (its folder and blobs); anything else loads nothing.
             if !out.contains_key(header::CONTENT_SECURITY_POLICY) {
-                let csp = front_door::view_csp(&front_door::canonical_origin(front.port()), None);
-                out.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).expect("our origin"));
+                let csp = front_door::view_csp(&ours, None);
+                out.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).expect("an origin of ours"));
             }
         }
     }

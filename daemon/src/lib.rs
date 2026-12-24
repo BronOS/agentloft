@@ -9,6 +9,7 @@ pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod browser;
+pub mod conns;
 pub mod domain;
 pub mod environment;
 pub mod folders;
@@ -368,9 +369,10 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         tokio::net::TcpListener::from_std(l).map_err(|e| fatal(2, e.to_string()))
     };
     let mut servers = tokio::task::JoinSet::new();
-    servers.spawn(http::serve(tcp(loopback.v4)?, app.clone()));
+    let conns = Arc::new(conns::Conns::default());
+    servers.spawn(conns::serve(tcp(loopback.v4)?, app.clone(), conns.clone()));
     if let Some(v6) = loopback.v6 {
-        servers.spawn(http::serve(tcp(v6)?, app));
+        servers.spawn(conns::serve(tcp(v6)?, app, conns));
     }
     socket.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
     let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
