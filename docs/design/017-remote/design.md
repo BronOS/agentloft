@@ -3,8 +3,8 @@
 Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
 Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start, Connect to another computer, the
-Network page, and Settings in two parts. Still to look at: the project menu with other computers, sharing with a guest,
-and the place of each small setting.
+Network page, Settings in two parts, and the project menu with other computers. To agree: the place of each small
+setting (the table in §0).
 
 ## What was probed
 
@@ -45,7 +45,20 @@ have windows on several daemons at once. Settings follow the same line, in two n
   anywhere.
 
 Each window is a project, so it is one daemon, so its Settings are that daemon's. There is no switch between daemons
-there. Today every setting is in the daemon, appearance and keyboard too: those move to the client.
+there. Today every setting is in the daemon. They are sorted so:
+
+| Setting | Belongs to |
+|---|---|
+| Theme, light or dark, terminal font and size, cursor blink, close button's side, overlay size | the client |
+| Keyboard scheme, the person's keys for plugins' actions | the client |
+| New tab menu with its entries' shortcuts, New tab starts, Switch to a tab I open | the daemon |
+| Ask before closing a tab (and a project's own), When a program exits | the daemon |
+| Open pages in, Home page | the daemon |
+| Rooms, agents, plugins and the plugin index, projects | the daemon |
+| Start when I log in, When the app quits | the daemon on this computer, shown in the desktop app only |
+
+An app or a browser that has no client settings yet starts with the ones its daemon holds today, so nothing changes on
+the update.
 
 ## 1. The daemon's network settings
 
@@ -180,7 +193,9 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 - **With no window to show it in** (no daemon that answers), the same list opens as the app's own page, so the app works
   with no daemon at all.
 - **Which daemon a window is on** is always visible: a window on another computer has that computer's name before the
-  project's in the title bar. The project menu lists that daemon's projects, and has the other computers below them.
+  project's in the title bar. The project menu lists that daemon's projects, and has the other computers below them,
+  each with how many of its tabs need the person. A click brings that computer's window forward, or opens its last
+  project.
 - **At a start** the windows that were open come back, each on its own daemon. One that does not answer says so in
   its window and tries again by itself.
 - **A window on another computer gets a smaller bridge:** windows, links, menu commands and full screen. Not tickets,
