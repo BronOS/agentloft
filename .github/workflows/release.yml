@@ -1,0 +1,50 @@
+# Builds the packages a server or the desktop app installs (ADR 0050), and checks each on the systems it is for. By hand
+# (`gh workflow run release`) or for a version's tag. It publishes nothing: the packages are the run's artifacts.
+# First-party actions only, pinned to commit SHAs; the job needs no token beyond reading the repo.
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, platform: linux-aarch64 }
+          - { os: macos-latest, platform: macos-aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm install -g pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C client build
+      # In an old Linux, so that it starts on old and new ones.
+      - run: scripts/build-release ${{ runner.os == 'Linux' && '--container' || '' }}
+      - run: scripts/check-release target/dist/agentloft-${{ matrix.platform }}.tar.gz
+      - name: check it on the oldest and newest systems it is for
+        if: runner.os == 'Linux'
+        run: |
+          for image in almalinux:8 almalinux:9 ubuntu:22.04 debian:12 debian:13 fedora:latest; do
+            docker run --rm -v "$PWD:/r:ro" "$image" bash /r/scripts/check-release /r/target/dist/agentloft-${{ matrix.platform }}.tar.gz
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agentloft-${{ matrix.platform }}
+          path: target/dist/
+          retention-days: 14
+          if-no-files-found: error

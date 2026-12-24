@@ -522,7 +522,7 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
    in the 3.3 design; the frozen API is ADR 0025).
 4. Agents: adapter API, Claude and Codex adapters, send gate, `aloft hook`, skills.
 5. Messaging and the Browser: rooms' core, the proxy Browser.
-6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage).
+6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage), release builds (ADR 0050).
 
 **Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer and Files, then Speak and the rest. Annotate's
 notes on a reply are in the bundled Latest reply (Step 3.4); Step 4 keeps only what is left of Annotate, if anything.
