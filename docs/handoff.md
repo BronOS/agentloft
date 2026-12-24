@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-24, Step 3.6's first half built)
+# Handoff: what is next (2026-12-24, Step 3.6's first half merged)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -85,7 +85,7 @@ The Team plugin's port is Step 4, on rooms. The owner called it one of cc-cockpi
 
 ## Step 3.6, first half: reaching agentloft from elsewhere
 
-Built on the branch `design/017-remote`; report `docs/spikes/step-3.6-elsewhere.md`, ADRs 0046 to 0048. Left for the
+Merged on 2026-12-24 on Linux's checks, after the owner tried the desktop app with a second daemon; report `docs/spikes/step-3.6-elsewhere.md`, ADRs 0046 to 0048. Left for the
 owner, by hand: the Mac (suites, the firewall's question, windows on another computer, the notification), Safari and a
 phone, a second computer, a tunnel.
 
