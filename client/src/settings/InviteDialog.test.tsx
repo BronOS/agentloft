@@ -7,6 +7,8 @@ import { InviteDialog } from './InviteDialog.tsx'
 // The desktop app's bridge, when a test sets one: null is a browser.
 const app = vi.hoisted(() => ({ bridge: null as Partial<Bridge> | null }))
 vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  appWindow: null,
+  remoteWindow: null,
   get bridge() {
     return app.bridge
   },

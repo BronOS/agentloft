@@ -2,12 +2,12 @@
 // (`@agentloft/sdk/keymap.ts`) with this window's `Where`. The App keeps `Where` up to date from the settings; the
 // terminal's own key handler reads the same one, so the two never disagree about a key.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type Shortcut, type TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
 
 function onMac(): boolean {
-  if (bridge) return bridge.platform === 'mac'
+  if (appWindow) return appWindow.platform === 'mac'
   if (typeof navigator === 'undefined') return false
   const data = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
   return /mac|iphone|ipad/i.test(data?.platform || navigator.platform)
@@ -19,13 +19,13 @@ const mac = onMac()
 export function systemLook(): string {
   if (mac) return 'System follows macOS, including its schedule.'
   const p = typeof navigator === 'undefined' ? '' : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform)
-  if (!bridge && /win/i.test(p)) return 'System follows Windows.'
+  if (!appWindow && /win/i.test(p)) return 'System follows Windows.'
   return 'System follows the desktop’s light or dark setting.'
 }
 
 let current: Where = {
   mac,
-  desktop: bridge !== null,
+  desktop: appWindow !== null,
   // The defaults until the settings arrive: ⌘ on a Mac, Ctrl elsewhere.
   preset: mac ? 'cmd' : 'ctrl',
   otherPreset: mac ? 'ctrl' : 'cmd',
@@ -94,7 +94,7 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
     handle(e, resolve(e, current), handlers, entry, plugin)
   }
   addEventListener('keydown', onKey, { capture: true })
-  const offMenu = bridge?.onCommand((id) => {
+  const offMenu = appWindow?.onCommand((id) => {
     if (!isTerminalCommand(id) && !ownDialogOpen()) handlers()[id]?.()
   })
   return () => {

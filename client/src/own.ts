@@ -2,7 +2,7 @@
 // others; in the desktop app the app keeps them for all its windows, whichever daemon each is on, and the storage is
 // only what the next load starts from while the app answers.
 
-import { bridge, type Bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { fromDaemon, merge, type ClientSettings } from '@agentloft/sdk/client-settings.ts'
 import type { Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore } from 'react'
@@ -11,9 +11,9 @@ import { storedLook } from './look.ts'
 
 const KEY = 'agentloft.client'
 
-type AppStore = Required<Pick<Bridge, 'clientSettings' | 'setClientSettings' | 'onClientSettings'>>
+type AppStore = Required<Pick<AppWindow, 'clientSettings' | 'setClientSettings' | 'onClientSettings'>>
 /** The app's keeping, when this is the app and it knows how. */
-const app = bridge && bridge.clientSettings && bridge.setClientSettings && bridge.onClientSettings ? (bridge as AppStore) : null
+const app = appWindow && appWindow.clientSettings && appWindow.setClientSettings && appWindow.onClientSettings ? (appWindow as AppStore) : null
 
 function read(): ClientSettings | null {
   try {

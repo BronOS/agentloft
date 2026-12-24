@@ -5,7 +5,7 @@ import { linkTarget } from '../src/main/ipc.ts'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { frameMayShow, frameOf, guard, mayShow, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
+import { frameMayShow, frameOf, guard, mayShow, remoteRequestAllowed, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -207,4 +207,39 @@ test('windows.json: the last list wins, written whole through a temporary file',
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+const FAR = { kind: 'project' as const, project: 'p1', port: 0, remote: 'https://example.com' }
+
+test('a window on another computer stays on its daemon', () => {
+  assert.equal(startUrl(FAR), 'https://example.com/p/p1')
+  assert.ok(mayShow('https://example.com/settings/network', FAR))
+  for (const bad of ['http://localhost:7433/', 'http://example.com/', 'https://example.com:8443/', 'https://example.com/open#x', 'https://u:p@example.com/', 'agentloft-app://first-run/index.html'])
+    assert.ok(!mayShow(bad, FAR), bad)
+  assert.ok(frameMayShow('https://example.com/v/tK3x/reviewer@0.8.0/index.html', FAR))
+  assert.ok(!frameMayShow('http://localhost:7433/v/tK3x/reviewer@0.8.0/index.html', FAR))
+})
+
+test('its Browser frames a site only inside the daemon’s empty page, and never the daemon itself', () => {
+  const page = 'https://example.com/p/p1'
+  assert.ok(frameMayShow('https://example.com/page-frame', FAR, page))
+  assert.ok(!frameMayShow('https://example.com/page-frame', FAR, 'https://evil.example/', true))
+  assert.ok(frameMayShow('https://site.example/x', FAR, 'https://example.com/page-frame', true))
+  assert.ok(!frameMayShow('https://site.example/x', FAR, page), 'a plugin page cannot leave with what it shows')
+  assert.ok(!frameMayShow('https://example.com/settings', FAR, 'https://example.com/page-frame', true), 'it would share the window’s origin')
+  assert.ok(!frameMayShow('file:///etc/passwd', FAR, 'https://example.com/page-frame', true))
+  assert.ok(!frameMayShow('http://localhost:7433/page-frame', { ...FAR, remote: undefined, port: 7433 }, 'http://localhost:7433/p/p1'), 'here a page is a webview')
+})
+
+test('its requests go to its daemon, and never to this computer’s own', () => {
+  const ok = (url: string, main = false) => remoteRequestAllowed(url, main, 'https://example.com', 7433)
+  assert.ok(ok('https://example.com/', true) && ok('wss://example.com/ws') && ok('https://site.example/a.js'))
+  assert.ok(!ok('https://site.example/', true), 'the window itself')
+  for (const bad of ['http://localhost:7433/', 'ws://127.0.0.1:7433/ws', 'http://[::1]:7433/', 'file:///etc/passwd', 'nonsense']) assert.ok(!ok(bad), bad)
+})
+
+test('a remembered window keeps its daemon; one with no good origin is dropped', () => {
+  assert.deepEqual(parseSaved(JSON.stringify([{ project: 'p1', daemon: 'https://example.com' }, { project: 'p1', daemon: 'https://example.com/x' }, { project: 'p1', daemon: 3 }])), [
+    { project: 'p1', daemon: 'https://example.com' },
+  ])
 })

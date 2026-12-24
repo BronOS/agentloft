@@ -2,6 +2,7 @@
 // notice.
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { copyText, Icon, Notice } from '../ui/kit.tsx'
 import { redeem, takeSecret, type RedeemKind, type Redeemed } from './redeem.ts'
 import { saveCredential, type KeyStore } from './store.ts'
@@ -102,8 +103,16 @@ export function SignIn() {
     return (
       <Page>
         <h1>Not allowed</h1>
-        <p>This browser may not connect to the daemon here, or was removed from it. To let it in, open a new link. Run this on the daemon’s computer.</p>
+        <p>
+          This {appWindow ? 'app' : 'browser'} may not connect to the daemon here, or was removed from it. To let it in, {appWindow ? 'connect with' : 'open'} a new link. Run this on
+          the daemon’s computer.
+        </p>
         <Command text="aloft link" />
+        {appWindow?.appPage ? (
+          <button type="button" className="al-primary" onClick={() => void appWindow!.appPage!('connect')}>
+            Connect with a link…
+          </button>
+        ) : null}
       </Page>
     )
   return (

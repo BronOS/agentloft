@@ -5,16 +5,25 @@
 // the system only through the bridge's `openLink`, after a click.
 
 import electron from 'electron'
-import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle, WebContents, WebPreferences } from 'electron'
+import type { BrowserWindow, BrowserWindowConstructorOptions, Rectangle, WebContents, WebFrameMain, WebPreferences } from 'electron'
+import type { AppPage } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
-import { lockGuest } from './pages.ts'
+import { partition, webOrigin } from './daemons.ts'
+import { guestRequestAllowed, isWeb, lockGuest } from './pages.ts'
 import { watchPresses } from './presses.ts'
 
-/** `terminal`: the project's tab it opens on. */
-export type WindowKind = { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle } | { kind: 'firstRun' }
+/** `terminal`: the project's tab it opens on. `remote`: the origin of another computer's daemon, whose window it is
+ * (`port` is then unused). `hidden`: nobody sees it; it only reports how that daemon is. `link`: the one-time link it
+ * signs in with. */
+export type WindowKind =
+  | { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle; remote?: string; hidden?: boolean; link?: string }
+  | { kind: 'firstRun'; page?: AppPage }
+
+/** The one origin a project window belongs to. */
+export const originFor = (o: Extract<WindowKind, { kind: 'project' }>): string => o.remote ?? `http://localhost:${o.port}`
 
 /** What every window's page gets: the sandbox, isolation, no Node anywhere, web security on. `pages`: a project window,
  * whose Browser shows its pages in a `<webview>` that main vets (`pages.ts`). */
@@ -38,18 +47,19 @@ export function preferences(preload: string, args: string[] = [], pages = false)
 
 /** The first page a window loads. */
 export function startUrl(o: WindowKind): string {
-  if (o.kind === 'firstRun') return `${FIRST_RUN_ORIGIN}/index.html`
-  if (!o.project) return `http://localhost:${o.port}/`
+  if (o.kind === 'firstRun') return `${FIRST_RUN_ORIGIN}/index.html${o.page ? `#${o.page}` : ''}`
+  if (o.link) return o.link
+  if (o.hidden) return `${originFor(o)}/settings/general`
+  if (!o.project) return `${originFor(o)}/`
   const tab = o.terminal === undefined ? '' : `/t/${o.terminal}`
-  return `http://localhost:${o.port}/p/${encodeURIComponent(o.project)}${tab}`
+  return `${originFor(o)}/p/${encodeURIComponent(o.project)}${tab}`
 }
 
 /** Whether a window of this kind may show `url`: its own origin only, and never a sign-in or invite link (those
  * belong in the person's browser). */
 export function mayShow(url: string, o: WindowKind): boolean {
-  const origin = originOf(url)
-  if (o.kind === 'firstRun') return origin === FIRST_RUN_ORIGIN
-  if (origin !== `http://localhost:${o.port}`) return false
+  if (o.kind === 'firstRun') return originOf(url) === FIRST_RUN_ORIGIN
+  if ((o.remote ? webOrigin(url) : originOf(url)) !== originFor(o)) return false
   const path = new URL(url).pathname
   return !/^\/(open|join)(\/|$)/.test(path)
 }
@@ -64,18 +74,50 @@ export function isViewUrl(url: string, o: WindowKind): boolean {
   } catch {
     return false
   }
-  return u.origin === `http://localhost:${o.port}` && /^\/v\/[^/.][^/]*\/[^/@.][^/@]*@[^/.][^/]*\/[^.]/.test(u.pathname)
+  return u.origin === originFor(o) && /^\/v\/[^/.][^/]*\/[^/@.][^/@]*@[^/.][^/]*\/[^.]/.test(u.pathname)
 }
 
 /** What a frame inside a window may show. Blank; a plugin page of the daemon's (opaque in its sandbox, so it cannot
  * reach `parent.agentloft`); and inside a plugin page only, an inline `srcdoc` document (a mail's original), which
  * inherits the page's sandbox. A page of the daemon's own would share the window's origin: never. Every other address
  * is refused, so a plugin page cannot navigate itself away and carry what it shows with it. `parent`: the address of
- * the frame that holds this one (the window's page for a top-level frame). */
-export function frameMayShow(url: string, o: WindowKind, parent: string | null = null): boolean {
+ * the frame that holds this one (the window's page for a top-level frame).
+ *
+ * A window on another computer has no `<webview>`, so a page of the Browser shows there as in a browser: inside the
+ * daemon's empty `/page-frame`, any site but the daemon's own origin. `inPageFrame`: that page is above this frame. */
+export function frameMayShow(url: string, o: WindowKind, parent: string | null = null, inPageFrame = false): boolean {
   if (url === 'about:blank') return true
   if (url === 'about:srcdoc') return parent !== null && isViewUrl(parent, o)
+  if (o.kind === 'project' && o.remote) {
+    if (isPageFrame(url, o)) return parent !== null && mayShow(parent, o) && !inPageFrame
+    if (inPageFrame && isWeb(url)) return webOrigin(url) !== o.remote
+  }
   return isViewUrl(url, o)
+}
+
+/** The daemon's empty page that the Browser's pages are framed in. */
+export const isPageFrame = (url: string, o: WindowKind): boolean => o.kind === 'project' && url === `${originFor(o)}/page-frame`
+
+/** The addresses above a frame, its parent's first. */
+function above(frame: WebFrameMain | null | undefined): string[] {
+  const out: string[] = []
+  for (let f = frame?.parent; f; f = f.parent) out.push(f.url)
+  return out
+}
+
+/** Whether a request of a window on another computer's daemon may go out: its page and its frames' own only there; what
+ * a site in the Browser asks for, anywhere but this computer's own daemon. */
+export function remoteRequestAllowed(url: string, mainFrame: boolean, origin: string, localPort: number | null): boolean {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  const web = { 'http:': 'http:', 'ws:': 'http:', 'https:': 'https:', 'wss:': 'https:' }[u.protocol]
+  if (web === undefined) return u.protocol !== 'file:'
+  if (`${web}//${u.host}` === origin) return true
+  return !mainFrame && guestRequestAllowed(url, localPort)
 }
 
 /** Whether a request may leave the app: a page or a WebSocket only to the confirmed daemon, and to nothing while
@@ -108,10 +150,11 @@ export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: W
   wc.on('will-navigate', stay)
   wc.on('will-redirect', stay)
   wc.on('will-frame-navigate', (e) => {
-    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o, e.frame?.parent?.url ?? null)) e.preventDefault()
+    const over = above(e.frame)
+    if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o, over[0] ?? null, over.some((u) => isPageFrame(u, o)))) e.preventDefault()
   })
   wc.on('will-attach-webview', (e, prefs, params) => {
-    if (o.kind !== 'project' || !attach(params)) return e.preventDefault()
+    if (o.kind !== 'project' || o.remote || !attach(params)) return e.preventDefault()
     lockGuest(prefs)
   })
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -131,6 +174,8 @@ export function projectOf(url: string): ProjectId | null {
 export interface Saved {
   project: ProjectId | null
   bounds?: Rectangle
+  /** Another computer's daemon, by its origin; none: this computer's. */
+  daemon?: string
 }
 
 /** Whether a remembered window would be within reach: enough of it on one of the displays there are now (a work area
@@ -216,11 +261,12 @@ export function parseSaved(text: string): Saved[] {
   const out: Saved[] = []
   for (const w of v.slice(0, 32)) {
     if (typeof w !== 'object' || w === null) continue
-    const { project, bounds } = w as { project?: unknown; bounds?: Record<string, unknown> }
+    const { project, bounds, daemon } = w as { project?: unknown; bounds?: Record<string, unknown>; daemon?: unknown }
+    if (daemon !== undefined && (typeof daemon !== 'string' || webOrigin(daemon) !== daemon)) continue
     if (project !== null && !(typeof project === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(project))) continue
     const size = (x: unknown) => n(x) && (x as number) > 0
     const b = bounds && n(bounds.x) && n(bounds.y) && size(bounds.width) && size(bounds.height) ? (bounds as unknown as Rectangle) : undefined
-    out.push(b ? { project, bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : { project })
+    out.push({ project, ...(b ? { bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : {}), ...(daemon ? { daemon } : {}) })
   }
   return out
 }
@@ -240,8 +286,8 @@ export function frameOf(o: WindowKind, platform: NodeJS.Platform): Partial<Brows
 }
 
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
- * `process.argv`; `attach`, whether the window's page may have this webview. */
-export function makeWindow(o: WindowKind, preload: string, args: string[] = [], attach?: (page: string, params: Record<string, string>) => boolean): BrowserWindow {
+ * `process.argv`; `attach`, whether the window's page may have this webview; `made`, told before the first load. */
+export function makeWindow(o: WindowKind, preload: string, args: string[] = [], attach?: (page: string, params: Record<string, string>) => boolean, made?: (w: BrowserWindow) => void): BrowserWindow {
   // The first run shows its whole page at once (docs/ux/screens/desktop.html), each of its steps; it is a short form, so
   // it may not be made smaller than that.
   const first = o.kind === 'firstRun'
@@ -257,7 +303,10 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
     backgroundColor: '#16161a',
     autoHideMenuBar: true,
     ...frameOf(o, process.platform),
-    webPreferences: preferences(preload, args, o.kind === 'project'),
+    webPreferences: {
+      ...preferences(preload, args, o.kind === 'project' && !o.remote),
+      ...(o.kind === 'project' && o.remote ? { partition: partition(o.remote) } : {}),
+    },
   })
   guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false)
   w.webContents.on('did-attach-webview', (_e, guest) => watchPresses(guest, () => w.getContentBounds(), Date.now, w.webContents))
@@ -265,7 +314,11 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
   else w.setSize(size.width, size.height)
-  w.once('ready-to-show', () => w.show())
+  w.once('ready-to-show', () => {
+    if (o.kind !== 'project' || !o.hidden) w.show()
+  })
+  // Before the first load, so whoever watches it misses nothing.
+  made?.(w)
   void w.loadURL(startUrl(o)).catch(() => {})
   return w
 }

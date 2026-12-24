@@ -4,6 +4,7 @@
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { daemonId, parseReport, webOrigin } from './daemons.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
 /** What a folder from the system's picker is for: a plugin to add, or a project to open. */
@@ -19,8 +20,12 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings'] as const
-export const FIRST_RUN_VERBS = ['start'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report'] as const
+/** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
+ * or sign-in (docs/design/017-remote §7). */
+export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report']
+export const FIRST_RUN_VERBS = ['start', 'connect', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
+export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
 export type Verb = (typeof VERBS)[number]
 
 /** The first-run page's origin: a private scheme, served from the app's own files. */
@@ -28,7 +33,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', progress: 'agentloft-first-run:progress' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -141,6 +146,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'lastPress':
     case 'fullScreen':
     case 'clientSettings':
+    case 'daemons':
+    case 'close':
       return args.length === 0 ? [] : null
     case 'setClientSettings':
       // Its fields are checked one by one where it is kept (client-settings.ts).
@@ -164,6 +171,18 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'chooseFolder':
       // The preload adds whether the person's click or key is behind it; then what the folder is for.
       return args.length === 2 && typeof args[0] === 'boolean' && isFolderPurpose(args[1]) ? [args[0], args[1]] : null
+    case 'openDaemon':
+    case 'forgetDaemon':
+      // The preload adds whether the person's click or key is behind it.
+      return args.length === 2 && daemonId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
+    case 'appPage':
+      return args.length === 2 && (args[0] === 'connect' || args[0] === 'install' || args[0] === 'daemons') && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
+    case 'report': {
+      const r = args.length === 1 ? parseReport(args[0]) : null
+      return r ? [r] : null
+    }
+    case 'connect':
+      return args.length === 1 && typeof args[0] === 'string' && args[0].length <= 4096 ? [args[0]] : null
     case 'start':
       return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null
     default:
@@ -193,17 +212,25 @@ export interface Sender {
   url: string
   /** The window it belongs to is one of the app's, of this kind. */
   kind: 'project' | 'firstRun' | null
+  /** The other computer's daemon the window is on, by its origin. */
+  remote?: string | undefined
 }
 
 /** Whether a call may be answered: the top frame of an app window, at the origin that kind of window must have. */
-export function allowed(s: Sender | null, want: 'project' | 'firstRun', daemonOrigin: string | null): boolean {
+export function allowed(s: Sender | null, want: 'project' | 'firstRun', daemonOrigin: string | null, verb?: Verb): boolean {
   if (!s || !s.top || s.kind !== want) return false
+  if (s.remote !== undefined) {
+    if (verb === undefined || !REMOTE_VERBS.includes(verb)) return false
+    // The app's own "does not answer" page, shown in that window, opens the list of daemons and nothing else.
+    return webOrigin(s.url) === s.remote || (verb === 'appPage' && originOf(s.url) === FIRST_RUN_ORIGIN)
+  }
+  if (verb === 'report') return false
   const origin = originOf(s.url)
   return want === 'firstRun' ? origin === FIRST_RUN_ORIGIN : daemonOrigin !== null && origin === daemonOrigin
 }
 
 export type Handlers = Record<Verb, (event: IpcMainInvokeEvent, ...args: never[]) => Promise<unknown>>
-export type FirstRunHandlers = { start: (event: IpcMainInvokeEvent, how: 'login' | 'app') => Promise<void> }
+export type FirstRunHandlers = Record<FirstRunVerb, (event: IpcMainInvokeEvent, ...args: never[]) => Promise<unknown>>
 
 /** Registers every verb. `sender` describes an event's frame; `origin` is the confirmed daemon's, or null. */
 export function serve(
@@ -217,13 +244,15 @@ export function serve(
   for (const verb of VERBS) {
     ipc.handle(channel(verb), (e, ...raw: unknown[]) => {
       const args = argsOf(verb, raw)
-      if (!args || !allowed(sender(e), 'project', origin())) return refuse()
+      if (!args || !allowed(sender(e), 'project', origin(), verb)) return refuse()
       return (handlers[verb] as (e: IpcMainInvokeEvent, ...a: unknown[]) => Promise<unknown>)(e, ...args)
     })
   }
-  ipc.handle(firstRunChannel('start'), (e, ...raw: unknown[]) => {
-    const args = argsOf('start', raw)
-    if (!args || !allowed(sender(e), 'firstRun', null)) return refuse()
-    return firstRun.start(e, args[0] as 'login' | 'app')
-  })
+  for (const verb of FIRST_RUN_VERBS) {
+    ipc.handle(firstRunChannel(verb), (e, ...raw: unknown[]) => {
+      const args = argsOf(verb, raw)
+      if (!args || !allowed(sender(e), 'firstRun', null)) return refuse()
+      return (firstRun[verb] as (e: IpcMainInvokeEvent, ...a: unknown[]) => Promise<unknown>)(e, ...args)
+    })
+  }
 }

@@ -2,7 +2,7 @@
 // actions), and each part draws in a file of its own: the bar, the centre, the panels, the overlays and the dialogs.
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
@@ -277,7 +277,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // names it, so main knows the window as that project's.
   useEffect(
     () =>
-      bridge?.onProjectClosed((closed) => {
+      appWindow?.onProjectClosed((closed) => {
         const next = openProjects(now.current.model).find((p) => p.id !== closed)
         navigate({ page: 'main', ...(next ? { project: next.id } : {}) }, { replace: true })
       }),
@@ -287,7 +287,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // Another window showed one of this project's tabs here (Search all tabs…): main brought this window forward.
   useEffect(
     () =>
-      bridge?.onShow((terminal) => {
+      appWindow?.onShow((terminal) => {
         const p = now.current.project
         if (p && (now.current.model.tabs[p.id] ?? []).some((t) => t.terminal === terminal)) now.current.pick(p.id, terminal)
       }),

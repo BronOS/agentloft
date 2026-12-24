@@ -2,7 +2,7 @@
 // other people, who watch. Removing is always here. A client that removes itself is signed out: its connection ends,
 // which is the success.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, bridge } from '@agentloft/sdk/bridge.ts'
 import type { DeviceInfo, GuestInfo, InviteInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useState } from 'react'
 import { useApp, why } from '../context.ts'
@@ -49,7 +49,7 @@ function ClientRow({ d, me, computer }: { d: DeviceInfo; me: string | null; comp
         // Removing this browser ends its own connection before the answer arrives: that is the sign-out.
         if (!self) toast(why(e), { error: true })
       })
-  const seen = self ? (bridge ? 'this app' : 'this browser') : local ? 'its desktop app and its terminal' : d.online ? 'connected now' : `last seen ${when(d.lastSeen)}`
+  const seen = self ? (appWindow ? 'this app' : 'this browser') : local ? 'its desktop app and its terminal' : d.online ? 'connected now' : `last seen ${when(d.lastSeen)}`
   return (
     <div className="dev-row">
       <span className="picon sm">

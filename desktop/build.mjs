@@ -1,4 +1,4 @@
-// Builds the app into dist/: main and the two preloads bundled to CommonJS (Electron loads a sandboxed preload only
+// Builds the app into dist/: main and the three preloads bundled to CommonJS (Electron loads a sandboxed preload only
 // as one script), and the first-run page with the design system's stylesheet, theme and fonts beside it.
 
 import { build } from 'esbuild'
@@ -15,7 +15,8 @@ await rm(out, { recursive: true, force: true })
 const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], logLevel: 'warning', legalComments: 'none' }
 await Promise.all([
   build({ ...common, entryPoints: [join(here, 'src/main/main.ts')], outfile: join(out, 'main.cjs') }),
-  build({ ...common, entryPoints: [join(here, 'src/preload/preload.ts')], outfile: join(out, 'preload.cjs') }),
+  build({ ...common, entryPoints: [join(here, 'src/preload/preload.ts')], outfile: join(out, 'preload.cjs'), define: { REMOTE: 'false' } }),
+  build({ ...common, entryPoints: [join(here, 'src/preload/remote.ts')], outfile: join(out, 'remote-preload.cjs'), define: { REMOTE: 'true' } }),
   build({ ...common, entryPoints: [join(here, 'src/preload/first-run.ts')], outfile: join(out, 'first-run-preload.cjs') }),
 ])
 

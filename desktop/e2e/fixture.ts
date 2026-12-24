@@ -164,7 +164,7 @@ export async function answerDialogs(app: ElectronApplication, answer: 'yes' | 'n
       const o = args.at(-1) as { buttons: string[]; cancelId: number; defaultId: number }
       g.asked!.push(o)
       if (a === 'throw') throw new Error('the dialog crashed')
-      const yes = o.buttons.findIndex((b) => ['Allow', 'Stop and quit', 'Start at login'].includes(b))
+      const yes = o.buttons.findIndex((b) => ['Allow', 'Stop and quit', 'Start at login', 'Remove'].includes(b))
       return { response: a === 'yes' ? yes : o.cancelId, checkboxChecked: false }
     }) as typeof dialog.showMessageBox
   }, answer)

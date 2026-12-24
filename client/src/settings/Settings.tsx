@@ -1,7 +1,7 @@
 // Settings, in two named parts: what is this browser's or this app's own, and what is the daemon's, under its
 // computer's name (docs/design/017-remote §0). A menu of pages on the left, search across every setting on top, Back to the project (Esc).
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
@@ -17,6 +17,7 @@ import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
 import { Keyboard } from './Keyboard.tsx'
 import { Network } from './Network.tsx'
+import { Daemons } from './Daemons.tsx'
 import { atStart, computerName, useNetwork } from './network.ts'
 import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
@@ -30,6 +31,18 @@ type SettingsPage = { id: string; label: string; icon: IconName; render: (a: Pag
 
 /** What a person sees and types with: this browser's or this app's own. */
 export const CLIENT_PAGES: SettingsPage[] = [
+  // Only the app keeps a list of daemons: a browser's is its bookmarks.
+  ...(appWindow?.daemons
+    ? [
+        {
+          id: 'daemons',
+          label: 'Daemons',
+          icon: 'server' as const,
+          render: () => <Daemons />,
+          finds: ['Connect to another daemon', 'Other computers', 'Install the daemon on this computer'],
+        },
+      ]
+    : []),
   {
     id: 'appearance',
     label: 'Appearance',
@@ -116,7 +129,7 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
   const search = useRef<HTMLInputElement>(null)
   const [network] = useNetwork()
   const computer = computerName(network)
-  const client = bridge ? 'this app' : 'this browser'
+  const client = appWindow ? 'this app' : 'this browser'
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return []

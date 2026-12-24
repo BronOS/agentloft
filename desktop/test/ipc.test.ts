@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, approveOf, argsOf, folderDialog, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
+import { allowed, approveOf, argsOf, FIRST_RUN_VERBS, REMOTE_VERBS, folderDialog, originOf, serve, VERBS, type Sender } from '../src/main/ipc.ts'
 
 const ORIGIN = 'http://localhost:7433'
 const page = (over: Partial<Sender> = {}): Sender => ({ top: true, url: `${ORIGIN}/p/p1`, kind: 'project', ...over })
@@ -131,7 +131,7 @@ test('serve refuses before the handler runs', async () => {
   let ran = 0
   const h = Object.fromEntries(VERBS.map((v) => [v, async () => (ran++, v)]))
   let s: Sender | null = page()
-  serve(ipc as never, () => s, () => ORIGIN, h as never, { start: async () => void ran++ })
+  serve(ipc as never, () => s, () => ORIGIN, h as never, Object.fromEntries(FIRST_RUN_VERBS.map((v) => [v, async () => void ran++])) as never)
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!({}, ...a)
   assert.equal(await call('agentloft:ticket'), 'ticket')
   await assert.rejects(call('agentloft:ticket', 'x'), /refused/)
@@ -144,4 +144,17 @@ test('serve refuses before the handler runs', async () => {
 test('the folder picker says what the folder is for, in the system dialog’s own words', () => {
   assert.deepEqual(folderDialog('plugin'), { title: 'Add a plugin from a folder', buttonLabel: 'Choose' })
   assert.deepEqual(folderDialog('project'), { title: 'Open a project', buttonLabel: 'Open' })
+})
+
+test('a window on another computer gets the smaller bridge, at its own origin only', () => {
+  const far = (over: Partial<Sender> = {}): Sender => ({ top: true, url: 'https://example.com/p/p1', kind: 'project', remote: 'https://example.com', ...over })
+  for (const v of VERBS) assert.equal(allowed(far(), 'project', ORIGIN, v), REMOTE_VERBS.includes(v), v)
+  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
+  assert.ok(!allowed(far(), 'project', ORIGIN), 'no verb named')
+  for (const url of ['https://example.com:8443/', 'http://example.com/', 'https://u:p@example.com/', `${ORIGIN}/p/p1`]) assert.ok(!allowed(far({ url }), 'project', ORIGIN, 'windows'), url)
+  assert.ok(!allowed(far({ top: false }), 'project', ORIGIN, 'windows'), 'an iframe')
+  const away = far({ url: 'agentloft-app://first-run/away.html' })
+  for (const v of VERBS) assert.equal(allowed(away, 'project', ORIGIN, v), v === 'appPage', `away: ${v}`)
+  assert.ok(!allowed(page(), 'project', ORIGIN, 'report'), 'a window here has nothing to report')
+  assert.ok(!allowed(page({ url: 'https://example.com/' }), 'project', ORIGIN, 'windows'), 'a local window that went elsewhere')
 })

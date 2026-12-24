@@ -29,7 +29,7 @@ test('nothing happens without a click', async () => {
   }
 })
 
-test('two pages, two bridges: the first-run page gets its two verbs only', async () => {
+test('two pages, two bridges: the app’s own page gets its few verbs only', async () => {
   const sb = sandbox()
   const app = await launch(sb)
   try {
@@ -40,7 +40,7 @@ test('two pages, two bridges: the first-run page gets its two verbs only', async
       node: typeof (window as { require?: unknown }).require,
       process: typeof (window as { process?: unknown }).process,
     }))
-    expect(seen).toEqual({ firstRun: ['onProgress', 'platform', 'start', 'throwaway'], project: 'undefined', node: 'undefined', process: 'undefined' })
+    expect(seen).toEqual({ firstRun: ['close', 'connect', 'daemons', 'forgetDaemon', 'onDaemons', 'onProgress', 'openDaemon', 'platform', 'start', 'throwaway'], project: 'undefined', node: 'undefined', process: 'undefined' })
     // A bad argument is refused by main before anything runs.
     const bad = await page.evaluate(() =>
       (window as unknown as { agentloftFirstRun: { start(h: unknown): Promise<void> } }).agentloftFirstRun.start('service').then(

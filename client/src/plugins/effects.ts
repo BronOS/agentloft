@@ -2,7 +2,7 @@
 // once; otherwise the frame asks with one click ("Reviewer wants to open example.com" [Open]). A page never opens
 // anything else: only web and mail links, and the client checks that itself.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { copyText } from '../ui/kit.tsx'
 import type { EffectAct } from './channel.ts'
 
@@ -14,7 +14,7 @@ export interface EffectDeps {
 
 export const systemEffects: EffectDeps = {
   openLink: async (url) => {
-    if (bridge) return bridge.openLink(url)
+    if (appWindow) return appWindow.openLink(url)
     open(url, '_blank', 'noopener,noreferrer')
   },
   copy: copyText,

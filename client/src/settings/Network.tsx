@@ -5,18 +5,19 @@
 // Only the daemon's own computer changes them: the desktop app there asks with the system's dialog; anywhere else the
 // same form is checked, and Save ends with the command to run there (§3).
 
-import { bridge as appBridge, type Bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, bridge as appBridge, type AppWindow, type Bridge } from '@agentloft/sdk/bridge.ts'
 import type { NetworkField, NetworkInfo, NetworkSettings } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { toast } from '../ui/toast.tsx'
 import { when } from './Access.tsx'
+import { useDaemons } from './daemons.ts'
 import { AddressField } from './AddressField.tsx'
 import { CommandDialog } from './Command.tsx'
 import { computerName, onThisComputer, useNetwork } from './network.ts'
 import './network.css'
-import { Head } from './parts.tsx'
+import { Head, Row } from './parts.tsx'
 
 type Form = { listen: string; port: string; allow: string; publicUrl: string }
 const FIELDS: readonly NetworkField[] = ['listen', 'port', 'allow', 'publicUrl']
@@ -42,7 +43,9 @@ function linksFor(f: Form, info: NetworkInfo): string {
   return f.listen === '0.0.0.0' ? 'this computer’s address' : `http://${at(f.listen, f.port)}`
 }
 
-export function Network({ app = appBridge }: { app?: Bridge | null }) {
+export function Network({ app = appBridge, win = appWindow }: { app?: Bridge | null; win?: AppWindow | null }) {
+  // In the app, on another computer's daemon: whether this one has a daemon of its own.
+  const none = useDaemons(win)?.some((d) => d.id === 'here' && d.state === 'none') ?? false
   const { session, model } = useApp()
   const [info, setInfo] = useNetwork()
   const id = useId()
@@ -212,6 +215,15 @@ export function Network({ app = appBridge }: { app?: Bridge | null }) {
           </button>
         </div>
       </form>
+      {none ? (
+        <div className="al-set-card none-here">
+          <Row label="No daemon on this computer" help="Install it to run terminals and agents here too.">
+            <button type="button" onClick={() => void win?.appPage?.('install').catch((e: unknown) => toast(why(e), { error: true }))}>
+              Install…
+            </button>
+          </Row>
+        </div>
+      ) : null}
       {command !== null ? (
         <CommandDialog title={onThisComputer() ? 'Finish in a terminal' : `Finish on ${computer}`} command={command} onClose={() => setCommand(null)}>
           {onThisComputer()

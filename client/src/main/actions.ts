@@ -1,7 +1,7 @@
 // Every call to the daemon the main window makes, and what the person is told about it: a refusal becomes a sentence
 // here ("A group holds 16 tabs at most."), so no part of the window words one itself.
 
-import { bridge, type Bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
@@ -398,7 +398,7 @@ export async function openOwn(
   to: { project: ProjectId; terminal?: number },
   here: ProjectId | null,
   show: () => void,
-  b: Bridge | null = bridge,
+  b: AppWindow | null = appWindow,
 ): Promise<void> {
   if (!b || to.project === here) return show()
   if (here === null && !(await b.windows()).some((w) => !w.here && w.project === to.project)) return show()
@@ -407,6 +407,6 @@ export async function openOwn(
 
 /** "Open in a new window": one more window onto the project, beside this one; in a browser, a new tab at its address. */
 export function projectWindow(id: ProjectId): void {
-  if (bridge) void bridge.openWindow(id)
+  if (appWindow) void appWindow.openWindow(id)
   else open(routePath({ page: 'main', project: id }), '_blank', 'noopener')
 }

@@ -35,3 +35,10 @@
 /* A new client, until the person has seen it: in the corner, over whatever the window shows. */
 .new-clients { position: fixed; inset-block-end: 16px; inset-inline-end: 16px; z-index: 45; inline-size: min(360px, calc(100vw - 32px)); display: grid; gap: 8px; }
 .new-clients .al-notice { background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
+
+/* Settings › Daemons, and the row under another computer's Network page. */
+.daemons { margin: 0; padding: 0; list-style: none; }
+.daemons .dev-row > svg.al-i { color: var(--al-fg-muted); }
+.daemons .t small { overflow-wrap: anywhere; }
+.daemons-foot { display: flex; justify-content: flex-end; margin-block-start: 12px; }
+.none-here { margin-block-start: 18px; }

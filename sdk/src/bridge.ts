@@ -5,23 +5,48 @@ import type { ClientSettings } from './client-settings.ts'
 import type { CommandId } from './commands.ts'
 import type { Approve, ProjectId } from './protocol.gen.ts'
 
-/** A window of the desktop app, and which project it shows; `here`: the window asking. */
 /** The session the Browser's pages have in the desktop app, apart from the window's: agentloft's sign-in is not in
  * it. */
 export const BROWSER_PARTITION = 'persist:browser'
 
+/** A window of the desktop app, and which project it shows; `here`: the window asking. */
 export interface OpenWindow {
   window: number
   project: ProjectId | null
   here: boolean
 }
 
-export interface Bridge {
+/** A daemon the app connects to. */
+export interface DaemonRow {
+  /** `here`: this computer's own; else its origin. */
+  id: string
+  name: string
+  url: string
+  /** `none`: this computer has no daemon. `notAllowed`: this app was removed from it. */
+  state: 'answering' | 'away' | 'notAllowed' | 'none'
+  /** How many of its tabs need the person. */
+  needs: number
+  projects: number
+  /** The window asking is one of its. */
+  current: boolean
+  /** Its version beside the app's, when they differ. */
+  version: 'older' | 'newer' | null
+}
+
+/** What a page of another computer's daemon tells the app: main holds no key of its own there. */
+export type DaemonReport =
+  | { kind: 'here'; computer: string; needs: number; projects: number; protocol: number; newClients: { id: string; name: string }[] }
+  /** The page is up, and its connection to the daemon is not. */
+  | { kind: 'away' }
+  | { kind: 'notAllowed' }
+  | { kind: 'linkFailed'; reason: 'spent' | 'missing' | 'limited' | 'refused' | 'unreachable' }
+
+/** The app's own pages: connect to another daemon, install one here, the list of them. */
+export type AppPage = 'connect' | 'install' | 'daemons'
+
+/** What every window of the app has, whichever computer its daemon is on. */
+export interface AppWindow {
   platform: 'mac' | 'linux'
-  /** A one-time window ticket to sign in with; asked for every connection, never stored. */
-  ticket(): Promise<string>
-  /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
-  confirmWiden(what: Approve): Promise<string | null>
   /** Opens a web or mail link in the system's browser or mail program; only during a click or a key press (a mail
    * link loses its query). */
   openLink(url: string): Promise<void>
@@ -30,6 +55,7 @@ export interface Bridge {
   openProject(id: ProjectId, terminal?: number): Promise<void>
   /** Opens one more window onto the project, beside any it has already ("Open in a new window"). */
   openWindow(id: ProjectId): Promise<void>
+  /** The windows on this window's daemon. */
   windows(): Promise<OpenWindow[]>
   onWindows(cb: (w: OpenWindow[]) => void): () => void
   /** Another window opened one of this window's project's tabs here: the page shows it. */
@@ -39,13 +65,6 @@ export interface Bridge {
   quit(): Promise<void>
   /** A command chosen in the app's menu. */
   onCommand(cb: (id: CommandId) => void): () => void
-  /** Whether the app starts at login; `foreign`: a login item the app did not make, left alone. */
-  loginItem(): Promise<'on' | 'off' | 'foreign'>
-  /** Turning it on asks with a system dialog first; `denied`: the person said no. */
-  setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
-  /** The system's folder picker, titled for what the folder is for: a plugin to add from this computer, or a project
-   * to open. The folder chosen, or null. */
-  chooseFolder(purpose: 'plugin' | 'project'): Promise<string | null>
   /** The window's last mouse press, in the page's pixels, if it was a moment ago: a press inside a frame from another
    * origin never reaches the page, so the page asks main, which sees it first. */
   lastPress(): Promise<{ x: number; y: number } | null>
@@ -59,6 +78,46 @@ export interface Bridge {
   /** Each good field is taken; a bad one leaves what was there. */
   setClientSettings?(change: Partial<ClientSettings>): Promise<void>
   onClientSettings?(cb: (s: ClientSettings) => void): () => void
+  /** The daemons this app connects to, this computer's first. An app older than the page has not this part. */
+  daemons?(): Promise<DaemonRow[]>
+  onDaemons?(cb: (rows: DaemonRow[]) => void): () => void
+  /** Brings a window on that daemon to the front, or opens its last project; only during a click or a key press, as
+   * the two below. */
+  openDaemon?(id: string): Promise<void>
+  /** Forgets that daemon here, after the system's own question. */
+  forgetDaemon?(id: string): Promise<void>
+  /** Opens a page of the app's own, which alone connects and installs. */
+  appPage?(page: AppPage): Promise<void>
 }
 
-export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null
+/** What only a window on another computer's daemon has. */
+export interface RemoteWindow extends AppWindow {
+  report(r: DaemonReport): Promise<void>
+  /** The app forgets this daemon: the page gives up its access there. */
+  onLeave(cb: () => void): () => void
+}
+
+/** The whole bridge: a window on this computer's own daemon. */
+export interface Bridge extends AppWindow {
+  /** A one-time window ticket to sign in with; asked for every connection, never stored. */
+  ticket(): Promise<string>
+  /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
+  confirmWiden(what: Approve): Promise<string | null>
+  /** Whether the app starts at login; `foreign`: a login item the app did not make, left alone. */
+  loginItem(): Promise<'on' | 'off' | 'foreign'>
+  /** Turning it on asks with a system dialog first; `denied`: the person said no. */
+  setLoginItem(on: boolean): Promise<'on' | 'off' | 'foreign' | 'denied'>
+  /** The system's folder picker, titled for what the folder is for: a plugin to add from this computer, or a project
+   * to open. The folder chosen, or null. */
+  chooseFolder(purpose: 'plugin' | 'project'): Promise<string | null>
+}
+
+/** Any window of the app; `null` in a browser. */
+export const appWindow: AppWindow | null = (globalThis as { agentloft?: AppWindow }).agentloft ?? null
+
+/** The whole bridge, in a window on this computer's own daemon; `null` in a browser, and in a window on another
+ * computer's daemon: this computer's folders, approvals and login item are not that page's business. */
+export const bridge: Bridge | null = appWindow && 'ticket' in appWindow ? (appWindow as Bridge) : null
+
+/** A window on another computer's daemon; `null` anywhere else. */
+export const remoteWindow: RemoteWindow | null = appWindow && 'report' in appWindow ? (appWindow as RemoteWindow) : null

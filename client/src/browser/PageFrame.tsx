@@ -4,7 +4,7 @@
 // A browser shows it in a sandboxed frame, which keeps its own origin and can never move this window. The desktop app
 // shows it in a `<webview>`, vetted by the app's main process (ADR 0042), which also shows sites that refuse frames.
 
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, bridge } from '@agentloft/sdk/bridge.ts'
 import type { PageId, PageInfo, PageLoad, PagePlace } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
@@ -112,7 +112,8 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
       if (area.current?.contains(f) && ++grabs >= 2) setPaused(loads)
     })
   }, [loads])
-  // A browser never frames a plain http page in an https one.
+  // Only a window on this computer's own daemon has the `<webview>`; one on another shows a page as a browser does,
+  // and a browser never frames a plain http page in an https one.
   const mixed = !bridge && location.protocol === 'https:' && load?.kind === 'url' && load.url.startsWith('http:')
   const isPaused = paused === loads && load?.kind === 'url'
   const report = useCallback(
@@ -145,7 +146,7 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
     if (load?.kind !== 'url') return
     // A site's own address as it is now; a file's only the daemon knows.
     const url = kind === 'file' ? load.url : p.address
-    if (bridge) void bridge.openLink(url).catch(fail)
+    if (appWindow) void appWindow.openLink(url).catch(fail)
     else window.open(url, '_blank', 'noopener')
   }
   const allow = async (folder: string) => {
@@ -237,7 +238,7 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
         if (mixed)
           return (
             <div className="say">
-              <Notice title={`${name} can’t be shown in this window`} actions={[{ label: 'Open in a new tab', primary: true, onClick: outside }]}>
+              <Notice title={`${name} can’t be shown in this window`} actions={[{ label: appWindow ? 'Open in the browser' : 'Open in a new tab', primary: true, onClick: outside }]}>
                 It is a plain http site, and a browser shows none inside an https page.
               </Notice>
             </div>

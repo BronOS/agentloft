@@ -21,6 +21,9 @@
 .proj:disabled { opacity: 1; cursor: default; }
 .proj .pd { width: 10px; height: 10px; border-radius: 3px; }
 .proj .name { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A window on another computer: that computer's name, then the project's. */
+.proj .computer { display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 8px; border-inline-end: 1px solid var(--al-border-strong); font-weight: 500; color: var(--al-fg-muted); }
+.proj .computer svg.al-i { width: 14px; height: 14px; }
 .proj > svg.al-i { width: 14px; height: 14px; color: var(--al-fg-subtle); }
 /* Another project needs the person: a ▲ and a count on the dropdown, so it is never silent. */
 .proj .elsewhere { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-muted); }
