@@ -24,6 +24,11 @@ Try again.
 Repeating the end-to-end tests under load found one more: the answer to the page's call overtook the last step, so the
 logout notice was not shown. The end now travels with the steps.
 
+A second review, of the `sudo` password (the same model), made 6 findings; 5 were taken: an install's messages are believed
+only once the whole package is sent, the password stays out of a shell's trace and of what an exported name would leak, a
+very long paste no longer locks the page, a domain's user names work, and a failure of the setting itself is not called a
+wrong password. Left: a connection that drops just as the setting is made may show the command once more, needlessly.
+
 ## What was checked
 
 - **On virtual machines** with the official images, an ordinary account without `sudo`, the package of

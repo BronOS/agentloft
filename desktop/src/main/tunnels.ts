@@ -226,6 +226,9 @@ export function tunnels(d: TunnelDeps) {
     let sent = false
     /** The server has all of the package. */
     let whole = false
+    /** The app has handed over all of it. */
+    let given = false
+    let asking = false
     let dir = ''
     let done: (r: Up | Wrong) => void = () => {}
     let ended: () => void = () => {}
@@ -283,11 +286,14 @@ export function tunnels(d: TunnelDeps) {
         to.write(`${p.size} ${p.sha256}\n`)
         const file = createReadStream(p.path)
         let n = 0
+        let read = 0
         file.on('error', () => giveUp({ ...installWrong('copy', 'The package on this computer could not be read.', spec) }))
         gone.signal.addEventListener('abort', () => file.destroy())
         file.on('data', (part) => {
           // The next part once `ssh` has taken this one, so what is counted has left.
           file.pause()
+          read += part.length
+          given = read >= p.size
           to.write(part, () => {
             n += part.length
             stall()
@@ -297,8 +303,11 @@ export function tunnels(d: TunnelDeps) {
         })
       }
       const sudo = async (user: string, again: boolean, to: NodeJS.WritableStream) => {
+        if (asking) return
+        asking = true
         clearTimeout(slow)
         const typed = (await o.installer?.sudo(user, again, gone.signal)) ?? ''
+        asking = false
         if (stopped) return
         // One line, whatever was typed: the rest would answer the next question.
         to.write(`${typed.split(/[\r\n]/)[0]}\n`)
@@ -377,7 +386,7 @@ export function tunnels(d: TunnelDeps) {
             if (told?.kind === 'bare' && !bare) void install(told.bare, c.stdin!)
             if (!sent || !told) continue
             if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
-            if (told.kind === 'copied') {
+            if (told.kind === 'copied' && given) {
               whole = true
               o.installer?.copied()
               wait(d.installMs ?? INSTALL_MS)

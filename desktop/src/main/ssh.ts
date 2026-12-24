@@ -95,6 +95,8 @@ const NEEDS = 1
 export function remoteCommand(link: boolean): string {
   const end = `tunnel --needs ${NEEDS}${link ? ' --link' : ''}`
   const script = [
+    // Nothing of a password in a trace, or in the environment of what runs here, whatever the login set.
+    'set +a +x; unset p',
     'D="${XDG_DATA_HOME:-$HOME/.local/share}/agentloft"; S=missing',
     'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"',
     `for a in "$D/bin/aloft" "$HOME/Library/Application Support/agentloft/bin/aloft" "$(command -v aloft)" "$HOME/.local/bin/aloft" /usr/local/bin/aloft /opt/homebrew/bin/aloft; do if [ -x "$a" ]; then "$a" ${end}; c=$?; [ $c = 2 ] || exit $c; S=old; break; fi; done`,
@@ -115,7 +117,7 @@ export function remoteCommand(link: boolean): string {
     'U=$(id -un); k() { loginctl show-user "$U" -p Linger 2>/dev/null; }; loginctl enable-linger >/dev/null 2>&1',
     '[ "$(k)" = Linger=yes ] || sudo -n loginctl enable-linger "$U" </dev/null >/dev/null 2>&1',
     // Or with the password the person types, a line for each try; an empty line is a no. It is never an argument.
-    'Q=ask; until [ "$(k)" = Linger=yes ]; do command -v sudo >/dev/null || break; echo "aloftTunnel sudo $Q $U"; IFS= read -r p || exit 1; [ -n "$p" ] || break; E=$({ printf %s "$p"; echo; } | LC_ALL=C sudo -k -S -p "" loginctl enable-linger "$U" 2>&1); p=; case "$E" in *sudoers*|*"not allowed"*|*"may not"*|*afraid*|*" tty"*) break ;; esac; Q=again; done',
+    'Q=ask; until [ "$(k)" = Linger=yes ]; do command -v sudo >/dev/null || break; echo "aloftTunnel sudo $Q $U"; IFS= read -r p || exit 1; [ -n "$p" ] || break; E=$({ printf %s "$p"; echo; } | LC_ALL=C sudo -k -S -p "" loginctl enable-linger "$U" 2>&1) && break; p=; case "$E" in *linger*|*sudoers*|*"not allowed"*|*"may not"*|*afraid*|*" tty"*) break ;; esac; Q=again; done',
     'echo "aloftTunnel stays $(k) $U"',
     `x; "$a" ${end}`,
   ]
@@ -142,16 +144,19 @@ export function readTold(line: string): Told | null {
   const b = /^aloftTunnel (missing|old) (\S+) (\S+) (?:none|glibc (\d+)\.(\d+)\S*) (systemd|none)$/.exec(l)
   if (b) return { kind: 'bare', bare: { old: b[1] === 'old', system: b[2]!, machine: b[3]!, glibc: b[4] ? [Number(b[4]), Number(b[5])] : null, systemd: b[6] === 'systemd' } }
   if (l === 'aloftTunnel copied') return { kind: 'copied' }
-  const q = /^aloftTunnel sudo (ask|again) ([\w.][\w.-]*)$/.exec(l)
-  if (q) return { kind: 'sudo', again: q[1] === 'again', user: q[2]! }
-  const s = /^aloftTunnel stays (?:Linger=(\w+))? ?(\S*)$/.exec(l)
-  if (s) return { kind: 'stays', stays: s[1] === 'yes', user: /^[\w.][\w.-]*$/.test(s[2]!) ? s[2]! : '' }
+  const q = /^aloftTunnel sudo (ask|again) (.*)$/.exec(l)
+  if (q) return { kind: 'sudo', again: q[1] === 'again', user: plain(q[2]!) }
+  const s = /^aloftTunnel stays (?:Linger=(\w+))? ?(.*)$/.exec(l)
+  if (s) return { kind: 'stays', stays: s[1] === 'yes', user: plain(s[2]!) }
   const f = /^aloftTunnel failed (copy|sum|install) ?(.*)$/.exec(l)
   return f ? { kind: 'failed', at: f[1] as 'copy', why: plain(f[2]!).replace(/^aloft: /, '') } : null
 }
 
 /** The oldest C library a release runs with (scripts/build-release). */
 const GLIBC = [2, 28] as const
+
+/** The user's name for a command that is shown, to be copied: one a shell could read otherwise is left to the shell. */
+export const nameIn = (user: string): string => (/^[\w.][\w.@+-]*$/.test(user) ? user : '"$USER"')
 
 /** Which package a server needs, or why there is none for it. */
 export function platformOf(b: Bare, spec: SshSpec): Platform | Wrong {
