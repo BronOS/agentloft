@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Network and devices — agentloft</title>
+<title>Daemon and access — agentloft</title>
 <script src="../system/themes.js"></script>
 <link rel="stylesheet" href="../system/al.css">
 <link rel="stylesheet" href="../shared/review.css">
 <style>
-/* Settings › Devices and guests once agentloft can be reached from elsewhere, and what each device sees.
+/* Settings › Access once agentloft can be reached from elsewhere, and what each device sees.
    The list on the left is the reviewer's, not the app's. */
 body { overflow: hidden; }
 .wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 236px minmax(0, 1fr); }
@@ -28,6 +28,8 @@ body { overflow: hidden; }
 .dev-row .t b { overflow-wrap: anywhere; }
 .dev-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .dev-row > svg { flex: none; width: 18px; height: 18px; color: var(--al-fg-subtle); }
+
+.shead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 8px; } .shead h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; } .shead p { margin: 2px 0 0; color: var(--al-fg-subtle); font-size: var(--al-text-s); } .shead button { flex: none; }
 .in { padding: 12px 14px; }
 .top { margin-bottom: 18px; }
 .form { display: grid; gap: 16px; }
@@ -91,7 +93,7 @@ body { overflow: hidden; }
 <script src="../shared/kit.js"></script>
 <script>
 const { h, icon, notice, toast, dialog, reviewStrip } = UI
-document.getElementById('review').replaceWith(reviewStrip({ page: 'Network and devices', note: 'Pick a state on the left. The buttons work too.' }))
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Daemon and access', note: 'Pick a state on the left. The buttons work too.' }))
 const go = (id) => { location.hash = id }
 const HOME = 'studio', SRV = 'my-server', URL_ = 'https://example.com', LAN = '10.0.0.24'
 const btn = (l, onclick, cls = '', more = {}) => h('button', { type: 'button', class: cls, onclick, ...more }, l)
@@ -154,16 +156,17 @@ const netPage = (form, { away, local } = {}) => h('div', { class: 'content' },
   h('div', { class: 'phead' }, h('h1', {}, `Daemon on ${away ? SRV : HOME}`), h('div', { class: 'sub' }, 'The background program that runs your terminals and agents. Set where it listens, and the URL its links use.')),
   h('div', { class: 'al-set-card' }, form),
   local ? h('div', { class: 'al-set-card', style: { marginTop: '18px' } }, row('window', 'No daemon on this computer', 'Install it to run terminals and agents here too.', btn('Install…', () => go('install'), 'al-small'))) : null)
+const section = (title, desc, action, ...kids) => h('section', { class: 'al-set-group', 'aria-label': title }, h('div', { class: 'shead' }, h('div', {}, h('h2', {}, title), h('p', {}, desc)), action), h('div', { class: 'al-set-card' }, kids))
+const out = (what, label = 'Sign out') => btn(label, (e) => { e.target.closest('.dev-row').remove(); toast(what) }, 'al-small al-danger')
 const page = ({ top, away, off } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
-  h('div', { class: 'phead' }, h('h1', {}, 'Devices and guests'), h('div', { class: 'sub' }, `Who can reach agentloft on ${away ? SRV : HOME}. Any of your devices can remove access.`)),
-  group('Your devices', `Each can do everything you can on ${away ? SRV : HOME}.`,
-    away ? row('server', `A terminal on ${SRV}`, 'you, signed in there', h('small', {}, 'Always has access')) : row('window', `The desktop app on ${HOME}`, 'where this agentloft runs', h('small', {}, 'Always has access')),
-    away ? row('window', `The desktop app on ${HOME}`, 'this app, connected now · paired 2026-12-23', btn('Sign out', () => go('conns'), 'al-small al-danger')) : null,
-    off ? null : row('phone', 'Safari on iPhone', 'connected now, from elsewhere · paired 2026-12-23', [btn('Disconnect', () => toast('Disconnected. It stays paired.'), 'al-small'), btn('Remove', () => toast('Removed: it is signed out'), 'al-small al-danger')]),
-    away ? null : row('window', 'Firefox on Linux', `seen Dec 21, on ${HOME}`+' · paired 2026-12-18', btn('Remove', () => toast('Removed'), 'al-small al-danger')),
-    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Add a device'), h('small', {}, away ? `Done on ${SRV} itself.` : 'A phone or another computer of yours.')), btn('Add…', () => go(away ? 'awayadd' : 'add'), 'al-primary al-small'))),
-  group('Guests in harbor-api', 'A guest sees one project’s shared tabs, and watches only.',
-    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Invite a guest'), h('small', {}, 'A link for one person, once, that expires.')), btn('Invite…', () => go('share'), 'al-primary al-small'))))
+  h('div', { class: 'phead' }, h('h1', {}, 'Access'), h('div', { class: 'sub' }, `Who is signed in to the daemon on ${away ? SRV : HOME}.`)),
+  section('Signed in as you', 'These browsers and apps can do everything you can.', btn('Create sign-in link…', () => go(away ? 'awayadd' : 'add')),
+    away ? null : row('window', `Desktop app on ${HOME}`, 'this app', h('small', {}, 'Always signed in')),
+    away ? row('window', `Desktop app on ${HOME}`, 'this app', out('Signed out')) : null,
+    off ? null : row('phone', 'Safari on iPhone', 'connected now', out('Safari on iPhone is signed out')),
+    away ? null : row('window', 'Firefox on Linux', 'last seen Dec 21', out('Firefox on Linux is signed out'))),
+  section('Guests of harbor-api', 'Other people. They watch the tabs you share, and nothing else.', btn('Invite a guest…', () => go('share')),
+    off ? h('div', { class: 'dev-row' }, h('small', {}, 'No guests.')) : row('users', 'Sam', 'watching now · webhooks, api docs', out('Sam is out', 'Remove'))))
 
 const simple = (title, body, foot, wide = 520) => { const d = dialog({ id: `d${++n}`, title, wide, body: h('div', { class: 'form' }, body), foot: foot || [btn('Done', () => d.close())] }); return d }
 function qr() {
@@ -175,9 +178,9 @@ function qr() {
 }
 const linkBox = (v) => h('div', { class: 'link' }, h('input', { class: 'mono', readonly: true, value: v, 'aria-label': 'Link' }), btn('Copy', () => toast('Copied'), 'al-primary'))
 const onlyHere = () => notice({ tone: 'info', title: `This link works on ${HOME} only`, text: 'The daemon listens on localhost, and has no public URL.', actions: [{ label: 'Settings › Daemon', onclick: () => go('off') }] })
-const add = (local) => simple('Add a device', [
-  h('p', { style: { margin: 0 } }, `For a phone or computer of your own: it can do everything you can on ${HOME}. For anyone else, invite a guest.`),
-  h('div', { class: 'pairing' }, qr(), h('div', {}, h('p', {}, 'Scan this with the phone, or open the link on the other computer: in a browser, or in its desktop app.'), linkBox(`${local ? 'http://localhost:7433' : URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15.'))),
+const add = (local) => simple('Create a sign-in link', [
+  h('p', { style: { margin: 0 } }, 'Open this link in a browser, or paste it into the desktop app, to sign in there as you.'),
+  h('div', { class: 'pairing' }, qr(), h('div', {}, linkBox(`${local ? 'http://localhost:7433' : URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15. On a phone, scan the code.'), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Keep it to yourself. For another person, invite a guest.'))),
   local ? onlyHere() : null])
 const share = (local) => simple('Share harbor-api', [
   notice({ tone: 'ok', title: 'Link for Sam', text: 'Works once, until 13:05. Watch only: webhooks, api docs. It is shown only now: copy it before you close this.' }),
@@ -195,7 +198,7 @@ const first = () => mid(h('h1', {}, 'Welcome to agentloft'), h('p', {}, 'Your te
     h('div', { class: 'ends' }, h('button', { type: 'submit', class: 'al-primary' }, 'Continue'))))
 function connect(err) {
   const box = h('input', { id: 'lk', class: 'mono', value: err ? URL_ : '', placeholder: `${URL_}/open#…`, autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'lk-h', ...(err ? { 'aria-invalid': 'true' } : {}) })
-  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'In a terminal on that computer, run this. It prints a link that works once.'), cmd('aloft remote add-device'),
+  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'In a terminal on that computer, run this. It prints a link that works once.'), cmd('aloft link'),
     h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(/#./.test(box.value) ? 'winfar' : 'nolink') } },
       h('div', { class: 'al-field' }, h('label', { for: 'lk' }, 'Link'), box, err ? h('span', { class: 'err' }, 'This is only the address. Signing in needs the whole link, with the part after #.') : null, h('span', { class: 'al-help', id: 'lk-h' }, 'After this, the app stays signed in.')),
       h('div', { class: 'ends' }, btn('Back', () => go('first')), h('button', { type: 'submit', class: 'al-primary' }, 'Connect'))))
@@ -222,9 +225,9 @@ const term = () => app(h('div', { class: 'tbar' }, icon('server'), `ssh ${SRV}`)
   Change this? [y/N] y
   Saved. Works: agentloft answered at ${URL_}
 
-$ aloft remote add-device
+$ aloft link
 
-  The device that opens this link can do everything you can on ${SRV}.
+  Open this link in a browser or the desktop app to sign in to ${SRV} as you.
   It works once, until 12:15.
 `, qr(), `  ${URL_}/open#q7Zk…
 `))
@@ -251,23 +254,23 @@ const STATES = {
   badproxy: ['Something is wrong', 'The proxy changes the host', () => [netPage(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') }))]],
   waiting: ['Daemon settings', 'A VPN address that is down', () => [netPage(net({ listen: '100.64.0.7' }, { state: 'Waiting for 100.64.0.7. Listening on localhost:7433 meanwhile.' }))]],
   taken: ['Something is wrong', 'The port is taken', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}:7433: another program uses it. localhost still works.` }))]],
-  devices: ['Devices and guests', 'The page', () => [page()]],
-  devoff: ['Devices and guests', '…on localhost only', () => [page({ off: true })]],
-  add: ['Devices and guests', 'Add a device', () => [page(), add()]],
-  addlocal: ['Devices and guests', '…on localhost only', () => [page({ off: true }), add(true)]],
-  added: ['Devices and guests', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
+  devices: ['Access', 'The page', () => [page()]],
+  add: ['Access', 'Create a sign-in link', () => [page(), add()]],
+  added: ['Access', 'Somebody used the link', () => [page({ top: notice({ tone: 'info', title: 'New sign-in: Safari on iPhone', text: 'At 12:06, with the link you made.', actions: [{ label: 'It’s me', primary: true, onclick: () => go('devices') }, { label: 'Sign it out', onclick: () => { go('devoff'); toast('Safari on iPhone is signed out') } }] }) })]],
   away: ['On a server', 'Its daemon, and none here', () => [netPage(net(PROXY, { away: true }), { away: true, local: true })]],
   awaysave: ['On a server', '…Save', () => [netPage(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true }), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `The daemon’s settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
-  awayadd: ['On a server', '…Add a device', () => [page({ away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
-  gone: ['Devices and guests', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],
-  share: ['Devices and guests', 'Invite a guest: the link', () => [page(), share()]],
-  sharelocal: ['Devices and guests', '…on localhost only', () => [page({ off: true }), share(true)]],
+  awayadd: ['Access', '…on a server', () => [page({ away: true }), simple('Create a sign-in link', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints the link and its QR code.`), cmd('aloft link')])]],
+  gone: ['Access', 'The phone, signed out', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Signed out'), h('p', {}, 'This browser was signed out of the daemon on studio. To come back, open a new sign-in link.')))]],
+  devoff: ['Access', 'Only this computer', () => [page({ off: true })]],
+  addlocal: ['Access', '…a link, on localhost only', () => [page({ off: true }), add(true)]],
+  share: ['Access', 'Invite a guest: the link', () => [page(), share()]],
+  sharelocal: ['Access', '…on localhost only', () => [page({ off: true }), share(true)]],
   local: ['From elsewhere', 'A localhost page', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'localhost:5173'), h('p', {}, 'This page runs on the computer where agentloft is. It cannot be shown on other devices yet.')))]]
 }
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.remove())
   const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
-  nav.replaceChildren(...['The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Devices and guests', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, s[1]))]))
+  nav.replaceChildren(...['The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, s[1]))]))
   const [view, d] = STATES[id][2]()
   document.getElementById('stage').replaceChildren(view); d?.showModal()
 }
