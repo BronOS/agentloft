@@ -175,6 +175,10 @@ test('it moves to a tab and an overlay, closes without ending, and opens again f
   await shot(page, 'tab')
   const [card, pane] = [await page.getByRole('main').boundingBox(), await room(page).boundingBox()]
   expect(pane!.width).toBeGreaterThan(card!.width - 4)
+  // The members stay a list however wide the room is: one a line.
+  const [first, second] = [await row(page, 'lead').boundingBox(), await row(page, 'tester').boundingBox()]
+  expect(second!.x).toBe(first!.x)
+  expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height)
   await expect(page).toHaveURL(new RegExp(`/r/${id}$`))
   await page.getByRole('button', { name: 'Retries: more' }).click()
   await menu(page).getByRole('menuitem', { name: 'Move to an overlay' }).click()
