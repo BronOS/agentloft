@@ -179,6 +179,10 @@ screen follows it.
   exception to "never run `claude` or `codex`": run by hand, in an ordinary terminal on the Mac and on
   Linux, never from an agentloft tab, a member's tab, a test or CI. It asks before it starts, and again before the
   step that signs Codex in through a link to `~/.codex/auth.json` (your own `codex` may need `codex login` after it).
+- `scripts/build-release --container` (after `pnpm -C client build`): the package a server or the app installs, built in an
+  old Linux (ADR 0050), into `target/dist/`; on a Mac without `--container`. `scripts/check-release <package>` starts it
+  on this system, or on another in a container. `.github/workflows/release.yml` does both for the three platforms, by
+  hand or for a `v*` tag, and publishes nothing.
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
   the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;

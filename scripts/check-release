@@ -1,0 +1,45 @@
+#!/bin/bash
+# Checks a package of scripts/build-release on this system, with nothing installed: it unpacks into a new folder, starts,
+# answers `aloft`, serves the client, takes the bundled plugins, and its Deno runs.
+#
+#   scripts/check-release <agentloft-….tar.gz>
+#
+# On other Linux systems: podman run --rm -v "$PWD:/r:ro" ubuntu:22.04 bash /r/scripts/check-release /r/target/dist/….tar.gz
+set -euo pipefail
+
+package="${1:?usage: check-release <agentloft-….tar.gz>}"
+dir="$(mktemp -d /tmp/al-rel.XXXXXX)"
+pid=""
+trap '[ -z "$pid" ] || { kill "$pid"; wait "$pid" || true; } 2>/dev/null; rm -rf "$dir"' EXIT
+fail() { echo "check-release: $1" >&2; cat "$dir/log" >&2 2>/dev/null || true; exit 1; }
+
+tar -xzf "$package" -C "$dir"
+mkdir -m 700 "$dir/data" "$dir/home"
+export AGENTLOFT_DATA_DIR="$dir/data" HOME="$dir/home"
+at="$dir/agentloft"
+
+"$at/deno" --version >/dev/null || fail "its Deno does not run"
+"$at/agentloft-daemon" --port 0 >"$dir/log" 2>&1 &
+pid=$!
+said=""
+for _ in $(seq 60); do
+  said="$("$at/aloft" tunnel </dev/null 2>/dev/null)" && [[ "$said" == *'"port":'* ]] && break
+  kill -0 "$pid" 2>/dev/null || fail "the daemon ended"
+  sleep 0.25
+done
+[[ "$said" =~ \"port\":([0-9]+) ]] || fail "the daemon does not answer: $said"
+port="${BASH_REMATCH[1]}"
+
+exec 3<>"/dev/tcp/127.0.0.1/$port"
+printf 'GET / HTTP/1.1\r\nHost: localhost:%s\r\nConnection: close\r\n\r\n' "$port" >&3
+page="$(cat <&3)"
+[[ "$page" == *'<div id="app"'* ]] || fail "it does not serve the client"
+
+# Their backends start only in an open project, which nothing here can open.
+for p in "$at"/plugins/*/; do
+  said="$("$at/aloft" plugin link "${p%/}" --yes 2>&1)" || fail "aloft plugin link $p: $said"
+done
+plugins="$("$at/aloft" plugin list 2>&1)" || fail "aloft plugin list: $plugins"
+[ "$(grep -c '[[:space:]]ok[[:space:]]' <<<"$plugins")" = 4 ] || fail "not all four plugins are good: $plugins"
+name="$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" || uname -sr)"
+echo "check-release: good on $name ($(uname -m))"
