@@ -39,6 +39,17 @@ A client reaches a daemon by a URL and is signed in by a one-time link. Everythi
 - **Both:** two connections, each with its own windows.
 - **A phone, or somebody else's computer:** the browser is the client, and its address bar is the list.
 
+**The client is what a person sees and types with; the daemon is what runs, and who may use it** (agreed 2026-12-24). A
+project lives on one daemon and has its own window, so that daemon goes on serving the window's page, and one app may
+have windows on several daemons at once. Settings follow the same line, in two named parts:
+- **This app** (or "This browser"): the daemons it connects to (the app only), appearance, keyboard. The app keeps these
+  itself and hands them to every window; a browser keeps its own.
+- **Daemon on <computer>**: network, access, projects, the New tab menu, agents, rooms, plugins, general.
+
+Today every setting is in the daemon, appearance and keyboard too: those move to the client. (The layout of Settings and
+the place of each small setting are still to be agreed with the mock-up; the sections below still say "device" where the
+mock-up now says "client".)
+
 Every screen of a daemon names the computer it is on. None says "this computer" for the daemon's, because it may not be.
 
 ## 1. The daemon's network settings
