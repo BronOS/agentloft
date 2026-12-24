@@ -213,6 +213,7 @@ bridge?.onQuestion((said) => {
   if (!said) return
   asking = said
   const { q, again } = said
+  if (q.kind === 'sudo') return askSudo(q, again)
   if (q.kind === 'install' && agreed === `${q.old} ${q.host}`) return answer('yes')
   const a = ASKS[q.kind](q)
   $('ask-title').textContent = a.title
@@ -232,6 +233,48 @@ bridge?.onQuestion((said) => {
   if (a.label) $('ask-value').focus()
   else if (q.kind === 'install' && !q.old) $('ask-yes').focus()
   else $('ask-no').focus()
+})
+
+/** After an install's steps, on their page: sudo's password, so that agentloft stays there after logout. */
+function askSudo(q, again) {
+  $('sudo-text').textContent = `${q.host} stops agentloft and your agents when you disconnect. Your sudo password there lets them keep running.`
+  $('sudo-label').textContent = `sudo password for ${q.user}`
+  $('sudo-again').textContent = again ? `${q.host} did not take this password. Try again.` : ''
+  $('sudo-again').hidden = !again
+  $('sudo-value').removeAttribute('aria-invalid')
+  if (again) $('sudo-value').setAttribute('aria-invalid', 'true')
+  sudoBusy(false)
+  $('progress-title').textContent = `One more thing on ${q.host}`
+  $('progress-back').hidden = true
+  $('sudo').hidden = false
+  $('sudo-value').focus()
+}
+function sudoBusy(busy) {
+  $('sudo-value').readOnly = $('sudo-no').disabled = $('sudo-yes').disabled = busy
+  $('sudo-yes').textContent = busy ? 'Setting it…' : 'Keep them running'
+}
+function sudoOver() {
+  if ($('sudo').hidden) return
+  $('sudo').hidden = true
+  $('sudo-value').value = ''
+  $('progress-title').textContent = installTitle()
+  $('progress-back').hidden = false
+}
+$('sudo').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const typed = $('sudo-value').value
+  if (asking?.q.kind !== 'sudo') return
+  $('sudo-value').value = ''
+  sudoBusy(true)
+  answer(typed)
+})
+$('sudo-value').addEventListener('input', () => {
+  $('sudo-value').removeAttribute('aria-invalid')
+  $('sudo-again').hidden = true
+})
+$('sudo-no').addEventListener('click', () => {
+  answer(null)
+  sudoOver()
 })
 $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault()
@@ -342,7 +385,7 @@ function setRows(steps, said) {
     rows.set(step, li)
     setRow(step, 'todo')
   }
-  for (const id of ['failed', 'log', 'stops', 'progress-back', 'progress-open']) $(id).hidden = true
+  for (const id of ['failed', 'log', 'sudo', 'stops', 'progress-back', 'progress-open']) $(id).hidden = true
   $('show-log').hidden = false
   $('show-log').textContent = 'Show the log'
   $('show-log').setAttribute('aria-expanded', 'false')
@@ -398,6 +441,7 @@ $('again').addEventListener('click', () => {
 
 /** The install whose steps are shown. */
 let installing = null
+const installTitle = () => `${installing.old ? 'Updating' : 'Installing'} agentloft on ${installing.host}`
 const MB = (n) => Math.round(n / 1e6)
 function onInstalling(p) {
   if (p.step === 'begin') {
@@ -409,7 +453,7 @@ function onInstalling(p) {
       start: { title: p.old ? 'Restarting it there' : 'Starting it there', todo: '', done: '' },
       signin: { title: 'Signing this app in', todo: '', done: '' },
     })
-    $('progress-title').textContent = `${p.old ? 'Updating' : 'Installing'} agentloft on ${host}`
+    $('progress-title').textContent = installTitle()
     $('progress-note').textContent = ''
     $('progress-back').textContent = 'Cancel'
     $('progress-back').hidden = false
@@ -417,6 +461,7 @@ function onInstalling(p) {
   }
   if (!installing) return
   if (p.step === 'end') return installed(p.wrong, p.stops)
+  if (p.step === 'signin') sudoOver()
   const li = rows.get(p.step)
   if (!li) return
   setRow(p.step, p.state, p.state === 'busy' && p.of ? `${MB(p.got)} of ${MB(p.of)} MB${p.step === 'download' ? ', from GitHub' : ''}` : undefined)
@@ -434,12 +479,13 @@ function onInstalling(p) {
 }
 /** It came to its end; without `w` the project's window is there. `stops`: for whom it ends at logout, or null. */
 function installed(w, stops = null) {
+  sudoOver()
   installing.over = true
   if (!w) {
     if (stops === null) return
     // A try again may find it finished there, with no steps of its own.
     for (const step of rows.keys()) setRow(step, 'done')
-    $('stops-text').textContent = `${installing.host} stops agentloft and your agents when you disconnect. To keep them running, run this there once:`
+    $('stops-text').textContent = `${installing.host} stops agentloft and your agents when you disconnect. An administrator of ${installing.host} can change that, with:`
     $('stops').querySelector('code').textContent = `sudo loginctl enable-linger ${stops}`.trim()
     $('progress-title').textContent = `agentloft is on ${installing.host}`
     $('stops').hidden = false

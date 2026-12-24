@@ -289,6 +289,15 @@ const steps = (title, list, more, foot) => app(h('div', { class: 'mid' }, h('div
   h('ol', { class: 'steps' }, list.map(([st, name, sub, at]) => h('li', { 'data-st': st }, mark(st), h('span', { class: 't' }, name, sub ? h('small', {}, sub) : null, at === undefined ? null : h('progress', { max: 100, value: at, 'aria-label': name }))))),
   more || null, h('div', { class: 'ends' }, foot || btn('Cancel', () => go('connect'))))))
 const failed = (title, text, ...actions) => notice({ tone: 'error', title, text, actions: [{ label: 'Try again', onclick: () => go('insrun') }, ...actions] })
+const DONE = [['done', 'Copied to my-server'], ['done', 'Started there'], ['todo', 'Signing this app in']]
+const askSudo = ({ err, busy } = {}) => steps('One more thing on my-server', DONE,
+  h('form', { class: 'col', id: 'sudo', style: { gap: '12px' }, onsubmit: (e) => { e.preventDefault(); go('winssh') } },
+    h('p', { style: { margin: 0 } }, 'my-server stops agentloft and your agents when you disconnect. Your sudo password there lets them keep running.'),
+    h('div', { class: 'al-field' }, h('label', { for: 'sp' }, 'sudo password for oleg'),
+      h('input', { id: 'sp', type: 'password', autocomplete: 'off', value: busy ? 'xxxxxxxx' : '', readonly: busy || null, 'aria-invalid': err ? 'true' : null, 'aria-describedby': err ? 'sp-e sp-h' : 'sp-h' }),
+      err ? h('span', { class: 'err', id: 'sp-e', role: 'alert' }, err) : null,
+      h('span', { class: 'al-help', id: 'sp-h' }, 'Used once, for this one setting. agentloft does not keep it.'))),
+  [btn('Not now', () => go('winssh'), '', { disabled: busy || null }), h('button', { type: 'submit', form: 'sudo', class: 'al-primary', disabled: busy || null }, busy ? 'Setting it…' : 'Keep them running')])
 const back = () => btn('Back', () => go('connect'))
 const sshRow = (sub = 'over SSH · connected · 2 projects', ...more) => row('server', SRV, `${SSH} · ${sub}`, more.length ? more : [btn('Open', () => go('winssh'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
 const lost = () => appWin(true, h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, 'The connection to my-server was lost'), h('p', {}, 'Your terminals and agents go on there. Trying again every few seconds. The window comes back by itself.'), h('div', {}, btn('Daemons…', () => go('sshlist'))))))
@@ -352,7 +361,10 @@ const STATES = {
   insask: ['Installing on a server', 'No agentloft there', () => [connect(BUSY), askInstall()]],
   insrun: ['Installing on a server', 'Installing', () => [steps('Installing agentloft on my-server', [['busy', 'Copying it to my-server', '21 of 53 MB', 40], ['todo', 'Starting it there'], ['todo', 'Signing this app in']])]],
   insdown: ['Installing on a server', '…a server of another kind', () => [steps('Installing agentloft on my-server', [['busy', 'Downloading it for Linux on ARM', '18 of 51 MB, from GitHub', 35], ['todo', 'Copying it to my-server'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']])]],
-  insstay: ['Installing on a server', 'Done, but it stops at logout', () => [steps('agentloft is on my-server', [['done', 'Copied to my-server'], ['done', 'Started there'], ['done', 'This app is signed in']], h('div', { class: 'col', style: { gap: '8px' } }, h('p', {}, 'my-server stops agentloft and your agents when you disconnect. To keep them running, run this there once:'), cmd('sudo loginctl enable-linger oleg')), btn('Open agentloft', () => go('winssh'), 'al-primary'))]],
+  inssudo: ['Installing on a server', 'Done, and sudo needs a password', () => [askSudo()]],
+  inssudobusy: ['Installing on a server', '…setting it', () => [askSudo({ busy: true })]],
+  inssudono: ['Installing on a server', '…a wrong password', () => [askSudo({ err: 'my-server did not take this password. Try again.' })]],
+  insstay: ['Installing on a server', '…this account may not use sudo', () => [steps('agentloft is on my-server', [['done', 'Copied to my-server'], ['done', 'Started there'], ['done', 'This app is signed in']], h('div', { class: 'col', style: { gap: '8px' } }, h('p', {}, 'my-server stops agentloft and your agents when you disconnect. An administrator of my-server can change that, with:'), cmd('sudo loginctl enable-linger oleg')), btn('Open agentloft', () => go('winssh'), 'al-primary'))]],
   insnonet: ['Installing on a server', 'Wrong: no download', () => [steps('Installing agentloft on my-server', [['failed', 'Downloading it for Linux on ARM', 'GitHub did not answer'], ['todo', 'Copying it to my-server'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']], failed('The download failed', 'This computer needs the internet for it once; my-server does not. Nothing was changed there.'), back())]],
   insfull: ['Installing on a server', 'Wrong: no room there', () => [steps('Installing agentloft on my-server', [['failed', 'Copying it to my-server', 'No space left on device'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']], failed('my-server has no room for it', 'It needs about 200 MB in your home folder. What was copied is removed again.'), back())]],
   inskind: ['Installing on a server', 'Wrong: not a system it runs on', () => [connect({ to: SSH, err: 'my-server has no agentloft, and it cannot be installed there: it needs Linux with glibc 2.28 or newer, on Intel, AMD or ARM.' })]],

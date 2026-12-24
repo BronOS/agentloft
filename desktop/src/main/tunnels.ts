@@ -27,6 +27,8 @@ const ANSWER_MS = 45_000
 const INSTALL_MS = 240_000
 /** With nothing more taken by the server while the package is copied. */
 const STALL_MS = 60_000
+/** For the server's `sudo` to take or refuse a password. */
+const SUDO_MS = 60_000
 
 /** Shows a question; the answer, or null when the person gives none. `gone`: `ssh` no longer waits for it. */
 export type Ask = (q: Question, again: boolean, gone: AbortSignal) => Promise<string | null>
@@ -38,8 +40,10 @@ export interface Installer {
   copying: (sent: number, of: number) => void
   /** All of it is there, and is being unpacked and started. */
   copied: () => void
-  /** The server ends the person's programs when they log out, agentloft too. */
-  stops: (user: string) => void
+  /** The server's `sudo` wants the person's password, so that agentloft may stay after logout; null for "not now". */
+  sudo: (user: string, again: boolean, gone: AbortSignal) => Promise<string | null>
+  /** For whom the server ends programs at logout, agentloft too; null when it stays. */
+  stops: (user: string | null) => void
   /** It answers. */
   started: () => void
 }
@@ -56,6 +60,7 @@ export interface TunnelDeps {
   answerMs?: number
   installMs?: number
   stallMs?: number
+  sudoMs?: number
 }
 
 /** `connecting`: the first time in this run; `lost`: it was up, or did not come up, and is tried again. */
@@ -221,6 +226,9 @@ export function tunnels(d: TunnelDeps) {
     let sent = false
     /** The server has all of the package. */
     let whole = false
+    /** The app has handed over all of it. */
+    let given = false
+    let asking = false
     let dir = ''
     let done: (r: Up | Wrong) => void = () => {}
     let ended: () => void = () => {}
@@ -278,11 +286,14 @@ export function tunnels(d: TunnelDeps) {
         to.write(`${p.size} ${p.sha256}\n`)
         const file = createReadStream(p.path)
         let n = 0
+        let read = 0
         file.on('error', () => giveUp({ ...installWrong('copy', 'The package on this computer could not be read.', spec) }))
         gone.signal.addEventListener('abort', () => file.destroy())
         file.on('data', (part) => {
           // The next part once `ssh` has taken this one, so what is counted has left.
           file.pause()
+          read += part.length
+          given = read >= p.size
           to.write(part, () => {
             n += part.length
             stall()
@@ -290,6 +301,19 @@ export function tunnels(d: TunnelDeps) {
             file.resume()
           })
         })
+      }
+      const sudo = async (user: string, again: boolean, to: NodeJS.WritableStream) => {
+        if (asking) return
+        asking = true
+        clearTimeout(slow)
+        const typed = (await o.installer?.sudo(user, again, gone.signal)) ?? ''
+        asking = false
+        if (stopped) return
+        // One line, whatever was typed: the rest would answer the next question.
+        to.write(`${typed.split(/[\r\n]/)[0]}\n`)
+        if (!typed) return wait(d.installMs ?? INSTALL_MS)
+        clearTimeout(slow)
+        slow = setTimeout(() => giveUp({ title: `sudo on ${hostOf(spec.to)} did not answer`, text: 'agentloft is installed there: try again.', step: 'start' }), d.sudoMs ?? SUDO_MS)
       }
       try {
         dir = await mkdtemp(join(tmpdir(), 'al-ssh-'))
@@ -362,12 +386,16 @@ export function tunnels(d: TunnelDeps) {
             if (told?.kind === 'bare' && !bare) void install(told.bare, c.stdin!)
             if (!sent || !told) continue
             if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
-            if (told.kind === 'copied') {
+            if (told.kind === 'copied' && given) {
               whole = true
               o.installer?.copied()
               wait(d.installMs ?? INSTALL_MS)
             }
-            if (told.kind === 'stays' && !told.stays) o.installer?.stops(told.user)
+            if (told.kind === 'sudo' && whole) void sudo(told.user, told.again, c.stdin!)
+            if (told.kind === 'stays') {
+              o.installer?.stops(told.stays ? null : told.user)
+              if (whole) wait(d.installMs ?? INSTALL_MS)
+            }
           }
         })
         c.stderr!.on('data', (b: Buffer) => void (err = (err + b.toString()).slice(-16 * 1024)))

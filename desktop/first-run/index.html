@@ -88,7 +88,7 @@
         <code class="mono" id="ask-code"></code>
         <div class="al-field" id="ask-field">
           <label for="ask-value" id="ask-label"></label>
-          <input id="ask-value" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="ask-again ask-help">
+          <input id="ask-value" type="password" maxlength="4096" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="ask-again ask-help">
           <span class="al-error" id="ask-again" hidden>That was not accepted. Try again.</span>
           <span class="al-help" id="ask-help"></span>
         </div>
@@ -133,6 +133,16 @@
         <pre class="log" id="log" hidden></pre>
       </div>
     </div>
+    <form class="col" id="sudo" hidden>
+      <p class="lede" id="sudo-text"></p>
+      <div class="al-field">
+        <label for="sudo-value" id="sudo-label"></label>
+        <input id="sudo-value" type="password" maxlength="4096" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-describedby="sudo-again sudo-help">
+        <span class="al-error" id="sudo-again" role="alert" hidden></span>
+        <span class="al-help" id="sudo-help">Used once, for this one setting. agentloft does not keep it.</span>
+      </div>
+      <div class="foot"><span class="note"></span><button type="button" id="sudo-no">Not now</button><button class="al-primary" id="sudo-yes">Keep them running</button></div>
+    </form>
     <div class="col" id="stops" hidden>
       <p class="lede" id="stops-text"></p>
       <div class="cmd"><code></code><button type="button" class="al-small" data-copy>Copy</button></div>

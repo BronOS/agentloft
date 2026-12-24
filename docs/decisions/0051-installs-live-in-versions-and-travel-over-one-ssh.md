@@ -14,7 +14,9 @@ agentloft the app could only say so.
   input, installs it and goes on as the tunnel's end. A password is typed once, and the server needs no internet.
 - **Nothing outside the home folder, and no `sudo` but for one setting**: that agentloft and its agents stay after
   logout (`loginctl enable-linger`), as people expect. Where the account may not set it itself (no polkit: Amazon Linux,
-  a bare Arch) and `sudo` asks for no password, `sudo -n` sets it. Otherwise the app shows the command.
+  a bare Arch) and `sudo` asks for no password, `sudo -n` sets it. Otherwise the app
+  asks for sudo's password, sends it once over the same connection, on the command's input, and keeps it nowhere; an
+  account that may not use `sudo` gets the command to pass on.
 - **The app installs its own version, never "the latest"**, and knows the sha256 of each package. It carries the one for
   its own platform and downloads another from this repository's releases, once.
 - **An older agentloft is known by what it cannot do** (`aloft tunnel --needs N`), not by its version. An update is

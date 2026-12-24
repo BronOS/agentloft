@@ -13,7 +13,8 @@ Approved by Oleg on 2026-12-24, with the mock-up (`docs/ux/screens/reach.html`, 
 4. The app sends `<size> <sha256>` and the package. The command puts it in `versions/.new.<pid>/`, checks it, unpacks it
    and runs its `aloft service install --restart`. A trap removes the folder whatever happens.
 5. The command allows the service to stay after logout (`loginctl enable-linger`, or with `sudo -n` where
-   that is refused), says whether that worked, and goes on as `aloft tunnel`.
+   that is refused). If `sudo` wants a password, it prints `aloftTunnel sudo ask|again <user>` and reads one line: the
+   password, or nothing for "Not now". Then it says whether agentloft stays, and goes on as `aloft tunnel`.
 
 `--restart` puts the new version beside the old one, points the service at it and restarts it. Once the new daemon
 answers, the other versions are removed. If it does not start, the service's file and daemon are as before. A daemon

@@ -24,6 +24,11 @@ Try again.
 Repeating the end-to-end tests under load found one more: the answer to the page's call overtook the last step, so the
 logout notice was not shown. The end now travels with the steps.
 
+A second review, of the `sudo` password (the same model), made 6 findings; 5 were taken: an install's messages are believed
+only once the whole package is sent, the password stays out of a shell's trace and of what an exported name would leak, a
+very long paste no longer locks the page, a domain's user names work, and a failure of the setting itself is not called a
+wrong password. Left: a connection that drops just as the setting is made may show the command once more, needlessly.
+
 ## What was checked
 
 - **On virtual machines** with the official images, an ordinary account without `sudo`, the package of
@@ -39,11 +44,12 @@ logout notice was not shown. The end now travels with the steps.
 | Arch, with polkit as on Omarchy | yes | not tried | yes |
 | Arch, bare cloud image (no polkit) | 2 s | not tried | yes, set with `sudo` |
 | Amazon Linux 2023, EC2's (no polkit) | 2 to 6 s | not tried | yes, set with `sudo` |
-| Ubuntu 24.04, minimal image | 8 s | yes | no, and the app says so; it starts again at the next login |
+| Ubuntu 24.04, minimal image (no polkit) | 8 s | yes | yes, set with `sudo` and its password |
 
 - After a power cut, agentloft was running again without a sign-in on Ubuntu 24.04, CentOS Stream 9 and 10,
   Arch and Amazon Linux 2023.
-- On Amazon Linux with a `sudo` that needs a password: the app shows the command.
+- Where `sudo` wants a password (minimal Ubuntu 24.04, and 26.04 with its new `sudo`): a wrong one is asked for again,
+  the right one keeps agentloft running after logout, and an account that may not use `sudo` gets the command.
 - Also there: an update over a daemon started by hand, and, on Ubuntu 22.04 and 24.04, Debian and AlmaLinux, two
   updates at once, a damaged version, and a new version that does not start (the earlier one ran again after 3 s). On
   Ubuntu 22.04, an `XDG_DATA_HOME` that only the shell has.
@@ -56,7 +62,7 @@ logout notice was not shown. The end now travels with the steps.
 ## The suites, on Linux
 
 - `cargo test` 1800 passed, 3 ignored; clippy and fmt clean.
-- Desktop: unit 114; e2e 60, 1 skipped.
+- Desktop: unit 115; e2e 60, 1 skipped.
 - Client: unit 766; e2e in Chromium 348, 9 skipped, and in WebKit 210, 10 skipped.
 - SDK 244, and 1 known gap (`docs/backlog/osc8-hyperlinks-not-in-snapshot.md`).
 

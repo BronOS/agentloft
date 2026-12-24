@@ -2,7 +2,7 @@
 // (tunnels.ts), the packages come from packages.ts.
 
 import type { Packages } from './packages.ts'
-import { hostOf, PLATFORM_NAMES, platformOf, type SshSpec, type Wrong } from './ssh.ts'
+import { hostOf, nameIn, PLATFORM_NAMES, platformOf, type SshSpec, type Wrong } from './ssh.ts'
 import type { Ask, Installer } from './tunnels.ts'
 
 export type InstallStep = 'download' | 'copy' | 'start' | 'signin'
@@ -25,6 +25,8 @@ export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tel
   const host = hostOf(d.spec.to)
   let current: InstallStep | null = null
   let stops: string | null = null
+  /** The person was asked for sudo's password, and said not now. */
+  let later = false
   let last = 0
 
   const go = (step: InstallStep) => {
@@ -60,7 +62,15 @@ export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tel
     },
     copying: count('copy'),
     copied: () => go('start'),
-    stops: (user) => (stops = user),
+    async sudo(user, again, gone) {
+      if (!again) d.tell({ step: 'start', state: 'done' })
+      // Until it is settled: the connection may end first.
+      stops = nameIn(user)
+      const typed = await d.ask({ kind: 'sudo', host, user }, again, gone)
+      later = typed === null && !gone.aborted
+      return typed
+    },
+    stops: (user) => (stops = later || user === null ? null : nameIn(user)),
     started: () => go('signin'),
   }
 
