@@ -18,3 +18,12 @@ The desktop app is packed as a `.dmg` with its own daemon inside, for Homebrew (
 - A person's Mac: the first start through Gatekeeper's question, the first-run page, the update question on a Mac.
 - `brew install`: it needs a published release.
 - The Mac app installing on a server over SSH.
+
+## Found on Oleg's Mac with v0.1.0 (2026-12-24), fixed in 0.1.1
+
+- The agents did not start: an installed daemon and its own plugins are inside the data folder, and the rule against
+  linking a folder there refused them too. On a server it was the same.
+- An update would have lost them as well: the plugin's row kept the path in the version's folder that the update removes.
+
+No test had seen it, because the tests' bundled plugins were outside the data folder. `daemon/tests/bundled_agents.rs`
+now has them where an installed daemon does, and its restart is an update.

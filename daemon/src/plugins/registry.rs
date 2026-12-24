@@ -272,13 +272,21 @@ pub fn build(deps: &Deps) -> Arc<dyn Registry> {
 
 impl Plugins {
     pub fn open(deps: &Deps) -> Result<Arc<Plugins>, String> {
-        let (loaded, picks) = deps
+        let (mut loaded, picks) = deps
             .store
             .read(|c| Ok((rows::load(c)?, rows::load_picks(c)?)))
             .map_err(|e| format!("the plugin rows: {e}"))?;
         let dirs = plugin_dirs(&deps.data);
         let roots = super::install::roots(&deps.knobs, std::env::current_exe().ok().as_deref());
         let bundled = scan_bundled(&roots);
+        // A bundled plugin runs from this daemon's own folder: an update moved it, and the row still names the old one.
+        for row in &mut loaded {
+            if let PluginSource::Bundled { path } = &mut row.source
+                && let Some(now) = bundled.iter().find(|b| b.id == row.id).and_then(|b| b.path.to_str())
+            {
+                *path = now.to_string();
+            }
+        }
         let p = Arc::new_cyclic(|me| Plugins {
             me: me.clone(),
             store: deps.store.clone(),
@@ -1088,9 +1096,12 @@ impl Registry for Plugins {
         };
         // Linked before the link refused such folders: refused at each start until its own folder is linked.
         let real = Path::new(&path).canonicalize().unwrap_or_else(|_| PathBuf::from(&path));
-        too_wide(&real, super::home::home().as_deref(), &self.data)?;
-        // Read as it was linked: a folder in a bundled root keeps its reserved id at each start.
+        // One in a bundled root is agentloft's own: an installed daemon and its plugins are inside the data folder.
         let bundled = super::install::is_bundled(&real, &self.roots);
+        if !bundled {
+            too_wide(&real, super::home::home().as_deref(), &self.data)?;
+        }
+        // Read as it was linked: a folder in a bundled root keeps its reserved id at each start.
         let (manifest, hash) = read_manifest(Path::new(&path), bundled)?;
         if manifest.id != *id {
             return Err(refused("the folder's plugin.json names another id"));
