@@ -300,6 +300,7 @@ impl Mem {
                     online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
                     last_seen: d.last_seen.map(Time::rfc3339),
                     paired_at: Some(d.created.rfc3339()),
+                    announced: d.announced,
                 })
                 .collect(),
             guests: self
@@ -672,7 +673,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     m.recent = stmt.query_map([RECENT as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
 
     let mut stmt = c.prepare(
-        "SELECT id, name, token_hash, trusted, created_at, last_seen FROM devices WHERE ended_at IS NULL ORDER BY created_at",
+        "SELECT id, name, token_hash, trusted, created_at, last_seen, announced FROM devices
+         WHERE ended_at IS NULL ORDER BY created_at",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -682,16 +684,23 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             r.get::<_, bool>(3)?,
             r.get::<_, i64>(4)?,
             r.get::<_, Option<i64>>(5)?,
+            r.get::<_, bool>(6)?,
         ))
     })?;
     for row in rows {
-        let (id, name, hash, trusted, created, last_seen) = row?;
+        let (id, name, hash, trusted, created, last_seen, announced) = row?;
         let id = DeviceId(id);
         if let Some(hash) = hash.and_then(hash_from) {
             m.device_hashes.insert(hash, id.clone());
         }
-        let record =
-            DeviceRecord { id: id.clone(), name, trusted, created: Time(created), last_seen: last_seen.map(Time) };
+        let record = DeviceRecord {
+            id: id.clone(),
+            name,
+            trusted,
+            created: Time(created),
+            last_seen: last_seen.map(Time),
+            announced,
+        };
         m.devices.insert(id, record);
     }
 

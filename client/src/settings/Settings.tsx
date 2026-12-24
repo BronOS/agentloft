@@ -1,5 +1,7 @@
-// Settings: a menu of pages on the left, search across every setting on top, Back to the project (Esc).
+// Settings, in two named parts: what is this browser's or this app's own, and what is the daemon's, under its
+// computer's name (docs/design/017-remote §0). A menu of pages on the left, search across every setting on top, Back to the project (Esc).
 
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
@@ -14,27 +16,26 @@ import { Access } from './Access.tsx'
 import { NewTabMenu } from './NewTabMenu.tsx'
 import { General } from './General.tsx'
 import { Keyboard } from './Keyboard.tsx'
+import { Network } from './Network.tsx'
+import { atStart, computerName, useNetwork } from './network.ts'
 import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
+import { Whose } from './parts.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
 
 /** What a page is drawn with: its sub-page, and the project Settings was opened from. */
 type PageArgs = { sub: string | undefined; from: ProjectInfo | null }
 
-export const PAGES: { id: string; label: string; icon: IconName; render: (a: PageArgs) => ReactNode; finds: string[]; tail?: () => ReactNode }[] = [
-  {
-    id: 'general',
-    label: 'General',
-    icon: 'gear',
-    render: () => <General />,
-    finds: ['When the app quits', 'Start when I log in', 'Stop agentloft and all sessions'],
-  },
+type SettingsPage = { id: string; label: string; icon: IconName; render: (a: PageArgs) => ReactNode; finds: string[]; tail?: () => ReactNode }
+
+/** What a person sees and types with: this browser's or this app's own. */
+export const CLIENT_PAGES: SettingsPage[] = [
   {
     id: 'appearance',
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'When a program exits', 'Ask before closing a tab', 'Close button'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'Close button'],
   },
   {
     id: 'keyboard',
@@ -43,6 +44,25 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     render: ({ sub }) => <Keyboard sub={sub} />,
     finds: ['Keyboard shortcuts', 'Scheme', 'On Macs', 'On Linux and other computers'],
   },
+]
+
+/** What runs, and who may use it: the daemon's, the one this window's project is on. */
+export const DAEMON_PAGES: SettingsPage[] = [
+  {
+    id: 'network',
+    label: 'Network',
+    icon: 'globe',
+    render: () => <Network />,
+    finds: ['Listen address', 'Port', 'Allowed IPs', 'Public URL', 'Reset to localhost only'],
+  },
+  {
+    id: 'access',
+    label: 'Access',
+    icon: 'users',
+    render: ({ from }) => <Access from={from} />,
+    finds: ['Clients', 'Allow a client', 'Guests', 'Invite a guest'],
+  },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
   {
     id: 'new-tab',
     label: 'New tab menu',
@@ -66,13 +86,6 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     finds: ['Pause a room that runs without you', 'Deliveries before it pauses'],
   },
   {
-    id: 'access',
-    label: 'Devices and guests',
-    icon: 'users',
-    render: () => <Access />,
-    finds: ['Your devices', 'Guests', 'Invite a guest', 'Open agentloft in a browser on this computer'],
-  },
-  {
     id: 'plugins',
     label: 'Plugins',
     icon: 'puzzle',
@@ -80,19 +93,30 @@ export const PAGES: { id: string; label: string; icon: IconName; render: (a: Pag
     finds: ['Installed plugins', 'Discover plugins', 'Add a plugin from a folder', 'Add a plugin from git', 'Updates'],
     tail: () => <UpdatesBadge />,
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
+  {
+    id: 'general',
+    label: 'General',
+    icon: 'gear',
+    render: () => <General />,
+    finds: ['When the app quits', 'Start when I log in', 'Stop agentloft and all sessions', 'When a program exits', 'Ask before closing a tab', 'Open pages in', 'Home page'],
+  },
 ]
+
+export const PAGES: SettingsPage[] = [...CLIENT_PAGES, ...DAEMON_PAGES]
 
 export function Settings({ section, sub }: { section: string | undefined; sub?: string | undefined }) {
   const { model } = useApp()
   // A plugin's own page sits under "Plugin settings", not in the list of pages.
   const plugin = section === 'plugin' && sub ? sub : null
-  const page = PAGES.find((p) => p.id === (plugin ? 'plugins' : section)) ?? PAGES[0]!
+  const page = PAGES.find((p) => p.id === (plugin ? 'plugins' : section)) ?? PAGES.find((p) => p.id === 'general')!
   // Back to where the main window was: the project (and tab) Settings was opened from.
   const back = lastMainRoute()
   const from = selection(model, back).project
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
+  const [network] = useNetwork()
+  const computer = computerName(network)
+  const client = bridge ? 'this app' : 'this browser'
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return []
@@ -140,7 +164,16 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
           />
         </div>
         <ul className="nav-list">
-          {PAGES.map((p) => (
+          {(
+            [
+              [client, CLIENT_PAGES],
+              [computer, DAEMON_PAGES],
+            ] as const
+          ).map(([part, pages]) => [
+            <li key={part} className="nav-part">
+              {atStart(part)}
+            </li>,
+            ...pages.map((p) => (
             <li key={p.id}>
               <a
                 href={`/settings/${p.id}`}
@@ -156,7 +189,8 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
                 {p.tail?.()}
               </a>
             </li>
-          ))}
+            )),
+          ])}
           <PluginNav current={plugin} from={from} onGo={() => setQuery('')} />
         </ul>
       </aside>
@@ -189,7 +223,7 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
           ) : plugin ? (
             <PluginSettings id={plugin} from={from} />
           ) : (
-            page.render({ sub, from })
+            <Whose value={CLIENT_PAGES.includes(page) ? client : `daemon on ${computer}`}>{page.render({ sub, from })}</Whose>
           )}
         </div>
       </main>

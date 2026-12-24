@@ -46,7 +46,7 @@ test.beforeAll(async () => {
   if (!OUT) return
   d = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS, noStatusMs: 2_000 })
   owner = await d.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(d)
   await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
   const fresh = await freshProject(d, owner, 'harbor-api', 1)
   project = fresh.project
@@ -413,7 +413,7 @@ test('Annotate and Send to: the reply with notes, the menu, the note box, the dr
   const fresh = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   try {
     const o = await fresh.trusted()
-    await ctrlKeysEverywhere(o)
+    ctrlKeysEverywhere(fresh)
     const made = await freshProject(fresh, o, 'harbor-api', 1)
     const p = made.project
     await installAgentPlugins(fresh, [p])

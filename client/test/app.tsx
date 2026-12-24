@@ -3,7 +3,10 @@
 import type { Methods, StateSnapshot, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, render } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
+import { clientDefaults, type ClientSettings } from '@agentloft/sdk/client-settings.ts'
 import { App, type AppContext } from '../src/context.ts'
+import { where } from '../src/keys.ts'
+import { setOwn } from '../src/own.ts'
 import { fromSnapshot } from '../src/session/model.ts'
 import type { Model } from '../src/session/model.ts'
 import type { Session } from '../src/session/session.ts'
@@ -30,9 +33,11 @@ const stub = () => ({ connection: 1, on: () => () => {} })
 
 export function renderInApp(
   ui: ReactNode,
-  opts: { tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; live?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
+  opts: { own?: Partial<ClientSettings>; tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; live?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
 ) {
   const calls: Call[] = []
+  // This client's own settings: the defaults, with the test's.
+  setOwn({ ...clientDefaults(where().mac), ...opts.own })
   // Offline unless `live`: a connected client is a stub whose events never come. `setClient` connects (or, with null,
   // drops) the session as a reconnect would.
   let client: unknown = opts.live ? stub() : null

@@ -6,6 +6,7 @@ import type { MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState } from 'react'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
+import { useOwn } from '../own.ts'
 import { dismissedAfter } from '../agents/menuAgents.ts'
 import { agentGlyph, useAgents } from '../main/agents.ts'
 import { launchHint } from '../main/entries.ts'
@@ -29,6 +30,7 @@ export function NewTabMenu() {
   const [editing, setEditing] = useState<MenuEntry | 'new' | null>(null)
   const [dragging, setDragging] = useState<number | null>(null)
   const agents = useAgents()
+  const own = useOwn()
   if (!s) return null
   const menu = s.newTabMenu
   const save = (next: MenuEntry[]) => {
@@ -40,7 +42,7 @@ export function NewTabMenu() {
   const scopeName = (e: MenuEntry) =>
     e.scope === 'all' ? 'All projects' : `${model.projects.find((p) => p.id === (e.scope as { project: string }).project)?.name ?? 'A removed project'} only`
   const editingEntry = editing === 'new' ? null : editing
-  const w = whereFrom(s, current())
+  const w = whereFrom(s, own, current())
   const labelOf = (x: string) => menu.find((e) => e.id === x)?.label ?? x
   return (
     <>

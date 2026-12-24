@@ -217,3 +217,22 @@ async fn a_server_on_this_machine_loads_at_its_own_address() {
     let own = r.open(&me, "localhost:7433").await.unwrap();
     assert!(matches!(r.load(&me, &own).await, PageLoad::Refused { .. }), "agentloft never shows itself");
 }
+
+#[tokio::test]
+async fn a_window_from_elsewhere_gets_no_address_of_this_computer() {
+    let r = rig();
+    let (here, away) = (r.owner(), Conn::new(&r.s, crate::state::owner(), 5));
+    let _ = away.caller.outbox.clone().from_elsewhere();
+    let file = r.open(&here, "mock/a.html").await.unwrap();
+    assert!(matches!(r.load(&here, &file).await, PageLoad::Url { .. }));
+    assert_eq!(r.load(&away, &file).await, PageLoad::NotFromElsewhere);
+    // A server of this machine, whether or not it answers: nothing is said about it, and the page stays as it was.
+    for address in ["localhost:1", "http://127.0.0.1:1/x", "[::1]:1"] {
+        let page = r.open(&here, address).await.unwrap();
+        assert_eq!(r.load(&away, &page).await, PageLoad::NotFromElsewhere, "{address}");
+        assert_eq!(r.d.page(page.id).unwrap().state, PageState::Waiting, "{address}");
+    }
+    // What is no address is the same everywhere.
+    let blank = r.open(&here, "").await.unwrap();
+    assert_eq!(r.load(&away, &blank).await, PageLoad::Blank);
+}

@@ -174,6 +174,9 @@ pub enum WhenAppQuits {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+/// The daemon's settings. `theme`, `scheme`, `termFont`, `termSize`, `cursorBlink`, `closeButton`, `overlaySize`,
+/// `keyPreset` and `pluginKeys` are what a client with none of its own starts with; from then on it keeps its own, and
+/// nothing changes them here.
 pub struct Settings {
     pub theme: Theme,
     pub scheme: Scheme,
@@ -231,30 +234,22 @@ pub enum RoomMemberPlace {
     Tab,
 }
 
-/// One setting changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list.
+/// One of the daemon's settings changed: `{ key, value }`. `newTabMenu`'s value replaces the whole list. A client's own
+/// (its look, its keys) are not here: the client keeps them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum SettingChange {
-    Theme(Theme),
-    Scheme(Scheme),
-    TermFont(String),
-    TermSize(u16),
-    CursorBlink(bool),
     NewTabMenu(Vec<MenuEntry>),
     NewTabDefault(String),
     SwitchToOpened(bool),
     CloseOnExit(CloseOnExit),
     AskBeforeClose(AskBeforeClose),
-    CloseButton(CloseButton),
-    OverlaySize(u8),
     BrowserPlace(super::PagePlace),
     BrowserHome(String),
     RoomMemberPlace(RoomMemberPlace),
     RoomPauseAfter(Option<u32>),
-    KeyPreset(KeyPreset),
     WhenAppQuits(WhenAppQuits),
     PluginIndex(String),
-    PluginKeys(Vec<crate::plugin::PluginKey>),
     /// Replaces the whole list.
     NewTabDismissed(Vec<String>),
 }

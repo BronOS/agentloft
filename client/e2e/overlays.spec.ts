@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS, approveBundled, openAgent, typeLine, untilStatus } from './goals/agent-helpers.ts'
-import { signIn } from './pages.ts'
+import { ownSettings, signIn } from './pages.ts'
 import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 let daemon: Daemon
@@ -26,7 +26,6 @@ test.beforeEach(async () => {
   const state = await owner.call('state.sync', {})
   const layout = terminalsOnly(state.layouts.find((l) => l.project === project)!.layout)
   for (const o of layout.overlays) await owner.call('overlay.close', { terminal: o.terminal })
-  await owner.call('settings.set', { key: 'overlaySize', value: 90 })
 })
 
 const overlay = (page: Page) => page.locator('dialog.ovl[open]')
@@ -224,7 +223,7 @@ test('sizes are the opener’s or the setting’s', async ({ page }) => {
   await expect.poll(async () => Math.round((await overlay(page).boundingBox())!.width)).toBe(720)
   await overlay(page).getByRole('button', { name: 'Close Sixty (ends it)' }).click()
   await expect(overlay(page)).toHaveCount(0)
-  await owner.call('settings.set', { key: 'overlaySize', value: 70 })
+  await ownSettings(page.context(), { overlaySize: 70 })
   await quick(page)
   await expect.poll(async () => Math.round((await overlay(page).boundingBox())!.width)).toBe(840)
 })

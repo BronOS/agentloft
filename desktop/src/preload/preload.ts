@@ -57,4 +57,7 @@ contextBridge.exposeInMainWorld('agentloft', {
   lastPress: () => call('lastPress'),
   fullScreen: () => call('fullScreen'),
   onFullScreen: listen('agentloft:fullScreen'),
+  clientSettings: () => call('clientSettings'),
+  setClientSettings: (change: unknown) => call('setClientSettings', change),
+  onClientSettings: listen('agentloft:clientSettings'),
 })

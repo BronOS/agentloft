@@ -3,6 +3,7 @@
 // test adapter, agent `qa`, "QA stand-in", mark Q); the popover and the Agents page pass the accessibility checks in
 // light and in dark.
 
+import { ownSettings } from '../pages.ts'
 import AxeBuilder from '@axe-core/playwright'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
@@ -24,7 +25,7 @@ let t1: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const p = await freshProject(daemon, owner, 'harbor', 1)
   project = p.project
   t1 = p.tabs[0]!
@@ -38,7 +39,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => daemon?.stop())
 test.beforeEach(async ({ context, page }) => {
-  await owner.call('settings.set', { key: 'scheme', value: 'light' })
+  await ownSettings(context, { scheme: 'light' })
   await signInTrusted(context, page, daemon)
   await page.goto(`${daemon.url}/p/${project}/t/${t1}`)
   await expect(page.getByRole('banner')).toBeVisible()
@@ -143,9 +144,8 @@ test('Settings › Agents lists each agent with its plugin', async ({ page }) =>
 })
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`the popover and Settings › Agents pass the accessibility checks in ${scheme}`, async ({ page }) => {
-    await owner.call('settings.set', { key: 'scheme', value: scheme })
-    await page.reload()
+  test(`the popover and Settings › Agents pass the accessibility checks in ${scheme}`, async ({ context, page }) => {
+    await ownSettings(context, { scheme })
     await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme)
     const frame = await sendPage(page)
     await frame.getByRole('button', { name: 'Send to agent' }).click()

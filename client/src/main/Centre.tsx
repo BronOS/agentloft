@@ -313,7 +313,7 @@ function Pane({
   focused?: boolean
   onMenu?: (terminal: number, at: MenuAt) => void
 }): ReactNode {
-  const { session, model, look } = useApp()
+  const { session, look } = useApp()
   const w = useWin()
   const { tabs, guest, actions, project, view } = w
   const here = useHere()
@@ -327,7 +327,6 @@ function Pane({
       tab={tab}
       owner={!guest}
       look={look}
-      settings={model.settings}
       folder={project?.folder ?? null}
       active
       {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]) })}

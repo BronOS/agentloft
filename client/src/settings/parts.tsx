@@ -1,15 +1,22 @@
 // The pieces every settings page is made of: a page head, a group of rows, a row, a switch.
 
 import type { SettingChange } from '@agentloft/sdk/protocol.gen.ts'
-import type { InputHTMLAttributes, ReactNode } from 'react'
+import { createContext, useContext, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { toast } from '../ui/toast.tsx'
 
+/** Whose settings a page holds, said beside its title: "daemon on studio", "this browser". */
+export const Whose = createContext<string | null>(null)
+
 export function Head({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
+  const whose = useContext(Whose)
   return (
     <div className="phead">
       <div>
-        <h1>{title}</h1>
+        <div className="ttl">
+          <h1>{title}</h1>
+          {whose ? <span className="of">{whose}</span> : null}
+        </div>
         {sub ? <div className="sub">{sub}</div> : null}
       </div>
       {right ? <div className="right">{right}</div> : null}
@@ -17,7 +24,7 @@ export function Head({ title, sub, right }: { title: string; sub?: string; right
   )
 }
 
-export function Group({ title, desc, children }: { title: string; desc?: string; children: ReactNode }) {
+export function Group({ title, desc, action, children }: { title: string; desc?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="al-set-group" aria-label={title}>
       <div className="al-set-head">
@@ -25,6 +32,7 @@ export function Group({ title, desc, children }: { title: string; desc?: string;
           <h2>{title}</h2>
           {desc ? <p>{desc}</p> : null}
         </div>
+        {action}
       </div>
       <div className="al-set-card">{children}</div>
     </section>

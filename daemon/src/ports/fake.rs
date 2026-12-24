@@ -33,8 +33,6 @@ fn name_ok(name: &str) -> Result<String, DomainError> {
 
 /// The id of the menu entry that starts the login shell; `newTabDefault` may always name it.
 pub const SHELL: &str = "shell";
-/// The terminal font sizes accepted, in CSS pixels.
-const TERM_SIZES: std::ops::RangeInclusive<u16> = 8..=32;
 /// `last_seen` is written at most this often.
 const LAST_SEEN_EVERY_MS: i64 = 60_000;
 
@@ -114,6 +112,7 @@ impl Mem {
                     online: self.online.contains(&Identity::Owner { device: d.id.clone() }),
                     last_seen: d.last_seen.map(Time::rfc3339),
                     paired_at: Some(d.created.rfc3339()),
+                    announced: d.announced,
                 })
                 .collect(),
             guests: self
@@ -193,6 +192,7 @@ impl MemModel {
             trusted: true,
             created: now,
             last_seen: None,
+            announced: false,
         };
         mem.devices.insert(local.id.clone(), local);
         MemModel {
@@ -760,14 +760,6 @@ impl SettingsStore for MemModel {
             let mut m = self.write();
             let mut s = m.settings();
             match change {
-                SettingChange::Theme(v) => s.theme = v,
-                SettingChange::Scheme(v) => s.scheme = v,
-                SettingChange::TermFont(v) => s.term_font = name_ok(&v)?,
-                SettingChange::TermSize(v) if TERM_SIZES.contains(&v) => s.term_size = v,
-                SettingChange::TermSize(_) => {
-                    return invalid(format!("termSize is {} to {}", TERM_SIZES.start(), TERM_SIZES.end()));
-                }
-                SettingChange::CursorBlink(v) => s.cursor_blink = v,
                 SettingChange::NewTabMenu(entries) => {
                     crate::domain::settings::menu_ok(&entries, &|p| m.project(p).is_some())?;
                     s.new_tab_menu = entries
@@ -784,22 +776,14 @@ impl SettingsStore for MemModel {
                 SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
                 SettingChange::CloseOnExit(v) => s.close_on_exit = v,
                 SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
-                SettingChange::CloseButton(v) => s.close_button = v,
                 SettingChange::BrowserPlace(v) => s.browser_place = v,
                 SettingChange::BrowserHome(v) => s.browser_home = v,
                 SettingChange::RoomMemberPlace(v) => s.room_member_place = v,
                 SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
-                SettingChange::OverlaySize(v) if [100, 90, 80, 70, 60].contains(&v) => s.overlay_size = v,
-                SettingChange::OverlaySize(_) => return invalid("overlaySize is 100, 90, 80, 70 or 60".into()),
-                SettingChange::KeyPreset(v) => s.key_preset = v,
                 SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
                 SettingChange::PluginIndex(v) => {
                     crate::domain::settings::plugin_index_ok(&v)?;
                     s.plugin_index = v;
-                }
-                SettingChange::PluginKeys(v) => {
-                    crate::domain::settings::plugin_keys_ok(&v)?;
-                    s.plugin_keys = v;
                 }
                 SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
             }
@@ -826,20 +810,39 @@ impl AccessStore for MemModel {
         m.guest_hashes.get(hash).and_then(|id| m.guests.get(id)).cloned()
     }
 
-    fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError> {
+    fn add_device(
+        &self,
+        name: &str,
+        hash: [u8; 32],
+        trusted: bool,
+        announced: bool,
+    ) -> Result<DeviceRecord, DomainError> {
         let name = name_ok(name)?;
         let _emit = self.emitting();
         let record = {
             let mut m = self.write();
             let n = next(&mut m.last_device)?;
-            let record =
-                DeviceRecord { id: DeviceId(format!("d{n}")), name, trusted, created: Time(0), last_seen: None };
+            let record = DeviceRecord {
+                id: DeviceId(format!("d{n}")),
+                name,
+                trusted,
+                created: Time(0),
+                last_seen: None,
+                announced,
+            };
             m.devices.insert(record.id.clone(), record.clone());
             m.device_hashes.insert(hash, record.id.clone());
             record
         };
         self.send_access();
         Ok(record)
+    }
+
+    fn seen_device(&self, device: &DeviceId) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        self.write().devices.get_mut(device).ok_or(DomainError::NotFound)?.announced = false;
+        self.send_access();
+        Ok(())
     }
 
     fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError> {
@@ -1309,7 +1312,7 @@ macro_rules! contract {
                 assert_eq!((ended, seen), (vec![who.clone()], vec![who.clone()]));
                 assert_eq!(m.grant(&who), None);
                 assert_eq!(m.guest_by_hash(&[4; 32]), None);
-                let d = m.add_device("Phone", [6; 32], false).unwrap();
+                let d = m.add_device("Phone", [6; 32], false, false).unwrap();
                 let phone = Identity::Owner { device: d.id.clone() };
                 assert_eq!(m.grant(&phone), Some(Grant::Owner { trusted: false }));
                 m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap();
@@ -1437,18 +1440,6 @@ macro_rules! contract {
             }
 
             #[test]
-            fn the_terminal_font_size_is_8_to_32() {
-                use agentloft_protocol::SettingChange::TermSize;
-                let m = $make;
-                for ok in [8, 32] {
-                    assert_eq!(m.set(TermSize(ok)).unwrap().term_size, ok);
-                }
-                for bad in [7, 33] {
-                    assert!(matches!(m.set(TermSize(bad)), Err(DomainError::Invalid(_))), "{bad}");
-                }
-            }
-
-            #[test]
             fn a_menu_without_the_default_s_entry_falls_back_to_the_shell() {
                 use agentloft_protocol::SettingChange::{NewTabDefault, NewTabMenu};
                 let m = $make;
@@ -1483,7 +1474,7 @@ macro_rules! contract {
             #[test]
             fn only_the_local_device_cannot_be_removed() {
                 let m = $make;
-                let d = m.add_device("Laptop", [9; 32], true).unwrap();
+                let d = m.add_device("Laptop", [9; 32], true, false).unwrap();
                 let laptop = Identity::Owner { device: d.id.clone() };
                 assert_eq!(m.grant(&laptop), Some(Grant::Owner { trusted: true }));
                 assert_eq!(m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap().identities, vec![laptop.clone()]);
@@ -1796,7 +1787,7 @@ macro_rules! contract {
                 let root = tempfile::tempdir().unwrap();
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
-                let d = m.add_device("Phone", [9; 32], false).unwrap();
+                let d = m.add_device("Phone", [9; 32], false, false).unwrap();
                 m.end(&Ending::Device(d.id.clone()), &mut |_| {}).unwrap();
                 let invite = NewInvite {
                     project: p.id,
@@ -1815,7 +1806,7 @@ macro_rules! contract {
                 let root = tempfile::tempdir().unwrap();
                 let m = $make;
                 let p = m.add(folder(&root, "a")).unwrap();
-                let d = m.add_device("Phone", [9; 32], false).unwrap();
+                let d = m.add_device("Phone", [9; 32], false, false).unwrap();
                 let phone = Identity::Owner { device: d.id.clone() };
                 let by =
                     |who: &Identity, hash: u8| NewInvite { by: who.clone(), ..invite(&p.id, Scope::All, hash, 10_000) };

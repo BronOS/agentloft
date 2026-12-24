@@ -20,7 +20,7 @@ use crate::state::State;
 
 pub fn register(r: &mut Router<State>) {
     r.add::<ViewAttach>(|s, caller, p| {
-        let who = attacher(s, caller, project_of(s, p.placement)).map_err(HandlerError)?;
+        let who = attacher(s, caller, project_of(s, p.placement), p.look).map_err(HandlerError)?;
         s.plugins.views.attach(who, p.placement).map_err(HandlerError)
     });
     r.add::<ViewDetach>(|s, caller, p| {
@@ -82,7 +82,12 @@ fn project_of(s: &State, placement: agentloft_protocol::PlacementId) -> Option<a
 }
 
 /// The connection as a view's `From`: a person on an owner device or this computer, or a guest (who reads only).
-fn attacher(s: &State, caller: &Caller, project: Option<agentloft_protocol::ProjectId>) -> Result<Attacher, WireError> {
+fn attacher(
+    s: &State,
+    caller: &Caller,
+    project: Option<agentloft_protocol::ProjectId>,
+    look: Option<agentloft_protocol::ViewLook>,
+) -> Result<Attacher, WireError> {
     let (principal, guest) = match &caller.identity {
         Identity::Owner { .. } => (FromPrincipal::Owner, false),
         Identity::LocalShell => (FromPrincipal::LocalShell, false),
@@ -90,12 +95,14 @@ fn attacher(s: &State, caller: &Caller, project: Option<agentloft_protocol::Proj
         _ => return Err(WireError::new(ErrorCode::Refused, "only a person's client shows a view")),
     };
     let word = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
-    let look = s
-        .settings()
-        .map(|st| {
+    // A client that names no look gets the one a new client starts with.
+    let look = look
+        .map(|l| (l.theme, l.scheme))
+        .or_else(|| s.settings().map(|st| (st.theme, st.scheme)))
+        .map(|(theme, scheme)| {
             (
-                word(serde_json::to_value(st.theme).unwrap_or_default()),
-                word(serde_json::to_value(st.scheme).unwrap_or_default()),
+                word(serde_json::to_value(theme).unwrap_or_default()),
+                word(serde_json::to_value(scheme).unwrap_or_default()),
             )
         })
         .unwrap_or_default();

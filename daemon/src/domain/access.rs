@@ -35,7 +35,13 @@ impl AccessStore for SqlDomains {
         m.guest_hashes.get(hash).and_then(|id| m.guests.get(id)).cloned()
     }
 
-    fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError> {
+    fn add_device(
+        &self,
+        name: &str,
+        hash: [u8; 32],
+        trusted: bool,
+        announced: bool,
+    ) -> Result<DeviceRecord, DomainError> {
         let name = name_ok(name)?;
         let now = self.now();
         let _emit = self.emitting();
@@ -44,11 +50,13 @@ impl AccessStore for SqlDomains {
             if m.device_hashes.contains_key(&hash) {
                 return Err(DomainError::Invalid("this credential is in use".into()));
             }
-            let record = DeviceRecord { id: DeviceId(new_id("d_")), name, trusted, created: now, last_seen: None };
+            let record =
+                DeviceRecord { id: DeviceId(new_id("d_")), name, trusted, created: now, last_seen: None, announced };
             self.store.transact(|tx| {
                 tx.execute(
-                    "INSERT INTO devices (id, name, token_hash, trusted, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![record.id.0, record.name, &hash[..], trusted, now.0],
+                    "INSERT INTO devices (id, name, token_hash, trusted, created_at, announced)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![record.id.0, record.name, &hash[..], trusted, now.0, announced],
                 )?;
                 Ok::<_, DomainError>(())
             })?;
@@ -58,6 +66,21 @@ impl AccessStore for SqlDomains {
         };
         self.send_access();
         Ok(record)
+    }
+
+    fn seen_device(&self, device: &DeviceId) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        {
+            let mut m = self.write();
+            let d = m.devices.get_mut(device).ok_or(DomainError::NotFound)?;
+            self.store.transact(|tx| {
+                tx.execute("UPDATE devices SET announced = 0 WHERE id = ?1", params![device.0])?;
+                Ok::<_, DomainError>(())
+            })?;
+            d.announced = false;
+        }
+        self.send_access();
+        Ok(())
     }
 
     fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError> {

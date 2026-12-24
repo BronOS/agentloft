@@ -234,7 +234,6 @@ function Slot({ terminal, place, ctx }: { terminal: number; place: string; ctx: 
     el?.addEventListener('mousedown', pick)
     return () => el?.removeEventListener('mousedown', pick)
   }, [terminal])
-  const settings = session.view.model?.settings ?? null
   return (
     <section className="slot-h" aria-label={`${place} t${terminal}`} ref={slot}>
       <header>
@@ -246,7 +245,6 @@ function Slot({ terminal, place, ctx }: { terminal: number; place: string; ctx: 
         owner
         active
         look={ctx.look}
-        settings={settings}
         folder={ctx.folder}
       />
     </section>

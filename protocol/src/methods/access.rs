@@ -41,6 +41,10 @@ pub struct DeviceInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paired_at: Option<String>,
+    /// Let in from elsewhere, or by a link made for another client, and not yet seen by the owner's other clients:
+    /// each of their windows says so, until `access.deviceSeen`.
+    #[serde(default)]
+    pub announced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -167,6 +171,20 @@ impl Method for AccessRemoveDevice {
     const NAME: &'static str = "access.removeDevice";
     const DOC: &'static str =
         "Remove a paired device: its windows are closed at once. This computer cannot be removed.";
+    const CAPABILITY: Capability = Capability::AccessNarrow;
+    type Params = AccessRemoveDeviceParams;
+    type Result = Empty;
+    fn target(_: &AccessRemoveDeviceParams) -> Target {
+        Target::None
+    }
+}
+
+pub struct AccessDeviceSeen;
+
+impl Method for AccessDeviceSeen {
+    const NAME: &'static str = "access.deviceSeen";
+    const DOC: &'static str =
+        "The person saw that a client was let in: no window says so any more. Not for that client itself.";
     const CAPABILITY: Capability = Capability::AccessNarrow;
     type Params = AccessRemoveDeviceParams;
     type Result = Empty;

@@ -975,7 +975,7 @@ async fn a_linked_folders_change_is_approved_only_by_the_trusted_device_as_it_is
     let wider = |v: &str| manifest("dev.i.edit", v, json!({ "capabilities": { "run": ["sh"] } })).to_string();
     std::fs::write(dir.path().join("plugin.json"), wider("1.0.1")).unwrap();
     let update = json!({ "source": { "kind": "update", "plugin": "dev.i.edit" } });
-    let phone = crate::ports::AccessStore::add_device(&*r.d, "Phone", [7; 32], false).unwrap();
+    let phone = crate::ports::AccessStore::add_device(&*r.d, "Phone", [7; 32], false, false).unwrap();
     let phone = crate::access::Identity::Owner { device: phone.id };
     assert_eq!(err(r.call(&phone, "plugin.stage", update.clone()).await), ErrorCode::Refused, "another device");
     let staged = r.call(&owner(), "plugin.stage", update).await.unwrap();

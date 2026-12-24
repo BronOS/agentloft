@@ -11,6 +11,7 @@ import type { EntryId, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentl
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
+import { useOwn } from '../own.ts'
 import { focus } from '../terminal/focus.ts'
 import {
   dropTypedBefore,
@@ -293,7 +294,8 @@ function typedEarly(e: {
 const EARLY_KEYS: Record<string, string> = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b' }
 
 export function Overlays(): ReactNode {
-  const { session, model, look } = useApp()
+  const { session, look } = useApp()
+  const { overlaySize } = useOwn()
   const w = useWin()
   const { tab: shownTab } = useHere()
   const { project, layout, tabs, views, pages, rooms, guest } = w
@@ -413,7 +415,7 @@ export function Overlays(): ReactNode {
 
   if (guest || !project) return null
   const under = layout.overlays.length - 1
-  const size = top ? sizeOf(top, model.settings?.overlaySize ?? 90) : 90
+  const size = top ? sizeOf(top, overlaySize) : 90
   const key = hideKey()
   const titleId = top ? `ovl-${overlayId(top)}-t` : undefined
   const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages, rooms)))
@@ -607,7 +609,6 @@ export function Overlays(): ReactNode {
               tab={topTab}
               owner
               look={look}
-              settings={model.settings}
               folder={project.folder ?? null}
               active
               onClose={(t) => w.actions.close([t.terminal])}

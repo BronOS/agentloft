@@ -9,6 +9,8 @@ import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { copyText, KindMark, Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
+import { LocalLinkNotice } from './AllowClient.tsx'
+import { isLocalLink, useNetwork } from './network.ts'
 
 const EXPIRES: [InviteExpiry, string][] = [
   ['hour', 'In 1 hour'],
@@ -39,6 +41,7 @@ export function InviteDialog({
   onClose: () => void
 }) {
   const { session } = useApp()
+  const [network] = useNetwork()
   const id = useId()
   const [name, setName] = useState('Guest')
   const [scope, setScope] = useState<ScopeKind>('all')
@@ -149,6 +152,7 @@ export function InviteDialog({
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
+          {isLocalLink(made.link) ? <LocalLinkNotice info={network} onGo={close} /> : null}
           {error ? <p className="al-help">{error}</p> : null}
         </>
       ) : (
@@ -208,7 +212,9 @@ export function InviteDialog({
                 ) : null}
               </div>
             ) : null}
-            <span className="al-help">Terminals in a panel or an overlay are never shared.</span>
+            <span className="al-help">
+              A guest sees what the shared tabs show, their scrollback included. Terminals in a panel or an overlay are never shared.
+            </span>
           </div>
           <div className="al-field">
             <label htmlFor={`${id}-exp`}>Link expires</label>
@@ -220,10 +226,6 @@ export function InviteDialog({
               ))}
             </select>
           </div>
-          <Notice tone="warn" title="This computer only, for now">
-            agentloft listens on this computer only: the link works in a browser on this computer. Reaching it from another machine
-            comes in a later step. A guest sees what the shared tabs show, their scrollback included.
-          </Notice>
           {error ? <p className="al-help">{error}</p> : null}
         </form>
       )}

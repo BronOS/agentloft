@@ -110,3 +110,47 @@ describe('the app’s own rows', () => {
     expect(bridge.setLoginItem).not.toHaveBeenCalled()
   })
 })
+
+const menu = () => screen.getByRole('combobox', { name: 'When a program exits' }) as HTMLSelectElement
+
+describe('When a program exits', () => {
+  it('offers three choices, "if it succeeded" by default, and sends the one picked', async () => {
+    const { calls } = renderInApp(<General app={null} />, { settings })
+    expect([...menu().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['always', 'Close the tab'],
+      ['success', 'Close it if it succeeded'],
+      ['never', 'Keep the tab'],
+    ])
+    expect(menu().value).toBe('success')
+    expect(screen.getByText('A shell closes on Ctrl+D or exit; a command that failed stays to show its error.')).toBeTruthy()
+    await act(async () => fireEvent.change(menu(), { target: { value: 'never' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'closeOnExit', value: 'never' } })
+  })
+
+  it('shows the saved choice', () => {
+    renderInApp(<General app={null} />, { settings: { ...settings, closeOnExit: 'always' } })
+    expect(menu().value).toBe('always')
+  })
+})
+
+const ask = () => screen.getByRole('combobox', { name: 'Ask before closing a tab' }) as HTMLSelectElement
+
+describe('Ask before closing a tab', () => {
+  it('offers three choices, "when it’s running something" by default, and sends the one picked', async () => {
+    const { calls } = renderInApp(<General app={null} />, { settings })
+    expect([...ask().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['never', 'Never'],
+      ['whenRunning', 'When it’s running something'],
+      ['always', 'Always'],
+    ])
+    expect(ask().value).toBe('whenRunning')
+    expect(screen.getByText('An agent at work or asking you something, or a command still running, asks first; an idle shell or an agent idle at its prompt closes at once.')).toBeTruthy()
+    await act(async () => fireEvent.change(ask(), { target: { value: 'always' } }))
+    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'askBeforeClose', value: 'always' } })
+  })
+
+  it('shows the saved choice', () => {
+    renderInApp(<General app={null} />, { settings: { ...settings, askBeforeClose: 'never' } })
+    expect(ask().value).toBe('never')
+  })
+})

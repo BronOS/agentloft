@@ -110,9 +110,20 @@ pub struct ViewInfo {
 
 // ---- owner side: the view channel ------------------------------------------------------------------------------
 
+/// The theme and scheme a client shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewLook {
+    pub theme: crate::methods::Theme,
+    pub scheme: crate::methods::Scheme,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ViewAttachParams {
     pub placement: PlacementId,
+    /// This client's look, so the page's first paint has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub look: Option<ViewLook>,
 }
 
 /// This connection's instance of a placement: the URL its frame loads (under a ticket) and the nonce its `al-ready`

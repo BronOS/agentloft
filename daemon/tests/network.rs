@@ -243,6 +243,41 @@ async fn a_client_s_link_is_for_elsewhere() {
     assert!(here["link"].as_str().unwrap().starts_with(&d.origin()) && here["qr"].is_null(), "{here}");
 }
 
+/// A client let in by a link for another one is announced until the owner says it was seen, over a restart too; it
+/// cannot say so itself. A browser that opened `aloft open`'s link is not.
+#[tokio::test]
+async fn a_new_client_is_announced_until_it_was_seen() {
+    let folder = Folder::new("net-new");
+    let mut d = Daemon::start(&folder.0);
+    let mut owner = shell(&d).await;
+    let mut signed_in = Vec::new();
+    for params in [json!({}), json!({"client": true})] {
+        let link = owner.call("access.pairLink", params).await["result"]["link"].as_str().unwrap().to_string();
+        signed_in.push(credential(&redeem(&d, "pair", &secret(&link)).await));
+    }
+    async fn announced(ws: &mut Ws<tokio::net::UnixStream>) -> Vec<String> {
+        let devices = ws.call("state.sync", json!({})).await["result"]["access"]["devices"].clone();
+        let new = devices.as_array().unwrap().iter().filter(|d| d["announced"] == true);
+        new.map(|d| d["id"].as_str().unwrap().to_string()).collect()
+    }
+    let new = announced(&mut owner).await;
+    assert_eq!(new.len(), 1, "only the one for another client: {new:?}");
+    d.stop();
+    let d = Daemon::start(&folder.0);
+    let mut owner = shell(&d).await;
+    assert_eq!(announced(&mut owner).await, new, "kept over a restart");
+
+    let mut itself = tcp(&d).await;
+    itself.hello(&signed_in[1]).await;
+    let refused = itself.call("access.deviceSeen", json!({"device": new[0]})).await;
+    assert_eq!(refused["error"]["code"], "refused", "{refused}");
+    let mut other = tcp(&d).await;
+    other.hello(&signed_in[0]).await;
+    let seen = other.call("access.deviceSeen", json!({"device": new[0]})).await;
+    assert_eq!(seen["error"], Value::Null, "{seen}");
+    assert!(announced(&mut owner).await.is_empty());
+}
+
 #[cfg(target_os = "linux")]
 mod of_its_own {
     use super::*;

@@ -492,6 +492,8 @@ pub struct DeviceRecord {
     pub trusted: bool,
     pub created: Time,
     pub last_seen: Option<Time>,
+    /// Let in from elsewhere, and no other client of the owner's has said it was seen.
+    pub announced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -956,7 +958,15 @@ pub trait NetworkStore: Send + Sync {
 pub trait AccessStore: Send + Sync {
     fn device_by_hash(&self, hash: &[u8; 32]) -> Option<DeviceRecord>;
     fn guest_by_hash(&self, hash: &[u8; 32]) -> Option<GuestRecord>;
-    fn add_device(&self, name: &str, hash: [u8; 32], trusted: bool) -> Result<DeviceRecord, DomainError>;
+    fn add_device(
+        &self,
+        name: &str,
+        hash: [u8; 32],
+        trusted: bool,
+        announced: bool,
+    ) -> Result<DeviceRecord, DomainError>;
+    /// The announcement of `device` was seen: it is new no more.
+    fn seen_device(&self, device: &DeviceId) -> Result<(), DomainError>;
     fn create_invite(&self, invite: NewInvite) -> Result<InviteRecord, DomainError>;
     /// Whether `hash` may be an open, unexpired invite's: a read-only look that takes no write or emit lock, so a
     /// secret that matches nothing never waits on them. `true` is a hint `redeem_invite` settles; `false` is final.

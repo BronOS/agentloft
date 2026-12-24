@@ -4,14 +4,16 @@
 
 import type { AgentInfo, EntryPlace, Launch, MenuEntry, MenuScope, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { newId } from '../ui/id.ts'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
+import { useOwn } from '../own.ts'
 import { commandLine, splitArgv } from '../main/argv.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Notice } from '../ui/kit.tsx'
 import { navigate } from '../router.ts'
 import { whereFrom } from './Keyboard.tsx'
-import { OVERLAY_SIZES } from './pages.tsx'
+import { OVERLAY_SIZES } from '@agentloft/sdk/client-settings.ts'
 import { ShortcutField, verdict } from './ShortcutField.tsx'
 import './entries.css'
 
@@ -120,6 +122,7 @@ export function EntryDialog({
     }
   }, [session])
 
+  const mine = useOwn()
   if (!settings) return null
   const info = agents?.find((a) => a.id === agent)
   const efforts = effortsOf(info, modelId)
@@ -142,7 +145,7 @@ export function EntryDialog({
 
   const split = splitArgv(line)
   const s: MenuScope = scope === 'all' ? 'all' : { project: scope }
-  const w = whereFrom(settings, current())
+  const w = whereFrom(settings, mine, current())
   const labelOf = (x: string) => settings.newTabMenu.find((e) => e.id === x)?.label ?? x
   const kept = entry?.shortcut !== undefined && shortcut === entry.shortcut
   const v = verdict(shortcut, w, { self: entry?.id ?? 'new', scope: s, labelOf, kept })
@@ -161,7 +164,7 @@ export function EntryDialog({
     void _shortcut
     onSave({
       ...rest,
-      id: entry?.id ?? crypto.randomUUID(),
+      id: entry?.id ?? newId(),
       label: label.trim(),
       launch: l,
       scope: s,
@@ -172,7 +175,7 @@ export function EntryDialog({
     onClose()
   }
 
-  const defaultSize = settings.overlaySize
+  const defaultSize = mine.overlaySize
   return (
     <Dialog
       open

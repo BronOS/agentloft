@@ -25,8 +25,6 @@ test.beforeAll(async () => {
     })
   ).terminal
   await client.call('terminal.open', { project: seeded.other, launch: { kind: 'shell' }, title: 'o1', cols: 100, rows: 30 })
-  await client.call('settings.set', { key: 'termSize', value: 15 })
-  await client.call('settings.set', { key: 'scheme', value: 'light' })
   await client.call('settings.set', { key: 'closeOnExit', value: 'never' })
   const menu = (await sync(client)).settings!.newTabMenu
   await client.call('settings.set', {
@@ -80,13 +78,7 @@ test('a daemon restart: same projects, tabs, ids, order and settings; shells fre
   expect(after.tabs.map((t) => [t.terminal, t.project, t.title, t.kind, t.argv])).toEqual(
     before.tabs.map((t) => [t.terminal, t.project, t.title, t.kind, t.argv]),
   )
-  const { termSize, scheme, closeOnExit, newTabMenu } = after.settings!
-  expect({ termSize, scheme, closeOnExit, newTabMenu }).toEqual({
-    termSize: before.settings!.termSize,
-    scheme: before.settings!.scheme,
-    closeOnExit: before.settings!.closeOnExit,
-    newTabMenu: before.settings!.newTabMenu,
-  })
+  expect(after.settings).toEqual(before.settings)
   for (const t of after.tabs) expect(t.state.kind, t.title).toBe(t.kind === 'shell' ? 'running' : 'stopped')
 
   // The open page carries on, still signed in: the same tab, a fresh shell (the old screen is gone).
@@ -112,9 +104,8 @@ test('a daemon restart: same projects, tabs, ids, order and settings; shells fre
   expect(rerun.terminal).toBe(sleeper)
 
   // Settings came back in the page too.
-  await page.goto(`${daemon.url}/settings/appearance`)
-  await expect(page.getByRole('spinbutton', { name: /Size/ }).or(page.getByLabel('Size'))).toHaveValue('15')
-  await expect(page.locator('html')).toHaveAttribute('data-scheme', 'light')
+  await page.goto(`${daemon.url}/settings/general`)
+  await expect(page.getByRole('combobox', { name: 'When a program exits' })).toHaveValue('never')
 })
 
 test('after a restart the browser is still signed in, and 127.0.0.1 sends it to localhost, signed in', async ({ page }) => {

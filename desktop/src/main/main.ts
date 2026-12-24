@@ -10,6 +10,8 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { BROWSER_PARTITION } from '@agentloft/sdk/bridge.ts'
+import { PRESETS } from '@agentloft/sdk/client-settings.ts'
+import { keeper, type Keeper } from './client-settings.ts'
 import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } from './confirm.ts'
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
@@ -62,6 +64,8 @@ const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : re
 let where: Paths | null = null
 let main: { client: Client; port: number } | null = null
 let model: { projects: ProjectInfo[]; tabs: TabInfo[]; pages: PageInfo[]; settings: Settings | null } = { projects: [], tabs: [], pages: [], settings: null }
+/** The app's own settings, read before the first window opens. */
+let own: Keeper | null = null
 const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
@@ -217,8 +221,8 @@ function personAsked(sender: number, active: boolean): boolean {
 
 function buildMenu(): void {
   if (!mac) return Menu.setApplicationMenu(null)
-  const preset = model.settings?.keyPreset.mac ?? 'cmd'
-  const otherPreset = model.settings?.keyPreset.other ?? 'ctrl'
+  const preset = own?.now()?.preset ?? PRESETS.mac
+  const otherPreset = PRESETS.other
   const projects = model.projects.filter((p) => p.open).map((p) => ({ id: p.id, name: p.name }))
   const t = template({ preset, otherPreset, projects, command, openProject, quit: () => void explicitQuit() })
   Menu.setApplicationMenu(Menu.buildFromTemplate(t))
@@ -373,8 +377,10 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
   let plugin: PluginSeen | null = null
   if (what.kind === 'install' || what.kind === 'settingsGrant' || what.kind === 'visibility')
     plugin = await readForDialog(what.kind === 'install' ? 'what this plugin asks for' : 'the plugin', () => pluginSeen(what))
+  const network =
+    what.kind === 'network' ? await readForDialog('the network settings', async () => (main ? (await main.client.call('network.get', {})).settings : null)) : null
   const w = Windows.fromWebContents(e.sender)
-  if (!(await confirmWiden(dialog, w, what, seen, mac, plugin))) return null
+  if (!(await confirmWiden(dialog, w, what, seen, mac, plugin, network))) return null
   if (!main) throw new Error('agentloft is not connected')
   return (await main.client.call('access.approve', { what })).approval
 }
@@ -410,6 +416,12 @@ async function pluginSeen(what: Extract<Approve, { kind: 'install' | 'settingsGr
 const confirming = new Set<number>()
 
 const handlers: Handlers = {
+  clientSettings: async () => own?.now() ?? null,
+  setClientSettings: async (_e, ...[change]: [Record<string, unknown>]) => {
+    const next = await own!.set(change)
+    for (const { window } of projectWindows()) window.webContents.send(EVENTS.clientSettings, next)
+    buildMenu()
+  },
   ticket: async () => {
     if (!main) throw new Error('not connected')
     return (await main.client.call('access.windowTicket', {})).ticket
@@ -566,6 +578,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(async () => {
+    own = await keeper(userData(), mac)
     const s = session.defaultSession
     // Only the daemon's own pages may use the clipboard; nothing may use anything else.
     s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))

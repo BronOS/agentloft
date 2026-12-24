@@ -44,7 +44,7 @@ test('a scheme switch takes effect in the open window: Ctrl+J is the app’s und
   context,
   page,
 }) => {
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const p = await freshProject(daemon, owner, 'schemes', 1)
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/p/${p.project}/t/${p.tabs[0]}`)
@@ -61,23 +61,13 @@ test('a scheme switch takes effect in the open window: Ctrl+J is the app’s und
   await page.keyboard.press('Enter')
   await expect(term).toContainText('ctrl-42-same-line')
 
-  // Settings › Keyboard in another page of this browser: Ctrl+Shift for this kind of device (its one scheme row),
-  // and for the other kind through the sdk.
+  // Settings › Keyboard in another page of this browser: Ctrl+Shift. It is this browser's own, so the
+  // open window has it too.
   const settings = await context.newPage()
   await settings.goto(`${daemon.url}/settings/keyboard`)
-  const select = settings.getByRole('combobox', { name: 'Scheme on this computer' })
+  const select = settings.getByRole('combobox', { name: 'Scheme' })
   const value = await select.locator('option', { hasText: /^Ctrl\+Shift/ }).getAttribute('value')
   await select.selectOption(value!)
-  // The row is this computer's kind and nothing else: one of the two schemes turns Ctrl+Shift, the other stays Ctrl.
-  // Which one is the app's to tell: Playwright's desktop Chrome says Windows in its user agent on every system, while
-  // navigator.platform says the real one, so the spec does not guess.
-  await expect
-    .poll(async () => {
-      const { mac, other } = (await owner.call('state.sync', {})).settings!.keyPreset
-      return [mac, other].toSorted()
-    })
-    .toEqual(['ctrl', 'ctrlShift'])
-  await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrlShift' } })
   await settings.close()
 
   // The open window, not reloaded: Ctrl+J is a line feed for the shell, which runs the line; the panel stays.
@@ -95,7 +85,7 @@ test('a scheme switch takes effect in the open window: Ctrl+J is the app’s und
 
 test('under a Russian layout the keys work by their place', async ({ browserName, context, page }) => {
   test.skip(browserName !== 'chromium', 'keys with another layout are sent through the DevTools protocol')
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const p = await freshProject(daemon, owner, 'russian', 1)
   const t1 = p.tabs[0] as TerminalId
   await signIn(page, daemon)

@@ -2,9 +2,10 @@
 // daemon. A pane that is hidden lets its xterm.js view and its WebGL context go, and redraws from a snapshot when it
 // is shown again.
 
-import type { Settings, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { terminalTheme, palette, type Look } from '../look.ts'
+import { useOwn } from '../own.ts'
 import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { focus } from './focus.ts'
@@ -170,7 +171,7 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
   return null
 }
 
-function xtermLook(look: Look, font = 'Menlo', size = 13, cursorBlink = false): XtermLook {
+function xtermLook(look: Look, font: string, size: number, cursorBlink: boolean): XtermLook {
   return { theme: terminalTheme(palette(look)), font, size, cursorBlink }
 }
 
@@ -184,7 +185,6 @@ export function TerminalView({
   tab,
   owner,
   look,
-  settings,
   folder,
   hostName = 'The host',
   active,
@@ -194,7 +194,6 @@ export function TerminalView({
   tab: TabInfo | null
   owner: boolean
   look: Look
-  settings: Settings | null
   folder: string | null
   hostName?: string
   /** This pane takes the keys when its tab has them (`focus.terminal`); a window's other panes never do. */
@@ -233,11 +232,9 @@ export function TerminalView({
     projectRef.current = project
     activeRef.current = active
   })
-  const termFont = settings?.termFont
-  const base = settings?.termSize ?? 13
+  const { termFont, termSize: base, cursorBlink } = useOwn()
   // The window's zoom step over the setting.
   const termSize = useSyncExternalStore(zoom.onChange, () => (project === null ? base : zoom.size(project, base)))
-  const cursorBlink = settings?.cursorBlink
   const wanted = useMemo(() => xtermLook(look, termFont, termSize, cursorBlink), [look, termFont, termSize, cursorBlink])
   const lookRef = useRef(wanted)
 

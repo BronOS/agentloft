@@ -145,7 +145,7 @@ mod tests {
         use std::sync::Arc;
         let model = Arc::new(crate::ports::fake::MemModel::new(crate::ports::Time(0)));
         let device = crate::auth::Secret::mint().unwrap();
-        model.add_device("Safari", device.hash(), false).unwrap();
+        model.add_device("Safari", device.hash(), false, false).unwrap();
         let agents = Arc::new(crate::auth::AgentTokens::default());
         let agent = agents.mint(agentloft_protocol::TerminalId(3), 1).unwrap();
         let local = crate::auth::Secret::mint().unwrap();

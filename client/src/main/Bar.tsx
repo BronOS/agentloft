@@ -9,6 +9,7 @@ import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import { keyOf as keyOfTop, topOf } from '@agentloft/sdk/layout.ts'
 import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useCallback, useState } from 'react'
+import { newId } from '../ui/id.ts'
 import { useApp, useWin, why, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { navigate } from '../router.ts'
@@ -184,7 +185,7 @@ function PlusMenu({
   const startNew = (e: MenuEntry) => {
     const menu = model.settings?.newTabMenu
     if (menu) {
-      const kept = { ...e, id: crypto.randomUUID() }
+      const kept = { ...e, id: newId() }
       void session.call('settings.set', { key: 'newTabMenu', value: [...menu, kept] }).catch((err: unknown) => toast(`Not added to the New tab menu: ${why(err)}`, { error: true }))
     }
     onOpen(e)

@@ -9,6 +9,7 @@ import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { toast } from '../ui/toast.tsx'
 import './keyboard.css'
+import { TabRules } from './pages.tsx'
 import { Group, Head, Row, Switch, useSet } from './parts.tsx'
 
 type LoginItem = 'on' | 'off' | 'foreign'
@@ -105,6 +106,7 @@ export function General({ app = appBridge }: { app?: Bridge | null }) {
           </button>
         </Row>
       </Group>
+      <TabRules s={s} />
       <Group title="Browser" desc="Pages you or an agent open: a web site, a file, or a server on this computer.">
         <Row label="Open pages in" help="An agent can say otherwise for one page (aloft browser open --tab).">
           <fieldset className="al-seg">

@@ -1,10 +1,42 @@
 // What the specs do in the page: sign in, open a guest window, watch the socket.
 
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import type { ClientSettings } from '@agentloft/sdk/client-settings.ts'
 import type { Daemon } from './fixture.ts'
+
+const ctrl = new WeakSet<Daemon>()
+
+/** The same keys in every browser and on every CI host: whoever signs in to `daemon` from now on has the Ctrl scheme,
+ * on Macs and elsewhere. Each spec that presses a core key calls this first. */
+export function ctrlKeysEverywhere(daemon: Daemon): void {
+  ctrl.add(daemon)
+}
+
+/** Sets this browser's own settings, as its Settings would: in the pages open now, and in those it opens later (once:
+ * what a page changes after that stays). */
+export async function ownSettings(context: BrowserContext, change: Partial<ClientSettings>): Promise<void> {
+  const args = [change, `e2e-${Math.random()}`] as const
+  await context.addInitScript(setInPage, args)
+  for (const page of context.pages()) if (page.url().startsWith('http')) await page.evaluate(setInPage, args)
+}
+
+/** Runs in the page: `mark` says it was done there. */
+function setInPage([change, mark]: readonly [Partial<ClientSettings>, string]): void {
+  // Only the window itself: a sandboxed view's frame has no storage.
+  if (window !== window.top || !location.origin.startsWith('http') || localStorage.getItem(mark)) return
+  localStorage.setItem(mark, '1')
+  localStorage.setItem('agentloft.client', JSON.stringify({ ...JSON.parse(localStorage.getItem('agentloft.client') ?? '{}'), ...change }))
+  dispatchEvent(new StorageEvent('storage', { key: 'agentloft.client' }))
+}
+
+/** The scheme `ctrlKeysEverywhere` asked for, before the first page loads. */
+export async function schemeFor(context: BrowserContext, daemon: Daemon): Promise<void> {
+  if (ctrl.has(daemon)) await ownSettings(context, { preset: 'ctrl' })
+}
 
 /** Signs the browser in as the owner through a fresh link; ends on the main window. */
 export async function signIn(page: Page, daemon: Daemon) {
+  await schemeFor(page.context(), daemon)
   await page.goto(await daemon.ownerLink())
   await expect(page).toHaveURL(new RegExp(`^${daemon.url}/(p/.*)?$`))
   await expect(page.getByRole('banner')).toBeVisible()

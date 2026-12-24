@@ -21,6 +21,11 @@ export function themeName(id: string): string {
   return THEMES[id]?.name ?? id
 }
 
+/** `id`, or the first theme for one this build does not have. */
+export function knownTheme(id: string): string {
+  return Object.hasOwn(THEMES, id) ? id : DEFAULT_THEME
+}
+
 /** The look `boot.js` put on the page before it painted. */
 export function storedLook(storage: Pick<Storage, 'getItem'>): Look {
   const theme = storage.getItem(STORED_THEME)
@@ -57,10 +62,9 @@ export function applyLook(look: Look, storage: Pick<Storage, 'setItem' | 'remove
 }
 
 /** Which side the ✕ sits on, on every tab and in every frame's header (bar.css, frame.css): only where it is drawn,
- * never where it is in the page, so the keyboard and a screen reader meet it after what it closes either way. A
- * daemon without the setting: the left. */
-export function applyCloseButton(root: HTMLElement, side: CloseButton | undefined): void {
-  root.dataset.close = side ?? 'left'
+ * never where it is in the page, so the keyboard and a screen reader meet it after what it closes either way. */
+export function applyCloseButton(root: HTMLElement, side: CloseButton): void {
+  root.dataset.close = side
 }
 
 /** Calls `onChange` when the system's light or dark changes. */

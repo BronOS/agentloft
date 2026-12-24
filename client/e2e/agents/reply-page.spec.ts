@@ -18,7 +18,7 @@ let project: ProjectId
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: [BUNDLED] })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), [project])
   await owner.call('plugin.settings.grant', { plugin: 'test.agent', key: 'agent', value: STAND_IN })

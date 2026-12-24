@@ -15,6 +15,7 @@
 //! emitter can forget the check.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -90,6 +91,8 @@ struct Inner {
     identity: Identity,
     lookup: Arc<dyn Lookup>,
     limits: Limits,
+    /// Its connection came from elsewhere, not from this computer.
+    elsewhere: AtomicBool,
     queue: Mutex<Queue>,
     /// Wakes the writer when a frame or a close is queued.
     wake: Notify,
@@ -139,11 +142,23 @@ impl Outbox {
                 identity,
                 lookup,
                 limits,
+                elsewhere: AtomicBool::new(false),
                 queue: Mutex::new(Queue::default()),
                 wake: Notify::new(),
                 level: watch::Sender::new(Level::default()),
             }),
         }
+    }
+
+    /// Marks its connection as one from elsewhere (`front_door::Place`): what works only on this computer is then said
+    /// to do so, not sent.
+    pub fn from_elsewhere(self) -> Outbox {
+        self.inner.elsewhere.store(true, Relaxed);
+        self
+    }
+
+    pub fn is_elsewhere(&self) -> bool {
+        self.inner.elsewhere.load(Relaxed)
     }
 
     pub fn limits(&self) -> Limits {

@@ -19,7 +19,7 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings'] as const
 export const FIRST_RUN_VERBS = ['start'] as const
 export type Verb = (typeof VERBS)[number]
 
@@ -28,7 +28,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', progress: 'agentloft-first-run:progress' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', progress: 'agentloft-first-run:progress' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -94,6 +94,15 @@ export function approveOf(v: unknown): Approve | null {
     const { folder } = v
     return typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'browserFolder', project: v.project, folder } : null
   }
+  if (v.kind === 'network' && exactKeys(v, ['kind', 'settings'])) {
+    const s = v.settings
+    if (!plainObject(s) || !exactKeys(s, ['listen', 'port', 'allow', 'publicUrl'])) return null
+    const { listen, port, allow, publicUrl } = s
+    const text = (x: unknown, max: number): x is string => typeof x === 'string' && x.length <= max
+    if (!text(listen, 64) || !text(allow, 4096) || !text(publicUrl, 512)) return null
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    return { kind: 'network', settings: { listen, port, allow, publicUrl } }
+  }
   if (v.kind === 'install') {
     // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in): the daemon
     // compares the whole of it with the install that follows.
@@ -131,7 +140,11 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'loginItem':
     case 'lastPress':
     case 'fullScreen':
+    case 'clientSettings':
       return args.length === 0 ? [] : null
+    case 'setClientSettings':
+      // Its fields are checked one by one where it is kept (client-settings.ts).
+      return args.length === 1 && plainObject(args[0]) ? [args[0]] : null
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null
       return what ? [what] : null

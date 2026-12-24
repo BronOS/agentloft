@@ -6,7 +6,7 @@ import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS, approveBundled } from './goals/agent-helpers.ts'
 import { keyLog } from './keylog.ts'
-import { signIn } from './pages.ts'
+import { ownSettings, signIn } from './pages.ts'
 import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 keyLog(test)
@@ -131,8 +131,7 @@ test('the + menu names an agent entry’s agent and model, and says where each e
 
 test('Settings rows line up: the New tab menu’s columns, the project colours, the key warnings', async ({ page }) => {
   // The quick terminal's Ctrl+` takes a program's key under the Ctrl scheme, wherever this runs.
-  const owner = await daemon.owner()
-  await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrl', other: 'ctrl' } })
+  await ownSettings(page.context(), { preset: 'ctrl' })
   await page.setViewportSize({ width: 1200, height: 900 })
   await signIn(page, daemon)
 

@@ -11,6 +11,7 @@ import type { BrowserContext, FrameLocator, Locator, Page } from '@playwright/te
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { HostStatus, Layout, PluginId, PluginInfo, ProjectId, Staged, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon, type PluginKnobs } from '../fixture.ts'
+import { schemeFor } from '../pages.ts'
 import { expect } from './helpers.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -194,6 +195,7 @@ export async function signInTrusted(context: BrowserContext, page: Page, daemon:
     },
     [daemon.url, token] as const,
   )
+  await schemeFor(context, daemon)
   await page.goto(daemon.url)
   await expect(page.getByRole('banner')).toBeVisible()
   await page.evaluate(async () => void (await document.fonts.ready))

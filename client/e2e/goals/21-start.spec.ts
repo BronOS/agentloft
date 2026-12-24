@@ -33,7 +33,7 @@ let home: { check: () => void }
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   // A second project where the test agent's plugin is not on.
   other = (await freshProject(daemon, owner, 'quay', 1)).project

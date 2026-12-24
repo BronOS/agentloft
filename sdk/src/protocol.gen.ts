@@ -428,7 +428,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomMemberPlace", "value": RoomMemberPlace } | { "key": "roomPauseAfter", "value": number | null } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomMemberPlace", "value": RoomMemberPlace } | { "key": "roomPauseAfter", "value": number | null } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 
@@ -442,7 +442,12 @@ lastSeen: string | null,
 /**
  * When it was paired, RFC 3339, for the list to show as the browser counts days. The daemon always sends it.
  */
-pairedAt?: string, };
+pairedAt?: string, 
+/**
+ * Let in from elsewhere, or by a link made for another client, and not yet seen by the owner's other clients:
+ * each of their windows says so, until `access.deviceSeen`.
+ */
+announced: boolean, };
 
 export type GuestInfo = { id: GuestId, name: string, project: ProjectId, scope: ScopeKind, 
 /**
@@ -713,7 +718,7 @@ export type PageLoad = { "kind": "blank" } | { "kind": "url", url: string,
 /**
  * The site refuses to be shown inside another page: only a `<webview>` can.
  */
-refusesFraming: boolean, } | { "kind": "askFolder", folder: string, } | { "kind": "refused", reason: string, };
+refusesFraming: boolean, } | { "kind": "askFolder", folder: string, } | { "kind": "refused", reason: string, } | { "kind": "notFromElsewhere" };
 
 export type BrowserOpenParams = { project: ProjectId, 
 /**
@@ -1808,7 +1813,13 @@ typed?: string, } & ({ "terminal": TerminalId } | { "newTab": { agent: string, m
 
 export type SendTarget = { "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } };
 
-export type ViewAttachParams = { placement: PlacementId, };
+export type ViewLook = { theme: Theme, scheme: Scheme, };
+
+export type ViewAttachParams = { placement: PlacementId, 
+/**
+ * This client's look, so the page's first paint has it.
+ */
+look?: ViewLook, };
 
 export type ViewAttachResult = { instance: InstanceId, url: string, nonce: string, 
 /**
@@ -2673,6 +2684,8 @@ export type Methods = {
   "access.removeGuest": { params: AccessRemoveGuestParams; result: Empty };
   /** Remove a paired device: its windows are closed at once. This computer cannot be removed. Requires `access.narrow`. */
   "access.removeDevice": { params: AccessRemoveDeviceParams; result: Empty };
+  /** The person saw that a client was let in: no window says so any more. Not for that client itself. Requires `access.narrow`. */
+  "access.deviceSeen": { params: AccessRemoveDeviceParams; result: Empty };
   /** A one-time link that signs a browser or an app in as the owner (`aloft open`, `aloft link`). Requires `access.widen`. */
   "access.pairLink": { params: AccessPairLinkParams; result: AccessPairLinkResult };
   /** A one-time ticket that signs one desktop window in as this device, for the app's own connection. Requires `access.widen`. */

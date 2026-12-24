@@ -174,7 +174,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "terminal.attach" | "terminal.viewport" => json!({"terminal": t, "cols": 80, "rows": 24}),
         "terminal.input" => json!({"terminal": t, "data": "x"}),
         "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
-        "settings.set" => json!({"key": "cursorBlink", "value": false}),
+        "settings.set" => json!({"key": "switchToOpened", "value": false}),
         "access.invite" => json!({"project": a, "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
         "access.revokeInvite" => json!({"invite": "i1"}),
         "access.removeGuest" => json!({"guest": "g1"}),

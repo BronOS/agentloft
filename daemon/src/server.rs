@@ -538,7 +538,8 @@ where
         Transport::Socket => daemon.port.as_ref().and_then(|links| links.port()),
         Transport::Tcp(_) => None,
     };
-    serve_known(Known { who, by, grant, run: Some(run), port }, tx, rx, daemon).await
+    let elsewhere = transport == Transport::Tcp(Place::Elsewhere);
+    serve_known(Known { who, by, grant, run: Some(run), port, elsewhere }, tx, rx, daemon).await
 }
 
 /// A connection whose caller is known before its first frame: signed in by a `hello`, or a plugin's backend on the
@@ -552,6 +553,8 @@ pub struct Known {
     pub run: Option<RunKey>,
     /// The port told in `welcome` (the local socket's callers only).
     pub port: Option<u16>,
+    /// It came from elsewhere, not from this computer.
+    pub elsewhere: bool,
 }
 
 /// One connection from its welcome to its end, over any stream of WebSocket messages: the per-identity cap, the
@@ -565,7 +568,7 @@ where
     St: Stream<Item = Result<Message, E>> + Unpin,
     E: std::fmt::Display,
 {
-    let Known { who, by, grant, run, port } = known;
+    let Known { who, by, grant, run, port, elsewhere } = known;
     let mut tx = tx;
     let Some(admitted) = daemon.per_identity.admit(&who) else {
         crate::audit::too_many_connections(&who);
@@ -582,7 +585,10 @@ where
     // From here on every frame goes through the outbox and its one writer. The welcome is queued before the
     // connection joins the open map, so no event can go out ahead of it; the writer starts after the grant is checked
     // again, so a connection revoked meanwhile never sends its welcome.
-    let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    let mut outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    if elsewhere {
+        outbox = outbox.from_elsewhere();
+    }
     let caller = match by {
         SignInBy::Credential => Caller::new(who.clone(), id, outbox.clone()),
         SignInBy::Ticket => {

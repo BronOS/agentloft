@@ -112,6 +112,8 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
       if (area.current?.contains(f) && ++grabs >= 2) setPaused(loads)
     })
   }, [loads])
+  // A browser never frames a plain http page in an https one.
+  const mixed = !bridge && location.protocol === 'https:' && load?.kind === 'url' && load.url.startsWith('http:')
   const isPaused = paused === loads && load?.kind === 'url'
   const report = useCallback(
     (r: { url?: string; title?: string; failed?: string }) => void session.call('browser.report', { page, loads, ...r }).catch(() => {}),
@@ -223,7 +225,23 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
           </div>
         )
       }
+      case 'notFromElsewhere':
+        return (
+          <div className="say">
+            <Notice title={kind === 'file' ? 'Files are shown only on their own computer' : `${name} runs on the daemon’s computer`}>
+              This window is on another one, where that address would mean something else. Open it in a window there.
+            </Notice>
+          </div>
+        )
       case 'url': {
+        if (mixed)
+          return (
+            <div className="say">
+              <Notice title={`${name} can’t be shown in this window`} actions={[{ label: 'Open in a new tab', primary: true, onClick: outside }]}>
+                It is a plain http site, and a browser shows none inside an https page.
+              </Notice>
+            </div>
+          )
         if (isPaused)
           return (
             <div className="say">
@@ -319,7 +337,7 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
       </div>
       <div className="pg" ref={area}>
         {over}
-        {load?.kind === 'url' && !isPaused && (bridge || !load.refusesFraming) ? (
+        {load?.kind === 'url' && !isPaused && !mixed && (bridge || !load.refusesFraming) ? (
           bridge ? (
             <WebView ref={web} url={load.url} loads={loads} name={name} hidden={over !== null} onReport={report} onCan={setCan} />
           ) : (

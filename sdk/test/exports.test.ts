@@ -14,6 +14,7 @@ const exportsOf = (JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8')) a
 /** The public modules, as the package's name spells them. */
 const PUBLIC = [
   'client.ts',
+  'client-settings.ts',
   'protocol.gen.ts',
   'plugin.gen.ts',
   'view.ts',

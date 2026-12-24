@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    AccessApprove, AccessApproveResult, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult,
-    AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, AccessWindowTicketResult, Approve,
-    DeviceId, Empty, InviteExpiry, Method, ProjectId, ScopeKind, Target, TerminalId,
+    AccessApprove, AccessApproveResult, AccessDeviceSeen, AccessInvite, AccessInviteResult, AccessPairLink,
+    AccessPairLinkResult, AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket,
+    AccessWindowTicketResult, Approve, DeviceId, Empty, InviteExpiry, Method, ProjectId, ScopeKind, Target, TerminalId,
 };
 
 use crate::access::{Identity, Resolve, Resolved, Scope};
@@ -216,18 +216,22 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         Ok(Empty {})
     });
+    r.add::<AccessDeviceSeen>(|s, caller, p| {
+        // A client let in by somebody else would silence its own announcement.
+        if matches!(&caller.identity, Identity::Owner { device } if *device == p.device) {
+            return Err(HandlerError::refused::<AccessDeviceSeen>());
+        }
+        s.access.seen_device(&p.device)?;
+        Ok(Empty {})
+    });
     r.add::<AccessPairLink>(move |s, caller, p| {
         approved::<AccessPairLink>(&links, s, caller, Approve::Pair, p.approval.as_deref())?;
         let client = p.client == Some(true);
-        let (start, lifetime) = if client {
-            (links.start(), crate::auth::pairing::CLIENT_LIFETIME_MS)
-        } else {
-            (links.origin(), crate::auth::pairing::LIFETIME_MS)
-        };
+        let start = if client { links.start() } else { links.origin() };
         let start = start.ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))?;
         let (secret, expires) = links
             .pairings
-            .mint_for(s.clock.now().0, &caller.identity, lifetime)
+            .mint(s.clock.now().0, &caller.identity, client)
             .map_err(|e| HandlerError::failed(e.to_string()))?;
         crate::audit::pair_link(&caller.identity);
         let link = format!("{start}/open#{}", secret.text());

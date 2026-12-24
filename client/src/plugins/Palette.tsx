@@ -7,6 +7,7 @@ import { keyOf, show } from '@agentloft/sdk/keymap.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type ReactNode } from 'react'
 import { where } from '../keys.ts'
+import { own } from '../own.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import type { IconName } from '../ui/icons.ts'
@@ -36,9 +37,9 @@ export function coreRows(handlers: CommandHandlers): PaletteRow[] {
 }
 
 /** The plugins' palette actions, after the window's own: "Plugin › label", with the key the person gave it. */
-export function pluginRows(model: Pick<Model, 'actions' | 'plugins' | 'settings'>, project: ProjectId | null, selected: number | null, press: (s: Shown) => void): PaletteRow[] {
+export function pluginRows(model: Pick<Model, 'actions' | 'plugins'>, project: ProjectId | null, selected: number | null, press: (s: Shown) => void): PaletteRow[] {
   if (project === null) return []
-  const keys = model.settings?.pluginKeys ?? []
+  const keys = own().pluginKeys
   return paletteActions(model.actions, model.plugins, project, selected).map((s) => {
     const bound = keys.find((k) => k.plugin === s.plugin && k.action === s.action)
     const off = s.busy ? 'busy' : s.disabled ? 'not now' : undefined

@@ -29,6 +29,14 @@ pub fn register(r: &mut Router<State>) {
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;
             let client = owner_client(call.cause.as_ref(), p.client).map_err(|r| HandlerError(r.wire()))?;
+            // The provider sends the person back to this computer: from another one the sign-in could never end.
+            let mut elsewhere = false;
+            s.fanout.to(ConnectionId(client), &mut |_, outbox| elsewhere = outbox.is_elsewhere());
+            if elsewhere {
+                return Err(HandlerError::failed(
+                    "this sign-in ends on the computer agentloft runs on: start it in a window there",
+                ));
+            }
             let reach = reach(&s, &key);
             let grants = SecretGrants {
                 store: s.plugins.secrets.clone(),

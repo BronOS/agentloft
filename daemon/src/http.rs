@@ -277,7 +277,9 @@ fn handler<S: Lookup + Connections + 'static>(
             post(move |req: Request| async move { plugin::blob_put(&front, req).await })
         }
         (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
-            post(move |headers: HeaderMap, body: Body| async move { redeem(&front, &headers, body).await })
+            post(move |axum::Extension(asker): axum::Extension<Asker>, headers: HeaderMap, body: Body| async move {
+                redeem(&front, asker.place, &headers, body).await
+            })
         }
         (HttpMethod::Get, Auth::Socket, "/ws") => {
             let daemon = daemon.clone();
@@ -322,7 +324,7 @@ fn is_json(headers: &HeaderMap) -> bool {
 
 /// `POST /auth/redeem`: a one-time secret for a credential. Every failure is a bare status; an unknown, used,
 /// expired or revoked secret is one 404.
-async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
+async fn redeem(front: &Front, place: Place, headers: &HeaderMap, body: Body) -> Response {
     if !is_json(headers) {
         return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
@@ -354,12 +356,14 @@ async fn redeem(front: &Front, headers: &HeaderMap, body: Body) -> Response {
     let now = front.clock.now();
     let redeemed = match request.kind {
         RedeemKind::Pair => match front.links.pairings.redeem(&request.secret, now.0) {
-            Some(by) => {
+            Some(made) => {
                 let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
                 let name = device_name(ua);
-                match front.access.add_device(&name, credential.hash(), false) {
+                // A browser on this computer that opened `aloft open`'s link is no news to the person who ran it.
+                let announced = made.client || place == Place::Elsewhere;
+                match front.access.add_device(&name, credential.hash(), false, announced) {
                     Ok(device) => {
-                        crate::audit::widened(&by, &device.id);
+                        crate::audit::widened(&made.by, &device.id);
                         true
                     }
                     Err(e) => {

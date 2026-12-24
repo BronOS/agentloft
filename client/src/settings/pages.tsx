@@ -1,12 +1,14 @@
 // Appearance and Projects.
 
-import type { AskBeforeClose, CloseButton, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { OVERLAY_SIZES } from '@agentloft/sdk/client-settings.ts'
+import type { AskBeforeClose, CloseButton, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo, Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
 import './keyboard.css'
 import { useApp, why } from '../context.ts'
 import { systemLook } from '../keys.ts'
+import { setOwn, useOwn } from '../own.ts'
 import { shortPath } from '../main/tabs.ts'
 import { BUILT_IN } from '../terminal/fonts.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -69,9 +71,6 @@ export function FontRow({ id, saved, fonts, save }: { id: string; saved: string;
   )
 }
 
-/** The overlay size setting's steps, in percent of the window. */
-export const OVERLAY_SIZES = [100, 90, 80, 70, 60] as const
-
 const ASK_WORDS: Record<AskBeforeClose, string> = {
   never: 'Never',
   whenRunning: 'When it’s running something',
@@ -92,12 +91,10 @@ const ON_EXIT_HELP: Record<CloseOnExit, string> = {
 
 
 export function Appearance() {
-  const { model, session } = useApp()
-  const set = useSet()
-  const s = model.settings
+  const { session } = useApp()
+  const s = useOwn()
   const id = useId()
   const fonts = useSystemFonts(session)
-  if (!s) return null
   return (
     <>
       <Head title="Appearance" />
@@ -110,7 +107,7 @@ export function Appearance() {
                 type="button"
                 className="tcard"
                 aria-pressed={s.theme === tid}
-                onClick={() => set({ key: 'theme', value: tid as typeof s.theme })}
+                onClick={() => setOwn({ theme: tid as typeof s.theme })}
               >
                 <div className="tprev" aria-hidden="true">
                   <Preview v={t.light} />
@@ -132,7 +129,7 @@ export function Appearance() {
               ] as const
             ).map(([v, l]) => (
               <label key={v}>
-                <input type="radio" name={`${id}-sch`} checked={s.scheme === v} onChange={() => set({ key: 'scheme', value: v })} />
+                <input type="radio" name={`${id}-sch`} checked={s.scheme === v} onChange={() => setOwn({ scheme: v })} />
                 {l}
               </label>
             ))}
@@ -145,15 +142,23 @@ export function Appearance() {
             <legend className="al-sr">Overlay size</legend>
             {OVERLAY_SIZES.map((v) => (
               <label key={v}>
-                <input type="radio" name={`${id}-ovs`} checked={s.overlaySize === v} onChange={() => set({ key: 'overlaySize', value: v })} />
+                <input type="radio" name={`${id}-ovs`} checked={s.overlaySize === v} onChange={() => setOwn({ overlaySize: v })} />
                 {v}%
               </label>
             ))}
           </fieldset>
         </Row>
       </Group>
+      <Group title="Tabs">
+        <Row id={`${id}-cb`} label="Close button" help="Which side of a tab, and of an overlay’s or a pane’s header, its ✕ sits on.">
+          <select id={`${id}-cb`} value={s.closeButton} onChange={(e) => setOwn({ closeButton: e.target.value as CloseButton })}>
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </Row>
+      </Group>
       <Group title="Terminal">
-        <FontRow id={`${id}-tf`} saved={s.termFont} fonts={fonts} save={(value) => set({ key: 'termFont', value })} />
+        <FontRow id={`${id}-tf`} saved={s.termFont} fonts={fonts} save={(termFont) => setOwn({ termFont })} />
         <Row id={`${id}-ts`} label="Size">
           <input
             id={`${id}-ts`}
@@ -165,38 +170,12 @@ export function Appearance() {
             key={s.termSize}
             onBlur={(e) => {
               const n = Math.round(Number(e.target.value))
-              if (n >= 8 && n <= 32 && n !== s.termSize) set({ key: 'termSize', value: n })
+              if (n >= 8 && n <= 32 && n !== s.termSize) setOwn({ termSize: n })
             }}
           />
         </Row>
         <Row id={`${id}-tc`} label="Cursor blinks">
-          <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => set({ key: 'cursorBlink', value: e.target.checked })} />
-        </Row>
-        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[s.closeOnExit]}>
-          <select
-            id={`${id}-ce`}
-            value={s.closeOnExit}
-            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value as CloseOnExit })}
-          >
-            <option value="always">Close the tab</option>
-            <option value="success">Close it if it succeeded</option>
-            <option value="never">Keep the tab</option>
-          </select>
-        </Row>
-        <Row id={`${id}-ab`} label="Ask before closing a tab" help={ASK_HELP[s.askBeforeClose]}>
-          <select id={`${id}-ab`} value={s.askBeforeClose} onChange={(e) => set({ key: 'askBeforeClose', value: e.target.value as AskBeforeClose })}>
-            {ASKS.map((a) => (
-              <option key={a} value={a}>
-                {ASK_WORDS[a]}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row id={`${id}-cb`} label="Close button" help="Which side of a tab, and of an overlay’s or a pane’s header, its ✕ sits on.">
-          <select id={`${id}-cb`} value={s.closeButton ?? 'left'} onChange={(e) => set({ key: 'closeButton', value: e.target.value as CloseButton })}>
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-          </select>
+          <Switch id={`${id}-tc`} checked={s.cursorBlink} onChange={(e) => setOwn({ cursorBlink: e.target.checked })} />
         </Row>
       </Group>
     </>
@@ -251,6 +230,36 @@ function ProjectRow({ p, onRemove }: { p: ProjectInfo; onRemove: () => void }) {
   )
 }
 
+/** What the daemon does with every project's tabs: rows of the General page. */
+export function TabRules({ s }: { s: Settings }) {
+  const set = useSet()
+  const id = useId()
+  return (
+    <Group title="Tabs">
+        <Row id={`${id}-ce`} label="When a program exits" help={ON_EXIT_HELP[s.closeOnExit]}>
+          <select
+            id={`${id}-ce`}
+            value={s.closeOnExit}
+            onChange={(e) => set({ key: 'closeOnExit', value: e.target.value as CloseOnExit })}
+          >
+            <option value="always">Close the tab</option>
+            <option value="success">Close it if it succeeded</option>
+            <option value="never">Keep the tab</option>
+          </select>
+        </Row>
+        <Row id={`${id}-ab`} label="Ask before closing a tab" help={ASK_HELP[s.askBeforeClose]}>
+          <select id={`${id}-ab`} value={s.askBeforeClose} onChange={(e) => set({ key: 'askBeforeClose', value: e.target.value as AskBeforeClose })}>
+            {ASKS.map((a) => (
+              <option key={a} value={a}>
+                {ASK_WORDS[a]}
+              </option>
+            ))}
+          </select>
+        </Row>
+    </Group>
+  )
+}
+
 /** Each project's own "Ask before closing a tab", or the setting's; "Don't ask again in this project" sets Never here. */
 function AskByProject({ projects, setting }: { projects: readonly ProjectInfo[]; setting: AskBeforeClose }) {
   const { session } = useApp()
@@ -258,11 +267,11 @@ function AskByProject({ projects, setting }: { projects: readonly ProjectInfo[];
   const pick = (p: ProjectInfo, value: ProjectAskBeforeClose) =>
     void session.call('project.update', { project: p.id, askBeforeClose: value }).catch((e: unknown) => toast(why(e), { error: true }))
   return (
-    <Group title="Ask before closing a tab" desc="A project follows Appearance › Terminal unless it has its own. “Don’t ask again in this project” sets Never here.">
+    <Group title="Ask before closing a tab" desc="A project follows General unless it has its own. “Don’t ask again in this project” sets Never here.">
       {projects.map((p, i) => (
         <Row key={p.id} id={`${id}-${i}`} label={p.name}>
           <select id={`${id}-${i}`} value={p.askBeforeClose ?? 'global'} onChange={(e) => pick(p, e.target.value as ProjectAskBeforeClose)}>
-            <option value="global">As in Appearance ({ASK_WORDS[setting].toLowerCase()})</option>
+            <option value="global">As in General ({ASK_WORDS[setting].toLowerCase()})</option>
             {ASKS.map((a) => (
               <option key={a} value={a}>
                 {ASK_WORDS[a]}

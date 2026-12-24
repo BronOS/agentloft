@@ -1,6 +1,7 @@
 // What the desktop app's preload exposes to its windows as `window.agentloft`: fixed verbs, answered by the app's main
 // process only for the window's own page. `null` in a browser.
 
+import type { ClientSettings } from './client-settings.ts'
 import type { CommandId } from './commands.ts'
 import type { Approve, ProjectId } from './protocol.gen.ts'
 
@@ -52,6 +53,12 @@ export interface Bridge {
    * only while they show. */
   fullScreen(): Promise<boolean>
   onFullScreen(cb: (full: boolean) => void): () => void
+  /** The app's own settings, for all its windows; `null` while it has none. An app older than the page has not these
+   * three: the page then keeps its own, as in a browser. */
+  clientSettings?(): Promise<ClientSettings | null>
+  /** Each good field is taken; a bad one leaves what was there. */
+  setClientSettings?(change: Partial<ClientSettings>): Promise<void>
+  onClientSettings?(cb: (s: ClientSettings) => void): () => void
 }
 
 export const bridge: Bridge | null = (globalThis as { agentloft?: Bridge }).agentloft ?? null

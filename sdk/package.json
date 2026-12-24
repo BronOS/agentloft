@@ -12,6 +12,7 @@
     "./layout.ts": "./src/layout.ts",
     "./commands.ts": "./src/commands.ts",
     "./keymap.ts": "./src/keymap.ts",
+    "./client-settings.ts": "./src/client-settings.ts",
     "./bridge.ts": "./src/bridge.ts",
     "./mute-queries.ts": "./src/mute-queries.ts",
     "./xterm/*": "./src/xterm/*",

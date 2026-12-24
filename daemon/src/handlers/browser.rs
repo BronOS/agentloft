@@ -96,9 +96,10 @@ fn too_wide(s: &State, folder: &Path) -> Option<String> {
 }
 
 /// What a window loads for `page`. `ask` also asks a site about frames, and this machine whether anything answers.
-async fn load(s: &Arc<State>, page: &PageInfo, who: &Identity) -> Result<PageLoad, HandlerError> {
+async fn load(s: &Arc<State>, page: &PageInfo, who: &Identity, elsewhere: bool) -> Result<PageLoad, HandlerError> {
     let record = project(s, &page.project)?;
     let url = match address::kept(&page.address, &record.folder) {
+        Address::File(_) if elsewhere => return Ok(PageLoad::NotFromElsewhere),
         Address::Blank => return Ok(PageLoad::Blank),
         Address::File(_) => {
             let (s, kept, who) = (s.clone(), page.address.clone(), who.clone());
@@ -112,6 +113,9 @@ async fn load(s: &Arc<State>, page: &PageInfo, who: &Identity) -> Result<PageLoa
         return Ok(PageLoad::Refused { reason: "That is not a web address.".into() });
     };
     let client = s.files.client();
+    if elsewhere && parsed.host_str().is_some_and(address::loopback) {
+        return Ok(PageLoad::NotFromElsewhere);
+    }
     let refuses_framing = if parsed.host_str().is_some_and(address::loopback) {
         let port = parsed.port_or_known_default().unwrap_or_default();
         if client.ends_with(&format!(":{port}")) {
@@ -169,7 +173,7 @@ async fn checked(
         match load {
             PageLoad::Refused { reason } => Err(reason),
             PageLoad::AskFolder { folder } => Ok((kept, PageState::AsksFolder { folder })),
-            PageLoad::Blank | PageLoad::Url { .. } => Ok((kept, PageState::Waiting)),
+            PageLoad::Blank | PageLoad::Url { .. } | PageLoad::NotFromElsewhere => Ok((kept, PageState::Waiting)),
         }
     });
     done.await.map_err(|_| HandlerError::failed("the address could not be read"))?.map_err(HandlerError::failed)
@@ -262,7 +266,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         Box::pin(async move {
             let now = page(&s, p.page)?;
-            let load = load(&s, &now, &call.identity).await?;
+            let load = load(&s, &now, &call.identity, call.outbox.is_elsewhere()).await?;
             match &load {
                 PageLoad::AskFolder { folder } => {
                     note(&s, &now, PageState::AsksFolder { folder: folder.clone() })?;
@@ -270,7 +274,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 PageLoad::Refused { reason } => {
                     note(&s, &now, PageState::Failed { reason: reason.clone() })?;
                 }
-                PageLoad::Blank | PageLoad::Url { .. } => {}
+                PageLoad::Blank | PageLoad::Url { .. } | PageLoad::NotFromElsewhere => {}
             }
             Ok(BrowserLoadResult { load, loads: now.loads })
         })
