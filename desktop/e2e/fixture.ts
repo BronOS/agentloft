@@ -92,15 +92,19 @@ export async function freePort(): Promise<number> {
 }
 
 /** A daemon on the sandbox's data; it ends with the test (its stdin closes). `args` adds flags (`--plugin-test`). */
+/** `port` 0: any free one, which the network settings may then change (a port on the command line wins over them). */
 export async function daemon(sb: Sandbox, port: number, args: string[] = []): Promise<ChildProcess & { log(): string }> {
-  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin', ...args], { env: sb.env, stdio: ['pipe', 'ignore', 'pipe'] })
+  const child = spawn(BIN.daemon, ['--port', String(port), '--exit-with-stdin', ...args], { env: sb.env, stdio: ['pipe', 'pipe', 'pipe'] })
+  let out = ''
+  child.stdout!.on('data', (b: Buffer) => (out += b.toString()))
   sb.track(child)
   let err = ''
   child.stderr!.on('data', (b: Buffer) => (err += b.toString()))
   Object.assign(child, { log: () => err })
   for (let i = 0; i < 200; i++) {
     if (child.exitCode !== null) throw new Error(`the daemon exited ${child.exitCode}: ${err}`)
-    const up = await fetch(`http://localhost:${port}/`).then(() => true, () => false)
+    const on = port || /^listening 127\.0\.0\.1:(\d+)$/m.exec(out)?.[1]
+    const up = on !== undefined && (await fetch(`http://localhost:${on}/`).then(() => true, () => false))
     if (up) return child as ChildProcess & { log(): string }
     await new Promise((r) => setTimeout(r, 50))
   }

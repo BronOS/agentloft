@@ -1,6 +1,7 @@
 # 0021. Any owner device can widen access through a terminal tab
 
-Status: proposed (2026-12-16, Step 3.1 security review). To be settled in Step 3.6, before remote devices. ADR 0023
+Status: superseded by ADR 0047, which takes the last option below (2026-12-24). Proposed 2026-12-16, Step 3.1 security
+review. ADR 0023
 takes the second option below for the desktop app's own windows only.
 
 ## Context

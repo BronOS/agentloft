@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-23, Step 3.5 merged)
+# Handoff: what is next (2026-12-24, Step 3.6's first half built)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -71,7 +71,6 @@ Backlog items filed in Step 3.4:
   the plugin guide.
 - `agent-default-title-on-the-write-side.md`: an agent tab's default title is stored as if the person gave it.
 - `compose-notes-names-what-it-is-about.md`: `composeNotes` always says "reply".
-- `remote-public-address-and-listen.md`: for Step 3.6, below.
 
 ## Step 3.5, the Browser and rooms: merged on 2026-12-23
 
@@ -84,20 +83,17 @@ yet. Left, when the owner is next at the Mac:
 
 The Team plugin's port is Step 4, on rooms. The owner called it one of cc-cockpit's most useful plugins.
 
-## Now: Step 3.6, remote
+## Step 3.6, first half: reaching agentloft from elsewhere
 
-It also gets the Browser's proxy for ports and sharing a page with a guest (ADR 0041).
+Built on the branch `design/017-remote`; report `docs/spikes/step-3.6-elsewhere.md`, ADRs 0046 to 0048. Left for the
+owner, by hand: the Mac (suites, the firewall's question, windows on another computer, the notification), Safari and a
+phone, a second computer, a tunnel.
 
-Its brief starts with the owner's two requirements from the Step 3.4 try-out
-(`docs/backlog/remote-public-address-and-listen.md`):
-1. **A public address setting**: a host or domain with a port, such as `agentloft.example.com:8443`. Every guest
-   invite and pairing link uses it in place of `localhost` or an IP, so a router's port forward works.
-2. **Listen on**: localhost only (the default), all networks, or a chosen interface.
-   - Changing it widens access: only from the trusted device, behind the desktop app's system dialog (ADR 0023).
-   - Only with HTTPS: a real certificate for a domain, or the certificate pinned in the link for a bare IP (ADR 0013).
-   - The sign-in endpoints are limited and check where requests come from.
+## Next: Step 3.6, second half
 
-Also before 3.6: `owner-devices-reach-widen-through-a-tab.md` (ADR 0021).
+- `install-the-daemon-on-a-server-over-ssh.md`: connecting through SSH, installing and updating the daemon on a server.
+- `secrets-keychain-backend-and-migrate.md`.
+- The Browser's proxy for ports, and sharing a page with a guest (ADR 0041).
 
 ## Open backlog (`docs/backlog/`)
 
@@ -120,7 +116,7 @@ A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.
 Worth doing:
 - Terminal fidelity: `dead-key-accent-doubled.md`, `emoji-newer-than-unicode-11-width.md`,
   `tab-stops-per-screen-and-on-resize.md`.
-- Features asked for: `disconnect-another-device.md`, `install-the-daemon-on-a-server-over-ssh.md`,
+- Features asked for: `install-the-daemon-on-a-server-over-ssh.md`,
   `slots-inside-a-plugin-view.md`.
 - Tests that fill `/tmp`: `sdk-test-bins-left-in-tmp-when-killed.md`, `desktop-e2e-fixture-leaves-tmp-on-timeout.md`,
   `suites-leave-tmp-as-they-found-it.md`.
@@ -132,7 +128,7 @@ Worth doing:
 Later: `aloft-plugin-init.md`, `answer-before-events-about-its-target.md`, `daemon-review-nits-step-2.md`,
 `docking-entry-never-placed.md`, `grid-small-fidelity-gaps.md`, `guest-seed-skipped-after-another-event.md`,
 `key-driver-nits.md`, `local-ports-for-plugins.md`, `memory-of-a-big-tab.md`, `model-lock-held-across-commits.md`,
-`notbuilt-terminals-port.md`, `no-tcp-cap-before-http-request.md`, `osc8-hyperlinks-not-in-snapshot.md`,
+`notbuilt-terminals-port.md`, `osc8-hyperlinks-not-in-snapshot.md`,
 `palette-osc-can-carry-text-to-a-guest.md`, `plugin-program-exec-the-opened-file.md`,
 `plugin-runtime-review-nits.md`, `restore-stats-folders-before-listening.md`,
 `second-close-waits-on-the-store.md`, `settings-looks-different-from-the-mock-ups.md`,

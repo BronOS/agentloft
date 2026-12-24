@@ -7,7 +7,7 @@ Status: Steps 3.1 (daemon core) and 3.2 (layout and desktop) are built. The daem
 settings across restarts; a browser on this machine signs in with a one-time link, and a project can be shared
 read-only with a guest. Tabs split and group, terminals dock in the left, right and bottom panels, programs open as
 overlays over the window, and the Electron app in `desktop/` gives each project its own window. Plugins, agent
-adapters, the Browser and remote access come in later steps. The design starts at `docs/design/foundations.md`;
+adapters, the Browser, rooms and use from another computer came in Steps 3.3 to 3.6; see `docs/handoff.md`. The design starts at `docs/design/foundations.md`;
 decisions are in `docs/decisions/`; the runs' reports are `docs/spikes/step-3.1.md` and `docs/spikes/step-3.2.md`.
 
 ## Run it
@@ -20,7 +20,7 @@ pnpm -C client build               # the web client; the daemon embeds it at com
 cargo run --release -p agentloft-daemon --bin agentloft-daemon
 ```
 
-The daemon listens on `http://localhost:7433`, loopback only, and keeps its data in the platform's data folder
+The daemon listens on `http://localhost:7433`, on this computer only until you say otherwise (`docs/remote.md`), and keeps its data in the platform's data folder
 (`~/Library/Application Support/agentloft` on macOS). In another terminal on the same machine:
 
 ```sh
@@ -34,7 +34,7 @@ once, for two minutes, in one browser. From there:
   tab menu, or "Command…", which runs a command line as words, never through a shell.
 - **Restart:** stop the daemon (Ctrl+C) and start it again: projects, tabs and settings are back. Shells start fresh;
   commands come back stopped, with "Run again". A browser that was signed in stays signed in.
-- **Guests:** Share (or Settings › Devices and guests › Invite…) makes a one-time link for a guest, who watches
+- **Guests:** Share (or Settings › Access › Invite a guest) makes a one-time link for a guest, who watches
   the project's tabs, or only the ones you pick, and cannot type. Open it in another window of the same browser to
   try it. Remove ends the guest's window at once.
 - **Layout:** a tab's right-click menu splits it, groups it with another tab or moves it to a panel; the buttons at

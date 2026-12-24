@@ -172,7 +172,8 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 ## 6. What does not work from elsewhere yet
 
 - A page of this machine's `localhost`, or a file: a notice in its place. Its address would mean the *other* computer
-  there, so neither the address nor a file page's key is sent to that window.
+  there, so the page is not loaded and a file page's key is not sent to that window. The address itself shows in the
+  pane, as every page's does.
 - A site on plain `http`: browsers do not frame it in an HTTPS page. A notice, with Open in a new tab.
 - A plugin's sign-in with a provider: it returns to this machine, so it says to do it here.
 - A folder of the client's computer dropped on a window, or picked in the system's dialog: the page's own folder picker
@@ -199,7 +200,7 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
   its window and tries again by itself.
 - **A window on another computer gets a smaller bridge:** windows, links, menu commands and full screen. Not tickets,
   approvals, the login item, stopping a daemon or this computer's folders: the page comes from another computer, and
-  those are about this one. Browser pages show there as they do in a browser, not in a `<webview>`.
+  those are about this one. What changes the app (quit, client settings) needs a click or a key there (ADR 0048). Browser pages show there as they do in a browser, not in a `<webview>`.
 - Removing a daemon from the list forgets it here, and removes this app's access there when it can be reached.
 - The daemon's version may differ from the app's. The page always comes from the daemon, so it always matches it; the
   bridge is checked part by part, and Daemons says when one side is older.

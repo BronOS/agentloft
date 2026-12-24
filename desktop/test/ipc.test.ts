@@ -158,3 +158,26 @@ test('a window on another computer gets the smaller bridge, at its own origin on
   assert.ok(!allowed(page(), 'project', ORIGIN, 'report'), 'a window here has nothing to report')
   assert.ok(!allowed(page({ url: 'https://example.com/' }), 'project', ORIGIN, 'windows'), 'a local window that went elsewhere')
 })
+
+test('network settings to approve are taken whole: what they replace and what they become', () => {
+  const now = { listen: '127.0.0.1', port: 7433, allow: '', publicUrl: '' }
+  const ok = { kind: 'network', was: now, settings: { ...now, publicUrl: 'https://example.com' } }
+  assert.deepEqual(approveOf(ok), ok)
+  for (const bad of [
+    { kind: 'network', settings: now },
+    { ...ok, extra: 1 },
+    { ...ok, was: { ...now, port: '7433' } },
+    { ...ok, settings: { ...now, port: 0 } },
+    { ...ok, settings: { ...now, port: 70000 } },
+    { ...ok, settings: { ...now, tls: true } },
+    { ...ok, settings: { ...now, allow: 'x'.repeat(5000) } },
+  ])
+    assert.equal(approveOf(bad), null, JSON.stringify(bad).slice(0, 120))
+})
+
+test('quit and the client’s settings carry whether a click is behind them', () => {
+  assert.deepEqual(argsOf('quit', [false]), [false])
+  assert.equal(argsOf('quit', []), null)
+  assert.deepEqual(argsOf('setClientSettings', [{ theme: 'x' }, true]), [{ theme: 'x' }, true])
+  assert.equal(argsOf('setClientSettings', [{ theme: 'x' }]), null)
+})

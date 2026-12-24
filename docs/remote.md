@@ -1,0 +1,56 @@
+# Reaching agentloft from elsewhere
+
+agentloft is a **daemon** (where your terminals and agents run) and **clients** (the desktop app, or a browser). A
+fresh daemon listens on this computer only. To use it from another one, tell the daemon where to listen, then let a
+client in. Do both on the daemon's computer: in the desktop app (Settings › Network, and Access › Allow a client), or in
+a terminal:
+
+```sh
+aloft remote set --listen 192.168.1.20 --public-url https://example.com
+aloft link      # a one-time link, good for 10 minutes: open it in a browser, or paste it into the desktop app
+```
+
+`aloft remote` prints the settings, `aloft remote test` tries the public URL, `aloft remote reset` goes back to this
+computer only.
+
+| Setting | What it is |
+|---|---|
+| Listen address | The address of this computer to listen on: `127.0.0.1` (only here), `0.0.0.0` (all), or one of its own |
+| Port | One port, for `localhost` too |
+| Allowed IPs | Who may connect, by address or range (`10.0.0.0/8`). Empty is anybody. Behind a proxy, filter there |
+| Public URL | What links start with, such as `https://example.com`: its name is let in |
+
+agentloft speaks plain HTTP. For HTTPS put a proxy or a tunnel in front; how others reach the daemon, and how safe that
+is, is yours to choose. An allowed client can do everything you can, terminals included.
+
+## A proxy on the same computer
+
+Leave the listen address as it is and set the public URL only.
+
+**Caddy**
+```
+example.com {
+    reverse_proxy 127.0.0.1:7433
+}
+```
+
+**nginx** (inside your `server` block; it needs these lines, as it changes the host name and drops WebSockets by itself)
+```
+location / {
+    proxy_pass http://127.0.0.1:7433;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 1h;
+}
+```
+
+Then run `aloft remote test`: it says which of these is missing. With the proxy on another computer, set the listen
+address too, and use this computer's address in place of `127.0.0.1`.
+
+## When it does not connect
+
+- agentloft never changes a firewall: on Linux with `ufw`, allow the port yourself.
+- "Could not reach it from here" is not always wrong: many routers do not let a computer reach its own public address.
+- A page or file of the daemon's own computer (`localhost`, a file path) is not shown to a client elsewhere yet.
