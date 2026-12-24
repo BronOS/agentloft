@@ -45,8 +45,6 @@ body { overflow: hidden; }
 .opts { position: absolute; z-index: 5; inset: calc(100% + 4px) 0 auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
 .opts li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--al-radius-s); cursor: pointer; } .opts li:hover, .opts [aria-selected='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); } .opts small { color: var(--al-fg-subtle); }
 .say { font-size: var(--al-text-s); color: var(--al-fg-muted); }
-.say.warn { color: var(--al-fg); }
-.say.warn b { font-weight: 600; }
 .err { color: var(--al-status-exited); font-size: var(--al-text-s); }
 .cmd { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); font: 12px/1.6 var(--al-font-mono); }
 .cmd code { flex: 1; overflow-wrap: anywhere; font: inherit; white-space: pre-wrap; }
@@ -130,16 +128,14 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
     return h('div', { class: 'combo' }, input, h('button', { type: 'button', tabindex: '-1', 'aria-label': 'Show addresses', onmousedown: (e) => { e.preventDefault(); input.focus(); show(list.hidden) } }, icon('chev')), list)
   }
   const hint = (key, text = '') => h('span', { class: 'al-help', id: `${key}${k}-h` }, text)
-  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), warn = h('div', { class: 'say warn', role: 'status' }), files = h('div', { class: 'form' }), test = h('div', { class: 'say', role: 'status' }, result || null)
+  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), files = h('div', { class: 'form' }), test = h('div', { class: 'say', role: 'status' }, result || null)
   const scheme = () => v.tls === 'off' ? 'http' : 'https'
   function hints() {
     const host = v.listen === '127.0.0.1' ? null : v.listen === '0.0.0.0' ? LAN : v.listen
     const auto = host ? `${scheme()}://${host}:${v.port}` : `http://localhost:${v.port}`
-    const link = v.url || auto
     listenHint.textContent = v.listen && !UP.some(([a]) => a === v.listen) ? 'Not up on this computer now. The daemon starts listening on it when it appears.' : ''
     urlHint.textContent = v.url ? 'Links start with this, and its host name is accepted.' : `Empty: links start with ${auto}`
     portHint.textContent = v.port !== (values.port || DEF.port) ? 'Browsers that use localhost will have to sign in again.' : ''
-    warn.replaceChildren(...(link.startsWith('http://') && !link.startsWith('http://localhost') ? [h('b', {}, 'Not encrypted. '), 'Others on the network can read your sign-in and what you type, unless a VPN protects it.'] : []))
     files.hidden = v.tls === 'off'
     if (files.dataset.v !== v.tls) { files.dataset.v = v.tls; files.replaceChildren(...(v.tls === 'files' ? [field('cert', 'Certificate file', inp('cert', { value: '/etc/ssl/agentloft/fullchain.pem' })), field('key', 'Key file', inp('key', { value: '/etc/ssl/agentloft/privkey.pem' }))] : v.tls === 'self' ? [h('span', { class: 'al-help' }, 'Browsers warn about it the first time. Its fingerprint, to compare: ', h('span', { class: 'fp' }, FP))] : [])) }
   }
@@ -151,7 +147,7 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
     field('allow', 'Allowed IPs', inp('allow', { placeholder: 'any' }), hint('allow', 'Addresses or ranges, such as 10.0.0.0/8, separated by commas. Behind a proxy, filter there: agentloft sees only the proxy’s address.')),
     field('url', 'Public URL', h('div', { class: 'link' }, inp('url', { inputmode: 'url', placeholder: URL_ }), btn('Test', () => test.replaceChildren(v.url ? 'Works: agentloft answered there.' : 'Enter a public URL first.'))), [urlHint, test]),
     field('tls', 'TLS', sel('tls', [['off', 'Off'], ['self', 'Self-signed certificate'], ['files', 'Certificate files']]), h('span', { class: 'al-help' }, 'Leave it off when a proxy does HTTPS. localhost is always plain HTTP.')),
-    files, warn,
+    files,
     h('div', { class: 'foot' }, h('small', { class: bad ? 'err' : '' }, state || `Listening on ${v.listen}:${v.port}`),
       v.listen !== '127.0.0.1' || v.url || away ? btn('Reset to localhost only', () => { toast('Everyone from elsewhere is disconnected'); go('off') }) : null,
       h('button', { type: 'submit', class: 'al-primary' }, 'Save')))
@@ -252,7 +248,8 @@ const STATES = {
   cert: ['The desktop app', '…its certificate changed', () => [conns([farRow('refused', btn('Remove', () => {}, 'al-small al-danger')), noneRow()], notice({ tone: 'error', title: `Not connected: ${SRV} has another certificate`, text: 'It was made again there, or something sits between you. To accept the new one, run aloft remote add-device on it and connect with the new link.', actions: [{ label: 'Use a new link…', primary: true, onclick: () => go('connect') }] }))]],
   server: ['On a server', 'Set up over SSH', () => [term()]],
   off: ['Daemon settings', 'Default', () => [netPage(net())]],
-  proxy: ['Daemon settings', 'Behind a proxy', () => [netPage(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' }))]],
+  proxyfar: ['Daemon settings', 'Behind a proxy on another computer', () => [netPage(net({ listen: '0.0.0.0', url: URL_ }, { result: 'Works: agentloft answered there.' }))]],
+  proxy: ['Daemon settings', 'Behind a proxy on the same one', () => [netPage(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' }))]],
   direct: ['Daemon settings', 'On the network, plain HTTP', () => [netPage(net(DIRECT))]],
   self: ['Daemon settings', 'On the network, self-signed', () => [netPage(net(SELF))]],
   files: ['Daemon settings', 'On the network, own certificate', () => [netPage(net({ listen: '0.0.0.0', url: 'https://example.com:7433', tls: 'files' }))]],

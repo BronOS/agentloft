@@ -75,9 +75,9 @@ Rules:
 - **Links** start with the public URL; without one, with the listen address, or for `0.0.0.0` with this computer's
   address on its main network. While agentloft listens on `127.0.0.1` with no public URL, they start with
   `http://localhost`.
-- **Plain HTTP is allowed, with a warning** beside the field whenever links would start with `http://` and not
-  localhost: others on the network could read the sign-in and what is typed. A VPN is a good reason to use it all the
-  same.
+- **How somebody reaches the daemon is the owner's to decide**, and so is how safe that is. agentloft sets what the
+  daemon listens on and does it, `0.0.0.0` over plain HTTP included: a home network behind a proxy that does HTTPS is a
+  sound setup. The page states facts (what it listens on, what links start with) and does not warn. (Oleg, 2026-12-24.)
 - A public URL with a path, a query or a user name is refused, with the reason.
 - **Changing the port** moves `localhost` too. Browsers keep their sign-in per origin, so those on this computer sign in
   again; the form says so once the port is changed. The desktop app learns the port from the daemon's socket. A `--port`

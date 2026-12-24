@@ -1,7 +1,7 @@
 # Brief: reaching agentloft from elsewhere
 
 Agreed with Oleg on 2026-12-23. Not a design: what and why, never how. The first half of Step 3.6. Changed with Oleg on
-2026-12-24: plain settings in place of a choice of ways in, and plain HTTP allowed with a warning; and the desktop app
+2026-12-24: plain settings in place of a choice of ways in, and plain HTTP allowed; and the desktop app
 connects to a daemon on another computer, with or without one of its own.
 
 ## Problem
@@ -27,7 +27,6 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
   pairing link starts with it.
 - **What stands in front is not agentloft's business:** a proxy, a tunnel or port forwarding is the owner's own.
 - **HTTPS when wanted:** the owner's own certificate files, or a self-signed one whose fingerprint can be compared.
-  Without it, a plain warning.
 - **The desktop app connects to daemons, local or not:** a list of connections, and a first start that can skip the
   local daemon.
 - **Only from the trusted device** can these settings change, behind the system's own
