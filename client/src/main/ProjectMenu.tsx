@@ -177,6 +177,8 @@ export function ProjectMenu({ bridge = appWindow, needs = needsYou }: { bridge?:
                   'not answering'
                 ) : d.state === 'notAllowed' ? (
                   'not allowed'
+                ) : d.state === 'asks' ? (
+                  'sign in again'
                 ) : d.needs ? (
                   <>
                     <Status st="needs-you" label="needs you" /> {d.needs} need{d.needs > 1 ? '' : 's'} you

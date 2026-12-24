@@ -59,11 +59,11 @@ authenticate with a per-user token file readable only by the owner (the desktop 
 through `aloft open`, which prints a one-time link); clients elsewhere by a one-time link or a guest's invite, all
 principals of the same permission layer (§2). There is no mode without sign-in and no anonymous caller (ADR 0012).
 
-**Elsewhere (ADRs 0046 to 0048):** the owner sets the listen address, port, allowed IPs and public URL. The daemon
+**Elsewhere (ADRs 0046 to 0049):** the owner sets the listen address, port, allowed IPs and public URL. The daemon
 speaks plain HTTP, `localhost` is always served, and what stands in front is the owner's. The front door lets in its own
 origins only and tells *here* from *elsewhere*. The desktop app keeps a list of daemons and has windows on several at
-once, each with its own storage and, on another computer's daemon, a smaller bridge. Connecting through SSH and
-installing a daemon on a server come later in Step 3.6. There is no "server mode" and no headless flag: a server is a
+once, each with its own storage and, on another computer's daemon, a smaller bridge. It reaches a daemon by its
+URL or over SSH, with the system's own `ssh` (ADR 0049). Installing a daemon on a server comes later in Step 3.6. There is no "server mode" and no headless flag: a server is a
 daemon with no desktop attached, and each rule that differed in v1 keys on something principled (ADR 0010): who the
 caller is (§2), the install-time secrets setting, and the connected clients.
 

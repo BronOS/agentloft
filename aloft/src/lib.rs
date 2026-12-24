@@ -24,6 +24,7 @@ pub mod plugin;
 pub mod remote;
 pub mod room;
 pub mod service;
+pub mod tunnel;
 
 /// The names `aloft` keeps for itself: no plugin command may take one. One list, in the protocol crate, which the
 /// manifest's check reads too.

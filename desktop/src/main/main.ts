@@ -4,7 +4,8 @@
 
 import electron from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent, Session } from 'electron'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
@@ -21,6 +22,8 @@ import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
+import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
+import { tunnels, type Ask, type Tunnels } from './tunnels.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { lastPress } from './presses.ts'
 import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
@@ -32,6 +35,7 @@ delete process.env.AGENTLOFT_TOKEN
 if (electron.app.isPackaged) {
   delete process.env.AGENTLOFT_DAEMON
   delete process.env.AGENTLOFT_ALOFT
+  delete process.env.AGENTLOFT_SSH_CONFIG
 }
 const env = process.env
 const mac = process.platform === 'darwin'
@@ -74,6 +78,7 @@ const wins = new Map<number, Win>()
 /** The daemons on other computers, read before the first window opens, and their windows. */
 let known: KnownList
 let far: ReturnType<typeof remotes>
+let ssh: Tunnels
 /** Whether this computer has a daemon of its own, running or not. */
 let installed = false
 /** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
@@ -402,6 +407,7 @@ async function boot(): Promise<void> {
   stopping = false
   const saved = (await savedWindows()).slice(0, MAX_WINDOWS)
   waitingHere = saved.filter((s) => !s.daemon)
+  far.start()
   // Each on its own daemon; one that does not answer says so in its window. None waits for this computer's.
   for (const s of saved)
     if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, bounds: inReach(s.bounds) })
@@ -444,7 +450,9 @@ function appPage(page: AppPage): void {
   const r = [...wins.values()].find((w) => w.kind.kind === 'firstRun' && !w.window.isDestroyed())
   if (!r) return void open({ kind: 'firstRun', page })
   if (r.kind.kind === 'firstRun') r.kind.page = page
-  void r.window.loadURL(startUrl(r.kind)).catch(() => {})
+  // Asked for again, it starts over: the same address alone would change nothing.
+  if (r.window.webContents.getURL() === startUrl(r.kind)) r.window.webContents.reload()
+  else void r.window.loadURL(startUrl(r.kind)).catch(() => {})
   if (r.window.isMinimized()) r.window.restore()
   r.window.focus()
 }
@@ -502,7 +510,7 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
   if (!d) return
   const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
     message: `Remove ${d.name} from this app?`,
-    detail: `This app may then no longer connect to ${d.origin}. Its projects and agents go on. To come back you need a new link from there.`,
+    detail: `This app may then no longer connect to ${d.ssh ? d.ssh.to : d.origin}. Its projects and agents go on. To come back ${d.ssh ? 'you connect again' : 'you need a new link from there'}.`,
     yes: 'Remove',
     no: 'Cancel',
   }, mac)
@@ -532,7 +540,7 @@ function newClient(daemon: string | undefined, computer: string, client: { id: s
     if (shown > MAX_NOTIFIED) return
   }
   if (scratch || !electron.Notification.isSupported() || projectWindows().some((w) => w.remote === daemon && w.window.isFocused())) return
-  const n = new electron.Notification({ title: `New client: ${client.name}`, body: `It may now connect to ${computer}${daemon ? ` (${new URL(daemon).host})` : ''}, as you.` })
+  const n = new electron.Notification({ title: `New client: ${client.name}`, body: `It may now connect to ${computer}${daemon ? ` (${known.get(daemon)?.ssh?.to ?? new URL(daemon).host})` : ''}, as you.` })
   n.on('click', () => void openDaemon(daemon ?? HERE).catch(() => {}))
   n.show()
 }
@@ -645,6 +653,11 @@ const handlers: Handlers = {
   },
   appPage: async (e, ...[page, active]: [AppPage, boolean]) => {
     byHand(e, active)
+    if (page === 'reconnect') {
+      const on = remoteOf(e)
+      if (!on || !known.get(on)?.ssh) throw new Error('this window is not over SSH')
+      reconnecting = on
+    }
     appPage(page)
   },
   report: async (e, ...[r]: [DaemonReport]) => {
@@ -758,7 +771,83 @@ async function firstRunStart(e: IpcMainInvokeEvent, ...[how]: [How]): Promise<vo
   await connected(m, 'show')
 }
 
+// ── over SSH ──
+
+/** The server the app's page connects again. */
+let reconnecting: string | null = null
+/** What `ssh` asks now, and who waits for the answer. One at a time: one connection is made at a time. */
+let question: { id: number; answer: (value: string | null) => void } | null = null
+let questions = 0
+
+/** Shows `ssh`'s question on the app's page; without that page nobody answers. */
+const askThere: Ask = (q: Question, again, gone) =>
+  new Promise((done) => {
+    const page = [...wins.values()].find((w) => w.kind.kind === 'firstRun' && !w.window.isDestroyed())?.window
+    if (!page || gone.aborted) return done(null)
+    const id = ++questions
+    const end = (value: string | null) => {
+      if (question?.id !== id) return
+      question = null
+      gone.removeEventListener('abort', none)
+      page.off('closed', none)
+      if (!page.isDestroyed()) page.webContents.send(EVENTS.question, null)
+      done(value)
+    }
+    const none = () => end(null)
+    question?.answer(null)
+    question = { id, answer: end }
+    gone.addEventListener('abort', none)
+    page.on('closed', none)
+    page.webContents.send(EVENTS.question, { id, q, again })
+    page.focus()
+  })
+
+/** Runs one connection from the app's page: the page closed gives it up, and once it is there the page goes. */
+async function connecting(e: IpcMainInvokeEvent, run: () => Promise<Wrong | null>): Promise<Wrong | null> {
+  const page = Windows.fromWebContents(e.sender)
+  page?.once('closed', cancelConnect)
+  try {
+    const wrong = await run()
+    if (wrong === null) {
+      page?.off('closed', cancelConnect)
+      closeAppPage()
+      broadcastWindows()
+      void saveWindows()
+    }
+    return wrong
+  } finally {
+    page?.off('closed', cancelConnect)
+  }
+}
+
+function cancelConnect(): void {
+  question?.answer(null)
+  far.cancel()
+}
+
 const firstRun: FirstRunHandlers = {
+  connectSsh: async (e, ...[form]: [{ to: string; port: string; auth: string; key: string; password: string }]) => {
+    const spec: SshSpec | Wrong = parseForm(form)
+    if ('text' in spec) return spec
+    if (spec.auth === 'pass' && form.password === '') return { text: 'Type the password.', field: 'pass' }
+    return connecting(e, () => far.connectSsh(spec, askThere, spec.auth === 'pass' ? form.password : undefined))
+  },
+  reconnecting: async () => (reconnecting && known.get(reconnecting)?.ssh) || null,
+  reconnect: async (e) => {
+    const on = reconnecting
+    return on ? connecting(e, () => far.reconnect(on, askThere)) : { text: 'No window asked for it.' }
+  },
+  cancelConnect: async () => cancelConnect(),
+  answer: async (_e, ...[id, value]: [number, string | null]) => {
+    if (question?.id === id) question.answer(value)
+  },
+  keys: async () => keysIn(await readdir(join(homedir(), '.ssh')).catch(() => [])),
+  chooseKey: async (e) => {
+    const w = Windows.fromWebContents(e.sender)
+    const opts = { title: 'Choose a key file', buttonLabel: 'Choose', defaultPath: join(homedir(), '.ssh'), properties: ['openFile' as const, 'showHiddenFiles' as const] }
+    const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  },
   start: firstRunStart,
   connect: async (_e, ...[link]: [string]) => {
     const wrong = await far.connect(link)
@@ -867,8 +956,18 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     own = await keeper(userData(), mac)
     known = await knownList(userData())
+    ssh = tunnels({
+      ssh: 'ssh',
+      aloft: bins.aloft,
+      env: childEnv(env),
+      config: env.AGENTLOFT_SSH_CONFIG,
+      changed: (on, up) => far.tunnel(on, up),
+    })
+    electron.powerMonitor.on('resume', () => ssh.hurry())
+    app.on('will-quit', () => ssh.stopAll())
     far = remotes({
       known,
+      tunnels: ssh,
       wins: () => wins.values(),
       open,
       localPort: () => main?.port ?? null,

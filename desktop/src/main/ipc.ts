@@ -24,7 +24,7 @@ export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'op
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
  * or sign-in (docs/design/017-remote §7). */
 export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report']
-export const FIRST_RUN_VERBS = ['start', 'connect', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
+export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
 export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
 export type Verb = (typeof VERBS)[number]
 
@@ -33,7 +33,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons' }
+export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -150,6 +150,11 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'fullScreen':
     case 'clientSettings':
     case 'daemons':
+    case 'reconnecting':
+    case 'reconnect':
+    case 'cancelConnect':
+    case 'keys':
+    case 'chooseKey':
     case 'close':
       return args.length === 0 ? [] : null
     case 'setClientSettings':
@@ -181,13 +186,21 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && daemonId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'appPage':
-      return args.length === 2 && (args[0] === 'connect' || args[0] === 'install' || args[0] === 'daemons') && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
+      return args.length === 2 && (args[0] === 'connect' || args[0] === 'reconnect' || args[0] === 'install' || args[0] === 'daemons') && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'report': {
       const r = args.length === 1 ? parseReport(args[0]) : null
       return r ? [r] : null
     }
     case 'connect':
       return args.length === 1 && typeof args[0] === 'string' && args[0].length <= 4096 ? [args[0]] : null
+    case 'connectSsh': {
+      // Read once more, with words for what is wrong, by `parseForm`.
+      const f = args.length === 1 ? args[0] : null
+      const keys = ['to', 'port', 'auth', 'key', 'password']
+      return plainObject(f) && exactKeys(f, keys) && keys.every((k) => typeof f[k] === 'string' && (f[k] as string).length <= 4096) ? [f] : null
+    }
+    case 'answer':
+      return args.length === 2 && Number.isInteger(args[0]) && (args[1] === null || (typeof args[1] === 'string' && args[1].length <= 4096)) ? [args[0], args[1]] : null
     case 'start':
       return args.length === 1 && (args[0] === 'login' || args[0] === 'app') ? [args[0]] : null
     default:

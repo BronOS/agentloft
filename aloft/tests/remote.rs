@@ -106,3 +106,21 @@ async fn a_change_is_shown_and_asked_and_a_link_starts_with_the_public_url() {
     let (_, text, _) = run(&socket, &["link", "--yes"], None).await;
     assert!(text.contains("It works on this computer only"), "{text}");
 }
+
+/// What the desktop app reads over SSH: the port that is really listened on, a link only when asked, and why not.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_s_end_of_a_tunnel_says_the_port_and_makes_a_link() {
+    let dir = Folder::new();
+    let socket = start_daemon(&dir.0.join("data")).await;
+    let said = aloft::tunnel::answer(&socket, "", false).await;
+    let port = said["port"].as_u64().unwrap() as u16;
+    tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    assert_eq!(said["link"], serde_json::Value::Null);
+    let said = aloft::tunnel::answer(&socket, "", true).await;
+    assert!(said["link"].as_str().unwrap().contains("/open#"), "{said}");
+
+    let said = aloft::tunnel::answer(&dir.0.join("none.sock"), "", true).await;
+    assert_eq!(said["error"], "notRunning");
+    let said = aloft::tunnel::answer(&socket, "no-such-token", true).await;
+    assert!(said["error"].is_string() && said["link"].is_null(), "{said}");
+}

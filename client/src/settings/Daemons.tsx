@@ -14,7 +14,7 @@ const projects = (n: number) => `${n} project${n === 1 ? '' : 's'}`
 /** What a row says under the name. */
 export function daemonLine(d: DaemonRow): string {
   if (d.state === 'none') return 'No daemon installed'
-  const state = d.state === 'away' ? 'not answering' : d.state === 'notAllowed' ? 'does not allow this app any more' : d.id === 'here' ? 'running' : 'connected'
+  const state = d.state === 'away' ? 'not answering' : d.state === 'notAllowed' ? 'does not allow this app any more' : d.state === 'asks' ? 'needs you to sign in again' : d.id === 'here' ? 'running' : 'connected'
   const version = d.version ? `${d.version} than this app` : null
   return [d.id === 'here' ? null : d.url, state, d.state === 'answering' ? projects(d.projects) : null, version].filter(Boolean).join(' · ')
 }

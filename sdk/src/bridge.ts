@@ -21,9 +21,11 @@ export interface DaemonRow {
   /** `here`: this computer's own; else its origin. */
   id: string
   name: string
+  /** Its URL, or for one over SSH what `ssh` is told: to read, not to open. */
   url: string
-  /** `none`: this computer has no daemon. `notAllowed`: this app was removed from it. */
-  state: 'answering' | 'away' | 'notAllowed' | 'none'
+  /** `none`: this computer has no daemon. `notAllowed`: this app was removed from it. `asks`: over SSH, and the
+   * connection waits for the person (a password, a passphrase). */
+  state: 'answering' | 'away' | 'notAllowed' | 'none' | 'asks'
   /** How many of its tabs need the person. */
   needs: number
   projects: number
@@ -41,8 +43,9 @@ export type DaemonReport =
   | { kind: 'notAllowed' }
   | { kind: 'linkFailed'; reason: 'spent' | 'missing' | 'limited' | 'refused' | 'unreachable' }
 
-/** The app's own pages: connect to another daemon, install one here, the list of them. */
-export type AppPage = 'connect' | 'install' | 'daemons'
+/** The app's own pages: connect to another daemon, connect this window's again (over SSH), install one here, the list
+ * of them. */
+export type AppPage = 'connect' | 'reconnect' | 'install' | 'daemons'
 
 /** What every window of the app has, whichever computer its daemon is on. */
 export interface AppWindow {

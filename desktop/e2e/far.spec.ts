@@ -55,7 +55,8 @@ async function farDaemon(): Promise<Far> {
 }
 
 async function connect(app: Awaited<ReturnType<typeof launch>>, page: Page, far: Far): Promise<Page> {
-  await page.getByLabel('Link', { exact: true }).fill(await far.link())
+  await page.getByRole('radio', { name: /^With a link/ }).check({ force: true })
+  await page.getByRole('textbox', { name: 'Link' }).fill(await far.link())
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
   const win = await windowAt(app, far.origin)
   await expect(win.getByRole('button', { name: /^Project: shop-api/ })).toBeVisible()
@@ -88,7 +89,9 @@ test('with no daemon here: connect with a link, nothing installed, and the windo
     await shot(page, 'first')
     await page.getByText('Connect to another computer', { exact: true }).first().click()
     await page.getByRole('button', { name: 'Continue' }).click()
-    const box = page.getByLabel('Link', { exact: true })
+    const box = page.getByRole('textbox', { name: 'Link' })
+    await shot(page, 'connect-ssh')
+    await page.getByText('With a link', { exact: true }).click()
     await shot(page, 'connect')
     await box.fill(far.origin)
     await box.press('Enter')

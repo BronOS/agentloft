@@ -1,13 +1,16 @@
 // Windows on other computers' daemons. Each daemon's pages have a session of their own, which reaches that daemon only
-// and holds the app's sign-in there; main has none. What main knows of such a daemon is what its page reports: a window
+// and holds the app's sign-in there; main has none. One reached over SSH has a tunnel too (`tunnels.ts`): while that is
+// down its port here is anyone's, so nothing of its pages goes out. What main knows of such a daemon is what its page reports: a window
 // the person has open, or, while there is none, one hidden page, so the project menu can say who needs them.
 
 import electron from 'electron'
 import type { BrowserWindow, Session } from 'electron'
 import type { DaemonReport, DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
+import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
+import { hostOf, labelOf, sameServer, type SshSpec, type Wrong } from './ssh.ts'
+import { pickPort, type Ask, type Tunnels } from './tunnels.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
 
 export type Project = Extract<WindowKind, { kind: 'project' }>
@@ -20,6 +23,7 @@ export interface Win {
 
 export interface RemoteDeps {
   known: KnownList
+  tunnels: Tunnels
   wins: () => Iterable<Win>
   open: (kind: Project) => BrowserWindow
   /** The local daemon's port: what a site framed there may not reach. */
@@ -52,6 +56,8 @@ export function remotes(d: RemoteDeps) {
   const waiting = new Map<string, { page: number; tell: (r: DaemonReport | { kind: 'failed'; why: string }) => void }>()
   /** Being connected or forgotten: no hidden page is opened there meanwhile. */
   const busy = new Set<string>()
+  /** Each window's page on such a daemon: shows why it is away, or tries it again at once. */
+  const pages = new Map<number, { origin: string; shown: () => boolean; away: (why: string) => void; again: () => void }>()
 
   const of = (origin: string): { rec: Win; kind: Project }[] =>
     [...d.wins()].flatMap((rec) => (rec.kind.kind === 'project' && rec.kind.remote === origin && !rec.window.isDestroyed() ? [{ rec, kind: rec.kind }] : []))
@@ -74,7 +80,11 @@ export function remotes(d: RemoteDeps) {
     s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(webOrigin(details.requestingUrl) === origin && permitted(permission, details.requestingUrl, origin)))
     s.setPermissionCheckHandler((_wc, permission, requesting) => webOrigin(requesting) === origin && permitted(permission, requesting, origin))
     s.setDevicePermissionHandler(() => false)
-    s.webRequest.onBeforeRequest((r, cb) => cb({ cancel: !remoteRequestAllowed(r.url, r.resourceType === 'mainFrame', origin, d.localPort()) }))
+    const { host } = new URL(origin)
+    s.webRequest.onBeforeRequest((r, cb) => {
+      const down = d.tunnels.state(origin) !== null && !d.tunnels.isUp(origin) && new URL(r.url).host === host
+      cb({ cancel: down || !remoteRequestAllowed(r.url, r.resourceType === 'mainFrame', origin, d.localPort()) })
+    })
     s.on('will-download', (e) => e.preventDefault())
     d.serveApp(s)
     return s
@@ -88,9 +98,14 @@ export function remotes(d: RemoteDeps) {
     /** The page to go back to; never the one-time link. */
     let want = startUrl({ ...kind, link: undefined })
     let timer: ReturnType<typeof setTimeout> | null = null
+    let awayShown = false
+    let misses = 0
     const again = () => {
       timer = null
       if (w.isDestroyed()) return
+      // Its tunnel says when it is up (`tunnel`).
+      if (d.tunnels.state(origin) !== null && !d.tunnels.isUp(origin)) return retry()
+      if (++misses % 6 === 0) d.tunnels.renew(origin)
       s.fetch(`${origin}/`, { cache: 'no-store', signal: AbortSignal.timeout(RETRY_MS) }).then(
         (r) => (w.isDestroyed() ? undefined : r.status < 500 ? void wc.loadURL(want).catch(() => {}) : retry()),
         () => retry(),
@@ -103,13 +118,35 @@ export function remotes(d: RemoteDeps) {
       away(origin)
       const told = waiting.get(origin)
       if (told?.page === wc.id) return told.tell({ kind: 'failed', why })
-      const name = d.known.get(origin)?.name ?? new URL(origin).host
-      void wc.loadURL(`${FIRST_RUN_ORIGIN}/away.html#${encodeURIComponent(JSON.stringify({ name, origin, why: why === NO_ANSWER ? '' : why }))}`).catch(() => {})
+      showAway(why === NO_ANSWER ? '' : why)
       retry()
     }
+    const showAway = (why: string) => {
+      const known = d.known.get(origin) ?? { origin, name: hostName({ origin }) }
+      const tunnel = d.tunnels.state(origin)
+      const said =
+        tunnel === null || tunnel.kind === 'up'
+          ? { state: 'away', why }
+          : tunnel.kind === 'connecting'
+            ? { state: 'connecting', why: '' }
+            : { state: tunnel.kind === 'asks' ? 'asks' : tunnel.was ? 'lost' : 'away', why: tunnel.why }
+      awayShown = true
+      void wc.loadURL(`${FIRST_RUN_ORIGIN}/away.html#${encodeURIComponent(JSON.stringify({ name: known.name, address: addressOf(known), ...said }))}`).catch(() => {})
+    }
+    pages.set(wc.id, {
+      origin,
+      shown: () => awayShown,
+      away: showAway,
+      again: () => {
+        if (timer) clearTimeout(timer)
+        again()
+      },
+    })
     const at = (url: string) => {
       if (webOrigin(url) !== origin || /^\/(open|join)(\/|$)/.test(new URL(url).pathname)) return
       want = url
+      awayShown = false
+      misses = 0
       const known = d.known.get(origin)
       const last = projectOf(url)
       if (known && last && !kind.hidden) void d.known.put({ ...known, last })
@@ -131,7 +168,9 @@ export function remotes(d: RemoteDeps) {
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (isMainFrame) at(url)
     })
+    const { id } = wc
     w.on('closed', () => {
+      pages.delete(id)
       if (timer) clearTimeout(timer)
     })
   }
@@ -140,7 +179,7 @@ export function remotes(d: RemoteDeps) {
     if (r.kind === 'here') {
       set(origin, { state: 'answering', needs: r.needs, projects: r.projects, protocol: r.protocol })
       const known = d.known.get(origin)
-      const name = nameFor(origin, r.computer, d.known.all())
+      const name = nameFor(origin, r.computer, d.known.all(), known?.ssh)
       if (known && r.computer && known.name !== name) void d.known.put({ ...known, name }).then(d.changed)
       if (known) for (const c of r.newClients) d.newClient(origin, known.name, c)
     } else if (r.kind === 'away') away(origin)
@@ -180,15 +219,78 @@ export function remotes(d: RemoteDeps) {
     if (busy.size) return 'Something else is still under way. Try again in a moment.'
     busy.add(origin)
     try {
-      return await signIn(origin, link.url)
+      return await signIn(origin, link.url, undefined)
     } finally {
       busy.delete(origin)
       watch()
     }
   }
 
-  async function signIn(origin: string, url: string): Promise<string | null> {
-    const host = new URL(origin).host
+  /** The daemon a server's form means, when the app has it. */
+  const knownAs = (spec: SshSpec): Known | undefined => d.known.all().find((k) => k.ssh && sameServer(k.ssh, spec))
+
+  /** Connects over SSH: the tunnel, then the sign-in with the link its other end made. Null, or what went wrong. */
+  async function connectSsh(spec: SshSpec, ask: Ask, password?: string): Promise<Wrong | null> {
+    if (busy.size) return { text: 'Something else is still under way. Try again in a moment.' }
+    const known = knownAs(spec)
+    // Held from here on: a second click finds it.
+    busy.add(known?.origin ?? spec.to)
+    let origin = known?.origin
+    try {
+      origin ??= `http://${labelOf(spec.to)}.localhost:${await pickPort(new Set(d.known.all().map((k) => Number(new URL(k.origin).port))))}`
+      busy.add(origin)
+      const r = await d.tunnels.connect(origin, spec, { link: true, ask, ...(password === undefined ? {} : { password }) })
+      let wrong: Wrong | null = 'text' in r ? r : null
+      if (!('text' in r)) {
+        const secret = URL.canParse(r.link ?? '') ? new URL(r.link!).hash : ''
+        const said = secret.length > 1 ? await signIn(origin, `${origin}/open${secret}`, spec) : `agentloft on ${hostOf(spec.to)} made no link.`
+        if (said !== null) wrong = { text: said }
+      }
+      if (wrong && !known) await d.tunnels.stop(origin)
+      return wrong
+    } finally {
+      busy.clear()
+      watch()
+    }
+  }
+
+  /** Gives up the connection being made. */
+  function cancel(): void {
+    for (const origin of busy) d.tunnels.cancel(origin)
+  }
+
+  /** The person is there to answer: connects a server the app has, whose sign-in it keeps. */
+  async function reconnect(origin: string, ask: Ask): Promise<Wrong | null> {
+    const known = d.known.get(origin)
+    if (!known?.ssh) return { text: 'The app does not have that server any more.' }
+    if (busy.size) return { text: 'Something else is still under way. Try again in a moment.' }
+    busy.add(origin)
+    try {
+      const r = await d.tunnels.connect(origin, known.ssh, { link: false, ask })
+      if ('text' in r) return r
+      show(origin, undefined)
+      return null
+    } finally {
+      busy.delete(origin)
+      watch()
+    }
+  }
+
+  /** A tunnel went up or down. */
+  function tunnel(origin: string, up: boolean): void {
+    const kind = d.tunnels.state(origin)?.kind
+    if (kind === 'lost' || kind === 'asks') away(origin)
+    for (const p of pages.values()) {
+      if (p.origin !== origin) continue
+      if (up) {
+        if (p.shown()) p.again()
+      } else if (p.shown() || kind !== 'connecting') p.away('')
+    }
+    d.changed()
+  }
+
+  async function signIn(origin: string, url: string, ssh: SshSpec | undefined): Promise<string | null> {
+    const host = hostName({ origin, ...(ssh ? { ssh } : {}) })
     const kind: Project = { kind: 'project', port: 0, remote: origin, project: null, hidden: true, link: url }
     let timer: ReturnType<typeof setTimeout> | undefined
     // What the old sign-in's pages say does not count, and they would keep its storage in use.
@@ -209,7 +311,7 @@ export function remotes(d: RemoteDeps) {
     kind.hidden = false
     delete kind.link
     const last = w.isDestroyed() ? null : projectOf(w.webContents.getURL())
-    await d.known.put({ ...d.known.get(origin), origin, name: nameFor(origin, r.computer, d.known.all()), ...(last ? { last } : {}) })
+    await d.known.put({ ...d.known.get(origin), origin, name: nameFor(origin, r.computer, d.known.all(), ssh), ...(last ? { last } : {}), ...(ssh ? { ssh } : {}) })
     if (!w.isDestroyed()) {
       w.show()
       w.focus()
@@ -244,6 +346,7 @@ export function remotes(d: RemoteDeps) {
     }
     await d.known.remove(origin)
     for (const w of of(origin)) w.rec.window.destroy()
+    await d.tunnels.stop(origin)
     const s = prepare(origin)
     await Promise.all([s.clearStorageData(), s.clearCache(), s.clearAuthCache(), s.closeAllConnections()])
     set(origin, null)
@@ -252,8 +355,14 @@ export function remotes(d: RemoteDeps) {
   const row = (k: Known, current: string | undefined): DaemonRow => {
     const s = states.get(k.origin)
     const version = !s || s.state !== 'answering' || s.protocol === PROTOCOL_VERSION ? null : s.protocol < PROTOCOL_VERSION ? 'older' : 'newer'
-    return { id: k.origin, name: k.name, url: k.origin, state: s?.state ?? 'away', needs: s?.needs ?? 0, projects: s?.projects ?? 0, current: k.origin === current, version }
+    const state = d.tunnels.state(k.origin)?.kind === 'asks' ? 'asks' : (s?.state ?? 'away')
+    return { id: k.origin, name: k.name, url: addressOf(k), state, needs: s?.needs ?? 0, projects: s?.projects ?? 0, current: k.origin === current, version }
   }
 
-  return { watchLoad, report, show, watch, connect, forget, seen, rows: (current?: string) => d.known.all().map((k) => row(k, current)) }
+  /** Every known server's connection, from the app's start on. */
+  function start(): void {
+    for (const k of d.known.all()) if (k.ssh) d.tunnels.start(k.origin, k.ssh)
+  }
+
+  return { watchLoad, report, show, watch, start, connect, connectSsh, reconnect, cancel, tunnel, forget, seen, rows: (current?: string) => d.known.all().map((k) => row(k, current)) }
 }
