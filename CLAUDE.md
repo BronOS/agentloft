@@ -46,7 +46,7 @@ Its second half is built too: the desktop app connects over SSH (ADR 0049, `docs
 updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports are
 `docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`.
 Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy, transfers, installers for the desktop app itself, write guests, and no plugin for people (Step 4). The UX for Step 3 is
+proxy, transfers, the desktop app as a Linux package, write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
 
@@ -186,6 +186,9 @@ screen follows it.
   on this system, or on another in a container. `.github/workflows/release.yml` does both for the three platforms, by
   hand or for a `v*` tag, which also makes a draft release; publishing it is by hand. The tag, `daemon/Cargo.toml` and
   `desktop/package.json` have the same version.
+- `scripts/build-app` (after `build-release`): the desktop app, packed with that release inside (ADR 0052), into
+  `target/app/`; `--dir` only unpacked. `scripts/check-app <app>` opens it on throwaway data. The release job makes the
+  Mac's `.dmg`; `scripts/render-cask` prints the Homebrew cask.
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
   the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;
