@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use agentloft_protocol::{
     Approve, NetworkCheck, NetworkCheckResult, NetworkGet, NetworkInfo, NetworkReset, NetworkSet, NetworkSettings,
+    NetworkTest,
 };
 
 use super::access::approved_as;
@@ -63,6 +64,15 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             let info = whole(listener(&l)?, |l| async move { l.set(checked).await }).await?;
             crate::audit::network(&call.identity, &info.settings);
             Ok(info)
+        })
+    });
+    let l = links.clone();
+    r.add_later::<NetworkTest>(Limit::taking(20), move |_, _, _| {
+        let l = l.clone();
+        Box::pin(async move {
+            let public = l.doors().and_then(|d| d.public);
+            let public = public.ok_or_else(|| HandlerError::bad_params("no public URL is set"))?;
+            Ok(crate::network::test::run(&l.marks, &public).await)
         })
     });
     r.add_later::<NetworkReset>(Limit::DEFAULT, move |_, call, _| {

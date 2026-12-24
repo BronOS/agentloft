@@ -28,11 +28,12 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `network.check` | `settings.read` | Whether network settings can be saved, and the command that saves them. |
 | `network.set` | `access.widen` | Change where the daemon listens, who may call it and how links start, at once. |
 | `network.reset` | `access.narrow` | Listen on localhost only and drop the public URL: every connection from elsewhere ends, a caller's own too. |
+| `network.test` | `settings.edit` | Whether this daemon is reached through its public URL, tried from here. |
 | `access.invite` | `access.invite` | Invite a guest who can watch one project's tabs: a one-time link that expires. |
 | `access.revokeInvite` | `access.narrow` | Revoke an invite not yet used; guests it already made stay. |
 | `access.removeGuest` | `access.narrow` | Remove a guest: its windows are closed at once and its link stops working. |
 | `access.removeDevice` | `access.narrow` | Remove a paired device: its windows are closed at once. This computer cannot be removed. |
-| `access.pairLink` | `access.widen` | A one-time link that signs a browser on this machine in as the owner (`aloft open`). |
+| `access.pairLink` | `access.widen` | A one-time link that signs a browser or an app in as the owner (`aloft open`, `aloft link`). |
 | `access.windowTicket` | `access.widen` | A one-time ticket that signs one desktop window in as this device, for the app's own connection. |
 | `access.approve` | `access.widen` | After the person allowed it in a system dialog: a one-time approval for a desktop window's widening call. |
 | `layout.move` | `layout.edit` | Move a pane, split or group: reorder, split beside a pane, group into a tab, take out as a tab, or dock. |

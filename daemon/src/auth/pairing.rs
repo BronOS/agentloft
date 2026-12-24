@@ -1,6 +1,6 @@
 //! Pairing a browser on this machine (foundations §1: "a local browser pairs through `aloft open`, which prints a
-//! one-time link"). A pairing secret lives in memory only, works once, and expires two minutes after it was minted;
-//! a restart forgets every one. Redeeming it mints the browser's own device credential (stored as a hash).
+//! one-time link"), or a client somewhere else (`aloft link`). A pairing secret lives in memory only, works once, and
+//! expires minutes after it was minted; a restart forgets every one. Redeeming it mints the browser's own device credential (stored as a hash).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -10,6 +10,8 @@ use crate::access::Identity;
 
 /// How long a pairing link works, in milliseconds.
 pub const LIFETIME_MS: i64 = 2 * 60 * 1000;
+/// The same for one carried to another client: a phone, another computer.
+pub const CLIENT_LIFETIME_MS: i64 = 10 * 60 * 1000;
 
 /// At most this many links wait to be redeemed; minting past it drops the oldest. Only the local shell or the trusted
 /// device can mint, so this bounds memory rather than defending against a caller.
@@ -30,8 +32,13 @@ impl Pairings {
     /// Mints a secret valid until `now + LIFETIME_MS`, and answers it with that expiry. The secret's text goes into
     /// the link and nowhere else.
     pub fn mint(&self, now: i64, by: &Identity) -> Result<(Secret, i64), MintError> {
+        self.mint_for(now, by, LIFETIME_MS)
+    }
+
+    /// [`Pairings::mint`], valid for `lifetime` milliseconds.
+    pub fn mint_for(&self, now: i64, by: &Identity, lifetime: i64) -> Result<(Secret, i64), MintError> {
         let secret = Secret::mint()?;
-        let expires = now.saturating_add(LIFETIME_MS);
+        let expires = now.saturating_add(lifetime);
         let mut waiting = self.waiting.lock().expect("pairings lock");
         waiting.retain(|_, (until, _)| *until >= now);
         while waiting.len() >= MAX_WAITING {

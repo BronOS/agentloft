@@ -6,6 +6,8 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay close <terminal>
        aloft browser open [<url|file>] [--tab|--panel|--overlay] [--new] | reload | url | close
        aloft room [status] | join <invite> | leave | read | send <name|all> <text...> | doc ls|get|put|append ...
+       aloft remote [status] | set ... | reset | test   (reaching agentloft from elsewhere)
+       aloft link [--yes]                               (let another browser or app in)
        aloft service install [--daemon <path>] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
        aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
@@ -36,6 +38,8 @@ async fn main() {
         }
         Some("service") => service(&args[1..]),
         Some("plugin") => plugin(&args[1..]).await,
+        Some("remote") => remote(aloft::remote::parse(&args[1..])).await,
+        Some("link") => remote(aloft::remote::parse_link(&args[1..])).await,
         Some("hook") => {
             hook(&args[1..]).await;
             std::process::exit(0)
@@ -57,6 +61,20 @@ async fn hook(args: &[String]) {
     let Ok(socket) = agentloft_protocol::paths::socket_path(&data) else { return };
     let token = std::env::var("AGENTLOFT_TOKEN").unwrap_or_default();
     let _ = tokio::time::timeout(aloft::hook::DEADLINE, aloft::hook::run(socket, token, event.clone())).await;
+}
+
+async fn remote(cmd: Result<aloft::remote::Cmd, String>) {
+    use std::io::IsTerminal;
+    let cmd = cmd.unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2)
+    });
+    let (socket, token) = daemon();
+    let mut out = std::io::stdout();
+    let colour = out.is_terminal();
+    if let Err(e) = aloft::remote::execute(cmd, &socket, &token, &mut out, colour, &mut aloft::plugin::Terminal).await {
+        fail(&e);
+    }
 }
 
 async fn plugin(args: &[String]) {

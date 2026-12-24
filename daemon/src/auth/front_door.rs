@@ -45,6 +45,12 @@ pub enum Decision {
     Refuse(Why),
 }
 
+impl Decision {
+    pub fn passed(&self) -> bool {
+        matches!(self, Decision::Pass { .. })
+    }
+}
+
 /// Why a request was refused, for `access.log`. Never sent to the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {

@@ -487,6 +487,14 @@ async fn front_door(
         },
         &doors,
     );
+    // A test of the public URL is told how it arrived; then it is served as any request.
+    if path == SOCKET_PATH
+        && let Some(mark) = req.uri().query().and_then(crate::network::test::mark)
+    {
+        let upgrades = headers.get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+        let host = text(header::HOST).unwrap_or_default().to_string();
+        front.links.marks.arrived(mark, crate::network::test::Arrived { host, upgrades, passed: decision.passed() });
+    }
     // The origin a view's policy names: the one that asked.
     let mut ours = front_door::canonical_origin(doors.port);
     let mut response = match decision {

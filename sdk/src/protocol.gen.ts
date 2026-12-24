@@ -97,6 +97,14 @@ export type NetworkSetParams = { settings: NetworkSettings,
  */
 approval?: string, };
 
+export type NetworkTestKind = "works" | "renamed" | "noUpgrade" | "anotherServer" | "certificate" | "unreachable";
+
+export type NetworkTestResult = { kind: NetworkTestKind, 
+/**
+ * What happened, for the person.
+ */
+message: string, };
+
 export type PingParams = Record<symbol, never>;
 
 export type PingResult = { protocol: number, };
@@ -487,6 +495,11 @@ export type AccessRemoveDeviceParams = { device: DeviceId, };
 
 export type AccessPairLinkParams = { 
 /**
+ * For another client (a browser or an app somewhere else): the link starts as links for others do and is good for
+ * 10 minutes. Without it, for a browser on this computer: `http://localhost`, 2 minutes.
+ */
+client?: boolean, 
+/**
  * From a desktop window signed in by a ticket: the one-time approval for `pair` (`access.approve`).
  */
 approval?: string, };
@@ -496,6 +509,10 @@ export type AccessPairLinkResult = {
  * The one-time sign-in link, with the secret in its fragment.
  */
 link: string, 
+/**
+ * The link as a QR code, for another client: a string per row, `1` a dark square. No quiet zone.
+ */
+qr?: Array<string>, 
 /**
  * RFC 3339.
  */
@@ -2646,6 +2663,8 @@ export type Methods = {
   "network.set": { params: NetworkSetParams; result: NetworkInfo };
   /** Listen on localhost only and drop the public URL: every connection from elsewhere ends, a caller's own too. Requires `access.narrow`. */
   "network.reset": { params: Empty; result: NetworkInfo };
+  /** Whether this daemon is reached through its public URL, tried from here. Requires `settings.edit`. */
+  "network.test": { params: Empty; result: NetworkTestResult };
   /** Invite a guest who can watch one project's tabs: a one-time link that expires. Requires `access.invite`. */
   "access.invite": { params: AccessInviteParams; result: AccessInviteResult };
   /** Revoke an invite not yet used; guests it already made stay. Requires `access.narrow`. */
@@ -2654,7 +2673,7 @@ export type Methods = {
   "access.removeGuest": { params: AccessRemoveGuestParams; result: Empty };
   /** Remove a paired device: its windows are closed at once. This computer cannot be removed. Requires `access.narrow`. */
   "access.removeDevice": { params: AccessRemoveDeviceParams; result: Empty };
-  /** A one-time link that signs a browser on this machine in as the owner (`aloft open`). Requires `access.widen`. */
+  /** A one-time link that signs a browser or an app in as the owner (`aloft open`, `aloft link`). Requires `access.widen`. */
   "access.pairLink": { params: AccessPairLinkParams; result: AccessPairLinkResult };
   /** A one-time ticket that signs one desktop window in as this device, for the app's own connection. Requires `access.widen`. */
   "access.windowTicket": { params: Empty; result: AccessWindowTicketResult };

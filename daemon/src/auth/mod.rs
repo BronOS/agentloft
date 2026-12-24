@@ -112,6 +112,8 @@ pub struct Links {
     doors: RwLock<Option<Doors>>,
     /// What links for others start with.
     start: RwLock<Option<Origin>>,
+    /// The tests of the public URL waiting to arrive.
+    pub marks: crate::network::test::Marks,
     /// The network settings' keeper, once the daemon listens.
     pub listener: std::sync::OnceLock<Arc<crate::network::listener::Listener>>,
 }

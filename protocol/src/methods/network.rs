@@ -167,6 +167,43 @@ impl Method for NetworkReset {
     }
 }
 
+// ---- network.test -----------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkTestKind {
+    Works,
+    /// It arrived here with another host name: what stands in front changes it.
+    Renamed,
+    /// It arrived here without its WebSocket upgrade.
+    NoUpgrade,
+    /// Something answers there, and it is not this daemon.
+    AnotherServer,
+    Certificate,
+    /// Not a failure by itself: many routers do not let a computer reach its own public address.
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NetworkTestResult {
+    pub kind: NetworkTestKind,
+    /// What happened, for the person.
+    pub message: String,
+}
+
+pub struct NetworkTest;
+
+impl Method for NetworkTest {
+    const NAME: &'static str = "network.test";
+    const DOC: &'static str = "Whether this daemon is reached through its public URL, tried from here.";
+    const CAPABILITY: Capability = Capability::SettingsEdit;
+    type Params = Empty;
+    type Result = NetworkTestResult;
+    fn target(_: &Empty) -> Target {
+        Target::None
+    }
+}
+
 pub struct NetworkChanged;
 
 impl Event for NetworkChanged {

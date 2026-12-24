@@ -629,6 +629,7 @@ mod tests {
             | "state.sync"
             | "network.get"
             | "network.reset"
+            | "network.test"
             | "access.pairLink"
             | "agents.list"
             | "daemon.stop"

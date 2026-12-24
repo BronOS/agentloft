@@ -3,6 +3,7 @@
 
 pub mod allowed;
 pub mod listener;
+pub mod test;
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
@@ -124,6 +125,13 @@ pub fn links_start(checked: &Checked) -> Origin {
         Some(checked.listen).filter(|ip| !ip.is_loopback())
     };
     ip.map_or_else(|| Origin::localhost(port), |ip| Origin::of_address(ip, port))
+}
+
+/// `link` as a QR code's rows, `1` a dark square; `None` when it is too long for one.
+pub fn qr(link: &str) -> Option<Vec<String>> {
+    let code = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::L).ok()?;
+    let dark = |c: &qrcode::Color| if *c == qrcode::Color::Dark { '1' } else { '0' };
+    Some(code.to_colors().chunks(code.width()).map(|row| row.iter().map(dark).collect()).collect())
 }
 
 /// This computer's name, without its domain.

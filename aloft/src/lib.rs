@@ -21,6 +21,7 @@ pub mod command;
 pub mod hook;
 pub mod overlay;
 pub mod plugin;
+pub mod remote;
 pub mod room;
 pub mod service;
 
@@ -226,6 +227,7 @@ mod tests {
             ("command.rs", include_str!("command.rs")),
             ("base64.rs", include_str!("base64.rs")),
             ("hook.rs", include_str!("hook.rs")),
+            ("remote.rs", include_str!("remote.rs")),
         ];
         for (file, text) in files {
             assert!(!text.contains(spawn), "{file} starts a process");

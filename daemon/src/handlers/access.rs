@@ -51,10 +51,6 @@ fn mint() -> Result<Secret, HandlerError> {
     Secret::mint().map_err(|e| HandlerError::failed(e.to_string()))
 }
 
-fn origin(links: &Links) -> Result<String, HandlerError> {
-    links.origin().ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))
-}
-
 /// Only the local socket without a token (`aloft`, the desktop app's own connection) mints tickets and approvals:
 /// a window's page, the token file over TCP and a paired browser are all refused, as the grant refuses.
 fn local_shell<M: Method>(caller: &Caller) -> Result<(), HandlerError> {
@@ -222,13 +218,20 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     r.add::<AccessPairLink>(move |s, caller, p| {
         approved::<AccessPairLink>(&links, s, caller, Approve::Pair, p.approval.as_deref())?;
-        let origin = origin(&links)?;
-        let (secret, expires) =
-            links.pairings.mint(s.clock.now().0, &caller.identity).map_err(|e| HandlerError::failed(e.to_string()))?;
+        let client = p.client == Some(true);
+        let (start, lifetime) = if client {
+            (links.start(), crate::auth::pairing::CLIENT_LIFETIME_MS)
+        } else {
+            (links.origin(), crate::auth::pairing::LIFETIME_MS)
+        };
+        let start = start.ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))?;
+        let (secret, expires) = links
+            .pairings
+            .mint_for(s.clock.now().0, &caller.identity, lifetime)
+            .map_err(|e| HandlerError::failed(e.to_string()))?;
         crate::audit::pair_link(&caller.identity);
-        Ok(AccessPairLinkResult {
-            link: format!("{origin}/open#{}", secret.text()),
-            expires_at: Time(expires).rfc3339(),
-        })
+        let link = format!("{start}/open#{}", secret.text());
+        let qr = client.then(|| crate::network::qr(&link)).flatten();
+        Ok(AccessPairLinkResult { link, qr, expires_at: Time(expires).rfc3339() })
     });
 }

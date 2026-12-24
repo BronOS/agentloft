@@ -149,6 +149,100 @@ async fn a_reset_ends_everybody_elsewhere() {
     assert_eq!(page(&at, "example.com").await, Some(403));
 }
 
+/// What stands in front of the daemon, on this computer: it passes each connection to `to` after `change` had its
+/// first bytes (the request's head). Without `to` it is another server, which answers 200 itself.
+async fn proxy(to: Option<u16>, change: fn(String) -> String) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut from, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut head, mut buf) = (Vec::new(), [0; 4096]);
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = from.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    head.extend(&buf[..n]);
+                }
+                let Some(to) = to else {
+                    let _ = from.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    return;
+                };
+                let mut up = tokio::net::TcpStream::connect(("127.0.0.1", to)).await.unwrap();
+                up.write_all(change(String::from_utf8(head).unwrap()).as_bytes()).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut from, &mut up).await;
+            });
+        }
+    });
+    port
+}
+
+fn as_it_is(head: String) -> String {
+    head
+}
+
+/// Each header line of `head` by `keep`.
+fn lines(head: String, keep: impl Fn(&str) -> Option<String>) -> String {
+    let (request, rest) = head.split_once("\r\n").unwrap();
+    let kept: Vec<String> = rest.trim_end().split("\r\n").filter_map(keep).collect();
+    format!("{request}\r\n{}\r\n\r\n", kept.join("\r\n"))
+}
+
+/// As nginx does until it is told otherwise: the host is the daemon's own, and the hop's headers are dropped.
+fn renames(head: String) -> String {
+    lines(head, |l| {
+        let name = l.split(':').next().unwrap().to_lowercase();
+        Some(if name == "host" { "Host: 127.0.0.1:1".into() } else { l.to_string() })
+    })
+}
+
+fn drops_the_upgrade(head: String) -> String {
+    lines(head, |l| {
+        let name = l.split(':').next().unwrap().to_lowercase();
+        (name != "upgrade" && name != "connection").then(|| l.to_string())
+    })
+}
+
+#[tokio::test]
+async fn the_test_of_the_public_url_says_what_is_wrong() {
+    let folder = Folder::new("net-test");
+    let d = Daemon::start(&folder.0);
+    let mut shell = shell(&d).await;
+    assert_eq!(shell.call("network.test", json!({})).await["error"]["code"], "badParams", "nothing to test");
+    for (front, kind) in [
+        (proxy(Some(d.port), as_it_is).await, "works"),
+        (proxy(Some(d.port), renames).await, "renamed"),
+        (proxy(Some(d.port), drops_the_upgrade).await, "noUpgrade"),
+        (proxy(None, as_it_is).await, "anotherServer"),
+        (a_free_port(), "unreachable"),
+    ] {
+        let url = format!("http://127.0.0.1:{front}");
+        let set = shell.call("network.set", settings("127.0.0.1", d.port, "", &url)).await;
+        assert_eq!(set["error"], Value::Null, "{set}");
+        let result = shell.call("network.test", json!({})).await["result"].clone();
+        assert_eq!(result["kind"], kind, "{result}");
+    }
+}
+
+/// A link for another client starts with the public URL, and signs in there.
+#[tokio::test]
+async fn a_client_s_link_is_for_elsewhere() {
+    let folder = Folder::new("net-link");
+    let d = Daemon::start(&folder.0);
+    let mut shell = shell(&d).await;
+    shell.call("network.set", settings("127.0.0.1", d.port, "", "https://example.com")).await;
+    let made = shell.call("access.pairLink", json!({"client": true})).await["result"].clone();
+    let link = made["link"].as_str().unwrap();
+    assert!(link.starts_with("https://example.com/open#"), "{link}");
+    let rows = made["qr"].as_array().unwrap();
+    assert!(rows.len() >= 21 && rows.iter().all(|r| r.as_str().unwrap().len() == rows.len()), "{made}");
+    let here = shell.call("access.pairLink", json!({})).await["result"].clone();
+    assert!(here["link"].as_str().unwrap().starts_with(&d.origin()) && here["qr"].is_null(), "{here}");
+}
+
 #[cfg(target_os = "linux")]
 mod of_its_own {
     use super::*;
