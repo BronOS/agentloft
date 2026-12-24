@@ -1,10 +1,9 @@
 # Design: reaching agentloft from elsewhere
 
-Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
+Approved by Oleg on 2026-12-24, with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
-Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start, Connect to another computer, the
-Network page, Settings in two parts, and the project menu with other computers. To agree: the place of each small
-setting (the table in §0).
+Gone through with Oleg one screen at a time: the first start, Connect to another computer, the Network page, Access,
+Settings in two parts with the place of each setting, and the project menu with other computers.
 
 ## What was probed
 
