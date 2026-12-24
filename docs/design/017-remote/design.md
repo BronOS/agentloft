@@ -3,7 +3,9 @@
 Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
 The first draft asked "through a proxy, or directly?" in a dialog. Oleg found it harder to follow than the settings it
-stood for: the people who need this know what a listen address is. So it is now those settings, by their own names.
+stood for: the people who need this know what a listen address is. So it is now those settings, by their own names. The
+second draft assumed that a daemon runs on the person's own computer. Many will have it on a server only, with nothing
+here to bind. So the design now has two parts, a daemon and a client.
 
 ## What was probed
 
@@ -19,12 +21,29 @@ On Linux, 2026-12-23, with throwaway servers on this machine only:
 - One listener on `0.0.0.0` tells a connection to `127.0.0.1` from one to the network's address by the socket's own
   local address. Swapping the listener between the two while a connection is open works, and that connection lives on
   (2026-12-24).
+- **An Electron window accepts one self-signed certificate and no other**, for the page and its WebSocket, by the
+  certificate's fingerprint; the page is then a secure context (2026-12-24, Linux).
 - `ufw` is active on the owner's Linux machine: a port may be closed to other machines however agentloft listens.
 
 Not probed: Safari itself, above all on an iPhone, with agentloft's own certificate; cloudflared and Tailscale; macOS's
 firewall; a phone's own keyboard, which has no Esc, Ctrl or arrows.
 
-## 1. The settings
+## 0. A daemon and a client
+
+| | Lives on | Holds |
+|---|---|---|
+| **Daemon** | the computer where the terminals and agents run | its network settings, its devices, its guests |
+| **Client** | the device the person sits at | which daemons it connects to; never a listen address |
+
+A client reaches a daemon by a URL and is signed in by a one-time link. Everything else follows:
+- **All on one computer:** one connection, `localhost`. As today.
+- **A server and a thin client:** one connection, the server's. No daemon runs here, and none is installed.
+- **Both:** two connections, each with its own windows.
+- **A phone, or somebody else's computer:** the browser is the client, and its address bar is the list.
+
+Every screen of a daemon names the computer it is on. None says "this computer" for the daemon's, because it may not be.
+
+## 1. The daemon's network settings
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -90,16 +109,21 @@ Rules:
 
 ## 4. Who may change it
 
-- Changing a setting can widen access: the trusted device or a terminal on this computer only. In the desktop app the
-  system's own dialog lists the values that change, and the approval covers exactly those.
-- **A browser on this computer is not the trusted device.** There Save ends with a command to run in an ordinary
-  terminal, such as `aloft remote set --public-url https://example.com`. It lists what changes and asks. Adding a device
-  works the same way.
-- From elsewhere the values are shown and cannot be edited; the page says where to go.
-- **Reset to localhost only** clears the listen address and the public URL, and ends every connection from elsewhere. It
-  only narrows, so any of the owner's devices may do it.
-- `aloft remote` prints the settings and their state; `set`, `reset`, `test` and `add-device` do the rest. An agent's
-  terminal is refused.
+Two things are done only on the daemon's own computer: changing the network settings, and adding a device.
+- **In the desktop app there**, the system's own dialog lists the values that change, and the approval covers exactly
+  those.
+- **In a terminal there** (over SSH for a server): `aloft remote set --public-url https://example.com` and
+  `aloft remote add-device`. Each says what it is about to do and asks. `aloft remote` prints the settings and their
+  state; `reset` and `test` do the rest. An agent's terminal is refused.
+- **Anywhere else** (a browser, or the desktop app connected from another computer), the same form is there and is
+  checked, and Save ends with the command to run on the daemon's computer. Besides the guard, a wrong value there would
+  cut off the very connection it was typed on.
+
+**Reset to localhost only** clears the listen address and the public URL, and ends every connection from elsewhere. It
+only narrows, so any of the owner's devices may do it; one that is elsewhere is told first that it loses its own
+connection.
+
+Inviting a guest stays open to any of the owner's devices, as today, so a thin client can share.
 
 ## 5. A paired device is the owner
 
@@ -110,7 +134,7 @@ no wall against the owner's own devices. The access log stays a record for the p
 What makes that fair:
 - **Adding a device** gives a one-time link, with a QR code for a phone, good for 10 minutes and once. The words above
   it say that the device can do everything the person can on this computer. A link made for this machine (`aloft open`)
-  works only here.
+  works only on the daemon's computer.
 - **Every new device is announced** in each connected owner window until dismissed, with Remove beside it, and by a
   system notification from the desktop app. A device added while no window was open is announced in the next one.
 - **Disconnect** ends a device's connections and keeps it paired; it can reconnect when its person says so. **Remove**
@@ -140,18 +164,49 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
   there, so neither the address nor a file page's key is sent to that window.
 - A site on plain `http`: browsers do not frame it in an HTTPS page. A notice, with Open in a new tab.
 - A plugin's sign-in with a provider: it returns to this machine, so it says to do it here.
-- The desktop app connecting to another machine: the second half of Step 3.6.
+- A folder of the client's computer dropped on a window, or picked in the system's dialog: the page's own folder picker
+  shows the daemon's folders instead.
 
-## 8. The screens
+## 8. The desktop app's connections
 
-All in Settings › Devices and guests, as in the mock-up:
-- a first group, "Network": the five settings as one plain form in the page, with Save and Reset to localhost only, and
-  one line saying what it listens on now;
+- **A connection** is a name (the daemon's host name), a URL and, for a self-signed certificate, its fingerprint. The
+  list is the app's own, in its own folder. It holds no secret.
+- **The first start asks** "Run agentloft on this computer" or "Connect to another computer". The second asks for a link
+  and nothing else: no daemon is installed or started. Either can be added later.
+- **Connecting** takes the one-time link from `aloft remote add-device`. The page behind it signs in as in a browser and
+  keeps its credential in storage that belongs to that connection only.
+- **A self-signed certificate:** the link carries its fingerprint, so the app accepts exactly that certificate and asks
+  nothing. If it changes, the app refuses, and a new link is the way to accept the new one. There is no "continue
+  anyway".
+- **The Connections window** is the app's own page, so it works with no daemon at all: each connection with its state,
+  Open, and Remove. It shows when there is something to choose or to fix: at a start with no connection that answers, or
+  from "Connections…" in the project menu. With one connection that works it is never in the way.
+- **Which daemon a window is on** is always visible: a window on another computer has that computer's name before the
+  project's in the title bar. The project menu lists that daemon's projects, and has the other connections below them.
+- **At a start** the windows that were open come back, each on its own connection. One that does not answer says so in
+  its window and tries again by itself.
+- **A window on another computer gets a smaller bridge:** windows, links, menu commands and full screen. Not tickets,
+  approvals, the login item, stopping a daemon or this computer's folders: the page comes from another computer, and
+  those are about this one. Browser pages show there as they do in a browser, not in a `<webview>`.
+- Removing a connection forgets it here and signs this app out there when it can be reached.
+- The daemon's version may differ from the app's. The page always comes from the daemon, so it always matches it; the
+  bridge is checked part by part, and Connections says when one side is older.
+
+## 9. The screens
+
+In Settings › Devices and guests of a daemon, as in the mock-up:
+- "Network settings of <name>": the five settings as one plain form in the page, with Save and Reset to localhost only,
+  and one line saying what it listens on now;
 - Add a device; Disconnect in a device's row;
-- Share: the link starts as §1 says. If it starts with `localhost`, a notice says that it works only on this computer.
+- Share: the link starts as §1 says. If it starts with `localhost`, a notice says that it works only on that computer.
   With a self-signed certificate it says what the guest will see, with the fingerprint.
 
+In the desktop app: the first start, Connect, Connections, the computer's name in the title bar.
+
 ## Not doing
+
+In the second half of Step 3.6: connecting through SSH, and installing or updating the daemon on a server from the app.
+Until then the daemon is put on a server by hand.
 
 Let's Encrypt; more than one listen address or public URL; a public URL with a path; trusting forwarding headers for a
 caller's address; a password.
@@ -163,11 +218,13 @@ caller's address; a password.
 2. The settings, their approval, the listener, the allowed IPs and the certificates, changed while running.
 3. `aloft remote`, the test of the public URL.
 4. Devices: links for elsewhere with the QR code, the announcement, Disconnect.
-5. The screens, the desktop dialog, the notices of §7.
-6. Goal 30 in Chromium and WebKit, on `127.0.0.1` under another name, over HTTPS and over plain HTTP; a proxy test with
-   a small one of our own that behaves as nginx and as Caddy did. A security review by a fresh reader and by Codex.
-7. ADRs (the network settings, plain HTTP allowed; ADR 0021's end), foundations §1 and §2, a page for people on setting
-   up a proxy, the report.
+5. The daemon's screens, the desktop dialog, the notices of §7.
+6. The desktop app's connections: the first start, the list, windows on another daemon, the smaller bridge.
+7. Goal 30 in Chromium and WebKit, on `127.0.0.1` under another name, over HTTPS and over plain HTTP; a proxy test with
+   a small one of our own that behaves as nginx and as Caddy did; the desktop app with no daemon of its own against one
+   it is given a link to. A security review by a fresh reader and by Codex.
+8. ADRs (the network settings, plain HTTP allowed; the app's connections; ADR 0021's end), foundations §1 and §2, a page
+   for people on setting up a proxy, the report.
 
 By hand, on the owner's machines: a phone, a second computer, Safari with agentloft's own certificate, a real proxy or
 tunnel, a firewall.

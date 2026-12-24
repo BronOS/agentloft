@@ -1,7 +1,8 @@
 # Brief: reaching agentloft from elsewhere
 
-Agreed with Oleg on 2026-12-23. Not a design: what and why, never how. The first half of Step 3.6.
-Changed with Oleg on 2026-12-24: plain settings in place of a choice of ways in, and plain HTTP allowed with a warning.
+Agreed with Oleg on 2026-12-23. Not a design: what and why, never how. The first half of Step 3.6. Changed with Oleg on
+2026-12-24: plain settings in place of a choice of ways in, and plain HTTP allowed with a warning; and the desktop app
+connects to a daemon on another computer, with or without one of its own.
 
 ## Problem
 
@@ -15,6 +16,7 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
 ## Who it is for
 
 - The owner, reaching their own machine from another computer or a phone, in a browser.
+- The owner whose daemon runs on a server only, with the desktop app as a thin client and no daemon here.
 - A guest on another machine, watching the tabs shared with them.
 
 ## Goals
@@ -26,6 +28,8 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
 - **What stands in front is not agentloft's business:** a proxy, a tunnel or port forwarding is the owner's own.
 - **HTTPS when wanted:** the owner's own certificate files, or a self-signed one whose fingerprint can be compared.
   Without it, a plain warning.
+- **The desktop app connects to daemons, local or not:** a list of connections, and a first start that can skip the
+  local daemon.
 - **Only from the trusted device** can these settings change, behind the system's own
   dialog in the desktop app.
 - **Pairing another device** says in plain words what it gives: everything, as the owner. Every connected owner window
@@ -41,7 +45,7 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
 ## Non-goals
 
 The second half of Step 3.6:
-- the desktop app's list of machines, and reaching one over SSH;
+- reaching a machine over SSH from the desktop app;
 - the Browser's proxy: `localhost` and file pages seen from elsewhere, and a page shared with a guest;
 - installers (dmg, deb, AppImage), the keychain, and installing on a server over SSH.
 
@@ -83,4 +87,5 @@ On his own machines, Oleg:
 3. disconnects that device, then removes it, and it is out at once;
 4. listens on his network with a self-signed certificate and compares its fingerprint;
 5. resets to localhost only, and the other machine loses its connection;
-6. tries to change any of this from the paired device's page, and is refused with the reason.
+6. uses the desktop app on a computer with no daemon, connected to one on a server;
+7. tries to change any of this from the paired device's page, and is refused with the reason.
