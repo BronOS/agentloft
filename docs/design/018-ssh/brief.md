@@ -9,8 +9,10 @@ Somebody who has SSH to a server already has a safe way in, and should not have 
 
 ## Goals
 
-- **Type `user@server`, or a name from the person's SSH config, and be connected.** No link to paste, no setting to
-  change on the server, nothing opened to the network.
+- **Two ways to connect, side by side** (Oleg, 2026-12-24): over SSH, and with a link as today. A link is also for a
+  phone, a browser, and a computer reached by its address.
+- **Over SSH: the server, a port, and how to sign in**: the person's own SSH setup (the default), a key file they choose,
+  or a password. No link to paste, no setting to change on the server, nothing opened to the network.
 - **It is one more daemon in the list**, with everything that has today: windows, the project menu, Remove.
 - **SSH's own questions are asked by the app** in plain words: a new server's key, a key's passphrase, a password.
   agentloft keeps none of the answers.
