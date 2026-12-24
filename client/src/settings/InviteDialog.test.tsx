@@ -7,6 +7,8 @@ import { InviteDialog } from './InviteDialog.tsx'
 // The desktop app's bridge, when a test sets one: null is a browser.
 const app = vi.hoisted(() => ({ bridge: null as Partial<Bridge> | null }))
 vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  appWindow: null,
+  remoteWindow: null,
   get bridge() {
     return app.bridge
   },
@@ -65,10 +67,12 @@ describe('InviteDialog', () => {
     expect(screen.getByText('Watch: they see the terminals, and cannot type in them.')).toBeTruthy()
   })
 
-  it('warns that the link works on this Mac only, and that scrollback is shared', () => {
+  it('says that scrollback is shared; a localhost link says where it works', async () => {
     open()
-    expect(screen.getByText(/the link works in a browser on this computer/)).toBeTruthy()
     expect(screen.getByText(/their scrollback included/)).toBeTruthy()
+    expect(screen.queryByText(/This link works on/)).toBeNull()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Create link' })))
+    expect(screen.getByText(/This link works on .* only/)).toBeTruthy()
   })
 
   it('Revoke revokes the link just made', async () => {
@@ -80,7 +84,7 @@ describe('InviteDialog', () => {
 
   it('says that terminals in a panel or an overlay are never shared', () => {
     open()
-    expect(screen.getByText('Terminals in a panel or an overlay are never shared.')).toBeTruthy()
+    expect(screen.getByText(/Terminals in a panel or an overlay are never shared\./)).toBeTruthy()
   })
 })
 

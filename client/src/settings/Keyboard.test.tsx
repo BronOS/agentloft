@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { setWhere, where } from '../keys.ts'
+import { own } from '../own.ts'
 import { Keyboard } from './Keyboard.tsx'
 
 const start = where()
@@ -42,37 +43,37 @@ const base: Settings = {
 const rowOf = (label: string) => screen.getAllByText(label, { selector: '.kb-row > span:first-child, .kb-row > span:first-child *' })[0]!.closest('.kb-row') as HTMLElement
 const kbds = (el: HTMLElement) => [...el.querySelectorAll('kbd')].map((k) => k.textContent)
 
-describe('the scheme is this kind of device’s', () => {
-  it('on a Mac it changes only keyPreset.mac', async () => {
+describe('the scheme is this client’s', () => {
+  it('a Mac starts with ⌘ keys', async () => {
     setWhere({ mac: true })
-    const { calls } = renderInApp(<Keyboard />, { settings: base })
+    renderInApp(<Keyboard />, { settings: base })
     // One scheme: this computer's.
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
-    const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
+    const mine = screen.getByRole('combobox', { name: 'Scheme' }) as HTMLSelectElement
     expect(mine.value).toBe('cmd')
     expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys · default', 'Ctrl keys', 'Ctrl+Shift keys'])
     await act(async () => fireEvent.change(mine, { target: { value: 'ctrlShift' } }))
-    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'ctrlShift', other: 'ctrl' } } })
+    expect(own().preset).toBe('ctrlShift')
   })
 
-  it('elsewhere it changes only keyPreset.other, and the Ctrl keys it takes are told', async () => {
+  it('elsewhere it starts with Ctrl keys, and the ones it takes are told', async () => {
     setWhere({ mac: false })
-    const { calls } = renderInApp(<Keyboard />, { settings: base })
+    renderInApp(<Keyboard />, { settings: base })
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
-    const mine = screen.getByRole('combobox', { name: 'Scheme on this computer' }) as HTMLSelectElement
+    const mine = screen.getByRole('combobox', { name: 'Scheme' }) as HTMLSelectElement
     expect(mine.value).toBe('ctrl')
     expect([...mine.options].map((o) => o.textContent)).toEqual(['⌘ keys', 'Ctrl keys · default', 'Ctrl+Shift keys'])
     expect(screen.getByText('This scheme takes 10 Ctrl keys from programs')).toBeTruthy()
     expect(screen.getByText(/Ctrl\+T, Ctrl\+W, Ctrl\+J, Ctrl\+O, Ctrl\+1…9, Ctrl\+,, Ctrl\+\., Ctrl\+=, Ctrl\+-, Ctrl\+0 go to agentloft/)).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Use Ctrl+Shift' })))
-    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'keyPreset', value: { mac: 'cmd', other: 'ctrlShift' } } })
+    expect(own().preset).toBe('ctrlShift')
     // A Mac's scheme is not on this computer's page: a Mac keeps its own.
     expect(screen.queryByRole('combobox', { name: /Mac/ })).toBeNull()
   })
 
   it('Ctrl+Shift takes none', () => {
     setWhere({ mac: false })
-    renderInApp(<Keyboard />, { settings: { ...base, keyPreset: { mac: 'cmd', other: 'ctrlShift' } } })
+    renderInApp(<Keyboard />, { settings: base, own: { preset: 'ctrlShift' } })
     expect(screen.queryByText(/Ctrl keys from programs/)).toBeNull()
   })
 })
@@ -96,7 +97,7 @@ describe('the page is the table', () => {
     cleanup()
     // Under Ctrl+Shift a browser has no stand-in for the New tab menu: the button only.
     setWhere({ mac: false })
-    renderInApp(<Keyboard />, { settings: { ...base, keyPreset: { mac: 'cmd', other: 'ctrlShift' } } })
+    renderInApp(<Keyboard />, { settings: base, own: { preset: 'ctrlShift' } })
     expect(within(rowOf('Open the New tab menu')).getByText('button only')).toBeTruthy()
     expect(kbds(rowOf('Close tab'))).toEqual(['Ctrl+Shift+W', 'Ctrl+Alt+Shift+W'])
   })
@@ -133,8 +134,7 @@ describe('an entry’s key is told in this device’s words', () => {
   for (const [mac, preset, l, lFlag, d, dFlag] of cases) {
     it(`${mac ? 'a Mac' : 'Linux'} under ${preset}`, () => {
       setWhere({ mac })
-      const keyPreset = mac ? { mac: preset, other: 'ctrl' as const } : { mac: 'cmd' as const, other: preset }
-      renderInApp(<Keyboard />, { settings: { ...base, newTabMenu: menu, keyPreset } })
+      renderInApp(<Keyboard />, { settings: { ...base, newTabMenu: menu }, own: { preset } })
       expect(kbds(rowOf('Logs'))).toEqual([l])
       expect(kbds(rowOf('Deploy'))).toEqual([d])
       const flag = (label: string) => {
@@ -164,32 +164,29 @@ describe('From plugins', () => {
     { plugin: 'dev.x.review', action: 'review', label: 'Review the diff', place: 'palette', targets: [] },
     { plugin: 'dev.x.review', action: 'hover', label: 'Not in the palette', place: 'terminalHover', targets: [] },
   ] as never
-  const keyed = { ...base, pluginKeys: [{ plugin: 'dev.x.notes', action: 'new', shortcut: sc('KeyN', { ctrl: true, alt: true }) }] }
+  const keyed = { pluginKeys: [{ plugin: 'dev.x.notes', action: 'new', shortcut: sc('KeyN', { ctrl: true, alt: true }) }] }
 
   it('lists each palette command once, with the key the person gave it or none', () => {
     setWhere({ mac: false })
-    renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    renderInApp(<Keyboard />, { settings: base, own: keyed, plugins, actions })
     const rows = [...section().querySelectorAll('.kb-row')].map((r) => r.textContent)
     expect(rows).toEqual(['Field notes › New noteCtrl+Alt+NChange', 'Reviewer › Review the diffno keyAdd a key'])
   })
 
   it('Add a key records a chord and saves it in pluginKeys', async () => {
     setWhere({ mac: false })
-    const { calls } = renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    renderInApp(<Keyboard />, { settings: base, own: keyed, plugins, actions })
     fireEvent.click(within(section()).getByRole('button', { name: 'Add a key to Reviewer › Review the diff' }))
     const rec = screen.getByRole('button', { name: /^Key/ })
     fireEvent.keyDown(rec, { code: 'KeyR', key: 'r', ctrlKey: true, altKey: true })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
-    expect(calls).toContainEqual({
-      method: 'settings.set',
-      params: { key: 'pluginKeys', value: [...keyed.pluginKeys, { plugin: 'dev.x.review', action: 'review', shortcut: sc('KeyR', { ctrl: true, alt: true }) }] },
-    })
+    expect(own().pluginKeys).toEqual([...keyed.pluginKeys, { plugin: 'dev.x.review', action: 'review', shortcut: sc('KeyR', { ctrl: true, alt: true }) }])
   })
 
   it('a core key, or another command’s, cannot be saved', () => {
     setWhere({ mac: false })
-    renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    renderInApp(<Keyboard />, { settings: base, own: keyed, plugins, actions })
     fireEvent.click(within(section()).getByRole('button', { name: 'Add a key to Reviewer › Review the diff' }))
     const rec = screen.getByRole('button', { name: /^Key/ })
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
@@ -203,11 +200,11 @@ describe('From plugins', () => {
 
   it('Change, then Clear, takes the key away', async () => {
     setWhere({ mac: false })
-    const { calls } = renderInApp(<Keyboard />, { settings: keyed, plugins, actions })
+    renderInApp(<Keyboard />, { settings: base, own: keyed, plugins, actions })
     fireEvent.click(within(section()).getByRole('button', { name: 'Change the key of Field notes › New note' }))
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
-    expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'pluginKeys', value: [] } })
+    expect(own().pluginKeys).toEqual([])
   })
 })

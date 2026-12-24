@@ -1,6 +1,6 @@
 # agentloft desktop
 
-The Electron app (ADR 0022): a window onto the local daemon. Its pages are the daemon's own web client; the app adds
+The Electron app (ADR 0022): windows onto this computer's daemon, and onto other computers' (ADR 0048). Its pages are the daemon's own web client; the app adds
 what a browser cannot do: windows per project, the system's own confirmation before access widens, the menu, start and
 quit, and the first run.
 
@@ -17,9 +17,13 @@ quit, and the first run.
   `pages.ts` decides what a page of the Browser (a `<webview>`, ADR 0042) may be and do;
   `first-run.ts` what a launch does when nothing answers; `environment.ts` what reaches a service or a daemon the app
   starts.
-- `src/preload/`: `preload.ts` is the project windows' bridge (`sdk/src/bridge.ts`); `first-run.ts` the first-run
-  page's two verbs.
-- `first-run/`: that page, served by the private scheme `agentloft-app:`, with the design system's stylesheet.
+- `daemons.ts` and `remotes.ts` (in `src/main/`): the daemons on other computers. The first is the list
+  (`daemons.json`, no secret) and the strict reading of links and of what a page reports; the second their sessions (one
+  Electron partition each), connecting, the page that says a daemon does not answer, Remove, and the hidden page that
+  watches a daemon with no window. Those windows get `REMOTE_VERBS` only.
+- `src/preload/`: `preload.ts` is the bridge of a window on this computer's daemon, `remote.ts` the smaller one of a
+  window elsewhere (`sdk/src/bridge.ts`), `shared.ts` what both have; `first-run.ts` the app's own page's verbs.
+- `first-run/`: the app's own pages (the first start, Connect, Install, the list of daemons, `away.html`), served by the private scheme `agentloft-app:`, with the design system's stylesheet.
 - `build.mjs`: esbuild to `dist/` (main and preloads as CommonJS, the page and its theme and fonts).
 
 The app never names, reads or passes the `local-token` file. A page signs in with a one-time window ticket per

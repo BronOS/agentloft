@@ -1,17 +1,19 @@
-// Settings › Keyboard: the scheme for each kind of computer, every app key with the browser's stand-in, the Ctrl keys a
+// Settings › Keyboard: this client's scheme, every app key with the browser's stand-in, the Ctrl keys a
 // scheme takes from programs, the New tab menu's own shortcuts as they act on this computer, and the keys given to
 // plugins' palette commands.
 
 import type { EntryPlace, MenuEntry, Preset, Settings } from '@agentloft/sdk/protocol.gen.ts'
+import { PRESETS, type ClientSettings } from '@agentloft/sdk/client-settings.ts'
 import { COMMANDS, type Command, type CommandId } from '@agentloft/sdk/commands.ts'
 import { chord, conflicts, keyOf, show, TAKEN, type Where } from '@agentloft/sdk/keymap.ts'
 import type { ReactNode } from 'react'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
+import { setOwn, useOwn } from '../own.ts'
 import { navigate } from '../router.ts'
 import { Notice } from '../ui/kit.tsx'
 import './keyboard.css'
-import { Group, Head, Row, useSet } from './parts.tsx'
+import { Group, Head, Row } from './parts.tsx'
 import { paletteCommands, PluginKeysSection } from './PluginKeys.tsx'
 
 export const SCHEMES: Record<Preset, { name: string; help: string }> = {
@@ -19,7 +21,6 @@ export const SCHEMES: Record<Preset, { name: string; help: string }> = {
   ctrl: { name: 'Ctrl keys', help: 'App keys use Ctrl. Some Ctrl keys no longer reach the program (listed below).' },
   ctrlShift: { name: 'Ctrl+Shift keys', help: 'App keys use Ctrl+Shift, so every plain Ctrl key stays with the program.' },
 }
-const DEFAULT: Record<'mac' | 'other', Preset> = { mac: 'cmd', other: 'ctrl' }
 
 export const PLACES: Record<EntryPlace, string> = {
   tab: 'Tab',
@@ -93,12 +94,13 @@ export function takenWords(p: Preset, mac: boolean): string[] {
   return out
 }
 
-/** This window's `Where`, with the presets and entries as the settings have them now. */
-export function whereFrom(s: Settings, base: Where = current()): Where {
+/** This window's `Where`, with this client's scheme and the daemon's entries as they are now. The other kind of
+ * computer's scheme is that client's own business: its default stands for it. */
+export function whereFrom(s: Settings, own: Pick<ClientSettings, 'preset'>, base: Where = current()): Where {
   return {
     ...base,
-    preset: base.mac ? s.keyPreset.mac : s.keyPreset.other,
-    otherPreset: base.mac ? s.keyPreset.other : s.keyPreset.mac,
+    preset: own.preset,
+    otherPreset: base.mac ? PRESETS.other : PRESETS.mac,
     entries: s.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
     overlay: 'none',
   }
@@ -124,15 +126,15 @@ export function entryKey(e: MenuEntry, w: Where, labelOf: (id: string) => string
   return { keys, lost, takes }
 }
 
+const choose = (preset: Preset) => setOwn({ preset })
+
 export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
   const { model } = useApp()
-  const set = useSet()
+  const own = useOwn()
   const s = model.settings
   if (!s) return null
-  const w = whereFrom(s)
-  // Stored per kind of computer (a Mac, or Linux and the rest), so a Mac and a Linux device never change each other's.
-  const mine: 'mac' | 'other' = w.mac ? 'mac' : 'other'
-  const choose = (p: Preset) => set({ key: 'keyPreset', value: { ...s.keyPreset, [mine]: p } })
+  const w = whereFrom(s, own)
+  const usual = w.mac ? PRESETS.mac : PRESETS.other
   const taken = takenWords(w.preset, w.mac)
   const areas = [...new Set(ROWS.map((r) => COMMANDS[r.ids[0]!].area))]
   const browser = { ...w, desktop: false }
@@ -145,14 +147,14 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
       <Group title="Scheme" desc="A scheme is a whole set of keys.">
         <Row
           id="sch-here"
-          label="Scheme on this computer"
-          help={`${SCHEMES[w.preset].help} ${w.mac ? 'Every Mac you use' : 'Every Linux or Windows computer you use'} shares it; ${w.mac ? 'Linux and Windows keep their own' : 'Macs keep their own'}.`}
+          label="Scheme"
+          help={SCHEMES[w.preset].help}
         >
-          <select id="sch-here" value={s.keyPreset[mine]} onChange={(e) => choose(e.target.value as Preset)} style={{ minWidth: 250 }}>
+          <select id="sch-here" value={own.preset} onChange={(e) => choose(e.target.value as Preset)} style={{ minWidth: 250 }}>
             {(Object.keys(SCHEMES) as Preset[]).map((p) => (
               <option key={p} value={p}>
                 {SCHEMES[p].name}
-                {p === DEFAULT[mine] ? ' · default' : ''}
+                {p === usual ? ' · default' : ''}
               </option>
             ))}
           </select>
@@ -230,10 +232,10 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
       </section>
       <PluginKeysSection
         commands={paletteCommands(model.actions, model.plugins)}
-        keys={s.pluginKeys}
+        keys={own.pluginKeys}
         w={w}
         entryLabel={labelOf}
-        save={(keys) => set({ key: 'pluginKeys', value: keys })}
+        save={(pluginKeys) => setOwn({ pluginKeys })}
         focus={sub === 'plugins'}
       />
       <p className="kb-note">agentloft never uses a held Space, so dictation in Claude Code keeps working.</p>

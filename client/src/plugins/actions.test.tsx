@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
+import { setOwn } from '../own.ts'
 import type { Actions } from '../main/actions.ts'
 import { Switcher } from '../main/Switcher.tsx'
 import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
@@ -78,15 +79,15 @@ describe('which actions a place shows', () => {
     const pressed: string[] = []
     const a = action({ plugin: 'dev.x.notes', action: 'n', label: 'New note', place: 'palette', targets: [{ target: { project: 'p1' } }] })
     const b = action({ plugin: 'dev.x.review', action: 'r', label: 'Review', place: 'palette', targets: [{ target: { project: 'p1' }, busy: true }] })
-    const settings = { pluginKeys: [{ plugin: 'dev.x.notes', action: 'n', shortcut: { code: 'KeyN', ctrl: true, alt: true, shift: false, meta: false } }] } as never
-    const rows = pluginRows({ actions: [a, b], plugins: PLUGINS, settings }, 'p1', null, (s) => pressed.push(s.action))
+    setOwn({ pluginKeys: [{ plugin: 'dev.x.notes', action: 'n', shortcut: { code: 'KeyN', ctrl: true, alt: true, shift: false, meta: false } }] })
+    const rows = pluginRows({ actions: [a, b], plugins: PLUGINS }, 'p1', null, (s) => pressed.push(s.action))
     expect(rows.map((r) => [r.label, r.plugin?.name, r.plugin?.off, r.key !== null])).toEqual([
       ['New note', 'Notes', undefined, true],
       ['Review', 'Reviewer', 'busy', false],
     ])
     for (const r of rows) r.run()
     expect(pressed).toEqual(['n'])
-    expect(pluginRows({ actions: [a], plugins: PLUGINS, settings: null }, null, null, () => {})).toEqual([])
+    expect(pluginRows({ actions: [a], plugins: PLUGINS }, null, null, () => {})).toEqual([])
   })
 })
 

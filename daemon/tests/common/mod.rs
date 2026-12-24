@@ -331,8 +331,18 @@ where
 }
 
 pub async fn tcp(d: &Daemon) -> Ws<tokio::net::TcpStream> {
-    let stream = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
-    let url = format!("ws://localhost:{}/ws", d.port);
+    tcp_as(d, &format!("localhost:{}", d.port)).await
+}
+
+/// A connection on loopback that asks for `host`, as through a proxy on this computer.
+pub async fn tcp_as(d: &Daemon, host: &str) -> Ws<tokio::net::TcpStream> {
+    tcp_at(&format!("127.0.0.1:{}", d.port), host).await
+}
+
+/// A connection to `at` that asks for `host`.
+pub async fn tcp_at(at: &str, host: &str) -> Ws<tokio::net::TcpStream> {
+    let stream = tokio::net::TcpStream::connect(at).await.unwrap();
+    let url = format!("ws://{host}/ws");
     Ws::new(tokio_tungstenite::client_async(url, stream).await.unwrap().0)
 }
 

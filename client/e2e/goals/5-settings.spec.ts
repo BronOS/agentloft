@@ -28,7 +28,8 @@ const SECTIONS = [
   ['appearance', 'Appearance'],
   ['keyboard', 'Keyboard'],
   ['new-tab', 'New tab menu'],
-  ['access', 'Devices and guests'],
+  ['network', 'Network'],
+  ['access', 'Access'],
   ['projects', 'Projects'],
 ] as const
 
@@ -45,54 +46,39 @@ test('Projects lists every project with its name, folder, colour and Remove', as
   await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(projects.length)
 })
 
-test('Devices and guests lists the guests per project, live, with Remove and Invite', async ({ context, page }) => {
+test('Access lists the guests of this project, and of any other with some, live, with Remove and Invite', async ({ context, page }) => {
   await signIn(page, daemon)
   const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project, name: 'Noor' }))
   await page.goto(`${daemon.url}/settings/access`)
-  await expect(page.getByRole('heading', { level: 1, name: 'Devices and guests' })).toBeVisible()
-  await expect(page.getByText('Guests in harbor')).toBeVisible()
-  await expect(page.getByText('Guests in tidepool')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Access' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Guests of harbor' })).toBeVisible()
+  // A project with nobody to remove, and not this window's, is not listed.
+  await expect(page.getByRole('region', { name: /^Guests of/ })).toHaveCount(1)
   const row = page.locator('.dev-row').filter({ hasText: 'Noor' })
   await expect(row).toContainText('watching now')
   await expect(row).toContainText('watch only')
   await expect(row.getByRole('button', { name: 'Remove' })).toBeVisible()
   // D-6: no Change on a guest.
   await expect(row.getByRole('button', { name: 'Change' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Invite…' })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Invite a guest…' })).toHaveCount(1)
   // Live: the guest goes away and the row says so without a reload.
   await guest.close()
   await expect(row).toContainText('offline')
-  await expect(page.getByText('Copy command')).toBeVisible()
 })
 
-// D-23: This computer's row keeps the others' height, its Trusted chip sits on the name's line, and it says where agentloft
-// runs instead of "seen never".
-test('This computer: the Trusted chip on the name line, the same row height, "where agentloft runs" (D-23)', async ({ page }) => {
+// D-23: the daemon's own computer keeps the others' row height, and says it is always allowed instead of "seen never".
+test('the daemon’s own computer: the same row height, always allowed, called by its name (D-23)', async ({ page }) => {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/settings/access`)
-  const mac = page.locator('.dev-row').filter({ hasText: 'This computer' })
+  const { computer } = await (await daemon.owner()).call('network.get', {})
+  const own = page.locator('.dev-row').filter({ hasText: 'Always allowed' })
   const browserRow = page.locator('.dev-row').filter({ hasText: 'this browser' })
-  await expect(mac).toBeVisible()
+  await expect(own).toContainText(new RegExp(`${computer} itself`, 'i'))
   await expect(browserRow).toBeVisible()
-  // The geometry first: the chip's middle on the name's middle (the name's own text, wherever the chip is put).
-  const middles = await mac.evaluate((row) => {
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-    let name: Text | null = null
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes('This computer')) name = n as Text
-    const chip = [...row.querySelectorAll('.al-chip')].find((c) => c.textContent?.includes('Trusted'))
-    if (!name || !chip) return null
-    const range = document.createRange()
-    range.selectNodeContents(name)
-    const a = range.getBoundingClientRect()
-    const b = chip.getBoundingClientRect()
-    return { name: a.top + a.height / 2, chip: b.top + b.height / 2 }
-  })
-  expect(middles, 'This computer has a name and a Trusted chip').not.toBeNull()
-  expect(Math.abs(middles!.chip - middles!.name), 'the chip is centred on the name line').toBeLessThanOrEqual(2)
-  const [macBox, browserBox] = [(await mac.boundingBox())!, (await browserRow.boundingBox())!]
-  expect(Math.abs(macBox.height - browserBox.height), 'This computer’s row is as tall as the others').toBeLessThanOrEqual(1)
-  await expect(mac).not.toContainText('seen never')
-  await expect(mac).toContainText('where agentloft runs')
+  const [ownBox, browserBox] = [(await own.boundingBox())!, (await browserRow.boundingBox())!]
+  expect(Math.abs(ownBox.height - browserBox.height)).toBeLessThanOrEqual(1)
+  await expect(own).not.toContainText('never')
+  await expect(own.getByRole('button')).toHaveCount(0)
 })
 
 // A paired browser's name carries the day it was paired. Next to it the page shows times in the browser's own zone;
@@ -104,7 +90,7 @@ for (const timezoneId of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
       await signIn(page, daemon)
       await page.goto(`${daemon.url}/settings/access`)
       const self = page.locator('.dev-row').filter({ hasText: 'this browser' })
-      const named = /paired (\d{4}-\d{2}-\d{2})/.exec((await self.textContent()) ?? '')
+      const named = /allowed (\d{4}-\d{2}-\d{2})/.exec((await self.textContent()) ?? '')
       test.skip(!named, 'the device name carries no date')
       const today = new Date().toLocaleDateString('en-CA', { timeZone: timezoneId })
       expect(named![1]).toBe(today)

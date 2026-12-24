@@ -1,5 +1,6 @@
-// The first-run page: two choices, then the steps as main reports them. All it can do is `start(how)` and listen to
-// `onProgress` (the first-run preload); main opens the project window and closes this one once agentloft answers.
+// The app's own page. The first start: where agentloft runs, how it starts, and the steps as main reports them. Later,
+// by the address's part after #: `connect` (another computer's daemon, by its link), `install` (one here), `daemons`
+// (the list). Main does the work (the first-run preload), opens the project window, and closes this one then.
 
 const bridge = window.agentloftFirstRun
 const mac = bridge?.platform === 'mac'
@@ -27,20 +28,114 @@ if (throwaway) {
   app.closest('.choice').querySelector('.what').textContent = 'For this session only: a throwaway run is not remembered, so the next launch asks again.'
 }
 
-function show(id) {
-  for (const s of ['choose', 'how', 'progress']) $(s).hidden = s !== id
-  const h = $(id).querySelector('h1')
-  if (id !== 'choose') h?.focus()
+const PAGES = ['choose', 'connect', 'how', 'daemons', 'progress']
+function show(id, focus = true) {
+  for (const s of PAGES) $(s).hidden = s !== id
+  if (focus) $(id).querySelector('h1')?.focus()
 }
 
-// Enter continues, and the page stays at its top: the heading first, as it reads (autofocus would scroll to the button).
-$('continue').focus({ preventScroll: true })
+/** What the window was opened for; null is the first start. */
+let page = null
+function route() {
+  const asked = location.hash.slice(1)
+  page = ['connect', 'install', 'daemons'].includes(asked) ? asked : null
+  const install = page === 'install'
+  $('how-title').textContent = install ? `Install the daemon on ${mac ? 'this Mac' : 'this computer'}` : 'How should agentloft start?'
+  $('how-lede').textContent = install
+    ? 'Projects, terminals and agents can then live here too. It listens on localhost only. Your other connections stay.'
+    : 'agentloft is a small background program. The app is a window onto it.'
+  $('how-go').textContent = install ? 'Install' : 'Start agentloft'
+  $('back').textContent = install ? 'Cancel' : 'Back'
+  $('connect-back').textContent = page === 'connect' ? 'Cancel' : 'Back'
+  show(page === null ? 'choose' : install ? 'how' : page, page !== null)
+  // Enter continues, and the page stays at its top: the heading first, as it reads.
+  if (page === null) $('continue').focus({ preventScroll: true })
+  if (page === 'connect') $('link').focus()
+}
+addEventListener('hashchange', route)
+route()
 
 $('choose').addEventListener('submit', (e) => {
   e.preventDefault()
-  show('how')
+  if (new FormData(e.currentTarget).get('where') === 'far') {
+    show('connect')
+    $('link').focus()
+  } else show('how')
 })
-$('back').addEventListener('click', () => show('choose'))
+$('back').addEventListener('click', () => (page === 'install' ? bridge.close() : show('choose')))
+
+// ── connect ──
+
+const link = $('link')
+function wrong(text) {
+  $('link-error').textContent = text ?? ''
+  $('link-error').hidden = !text
+  if (text) {
+    link.setAttribute('aria-invalid', 'true')
+    link.focus()
+  } else link.removeAttribute('aria-invalid')
+}
+link.addEventListener('input', () => wrong(null))
+$('connect-back').addEventListener('click', () => (page === 'connect' ? bridge.close() : show(page ?? 'choose')))
+$('connect').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if ($('connect-go').disabled) return
+  wrong(null)
+  $('connect-go').disabled = true
+  $('connecting').textContent = 'Connecting…'
+  // On success main opens the window and closes this one.
+  const text = await bridge.connect(link.value).catch(() => 'The app could not connect. Try again.')
+  $('connecting').textContent = ''
+  $('connect-go').disabled = false
+  wrong(text)
+})
+$('copy').addEventListener('click', () => {
+  // The app gives its pages no clipboard: the command is selected and copied as the person would.
+  const range = document.createRange()
+  range.selectNodeContents(document.querySelector('.cmd code'))
+  getSelection().removeAllRanges()
+  getSelection().addRange(range)
+  if (document.execCommand('copy')) $('copy').textContent = 'Copied'
+})
+
+// ── the list ──
+
+const STATES = { answering: 'connected', away: 'not answering', notAllowed: 'does not allow this app any more', none: 'no daemon installed' }
+function act(label, what, danger) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = danger ? 'al-small al-danger' : 'al-small'
+  b.textContent = label
+  b.addEventListener('click', () => {
+    $('rows-error').hidden = true
+    Promise.resolve(what()).catch((e) => {
+      $('rows-error').textContent = String(e?.message ?? e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
+      $('rows-error').hidden = false
+    })
+  })
+  return b
+}
+function draw(rows) {
+  $('rows').replaceChildren(
+    ...rows.map((d) => {
+      const li = document.createElement('li')
+      const t = document.createElement('span')
+      t.className = 't'
+      const small = document.createElement('small')
+      small.textContent = [d.id === 'here' ? '' : d.url, STATES[d.state]].filter(Boolean).join(' · ')
+      t.append(d.name, document.createElement('br'), small)
+      li.append(t)
+      if (d.state === 'none') li.append(act('Install…', () => void (location.hash = 'install')))
+      else if (d.state === 'notAllowed') li.append(act('Connect…', () => void (location.hash = 'connect')))
+      else li.append(act('Open', () => bridge.openDaemon(d.id)))
+      if (d.id !== 'here') li.append(act('Remove', () => bridge.forgetDaemon(d.id), true))
+      return li
+    }),
+  )
+}
+bridge?.onDaemons(draw)
+bridge?.daemons().then(draw, () => {})
+$('add').addEventListener('click', () => void (location.hash = 'connect'))
 
 const STEPS = {
   login: { title: 'Adding the login item', todo: '', done: mac ? 'launchd agent dev.agentloft.daemon' : 'agentloft.service, enabled' },

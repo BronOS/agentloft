@@ -120,7 +120,7 @@ async fn start_full(
         Some(d) => front.with_body_deadline(d),
         None => front,
     });
-    tokio::spawn(serve(listener, app(daemon, front)));
+    tokio::spawn(crate::conns::serve(listener, app(daemon, front), Arc::default()));
     Live { addr, port: addr.port(), mem, links, local: local.text().to_string(), state, _dir: dir }
 }
 
@@ -429,7 +429,7 @@ async fn no_response_sets_a_cookie_or_cors() {
     let (secret, _) = live
         .links
         .pairings
-        .mint(crate::ports::Clock::now(&crate::ports::SystemClock).0, &crate::access::Identity::LocalShell)
+        .mint(crate::ports::Clock::now(&crate::ports::SystemClock).0, &crate::access::Identity::LocalShell, false)
         .unwrap();
     let mut all = every_kind_of_response(&live).await;
     all.push(("redeem ok".into(), redeem(&live, "pair", secret.text()).await));
@@ -460,6 +460,34 @@ async fn an_alias_host_is_redirected_and_a_foreign_one_refused() {
     }
 }
 
+/// Through a proxy on this computer that keeps the name: the public URL's page signs in there and nowhere else, and a
+/// view's policy names the origin that asked.
+#[tokio::test]
+async fn the_public_url_is_served_and_named_in_a_view_s_policy() {
+    let live = start(Some(CLIENT)).await;
+    let page = |host: &str| format!("GET / HTTP/1.1\r\nHost: {host}\r\nX-Forwarded-For: 203.0.113.9");
+    assert_eq!(send(live.addr, &page("example.com"), b"").await.status, 403, "not set yet");
+    live.links.set_public(Some(front_door::Origin::public("https://example.com").unwrap()));
+    assert_eq!(send(live.addr, &page("example.com"), b"").await.status, 200);
+    let renamed = send(live.addr, &page(&format!("localhost:{}", live.port)), b"").await;
+    assert_eq!(renamed.status, 403, "a proxy that changes the name");
+
+    let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell, false).unwrap();
+    let ask = |origin: &str| {
+        format!("POST /auth/redeem HTTP/1.1\r\nHost: example.com\r\nOrigin: {origin}\r\nContent-Type: application/json")
+    };
+    let body = format!(r#"{{"kind":"pair","secret":"{}"}}"#, secret.text());
+    for origin in ["http://example.com".to_string(), format!("http://localhost:{}", live.port)] {
+        assert_eq!(send(live.addr, &ask(&origin), body.as_bytes()).await.status, 403, "{origin}");
+    }
+    assert_eq!(send(live.addr, &ask("https://example.com"), body.as_bytes()).await.status, 200);
+
+    let miss = send(live.addr, &format!("GET /v/{}/x HTTP/1.1\r\nHost: example.com", "0".repeat(32)), b"").await;
+    let csp = miss.header("content-security-policy").unwrap();
+    assert!(csp.ends_with("frame-ancestors https://example.com"), "{csp}");
+}
+
 /// A request naming two Hosts or two Origins is refused: no check gets to pick which it reads.
 #[tokio::test]
 async fn a_duplicate_host_or_origin_is_refused() {
@@ -483,7 +511,7 @@ async fn a_duplicate_host_or_origin_is_refused() {
 async fn redeem_without_or_with_a_foreign_origin_is_refused() {
     let live = start(None).await;
     let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
-    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell).unwrap();
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell, false).unwrap();
     let p = live.port;
     for origin in
         [None, Some("http://evil.example".to_string()), Some(format!("http://127.0.0.1:{p}")), Some("null".into())]
@@ -546,7 +574,7 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
-    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell, false).unwrap();
     let asked = tokio::time::Instant::now();
     assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a withheld body holds no slot");
     assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
@@ -558,10 +586,10 @@ async fn withheld_bodies_and_good_redeems_never_lock_out_a_real_one() {
     }
     let timed_out = answers.iter().filter(|a| a.contains(" 408 ")).count();
     assert_eq!(timed_out, MAX_REDEEMS_AT_ONCE + 4, "{answers:?}");
-    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell, false).unwrap();
     assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "the withheld bodies charged nothing");
     for _ in 0..REDEEM_BURST + 4 {
-        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell, false).unwrap();
         assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a redeem that succeeds is not charged");
     }
 }
@@ -595,7 +623,7 @@ async fn redeems_kept_withheld_in_a_loop_never_keep_a_real_one_out() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
     for _ in 0..3 {
-        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+        let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell, false).unwrap();
         let asked = tokio::time::Instant::now();
         assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a real redeem gets a slot");
         assert!(asked.elapsed() < REDEEM_BODY_WAIT, "it did not wait for theirs: {:?}", asked.elapsed());
@@ -616,7 +644,7 @@ async fn a_matching_secret_redeems_while_misses_have_emptied_the_bucket() {
     }
     assert_eq!(statuses.last(), Some(&429), "the misses emptied it: {statuses:?}");
     let now = || crate::ports::Clock::now(&crate::ports::SystemClock).0;
-    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell).unwrap();
+    let (secret, _) = live.links.pairings.mint(now(), &crate::access::Identity::LocalShell, false).unwrap();
     assert_eq!(redeem(&live, "pair", secret.text()).await.status, 200, "a pairing link");
     let invite = crate::auth::Secret::mint().unwrap();
     live.mem
@@ -637,7 +665,7 @@ async fn a_matching_secret_redeems_while_misses_have_emptied_the_bucket() {
 async fn no_route_takes_a_secret_in_the_path() {
     let live = start(Some(CLIENT)).await;
     let now = crate::ports::Clock::now(&crate::ports::SystemClock).0;
-    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell).unwrap();
+    let (secret, _) = live.links.pairings.mint(now, &crate::access::Identity::LocalShell, false).unwrap();
     for path in
         [format!("/open/{}", secret.text()), format!("/join/{}", secret.text()), format!("/open?{}", secret.text())]
     {
@@ -672,7 +700,7 @@ async fn a_pairing_link_signs_in_a_device_once() {
     assert_eq!(welcome["type"], "welcome", "{welcome}");
     let device = live.mem.device_by_hash(&crate::auth::hash(&credential)).expect("the paired device");
     assert!(!device.trusted);
-    assert_eq!(device.name, "Safari", "the browser's family, no day: the daemon's day is not the browser's");
+    assert_eq!(device.name, "Safari on Mac", "the browser's family, no day: the daemon's day is not the browser's");
     let listed =
         crate::ports::Model::snapshot(live.mem.as_ref(), &crate::domain::AllRunning, &mut || 0).access.unwrap();
     let row = listed.devices.iter().find(|d| d.id == device.id).unwrap();

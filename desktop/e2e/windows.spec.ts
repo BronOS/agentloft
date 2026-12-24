@@ -137,3 +137,25 @@ test('a script cannot open windows by itself: only a click or a key does', async
     await r.done()
   }
 })
+
+test('a new port in Network moves the app’s windows with it', async () => {
+  const sb = sandbox()
+  await daemon(sb, 0)
+  const c = await shell(sb)
+  const { settings } = await c.call('network.get', {})
+  const app = await launch(sb)
+  try {
+    const page = await windowAt(app, `http://localhost:${settings.port}`)
+    await expect(page.getByRole('banner')).toBeVisible()
+    await page.evaluate(() => (location.href = '/settings/network'))
+    await expect(page.getByLabel('Port')).toHaveValue(String(settings.port))
+    const port = await freePort()
+    await c.call('network.set', { settings: { ...settings, port } })
+    await expect(page).toHaveURL(`http://localhost:${port}/settings/network`)
+    await expect(page.getByLabel('Port')).toHaveValue(String(port))
+  } finally {
+    c.close()
+    await app.close()
+    sb.done()
+  }
+})

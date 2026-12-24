@@ -128,7 +128,7 @@ describe('a view in its host', () => {
     )
     await act(async () => {})
     expect(hosts.get(5)).toBe(document.querySelector('.pane.view .vplace'))
-    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 5 } })
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 5, look: { theme: 'hearth', scheme: 'light' } } })
     const frame = document.querySelector<HTMLIFrameElement>('.frame-layer .vframe[data-placement="5"] iframe')!
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     expect(frame.getAttribute('src')).toMatch(/^\/v\/tk1\/dev\.x\.review@1\.0\.0\/views\/review\/index\.html#al=n1\.hearth\.light$/)
@@ -196,7 +196,7 @@ describe('a plugin’s settings view', () => {
     const section = screen.getByRole('region', { name: 'Rules' })
     expect(within(section).getByText('Drawn by Reviewer.')).toBeTruthy()
     expect(section.querySelector('.al-set-card.sv .vplace')).not.toBeNull()
-    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9 } })
+    expect(calls).toContainEqual({ method: 'view.attach', params: { placement: 9, look: { theme: 'hearth', scheme: 'light' } } })
     expect(document.querySelector('.vframe[data-placement="9"] iframe')?.getAttribute('src')).toMatch(/^\/v\/tk2\/.*#al=n2\./)
   })
 
@@ -366,8 +366,8 @@ describe('a page and the window’s connection', () => {
       for (let i = 0; i < 10 && !got.some((x) => x.t === 'init'); i++) await new Promise((r) => setTimeout(r, 0))
     })
     const init = got.find((x) => x.t === 'init') as { theme: { mono: { family: string } } } | undefined
-    // A bare name the computer lacks (Menlo off a Mac) would leave the page with a serif font.
-    expect(init?.theme.mono.family).toMatch(/^"Menlo", .*monospace$/)
+    // A bare name the computer lacks would leave the page with a serif font.
+    expect(init?.theme.mono.family).toMatch(/^"JetBrains Mono", .*Menlo.*monospace/)
     port.close()
   })
 

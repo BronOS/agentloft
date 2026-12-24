@@ -22,6 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::access::{Grant, Identity, Lookup, principal_kind};
+use crate::auth::front_door::Place;
 use crate::auth::{Credentials, RunKey, SignInBy, Transport};
 use crate::outbox::{Limits, Outbox};
 use crate::ports::{AccessStore, Clock, Fanout};
@@ -33,6 +34,8 @@ const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 /// the upgrade. TCP and the local socket count apart, so upgrades held open on loopback (any user can) never lock
 /// `aloft` out.
 pub const MAX_BEFORE_HELLO: usize = 64;
+/// The same for connections from elsewhere, all together.
+pub const MAX_ELSEWHERE_BEFORE_HELLO: usize = 32;
 /// How long a client refused for having too many connections is told to wait.
 const RETRY_CONNECTION_MS: u32 = 5_000;
 
@@ -246,10 +249,11 @@ pub struct Daemon<S> {
     per_identity: PerIdentity,
     /// Where presence is reported; `None` in tests that do not watch it.
     access: Option<(Arc<dyn AccessStore>, Arc<dyn Clock>)>,
-    /// Connections that have not said hello yet: on TCP, and on the local socket.
-    before_hello: [Arc<AtomicUsize>; 2],
-    /// The bound port, told in `welcome` on the local socket only (the desktop app finds the daemon by it).
-    port: Option<u16>,
+    /// Connections that have not said hello yet: on TCP from this computer, on the local socket, and
+    /// on TCP from elsewhere.
+    before_hello: [Arc<AtomicUsize>; 3],
+    /// Where the port is known: told in `welcome` on the local socket only (the desktop app finds the daemon by it).
+    port: Option<Arc<crate::auth::Links>>,
 }
 
 /// A connection waiting for its hello, counted until dropped.
@@ -287,9 +291,9 @@ impl<S> Daemon<S> {
         }
     }
 
-    /// Tells `port` in the local socket's `welcome`.
-    pub fn telling_port(self, port: u16) -> Self {
-        Daemon { port: Some(port), ..self }
+    /// Tells the port of `links` in the local socket's `welcome`.
+    pub fn telling_port(self, links: Arc<crate::auth::Links>) -> Self {
+        Daemon { port: Some(links), ..self }
     }
 
     /// For tests: fixed tokens on TCP, no token file, no presence.
@@ -326,12 +330,12 @@ impl<S> Daemon<S> {
     /// Counts a connection on `transport` that has yet to say hello, or `None` when [`MAX_BEFORE_HELLO`] of that
     /// transport are already waiting.
     pub fn before_hello(&self, transport: Transport) -> Option<BeforeHello> {
-        let count = &self.before_hello[match transport {
-            Transport::Tcp => 0,
-            Transport::Socket => 1,
-        }];
-        let admitted =
-            count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_BEFORE_HELLO).then_some(n + 1)).is_ok();
+        let (count, most) = match transport {
+            Transport::Tcp(Place::Here) => (&self.before_hello[0], MAX_BEFORE_HELLO),
+            Transport::Socket => (&self.before_hello[1], MAX_BEFORE_HELLO),
+            Transport::Tcp(Place::Elsewhere) => (&self.before_hello[2], MAX_ELSEWHERE_BEFORE_HELLO),
+        };
+        let admitted = count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < most).then_some(n + 1)).is_ok();
         admitted.then(|| BeforeHello(count.clone()))
     }
 
@@ -422,10 +426,10 @@ pub async fn serve<S: Lookup + Connections + 'static>(listener: tokio::net::TcpL
         let _ = stream.set_nodelay(true);
         let daemon = daemon.clone();
         tokio::spawn(async move {
-            let Some(waiting) = daemon.before_hello(Transport::Tcp) else { return };
+            let Some(waiting) = daemon.before_hello(Transport::Tcp(Place::Here)) else { return };
             let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())).await else { return };
             let (tx, rx) = ws.split();
-            if let Err(e) = connection(tx, rx, Transport::Tcp, &daemon, waiting).await {
+            if let Err(e) = connection(tx, rx, Transport::Tcp(Place::Here), &daemon, waiting).await {
                 eprintln!("connection ended: {e}");
             }
         });
@@ -531,10 +535,11 @@ where
         }
     };
     let port = match transport {
-        Transport::Socket => daemon.port,
-        Transport::Tcp => None,
+        Transport::Socket => daemon.port.as_ref().and_then(|links| links.port()),
+        Transport::Tcp(_) => None,
     };
-    serve_known(Known { who, by, grant, run: Some(run), port }, tx, rx, daemon).await
+    let elsewhere = transport == Transport::Tcp(Place::Elsewhere);
+    serve_known(Known { who, by, grant, run: Some(run), port, elsewhere }, tx, rx, daemon).await
 }
 
 /// A connection whose caller is known before its first frame: signed in by a `hello`, or a plugin's backend on the
@@ -548,6 +553,8 @@ pub struct Known {
     pub run: Option<RunKey>,
     /// The port told in `welcome` (the local socket's callers only).
     pub port: Option<u16>,
+    /// It came from elsewhere, not from this computer.
+    pub elsewhere: bool,
 }
 
 /// One connection from its welcome to its end, over any stream of WebSocket messages: the per-identity cap, the
@@ -561,7 +568,7 @@ where
     St: Stream<Item = Result<Message, E>> + Unpin,
     E: std::fmt::Display,
 {
-    let Known { who, by, grant, run, port } = known;
+    let Known { who, by, grant, run, port, elsewhere } = known;
     let mut tx = tx;
     let Some(admitted) = daemon.per_identity.admit(&who) else {
         crate::audit::too_many_connections(&who);
@@ -578,7 +585,10 @@ where
     // From here on every frame goes through the outbox and its one writer. The welcome is queued before the
     // connection joins the open map, so no event can go out ahead of it; the writer starts after the grant is checked
     // again, so a connection revoked meanwhile never sends its welcome.
-    let outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    let mut outbox = Outbox::new(who.clone(), daemon.state.clone(), daemon.limits);
+    if elsewhere {
+        outbox = outbox.from_elsewhere();
+    }
     let caller = match by {
         SignInBy::Credential => Caller::new(who.clone(), id, outbox.clone()),
         SignInBy::Ticket => {

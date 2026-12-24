@@ -92,13 +92,33 @@ export function Notice({
   )
 }
 
-/** Copies text, with a fallback for a page that may not use the async clipboard. */
+/** Copies through a selection, for a page the browser gives no clipboard (plain HTTP from another computer). Only
+ * during the person's own click. */
+function copyBySelection(text: string): boolean {
+  const before = document.activeElement
+  const field = Object.assign(document.createElement('textarea'), { value: text, readOnly: true })
+  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0'
+  // Inside the open dialog, if there is one: the rest of the page is inert and cannot be selected.
+  const host = before?.closest('dialog') ?? [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
+  host.append(field)
+  field.select()
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    field.remove()
+    if (before instanceof HTMLElement) before.focus({ preventScroll: true })
+  }
+}
+
+/** Copies text; false when the browser lets the page copy in no way. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true
   } catch {
-    return false
+    return copyBySelection(text)
   }
 }
 

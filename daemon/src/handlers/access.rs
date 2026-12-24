@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    AccessApprove, AccessApproveResult, AccessInvite, AccessInviteResult, AccessPairLink, AccessPairLinkResult,
-    AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket, AccessWindowTicketResult, Approve,
-    DeviceId, Empty, InviteExpiry, Method, ProjectId, ScopeKind, Target, TerminalId,
+    AccessApprove, AccessApproveResult, AccessDeviceSeen, AccessInvite, AccessInviteResult, AccessPairLink,
+    AccessPairLinkResult, AccessRemoveDevice, AccessRemoveGuest, AccessRevokeInvite, AccessWindowTicket,
+    AccessWindowTicketResult, Approve, DeviceId, Empty, InviteExpiry, Method, ProjectId, ScopeKind, Target, TerminalId,
 };
 
 use crate::access::{Identity, Resolve, Resolved, Scope};
@@ -51,10 +51,6 @@ fn mint() -> Result<Secret, HandlerError> {
     Secret::mint().map_err(|e| HandlerError::failed(e.to_string()))
 }
 
-fn origin(links: &Links) -> Result<String, HandlerError> {
-    links.origin().ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))
-}
-
 /// Only the local socket without a token (`aloft`, the desktop app's own connection) mints tickets and approvals:
 /// a window's page, the token file over TCP and a paired browser are all refused, as the grant refuses.
 fn local_shell<M: Method>(caller: &Caller) -> Result<(), HandlerError> {
@@ -74,11 +70,23 @@ pub(super) fn approved<M: Method>(
     what: Approve,
     approval: Option<&str>,
 ) -> Result<(), HandlerError> {
-    if !caller.is_by_ticket() {
+    approved_as::<M>(links, s, &caller.identity, caller.is_by_ticket(), what, approval)
+}
+
+/// [`approved`], for a deferred call: who calls, and whether by a window ticket.
+pub(super) fn approved_as<M: Method>(
+    links: &Links,
+    s: &State,
+    who: &Identity,
+    by_ticket: bool,
+    what: Approve,
+    approval: Option<&str>,
+) -> Result<(), HandlerError> {
+    if !by_ticket {
         return Ok(());
     }
     if approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0)) {
-        crate::audit::approval_spent(&caller.identity, M::NAME);
+        crate::audit::approval_spent(who, M::NAME);
         Ok(())
     } else {
         // Audited by the router, as every refusal.
@@ -133,6 +141,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
                 Approve::BrowserFolder { project, folder }
             }
+            // Compared in the form they are kept in; settings that could not be saved are not approved.
+            Approve::Network { was, settings } => {
+                let checked = crate::network::check(&settings, None)
+                    .map_err(|p| HandlerError::bad_params(p[0].message.clone()))?;
+                Approve::Network { was, settings: checked.settings }
+            }
             Approve::Visibility { plugin, project } => {
                 let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()
                     && s.resolve(&Target::Project(project.clone())).is_some();
@@ -154,7 +168,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             return Err(HandlerError::bad_params(format!("the name must be 1 to {MAX_NAME} characters")));
         }
         let scope = scope_of(p.scope, &p.tabs)?;
-        let origin = origin(&l)?;
+        let origin = l.start().ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))?;
         // Spent last, once the call is known to be good: a bad name or scope does not use the person's approval up.
         let what = invite_approval(&p.project, p.scope, &p.tabs, p.expires);
         approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;
@@ -202,15 +216,26 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         }
         Ok(Empty {})
     });
+    r.add::<AccessDeviceSeen>(|s, caller, p| {
+        // A client let in by somebody else would silence its own announcement.
+        if matches!(&caller.identity, Identity::Owner { device } if *device == p.device) {
+            return Err(HandlerError::refused::<AccessDeviceSeen>());
+        }
+        s.access.seen_device(&p.device)?;
+        Ok(Empty {})
+    });
     r.add::<AccessPairLink>(move |s, caller, p| {
         approved::<AccessPairLink>(&links, s, caller, Approve::Pair, p.approval.as_deref())?;
-        let origin = origin(&links)?;
-        let (secret, expires) =
-            links.pairings.mint(s.clock.now().0, &caller.identity).map_err(|e| HandlerError::failed(e.to_string()))?;
+        let client = p.client == Some(true);
+        let start = if client { links.start() } else { links.origin() };
+        let start = start.ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))?;
+        let (secret, expires) = links
+            .pairings
+            .mint(s.clock.now().0, &caller.identity, client)
+            .map_err(|e| HandlerError::failed(e.to_string()))?;
         crate::audit::pair_link(&caller.identity);
-        Ok(AccessPairLinkResult {
-            link: format!("{origin}/open#{}", secret.text()),
-            expires_at: Time(expires).rfc3339(),
-        })
+        let link = format!("{start}/open#{}", secret.text());
+        let qr = client.then(|| crate::network::qr(&link)).flatten();
+        Ok(AccessPairLinkResult { link, qr, expires_at: Time(expires).rfc3339() })
     });
 }

@@ -77,7 +77,9 @@ fn url(text: &str) -> Result<Address, String> {
 
 /// This machine, by the names a browser takes for it.
 pub fn loopback(host: &str) -> bool {
-    matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "[::1]")
+    let host = host.to_ascii_lowercase();
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().map(|ip| ip.to_canonical());
+    host == "localhost" || host.ends_with(".localhost") || ip.is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
 /// Whether a name with no scheme reads as a site: dots, a last part of letters, and not a page's file name.

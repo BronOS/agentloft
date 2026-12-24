@@ -13,6 +13,7 @@ mod agents;
 mod browser;
 mod client;
 mod layout;
+mod network;
 mod overlay;
 mod project;
 mod rooms;
@@ -26,6 +27,7 @@ pub use agents::*;
 pub use browser::*;
 pub use client::*;
 pub use layout::*;
+pub use network::*;
 pub use overlay::*;
 pub use project::*;
 pub use rooms::*;
@@ -114,10 +116,16 @@ registry! {
         TerminalFit,
         ClientAppearance,
         SettingsSet,
+        NetworkGet,
+        NetworkCheck,
+        NetworkSet,
+        NetworkReset,
+        NetworkTest,
         AccessInvite,
         AccessRevokeInvite,
         AccessRemoveGuest,
         AccessRemoveDevice,
+        AccessDeviceSeen,
         AccessPairLink,
         AccessWindowTicket,
         AccessApprove,
@@ -290,6 +298,7 @@ registry! {
         TerminalChanged,
         TerminalSize,
         SettingsChanged,
+        NetworkChanged,
         AccessChanged,
         FrameEvent,
         PageChanged,
@@ -319,6 +328,17 @@ registry! {
         DeviceId,
         InviteId,
         Empty,
+        NetworkSettings,
+        NetworkField,
+        NetworkProblem,
+        NetworkState,
+        NetworkAddress,
+        NetworkInfo,
+        NetworkCheckParams,
+        NetworkCheckResult,
+        NetworkSetParams,
+        NetworkTestKind,
+        NetworkTestResult,
         PingParams,
         PingResult,
         SystemFontsResult,
@@ -596,6 +616,7 @@ registry! {
         crate::plugin::ViewInfo,
         crate::plugin::SendTo,
         crate::plugin::SendTarget,
+        crate::plugin::ViewLook,
         crate::plugin::ViewAttachParams,
         crate::plugin::ViewAttachResult,
         crate::plugin::ViewInstanceParams,

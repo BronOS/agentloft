@@ -4,11 +4,12 @@
 
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
-import type { Layout, PlacementId, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, PlacementId, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
 import { palette, resolvedScheme } from '../look.ts'
+import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -231,16 +232,18 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const notice = win?.notice ?? toast
   const v = model.views[placement]
   const host = hostKind(v, placement, layout)
-  const termFont = model.settings?.termFont ?? 'Menlo'
-  const termSize = model.settings?.termSize ?? 13
+  const { termFont, termSize } = useOwn()
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
   const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
+  // As the page is asked for: a change of look later goes to the page, and never loads it anew.
+  const lookNow = useRef(look)
+  useEffect(() => void (lookNow.current = look))
   const keys = keysOf(v)
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 
   const attach = useCallback(async (): Promise<Attached> => {
-    const a = await session.call('view.attach', { placement }).catch((e: unknown) => {
+    const a = await session.call('view.attach', { placement, look: { theme: lookNow.current.theme as Theme, scheme: lookNow.current.scheme } }).catch((e: unknown) => {
       throw new Error(refusalWords(e))
     })
     const at = { placement, instance: a.instance }

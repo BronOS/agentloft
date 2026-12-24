@@ -24,7 +24,7 @@ test('no CSP violation on any page', async ({ context, page }) => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   }
   await page.goto(`${daemon.url}/settings/access`)
-  await page.getByRole('button', { name: 'Invite…' }).first().click()
+  await page.getByRole('button', { name: 'Invite a guest…' }).first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
 
   const guest = await joinAsGuest(context, await daemon.invite({ project: seeded.project }))

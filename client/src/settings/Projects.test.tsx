@@ -17,7 +17,7 @@ describe('a project’s own “Ask before closing a tab”', () => {
   it('shows each project’s value, the setting’s for one that has none', { timeout: 2000 }, () => {
     renderInApp(<Projects />, { projects: [harbor, docs], settings })
     expect([...ask('harbor').options].map((o) => [o.value, o.textContent])).toEqual([
-      ['global', 'As in Appearance (when it’s running something)'],
+      ['global', 'As in General (when it’s running something)'],
       ['never', 'Never'],
       ['whenRunning', 'When it’s running something'],
       ['always', 'Always'],

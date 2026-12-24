@@ -214,7 +214,7 @@ describe('the entry dialog', () => {
     expect(within(dialog).queryByRole('group', { name: 'Overlay size' })).toBeNull()
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Overlay' }))
     const size = within(dialog).getByRole('group', { name: 'Overlay size' })
-    expect(within(size).getAllByRole('radio').map((r) => r.parentElement?.textContent)).toEqual(['Default (80%)', '100', '90', '80', '70', '60'])
+    expect(within(size).getAllByRole('radio').map((r) => r.parentElement?.textContent)).toEqual(['Default (90%)', '100', '90', '80', '70', '60'])
     fireEvent.click(within(size).getByRole('radio', { name: '60' }))
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Save' })))
     expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ place: 'overlay', size: 60 }))

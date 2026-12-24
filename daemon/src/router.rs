@@ -627,6 +627,9 @@ mod tests {
             "system.ping"
             | "system.fonts"
             | "state.sync"
+            | "network.get"
+            | "network.reset"
+            | "network.test"
             | "access.pairLink"
             | "agents.list"
             | "daemon.stop"
@@ -649,6 +652,9 @@ mod tests {
             "room.confirm" => json!({"room": 1, "seqs": [1]}),
             "room.get" => json!({"path": "shared/a"}),
             "room.put" => json!({"path": "shared/a", "text": "x"}),
+            "network.check" | "network.set" => {
+                json!({"settings": {"listen": "127.0.0.1", "port": 7433, "allow": "", "publicUrl": ""}})
+            }
             "access.approve" => json!({"what": {"kind": "pair"}}),
             "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
             "layout.move" => {
@@ -676,10 +682,11 @@ mod tests {
             "terminal.attach" | "terminal.viewport" => json!({"terminal": 1, "cols": 80, "rows": 24}),
             "terminal.input" => json!({"terminal": 1, "data": "x"}),
             "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
-            "settings.set" => json!({"key": "cursorBlink", "value": false}),
+            "settings.set" => json!({"key": "switchToOpened", "value": false}),
             "access.invite" => json!({"project": "p1", "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
             "access.revokeInvite" => json!({"invite": "i1"}),
             "access.removeGuest" => json!({"guest": "g1"}),
+            "access.deviceSeen" => json!({"device": "d1"}),
             "access.removeDevice" => json!({"device": "d1"}),
             other => agentloft_protocol::plugin::examples::example_params(other)
                 .unwrap_or_else(|| panic!("no sample params for {other}: add them here")),

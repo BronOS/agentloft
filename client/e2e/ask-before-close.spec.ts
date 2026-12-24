@@ -56,8 +56,8 @@ test('ask before closing a tab: not again in this project, set back in Settings,
   await page.getByRole('dialog', { name: 'Close s3?' }).getByRole('button', { name: 'Close tab' }).click()
   await expect.poll(() => titles(page)).toEqual(['t1'])
 
-  // Always, in Appearance: even an idle shell asks, without the line about stopping it.
-  await page.goto(`${daemon.url}/settings/appearance`)
+  // Always, in General: even an idle shell asks, without the line about stopping it.
+  await page.goto(`${daemon.url}/settings/general`)
   await page.getByRole('combobox', { name: 'Ask before closing a tab' }).selectOption('always')
   await expect.poll(async () => (await owner.call('state.sync', {})).settings?.askBeforeClose).toBe('always')
   await page.goto(`${daemon.url}/p/${project}`)

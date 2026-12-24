@@ -21,7 +21,7 @@ let shell: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const f = await freshProject(daemon, owner, 'harbor', 1)
   project = f.project
   shell = f.tabs[0]!

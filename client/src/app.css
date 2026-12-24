@@ -95,6 +95,8 @@ body { margin: 0; overflow: hidden; }
 .nav .search input { width: 100%; padding-left: 28px; }
 .nav .search svg { position: absolute; left: 8px; top: 6px; color: var(--al-fg-subtle); }
 .nav-list { flex: 1; overflow-y: auto; padding: 0 8px 12px; list-style: none; margin: 0; }
+.nav-part { padding: 14px 10px 6px; font-weight: 650; }
+.nav-part ~ .nav-part { margin-top: 12px; border-top: 1px solid var(--al-border); }
 .nav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
 .nav a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
 .nav a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); font-weight: 500; }
@@ -102,6 +104,8 @@ body { margin: 0; overflow: hidden; }
 .content { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
 .phead { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
 .phead h1 { font-size: var(--al-text-xl); }
+.phead .ttl { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; }
+.phead .of { color: var(--al-fg-subtle); }
 .phead .sub { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .phead .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .picon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--al-accent-soft); color: var(--al-accent); }
@@ -132,12 +136,8 @@ body { margin: 0; overflow: hidden; }
 .dev-row + .dev-row { border-top: 1px solid var(--al-border); }
 .dev-row .t { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .dev-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
-/* A device's name and its Trusted chip share one line, centred; the chip fits inside the name's line height, so a
-   trusted device's row is as tall as the others. */
 .dev-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dev-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dev-name .al-chip { flex: none; height: 18px; padding: 0 7px; gap: 4px; line-height: 1; }
-.dev-name .al-chip svg { width: 12px; height: 12px; }
 .proj-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
 .proj-row + .proj-row { border-top: 1px solid var(--al-border); }
 .proj-row .t { flex: 1; display: grid; gap: 2px; min-width: 0; }
@@ -154,6 +154,8 @@ body { margin: 0; overflow: hidden; }
 @media (max-width: 760px) {
   .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .nav-list { display: flex; overflow-x: auto; padding-bottom: 8px; }
+  .nav-part { flex: none; padding: 6px 10px; }
+  .nav-part ~ .nav-part { margin: 0; border: 0; }
   .content { padding: 20px 16px 60px; }
   .nt-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .nt-row .grip, .nt-row .m, .nt-row .al-chip { display: none; }

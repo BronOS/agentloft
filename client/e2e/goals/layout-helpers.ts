@@ -2,6 +2,7 @@
 // by role and name (the table the bar, the panels and the overlays keep, taken from the mock-ups), and keys sent the way
 // a Russian keyboard sends them. Nothing here reads the client's own code: a spec sees what a person sees.
 
+export { ctrlKeysEverywhere } from '../pages.ts'
 import { mkdirSync } from 'node:fs'
 import { type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { Client } from '@agentloft/sdk/client.ts'
@@ -109,12 +110,6 @@ export async function open(
  * screen. Where a key lands is then a file a spec can read. */
 export function catTo(file: string): Launch {
   return { kind: 'command', argv: ['sh', '-c', `stty raw -echo; exec cat > '${file}'`] }
-}
-
-/** The same keys in every browser and on every CI host: the Ctrl scheme on Macs and elsewhere. Each spec that presses
- * a core key calls this first, so a Mac runner and this machine press the same chords. */
-export async function ctrlKeysEverywhere(client: Client): Promise<void> {
-  await client.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrl', other: 'ctrl' } })
 }
 
 /** Adds entries to the end of the New tab menu. */

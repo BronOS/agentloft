@@ -148,9 +148,10 @@ export function apply(m: Model, c: Change): Model {
     case 'client.effect':
     case 'notice.show':
     case 'plugin.call':
-    // The agents list and a send's outcome are read where they are shown, not kept in the model.
+    // The agents list, a send's outcome and the network settings are read where they are shown, not kept in the model.
     case 'agents.changed':
     case 'agents.outcome':
+    case 'network.changed':
       return m
   }
 }

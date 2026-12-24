@@ -46,7 +46,7 @@ for (const scheme of ['light', 'dark'] as const) {
         expect(await axe(page), section).toEqual([])
       }
       await page.goto(`${daemon.url}/settings/access`)
-      await page.getByRole('button', { name: 'Invite…' }).first().click()
+      await page.getByRole('button', { name: 'Invite a guest…' }).first().click()
       await expect(page.getByRole('dialog')).toBeVisible()
       expect(await axe(page), 'invite').toEqual([])
     })

@@ -17,7 +17,7 @@ let lead: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   await installAgentPlugins(daemon, [project])
   const { stage } = await owner.call('plugin.stage', { source: { kind: 'bundled', id: 'agentloft.agents' } })

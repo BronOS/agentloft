@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
-import { signIn } from './pages.ts'
+import { ownSettings, signIn } from './pages.ts'
 
 // Settings › Appearance › Close button: Left (the default) or Right. It moves the ✕ on every tab and in every frame's
 // header; the keyboard and a screen reader meet it where they always did, after what it closes, and a middle click
@@ -52,7 +52,7 @@ test('the ✕ on the left by default, on the right once set, on a tab and on an 
   await expect(page.locator('dialog.ovl[open]')).toHaveCount(0)
 
   // Right: after the title, on the tab and on the overlay.
-  await owner.call('settings.set', { key: 'closeButton', value: 'right' })
+  await ownSettings(page.context(), { closeButton: 'right' })
   await expect(page.locator('html')).toHaveAttribute('data-close', 'right')
   await tab.hover()
   expect(await sideOf(x, label)).toBe('right')

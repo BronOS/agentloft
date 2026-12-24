@@ -12,6 +12,7 @@ import { proposeViewport } from '@agentloft/sdk/xterm/viewport.ts'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
+import { copyText } from '../ui/kit.tsx'
 import { where } from '../keys.ts'
 import type { TerminalTheme } from '../look.ts'
 import { fontFamily, fontReady } from './fonts.ts'
@@ -108,7 +109,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
     switch (action) {
       case 'copy':
         // Taken even without a selection: under the Ctrl presets the browser's Ctrl+Shift+C opens its inspector.
-        if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => {})
+        if (term.hasSelection()) void copyText(term.getSelection())
         e.preventDefault()
         break
       case 'paste':

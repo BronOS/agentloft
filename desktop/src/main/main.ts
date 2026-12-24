@@ -3,23 +3,27 @@
 // bridge. Pages are the daemon's web client, signed in with one-time window tickets.
 
 import electron from 'electron'
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, IpcMainInvokeEvent, Session } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
-import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { BROWSER_PARTITION } from '@agentloft/sdk/bridge.ts'
+import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type AccessInfo, type NetworkSettings, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { BROWSER_PARTITION, type AppPage, type DaemonReport, type DaemonRow } from '@agentloft/sdk/bridge.ts'
+import { PRESETS } from '@agentloft/sdk/client-settings.ts'
+import { keeper, type Keeper } from './client-settings.ts'
 import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } from './confirm.ts'
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
-import { EVENTS, folderDialog, linkTarget, serve, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
+import { EVENTS, folderDialog, linkTarget, serve, type FirstRunHandlers, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
+import { remotes, type Win } from './remotes.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { lastPress } from './presses.ts'
-import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
@@ -54,6 +58,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'agentloft-app', privileges: { s
 
 const here = __dirname
 const PRELOAD = join(here, 'preload.cjs')
+/** For a window on another computer's daemon: the smaller bridge. */
+const REMOTE_PRELOAD = join(here, 'remote-preload.cjs')
 const FIRST_RUN_PRELOAD = join(here, 'first-run-preload.cjs')
 const FIRST_RUN_DIR = join(here, 'first-run')
 /** Unpackaged, the binaries are the repo's build unless the variables name others. */
@@ -62,7 +68,16 @@ const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : re
 let where: Paths | null = null
 let main: { client: Client; port: number } | null = null
 let model: { projects: ProjectInfo[]; tabs: TabInfo[]; pages: PageInfo[]; settings: Settings | null } = { projects: [], tabs: [], pages: [], settings: null }
-const wins = new Map<number, { window: BrowserWindow; kind: WindowKind }>()
+/** The app's own settings, read before the first window opens. */
+let own: Keeper | null = null
+const wins = new Map<number, Win>()
+/** The daemons on other computers, read before the first window opens, and their windows. */
+let known: KnownList
+let far: ReturnType<typeof remotes>
+/** Whether this computer has a daemon of its own, running or not. */
+let installed = false
+/** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
+let waitingHere: Saved[] = []
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
 /** Windows whose page load was refused while the daemon was away; they load again once it is back. */
@@ -70,13 +85,14 @@ const refused = new Set<number>()
 /** A stop is under way: windows close without being forgotten. */
 let stopping = false
 
-const origin = () => (main ? `http://localhost:${main.port}` : null)
+const origin = () => (main ? localOrigin(main.port) : null)
 const userData = () => app.getPath('userData')
 
 function sender(e: IpcMainInvokeEvent): Sender | null {
   const f = e.senderFrame
   if (!f) return null
-  return { top: f.parent === null, url: f.url, kind: wins.get(e.sender.id)?.kind.kind ?? null }
+  const kind = wins.get(e.sender.id)?.kind
+  return { top: f.parent === null, url: f.url, kind: kind?.kind ?? null, remote: kind?.kind === 'project' ? kind.remote : undefined }
 }
 
 // ── windows ──
@@ -89,14 +105,23 @@ function pageMayAttach(url: string, params: Record<string, string>): boolean {
 }
 
 function open(kind: WindowKind): BrowserWindow {
-  const w = kind.kind === 'firstRun' ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : []) : makeWindow(kind, PRELOAD, [], pageMayAttach)
+  const w =
+    kind.kind === 'firstRun'
+      ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : [])
+      : makeWindow(kind, kind.remote ? REMOTE_PRELOAD : PRELOAD, [], pageMayAttach, kind.remote ? (made) => far.watchLoad(made, kind) : undefined)
   const id = w.webContents.id
   // First run is over once a project window is there.
-  if (kind.kind === 'project') for (const r of wins.values()) if (r.kind.kind === 'firstRun') r.window.close()
-  wins.set(id, { window: w, kind })
+  wins.set(id, { window: w, kind, at: Date.now() })
+  if (kind.kind === 'project' && !kind.hidden) closeAppPage()
+  w.on('focus', () => {
+    const r = wins.get(id)
+    if (r) r.at = Date.now()
+  })
   const changed = () => {
+    if (kind.kind === 'project' && kind.hidden) return
     broadcastWindows()
     void saveWindows()
+    far.watch()
   }
   w.webContents.on('did-navigate-in-page', changed)
   w.webContents.on('did-navigate', changed)
@@ -108,7 +133,11 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('closed', () => {
     wins.delete(id)
     // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
-    if (!mac && projectWindows().length === 0) return
+    if (!mac && ![...wins.values()].some(visible)) {
+      // The hidden pages go with the last window the person sees; then the app ends.
+      for (const r of wins.values()) r.window.destroy()
+      return
+    }
     if (!stopping && !quitting) changed()
   })
   return w
@@ -117,18 +146,26 @@ function open(kind: WindowKind): BrowserWindow {
 /** At most this many project windows: a page cannot open windows without end. */
 const MAX_WINDOWS = 32
 
-function projectWindows(): { window: BrowserWindow; project: ProjectId | null; port: number }[] {
+/** A window the person sees, not a page that only reports how its daemon is. */
+const visible = (r: Win): boolean => !r.window.isDestroyed() && !(r.kind.kind === 'project' && r.kind.hidden)
+
+/** The project windows; `remote`: the other computer's daemon each is on. */
+function projectWindows(): { window: BrowserWindow; project: ProjectId | null; port: number; remote: string | undefined }[] {
   return [...wins.values()]
-    .filter((r) => r.kind.kind === 'project' && !r.window.isDestroyed())
+    .filter((r) => r.kind.kind === 'project' && visible(r))
     .map((r) => ({
       window: r.window,
       project: projectOf(r.window.webContents.getURL()),
       port: r.kind.kind === 'project' ? r.kind.port : 0,
+      remote: r.kind.kind === 'project' ? r.kind.remote : undefined,
     }))
 }
 
+/** The windows on the asking window's own daemon: another's projects are not its business. */
 function windowList(asking: number) {
-  return projectWindows().map(({ window, project }) => ({ window: window.id, project, here: window.webContents.id === asking }))
+  const kind = wins.get(asking)?.kind
+  const remote = kind?.kind === 'project' ? kind.remote : undefined
+  return projectWindows().filter((w) => w.remote === remote).map(({ window, project }) => ({ window: window.id, project, here: window.webContents.id === asking }))
 }
 
 function broadcastWindows(): void {
@@ -142,7 +179,8 @@ let saver: ReturnType<typeof windowSaver> | null = null
 async function saveWindows(now = false): Promise<void> {
   saver ??= windowSaver(join(userData(), 'windows.json'))
   if (stopping && wins.size === 0) return saver.flush()
-  const list: Saved[] = projectWindows().map(({ window, project }) => ({ project, bounds: window.getBounds() }))
+  const open = projectWindows().map(({ window, project, remote }): Saved => ({ project, bounds: window.getBounds(), ...(remote ? { daemon: remote } : {}) }))
+  const list = [...open, ...waitingHere].slice(0, MAX_WINDOWS)
   if (!now) return saver.save(list)
   return saver.flush(list)
 }
@@ -160,7 +198,7 @@ function openProject(id: ProjectId | null, another = false, terminal?: number): 
   if (!main) return false
   // Only a project agentloft has, and a window on the daemon as it is now (one left from an earlier port is dead).
   if (id !== null && !model.projects.some((p) => p.id === id)) return false
-  const found = another ? undefined : projectWindows().find((w) => w.project === id && w.port === main!.port)
+  const found = another ? undefined : projectWindows().find((w) => !w.remote && w.project === id && w.port === main!.port)
   if (found) {
     if (found.window.isMinimized()) found.window.restore()
     found.window.focus()
@@ -187,7 +225,7 @@ async function openAsked(id: ProjectId, another: boolean, terminal?: number): Pr
 /** A project was closed (D68: a project is its window): its windows close while another window remains; the last one
  * stays, and its page moves on to the next open project. From any window, Settings or `aloft`. */
 function projectClosed(id: ProjectId): void {
-  const all = projectWindows()
+  const all = projectWindows().filter((w) => !w.remote)
   const on = all.filter((w) => w.project === id)
   if (on.length === 0) return
   const keep = on.length === all.length ? (on.find((w) => w.window.isFocused()) ?? on[0]!) : null
@@ -196,7 +234,7 @@ function projectClosed(id: ProjectId): void {
 }
 
 function focused(): BrowserWindow | null {
-  return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? null
+  return Windows.getFocusedWindow() ?? projectWindows()[0]?.window ?? [...wins.values()].find(visible)?.window ?? null
 }
 
 /** When each window was last sent a menu command: what the page does with it, opening a window too, is the person's
@@ -217,8 +255,8 @@ function personAsked(sender: number, active: boolean): boolean {
 
 function buildMenu(): void {
   if (!mac) return Menu.setApplicationMenu(null)
-  const preset = model.settings?.keyPreset.mac ?? 'cmd'
-  const otherPreset = model.settings?.keyPreset.other ?? 'ctrl'
+  const preset = own?.now()?.preset ?? PRESETS.mac
+  const otherPreset = PRESETS.other
   const projects = model.projects.filter((p) => p.open).map((p) => ({ id: p.id, name: p.name }))
   const t = template({ preset, otherPreset, projects, command, openProject, quit: () => void explicitQuit() })
   Menu.setApplicationMenu(Menu.buildFromTemplate(t))
@@ -232,21 +270,38 @@ function startDeps(onStep?: (s: Step) => void) {
 
 /** Main's connection is up: keep the state current, and open the windows. It becomes main's only once its state has
  * come: a connection that drops before (the daemon restarting meanwhile) is let go, and main looks again. */
-async function connected(m: { client: Client; port: number }, windows: 'restore' | 'none'): Promise<void> {
+async function connected(m: { client: Client; port: number }, windows: 'restore' | 'none' | 'show'): Promise<void> {
   const c = m.client
   const sync = async () => {
     const s = await c.sync()
     model = { projects: s.projects, tabs: s.tabs, pages: s.pages, settings: s.settings }
+    announce(s.access)
+    daemonsChanged()
     buildMenu()
   }
   c.on('project.changed', (p) => {
     const was = model.projects.find((q) => q.id === p.id)
     model.projects = [...model.projects.filter((q) => q.id !== p.id), p]
     buildMenu()
+    daemonsChanged()
     if (!p.open && was?.open !== false) projectClosed(p.id)
   })
-  c.on('project.removed', (p) => void (model.projects = model.projects.filter((q) => q.id !== p.project)))
-  c.on('terminal.changed', (t) => void (model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]))
+  c.on('project.removed', (p) => {
+    model.projects = model.projects.filter((q) => q.id !== p.project)
+    daemonsChanged()
+  })
+  c.on('terminal.changed', (t) => {
+    model.tabs = [...model.tabs.filter((u) => u.terminal !== t.terminal), t]
+    daemonsChanged()
+  })
+  c.on('access.changed', announce)
+  // The port was changed while it runs: this connection lives on, the windows move. The page that asked for the change
+  // gets its answer first.
+  c.on('network.changed', (n) => {
+    if (main?.client !== c || n.settings.port === main.port) return
+    main.port = n.settings.port
+    setTimeout(() => moveWindows(), 300)
+  })
   c.on('browser.changed', ({ page }) => void (model.pages = [...model.pages.filter((p) => p.id !== page.id), page]))
   c.on('browser.closed', ({ page }) => void (model.pages = model.pages.filter((p) => p.id !== page)))
   c.on('settings.changed', (s) => {
@@ -264,15 +319,36 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     return
   }
   main = m
+  installed = true
+  moveWindows()
+  if (windows !== 'none') {
+    // Only windows of projects that still exist come back.
+    const saved = waitingHere.filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
+    waitingHere = []
+    if (saved.length === 0 && (windows === 'show' || projectWindows().length === 0)) open({ kind: 'project', project: null, port: m.port })
+    for (const s of saved) if (projectWindows().length < MAX_WINDOWS) open({ kind: 'project', project: s.project, port: m.port, bounds: inReach(s.bounds) })
+  }
+  daemonsChanged()
+}
+
+/** A remembered place, when some display still has it. */
+function inReach(b: Saved['bounds']): Saved['bounds'] {
+  return b && onScreen(b, screen.getAllDisplays().map((d) => d.workArea)) ? b : undefined
+}
+
+/** Moves the windows on this computer's daemon to the port it has now. */
+function moveWindows(): void {
+  const m = main
+  if (!m) return
   // Windows opened on an earlier port (a daemon back on another one): the same page on this port. The kind is the one
   // the window's guard holds, so its navigation rule moves with it.
   for (const [id, r] of wins) {
-    if (r.kind.kind !== 'project' || r.kind.port === m.port || r.window.isDestroyed()) continue
-    const was = `http://localhost:${r.kind.port}`
+    if (r.kind.kind !== 'project' || r.kind.remote || r.kind.port === m.port || r.window.isDestroyed()) continue
+    const was = localOrigin(r.kind.port)
     const url = r.window.webContents.getURL()
     r.kind.port = m.port
     refused.delete(id)
-    const here = url.startsWith(`${was}/`) ? `http://localhost:${m.port}${url.slice(was.length)}` : startUrl(r.kind)
+    const here = url.startsWith(`${was}/`) ? `${localOrigin(m.port)}${url.slice(was.length)}` : startUrl(r.kind)
     void r.window.loadURL(here).catch(() => {})
   }
   for (const id of refused) {
@@ -280,21 +356,12 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     if (r && !r.window.isDestroyed()) r.window.webContents.reload()
   }
   refused.clear()
-  if (windows === 'restore') {
-    // Only windows of projects that still exist come back.
-    const saved = (await savedWindows()).filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
-    if (saved.length === 0) open({ kind: 'project', project: null, port: m.port })
-    const areas = screen.getAllDisplays().map((d) => d.workArea)
-    for (const s of saved.slice(0, MAX_WINDOWS)) {
-      const bounds = s.bounds && onScreen(s.bounds, areas) ? s.bounds : undefined
-      open({ kind: 'project', project: s.project, port: m.port, bounds })
-    }
-  }
 }
 
 function onMainClosed(c: Client, code: number): void {
   if (main?.client !== c) return
   main = null
+  daemonsChanged()
   if (code === CLOSE_DAEMON_STOPPED) return void stopped()
   if (quitting) return
   // The daemon restarted or went away: look for it again; the pages reconnect by themselves.
@@ -302,12 +369,12 @@ function onMainClosed(c: Client, code: number): void {
 }
 
 /** Looks for the daemon again, every second, until main has a connection; `windows`: what to open once it has. */
-function lookAgain(windows: 'restore' | 'none'): void {
+function lookAgain(windows: 'restore' | 'none' | 'show', everyMs = 1000): void {
   const again = async () => {
     if (quitting || stopping || main || !where) return
     const m = await connectMain(where.socket)
     if (m) await connected(m, windows).catch(() => {})
-    else setTimeout(() => void again(), 1000)
+    else setTimeout(() => void again(), everyMs)
   }
   setTimeout(() => void again(), 500)
 }
@@ -315,9 +382,15 @@ function lookAgain(windows: 'restore' | 'none'): void {
 /** After a stop, whoever asked: the windows are remembered and closed; nothing starts by itself. On Linux the app
  * ends; on macOS it stays in the Dock, and a click on it starts agentloft again. */
 function stopped(): void {
+  // Windows on other computers go on: only this computer's close, and it is looked for in case it is started again.
+  if (!stopping && !quitting && projectWindows().some((w) => w.remote)) {
+    for (const w of projectWindows()) if (!w.remote) w.window.close()
+    return lookAgain('none', 5000)
+  }
   stopping = true
   void saveWindows(true).finally(() => {
-    for (const { window } of wins.values()) if (!window.isDestroyed()) window.close()
+    for (const r of wins.values()) if (visible(r)) r.window.close()
+      else if (!r.window.isDestroyed()) r.window.destroy()
     if (!mac) {
       quitting = true
       app.exit(0)
@@ -327,23 +400,145 @@ function stopped(): void {
 
 async function boot(): Promise<void> {
   stopping = false
+  const saved = (await savedWindows()).slice(0, MAX_WINDOWS)
+  waitingHere = saved.filter((s) => !s.daemon)
+  // Each on its own daemon; one that does not answer says so in its window. None waits for this computer's.
+  for (const s of saved)
+    if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, bounds: inReach(s.bounds) })
+  await bootHere()
+  far.watch()
+}
+
+/** No daemon here: the first start asks where agentloft runs, unless the app has another computer's already. */
+function noneHere(windows: 'restore' | 'show'): void {
+  installed = false
+  if (windows === 'show') return appPage('install')
+  waitingHere = []
+  const [first] = known.all()
+  if (!first) return void open({ kind: 'firstRun' })
+  if (projectWindows().length === 0) far.show(first.origin, undefined)
+  // One started by hand meanwhile is found.
+  if (where) lookAgain('none', 5000)
+}
+
+/** Finds or starts this computer's daemon; `show`: the person asked for a window on it. */
+async function bootHere(windows: 'restore' | 'show' = 'restore'): Promise<void> {
   const p = await paths(bins.daemon, env)
-  if (typeof p === 'string') {
-    open({ kind: 'firstRun' })
-    return
-  }
+  if (typeof p === 'string') return noneHere(windows)
   where = p
   const m = await connectMain(p.socket)
-  if (m) return connected(m, 'restore')
+  if (m) return connected(m, windows)
   const how = onLaunch(scratch ? null : await serviceStatus(bins.aloft, env), await remembered(userData()), scratch)
-  if (how === 'ask') {
-    open({ kind: 'firstRun' })
-    return
-  }
+  if (how === 'ask') return noneHere(windows)
+  installed = true
   const r = await start(how, startDeps())
   const up = 'port' in r ? await connectMain(p.socket) : null
-  if (up) await connected(up, 'restore')
-  else open({ kind: 'firstRun' })
+  if (up) await connected(up, windows)
+  else if (windows === 'show' || projectWindows().length === 0) appPage('install')
+}
+
+// ── the daemons ──
+
+/** The app's own window: the first start, Connect, Install, the list of daemons. One at a time. */
+function appPage(page: AppPage): void {
+  const r = [...wins.values()].find((w) => w.kind.kind === 'firstRun' && !w.window.isDestroyed())
+  if (!r) return void open({ kind: 'firstRun', page })
+  if (r.kind.kind === 'firstRun') r.kind.page = page
+  void r.window.loadURL(startUrl(r.kind)).catch(() => {})
+  if (r.window.isMinimized()) r.window.restore()
+  r.window.focus()
+}
+
+function closeAppPage(): void {
+  for (const r of wins.values()) if (r.kind.kind === 'firstRun' && !r.window.isDestroyed()) r.window.close()
+}
+
+/** The list of daemons as a window shows it: this computer's, then the others'. */
+function daemonRows(asking: number): DaemonRow[] {
+  const kind = wins.get(asking)?.kind
+  const project = kind?.kind === 'project'
+  const needs = model.tabs.filter((t) => t.agent?.status === 'needsYou' && (t.state.kind === 'running' || t.state.kind === 'resuming')).length
+  const mine: DaemonRow = {
+    id: HERE,
+    name: mac ? 'This Mac' : 'This computer',
+    url: origin() ?? '',
+    state: main ? 'answering' : installed ? 'away' : 'none',
+    needs: main ? needs : 0,
+    projects: main ? model.projects.filter((p) => p.open).length : 0,
+    current: project && !kind.remote,
+    version: null,
+  }
+  return [mine, ...far.rows(project ? kind.remote : undefined)]
+}
+
+let telling: ReturnType<typeof setTimeout> | null = null
+/** Tells every window, soon: a busy agent changes its tab many times. */
+function daemonsChanged(): void {
+  telling ??= setTimeout(() => {
+    telling = null
+    for (const [id, r] of wins) if (visible(r)) r.window.webContents.send(r.kind.kind === 'firstRun' ? EVENTS.appDaemons : EVENTS.daemons, daemonRows(id))
+  }, 200)
+}
+
+async function openDaemon(id: string): Promise<void> {
+  if (id !== HERE) {
+    if (!known.get(id)) throw new Error('the app does not have that daemon')
+    if (projectWindows().length >= MAX_WINDOWS && far.seen(id).length === 0) throw new Error(`agentloft opens at most ${MAX_WINDOWS} windows: close one first`)
+    return far.show(id, undefined)
+  }
+  const mine = [...wins.values()].filter((r) => visible(r) && r.kind.kind === 'project' && !r.kind.remote).toSorted((a, b) => b.at - a.at)[0]
+  if (mine) {
+    if (mine.window.isMinimized()) mine.window.restore()
+    return mine.window.focus()
+  }
+  if (main) return void openProject(null)
+  if (!installed) return appPage('install')
+  await bootHere('show')
+}
+
+/** Forgets another computer's daemon, once the person says so in the system's dialog. */
+async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
+  const d = known.get(id)
+  if (!d) return
+  const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
+    message: `Remove ${d.name} from this app?`,
+    detail: `This app may then no longer connect to ${d.origin}. Its projects and agents go on. To come back you need a new link from there.`,
+    yes: 'Remove',
+    no: 'Cancel',
+  }, mac)
+  if (!yes) return
+  // Something stays on show when its windows were the only ones: on Linux the app would end with them.
+  if (![...wins.values()].some((r) => visible(r) && !(r.kind.kind === 'project' && r.kind.remote === id))) {
+    if (main) openProject(null)
+    else appPage('daemons')
+  }
+  await far.forget(id)
+}
+
+/** New clients the system's notification was shown for, in this run. */
+const announced = new Set<string>()
+const notified = new Map<string, number>()
+const MAX_NOTIFIED = 5
+
+/** A client that signed in with a link: the system says so when no window of that daemon is in front, where it shows. */
+function newClient(daemon: string | undefined, computer: string, client: { id: string; name: string }): void {
+  const key = `${daemon ?? HERE} ${client.id}`
+  if (announced.has(key)) return
+  announced.add(key)
+  // Another computer's page names its clients itself: it gets a few notifications, not a flood.
+  if (daemon) {
+    const shown = (notified.get(daemon) ?? 0) + 1
+    notified.set(daemon, shown)
+    if (shown > MAX_NOTIFIED) return
+  }
+  if (scratch || !electron.Notification.isSupported() || projectWindows().some((w) => w.remote === daemon && w.window.isFocused())) return
+  const n = new electron.Notification({ title: `New client: ${client.name}`, body: `It may now connect to ${computer}${daemon ? ` (${new URL(daemon).host})` : ''}, as you.` })
+  n.on('click', () => void openDaemon(daemon ?? HERE).catch(() => {}))
+  n.show()
+}
+
+function announce(access: AccessInfo | null): void {
+  for (const d of access?.devices ?? []) if (d.announced) newClient(undefined, mac ? 'this Mac' : 'this computer', { id: d.id, name: plainName(d.name, 'A browser') })
 }
 
 // ── the bridge ──
@@ -361,7 +556,8 @@ async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
 }
 
 /** D2: the system's confirmation, in words from main's own model, then the approval the daemon mints for it. */
-async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden>[2]): Promise<string | null> {
+async function widen(e: IpcMainInvokeEvent, what: Approve): Promise<string | null> {
+  let exact = what
   // The words come from main's own model: the project's name and its tabs' titles, never the page's.
   // What main cannot read is a failure the window shows; null is only the person's no.
   let seen: ProjectSeen | null = null
@@ -373,10 +569,23 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
   let plugin: PluginSeen | null = null
   if (what.kind === 'install' || what.kind === 'settingsGrant' || what.kind === 'visibility')
     plugin = await readForDialog(what.kind === 'install' ? 'what this plugin asks for' : 'the plugin', () => pluginSeen(what))
+  let network: NetworkSettings | null = null
+  if (what.kind === 'network') {
+    const { settings } = what
+    // The daemon's own reading of them, which is what it approves and keeps.
+    const kept = await readForDialog('the network settings', async () => {
+      if (!main) return null
+      const now = (await main.client.call('network.get', {})).settings
+      const checked = await main.client.call('network.check', { settings })
+      return checked.problems.length ? null : { now, next: checked.settings }
+    })
+    network = kept.now
+    exact = { ...what, settings: kept.next }
+  }
   const w = Windows.fromWebContents(e.sender)
-  if (!(await confirmWiden(dialog, w, what, seen, mac, plugin))) return null
+  if (!(await confirmWiden(dialog, w, exact, seen, mac, plugin, network))) return null
   if (!main) throw new Error('agentloft is not connected')
-  return (await main.client.call('access.approve', { what })).approval
+  return (await main.client.call('access.approve', { what: exact })).approval
 }
 
 /** What the daemon says about a plugin approval: the stage, the plugin's name, what a setting allows. */
@@ -409,7 +618,48 @@ async function pluginSeen(what: Extract<Approve, { kind: 'install' | 'settingsGr
 /** Windows with a confirmation open: one at a time each, so a page cannot stack them. */
 const confirming = new Set<number>()
 
+/** The other computer's daemon the asking window is on. */
+function remoteOf(e: IpcMainInvokeEvent): string | undefined {
+  const kind = wins.get(e.sender.id)?.kind
+  return kind?.kind === 'project' ? kind.remote : undefined
+}
+
+function showFar(origin: string, id: ProjectId, o: { another?: boolean; terminal?: number | undefined }): void {
+  if (projectWindows().length >= MAX_WINDOWS) throw new Error(`agentloft opens at most ${MAX_WINDOWS} windows: close one first`)
+  far.show(origin, id, { ...(o.another ? { another: true } : {}), ...(o.terminal === undefined ? {} : { terminal: o.terminal }) })
+}
+
+const byHand = (e: IpcMainInvokeEvent, active: boolean): void => {
+  if (!personAsked(e.sender.id, active)) throw new Error('that takes a click or a key')
+}
+
 const handlers: Handlers = {
+  daemons: async (e) => daemonRows(e.sender.id),
+  openDaemon: async (e, ...[id, active]: [string, boolean]) => {
+    byHand(e, active)
+    await openDaemon(id)
+  },
+  forgetDaemon: async (e, ...[id, active]: [string, boolean]) => {
+    byHand(e, active)
+    await forgetDaemon(e, id)
+  },
+  appPage: async (e, ...[page, active]: [AppPage, boolean]) => {
+    byHand(e, active)
+    appPage(page)
+  },
+  report: async (e, ...[r]: [DaemonReport]) => {
+    const on = remoteOf(e)
+    if (on) far.report(on, r, e.sender.id)
+  },
+  clientSettings: async () => own?.now() ?? null,
+  setClientSettings: async (e, ...[change, active]: [Record<string, unknown>, boolean]) => {
+    // They are every window's: another computer's page changes them only for the person, or gives an app without any its
+    // first.
+    if (remoteOf(e) && own!.now()) byHand(e, active)
+    const next = await own!.set(change)
+    for (const { window } of projectWindows()) window.webContents.send(EVENTS.clientSettings, next)
+    buildMenu()
+  },
   ticket: async () => {
     if (!main) throw new Error('not connected')
     return (await main.client.call('access.windowTicket', {})).ticket
@@ -426,10 +676,14 @@ const handlers: Handlers = {
   },
   openProject: async (e, ...[id, active, terminal]: [ProjectId, boolean, number | null]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    const on = remoteOf(e)
+    if (on) return showFar(on, id, { terminal: terminal ?? undefined })
     await openAsked(id, false, terminal ?? undefined)
   },
   openWindow: async (e, ...[id, active]: [ProjectId, boolean]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
+    const on = remoteOf(e)
+    if (on) return showFar(on, id, { another: true })
     await openAsked(id, true)
   },
   // The preload sends it only during a click (navigator.userActivation); the URL was checked with the arguments.
@@ -447,7 +701,10 @@ const handlers: Handlers = {
     const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
-  quit: async () => void explicitQuit(),
+  quit: async (e, ...[active]: [boolean]) => {
+    if (remoteOf(e)) byHand(e, active)
+    void explicitQuit()
+  },
   lastPress: async (e) => lastPress(e.sender),
   fullScreen: async (e) => Windows.fromWebContents(e.sender)?.isFullScreen() ?? false,
   loginItem: async () => loginItem(),
@@ -473,7 +730,7 @@ const handlers: Handlers = {
   },
 }
 
-async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
+async function firstRunStart(e: IpcMainInvokeEvent, ...[how]: [How]): Promise<void> {
   const progress = (p: { step: string; state: string; text?: string }) => {
     if (!e.sender.isDestroyed()) e.sender.send(EVENTS.progress, p)
   }
@@ -498,7 +755,28 @@ async function firstRunStart(e: IpcMainInvokeEvent, how: How): Promise<void> {
   progress({ step: 'signin', state: 'done' })
   // The first-run window goes when a project window opens (open), not here: a daemon gone before its state leaves
   // main looking again, and closing the last window now would end the app.
-  await connected(m, 'restore')
+  await connected(m, 'show')
+}
+
+const firstRun: FirstRunHandlers = {
+  start: firstRunStart,
+  connect: async (_e, ...[link]: [string]) => {
+    const wrong = await far.connect(link)
+    if (wrong === null) {
+      closeAppPage()
+      broadcastWindows()
+      void saveWindows()
+    }
+    return wrong
+  },
+  daemons: handlers.daemons,
+  openDaemon: async (e, ...[id, active]: [string, boolean]) => {
+    byHand(e, active)
+    await openDaemon(id)
+    if (projectWindows().length > 0) closeAppPage()
+  },
+  forgetDaemon: handlers.forgetDaemon,
+  close: async (e) => Windows.fromWebContents(e.sender)?.close(),
 }
 
 // ── quit ──
@@ -528,6 +806,26 @@ async function explicitQuit(): Promise<void> {
 }
 
 // ── start ──
+
+/** The app's own files, at its private scheme, for the pages of a session. */
+function serveApp(s: Session): void {
+  s.protocol.handle('agentloft-app', async (req) => {
+    const u = new URL(req.url)
+    const rel = normalize(decodeURIComponent(u.pathname)).replace(/^[/\\]+/, '')
+    const file = join(FIRST_RUN_DIR, rel)
+    if (u.host !== 'first-run' || !file.startsWith(FIRST_RUN_DIR + sep)) return new Response('', { status: 404 })
+    const body = await readFile(file).catch(() => null)
+    if (!body) return new Response('', { status: 404 })
+    const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2' }[extname(file)]
+    return new Response(body, {
+      headers: {
+        'content-type': type ?? 'application/octet-stream',
+        'content-security-policy':
+          "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      },
+    })
+  })
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.exit(0)
@@ -560,12 +858,24 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('activate', () => {
-    if (wins.size > 0) return
+    if ([...wins.values()].some(visible)) return
     if (main) openProject(null)
+    else if (!installed && known.all()[0]) far.show(known.all()[0]!.origin, undefined)
     else void boot()
   })
 
   void app.whenReady().then(async () => {
+    own = await keeper(userData(), mac)
+    known = await knownList(userData())
+    far = remotes({
+      known,
+      wins: () => wins.values(),
+      open,
+      localPort: () => main?.port ?? null,
+      serveApp,
+      changed: daemonsChanged,
+      newClient: (daemon, computer, client) => newClient(daemon, computer, client),
+    })
     const s = session.defaultSession
     // Only the daemon's own pages may use the clipboard; nothing may use anything else.
     s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(permitted(permission, details.requestingUrl, origin())))
@@ -581,24 +891,9 @@ if (!app.requestSingleInstanceLock()) {
 
     guardSession(session.fromPartition(BROWSER_PARTITION), () => main?.port ?? null)
 
-    protocol.handle('agentloft-app', async (req) => {
-      const u = new URL(req.url)
-      const rel = normalize(decodeURIComponent(u.pathname)).replace(/^[/\\]+/, '')
-      const file = join(FIRST_RUN_DIR, rel)
-      if (u.host !== 'first-run' || !file.startsWith(FIRST_RUN_DIR + sep)) return new Response('', { status: 404 })
-      const body = await readFile(file).catch(() => null)
-      if (!body) return new Response('', { status: 404 })
-      const type = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2' }[extname(file)]
-      return new Response(body, {
-        headers: {
-          'content-type': type ?? 'application/octet-stream',
-          'content-security-policy':
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        },
-      })
-    })
+    serveApp(s)
 
-    serve(ipcMain, sender, origin, handlers, { start: firstRunStart })
+    serve(ipcMain, sender, origin, handlers, firstRun)
     buildMenu()
     await boot()
   })

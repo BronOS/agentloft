@@ -1,0 +1,44 @@
+/* Settings › Network and Access, as in the mock-up (docs/ux/screens/reach.html). */
+.netform { display: grid; gap: 16px; padding: 16px 14px; }
+.netform .two { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: start; }
+.netform input { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+.netform .mono, .combo .mono, .pairing .mono { font-family: var(--al-font-mono); font-size: 12px; }
+.netform .al-help:empty { display: none; }
+.netform .say { margin: -10px 0 0; font-size: var(--al-text-s); }
+.netform .say:not(.al-error) { color: var(--al-fg-muted); }
+.netform .say:empty { margin: -16px 0 0; }
+.netform .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.netform .foot output { flex: 1; min-inline-size: 180px; font-size: var(--al-text-s); overflow-wrap: anywhere; }
+.netform .foot output:not(.al-error) { color: var(--al-fg-subtle); }
+
+.combo { position: relative; }
+.combo > input { padding-inline-end: 32px; }
+.combo > button { position: absolute; inset-block: 1px; inset-inline-end: 1px; inline-size: 28px; block-size: auto; padding: 0; border: 0; background: none; box-shadow: none; display: grid; place-items: center; color: var(--al-fg-muted); }
+.combo ul { position: absolute; z-index: 5; inset: calc(100% + 4px) 0 auto; margin: 0; padding: 4px; list-style: none; max-block-size: 260px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
+.combo ul[hidden] { display: none; }
+.combo li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--al-radius-s); cursor: pointer; }
+.combo li small { color: var(--al-fg-muted); }
+.combo li:hover, .combo li[aria-selected='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+@media (forced-colors: active) { .combo li[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px; } }
+
+.cmd-dialog, .allow { display: grid; gap: 14px; }
+.cmd-dialog p, .allow p { margin: 0; }
+.cmd-dialog .cmd { border: 1px solid var(--al-border); }
+.cmd-dialog .cmd code { flex: 1; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pairing { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 18px; align-items: start; }
+.pairing > div { display: grid; gap: 10px; }
+.pairing p { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+/* A camera needs dark on light whatever the theme. */
+.qr { inline-size: 168px; block-size: 168px; border-radius: var(--al-radius-m); background: #fff; fill: #000; }
+@media (max-width: 560px) { .pairing { grid-template-columns: minmax(0, 1fr); } }
+
+/* A new client, until the person has seen it: in the corner, over whatever the window shows. */
+.new-clients { position: fixed; inset-block-end: 16px; inset-inline-end: 16px; z-index: 45; inline-size: min(360px, calc(100vw - 32px)); display: grid; gap: 8px; }
+.new-clients .al-notice { background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
+
+/* Settings › Daemons, and the row under another computer's Network page. */
+.daemons { margin: 0; padding: 0; list-style: none; }
+.daemons .dev-row > svg.al-i { color: var(--al-fg-muted); }
+.daemons .t small { overflow-wrap: anywhere; }
+.daemons-foot { display: flex; justify-content: flex-end; margin-block-start: 12px; }
+.none-here { margin-block-start: 18px; }

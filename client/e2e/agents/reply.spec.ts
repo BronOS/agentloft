@@ -2,6 +2,7 @@
 // with its reply in the stop hook. Once the agent has answered, the terminal's hover button opens the plugin's page,
 // which draws that reply from its Markdown.
 
+import { ownSettings } from '../pages.ts'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { readFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ let agent: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: [BUNDLED] })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   await linkAndApprove(daemon, copyPlugin(daemon, 'test.agent'), [project])
   await owner.call('plugin.settings.grant', { plugin: 'test.agent', key: 'agent', value: STAND_IN })
@@ -83,27 +84,23 @@ async function openReply(page: import('@playwright/test').Page, terminal: Termin
   return { box, v: viewFrame(page, Number(placement)) }
 }
 
-test('in dark the reply page is dark, and Copy says it copied', async ({ page }) => {
-  await owner.call('settings.set', { key: 'scheme', value: 'dark' })
-  try {
-    const { v } = await openReply(page, agent, 'rate limiter', 'Dark **too**.')
-    await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('too', { timeout: 15_000 })
-    // The theme's own dark background, painted by the page: an unset colour leaves the body transparent, and the
-    // browser puts a light backdrop under a frame whose page has no scheme of its own.
-    const { bg, token } = await v.page.locator('body').evaluate((b) => ({
-      bg: getComputedStyle(b).backgroundColor,
-      token: getComputedStyle(document.documentElement).getPropertyValue('--al-bg').trim(),
-    }))
-    expect(token).toBe(HEARTH.dark.bg)
-    expect(bg).toMatch(/^rgb\(/)
-    const [r, g, b] = (bg.match(/\d+/g) ?? []).map(Number)
-    expect((r! + g! + b!) / 3).toBeLessThan(80)
-    await v.page.getByRole('button', { name: 'Copy as Markdown' }).click()
-    await expect(v.page.getByRole('button', { name: 'Copied' })).toBeVisible()
-    await expect(v.page.getByRole('button', { name: 'Copy as Markdown' })).toBeVisible({ timeout: 5000 })
-  } finally {
-    await owner.call('settings.set', { key: 'scheme', value: 'light' })
-  }
+test('in dark the reply page is dark, and Copy says it copied', async ({ context, page }) => {
+  await ownSettings(context, { scheme: 'dark' })
+  const { v } = await openReply(page, agent, 'rate limiter', 'Dark **too**.')
+  await expect(v.page.getByRole('article', { name: 'The reply' }).locator('strong')).toHaveText('too', { timeout: 15_000 })
+  // The theme's own dark background, painted by the page: an unset colour leaves the body transparent, and the
+  // browser puts a light backdrop under a frame whose page has no scheme of its own.
+  const { bg, token } = await v.page.locator('body').evaluate((b) => ({
+    bg: getComputedStyle(b).backgroundColor,
+    token: getComputedStyle(document.documentElement).getPropertyValue('--al-bg').trim(),
+  }))
+  expect(token).toBe(HEARTH.dark.bg)
+  expect(bg).toMatch(/^rgb\(/)
+  const [r, g, b] = (bg.match(/\d+/g) ?? []).map(Number)
+  expect((r! + g! + b!) / 3).toBeLessThan(80)
+  await v.page.getByRole('button', { name: 'Copy as Markdown' }).click()
+  await expect(v.page.getByRole('button', { name: 'Copied' })).toBeVisible()
+  await expect(v.page.getByRole('button', { name: 'Copy as Markdown' })).toBeVisible({ timeout: 5000 })
 })
 
 test('closing an agent’s tab keeps its open Latest reply, which sends its notes to an agent the person picks', async ({ page }) => {

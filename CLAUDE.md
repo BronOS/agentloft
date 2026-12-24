@@ -4,7 +4,8 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: Step 3.6 (remote); Step 3.5 is merged but has not run on the Mac yet: read `docs/handoff.md`.
+Next: the second half of Step 3.6 (SSH, installing on a server). Steps 3.5 and 3.6 have not run on the Mac yet: read
+`docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
@@ -38,8 +39,12 @@ Its second half, rooms, is built too (ADRs 0044 and 0045, `docs/design/016-rooms
 documents with `aloft room`, told only by one fixed line through the send gate; a room is a pane like a page, with the
 person's Pause, Resume, Remove and End and a limit on deliveries without them (Settings › Rooms); plugins make rooms
 through `ctx.rooms`, an agent through `aloft agent room`; its report is `docs/spikes/step-3.5-rooms.md`.
+Step 3.6's first half, reaching agentloft from elsewhere, is built (ADRs 0046 to 0048, `docs/design/017-remote/`): the
+daemon's network settings over plain HTTP, `aloft remote` and `aloft link`, clients that keep their own looks and keys,
+Settings in two parts, and the desktop app with windows on several computers' daemons; its report is
+`docs/spikes/step-3.6-elsewhere.md`, and `docs/remote.md` is for people.
 Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy (Step 3.6), transfers, remote access (later Step 3 runs), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+proxy, transfers, SSH and installing on a server (the rest of Step 3.6), write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
 
@@ -50,7 +55,7 @@ screen follows it.
   unknown fields refused), the `host.*` methods a backend calls, `plugin.call`, and the table of which API version
   each part came in (`since.rs`).
 - `daemon/`: the daemon. `access.rs` is the one grant rule, `router.rs` the one enforcement point, `http.rs` the TCP
-  front door (loopback only: the client's files, `/auth/redeem`, `/ws`), `server.rs` the WebSocket connections, from
+  front door (the client's files, `/auth/redeem`, `/ws`), `server.rs` the WebSocket connections, from
   there or from `aloft`'s local socket. `store/` and `migrations/` are the SQLite store (`agentloft.db`, forward-only
   migrations, a backup first), `auth/` the credentials, pairing links and invites; `access.rs` also holds
   the guest projection. The data folder (`AGENTLOFT_DATA_DIR` in tests, else the platform's) must be 0700; it holds
@@ -70,6 +75,9 @@ screen follows it.
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
   `handlers/plugin/host_rooms.rs` have the methods, `daemon/skills/rooms/` is core's skill for agents.
+- `daemon/src/network/`: the network settings (`../network.rs` checks them), `allowed` (allowed IPs), `listener` (the
+  ports, changed while it runs), `test` (the public URL). `daemon/src/conns.rs` counts and cuts connections, and
+  `auth/front_door.rs` decides which origins pass and who is here or elsewhere.
 - `daemon/src/layout/`: a project's layout as pure functions (the invariants and caps; a refusal changes nothing).
 - `daemon/src/plugins/`: the plugin runtime, by area (`mod.rs` lists them): backends (`supervisor`, `link`, `deno`,
   `procs`), installs and data (`registry`, `install`, `index`, `words` for the approval's text, `storage`,
@@ -94,7 +102,8 @@ screen follows it.
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
-  `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft room` is how an agent talks in its room, `aloft service` installs the login service,
+  `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft room` is how an agent talks in its room,
+  `aloft remote` and `aloft link` reach this daemon from elsewhere, `aloft service` installs the login service,
   `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
   (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
   exit 0, at most 2 s).
@@ -105,12 +114,12 @@ screen follows it.
   and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28) and rooms (29), in Chromium and WebKit.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29) and elsewhere (30), in Chromium and WebKit.
   `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
   `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
   the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover), and
   `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
-- `desktop/`: the Electron app (ADR 0022): project windows onto the local daemon's web client, signed in by one-time
+- `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
   See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
@@ -234,6 +243,9 @@ screen follows it.
   may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
 - A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
+- A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click
+  (`desktop/test/ipc.test.ts`, `desktop/e2e/far.spec.ts`).
+- A change of the network settings cuts only the connections older than it (`daemon/tests/network.rs`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
   environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).
 - Tests never reach the real `claude` or `codex`: a test daemon finds programs on a system-only PATH with the

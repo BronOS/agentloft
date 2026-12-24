@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daemon and access — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* Settings › Access once agentloft can be reached from elsewhere, and what each device sees.
+   The list on the left is the reviewer's, not the app's. */
+body { overflow: hidden; }
+.wrap { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: 236px minmax(0, 1fr); }
+.idx { background: var(--al-bg-bar); border-right: 1px solid var(--al-border); padding: 10px 8px; overflow: auto; }
+.idx h2 { font-size: var(--al-text-s); color: var(--al-fg-subtle); font-weight: 600; padding: 12px 10px 4px; margin: 0; }
+.idx a { display: block; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; }
+.idx a:hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.idx a[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
+.stage { overflow: auto; background: var(--al-bg); }
+.content { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+.phead { margin-bottom: 22px; }
+.phead h1 { font-size: var(--al-text-xl); margin: 0; }
+.phead .sub { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.dev-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.dev-row + .dev-row, .dev-row + .in { border-top: 1px solid var(--al-border); }
+.dev-row .t { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.dev-row .t b { overflow-wrap: anywhere; }
+.dev-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.dev-row > svg { flex: none; width: 18px; height: 18px; color: var(--al-fg-subtle); }
+
+.shead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 8px; } .shead h2 { margin: 0; font-size: var(--al-text-m); font-weight: 600; } .shead p { margin: 2px 0 0; color: var(--al-fg-subtle); font-size: var(--al-text-s); } .shead button { flex: none; }
+.in { padding: 12px 14px; }
+.top { margin-bottom: 18px; }
+.form { display: grid; gap: 16px; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; }
+.mono, .form input.mono { font-family: var(--al-font-mono); font-size: 12px; }
+.netform { padding: 16px 14px; }
+.netform .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.netform .foot small { flex: 1; min-width: 180px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.netform select, .netform input { width: 100%; min-width: 0; height: 30px; box-sizing: border-box; }
+.netform .say:empty, .netform [hidden], .netform .al-help:empty { display: none; }
+.two { align-items: start; }
+.combo { position: relative; } .combo input { padding-inline-end: 32px; }
+.combo > button { position: absolute; inset: 1px 1px 1px auto; width: 28px; height: 28px; padding: 0; border: 0; background: none; box-shadow: none; display: grid; place-items: center; color: var(--al-fg-muted); } .combo svg { width: 14px; height: 14px; }
+.opts { position: absolute; z-index: 5; inset: calc(100% + 4px) 0 auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); }
+.opts li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--al-radius-s); cursor: pointer; } .opts li:hover, .opts [aria-selected='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); } .opts small { color: var(--al-fg-subtle); }
+.say { font-size: var(--al-text-s); color: var(--al-fg-muted); }
+.err { color: var(--al-status-exited); font-size: var(--al-text-s); }
+.cmd { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); font: 12px/1.6 var(--al-font-mono); }
+.cmd code { flex: 1; overflow-wrap: anywhere; font: inherit; white-space: pre-wrap; }
+.link { display: flex; gap: 8px; }
+.link input { flex: 1; min-width: 0; }
+.pairing { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 18px; align-items: start; }
+.qr { width: 168px; height: 168px; padding: 10px; background: #fff; border-radius: var(--al-radius-m); }
+.pairing > div { display: grid; gap: 10px; }
+.pairing p { margin: 0; }
+.of { margin-inline-start: 10px; font-size: var(--al-text-m); font-weight: 400; color: var(--al-fg-subtle); }
+.setw { height: 100%; display: flex; flex-direction: column; } .setb { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); }
+.setn { overflow: auto; padding: 8px; border-right: 1px solid var(--al-border); background: var(--al-bg-bar); } .setn h2 { margin: 0; padding: 14px 10px 6px; font-size: var(--al-text-m); font-weight: 650; } .setn h2:not(:first-child) { margin-top: 12px; border-top: 1px solid var(--al-border); }
+.setn a { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); text-decoration: none; } .setn a:hover { color: var(--al-fg); } .setn a[aria-current] { color: var(--al-fg); background: var(--al-accent-soft); } .setn svg { width: 15px; height: 15px; }
+.setc { overflow: auto; }
+.phone { width: min(390px, 100%); height: 660px; margin: 28px auto; border: 1px solid var(--al-border-strong); border-radius: 26px; overflow: hidden; display: flex; flex-direction: column; background: var(--al-bg); }
+.phone .url { flex: none; margin: 12px; padding: 7px 12px; border-radius: 14px; background: var(--al-surface-2); color: var(--al-fg-muted); font-size: var(--al-text-s); text-align: center; }
+.phone .c { padding: 14px 18px; display: grid; gap: 14px; align-content: center; flex: 1; }
+.phone h1 { font-size: var(--al-text-l); margin: 0; }
+.phone p { margin: 0; color: var(--al-fg-muted); }
+.app { height: 640px; max-width: 980px; margin: 28px auto; border: 2px solid color-mix(in srgb, var(--al-accent) 70%, transparent); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; background: var(--al-bg); }
+.app .mid { flex: 1; overflow: auto; display: grid; place-items: center; padding: 28px; }
+.app .col { width: min(580px, 100%); display: grid; gap: 18px; }
+.app h1 { margin: 0; font-size: 22px; } .app p { margin: 0; color: var(--al-fg-muted); line-height: 1.5; }
+.pick { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.pick label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 14px 16px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); cursor: pointer; }
+.pick label:has(:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); }
+.pick input { accent-color: var(--al-accent); margin: 3px 0 0; } .pick p { grid-column: 2; }
+.ends { display: flex; justify-content: flex-end; gap: 8px; }
+.conns { border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.tbar { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); }
+.tbar .proj { display: flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-s); background: var(--al-surface-2); font-weight: 600; }
+.tbar .host { display: flex; align-items: center; gap: 5px; font-weight: 500; color: var(--al-fg-muted); padding-right: 7px; border-right: 1px solid var(--al-border); } .tbar svg { width: 14px; height: 14px; }
+.dot { width: 9px; height: 9px; border-radius: 3px; background: var(--al-project-blue); } .dot.g { background: var(--al-project-green); }
+.menu { width: 290px; margin: 4px 0 0 10px; padding: 5px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 10px 30px var(--al-shadow); align-self: flex-start; }
+.menu .cap { padding: 6px 9px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); } .menu hr { border: 0; border-top: 1px solid var(--al-border); margin: 5px 0; }
+.menu button { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 8px; border: 0; background: none; text-align: left; padding: 6px 9px; box-shadow: none; } .menu button:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); } .menu small { margin-left: auto; color: var(--al-fg-subtle); }
+.menu svg { width: 15px; height: 15px; }
+.term { flex: 1; overflow: auto; margin: 0; padding: 14px 16px; background: var(--al-term-bg); color: var(--al-term-fg); font: 13px/1.6 var(--al-font-mono); white-space: pre-wrap; }
+.term .qr { display: block; margin: 8px 0; border: 1px solid var(--al-border); border-radius: 0; }
+@media (max-width: 760px) { .wrap { grid-template-columns: 1fr; } .idx { display: none; } .content { padding: 20px 16px; } .pairing { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="wrap">
+  <nav class="idx" aria-label="States" id="idx"></nav>
+  <main class="stage" id="stage"></main>
+</div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, notice, toast, dialog, reviewStrip } = UI
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Daemon and access', note: 'Pick a state on the left. The buttons work too.' }))
+const go = (id) => { location.hash = id }
+const HOME = 'studio', SRV = 'my-server', URL_ = 'https://example.com', LAN = '10.0.0.24'
+const btn = (l, onclick, cls = '', more = {}) => h('button', { type: 'button', class: cls, onclick, ...more }, l)
+const group = (title, desc, ...kids) => h('section', { class: 'al-set-group', 'aria-label': title }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, title), desc ? h('p', {}, desc) : null)), h('div', { class: 'al-set-card' }, kids))
+const row = (ic, title, sub, ...right) => h('div', { class: 'dev-row' }, icon(ic), h('div', { class: 't' }, h('b', {}, title), h('small', {}, sub)), right)
+const cmd = (text) => h('div', { class: 'cmd' }, h('code', {}, text), btn('Copy', () => toast('Copied'), 'al-small'))
+
+// ── The network form ──
+const DEF = { listen: '127.0.0.1', port: '7433', allow: '', url: '' }
+let n = 0
+function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
+  const v = { ...DEF, ...values }, k = ++n
+  const set = (key) => (e) => { v[key] = e.target.value; if (key === 'url') test.replaceChildren(); e.target.removeAttribute('aria-invalid'); document.getElementById(`${key}${k}-e`)?.remove(); hints() }
+  const plain = { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off', class: 'mono' }
+  const field = (key, label, control, help) => h('div', { class: 'al-field' }, h('label', { for: `${key}${k}` }, label), control, err[key] ? h('span', { class: 'err', id: `${key}${k}-e` }, err[key]) : null, help)
+  const inp = (key, more = {}) => h('input', { id: `${key}${k}`, name: key, type: 'text', value: v[key], oninput: set(key), ...plain, ...(err[key] ? { 'aria-invalid': 'true', 'aria-describedby': `${key}${k}-e` } : { 'aria-describedby': `${key}${k}-h` }), ...more })
+  const sel = (key, opts) => h('select', { id: `${key}${k}`, name: key, onchange: set(key) }, opts.map(([o, l]) => h('option', { value: o, selected: v[key] === o }, l)))
+  // A text field with the addresses this computer has now: pick one, or type one that is not up yet.
+  const UP = [['127.0.0.1', 'localhost only'], ['0.0.0.0', 'all interfaces'], [LAN, 'ens18']]
+  function combo() {
+    const input = inp('listen', { role: 'combobox', 'aria-expanded': 'false', 'aria-controls': `listen${k}-l`, 'aria-autocomplete': 'none' })
+    const list = h('ul', { class: 'opts', role: 'listbox', id: `listen${k}-l`, 'aria-label': 'Addresses of this computer', hidden: true })
+    let at = -1
+    const show = (on) => { list.hidden = !on; input.setAttribute('aria-expanded', String(on)); at = on ? UP.findIndex(([a]) => a === v.listen) : -1; mark() }
+    const mark = () => { [...list.children].forEach((o, n) => o.setAttribute('aria-selected', String(n === at))); at >= 0 ? input.setAttribute('aria-activedescendant', list.children[at].id) : input.removeAttribute('aria-activedescendant') }
+    const take = (n) => { v.listen = input.value = UP[n][0]; show(false); hints() }
+    list.append(...UP.map(([a, l], n) => h('li', { role: 'option', id: `listen${k}-${n}`, onmousedown: (e) => { e.preventDefault(); take(n) } }, h('span', { class: 'mono' }, a), h('small', {}, l))))
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) return show(true); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + UP.length) % UP.length; mark() }
+      else if (e.key === 'Enter' && !list.hidden && at >= 0) { e.preventDefault(); take(at) } else if (e.key === 'Escape') show(false)
+    })
+    input.addEventListener('input', () => show(false)); input.addEventListener('blur', () => show(false))
+    return h('div', { class: 'combo' }, input, h('button', { type: 'button', tabindex: '-1', 'aria-label': 'Show addresses', onmousedown: (e) => { e.preventDefault(); input.focus(); show(list.hidden) } }, icon('chev')), list)
+  }
+  const hint = (key, text = '') => h('span', { class: 'al-help', id: `${key}${k}-h` }, text)
+  const urlHint = hint('url'), listenHint = hint('listen'), portHint = hint('port'), test = h('div', { class: 'say', role: 'status' }, result || null)
+  function hints() {
+    const host = v.listen === '127.0.0.1' ? null : v.listen === '0.0.0.0' ? LAN : v.listen
+    const auto = host ? `http://${host}:${v.port}` : `http://localhost:${v.port}`
+    listenHint.textContent = v.listen && !UP.some(([a]) => a === v.listen) ? 'Not up on this computer now. The daemon starts listening on it when it appears.' : ''
+    urlHint.textContent = v.url ? 'Links start with this, and its host name is accepted.' : `Empty: links start with ${auto}`
+    portHint.textContent = v.port !== (values.port || DEF.port) ? 'Browsers that use localhost will have to sign in again.' : ''
+  }
+  const f = h('form', { class: 'form netform', 'aria-label': 'Daemon', onsubmit: (e) => { e.preventDefault(); go(away ? 'awaysave' : 'confirm') } },
+    extra || null,
+    h('div', { class: 'two' },
+      field('listen', 'Listen address', combo(), listenHint),
+      field('port', 'Port', inp('port', { inputmode: 'numeric' }), portHint)),
+    field('allow', 'Allowed IPs', inp('allow', { placeholder: 'any' }), hint('allow', 'Addresses or ranges, such as 10.0.0.0/8, separated by commas. Behind a proxy, filter there: agentloft sees only the proxy’s address.')),
+    field('url', 'Public URL', h('div', { class: 'link' }, inp('url', { inputmode: 'url', placeholder: URL_ }), btn('Test', () => test.replaceChildren(v.url ? 'Works: agentloft answered there.' : 'Enter a public URL first.'))), [urlHint, test]),
+    h('div', { class: 'foot' }, h('small', { class: bad ? 'err' : '' }, state || `Listening on ${v.listen}:${v.port}`),
+      v.listen !== '127.0.0.1' || v.url || away ? btn('Reset to localhost only', () => { toast('Everyone from elsewhere is disconnected'); go('off') }) : null,
+      h('button', { type: 'submit', class: 'al-primary' }, 'Save')))
+  hints(); return f
+}
+const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }
+
+// ── The settings page ──
+const netPage = (form, { away, local, web } = {}) => h('div', { class: 'content' },
+  h('div', { class: 'phead' }, ttl('Network', `daemon on ${away ? SRV : web ? HOME : 'this computer'}`), h('div', { class: 'sub' }, 'Where this daemon listens, and the URL its links use.')),
+  h('div', { class: 'al-set-card' }, form),
+  local ? h('div', { class: 'al-set-card', style: { marginTop: '18px' } }, row('window', 'No daemon on this computer', 'Install it to run terminals and agents here too.', btn('Install…', () => go('install'), 'al-small'))) : null)
+const section = (title, desc, action, ...kids) => h('section', { class: 'al-set-group', 'aria-label': title }, h('div', { class: 'shead' }, h('div', {}, h('h2', {}, title), h('p', {}, desc)), action), h('div', { class: 'al-set-card' }, kids))
+const out = (what, label = 'Sign out') => btn(label, (e) => { e.target.closest('.dev-row').remove(); toast(what) }, 'al-small al-danger')
+const page = ({ top, away, off, web } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
+  h('div', { class: 'phead' }, ttl('Access', `daemon on ${away ? SRV : web ? HOME : 'this computer'}`), h('div', { class: 'sub' }, 'Who may connect to this daemon.')),
+  section('Clients', 'Your own apps and browsers. Each can do everything you can on this daemon.', btn('Allow a client…', () => go(away ? 'awayadd' : 'add')),
+    away ? null : row('window', web ? `Desktop app on ${HOME}` : 'Desktop app on this computer', web ? 'connected now' : 'this app', h('small', {}, 'Always allowed')),
+    away ? row('window', `Desktop app on ${HOME}`, 'this app', out('This app may no longer connect', 'Remove')) : null,
+    off ? null : row('phone', 'Safari on iPhone', 'connected now', out('Safari on iPhone may no longer connect', 'Remove')),
+    away ? null : row('window', 'Firefox on Linux', web ? 'this browser' : 'last seen Dec 21', out('Firefox on Linux may no longer connect', 'Remove'))),
+  section(`Guests of ${away ? 'shop-api' : 'harbor-api'}`, 'Other people. They watch the tabs you share, and nothing else.', btn('Invite a guest…', () => go('share')),
+    off ? h('div', { class: 'dev-row' }, h('small', {}, 'No guests.')) : row('users', 'Sam', 'watching now · webhooks, api docs', out('Sam is out', 'Remove'))))
+
+const simple = (title, body, foot, wide = 520) => { const d = dialog({ id: `d${++n}`, title, wide, body: h('div', { class: 'form' }, body), foot: foot || [btn('Done', () => d.close())] }); return d }
+function qr() {
+  const N = 33, c = h('canvas', { class: 'qr', width: N * 6, height: N * 6, role: 'img', 'aria-label': 'QR code of the link' }), x = c.getContext('2d'); let s = 7
+  const f = (a, b, w) => x.fillRect(a * 6, b * 6, w * 6, w * 6)
+  for (let i = 0; i < N * N; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; if (s & 0x4000) f(i % N, (i / N) | 0, 1) }
+  for (const [a, b] of [[0, 0], [N - 7, 0], [0, N - 7]]) { x.fillStyle = '#fff'; f(a - 1, b - 1, 9); x.fillStyle = '#000'; f(a, b, 7); x.fillStyle = '#fff'; f(a + 1, b + 1, 5); x.fillStyle = '#000'; f(a + 2, b + 2, 3) }
+  return c
+}
+const linkBox = (v) => h('div', { class: 'link' }, h('input', { class: 'mono', readonly: true, value: v, 'aria-label': 'Link' }), btn('Copy', () => toast('Copied'), 'al-primary'))
+const onlyHere = () => notice({ tone: 'info', title: `This link works on ${HOME} only`, text: 'The daemon listens on localhost, and has no public URL.', actions: [{ label: 'Settings › Network', onclick: () => go('off') }] })
+const add = (local) => simple('Allow a client', [
+  h('p', { style: { margin: 0 } }, 'Open this link in a browser, or paste it into the app on another computer. That client may then connect, as you.'),
+  h('div', { class: 'pairing' }, qr(), h('div', {}, linkBox(`${local ? 'http://localhost:7433' : URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15. On a phone, scan the code.'), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Keep it to yourself. For another person, invite a guest.'))),
+  local ? onlyHere() : null])
+const share = (local) => simple('Share harbor-api', [
+  notice({ tone: 'ok', title: 'Link for Sam', text: 'Works once, until 13:05. Watch only: webhooks, api docs. It is shown only now: copy it before you close this.' }),
+  linkBox(local ? 'http://localhost:7433/join#h7Q2…' : `${URL_}/join#h7Q2…`),
+  local ? onlyHere() : null])
+
+// ── Settings, in two parts: what belongs to the client, and what belongs to the daemon ──
+const ttl = (a, b) => h('h1', {}, a, h('span', { class: 'of' }, b))
+const CLIENT = [['daemons', 'Daemons', 'server'], ['appearance', 'Appearance', 'palette'], ['keyboard', 'Keyboard', 'keyboard']]
+const DAEMON = [['network', 'Network', 'globe'], ['access', 'Access', 'users'], ['projects', 'Projects', 'folder'], ['newtab', 'New tab menu', 'plus'], ['agents', 'Agents', 'cpu'], ['rooms', 'Rooms', 'room'], ['plugins', 'Plugins', 'puzzle'], ['general', 'General', 'gear']]
+const sel = (...o) => h('select', { 'aria-label': 'Value' }, o.map((x) => h('option', {}, x)))
+const line = (label, help, control) => h('div', { class: 'al-set-row' }, h('div', { class: 'al-set-text' }, h('span', { class: 'al-set-label' }, label), help ? h('small', {}, help) : null), h('div', { class: 'al-set-control' }, control))
+const plainPage = (title, of, sub, ...rows) => h('div', { class: 'content' }, h('div', { class: 'phead' }, ttl(title, of), h('div', { class: 'sub' }, sub)), h('div', { class: 'al-set-card' }, rows))
+function body(who, id, over) {
+  if (over) return over
+  const thin = who === 'thn', far = who === 'srv' || thin, me = who === 'web' ? 'this browser' : 'this app', d = `daemon on ${far ? SRV : who === 'web' ? HOME : 'this computer'}`
+  if (id === 'network') return netPage(far ? net(PROXY, { away: true }) : net(), { away: far, local: thin, web: who === 'web' })
+  if (id === 'access') return page({ away: far, web: who === 'web' })
+  if (id === 'daemons') return h('div', { class: 'content' }, h('div', { class: 'phead' }, ttl('Daemons', me), h('div', { class: 'sub' }, 'The daemons this app connects to. Each project window belongs to one of them.')),
+    h('div', { class: 'al-set-card' }, thin ? row('window', 'This computer', 'no daemon installed', btn('Install…', () => go('install'), 'al-small')) : row('window', 'This computer', 'running · 4 projects', far ? btn('Open', () => go('set-home-network'), 'al-small') : h('small', {}, 'This window')), row('server', SRV, `${URL_} · connected · 2 projects`, far ? h('small', {}, 'This window') : btn('Open', () => go('set-srv-network'), 'al-small'), btn('Remove', () => toast('Removed from this app'), 'al-small al-danger'))),
+    h('div', { class: 'ends', style: { marginTop: '12px' } }, btn('Connect to another daemon…', () => go('connect'))))
+  if (id === 'appearance') return plainPage('Appearance', me, `How agentloft looks here, whichever daemon a window belongs to.`, line('Theme', null, sel('Hearth', 'Ink and sage')), line('Light or dark', null, sel('System', 'Light', 'Dark')), line('Terminal font', null, sel('JetBrains Mono')), line('Terminal text size', null, sel('13')), line('Close button', 'Which side of a tab its ✕ sits on.', sel('Right', 'Left')), line('Overlay size', null, sel('80%')))
+  if (id === 'keyboard') return plainPage('Keyboard', me, 'The shortcuts you type with here.', line('Scheme', 'A whole set of keys.', sel('Linux', 'Mac')))
+  if (id === 'projects') return plainPage('Projects', d, 'Folders on that computer.', ...(far ? ['shop-api', 'deploys'] : ['harbor-api', 'notes']).map((x) => line(x, `~/Projects/${x}`, btn('Change…', () => {}, 'al-small'))))
+  if (id === 'newtab') return plainPage('New tab menu', d, 'The commands you can start there.', line('Shell', null, null), line('Claude Code', null, null), line('Switch to a tab I open', null, sel('Yes', 'No')))
+  if (id === 'agents') return plainPage('Agents', d, 'The agents installed on that computer.', line('Claude Code', 'Found', sel('On', 'Off')), line('Codex', far ? 'Not installed there' : 'Found', sel(far ? 'Off' : 'On')))
+  if (id === 'rooms') return plainPage('Rooms', d, 'Agents that message each other, on this daemon.', line('Open new members in', null, sel('A tab group', 'A split', 'A tab')), line('Pause a room that runs without you', null, sel('After 40 deliveries', 'Never')))
+  if (id === 'plugins') return plainPage('Plugins', d, 'They run on that computer.', line('Latest reply', 'agentloft.reply', sel('On', 'Off')), line('Agents from agents', 'agentloft.agents', sel('On', 'Off')))
+  return plainPage('General', d, 'How it runs, and what it does with your tabs.', far ? null : line('Start when I log in', null, sel('Yes', 'No')), line('Ask before closing a tab', null, sel('When it’s running something', 'Never', 'Always')), line('When a program exits', null, sel('Close the tab if it succeeded', 'Always close', 'Never close')), line('Open pages in', null, sel('The right panel', 'A tab', 'An overlay')), line('Stop the daemon', 'Ends all its terminals and agents.', btn('Stop…', () => {}, 'al-small al-danger')))
+}
+function settings(who, id, over) {
+  const far = who === 'srv' || who === 'thn', web = who === 'web'
+  const item = ([k, l, ic]) => h('a', { href: `#set-${who}-${k}`, 'aria-current': k === id ? 'page' : null }, icon(ic), l)
+  return h('div', { class: 'setw' }, h('div', { class: 'tbar' }, h('span', { class: 'proj' }, far ? h('span', { class: 'host' }, icon('server'), SRV) : null, h('span', { class: far ? 'dot g' : 'dot' }), far ? 'shop-api' : 'harbor-api'), h('span', { class: 'al-subtle' }, 'Settings')),
+    h('div', { class: 'setb' }, h('nav', { class: 'setn', 'aria-label': 'Settings' }, h('h2', {}, web ? 'This browser' : 'This app'), CLIENT.filter(([k]) => !web || k !== 'daemons').map(item), h('h2', {}, far ? SRV : web ? HOME : 'This computer'), DAEMON.map(item)), h('div', { class: 'setc' }, body(who, id, over))))
+}
+
+// ── The desktop app's own pages: they need no daemon ──
+const app = (...kids) => h('div', { class: 'app' }, kids)
+const mid = (...kids) => app(h('div', { class: 'mid' }, h('div', { class: 'col' }, kids)))
+const first = () => mid(h('h1', {}, 'Welcome to agentloft'), h('p', {}, 'Your terminals and agents run in a background program, the daemon. Where is yours?'),
+  h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(new FormData(e.target).get('w') === 'far' ? 'connect' : 'win') } },
+    h('fieldset', { class: 'pick' }, h('legend', { class: 'al-sr' }, 'Where the daemon runs'),
+      h('label', {}, h('input', { type: 'radio', name: 'w', value: 'here', checked: true }), h('b', {}, 'Run agentloft on this computer'), h('p', {}, 'Starts the daemon here. Projects, terminals and agents live on this computer.')),
+      h('label', {}, h('input', { type: 'radio', name: 'w', value: 'far' }), h('b', {}, 'Connect to another computer'), h('p', {}, 'A server or another computer that already runs it. Nothing is installed or started here.'))),
+    h('div', { class: 'ends' }, h('button', { type: 'submit', class: 'al-primary' }, 'Continue'))))
+function connect(err) {
+  const box = h('input', { id: 'lk', class: 'mono', value: err ? URL_ : '', placeholder: `${URL_}/open#…`, autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', autocomplete: 'off', 'aria-describedby': 'lk-h', ...(err ? { 'aria-invalid': 'true' } : {}) })
+  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'In a terminal on that computer, run this. It prints a link that works once.'), cmd('aloft link'),
+    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(/#./.test(box.value) ? 'winfar' : 'nolink') } },
+      h('div', { class: 'al-field' }, h('label', { for: 'lk' }, 'Link'), box, err ? h('span', { class: 'err' }, 'This is only the address. Signing in needs the whole link, with the part after #.') : null, h('span', { class: 'al-help', id: 'lk-h' }, 'After this, the app stays signed in.')),
+      h('div', { class: 'ends' }, btn('Back', () => go('first')), h('button', { type: 'submit', class: 'al-primary' }, 'Connect'))))
+}
+const install = () => mid(h('h1', {}, 'Install the daemon on this computer'), h('p', {}, 'Projects, terminals and agents can then live here too. It listens on localhost only. Your other connections stay.'),
+  h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); toast('Installed and running'); go('conns') } },
+    h('fieldset', { class: 'pick' }, h('legend', { class: 'al-sr' }, 'When it starts'),
+      h('label', {}, h('input', { type: 'radio', name: 's', checked: true }), h('b', {}, 'Start when I log in'), h('p', {}, 'Your sessions are there whenever you open the app.')),
+      h('label', {}, h('input', { type: 'radio', name: 's' }), h('b', {}, 'Only when I open the app'), h('p', {}, 'Nothing is added to your login.'))),
+    h('div', { class: 'ends' }, btn('Cancel', () => go('thin')), h('button', { type: 'submit', class: 'al-primary' }, 'Install'))))
+const conns = (rows, note) => mid(h('h1', {}, 'Daemons'), note || null, h('div', { class: 'conns' }, rows), h('div', { class: 'ends' }, btn('Connect to another daemon…', () => go('connect'))))
+const hereRow = () => row('window', 'This computer', 'http://localhost:7433 · running · 4 projects', btn('Open', () => go('win'), 'al-small'))
+const noneRow = () => row('window', 'This computer', 'no daemon installed', btn('Install…', () => go('install'), 'al-small'))
+const farRow = (sub = 'connected · 2 projects', ...more) => row('server', SRV, `${URL_} · ${sub}`, more.length ? more : [btn('Open', () => go('winfar'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
+const appWin = (far, body) => app(h('div', { class: 'tbar' }, h('button', { type: 'button', class: 'proj' }, far ? h('span', { class: 'host' }, icon('server'), SRV) : null, h('span', { class: far ? 'dot g' : 'dot' }), far ? 'shop-api' : 'harbor-api', icon('chev'))), body)
+const menu = (far) => { const it = (l, sub, f, ic, hot) => h('button', { type: 'button', onclick: f }, ic ? icon(ic) : h('span', { class: far ? 'dot g' : 'dot' }), l, sub ? h('small', {}, hot ? status('needs-you') : null, hot ? ' ' : null, sub) : null)
+  return appWin(far, h('div', { class: 'menu' }, h('div', { class: 'cap' }, far ? `Projects on ${SRV}` : 'Projects on this computer'), (far ? [['shop-api', '3 tabs'], ['deploys', '1 tab']] : [['harbor-api', '7 tabs'], ['notes', '2 tabs']]).map(([a, b]) => it(a, b)), it('Open a folder…', null, null, 'folder'), h('hr'), h('div', { class: 'cap' }, 'Other computers'),
+    far ? it('This computer', '1 needs you', () => go('win'), 'window', true) : it(SRV, '1 needs you', () => go('winfar'), 'server', true), it('mac-b', 'not answering', () => toast('mac-b does not answer'), 'server'), h('hr'), it('Settings', null, () => go(far ? 'set-srv-network' : 'set-home-network'), 'gear'))) }
+const term = () => app(h('div', { class: 'tbar' }, icon('server'), `ssh ${SRV}`), h('div', { class: 'term' }, `$ aloft remote set --public-url ${URL_}
+
+  Daemon on ${SRV}
+  Public URL   none → ${URL_}
+
+  Change this? [y/N] y
+  Saved. Works: agentloft answered at ${URL_}
+
+$ aloft link
+
+  Open this link in a browser or the desktop app to sign in to ${SRV} as you.
+  It works once, until 12:15.
+`, qr(), `  ${URL_}/open#q7Zk…
+`))
+
+const phone = (...kids) => h('div', { class: 'phone' }, h('div', { class: 'url' }, 'example.com'), kids)
+const STATES = {
+  'set-home-network': ['Settings', 'A project on this computer', () => [settings('home', 'network')]],
+  'set-srv-network': ['Settings', 'A project on my-server', () => [settings('srv', 'network')]],
+  'set-thn-network': ['Settings', '…with no daemon on this computer', () => [settings('thn', 'network')]],
+  'set-web-network': ['Settings', 'In a browser', () => [settings('web', 'network')]],
+  first: ['The desktop app', 'First start', () => [first()]],
+  connect: ['The desktop app', 'Connect to another computer', () => [connect()]],
+  nolink: ['The desktop app', '…with the address only', () => [connect(true)]],
+  install: ['The desktop app', 'Install the daemon here later', () => [install()]],
+  win: ['Project menu', 'In a window on this computer', () => [menu(false)]],
+  winfar: ['Project menu', 'In a window on my-server', () => [menu(true)]],
+  conns: ['The desktop app', 'The list of daemons: both', () => [conns([hereRow(), farRow()])]],
+  thin: ['The desktop app', 'The list of daemons: a server only', () => [conns([farRow(), noneRow()])]],
+  down: ['The desktop app', '…the server does not answer', () => [conns([farRow('not answering, trying again', btn('Try now', () => toast('Trying…'), 'al-small'), btn('Remove', () => {}, 'al-small al-danger')), noneRow()])]],
+  server: ['On a server', 'Set up over SSH', () => [term()]],
+  off: ['Daemon settings', 'Default', () => [settings('home', 'network', netPage(net()))]],
+  proxyfar: ['Daemon settings', 'Behind a proxy on another computer', () => [settings('home', 'network', netPage(net({ listen: '0.0.0.0', url: URL_ }, { result: 'Works: agentloft answered there.' })))]],
+  proxy: ['Daemon settings', 'Behind a proxy on the same one', () => [settings('home', 'network', netPage(net(PROXY, { state: 'Listening on 127.0.0.1:7433. Last reached from elsewhere today at 12:05.', result: 'Works: agentloft answered there.' })))]],
+  direct: ['Daemon settings', 'On the network, plain HTTP', () => [settings('home', 'network', netPage(net(DIRECT)))]],
+  confirm: ['Saving', 'The system asks (desktop app)', () => [settings('home', 'network', netPage(net(PROXY))), simple('Change the daemon’s settings?', [h('p', { style: { margin: 0 } }, 'Drawn by the system, not by the page.'), h('p', { style: { margin: 0 } }, `Public URL: none → ${URL_}`), h('p', { style: { margin: 0 } }, 'People with a link you make can then sign in from there.')], [btn('Cancel', () => go('off')), btn('Change', () => go('proxy'))], 440)]],
+  command: ['Saving', 'In a browser on this computer', () => [settings('home', 'network', netPage(net(PROXY))), simple('Finish in a terminal', [h('p', { style: { margin: 0 } }, `A web page may not change these settings by itself. Run this in a terminal on ${HOME}. It shows what changes and asks first.`), cmd(`aloft remote set --public-url ${URL_}`)])]],
+  wrong: ['Saving', 'Wrong values', () => [settings('home', 'network', netPage(net({ listen: '0.0.0.0', allow: '10.0.0/8', url: 'https://example.com/app' }, { err: { allow: '10.0.0/8 is not an address or a range. Did you mean 10.0.0.0/8?', url: 'Leave out the path: https://example.com' }, state: 'Not saved. Listening on 127.0.0.1:7433' })))]],
+  badproxy: ['Something is wrong', 'The proxy changes the host', () => [settings('home', 'network', netPage(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') })))]],
+  waiting: ['Daemon settings', 'A VPN address that is down', () => [settings('home', 'network', netPage(net({ listen: '100.64.0.7' }, { state: 'Waiting for 100.64.0.7. Listening on localhost:7433 meanwhile.' })))]],
+  taken: ['Something is wrong', 'The port is taken', () => [settings('home', 'network', netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}:7433: another program uses it. localhost still works.` })))]],
+  devices: ['Access', 'The page', () => [settings('home', 'access', page())]],
+  add: ['Access', 'Allow a client', () => [settings('home', 'access', page()), add()]],
+  added: ['Access', 'A new client', () => [settings('home', 'access', page({ top: notice({ tone: 'info', title: 'New client: Safari on iPhone', text: 'At 12:06, with the link you made.', actions: [{ label: 'It’s me', primary: true, onclick: () => go('devices') }, { label: 'Remove', onclick: () => { go('devoff'); toast('Safari on iPhone may no longer connect') } }] }) }))]],
+  away: ['On a server', 'Its daemon, and none here', () => [settings('srv', 'network', netPage(net(PROXY, { away: true }), { away: true, local: true }))]],
+  awaysave: ['On a server', '…Save', () => [settings('srv', 'network', netPage(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true })), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `The daemon’s settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
+  awayadd: ['Access', '…on a server', () => [settings('srv', 'access', page({ away: true })), simple('Allow a client', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints the link and its QR code.`), cmd('aloft link')])]],
+  gone: ['Access', 'The phone, removed', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Not allowed'), h('p', {}, 'This browser was removed from the daemon on studio. To come back, open a new link from it.')))]],
+  devoff: ['Access', 'Only this computer', () => [settings('home', 'access', page({ off: true }))]],
+  addlocal: ['Access', '…a link, on localhost only', () => [settings('home', 'access', page({ off: true })), add(true)]],
+  share: ['Access', 'Invite a guest: the link', () => [settings('home', 'access', page()), share()]],
+  sharelocal: ['Access', '…on localhost only', () => [settings('home', 'access', page({ off: true })), share(true)]],
+  local: ['From elsewhere', 'A localhost page', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'localhost:5173'), h('p', {}, 'This page runs on the computer where agentloft is. It cannot be shown on other devices yet.')))]]
+}
+for (const w of ['home', 'srv', 'thn', 'web']) for (const [k] of [...CLIENT, ...DAEMON]) STATES[`set-${w}-${k}`] ??= [null, '', () => [settings(w, k)]]
+function route() {
+  document.querySelectorAll('dialog').forEach((d) => d.remove())
+  const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
+  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
+  const [view, d] = STATES[id][2]()
+  document.getElementById('stage').replaceChildren(view); d?.showModal()
+  // Closed, the page under it is the one to go on from.
+  d?.addEventListener('close', () => { if (location.hash.slice(1) === id) history.replaceState(null, '', document.querySelector('.setn a[aria-current]')?.getAttribute('href') ?? `#${id}`) })
+}
+addEventListener('hashchange', route); route()
+</script>
+</body>
+</html>

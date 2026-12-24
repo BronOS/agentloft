@@ -29,7 +29,7 @@ let dockShell: TerminalId
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const h = await freshProject(daemon, owner, 'harbor', 1)
   const d = await freshProject(daemon, owner, 'dock', 1)
   ;[harbor, harborShell, dock, dockShell] = [h.project, h.tabs[0]!, d.project, d.tabs[0]!]

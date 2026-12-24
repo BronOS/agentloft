@@ -77,6 +77,9 @@ pub enum PageLoad {
     Refused {
         reason: String,
     },
+    /// A file or a server of the daemon's own computer, asked for by a window on another one: its address would mean
+    /// that other computer there, so it is not sent.
+    NotFromElsewhere,
 }
 
 // ---- open, go, load, report, reload, close, list -----------------------------------------------------------------

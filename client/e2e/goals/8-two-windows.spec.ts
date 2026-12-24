@@ -34,7 +34,7 @@ let owner: Client
 test.beforeAll(async () => {
   daemon = await startDaemon()
   owner = await daemon.owner()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
 })
 test.afterAll(() => daemon?.stop())
 

@@ -3,23 +3,18 @@
 
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
-import { signIn } from './pages.ts'
+import { ctrlKeysEverywhere, signIn } from './pages.ts'
 
 let daemon: Daemon
 let project: string
 test.beforeAll(async () => {
   daemon = await startDaemon()
+  ctrlKeysEverywhere(daemon)
   project = (await daemon.seed(1)).project
 })
 test.afterAll(() => daemon?.stop())
 // The DOM renderer keeps the terminal's text in the page, where the test can read it.
 test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
-
-/** Ctrl keys on every kind of computer, so the same keys mean the same here and on a Mac in CI. */
-async function ctrlEverywhere() {
-  const owner = await daemon.owner()
-  await owner.call('settings.set', { key: 'keyPreset', value: { mac: 'ctrl', other: 'ctrl' } })
-}
 
 /** A program that reads one byte in raw mode and prints it in hex ("got:0a"); it stays open with Run again. */
 const READ_ONE = 'stty raw -echo; b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d " \\n"); stty sane; echo "got:$b"; exit 1'
@@ -45,7 +40,6 @@ async function reader(page: Page, title: string) {
 const finder = (page: Page) => page.getByRole('dialog', { name: 'Search tabs' })
 
 test('app keys do not reach the shell', async ({ page }) => {
-  await ctrlEverywhere()
   const screen = await reader(page, 'finder')
   // The finder opens from the focused terminal, and the program gets no byte of the chord.
   await page.keyboard.press('Control+Shift+KeyA')
@@ -58,7 +52,6 @@ test('app keys do not reach the shell', async ({ page }) => {
 })
 
 test('a scheme takes effect at once', async ({ page }) => {
-  await ctrlEverywhere()
   const screen = await reader(page, 'scheme')
   await page.evaluate(() => ((window as unknown as { unreloaded: boolean }).unreloaded = true))
   // Under Ctrl, Ctrl+J is the bottom panel's: the program does not get it.
@@ -69,7 +62,7 @@ test('a scheme takes effect at once', async ({ page }) => {
   // Switched in Settings, in this window: Ctrl+Shift leaves every plain Ctrl key to the program.
   await page.keyboard.press('Control+Comma')
   await page.getByRole('link', { name: 'Keyboard' }).click()
-  const scheme = page.getByRole('combobox', { name: 'Scheme on this computer' })
+  const scheme = page.getByRole('combobox', { name: 'Scheme' })
   await scheme.selectOption({ label: 'Ctrl+Shift keys' })
   await expect(page.getByText('This scheme takes 10 Ctrl keys from programs')).toBeHidden()
   await page.keyboard.press('Escape')
@@ -81,7 +74,6 @@ test('a scheme takes effect at once', async ({ page }) => {
 })
 
 test('a chord inside a paste does nothing', async ({ page }) => {
-  await ctrlEverywhere()
   const owner = await daemon.owner()
   // A program prints Ctrl+Shift+A as a terminal would encode it, and its raw byte; then waits.
   const { terminal } = await owner.call('terminal.open', {

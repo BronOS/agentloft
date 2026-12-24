@@ -134,7 +134,7 @@ fn an_ended_or_unknown_guest_or_device_has_no_grant() {
         guest = d.redeem_invite(&[1; 32], Time(1_000_000), [11; 32]).unwrap().id;
         kept = d.redeem_invite(&[2; 32], Time(1_000_000), [12; 32]).unwrap().id;
         removed_project_guest = d.redeem_invite(&[3; 32], Time(1_000_000), [13; 32]).unwrap().id;
-        device = d.add_device("Phone", [20; 32], false).unwrap().id;
+        device = d.add_device("Phone", [20; 32], false, false).unwrap().id;
         let mut closed = Vec::new();
         d.end(&Ending::Guest(guest.clone()), &mut |ids| closed.extend_from_slice(ids)).unwrap();
         d.end(&Ending::Device(device.clone()), &mut |ids| closed.extend_from_slice(ids)).unwrap();
@@ -172,7 +172,7 @@ fn the_local_device_cannot_be_removed() {
         assert_eq!(answer.0.code, ErrorCode::BadParams);
         assert_eq!(d.grant(&local), Some(Grant::Owner { trusted: true }));
         // A device added as untrusted stays so: trust is the record's.
-        let phone = d.add_device("Phone", [5; 32], false).unwrap();
+        let phone = d.add_device("Phone", [5; 32], false, false).unwrap();
         assert_eq!(d.grant(&Identity::Owner { device: phone.id }), Some(Grant::Owner { trusted: false }));
     }
     let d = SqlDomains::open(data.path(), clock()).unwrap();
@@ -188,7 +188,7 @@ fn presence_flips_emit_access_changed_and_throttle_last_seen() {
     let p = project(&d, &work);
     d.create_invite(invite(&p, [1; 32], 2_000_000)).unwrap();
     let g = Identity::Guest { id: d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap().id };
-    let phone = d.add_device("Phone", [3; 32], false).unwrap().id;
+    let phone = d.add_device("Phone", [3; 32], false, false).unwrap().id;
     let dev = Identity::Owner { device: phone.clone() };
     let access_events = || events(&o).into_iter().filter(|e| e.1 == "access.changed").count();
     let last_seen = || -> Option<i64> {
@@ -240,7 +240,7 @@ fn no_column_holds_a_secret() {
         let p = project(&d, &work);
         d.create_invite(invite(&p, hash(&secrets[0]), 2_000_000)).unwrap();
         d.redeem_invite(&hash(&secrets[0]), Time(1_000_000), hash(&secrets[1])).unwrap();
-        d.add_device("Phone", hash(&secrets[2]), false).unwrap();
+        d.add_device("Phone", hash(&secrets[2]), false, false).unwrap();
     }
     let mut bytes = Vec::new();
     for entry in std::fs::read_dir(data.path()).unwrap() {

@@ -20,7 +20,7 @@ export async function typed(client: Client): Promise<void> {
 
   await client.call('terminal.open', { project: 'p1', launch: { kind: 'shell' }, cols: 80, rows: 24 })
   await client.call('terminal.open', { project: 'p1', launch: { kind: 'command', argv: ['make'] }, cols: 80, rows: 24 })
-  await client.call('settings.set', { key: 'cursorBlink', value: false })
+  await client.call('settings.set', { key: 'switchToOpened', value: false })
 
   // A send names its terminal; its outcome comes as `agents.outcome`.
   const sent = await client.call('agents.send', { terminal: 1, text: 'review this' })
@@ -42,7 +42,7 @@ export async function typed(client: Client): Promise<void> {
   // @ts-expect-error: not a project colour
   await client.call('project.update', { project: 'p1', color: 'pink' })
   // @ts-expect-error: a setting's value has its key's type
-  await client.call('settings.set', { key: 'cursorBlink', value: 'yes' })
+  await client.call('settings.set', { key: 'switchToOpened', value: 'yes' })
   // @ts-expect-error: a command needs its argv
   await client.call('terminal.open', { project: 'p1', launch: { kind: 'command' }, cols: 80, rows: 24 })
 }

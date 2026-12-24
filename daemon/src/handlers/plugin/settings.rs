@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use agentloft_protocol::{
     Approve, Empty, ErrorCode, Field, FieldType, HostProjectParams, HostSecretValueResult, HostSettingsGet,
-    HostSettingsGetResult, HostSettingsSecret, HostSettingsWatch, ListSignal, Manifest, Method, PluginId,
-    PluginProjectParams, PluginSettingsGet, PluginSettingsGetResult, PluginSettingsGrant, PluginSettingsGrantParams,
+    HostSettingsGetResult, HostSettingsSecret, HostSettingsWatch, ListSignal, Manifest, PluginId, PluginProjectParams,
+    PluginSettingsGet, PluginSettingsGetResult, PluginSettingsGrant, PluginSettingsGrantParams,
     PluginSettingsGrantResult, PluginSettingsSet, PluginSettingsSetParams, ProjectId, SettingField, StopReason,
     SubResult, WireError, reason,
 };
@@ -55,37 +55,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
 }
 
-/// A widening call from a desktop window spends the approval the person gave for exactly `what`; a missing, used or
-/// other approval gets the grant's refusal. Any other connection is the person acting directly.
-pub(super) fn approved<M: Method>(
-    links: &Links,
-    s: &State,
-    caller: &Caller,
-    what: Approve,
-    approval: Option<&str>,
-) -> Result<(), HandlerError> {
-    approved_as::<M>(links, s, &caller.identity, caller.is_by_ticket(), what, approval)
-}
-
-/// [`approved`] for a deferred call: who calls, and whether by a window ticket.
-pub(super) fn approved_as<M: Method>(
-    links: &Links,
-    s: &State,
-    who: &crate::access::Identity,
-    by_ticket: bool,
-    what: Approve,
-    approval: Option<&str>,
-) -> Result<(), HandlerError> {
-    if !by_ticket {
-        return Ok(());
-    }
-    if approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0)) {
-        crate::audit::approval_spent(who, M::NAME);
-        Ok(())
-    } else {
-        Err(HandlerError::refused::<M>())
-    }
-}
+pub(super) use crate::handlers::access::{approved, approved_as};
 
 /// The manifest in force of an installed plugin (not removed, not revoked).
 pub(super) fn manifest(s: &State, id: &PluginId) -> Result<Arc<Manifest>, WireError> {

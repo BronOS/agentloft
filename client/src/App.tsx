@@ -1,16 +1,27 @@
 // The app: which page the session's state and the route call for, and the look applied to the page.
 
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { App as AppCtx } from './context.ts'
+import { PRESETS } from '@agentloft/sdk/client-settings.ts'
 import { setWhere, where } from './keys.ts'
-import { appearanceOf, applyCloseButton, applyLook, palette, storedLook, watchSystemScheme, type Look } from './look.ts'
+import { appearanceOf, applyCloseButton, applyLook, knownTheme, palette, watchSystemScheme, type Look } from './look.ts'
 import { downNotice } from './main/actions.ts'
 import { Main } from './main/Main.tsx'
+import { seedOwn, useOwn, useUnseeded } from './own.ts'
 import { useRoute } from './router.ts'
 import { AccessEnded, Page, SignIn, VersionMismatch } from './session/pair.tsx'
 import type { Session } from './session/session.ts'
-import { Settings } from './settings/Settings.tsx'
+import type { Settings as SettingsPage } from './settings/Settings.tsx'
+import { NewClients } from './settings/NewClients.tsx'
 import { Notice, SecondsUntil } from './ui/kit.tsx'
+
+/** Settings is a file of its own, fetched once the window has drawn. A daemon updated meanwhile serves another one. */
+const loadSettings = () =>
+  import('./settings/Settings.tsx').then(
+    (m) => ({ default: m.Settings }),
+    () => ({ default: SettingsGone as typeof SettingsPage }),
+  )
+const Settings = lazy(loadSettings)
 
 const systemDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
 
@@ -19,33 +30,40 @@ export function App({ session }: { session: Session }) {
   const route = useRoute()
   const dark = useSyncExternalStore(watchSystemScheme, systemDark)
   const settings = view.model?.settings ?? null
-  // The owner's look is a setting kept by the daemon; a guest's is its own browser's.
-  const stored = useMemo(() => storedLook(localStorage), [])
-  const theme = settings?.theme ?? stored.theme
-  const scheme = settings?.scheme ?? stored.scheme
+  // The look and the keys are this client's own.
+  const { theme: chosen, scheme, closeButton, preset, pluginKeys } = useOwn()
+  const theme = knownTheme(chosen)
+  const unseeded = useUnseeded()
+  useEffect(() => {
+    if (settings && unseeded) seedOwn(settings)
+  }, [settings, unseeded])
   // `dark` is in the key so a System look is recomputed when the system changes.
   const look: Look = useMemo(() => ({ theme, scheme, dark }) as Look, [theme, scheme, dark])
 
   useEffect(() => {
-    if (settings) applyLook(look, localStorage)
+    applyLook(look, localStorage)
     session.setAppearance(appearanceOf(palette(look)))
-  }, [look, settings, session])
+  }, [look, session])
 
-  const closeButton = settings?.closeButton
   useEffect(() => applyCloseButton(document.documentElement, closeButton), [closeButton])
 
-  // The keys follow the settings: this kind of device's preset, the New tab menu's own shortcuts, the plugins' keys.
+  const owner = session.role === 'owner'
+  const ready = view.model !== null
   useEffect(() => {
-    if (!settings) return
-    const { mac } = where()
-    const { keyPreset } = settings
+    if (!owner || !ready) return
+    const t = setTimeout(() => void loadSettings(), 1000)
+    return () => clearTimeout(t)
+  }, [owner, ready])
+
+  // The keys: this client's scheme and its keys for plugins' actions, and the shortcuts of the daemon's New tab menu.
+  useEffect(() => {
     setWhere({
-      preset: mac ? keyPreset.mac : keyPreset.other,
-      otherPreset: mac ? keyPreset.other : keyPreset.mac,
-      entries: settings.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
-      plugins: settings.pluginKeys,
+      preset,
+      otherPreset: where().mac ? PRESETS.other : PRESETS.mac,
+      entries: (settings?.newTabMenu ?? []).flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+      plugins: pluginKeys,
     })
-  }, [settings])
+  }, [settings, preset, pluginKeys])
 
   switch (view.status.kind) {
     case 'signedOut':
@@ -82,8 +100,11 @@ export function App({ session }: { session: Session }) {
   return (
     <AppCtx.Provider value={ctx}>
       {view.updated ? <UpdatedBar /> : null}
+      {guest ? null : <NewClients />}
       {route.page === 'settings' && !guest ? (
-        <Settings section={route.section} sub={route.sub} />
+        <Suspense>
+          <Settings section={route.section} sub={route.sub} />
+        </Suspense>
       ) : (
         <Main
           route={
@@ -96,6 +117,16 @@ export function App({ session }: { session: Session }) {
         />
       )}
     </AppCtx.Provider>
+  )
+}
+
+function SettingsGone() {
+  return (
+    <Page>
+      <Notice tone="warn" title="Settings could not be loaded" actions={[{ label: 'Reload', primary: true, onClick: () => location.reload() }]}>
+        agentloft was updated or stopped while this page was open.
+      </Notice>
+    </Page>
   )
 }
 

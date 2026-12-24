@@ -87,19 +87,13 @@ for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2,
   test.describe(`Settings, at ${scale}x, ${colorScheme}`, () => {
     test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })
 
-    test('a trusted device: the chip is centred on the name, and the row is as tall as the others', async ({ page }) => {
+    test('the daemon’s own computer: its row is as tall as the others', async ({ page }) => {
       await signIn(page, daemon)
       await page.goto(`${daemon.url}/settings/access`)
-      const mac = page.locator('.dev-row').filter({ has: page.locator('.al-chip', { hasText: 'Trusted' }) }).first()
+      const own = page.locator('.dev-row').filter({ hasText: 'Always allowed' })
       const browser = page.locator('.dev-row').filter({ hasText: 'this browser' }).first()
-      await expect(mac).toBeVisible()
-      await expect(mac.getByText('where agentloft runs')).toBeVisible()
-      const name = (await mac.locator('.dev-name .nm').boundingBox())!
-      const chip = (await mac.locator('.dev-name .al-chip').boundingBox())!
-      expect(Math.abs(name.y + name.height / 2 - (chip.y + chip.height / 2))).toBeLessThanOrEqual(1)
-      const macRow = (await mac.boundingBox())!
-      const browserRow = (await browser.boundingBox())!
-      expect(Math.abs(macRow.height - browserRow.height)).toBeLessThanOrEqual(1)
+      await expect(own).toBeVisible()
+      expect(Math.abs((await own.boundingBox())!.height - (await browser.boundingBox())!.height)).toBeLessThanOrEqual(1)
     })
   })
 }

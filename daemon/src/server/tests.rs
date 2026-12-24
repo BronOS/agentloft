@@ -104,7 +104,7 @@ async fn a_hello_racing_a_revoke_is_closed_with_4403() {
     // One grant: the hello's check passes, the check after the insert finds the access ended.
     let state = Scripted::new(1);
     let d = daemon(state.clone());
-    let mut ws = pipe(&d, Transport::Tcp).await;
+    let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
     let got = frames(&mut ws).await;
     assert_eq!(got, vec![format!("close {}", close::ACCESS_REMOVED)], "no welcome, only the 4403");
@@ -116,9 +116,9 @@ async fn a_hello_racing_a_revoke_is_closed_with_4403() {
 async fn a_silent_connection_is_dropped_and_its_size_freed() {
     let state = Scripted::new(u32::MAX);
     let d = daemon(state.clone());
-    let mut silent = pipe(&d, Transport::Tcp).await;
+    let mut silent = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut silent, "owner", PROTOCOL_VERSION).await;
-    let mut live = pipe(&d, Transport::Tcp).await;
+    let mut live = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut live, "owner", PROTOCOL_VERSION).await;
 
     // The live client reads (which answers each ping); the silent one is not polled at all.
@@ -147,13 +147,13 @@ async fn a_silent_connection_is_dropped_and_its_size_freed() {
 async fn another_protocol_is_protocol_mismatch() {
     let d = daemon(Scripted::new(u32::MAX));
     for token in ["owner", "nobody"] {
-        let mut ws = pipe(&d, Transport::Tcp).await;
+        let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
         say_hello(&mut ws, token, PROTOCOL_VERSION + 1).await;
         let got = frames(&mut ws).await;
         let first: Value = serde_json::from_str(&got[0]).unwrap();
         assert_eq!(first["error"]["code"], "protocolMismatch", "{token}: the key-keeping answer");
     }
-    let mut ws = pipe(&d, Transport::Tcp).await;
+    let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut ws, "nobody", PROTOCOL_VERSION).await;
     let first: Value = serde_json::from_str(&frames(&mut ws).await[0]).unwrap();
     assert_eq!(first["error"]["code"], "unauthenticated");
@@ -164,11 +164,17 @@ async fn another_protocol_is_protocol_mismatch() {
 #[tokio::test]
 async fn connections_before_hello_are_capped() {
     let d = daemon(Scripted::new(u32::MAX));
-    let held: Vec<_> = (0..MAX_BEFORE_HELLO).map(|_| d.before_hello(Transport::Tcp).expect("room")).collect();
-    assert!(d.before_hello(Transport::Tcp).is_none(), "the 65th waits for nothing: refused");
+    let held: Vec<_> =
+        (0..MAX_BEFORE_HELLO).map(|_| d.before_hello(Transport::Tcp(Place::Here)).expect("room")).collect();
+    assert!(d.before_hello(Transport::Tcp(Place::Here)).is_none(), "the 65th waits for nothing: refused");
+    let away: Vec<_> = (0..MAX_ELSEWHERE_BEFORE_HELLO)
+        .map(|_| d.before_hello(Transport::Tcp(Place::Elsewhere)).expect("counted apart"))
+        .collect();
+    assert!(d.before_hello(Transport::Tcp(Place::Elsewhere)).is_none(), "elsewhere has fewer");
+    drop(away);
     assert!(d.before_hello(Transport::Socket).is_some(), "TCP held full never locks the local socket out");
     drop(held);
-    assert!(d.before_hello(Transport::Tcp).is_some());
+    assert!(d.before_hello(Transport::Tcp(Place::Here)).is_some());
 }
 
 /// Presence is reported on an identity's first open and last close only, in order: a close and an open racing a
@@ -269,14 +275,14 @@ async fn an_identity_s_connections_are_capped() {
     let most = max_connections(&owner());
     let mut open = Vec::new();
     for _ in 0..most {
-        let mut ws = pipe(&d, Transport::Tcp).await;
+        let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
         say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
         let welcome = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.unwrap().unwrap().unwrap();
         assert!(welcome.to_text().unwrap().contains("\"welcome\""), "{welcome:?}");
         open.push(ws);
     }
     assert_eq!(d.per_identity.count(&owner()), most);
-    let mut over = pipe(&d, Transport::Tcp).await;
+    let mut over = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut over, "owner", PROTOCOL_VERSION).await;
     let got = frames(&mut over).await;
     let error: Value = serde_json::from_str(&got[0]).unwrap();
@@ -291,7 +297,7 @@ async fn an_identity_s_connections_are_capped() {
         assert!(tokio::time::Instant::now() < until, "the closed connection was uncounted");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let mut again = pipe(&d, Transport::Tcp).await;
+    let mut again = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut again, "owner", PROTOCOL_VERSION).await;
     let welcome = tokio::time::timeout(Duration::from_secs(10), again.next()).await.unwrap().unwrap().unwrap();
     assert!(welcome.to_text().unwrap().contains("\"welcome\""), "a freed place is taken again");
@@ -348,7 +354,7 @@ async fn answer(ws: &mut Pipe) -> Value {
 #[tokio::test(start_paused = true)]
 async fn a_waiting_call_does_not_stall_the_connection() {
     let d = waiting_daemon(Duration::from_secs(5));
-    let mut ws = pipe(&d, Transport::Tcp).await;
+    let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
     request(&mut ws, 1, "daemon.stop", json!({})).await;
     request(&mut ws, 2, "system.ping", json!({})).await;
@@ -363,7 +369,7 @@ async fn a_waiting_call_does_not_stall_the_connection() {
 #[tokio::test(start_paused = true)]
 async fn a_call_ends_at_its_deadline_and_the_waiting_are_capped() {
     let d = waiting_daemon(Duration::from_secs(30));
-    let mut ws = pipe(&d, Transport::Tcp).await;
+    let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
     request(&mut ws, 1, "daemon.stop", json!({"timeoutMs": 1000})).await;
     let timed_out = answer(&mut ws).await;
@@ -384,7 +390,7 @@ async fn a_call_ends_at_its_deadline_and_the_waiting_are_capped() {
 #[tokio::test(start_paused = true)]
 async fn a_request_id_still_waiting_is_refused() {
     let d = waiting_daemon(Duration::from_secs(5));
-    let mut ws = pipe(&d, Transport::Tcp).await;
+    let mut ws = pipe(&d, Transport::Tcp(Place::Here)).await;
     say_hello(&mut ws, "owner", PROTOCOL_VERSION).await;
     request(&mut ws, 7, "daemon.stop", json!({})).await;
     request(&mut ws, 7, "daemon.stop", json!({})).await;

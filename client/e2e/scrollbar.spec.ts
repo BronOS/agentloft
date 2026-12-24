@@ -18,7 +18,7 @@ test.use({
   },
 })
 
-test('Devices and guests holds still when its scrollbar comes or goes', async ({ page }) => {
+test('Access holds still when its scrollbar comes or goes', async ({ page }) => {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/settings/access`)
   const head = page.locator('.settings .main .phead').first()

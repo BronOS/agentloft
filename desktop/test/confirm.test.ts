@@ -48,7 +48,7 @@ test('the dialog names the project main holds, cleaned', () => {
   assert.equal(clean('evil\u{202e}gnp.exe\nAllow'), 'evil gnp.exe Allow')
   assert.equal(clean('\u{200b}'), 'this project')
   assert.equal(clean('x'.repeat(100)).length, 64)
-  assert.match(widenWords({ kind: 'pair' }, null)!.message, /pair a new device/)
+  assert.match(widenWords({ kind: 'pair' }, null)!.message, /Allow a new client to connect/)
 })
 
 test('the dialog says what the approval allows: which tabs, and for how long', () => {
@@ -161,4 +161,19 @@ test('what main cannot read for its dialog is a failure the window shows, never 
   })
   await assert.rejects(readForDialog('the plugin', async () => null), { message: 'agentloft could not read the plugin' })
   await assert.rejects(readForDialog('the project', () => null), { message: 'agentloft could not read the project' })
+})
+
+test('the network dialog lists what changes, from what main read, and asks nothing when nothing does', () => {
+  const now = { listen: '127.0.0.1', port: 7433, allow: '', publicUrl: '' }
+  const words = (settings: typeof now) => widenWords({ kind: 'network', was: now, settings }, null, null, now)
+  const w = words({ ...now, listen: '0.0.0.0', publicUrl: 'https://example.com' })!
+  assert.equal(w.message, 'Change the daemon’s network settings?')
+  assert.match(w.detail, /^Listen address: 127\.0\.0\.1 → 0\.0\.0\.0\nPublic URL: none → https:\/\/example\.com\n/)
+  assert.doesNotMatch(w.detail, /Port|Allowed IPs/)
+  assert.equal(words(now), null)
+  // A value too long to be read whole is not asked about; nor anything main could not read.
+  assert.equal(words({ ...now, allow: '10.0.0.0/8,'.repeat(40) }), null)
+  assert.equal(widenWords({ kind: 'network', was: now, settings: { ...now, port: 1 } }, null), null)
+  const stale = { ...now, allow: '10.0.0.0/8' }
+  assert.equal(widenWords({ kind: 'network', was: stale, settings: { ...now, port: 1 } }, null, null, now), null, 'they changed since the page read them')
 })

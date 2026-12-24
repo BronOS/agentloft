@@ -34,7 +34,7 @@ let t1: TerminalId
 test.beforeAll(async () => {
   daemon = await startDaemon()
   owner = await daemon.owner()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const p = await freshProject(daemon, owner, 'harbor', 1)
   project = p.project
   t1 = p.tabs[0]!

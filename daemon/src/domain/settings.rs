@@ -9,7 +9,7 @@ use agentloft_protocol::{
 };
 use rusqlite::{Connection, params};
 
-use super::{Mem, SqlDomains, name_ok};
+use super::{Mem, SqlDomains};
 use crate::ports::{DomainError, Launch, SettingsStore};
 
 /// The id of the menu entry that starts the login shell; `newTabDefault` may always name it.
@@ -24,8 +24,6 @@ const ENTRY_SIZES: std::ops::RangeInclusive<u8> = 40..=100;
 const MAX_ENTRIES: usize = crate::layout::MAX_ENTRIES as usize;
 /// An agent's id length, in characters.
 const MAX_AGENT_ID: usize = 64;
-/// The terminal font sizes accepted, in CSS pixels.
-const TERM_SIZES: std::ops::RangeInclusive<u16> = 8..=32;
 /// A menu entry's label and id lengths, in characters.
 const MAX_LABEL: usize = 60;
 const MAX_ENTRY_ID: usize = 64;
@@ -77,8 +75,6 @@ pub fn defaults() -> Settings {
 pub const PLUGIN_INDEX: &str = "https://github.com/BronOS/agentloft-plugins";
 /// The longest index address kept.
 const MAX_INDEX_URL: usize = 512;
-/// The most keys a person may give plugins' actions.
-const MAX_PLUGIN_KEYS: usize = 200;
 
 /// The index is a public https address, one line.
 pub(crate) fn plugin_index_ok(url: &str) -> Result<(), DomainError> {
@@ -90,29 +86,6 @@ pub(crate) fn plugin_index_ok(url: &str) -> Result<(), DomainError> {
     } else {
         Err(DomainError::Invalid(format!("pluginIndex is an https:// address of at most {MAX_INDEX_URL} characters")))
     }
-}
-
-/// At most [`MAX_PLUGIN_KEYS`], one action a chord and one chord an action.
-pub(crate) fn plugin_keys_ok(keys: &[agentloft_protocol::PluginKey]) -> Result<(), DomainError> {
-    let invalid = |why: &str| Err(DomainError::Invalid(why.into()));
-    if keys.len() > MAX_PLUGIN_KEYS {
-        return invalid("too many plugin keys");
-    }
-    let mut chords = std::collections::BTreeSet::new();
-    let mut actions = std::collections::BTreeSet::new();
-    for k in keys {
-        if k.plugin.0.is_empty() || k.plugin.0.len() > 64 || k.action.is_empty() || k.action.len() > 40 {
-            return invalid("a plugin key names a plugin and an action");
-        }
-        let s = &k.shortcut;
-        if s.code.is_empty() || s.code.len() > 32 || !chords.insert((s.code.clone(), s.ctrl, s.alt, s.shift, s.meta)) {
-            return invalid("one action a chord");
-        }
-        if !actions.insert((k.plugin.clone(), k.action.clone())) {
-            return invalid("one chord an action");
-        }
-    }
-    Ok(())
 }
 
 /// The quick terminal as seeded: the login shell, over the window, on Ctrl+`.
@@ -189,40 +162,17 @@ pub(crate) fn menu_ok(
     }
 }
 
-/// The overlay sizes the setting takes, percent of the window.
-pub const OVERLAY_SIZES: [u8; 5] = [100, 90, 80, 70, 60];
-
-/// Every setting as stored: one key per field, named as on the wire.
-fn rows(s: &Settings) -> Vec<(&'static str, serde_json::Value)> {
-    fn v<T: serde::Serialize>(x: &T) -> serde_json::Value {
-        serde_json::to_value(x).unwrap_or(serde_json::Value::Null)
+/// The settings as stored: one key per field, named as on the wire.
+fn fields(s: &Settings) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::to_value(s) {
+        Ok(serde_json::Value::Object(fields)) => fields,
+        _ => unreachable!("the settings serialise as an object"),
     }
-    vec![
-        ("theme", v(&s.theme)),
-        ("scheme", v(&s.scheme)),
-        ("termFont", v(&s.term_font)),
-        ("termSize", v(&s.term_size)),
-        ("cursorBlink", v(&s.cursor_blink)),
-        ("newTabMenu", v(&s.new_tab_menu)),
-        ("newTabDefault", v(&s.new_tab_default)),
-        ("switchToOpened", v(&s.switch_to_opened)),
-        ("closeOnExit", v(&s.close_on_exit)),
-        ("askBeforeClose", v(&s.ask_before_close)),
-        ("closeButton", v(&s.close_button)),
-        ("overlaySize", v(&s.overlay_size)),
-        ("browserPlace", v(&s.browser_place)),
-        ("browserHome", v(&s.browser_home)),
-        ("roomMemberPlace", v(&s.room_member_place)),
-        ("roomPauseAfter", v(&s.room_pause_after)),
-        ("keyPreset", v(&s.key_preset)),
-        ("whenAppQuits", v(&s.when_app_quits)),
-        ("newTabDismissed", v(&s.new_tab_dismissed)),
-    ]
 }
 
 /// Writes every setting.
 pub(super) fn save(tx: &Connection, s: &Settings) -> rusqlite::Result<()> {
-    for (key, value) in rows(s) {
+    for (key, value) in fields(s) {
         tx.execute(
             "INSERT INTO settings (key, value_json) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json",
@@ -238,16 +188,15 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<Settings> {
     let mut stmt = c.prepare("SELECT key, value_json FROM settings ORDER BY key")?;
     let rows: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     for (key, text) in rows {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-            eprintln!("settings: {key} does not read; its default stays");
-            continue;
-        };
-        let mut obj = serde_json::Map::new();
-        obj.insert("key".into(), serde_json::Value::String(key.clone()));
-        obj.insert("value".into(), value);
-        match serde_json::from_value::<SettingChange>(serde_json::Value::Object(obj)) {
-            Ok(change) => apply(&mut s, change),
-            Err(_) => {
+        let mut laid = fields(&s);
+        let value = serde_json::from_str(&text).ok().filter(|_| laid.contains_key(&key));
+        let read = value.and_then(|v: serde_json::Value| {
+            laid.insert(key.clone(), v);
+            serde_json::from_value(serde_json::Value::Object(laid)).ok()
+        });
+        match read {
+            Some(with) => s = with,
+            None => {
                 eprintln!("settings: {key} is not a setting this build knows, or its value does not read; ignored")
             }
         }
@@ -258,26 +207,17 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<Settings> {
 
 fn apply(s: &mut Settings, change: SettingChange) {
     match change {
-        SettingChange::Theme(v) => s.theme = v,
-        SettingChange::Scheme(v) => s.scheme = v,
-        SettingChange::TermFont(v) => s.term_font = v,
-        SettingChange::TermSize(v) => s.term_size = v,
-        SettingChange::CursorBlink(v) => s.cursor_blink = v,
         SettingChange::NewTabMenu(v) => s.new_tab_menu = v,
         SettingChange::NewTabDefault(v) => s.new_tab_default = v,
         SettingChange::SwitchToOpened(v) => s.switch_to_opened = v,
         SettingChange::CloseOnExit(v) => s.close_on_exit = v,
         SettingChange::AskBeforeClose(v) => s.ask_before_close = v,
-        SettingChange::CloseButton(v) => s.close_button = v,
-        SettingChange::OverlaySize(v) => s.overlay_size = v,
         SettingChange::BrowserPlace(v) => s.browser_place = v,
         SettingChange::BrowserHome(v) => s.browser_home = v.trim().into(),
         SettingChange::RoomMemberPlace(v) => s.room_member_place = v,
         SettingChange::RoomPauseAfter(v) => s.room_pause_after = v,
-        SettingChange::KeyPreset(v) => s.key_preset = v,
         SettingChange::WhenAppQuits(v) => s.when_app_quits = v,
         SettingChange::PluginIndex(v) => s.plugin_index = v,
-        SettingChange::PluginKeys(v) => s.plugin_keys = v,
         SettingChange::NewTabDismissed(v) => s.new_tab_dismissed = v,
     }
 }
@@ -313,22 +253,14 @@ fn dismissed_ok(ids: &[String]) -> Result<(), DomainError> {
 fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
     let invalid = |why: String| Err(DomainError::Invalid(why));
     match change {
-        SettingChange::TermSize(v) if !TERM_SIZES.contains(v) => {
-            invalid(format!("termSize is {} to {}", TERM_SIZES.start(), TERM_SIZES.end()))
-        }
-        SettingChange::TermFont(v) => name_ok(v).map(drop),
         SettingChange::BrowserHome(v) if v.len() > 2048 || v.chars().any(char::is_control) => {
             invalid("browserHome is one address of at most 2048 characters".into())
         }
         SettingChange::RoomPauseAfter(Some(v)) if !(1..=1000).contains(v) => {
             invalid("roomPauseAfter is 1 to 1000, or null".into())
         }
-        SettingChange::OverlaySize(v) if !OVERLAY_SIZES.contains(v) => {
-            invalid("overlaySize is 100, 90, 80, 70 or 60".into())
-        }
         SettingChange::NewTabMenu(entries) => menu_ok(entries, &|p| m.project(p).is_some()),
         SettingChange::PluginIndex(url) => plugin_index_ok(url),
-        SettingChange::PluginKeys(keys) => plugin_keys_ok(keys),
         SettingChange::NewTabDismissed(ids) => dismissed_ok(ids),
         SettingChange::NewTabDefault(id) => {
             if id != SHELL && !m.settings.new_tab_menu.iter().any(|e| &e.id == id) {
@@ -336,20 +268,13 @@ fn check(m: &Mem, change: &SettingChange) -> Result<(), DomainError> {
             }
             Ok(())
         }
-        SettingChange::TermSize(_)
-        | SettingChange::Theme(_)
-        | SettingChange::Scheme(_)
-        | SettingChange::CursorBlink(_)
-        | SettingChange::SwitchToOpened(_)
+        SettingChange::SwitchToOpened(_)
         | SettingChange::CloseOnExit(_)
         | SettingChange::AskBeforeClose(_)
-        | SettingChange::CloseButton(_)
-        | SettingChange::OverlaySize(_)
         | SettingChange::BrowserPlace(_)
         | SettingChange::BrowserHome(_)
         | SettingChange::RoomMemberPlace(_)
         | SettingChange::RoomPauseAfter(_)
-        | SettingChange::KeyPreset(_)
         | SettingChange::WhenAppQuits(_) => Ok(()),
     }
 }
@@ -362,7 +287,6 @@ impl SettingsStore for SqlDomains {
             check(&m, &change)?;
             let mut s = m.settings.clone();
             let change = match change {
-                SettingChange::TermFont(v) => SettingChange::TermFont(v.trim().to_string()),
                 SettingChange::NewTabMenu(entries) => SettingChange::NewTabMenu(
                     entries
                         .into_iter()
@@ -454,9 +378,8 @@ mod tests {
         let p = d.add(work.path().to_path_buf()).unwrap().id;
         let shell = |id: &str| entry(id, id, Launch::Shell, MenuScope::All);
         let bad = [
-            SettingChange::TermSize(7),
-            SettingChange::TermSize(33),
-            SettingChange::TermFont("  ".into()),
+            SettingChange::RoomPauseAfter(Some(0)),
+            SettingChange::RoomPauseAfter(Some(1001)),
             SettingChange::NewTabDefault("nowhere".into()),
             menu(vec![entry("a", "", Launch::Shell, MenuScope::All)]),
             menu(vec![entry("a", &"x".repeat(61), Launch::Shell, MenuScope::All)]),
@@ -477,8 +400,8 @@ mod tests {
         assert_eq!(d.snapshot(&crate::domain::AllRunning, &mut || 0).settings, before, "nothing changed");
 
         // The edges are accepted.
-        d.set(SettingChange::TermSize(8)).unwrap();
-        d.set(SettingChange::TermSize(32)).unwrap();
+        d.set(SettingChange::RoomPauseAfter(Some(1))).unwrap();
+        d.set(SettingChange::RoomPauseAfter(Some(1000))).unwrap();
         let here = entry("here", &"x".repeat(60), Launch::Shell, MenuScope::Project(p));
         d.set(menu(vec![entry(&"i".repeat(64), "Shell", Launch::Shell, MenuScope::All), here])).unwrap();
         d.set(SettingChange::NewTabDefault("here".into())).unwrap();
@@ -513,29 +436,31 @@ mod tests {
         let clock = Arc::new(FixedClock(std::sync::Mutex::new(Time(1_000))));
         let before = {
             let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
-            d.set(SettingChange::Theme(Theme::Sage)).unwrap();
-            d.set(SettingChange::TermSize(16)).unwrap();
+            d.set(SettingChange::PluginIndex("https://example.com/index".into())).unwrap();
             d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
             d.set(SettingChange::AskBeforeClose(agentloft_protocol::AskBeforeClose::Always)).unwrap();
-            d.set(SettingChange::CloseButton(CloseButton::Right)).unwrap();
             d.set(menu(vec![entry("vim", "Vim", Launch::Command { argv: vec!["vim".into()] }, MenuScope::All)]))
                 .unwrap();
             let s = d.set(SettingChange::NewTabDefault("vim".into())).unwrap();
             d.store()
                 .write(|tx| {
                     tx.execute("INSERT INTO settings (key, value_json) VALUES ('fromTheFuture', '1')", [])?;
+                    // What a client starts with, set here before clients kept their own.
+                    tx.execute("UPDATE settings SET value_json = '\"sage\"' WHERE key = 'theme'", [])?;
+                    tx.execute("UPDATE settings SET value_json = '16' WHERE key = 'termSize'", [])?;
                     tx.execute("UPDATE settings SET value_json = '\"loud\"' WHERE key = 'scheme'", [])
                 })
                 .unwrap();
-            s
+            Settings { theme: Theme::Sage, term_size: 16, ..s }
         };
         let d = SqlDomains::open(data.path(), clock).unwrap();
         let after = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
         assert_eq!(
             after,
-            Settings { scheme: Scheme::System, ..before },
+            Settings { scheme: Scheme::System, ..before.clone() },
             "an unreadable value falls back to its default"
         );
+        assert_eq!(before.plugin_index, "https://example.com/index");
     }
 
     /// A store saved before closeOnExit existed has no row for it, and the try-out stored it as a bool: both read as
@@ -548,7 +473,7 @@ mod tests {
             {
                 let d = SqlDomains::open(data.path(), clock.clone()).unwrap();
                 d.set(SettingChange::CloseOnExit(CloseOnExit::Never)).unwrap();
-                d.set(SettingChange::TermSize(16)).unwrap();
+                d.set(SettingChange::RoomPauseAfter(Some(16))).unwrap();
                 d.store()
                     .write(|tx| match old {
                         None => tx.execute("DELETE FROM settings WHERE key = 'closeOnExit'", []),
@@ -558,7 +483,7 @@ mod tests {
             }
             let d = SqlDomains::open(data.path(), clock).unwrap();
             let s = d.snapshot(&crate::domain::AllRunning, &mut || 0).settings.unwrap();
-            assert_eq!((s.close_on_exit, s.term_size), (CloseOnExit::Success, 16), "{old:?}");
+            assert_eq!((s.close_on_exit, s.room_pause_after), (CloseOnExit::Success, Some(16)), "{old:?}");
             assert_eq!(s.ask_before_close, agentloft_protocol::AskBeforeClose::WhenRunning, "a store from before it");
             assert_eq!(s.close_button, CloseButton::Left, "a store from before it");
         }

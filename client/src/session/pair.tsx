@@ -2,6 +2,7 @@
 // notice.
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { copyText, Icon, Notice } from '../ui/kit.tsx'
 import { redeem, takeSecret, type RedeemKind, type Redeemed } from './redeem.ts'
 import { saveCredential, type KeyStore } from './store.ts'
@@ -67,12 +68,12 @@ const FAILED: Record<RedeemKind, Record<Refused, [string, string]>> = {
   pair: {
     spent: [
       'This sign-in link has expired or was already used',
-      'Each link signs in one browser, once, within 2 minutes, so a copied link is no use to anyone else. Run aloft open again for a new one.',
+      'Each link signs in one browser, once, so a copied link is no use to anyone else. Make a new one where you got it, or run aloft open.',
     ],
-    missing: ['This sign-in link is incomplete', 'Open the whole link that aloft open printed, or run it again.'],
-    limited: ['Too many tries', 'Wait a minute, then run aloft open again.'],
-    refused: ['This sign-in link does not work', 'Run aloft open again for a new one.'],
-    unreachable: ['agentloft is not answering', 'Check that it is running on this computer, then run aloft open again.'],
+    missing: ['This sign-in link is incomplete', 'Open the whole link, with the part after #.'],
+    limited: ['Too many tries', 'Wait a minute, then open the link again.'],
+    refused: ['This sign-in link does not work', 'Make a new one where you got it, or run aloft open.'],
+    unreachable: ['agentloft is not answering', 'Check that it is running, then open the link again.'],
   },
   invite: {
     spent: ['This invite has expired or was already used', 'An invite lets one browser in, once. Ask the person who shared it for a new link.'],
@@ -95,8 +96,25 @@ export function LinkFailed({ kind, reason }: { kind: RedeemKind; reason: Refused
   )
 }
 
-/** The owner with no credential (or a refused one). */
+/** The owner with no credential, or with one that was removed. Elsewhere there is no terminal of this computer to send
+ * them to: the link comes from the daemon's own. */
 export function SignIn() {
+  if (location.hostname !== 'localhost')
+    return (
+      <Page>
+        <h1>Not allowed</h1>
+        <p>
+          This {appWindow ? 'app' : 'browser'} may not connect to the daemon here, or was removed from it. To let it in, {appWindow ? 'connect with' : 'open'} a new link. Run this on
+          the daemon’s computer.
+        </p>
+        <Command text="aloft link" />
+        {appWindow?.appPage ? (
+          <button type="button" className="al-primary" onClick={() => void appWindow!.appPage!('connect')}>
+            Connect with a link…
+          </button>
+        ) : null}
+      </Page>
+    )
   return (
     <Page>
       <h1>Sign in to agentloft</h1>

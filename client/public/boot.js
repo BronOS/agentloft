@@ -1,6 +1,6 @@
 // Runs before the stylesheets paint: puts the last theme and scheme this browser used on <html>, so the first frame
 // is already in the right colours. A classic script with no imports (CSP: scripts from files only). The app rewrites
-// these keys whenever the owner's settings (or, for a guest, this browser's own choice) change.
+// these keys whenever this client's look changes.
 ;(function () {
   var root = document.documentElement
   try {

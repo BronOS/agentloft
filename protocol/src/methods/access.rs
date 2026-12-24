@@ -41,6 +41,10 @@ pub struct DeviceInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paired_at: Option<String>,
+    /// Let in from elsewhere, or by a link made for another client, and not yet seen by the owner's other clients:
+    /// each of their windows says so, until `access.deviceSeen`.
+    #[serde(default)]
+    pub announced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -175,10 +179,29 @@ impl Method for AccessRemoveDevice {
     }
 }
 
+pub struct AccessDeviceSeen;
+
+impl Method for AccessDeviceSeen {
+    const NAME: &'static str = "access.deviceSeen";
+    const DOC: &'static str =
+        "The person saw that a client was let in: no window says so any more. Not for that client itself.";
+    const CAPABILITY: Capability = Capability::AccessNarrow;
+    type Params = AccessRemoveDeviceParams;
+    type Result = Empty;
+    fn target(_: &AccessRemoveDeviceParams) -> Target {
+        Target::None
+    }
+}
+
 // ---- access.pairLink --------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AccessPairLinkParams {
+    /// For another client (a browser or an app somewhere else): the link starts as links for others do and is good for
+    /// 10 minutes. Without it, for a browser on this computer: `http://localhost`, 2 minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client: Option<bool>,
     /// From a desktop window signed in by a ticket: the one-time approval for `pair` (`access.approve`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -190,6 +213,10 @@ pub struct AccessPairLinkParams {
 pub struct AccessPairLinkResult {
     /// The one-time sign-in link, with the secret in its fragment.
     pub link: String,
+    /// The link as a QR code, for another client: a string per row, `1` a dark square. No quiet zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub qr: Option<Vec<String>>,
     /// RFC 3339.
     pub expires_at: String,
 }
@@ -198,7 +225,8 @@ pub struct AccessPairLink;
 
 impl Method for AccessPairLink {
     const NAME: &'static str = "access.pairLink";
-    const DOC: &'static str = "A one-time link that signs a browser on this machine in as the owner (`aloft open`).";
+    const DOC: &'static str =
+        "A one-time link that signs a browser or an app in as the owner (`aloft open`, `aloft link`).";
     const CAPABILITY: Capability = Capability::AccessWiden;
     type Params = AccessPairLinkParams;
     type Result = AccessPairLinkResult;
@@ -266,6 +294,8 @@ pub enum Approve {
     },
     /// Letting a project's pages show files from this folder outside it.
     BrowserFolder { project: ProjectId, folder: String },
+    /// Changing the daemon's network settings from `was` to exactly `settings`: none once somebody changed them between.
+    Network { was: super::NetworkSettings, settings: super::NetworkSettings },
     /// Letting a project's guests see a plugin.
     Visibility { plugin: crate::plugin::PluginId, project: ProjectId },
 }

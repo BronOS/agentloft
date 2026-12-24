@@ -25,7 +25,7 @@ let home: { check: () => void }
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: [BUNDLED] })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const fresh = await freshProject(daemon, owner, 'harbor', 1)
   project = fresh.project
   shell = fresh.tabs[0]!

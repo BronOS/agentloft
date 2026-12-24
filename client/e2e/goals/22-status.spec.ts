@@ -21,7 +21,7 @@ test.beforeAll(async () => {
   // A run that never reports is told apart from one still starting after this long.
   daemon = await pluginDaemon({ noStatusMs: 2_000 })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   seedHome(daemon.home, `${daemon.home}/harbor`)
   home = untouched(daemon.home, [`${daemon.home}/harbor`])

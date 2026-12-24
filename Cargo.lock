@@ -34,11 +34,15 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "futures-util",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
  "libc",
  "notify",
  "parking_lot",
  "portable-pty",
  "proptest",
+ "qrcode",
  "rand 0.9.5",
  "regex-syntax",
  "reqwest",
@@ -49,10 +53,12 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shell-words",
+ "socket2",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml_edit",
+ "tower-service",
  "ttf-parser",
  "unicode-width",
  "vt100",
@@ -998,6 +1004,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b2eeee38fef3aa9b4cc5f1beea8a2444fc00e7377cafae396de3f5c2065e24"
+dependencies = [
+ "libc",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1475,6 +1491,12 @@ dependencies = [
  "tempfile",
  "unarray",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quick-error"

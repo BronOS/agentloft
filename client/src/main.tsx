@@ -9,13 +9,14 @@ import { App } from './App.tsx'
 import { routePath, startRoute } from './session/routes.ts'
 import { LinkFailed, Redeeming, redeemLink } from './session/pair.tsx'
 import { Session } from './session/session.ts'
+import { tellApp } from './session/tellApp.ts'
 import { resetRouter } from './router.ts'
-import { bridge } from '@agentloft/sdk/bridge.ts'
+import { appWindow, bridge, remoteWindow } from '@agentloft/sdk/bridge.ts'
 import { guardFrameFocus, pressedIn } from './plugins/frameFocus.ts'
 
 const root = createRoot(document.getElementById('app')!)
 
-const app = bridge
+const app = appWindow
 
 // On macOS the app hides the system's title bar: the page's top rows take its place (app.css, main/bar.css), leaving
 // the window buttons room except in full screen, where they hide.
@@ -39,10 +40,11 @@ function start(role: 'owner' | 'guest'): void {
     keys: localStorage,
     flags: sessionStorage,
     reload: () => location.reload(),
-    // In the desktop app: a one-time window ticket from the app for each connection, never a stored key.
-    ...(app ? { credential: () => app.ticket() } : {}),
+    // On this computer, in the desktop app: a one-time window ticket from the app for each connection, never a stored key.
+    ...(bridge ? { credential: () => bridge!.ticket() } : {}),
   })
   session.start()
+  if (remoteWindow && role === 'owner') tellApp(session, remoteWindow)
   root.render(
     <StrictMode>
       <App session={session} />
@@ -51,7 +53,7 @@ function start(role: 'owner' | 'guest'): void {
 }
 
 async function boot(): Promise<void> {
-  if (app) return start('owner')
+  if (bridge) return start('owner')
   const route = startRoute(location.pathname, localStorage)
   if (route.page === 'open' || route.page === 'join') {
     const kind = route.page === 'open' ? 'pair' : 'invite'
@@ -59,6 +61,7 @@ async function boot(): Promise<void> {
     root.render(<Redeeming />)
     const result = await pending
     if (!result.ok) {
+      void remoteWindow?.report({ kind: 'linkFailed', reason: result.reason }).catch(() => {})
       root.render(<LinkFailed kind={kind} reason={result.reason} />)
       // A new link opened in this tab changes only the fragment, which loads nothing: start over with it.
       addEventListener('hashchange', () => location.reload(), { once: true })

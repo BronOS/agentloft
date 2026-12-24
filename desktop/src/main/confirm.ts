@@ -2,7 +2,7 @@
 // the safe answer, and a dialog that is closed, fails or never answers counts as that answer.
 
 import type { BrowserWindow, Dialog, MessageBoxOptions } from 'electron'
-import type { Approve, Permission, Staged } from '@agentloft/sdk/protocol.gen.ts'
+import type { Approve, NetworkSettings, Permission, Staged } from '@agentloft/sdk/protocol.gen.ts'
 
 /** A name the page or the daemon gave, made safe for a system dialog: one line, no control, bidi or zero-width
  * characters, at most 64 characters. */
@@ -32,7 +32,7 @@ export function permissionLine(p: Permission): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
 }
 
-function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browserFolder' }>, seen: PluginSeen): { message: string; detail: string } | null {
+function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browserFolder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
   if (what.kind === 'install') {
     const st = seen.staged
     // The approval binds to the manifest the daemon staged: a page naming another one gets nothing asked.
@@ -93,17 +93,39 @@ export interface ProjectSeen {
 /** The most tabs one invite dialog lists; an invite for more asks for every tab instead. */
 export const MAX_LISTED = 8
 
+/** The most characters of a value the network dialog shows: a longer one could hide its end, so it is not asked. */
+const MAX_VALUE = 300
+
+const sameNetwork = (a: NetworkSettings, b: NetworkSettings): boolean => a.listen === b.listen && a.port === b.port && a.allow === b.allow && a.publicUrl === b.publicUrl
+
+/** Each value that changes, before and after: what main read from the daemon, and what the approval covers. */
+function networkWords(now: NetworkSettings, next: NetworkSettings): { message: string; detail: string } | null {
+  const rows: [string, string, string][] = [
+    ['Listen address', now.listen, next.listen],
+    ['Port', String(now.port), String(next.port)],
+    ['Allowed IPs', now.allow || 'any', next.allow || 'any'],
+    ['Public URL', now.publicUrl || 'none', next.publicUrl || 'none'],
+  ]
+  const changed = rows.filter(([, a, b]) => a !== b)
+  if (!changed.length || changed.some(([, , b]) => b.length > MAX_VALUE)) return null
+  return {
+    message: 'Change the daemon’s network settings?',
+    detail: `${changed.map(([what, a, b]) => `${what}: ${clean(a, '?', MAX_VALUE)} → ${clean(b, '?', MAX_VALUE)}`).join('\n')}\nAllow it only if you just saved them in Settings.`,
+  }
+}
+
 const WITHIN = { hour: 'within an hour', day: 'within a day', week: 'within a week' } as const
 
 /** The words of the widening dialog, from main's own model: which project, which tabs, how long the link works. Null
  * when the project, or one of its tabs, is not one main knows: nothing is asked about it. */
-export function widenWords(what: Approve, project: ProjectSeen | null, plugin: PluginSeen | null = null): { message: string; detail: string } | null {
+export function widenWords(what: Approve, project: ProjectSeen | null, plugin: PluginSeen | null = null, network: NetworkSettings | null = null): { message: string; detail: string } | null {
+  if (what.kind === 'network') return network && sameNetwork(network, what.was) ? networkWords(network, what.settings) : null
   if (what.kind === 'pair') {
     return {
-      message: 'Allow agentloft to pair a new device?',
+      message: 'Allow a new client to connect?',
       detail:
-        'A sign-in link for another device will be created. That device gets full access to your projects and ' +
-        'terminals. Allow it only if you just chose “Pair a device”.',
+        'A one-time link will be made for another browser or app. It can then do everything you can here: open your ' +
+        'projects, and type in your terminals. Allow it only if you just chose “Allow a client”.',
     }
   }
   if (what.kind === 'browserFolder') {
@@ -181,8 +203,9 @@ export function confirmWiden(
   project: ProjectSeen | null,
   mac: boolean,
   plugin: PluginSeen | null = null,
+  network: NetworkSettings | null = null,
 ): Promise<boolean> {
-  const words = widenWords(what, project, plugin)
+  const words = widenWords(what, project, plugin, network)
   if (!words) return Promise.resolve(false)
   return ask(dialog, w, { ...words, yes: 'Allow', no: 'Don’t Allow' }, mac)
 }

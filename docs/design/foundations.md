@@ -56,14 +56,18 @@ any process a plugin runs through the daemon's process API, counted against that
 
 **Connections:** one WebSocket per client view, carrying JSON messages and binary terminal frames (§6). Local clients
 authenticate with a per-user token file readable only by the owner (the desktop app reads it; a local browser pairs
-through `aloft open`, which prints a one-time link); remote clients through sign-in, devices and guest invites, all
+through `aloft open`, which prints a one-time link); clients elsewhere by a one-time link or a guest's invite, all
 principals of the same permission layer (§2). There is no mode without sign-in and no anonymous caller (ADR 0012).
 
-**Remote:** the desktop's server picker connects to another machine's daemon (built-in SSH tunnel or a direct link)
-and opens its projects in windows like local ones. The picker carries v1's eight remote-server rules and the guest
-certificate pin (ADR 0013). There is no "server mode" and no headless flag: a server is a daemon with no desktop
-attached, and each rule that differed in v1 keys on something principled (ADR 0010): who the caller is (§2), the
-install-time secrets setting, and the connected clients.
+**Elsewhere (ADRs 0046 to 0048):** the owner sets the listen address, port, allowed IPs and public URL. The daemon
+speaks plain HTTP, `localhost` is always served, and what stands in front is the owner's. The front door lets in its own
+origins only and tells *here* from *elsewhere*. The desktop app keeps a list of daemons and has windows on several at
+once, each with its own storage and, on another computer's daemon, a smaller bridge. Connecting through SSH and
+installing a daemon on a server come later in Step 3.6. There is no "server mode" and no headless flag: a server is a
+daemon with no desktop attached, and each rule that differed in v1 keys on something principled (ADR 0010): who the
+caller is (§2), the install-time secrets setting, and the connected clients.
+
+**Whose setting (ADR 0047):** how agentloft looks and which keys it takes belong to the client; the rest to the daemon.
 
 **Lifecycle (ADRs 0006, 0023):** the daemon outlives the UI. Closing windows never stops anything. A setting, "When
 the app quits", is either *keep sessions running* (default: terminals and agents go on, the next launch reconnects) or
@@ -91,7 +95,7 @@ visible, since running agents use memory and tokens after a "quit".
 ## 2. The permission layer
 
 **Principals.** The daemon decides who a caller is from the connection it authenticated:
-- **Owner device:** the local token file, or a paired remote device. One device is *trusted* (the local one at
+- **Owner device** (a *client* in the interface): the local token file, or a browser or app let in by a one-time link. One device is *trusted* (the local one at
   install).
 - **Guest:** invited into one project, read or write, with the plugins shown to them.
 - **Plugin:** a plugin's host, known by the pipes the daemon made for it, with no token (ADR 0024): id, the project
@@ -115,8 +119,9 @@ one-time link). No caller is anonymous.
 
 **Capabilities** are named rights with an optional target: `terminal.write(tab)`, `layout.edit(project)`,
 `secrets(plugin)`, `access.widen`, `plugin.install`, and so on. Grant rules:
-- **Owner:** everything, but `access.widen` (new devices, sign-in modes, binding beyond loopback, widening a guest)
-  only from the trusted device; other owner devices may only narrow (revoke, disconnect). A desktop window signs in
+- **Owner:** everything, but `access.widen` (new clients, network settings, widening a guest) only from the
+  trusted device; other owner devices may only narrow (remove, reset to localhost). That guards against mistakes: a
+  client that may open a terminal is the owner (ADR 0047). A desktop window signs in
   as the trusted device but widens only after the system's own dialog in the app (ADR 0023); the same dialog stands
   before approving a plugin's install, saving a setting that grants, and making a plugin visible to guests (ADRs
   0027, 0030, 0031). Approvals (links, trash,

@@ -2,7 +2,7 @@
 
 Status: accepted (2026-12-15, open questions round). The desktop is Electron since ADR 0022: the web view rules below
 hold for its `WebContentsView`s, with no preload or bridge in place of "no Tauri IPC". Amended by ADRs 0041 (no port
-proxy before Step 3.6), 0042 (a `<webview>`) and 0043 (files, and folders outside the project).
+proxy before Step 3.6), 0042 (a `<webview>`), 0046 (no pinned certificate) and 0043 (files, and folders outside the project).
 
 ## Context
 ADR 0002 makes the daemon proxy local files and ports. The proxy reaches the daemon host's own services, so who may

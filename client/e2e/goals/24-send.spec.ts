@@ -45,7 +45,7 @@ let home: { check: () => void }
 test.beforeAll(async () => {
   daemon = await pluginDaemon({ bundledRoots: BUNDLED_ROOTS })
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   await owner.call('settings.set', { key: 'closeOnExit', value: 'never' })
   const fresh = await freshProject(daemon, owner, 'harbor', 1)
   project = fresh.project

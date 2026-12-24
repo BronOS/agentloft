@@ -45,7 +45,7 @@ mod tests {
         };
         let never = json!({"key": "roomPauseAfter", "value": null});
         assert_eq!(set(Identity::LocalShell, never.clone()), Err(ErrorCode::Refused));
-        assert_eq!(set(Identity::LocalShell, json!({"key": "cursorBlink", "value": false})), Ok(()));
+        assert_eq!(set(Identity::LocalShell, json!({"key": "switchToOpened", "value": false})), Ok(()));
         assert_eq!(set(crate::state::owner(), never), Ok(()));
     }
 

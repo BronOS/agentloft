@@ -4,6 +4,7 @@
 
 import type { AgentInfo, Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type ReactNode } from 'react'
+import { newId } from '../ui/id.ts'
 import { useApp, why } from '../context.ts'
 import { useAgents } from '../main/agents.ts'
 import { navigate } from '../router.ts'
@@ -61,7 +62,7 @@ export function StartDialog({
     }
     if (keep && model.settings) {
       const label = [a.label, a.models.find((m) => m.id === modelId && m.id !== DEFAULT)?.label].filter(Boolean).join(' · ')
-      const entry: MenuEntry = { id: crypto.randomUUID(), label, launch, scope: 'all', place: 'tab' }
+      const entry: MenuEntry = { id: newId(), label, launch, scope: 'all', place: 'tab' }
       session.call('settings.set', { key: 'newTabMenu', value: [...model.settings.newTabMenu, entry] }).then(
         () => toast(`Added “${label}” to the New tab menu`),
         (e: unknown) => toast(`Not added to the New tab menu: ${why(e)}`, { error: true }),

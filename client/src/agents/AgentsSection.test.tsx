@@ -9,6 +9,10 @@ import { currentRoute } from '../router.ts'
 // The desktop app's bridge, when a test sets one: null is a browser. The toasts shown, as words.
 const app = vi.hoisted(() => ({ bridge: null as Partial<Bridge> | null, toasts: [] as { text: string; error: boolean }[] }))
 vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  get appWindow() {
+    return app.bridge
+  },
+  remoteWindow: null,
   get bridge() {
     return app.bridge
   },

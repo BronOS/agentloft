@@ -5,7 +5,7 @@ use crate::ports::CreateTab as _;
 
 use std::sync::{Arc, Barrier, Mutex};
 
-use agentloft_protocol::{ProjectColor, ProjectId, SettingChange, Target, Theme};
+use agentloft_protocol::{ProjectColor, ProjectId, SettingChange, Target};
 use serde_json::{Value, json};
 
 use super::*;
@@ -110,7 +110,7 @@ fn grant_and_resolve_never_query_sqlite() {
     })
     .unwrap();
     let g = d.redeem_invite(&[1; 32], Time(1_000_000), [2; 32]).unwrap();
-    let dev = d.add_device("Phone", [3; 32], false).unwrap();
+    let dev = d.add_device("Phone", [3; 32], false, false).unwrap();
     let who = [
         Identity::LocalShell,
         Identity::Owner { device: DeviceId::local() },
@@ -151,8 +151,8 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
         d.update_terminal(t, TerminalChange { title: Some("x".into()) }).map(drop),
         d.remove_terminal(t),
         d.delete_terminal(t),
-        d.set(SettingChange::Theme(Theme::Sage)).map(drop),
-        d.add_device("Phone", [3; 32], false).map(drop),
+        d.set(SettingChange::SwitchToOpened(false)).map(drop),
+        d.add_device("Phone", [3; 32], false, false).map(drop),
         d.create_invite(NewInvite {
             project: p.clone(),
             name: "Ann".into(),
@@ -180,7 +180,7 @@ fn a_failed_commit_changes_neither_memory_nor_clients() {
     d.store().fail_commits(false);
     d.retire(&p).unwrap();
     d.remove(&p).expect("removed on the second try");
-    d.set(SettingChange::Theme(Theme::Sage)).unwrap();
+    d.set(SettingChange::SwitchToOpened(false)).unwrap();
     assert_eq!(events(&o).len(), before.1 + 3, "project.removed, access.changed, then the setting");
 }
 
@@ -266,8 +266,8 @@ async fn every_domain_survives_a_reopen() {
             crate::router::Answer::Later { future, .. } => future.await.0.unwrap(),
             crate::router::Answer::Now(out) => out.unwrap(),
         };
-        call("settings.set", json!({ "key": "theme", "value": "sage" }));
-        call("settings.set", json!({ "key": "termSize", "value": 15 }));
+        call("settings.set", json!({ "key": "switchToOpened", "value": false }));
+        call("settings.set", json!({ "key": "browserHome", "value": "https://example.com" }));
         call(
             "settings.set",
             json!({ "key": "newTabMenu", "value": [
@@ -290,8 +290,8 @@ async fn every_domain_survives_a_reopen() {
         d.update_terminal(t3, TerminalChange { title: Some("Logs".into()) }).unwrap();
         d.set_program_title(t1, "vim".into());
 
-        let phone = d.add_device("Phone", [10; 32], false).unwrap();
-        let gone_device = d.add_device("Old laptop", [11; 32], false).unwrap();
+        let phone = d.add_device("Phone", [10; 32], false, false).unwrap();
+        let gone_device = d.add_device("Old laptop", [11; 32], false, false).unwrap();
         d.end(&Ending::Device(gone_device.id), &mut |_| {}).unwrap();
         let invite = |hash, scope| NewInvite {
             project: a.clone(),
@@ -353,7 +353,7 @@ fn an_invite_s_maker_is_kept_across_a_restart() {
     let (phone, guest) = {
         let d = SqlDomains::open(data.path(), clock()).unwrap();
         let p = d.add(work.path().to_path_buf()).unwrap();
-        let phone = Identity::Owner { device: d.add_device("Phone", [9; 32], false).unwrap().id };
+        let phone = Identity::Owner { device: d.add_device("Phone", [9; 32], false, false).unwrap().id };
         let invite = |hash| NewInvite {
             project: p.id.clone(),
             name: "Ann".into(),

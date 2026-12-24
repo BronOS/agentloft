@@ -29,7 +29,7 @@ let zone: number
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
-  await ctrlKeysEverywhere(owner)
+  ctrlKeysEverywhere(daemon)
   const p = await freshProject(daemon, owner, 'harbor', 1)
   project = p.project
   t1 = p.tabs[0]!

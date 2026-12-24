@@ -24,6 +24,87 @@ export type InviteId = string;
 
 export type Empty = Record<symbol, never>;
 
+export type NetworkSettings = { 
+/**
+ * An IP address of this computer: `127.0.0.1` is this computer only, `0.0.0.0` all of its addresses. One it does
+ * not have now is waited for. `localhost` is always served besides.
+ */
+listen: string, port: number, 
+/**
+ * The callers let in, comma separated: addresses and ranges (`10.0.0.0/8`). Empty lets in any. This computer
+ * always is.
+ */
+allow: string, 
+/**
+ * What links start with, and the name let in: `https://example.com`. Empty is none.
+ */
+publicUrl: string, };
+
+export type NetworkField = "listen" | "port" | "allow" | "publicUrl";
+
+export type NetworkProblem = { field: NetworkField, message: string, };
+
+export type NetworkState = { "kind": "listening" } | { "kind": "waiting" } | { "kind": "failed", why: string, };
+
+export type NetworkAddress = { ip: string, 
+/**
+ * The network interface's name.
+ */
+name: string, };
+
+export type NetworkInfo = { 
+/**
+ * This computer's name.
+ */
+computer: string, settings: NetworkSettings, state: NetworkState, 
+/**
+ * This computer's addresses now, loopback left out.
+ */
+addresses: Array<NetworkAddress>, 
+/**
+ * What links for others start with.
+ */
+links: string, 
+/**
+ * The port comes from the daemon's command line, so it cannot be changed here.
+ */
+portFixed: boolean, 
+/**
+ * When somebody last came from elsewhere since the daemon started, RFC 3339.
+ */
+lastElsewhere?: string, };
+
+export type NetworkCheckParams = { settings: NetworkSettings, };
+
+export type NetworkCheckResult = { 
+/**
+ * Empty when the settings can be saved.
+ */
+problems: Array<NetworkProblem>, 
+/**
+ * The settings as they would be kept; as sent when there are problems.
+ */
+settings: NetworkSettings, 
+/**
+ * The command that makes this change in a terminal on the daemon's computer; `null` when nothing changes or there
+ * are problems.
+ */
+command: string | null, };
+
+export type NetworkSetParams = { settings: NetworkSettings, 
+/**
+ * From a desktop window signed in by a ticket: the one-time approval for exactly these settings (`access.approve`).
+ */
+approval?: string, };
+
+export type NetworkTestKind = "works" | "renamed" | "noUpgrade" | "anotherServer" | "certificate" | "unreachable";
+
+export type NetworkTestResult = { kind: NetworkTestKind, 
+/**
+ * What happened, for the person.
+ */
+message: string, };
+
 export type PingParams = Record<symbol, never>;
 
 export type PingResult = { protocol: number, };
@@ -347,7 +428,7 @@ pluginKeys: Array<PluginKey>,
  */
 newTabDismissed: Array<string>, };
 
-export type SettingChange = { "key": "theme", "value": Theme } | { "key": "scheme", "value": Scheme } | { "key": "termFont", "value": string } | { "key": "termSize", "value": number } | { "key": "cursorBlink", "value": boolean } | { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "closeButton", "value": CloseButton } | { "key": "overlaySize", "value": number } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomMemberPlace", "value": RoomMemberPlace } | { "key": "roomPauseAfter", "value": number | null } | { "key": "keyPreset", "value": KeyPreset } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "pluginKeys", "value": Array<PluginKey> } | { "key": "newTabDismissed", "value": Array<string> };
+export type SettingChange = { "key": "newTabMenu", "value": Array<MenuEntry> } | { "key": "newTabDefault", "value": string } | { "key": "switchToOpened", "value": boolean } | { "key": "closeOnExit", "value": CloseOnExit } | { "key": "askBeforeClose", "value": AskBeforeClose } | { "key": "browserPlace", "value": PagePlace } | { "key": "browserHome", "value": string } | { "key": "roomMemberPlace", "value": RoomMemberPlace } | { "key": "roomPauseAfter", "value": number | null } | { "key": "whenAppQuits", "value": WhenAppQuits } | { "key": "pluginIndex", "value": string } | { "key": "newTabDismissed", "value": Array<string> };
 
 export type ScopeKind = "all" | "only";
 
@@ -361,7 +442,12 @@ lastSeen: string | null,
 /**
  * When it was paired, RFC 3339, for the list to show as the browser counts days. The daemon always sends it.
  */
-pairedAt?: string, };
+pairedAt?: string, 
+/**
+ * Let in from elsewhere, or by a link made for another client, and not yet seen by the owner's other clients:
+ * each of their windows says so, until `access.deviceSeen`.
+ */
+announced: boolean, };
 
 export type GuestInfo = { id: GuestId, name: string, project: ProjectId, scope: ScopeKind, 
 /**
@@ -414,6 +500,11 @@ export type AccessRemoveDeviceParams = { device: DeviceId, };
 
 export type AccessPairLinkParams = { 
 /**
+ * For another client (a browser or an app somewhere else): the link starts as links for others do and is good for
+ * 10 minutes. Without it, for a browser on this computer: `http://localhost`, 2 minutes.
+ */
+client?: boolean, 
+/**
  * From a desktop window signed in by a ticket: the one-time approval for `pair` (`access.approve`).
  */
 approval?: string, };
@@ -423,6 +514,10 @@ export type AccessPairLinkResult = {
  * The one-time sign-in link, with the secret in its fragment.
  */
 link: string, 
+/**
+ * The link as a QR code, for another client: a string per row, `1` a dark square. No quiet zone.
+ */
+qr?: Array<string>, 
 /**
  * RFC 3339.
  */
@@ -434,7 +529,7 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -623,7 +718,7 @@ export type PageLoad = { "kind": "blank" } | { "kind": "url", url: string,
 /**
  * The site refuses to be shown inside another page: only a `<webview>` can.
  */
-refusesFraming: boolean, } | { "kind": "askFolder", folder: string, } | { "kind": "refused", reason: string, };
+refusesFraming: boolean, } | { "kind": "askFolder", folder: string, } | { "kind": "refused", reason: string, } | { "kind": "notFromElsewhere" };
 
 export type BrowserOpenParams = { project: ProjectId, 
 /**
@@ -1718,7 +1813,13 @@ typed?: string, } & ({ "terminal": TerminalId } | { "newTab": { agent: string, m
 
 export type SendTarget = { "terminal": TerminalId } | { "newTab": { agent: string, model?: string, } };
 
-export type ViewAttachParams = { placement: PlacementId, };
+export type ViewLook = { theme: Theme, scheme: Scheme, };
+
+export type ViewAttachParams = { placement: PlacementId, 
+/**
+ * This client's look, so the page's first paint has it.
+ */
+look?: ViewLook, };
 
 export type ViewAttachResult = { instance: InstanceId, url: string, nonce: string, 
 /**
@@ -2565,6 +2666,16 @@ export type Methods = {
   "client.appearance": { params: ClientAppearanceParams; result: Empty };
   /** Change one setting; answers every setting. Requires `settings.edit`. */
   "settings.set": { params: SettingChange; result: Settings };
+  /** The daemon's network settings, and what it listens on now. Requires `settings.read`. */
+  "network.get": { params: Empty; result: NetworkInfo };
+  /** Whether network settings can be saved, and the command that saves them. Requires `settings.read`. */
+  "network.check": { params: NetworkCheckParams; result: NetworkCheckResult };
+  /** Change where the daemon listens, who may call it and how links start, at once. Requires `access.widen`. */
+  "network.set": { params: NetworkSetParams; result: NetworkInfo };
+  /** Listen on localhost only and drop the public URL: every connection from elsewhere ends, a caller's own too. Requires `access.narrow`. */
+  "network.reset": { params: Empty; result: NetworkInfo };
+  /** Whether this daemon is reached through its public URL, tried from here. Requires `settings.edit`. */
+  "network.test": { params: Empty; result: NetworkTestResult };
   /** Invite a guest who can watch one project's tabs: a one-time link that expires. Requires `access.invite`. */
   "access.invite": { params: AccessInviteParams; result: AccessInviteResult };
   /** Revoke an invite not yet used; guests it already made stay. Requires `access.narrow`. */
@@ -2573,7 +2684,9 @@ export type Methods = {
   "access.removeGuest": { params: AccessRemoveGuestParams; result: Empty };
   /** Remove a paired device: its windows are closed at once. This computer cannot be removed. Requires `access.narrow`. */
   "access.removeDevice": { params: AccessRemoveDeviceParams; result: Empty };
-  /** A one-time link that signs a browser on this machine in as the owner (`aloft open`). Requires `access.widen`. */
+  /** The person saw that a client was let in: no window says so any more. Not for that client itself. Requires `access.narrow`. */
+  "access.deviceSeen": { params: AccessRemoveDeviceParams; result: Empty };
+  /** A one-time link that signs a browser or an app in as the owner (`aloft open`, `aloft link`). Requires `access.widen`. */
   "access.pairLink": { params: AccessPairLinkParams; result: AccessPairLinkResult };
   /** A one-time ticket that signs one desktop window in as this device, for the app's own connection. Requires `access.widen`. */
   "access.windowTicket": { params: Empty; result: AccessWindowTicketResult };
@@ -2916,6 +3029,8 @@ export type Events = {
   "terminal.size": TerminalSizeData;
   /** A setting changed; carries every setting. Requires `settings.read`. */
   "settings.changed": Settings;
+  /** The network settings, or what the daemon listens on, changed. Requires `settings.read`. */
+  "network.changed": NetworkInfo;
   /** Devices, guests or invites changed, or one came online or went offline. Requires `access.read`. */
   "access.changed": AccessInfo;
   /** A frame's button was pressed, or its program ended: sent to whoever set it or opened it. Requires `frame.edit`. */

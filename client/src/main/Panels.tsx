@@ -180,7 +180,7 @@ export function Panels(): ReactNode {
 }
 
 function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
-  const { session, model, look } = useApp()
+  const { session, look } = useApp()
   const { project, actions, view } = useWin()
   const [pick, setPick] = useState<string | null>(null)
   // The program whose tab's menu is open, and where.
@@ -273,7 +273,6 @@ function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at
                 tab={sel.tab}
                 owner
                 look={look}
-                settings={model.settings}
                 folder={project?.folder ?? null}
                 active
                 onClose={(t) => actions.close([t.terminal])}

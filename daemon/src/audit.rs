@@ -27,7 +27,7 @@ use agentloft_protocol::{Approve, Capability, DeviceId, GuestId, InviteId, Plugi
 
 use crate::access::Identity;
 use crate::auth::Transport;
-use crate::auth::front_door::Bucket;
+use crate::auth::front_door::{Bucket, Place};
 use crate::router::ConnectionId;
 
 /// The daemon's log, installed once at start (`lib::run`). Before that, and in tests that install none, lines go to
@@ -116,7 +116,8 @@ pub fn not_found(connection: ConnectionId, who: &Identity, method: &str, target:
 /// A `hello` whose credential named no one. Rate-limited with every other caller that has no connection yet.
 pub fn hello_failed(transport: Transport) {
     let transport = match transport {
-        Transport::Tcp => "tcp",
+        Transport::Tcp(Place::Here) => "tcp",
+        Transport::Tcp(Place::Elsewhere) => "tcp, from elsewhere",
         Transport::Socket => "socket",
     };
     limited(Source::Unconnected, "hello-refused", object([("transport", transport.into())]));
@@ -189,6 +190,10 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("project".into(), project.0.clone().into());
             fields.insert("folder".into(), folder.clone().into())
         }
+        Approve::Network { settings, .. } => {
+            fields.insert("what".into(), "network".into());
+            fields.insert("settings".into(), serde_json::to_value(settings).unwrap_or_default())
+        }
         Approve::Visibility { plugin, project } => {
             fields.insert("what".into(), "visibility".into());
             fields.insert("plugin".into(), plugin.0.clone().into());
@@ -196,6 +201,12 @@ pub fn approved(by: &Identity, what: &Approve) {
         }
     };
     always("approved", fields);
+}
+
+/// The network settings are now these.
+pub fn network(by: &Identity, settings: &agentloft_protocol::NetworkSettings) {
+    let settings = serde_json::to_value(settings).unwrap_or_default();
+    always("network", object([("by", name(by).into()), ("settings", settings)]));
 }
 
 /// A window's widening call spent its approval for `method`. A refused one is a `refused` line, as every refusal.
