@@ -350,19 +350,30 @@ pub fn written(os: Os, dirs: &Dirs) -> Option<String> {
     (state(&path) == Ok(FileState::Ours)).then(|| std::fs::read_to_string(&path).ok()).flatten()
 }
 
-/// Linux: whether the user's service manager answers at all, before anything is stopped for it.
-pub fn answers(m: &dyn Manager) -> Result<(), String> {
-    ok(m.run(SYSTEMCTL, &["--user", "daemon-reload"]), "systemctl daemon-reload").map(|_| ())
+/// Whether the user's service manager answers at all, before anything is stopped for it.
+pub fn answers(os: Os, m: &dyn Manager) -> Result<(), String> {
+    match os {
+        Os::Mac => ok(m.run(LAUNCHCTL, &["print", &format!("gui/{}", my_uid())]), "launchctl print"),
+        Os::Linux => ok(m.run(SYSTEMCTL, &["--user", "daemon-reload"]), "systemctl daemon-reload"),
+    }
+    .map(|_| ())
 }
 
-/// Linux: whether systemd has given up starting the service.
-pub fn gave_up(m: &dyn Manager) -> bool {
+/// Whether systemd has given up starting the service. launchd never does.
+pub fn gave_up(os: Os, m: &dyn Manager) -> bool {
+    if os == Os::Mac {
+        return false;
+    }
     m.run(SYSTEMCTL, &["--user", "is-failed", UNIT])
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "failed")
 }
 
-/// Linux: the service as it was before an update that did not start: its file, and its daemon.
-pub fn put_back(dirs: &Dirs, before: &str, m: &dyn Manager) -> Result<(), String> {
+/// The service as it was before an update that did not start: its file, and its daemon.
+pub fn put_back(os: Os, dirs: &Dirs, before: &str, m: &dyn Manager) -> Result<(), String> {
+    if os == Os::Mac {
+        write_atomic(&plist_path(&dirs.home), before)?;
+        return restart(os, dirs, m);
+    }
     let path = unit_path(dirs);
     write_atomic(&path, before)?;
     // The new one may have used up the starts systemd allows.
@@ -371,9 +382,25 @@ pub fn put_back(dirs: &Dirs, before: &str, m: &dyn Manager) -> Result<(), String
     activate(Os::Linux, &path, m)
 }
 
-/// Linux: ends the service's daemon and starts it again, from the file as it is now.
-pub fn restart(m: &dyn Manager) -> Result<(), String> {
-    ok(m.run(SYSTEMCTL, &["--user", "restart", UNIT]), "systemctl restart").map(|_| ())
+/// Ends the service's daemon and starts it again, from the file as it is now.
+pub fn restart(os: Os, dirs: &Dirs, m: &dyn Manager) -> Result<(), String> {
+    if os == Os::Linux {
+        return ok(m.run(SYSTEMCTL, &["--user", "restart", UNIT]), "systemctl restart").map(|_| ());
+    }
+    // launchd reads a file only when it loads it, and a job it unloads is gone a moment after `bootout` returns: until
+    // then it refuses to load it again.
+    let job = format!("gui/{}/{LABEL}", my_uid());
+    let _ = m.run(LAUNCHCTL, &["bootout", &job]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let loaded = m.run(LAUNCHCTL, &["print", &job]).is_ok_and(|o| o.status.success());
+        let tried =
+            if loaded { Err("launchd did not let go of it".into()) } else { activate(os, &plist_path(&dirs.home), m) };
+        if tried.is_ok() || Instant::now() >= deadline {
+            return tried;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 fn activate(os: Os, path: &Path, m: &dyn Manager) -> Result<(), String> {

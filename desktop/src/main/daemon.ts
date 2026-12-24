@@ -26,11 +26,12 @@ export type Run = (
   program: string,
   args: string[],
   env: Record<string, string>,
+  timeoutMs?: number,
 ) => Promise<{ code: number; stdout: string; stderr: string }>
 
-export const run: Run = (program, args, env) =>
+export const run: Run = (program, args, env, timeoutMs = 30_000) =>
   new Promise((resolve) => {
-    execFile(program, args, { env, timeout: 30_000, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+    execFile(program, args, { env, timeout: timeoutMs, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0
       resolve({ code, stdout: String(stdout), stderr: String(stderr) || (error ? error.message : '') })
     })
@@ -84,12 +85,13 @@ export async function checkRunFolder(socket: string, uid = process.getuid?.() ??
   }
 }
 
-/** A port from a `welcome` text frame, or null. */
-export function welcomePort(text: string): number | null {
+/** The port, and the release if it is one, from a `welcome` text frame; or null. */
+export function readWelcome(text: string): { port: number; release: string | null } | null {
   try {
-    const m = JSON.parse(text) as { type?: string; port?: unknown }
+    const m = JSON.parse(text) as { type?: string; port?: unknown; release?: unknown }
     if (m.type !== 'welcome') return null
-    return typeof m.port === 'number' && Number.isInteger(m.port) && m.port > 0 && m.port < 65536 ? m.port : null
+    if (!(typeof m.port === 'number' && Number.isInteger(m.port) && m.port > 0 && m.port < 65536)) return null
+    return { port: m.port, release: typeof m.release === 'string' ? m.release : null }
   } catch {
     return null
   }
@@ -100,15 +102,16 @@ export function welcomePort(text: string): number | null {
  * approvals, `daemon.stop` and the state. Null when the folder is not trusted, nobody answers, or the daemon names no
  * port.
  */
-export async function connectMain(socket: string, timeoutMs = 5000): Promise<{ client: Client; port: number } | null> {
+export async function connectMain(socket: string, timeoutMs = 5000): Promise<{ client: Client; port: number; release: string | null } | null> {
   if ((await checkRunFolder(socket)) !== null) return null
-  let port: number | null = null
+  const said: { port: number; release: string | null }[] = []
   const make = () => {
     // Dialled by its path as it is: a `ws+unix:` URL reads a space (macOS's "Application Support") or a colon.
     const ws = new Ws('ws://localhost/ws', { createConnection: () => connect(socket) })
     // Before the client's own listener: the welcome is the first text frame, and it carries the port.
     const first = (event: { data: unknown }) => {
-      if (typeof event.data === 'string') port ??= welcomePort(event.data)
+      const w = typeof event.data === 'string' ? readWelcome(event.data) : null
+      if (w) said.push(w)
       ws.removeEventListener('message', first)
     }
     ws.addEventListener('message', first)
@@ -116,11 +119,11 @@ export async function connectMain(socket: string, timeoutMs = 5000): Promise<{ c
   }
   try {
     const client = await Client.connect('ws://localhost/ws', '', timeoutMs, make)
-    if (client.principal.kind !== 'localShell' || port === null) {
+    if (client.principal.kind !== 'localShell' || !said[0]) {
       client.close()
       return null
     }
-    return { client, port }
+    return { client, ...said[0] }
   } catch {
     return null
   }

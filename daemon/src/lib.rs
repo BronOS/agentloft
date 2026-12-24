@@ -264,6 +264,7 @@ pub struct Fatal {
 /// answers, agentloft is already running: that is not a failure (exit 0, so no service manager restarts it).
 /// Anything else that holds them is (exit 2).
 pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), Fatal> {
+    release();
     let fatal = |code, message: String| Fatal { code, message };
     let socket_path = agentloft_protocol::paths::socket_path(&data).map_err(|e| fatal(2, e.to_string()))?;
     auth::token_file::ensure_private_dir(&data).map_err(|e| fatal(2, e))?;
@@ -424,6 +425,19 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     servers.abort_all();
     let _ = std::fs::remove_file(&socket_path);
     Ok(())
+}
+
+/// The release this program is: `VERSION` beside it, as it was at the first question. An update may replace the folder
+/// while the daemon runs, so it is asked at the start.
+pub(crate) fn release() -> Option<&'static str> {
+    static RELEASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    RELEASE.get_or_init(|| release_in(std::env::current_exe().ok()?.parent()?)).as_deref()
+}
+
+fn release_in(folder: &std::path::Path) -> Option<String> {
+    let v = std::fs::read_to_string(folder.join("VERSION")).ok()?.trim().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || ".-+".contains(c);
+    (v.starts_with(|c: char| c.is_ascii_digit()) && v.len() <= 64 && v.chars().all(plain)).then_some(v)
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ import {
   parsePaths,
   serviceStatus,
   start,
-  welcomePort,
+  readWelcome,
   type Run,
 } from '../src/main/daemon.ts'
 
@@ -57,11 +57,11 @@ test('--paths must name absolute paths and a port', () => {
 })
 
 test('the port comes only from a welcome', () => {
-  assert.equal(welcomePort('{"type":"welcome","port":7433}'), 7433)
-  assert.equal(welcomePort('{"type":"welcome"}'), null)
-  assert.equal(welcomePort('{"type":"event","port":7433}'), null)
-  assert.equal(welcomePort('{"type":"welcome","port":70000}'), null)
-  assert.equal(welcomePort('nope'), null)
+  assert.equal(readWelcome('{"type":"welcome","port":7433}')?.port ?? null, 7433)
+  assert.equal(readWelcome('{"type":"welcome"}')?.port ?? null, null)
+  assert.equal(readWelcome('{"type":"event","port":7433}')?.port ?? null, null)
+  assert.equal(readWelcome('{"type":"welcome","port":70000}')?.port ?? null, null)
+  assert.equal(readWelcome('nope')?.port ?? null, null)
 })
 
 test('the socket folder must be ours, a real folder, at 0700', async () => {

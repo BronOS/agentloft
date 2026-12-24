@@ -1,4 +1,5 @@
-# Builds the packages a server or the desktop app installs (ADR 0050), and checks each on the systems it is for. By hand
+# Builds the packages a server or the desktop app installs (ADR 0050), checks each on the systems it is for, and packs the
+# Mac app with them (ADR 0052). By hand
 # (`gh workflow run release`) or for a version's tag. The packages are the run's artifacts; a tag also makes a draft
 # release of them, which nobody sees until it is published by hand. The app downloads from there (ADR 0051).
 # First-party actions only, pinned to commit SHAs; only the draft's job may write.
@@ -50,9 +51,48 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  app:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm install -g pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agentloft-*
+          path: target/dist
+          merge-multiple: true
+      # A tag's packages are downloaded from its release; any other build has none, so they travel in the app.
+      - run: scripts/build-app ${{ github.ref_type != 'tag' && '--carry' || '' }}
+      - name: check what a person installs
+        run: |
+          dmg="$(ls target/app/*.dmg)"
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/dmg "$dmg"
+          cp -R /tmp/dmg/agentloft.app /Applications/
+          hdiutil detach /tmp/dmg
+          mkdir /tmp/newer && tar -xzf target/dist/agentloft-macos-aarch64.tar.gz -C /tmp/newer
+          echo 0.1.999-newer > /tmp/newer/agentloft/VERSION
+          scripts/check-app /Applications/agentloft.app --service /tmp/newer/agentloft
+          cd target/app && shasum -a 256 *.dmg | tee "$(basename "$dmg").sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-mac-arm64
+          path: |
+            target/app/*.dmg
+            target/app/*.dmg.sha256
+          retention-days: 14
+          if-no-files-found: error
+
   draft:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, app]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

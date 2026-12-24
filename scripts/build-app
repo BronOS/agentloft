@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Packs the desktop app for this system (ADR 0052), with this system's release inside (scripts/build-release first).
+#
+#   scripts/build-app [--packages <folder>] [--carry] [electron-builder's arguments, such as --dir]
+#
+# <folder> (target/dist) has the packages: this system's .tar.gz, and a .sha256 for each server the app may install on.
+# --carry puts the servers' packages themselves into the app too, for a build whose version is not released: the app
+# has nowhere to download them from. The app comes to target/app.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+packages="$repo/target/dist"
+carry=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --packages) packages="$(cd "${2:?--packages needs a folder}" && pwd)"; shift 2 ;;
+    --carry) carry=1; shift ;;
+    *) break ;;
+  esac
+done
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) own=linux-x86_64 ;;
+  Linux-aarch64|Linux-arm64) own=linux-aarch64 ;;
+  Darwin-arm64) own=macos-aarch64 ;;
+  *) echo "build-app: no app for $(uname -s) $(uname -m)" >&2; exit 2 ;;
+esac
+sum() { if command -v sha256sum >/dev/null; then sha256sum -c --quiet "$1"; else shasum -a 256 -c --quiet "$1"; fi; }
+package="agentloft-$own.tar.gz"
+[ -f "$packages/$package" ] || { echo "build-app: no $packages/$package; run scripts/build-release first" >&2; exit 2; }
+(cd "$packages" && sum "$package.sha256")
+
+pack="$repo/desktop/pack"
+rm -rf "$pack"
+mkdir -p "$pack/packages"
+tar -xzf "$packages/$package" -C "$pack"
+for p in linux-x86_64 linux-aarch64; do
+  f="$packages/agentloft-$p.tar.gz"
+  if [ ! -f "$f.sha256" ]; then
+    echo "build-app: no $f.sha256: this app cannot install on $p" >&2
+    continue
+  fi
+  cp "$f.sha256" "$pack/packages/"
+  [ -z "$carry" ] || cp "$f" "$pack/packages/"
+done
+
+cd "$repo/desktop"
+node build.mjs
+pnpm exec electron-builder --publish never "$@"

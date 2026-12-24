@@ -50,6 +50,11 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         port: Option<u16>,
+        /// The release this daemon is (its folder's `VERSION`: `0.1.0-1a2b3c4d5e6f`), on its local socket only, so the
+        /// desktop app sees when an update left an older one running. Absent for a build that is no release.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        release: Option<String>,
     },
     Response {
         id: u32,

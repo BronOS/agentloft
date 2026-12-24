@@ -2630,7 +2630,12 @@ client: string,
  * The daemon's TCP port, on its local socket only, so the desktop app can find the web client of the daemon it
  * confirmed. Absent on the WebSocket.
  */
-port?: number, } | { "type": "response", id: number, result: JsonValue, } | { "type": "error", id: number | null, error: WireError, } | { "type": "event", topic: string, seq: number, data: JsonValue, };
+port?: number, 
+/**
+ * The release this daemon is (its folder's `VERSION`: `0.1.0-1a2b3c4d5e6f`), on its local socket only, so the
+ * desktop app sees when an update left an older one running. Absent for a build that is no release.
+ */
+release?: string, } | { "type": "response", id: number, result: JsonValue, } | { "type": "error", id: number | null, error: WireError, } | { "type": "event", topic: string, seq: number, data: JsonValue, };
 
 export type Methods = {
   /** Liveness check; answers the daemon's protocol version. Requires `connected`. */

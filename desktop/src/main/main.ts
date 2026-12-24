@@ -6,7 +6,7 @@ import electron from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent, Session } from 'electron'
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, normalize, sep, extname, resolve } from 'node:path'
+import { dirname, join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type AccessInfo, type NetworkSettings, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
@@ -28,6 +28,7 @@ import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
 import { lastPress } from './presses.ts'
+import { outdated, replace, UPDATE } from './update.ts'
 import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
@@ -70,8 +71,8 @@ const PRELOAD = join(here, 'preload.cjs')
 const REMOTE_PRELOAD = join(here, 'remote-preload.cjs')
 const FIRST_RUN_PRELOAD = join(here, 'first-run-preload.cjs')
 const FIRST_RUN_DIR = join(here, 'first-run')
-/** Unpackaged, the binaries are the repo's build unless the variables name others. */
-const bins = binaries(env, app.isPackaged ? resolve(process.execPath, '..') : resolve(app.getAppPath(), '../target/debug'), app.isPackaged)
+/** Packaged, the release inside the app; else the repo's build unless the variables name others. */
+const bins = binaries(env, app.isPackaged ? join(process.resourcesPath, 'agentloft') : resolve(app.getAppPath(), '../target/debug'), app.isPackaged)
 
 let where: Paths | null = null
 let main: { client: Client; port: number } | null = null
@@ -432,13 +433,25 @@ function noneHere(windows: 'restore' | 'show'): void {
   if (where) lookAgain('none', 5000)
 }
 
+type Main = NonNullable<Awaited<ReturnType<typeof connectMain>>>
+
+/** The daemon that runs, or the app's own newer one in its place, once the person says so. */
+async function upToDate(m: Main, socket: string): Promise<Main> {
+  const own = await readFile(join(dirname(bins.daemon), 'VERSION'), 'utf8').then((v) => v.trim(), () => null)
+  if (!outdated(own, m.release) || !(await ask(dialog, null, UPDATE, mac))) return m
+  const wrong = await replace(m.client, scratch ? null : await serviceStatus(bins.aloft, env), { ...startDeps(), run })
+  if (wrong !== null) await dialog.showMessageBox({ type: 'error', message: 'agentloft was not updated', detail: wrong })
+  // The new one, or the earlier one that runs again.
+  return (await connectMain(socket)) ?? m
+}
+
 /** Finds or starts this computer's daemon; `show`: the person asked for a window on it. */
 async function bootHere(windows: 'restore' | 'show' = 'restore'): Promise<void> {
   const p = await paths(bins.daemon, env)
   if (typeof p === 'string') return noneHere(windows)
   where = p
   const m = await connectMain(p.socket)
-  if (m) return connected(m, windows)
+  if (m) return connected(await upToDate(m, p.socket), windows)
   const how = onLaunch(scratch ? null : await serviceStatus(bins.aloft, env), await remembered(userData()), scratch)
   if (how === 'ask') return noneHere(windows)
   installed = true
