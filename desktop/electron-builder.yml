@@ -1,0 +1,45 @@
+# Packs the desktop app (ADR 0052). `scripts/build-app` fills pack/ and runs this.
+appId: dev.agentloft.app
+productName: agentloft
+copyright: Copyright © 2026 Oleg Bronzov
+# Nothing is ever uploaded from here: the release workflow makes the draft.
+publish: null
+directories:
+  output: ../target/app
+  buildResources: build
+# esbuild has put everything the app runs into dist/.
+files:
+  - dist/**
+  - package.json
+  - '!node_modules'
+asar: true
+npmRebuild: false
+extraResources:
+  # The release for this computer, unpacked: the app starts its daemon and `aloft` from here.
+  - from: pack/agentloft
+    to: agentloft
+  # The sums of the packages a server may need, and any package that travels along.
+  - from: pack/packages
+    to: packages
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  # Ad hoc: Apple silicon runs nothing unsigned. Not notarised, so macOS asks once at the first start.
+  identity: '-'
+  hardenedRuntime: false
+  # As they were built: the daemon runs its Deno only when its sha256 is the pinned one.
+  signIgnore:
+    - Contents/Resources/agentloft/
+  artifactName: agentloft-${version}-mac-arm64.${ext}
+  target:
+    - { target: dmg, arch: [arm64] }
+linux:
+  executableName: agentloft
+  icon: build/icon.png
+  category: Development

@@ -185,18 +185,18 @@ async fn service(args: &[String]) {
         },
         rest if command == "install" => {
             let replace = rest == ["--restart"];
-            if replace && os != Os::Linux {
-                fail("--restart is built for Linux only");
-            }
             let data = agentloft_protocol::paths::data_dir().unwrap_or_else(|e| fail(&e));
             let patient = SystemManager { limit: Duration::from_secs(60) };
-            if replace && let Err(e) = service::answers(&manager) {
+            if replace && let Err(e) = service::answers(os, &manager) {
                 fail(&e);
             }
             let mut turn = None;
             let daemon = match rest {
                 [] | ["--restart"] => {
-                    let exe = std::env::current_exe().unwrap_or_else(|e| fail(&format!("where is aloft? {e}")));
+                    // The file itself: Homebrew links it into its own folder.
+                    let exe = std::env::current_exe()
+                        .and_then(|e| e.canonicalize())
+                        .unwrap_or_else(|e| fail(&format!("where is aloft? {e}")));
                     let beside = exe.parent().unwrap_or(&exe);
                     // An unpacked release goes to its place first; a build runs from where it is.
                     match aloft::package::at(beside) {
@@ -224,7 +224,7 @@ async fn service(args: &[String]) {
                 fail(&e);
             }
             if replace {
-                let up = match ran.then(|| service::restart(&patient)) {
+                let up = match (ran || os == Os::Mac).then(|| service::restart(os, &dirs, &patient)) {
                     Some(Err(e)) => Err(e),
                     _ if serves(&manager, &socket, &token, Duration::from_secs(60)).await => Ok(()),
                     _ => Err("it did not answer".to_string()),
@@ -232,7 +232,7 @@ async fn service(args: &[String]) {
                 if let Err(why) = up {
                     let back = match before.as_ref().filter(|_| ran) {
                         Some(before) => {
-                            service::put_back(&dirs, before, &patient).is_ok()
+                            service::put_back(os, &dirs, before, &patient).is_ok()
                                 && serves(&manager, &socket, &token, Duration::from_secs(30)).await
                         }
                         None => false,
@@ -244,10 +244,12 @@ async fn service(args: &[String]) {
                     {
                         let _ = std::fs::remove_dir_all(new);
                     }
+                    let log = match os {
+                        Os::Mac => "~/Library/Logs/agentloft/daemon.log",
+                        Os::Linux => "journalctl --user -u agentloft",
+                    };
                     let now = if back { "; the earlier one runs again" } else { "" };
-                    fail(&format!(
-                        "the new agentloft did not start ({why}){now}. Its log: journalctl --user -u agentloft"
-                    ));
+                    fail(&format!("the new agentloft did not start ({why}){now}. Its log: {log}"));
                 }
                 if let Some(version) = daemon.parent().filter(|_| turn.is_some()) {
                     aloft::package::sweep(&data, version);
@@ -280,7 +282,7 @@ async fn serves(manager: &dyn aloft::service::Manager, socket: &std::path::Path,
         if aloft::tunnel::answer(socket, token, false).await["error"].is_null() {
             return true;
         }
-        if aloft::service::gave_up(manager) {
+        if aloft::service::Os::current().is_some_and(|os| aloft::service::gave_up(os, manager)) {
             return false;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;

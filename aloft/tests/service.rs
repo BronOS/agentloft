@@ -463,10 +463,29 @@ fn the_unit_knows_the_data_folder_and_goes_back() {
     let before = service::written(Os::Linux, &dirs).unwrap();
     std::fs::write(&path, unit).unwrap();
     let m = FakeManager::fine();
-    service::put_back(&dirs, &before, &m).unwrap();
+    service::put_back(Os::Linux, &dirs, &before, &m).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     let did: Vec<String> = m.calls().iter().map(|c| c[2].clone()).collect();
     assert_eq!(did, ["stop", "reset-failed", "daemon-reload", "reenable", "start"]);
+}
+
+/// launchd reads the file when it loads it: the job is unloaded, waited for, and loaded again.
+#[test]
+fn a_restart_on_a_mac_loads_the_file_again() {
+    let folder = Folder::new();
+    let left = std::cell::Cell::new(2);
+    let m = FakeManager::new(move |args| match args[0] {
+        // Still there for a moment.
+        "print" if left.get() > 0 => {
+            left.set(left.get() - 1);
+            (0, "")
+        }
+        "print" => (113, ""),
+        _ => (0, ""),
+    });
+    service::restart(Os::Mac, &Dirs::at(&folder.0), &m).unwrap();
+    let did: Vec<String> = m.calls().iter().map(|c| c[1].clone()).collect();
+    assert_eq!(did, ["bootout", "print", "print", "print", "print", "bootstrap"]);
 }
 
 /// An unpacked release goes to its own folder under the data folder, whole; what is no release stays where it is.

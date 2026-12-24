@@ -8,6 +8,8 @@ packages:
 allowBuilds:
   electron: true
   esbuild: true
+  # For Windows installers only.
+  electron-winstaller: false
 minimumReleaseAgeExclude:
   - vite@8.4.4
   - electron@45.8.1

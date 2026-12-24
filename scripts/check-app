@@ -1,0 +1,90 @@
+#!/bin/bash
+# Checks the packed desktop app on this system: its parts are whole, and it opens a window on its own daemon, on
+# throwaway data.
+#
+#   scripts/check-app <agentloft.app or the unpacked folder> [--service <a newer package's folder>]
+#
+# --service (a Mac that is thrown away afterwards, such as CI's: it installs the login service for real): the app as
+# Homebrew leaves it, marked as downloaded, installs the service, and a newer release then replaces it.
+set -euo pipefail
+
+app="$(cd "${1:?usage: check-app <app> [--service <newer>]}" && pwd)"
+newer=""
+[ "${2:-}" != --service ] || newer="$(cd "${3:?--service needs a folder}" && pwd)"
+if [ "$(uname -s)" = Darwin ]; then
+  exe="$app/Contents/MacOS/agentloft" res="$app/Contents/Resources"
+else
+  exe="$app/agentloft" res="$app/resources"
+fi
+rel="$res/agentloft"
+dir="$(mktemp -d /tmp/al-app.XXXXXX)"
+pids=()
+finish() {
+  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  rm -rf "$dir"
+}
+trap finish EXIT
+fail() { echo "check-app: $1" >&2; tail -n 40 "$dir"/*.log >&2 2>/dev/null || true; exit 1; }
+
+if [ "$(uname -s)" = Darwin ]; then
+  codesign --verify --deep --strict "$app" || fail "its signature is not whole"
+  echo "signature: $(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' ')"
+fi
+for s in linux-x86_64 linux-aarch64; do
+  [ -f "$res/packages/agentloft-$s.tar.gz.sha256" ] || echo "check-app: it cannot install on $s servers" >&2
+done
+
+# The window: on throwaway data, the app finds the daemon there and shows its page.
+mkdir -m 700 "$dir/data" "$dir/home"
+own() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME AGENTLOFT_DATA_DIR="$dir/data" HOME="$dir/home" "$@"; }
+own "$rel/agentloft-daemon" --port 0 >"$dir/daemon.log" 2>&1 &
+pids+=($!)
+port=""
+for _ in $(seq 80); do
+  port="$(sed -n 's/^listening 127.0.0.1:\([0-9]*\)$/\1/p' "$dir/daemon.log")"
+  [ -z "$port" ] || break
+  sleep 0.25
+done
+[ -n "$port" ] || fail "its daemon does not start"
+own "$exe" --remote-debugging-port=0 ${CHECK_APP_ARGS:-} >"$dir/app.log" 2>&1 &
+pids+=($!)
+seen=""
+for _ in $(seq 120); do
+  debug="$(sed -n 's#^DevTools listening on ws://\([^/]*\)/.*#\1#p' "$dir/app.log" | head -1)"
+  [ -z "$debug" ] || seen="$(curl -s "http://$debug/json/list" || true)"
+  [[ "$seen" != *"\"url\": \"http://localhost:$port/"* ]] || break
+  sleep 0.25
+done
+[[ "$seen" == *"\"url\": \"http://localhost:$port/"* ]] || fail "it opens no window on its daemon: $seen"
+echo "window: http://localhost:$port/"
+# While the data is there: a process that outlives it would write to nothing.
+for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+pids=()
+
+if [ -n "$newer" ]; then
+  [ "$(uname -s)" = Darwin ] && [ -n "${CI:-}" ] || fail "--service is for CI's Mac only"
+  data="$HOME/Library/Application Support/agentloft"
+  [ ! -e "$data" ] || fail "$data exists"
+  runs() { ps -axo command= | grep "^$data/versions/.*/agentloft-daemon" || true; }
+  answers() {
+    for _ in $(seq 80); do
+      [[ "$("$1" tunnel </dev/null 2>/dev/null)" != *'"port":'* ]] || return 0
+      sleep 0.25
+    done
+    launchctl print "gui/$(id -u)/dev.agentloft.daemon" >&2 || true
+    tail -n 20 "$HOME/Library/Logs/agentloft/daemon.log" >&2 || true
+    return 1
+  }
+  echo "Gatekeeper: $(spctl --status 2>&1)"
+  xattr -r -w com.apple.quarantine "0181;$(printf '%x' "$(date +%s)");Homebrew Cask;$(uuidgen)" "$app"
+  "$rel/aloft" service install || fail "the marked app cannot install the service"
+  answers "$rel/aloft" || fail "the service does not answer"
+  echo "service: $(runs)"
+  xattr -r "$data/versions" | grep -c quarantine || true
+  "$newer/aloft" service install --restart || fail "the update failed"
+  answers "$newer/aloft" || fail "the updated service does not answer"
+  [ "$(runs)" = "$data/versions/$(cat "$newer/VERSION")/agentloft-daemon" ] || fail "the old one still runs: $(runs)"
+  [ "$(ls "$data/versions" | wc -l | tr -d ' ')" = 1 ] || fail "the old version was left: $(ls "$data/versions")"
+  echo "updated: $(runs)"
+fi
+echo "check-app: good on $(uname -sr) ($(uname -m))"
