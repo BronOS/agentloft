@@ -111,7 +111,10 @@ export function remoteCommand(link: boolean): string {
     'E=$(tar -xzo -f "$T/p" -C "$T" 2>&1) || f copy "$E"; rm "$T/p"',
     'a="$D/versions/$(cat "$T/agentloft/VERSION")/aloft"',
     'E=$("$T/agentloft/aloft" service install --restart 2>&1) || f install "$E"',
-    'loginctl enable-linger >/dev/null 2>&1; echo "aloftTunnel stays $(loginctl show-user "$(id -un)" -p Linger 2>/dev/null) $(id -un)"',
+    // Without polkit nobody may allow it for themselves: then as root, where `sudo` asks for no password.
+    'U=$(id -un); k() { loginctl show-user "$U" -p Linger 2>/dev/null; }; loginctl enable-linger >/dev/null 2>&1',
+    '[ "$(k)" = Linger=yes ] || sudo -n loginctl enable-linger "$U" </dev/null >/dev/null 2>&1',
+    'echo "aloftTunnel stays $(k) $U"',
     `x; "$a" ${end}`,
   ]
   return `sh -c '${script.join('; ')}'`

@@ -12,13 +12,13 @@ agentloft the app could only say so.
   it there first. A version's name is its number and its commit, in the package's `VERSION`.
 - **One SSH connection for all of it.** The server's command says what the server is, waits for the package on its
   input, installs it and goes on as the tunnel's end. A password is typed once, and the server needs no internet.
-- **No `sudo`**, and nothing outside the home folder. Where a program may not stay after logout, the app shows the
-  administrator's command.
+- **Nothing outside the home folder, and no `sudo` but for one setting**: that agentloft and its agents stay after
+  logout (`loginctl enable-linger`), as people expect. Where the account may not set it itself (no polkit: Amazon Linux,
+  a bare Arch) and `sudo` asks for no password, `sudo -n` sets it. Otherwise the app shows the command.
 - **The app installs its own version, never "the latest"**, and knows the sha256 of each package. It carries the one for
   its own platform and downloads another from this repository's releases, once.
 - **An older agentloft is known by what it cannot do** (`aloft tunnel --needs N`), not by its version. An update is
-  asked
-  for, with the warning that programs in its tabs stop.
+  asked for, with the warning that programs in its tabs stop.
 - **Linux servers only for now** (Oleg): glibc 2.28 or newer, with systemd. A Mac as a server waits until one is tried.
 
 ## Alternatives

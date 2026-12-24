@@ -31,11 +31,12 @@ config. The app opens a tunnel, signs in and reconnects by itself.
 
 If the server has no agentloft, the app offers to install it, and offers an update when the one there is too old:
 
-- It goes into your home folder (`~/.local/share/agentloft/versions/`) and starts by itself. No `sudo`, and the server
-  needs no internet.
+- It goes into your home folder (`~/.local/share/agentloft/versions/`) and starts by itself. The server needs no
+  internet.
 - It needs Linux with systemd and glibc 2.28 or newer (Ubuntu 20.04, Debian 12, AlmaLinux 8 and later), on Intel, AMD
   or ARM. On another Mac, install it there yourself.
-- Some servers stop your programs when you log out. The app then shows the command an administrator runs once.
+- It keeps running after you disconnect. Some servers allow that only to an administrator: the app then uses `sudo` for
+  this one setting, or shows you the command to run once if `sudo` needs a password.
 - An update restarts agentloft there: programs in its tabs stop, agents resume.
 - To remove it: `~/.local/share/agentloft/bin/aloft service uninstall` on the server.
 

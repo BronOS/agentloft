@@ -37,12 +37,13 @@ logout notice was not shown. The end now travels with the steps.
 | AlmaLinux 9 (SELinux on) | 2 to 4 s | yes | yes |
 | CentOS Stream 9 and 10 (SELinux on) | 3 s | not tried | yes |
 | Arch, with polkit as on Omarchy | yes | not tried | yes |
-| Arch, bare cloud image | 2 s | not tried | no, no polkit; the app says so |
-| Amazon Linux 2023 (EC2's) | 2 to 6 s | not tried | no, no polkit; yes after the command the app shows |
+| Arch, bare cloud image (no polkit) | 2 s | not tried | yes, set with `sudo` |
+| Amazon Linux 2023, EC2's (no polkit) | 2 to 6 s | not tried | yes, set with `sudo` |
 | Ubuntu 24.04, minimal image | 8 s | yes | no, and the app says so; it starts again at the next login |
 
-- After a power cut, agentloft was running again without a sign-in on Ubuntu 24.04, CentOS Stream 9 and 10 and, with the
-  app's command run, Amazon Linux 2023.
+- After a power cut, agentloft was running again without a sign-in on Ubuntu 24.04, CentOS Stream 9 and 10,
+  Arch and Amazon Linux 2023.
+- On Amazon Linux with a `sudo` that needs a password: the app shows the command.
 - Also there: an update over a daemon started by hand, and, on Ubuntu 22.04 and 24.04, Debian and AlmaLinux, two
   updates at once, a damaged version, and a new version that does not start (the earlier one ran again after 3 s). On
   Ubuntu 22.04, an `XDG_DATA_HOME` that only the shell has.
@@ -55,7 +56,7 @@ logout notice was not shown. The end now travels with the steps.
 ## The suites, on Linux
 
 - `cargo test` 1800 passed, 3 ignored; clippy and fmt clean.
-- Desktop: unit 113; e2e 60, 1 skipped.
+- Desktop: unit 114; e2e 60, 1 skipped.
 - Client: unit 766; e2e in Chromium 348, 9 skipped, and in WebKit 210, 10 skipped.
 - SDK 244, and 1 known gap (`docs/backlog/osc8-hyperlinks-not-in-snapshot.md`).
 

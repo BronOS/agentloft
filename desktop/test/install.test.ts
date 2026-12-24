@@ -30,6 +30,8 @@ function rig(t: TestContext) {
     writeFileSync(path, text, { mode })
   }
   put(at('path/loginctl'), `#!/bin/sh\necho "$*" >> "${at('loginctl')}"\n[ "$1" = show-user ] && echo "Linger=$(cat "${at('linger')}")"\nexit 0\n`)
+  // The real one would find the real `loginctl`.
+  put(at('path/sudo'), `#!/bin/sh\necho "$*" >> "${at('sudo')}"\n[ -f "${at('sudoer')}" ] && echo yes > "${at('linger')}"\nexit 0\n`)
   put(at('linger'), 'yes')
   const data = at('home/.local/share/agentloft')
   // What the real one does, without a service: goes to its place, and answers from there.
@@ -83,6 +85,20 @@ test('the server’s command unpacks what it is sent, installs it and goes on as
   assert.equal(statSync(r.data).mode & 0o777, 0o700, 'the daemon refuses another')
   assert.equal(readFileSync(r.at('installs'), 'utf8'), 'service install --restart\n')
   assert.match(readFileSync(r.at('loginctl'), 'utf8'), /^enable-linger\n/)
+  assert.equal(existsSync(r.at('sudo')), false, 'not needed')
+})
+
+test('where the account may not allow it to stay, sudo does if it asks for no password', { skip: !linux }, async (t) => {
+  const stays = async (sudoer: boolean) => {
+    const r = rig(t)
+    r.put(r.at('linger'), 'no')
+    if (sudoer) r.put(r.at('sudoer'), '')
+    const told = (await r.run(() => r.send())).split('\n').map((l) => readTold(l)).find((x) => x?.kind === 'stays')
+    assert.match(readFileSync(r.at('sudo'), 'utf8'), /^-n loginctl enable-linger \S+\n$/)
+    return told?.kind === 'stays' && told.stays
+  }
+  assert.equal(await stays(true), true)
+  assert.equal(await stays(false), false)
 })
 
 test('one too old for this app is updated, and one that is not is just used', { skip: !linux }, async (t) => {

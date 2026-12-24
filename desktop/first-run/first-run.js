@@ -192,8 +192,8 @@ const ASKS = {
   notice: (q) => ({ title: 'ssh waits for you', text: q.text }),
   install: (q) =>
     q.old
-      ? { title: `Update agentloft on ${q.host}?`, text: 'It is older than this app, so the two cannot work together.\n\nIt restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.', yes: 'Update' }
-      : { title: `${q.host} has no agentloft`, text: `Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on ${q.host}.`, yes: 'Install' },
+      ? { title: `Update agentloft on ${q.host}?`, text: 'It is older than this app, so the two cannot work together.\n\nIt restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.', yes: 'Update' }
+      : { title: `${q.host} has no agentloft`, text: `Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on ${q.host}.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.`, yes: 'Install' },
 }
 /** Try again on an install's steps is a yes to the same question. */
 let agreed = null
@@ -439,7 +439,7 @@ function installed(w, stops = null) {
     if (stops === null) return
     // A try again may find it finished there, with no steps of its own.
     for (const step of rows.keys()) setRow(step, 'done')
-    $('stops-text').textContent = `${installing.host} stops your programs when you log out, agentloft too. To keep it running, an administrator runs this there once:`
+    $('stops-text').textContent = `${installing.host} stops agentloft and your agents when you disconnect. To keep them running, run this there once:`
     $('stops').querySelector('code').textContent = `sudo loginctl enable-linger ${stops}`.trim()
     $('progress-title').textContent = `agentloft is on ${installing.host}`
     $('stops').hidden = false

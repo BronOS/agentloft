@@ -292,8 +292,15 @@ mkdir -p "${own}/bin"; ln -sf ../versions/0.1.0-test/aloft "${own}/bin/aloft"
   // `loginctl` would change this machine: the server's command finds a stand-in first.
   mkdirSync(at('path'))
   writeFileSync(at('path/loginctl'), `#!/bin/sh\necho "$*" >> "${at('loginctl')}"\n[ "$1" = show-user ] && echo "Linger=$(cat "${at('linger')}")"\nexit 0\n`, { mode: 0o755 })
+  // It would find the real `loginctl`.
+  writeFileSync(at('path/sudo'), `#!/bin/sh\necho "$*" >> "${at('sudo')}"\nexit 1\n`, { mode: 0o755 })
   writeFileSync(at('linger'), 'yes')
   return { tar, installing: () => existsSync(at('installing')), up: () => writeFileSync(at('up'), '') }
+}
+/** The server's command finds the stand-ins, never what would change this machine. */
+function standIns(s: Server, sb: Sandbox) {
+  const found = execFileSync('ssh', ['-F', sb.env.AGENTLOFT_SSH_CONFIG!, '-o', 'StrictHostKeyChecking=no', 'box', 'command -v loginctl sudo'], { encoding: 'utf8' })
+  expect(found.trim().split('\n')).toEqual(['loginctl', 'sudo'].map((n) => join(s.sb.dir, 'path', n)))
 }
 const linuxHere = process.platform === 'linux' && existsSync('/run/systemd/system')
 const elsewhere = ['/usr/local/bin/aloft', '/opt/homebrew/bin/aloft'].some(existsSync)
@@ -303,7 +310,7 @@ test('a server without agentloft: asked first, installed through the same connec
   const sb = sandbox()
   const s = await server(sb, true)
   const p = standIn(s, sb)
-  expect(execFileSync('ssh', ['-F', sb.env.AGENTLOFT_SSH_CONFIG!, '-o', 'StrictHostKeyChecking=no', 'box', 'command -v loginctl'], { encoding: 'utf8' }).trim(), 'never the real one').toBe(join(s.sb.dir, 'path/loginctl'))
+  standIns(s, sb)
   await s.stopDaemon()
   execFileSync('rm', [join(s.sb.home, '.local/share/agentloft/bin/aloft')])
   const app = await launch(sb)
@@ -353,6 +360,7 @@ test('an older agentloft is updated after a warning, and one that stops at logou
   const sb = sandbox()
   const s = await server(sb, true)
   const p = standIn(s, sb)
+  standIns(s, sb)
   writeFileSync(join(s.sb.dir, 'linger'), 'no')
   writeFileSync(join(s.sb.home, '.local/share/agentloft/bin/aloft'), '#!/bin/sh\necho "usage: aloft open [--print]" >&2\nexit 2\n')
   p.up()
@@ -361,7 +369,6 @@ test('an older agentloft is updated after a warning, and one that stops at logou
     const page = await form(app)
     await page.getByRole('textbox', { name: 'Server' }).fill('box')
     await go(page)
-    await page.getByRole('dialog', { name: /^Is this/ }).getByRole('button', { name: 'Connect' }).click()
     const ask = page.getByRole('dialog', { name: 'Update agentloft on box?' })
     await expect(ask).toContainText('programs running in its tabs stop')
     await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused()
