@@ -138,9 +138,10 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
 const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }, SELF = { ...DIRECT, tls: 'self' }
 
 // ── The settings page ──
-const netPage = (form, { away } = {}) => h('div', { class: 'content' },
+const netPage = (form, { away, local } = {}) => h('div', { class: 'content' },
   h('div', { class: 'phead' }, h('h1', {}, `Daemon on ${away ? SRV : HOME}`), h('div', { class: 'sub' }, 'The background program that runs your terminals and agents. Set where it listens, and the URL its links use.')),
-  h('div', { class: 'al-set-card' }, form))
+  h('div', { class: 'al-set-card' }, form),
+  local ? h('div', { class: 'al-set-card', style: { marginTop: '18px' } }, row('window', 'No daemon on this computer', 'Install it to run terminals and agents here too.', btn('Install…', () => go('install'), 'al-small'))) : null)
 const page = ({ top, away, off } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
   h('div', { class: 'phead' }, h('h1', {}, 'Devices and guests'), h('div', { class: 'sub' }, `Who can reach agentloft on ${away ? SRV : HOME}. Any of your devices can remove access.`)),
   group('Your devices', `Each can do everything you can on ${away ? SRV : HOME}.`,
@@ -186,9 +187,15 @@ function connect(err) {
       h('div', { class: 'al-field' }, h('label', { for: 'lk' }, 'Link'), box, err ? h('span', { class: 'err' }, 'This is only the address. Signing in needs the whole link, with the part after #.') : null, h('span', { class: 'al-help', id: 'lk-h' }, 'After this, the app stays signed in.')),
       h('div', { class: 'ends' }, btn('Back', () => go('first')), h('button', { type: 'submit', class: 'al-primary' }, 'Connect'))))
 }
+const install = () => mid(h('h1', {}, 'Install the daemon on this computer'), h('p', {}, 'Projects, terminals and agents can then live here too. It listens on localhost only. Your other connections stay.'),
+  h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); toast('Installed and running'); go('conns') } },
+    h('fieldset', { class: 'pick' }, h('legend', { class: 'al-sr' }, 'When it starts'),
+      h('label', {}, h('input', { type: 'radio', name: 's', checked: true }), h('b', {}, 'Start when I log in'), h('p', {}, 'Your sessions are there whenever you open the app.')),
+      h('label', {}, h('input', { type: 'radio', name: 's' }), h('b', {}, 'Only when I open the app'), h('p', {}, 'Nothing is added to your login.'))),
+    h('div', { class: 'ends' }, btn('Cancel', () => go('thin')), h('button', { type: 'submit', class: 'al-primary' }, 'Install'))))
 const conns = (rows, note) => mid(h('h1', {}, 'Connections'), note || null, h('div', { class: 'conns' }, rows), h('div', { class: 'ends' }, btn('Connect to another computer…', () => go('connect'))))
 const hereRow = () => row('window', 'This computer', 'http://localhost:7433 · running · 4 projects', btn('Open', () => go('win'), 'al-small'))
-const noneRow = () => row('window', 'This computer', 'agentloft does not run here', btn('Run it here…', () => toast('Asks how it should start, as the first start does'), 'al-small'))
+const noneRow = () => row('window', 'This computer', 'no daemon installed', btn('Install…', () => go('install'), 'al-small'))
 const farRow = (sub = 'connected · 2 projects', ...more) => row('server', SRV, `${URL_} · ${sub}`, more.length ? more : [btn('Open', () => go('winfar'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
 const appWin = (far, body) => app(h('div', { class: 'tbar' }, h('button', { type: 'button', class: 'proj' }, far ? h('span', { class: 'host' }, icon('server'), SRV) : null, h('span', { class: far ? 'dot g' : 'dot' }), far ? 'shop-api' : 'harbor-api', icon('chev'))), body)
 const menu = (far) => { const it = (l, sub, f, ic) => h('button', { type: 'button', onclick: f }, ic ? icon(ic) : h('span', { class: far ? 'dot g' : 'dot' }), l, sub ? h('small', {}, sub) : null)
@@ -214,6 +221,7 @@ const STATES = {
   first: ['The desktop app', 'First start', () => [first()]],
   connect: ['The desktop app', 'Connect to another computer', () => [connect()]],
   nolink: ['The desktop app', '…with the address only', () => [connect(true)]],
+  install: ['The desktop app', 'Install the daemon here later', () => [install()]],
   win: ['The desktop app', 'A window on this computer', () => [menu(false)]],
   winfar: ['The desktop app', 'A window on a server', () => [menu(true)]],
   conns: ['The desktop app', 'Connections: both', () => [conns([hereRow(), farRow()])]],
@@ -233,7 +241,7 @@ const STATES = {
   taken: ['Something is wrong', 'The address cannot be used', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}: this computer no longer has that address. localhost still works.` }))]],
   add: ['Devices', 'Add a device', () => [page(), add()]],
   added: ['Devices', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
-  away: ['On a server', 'Its settings, from your app', () => [netPage(net(PROXY, { away: true }), { away: true })]],
+  away: ['On a server', 'Its daemon, and none here', () => [netPage(net(PROXY, { away: true }), { away: true, local: true })]],
   awaysave: ['On a server', '…Save', () => [netPage(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true }), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `The daemon’s settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
   awayadd: ['On a server', '…Add a device', () => [page({ away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
   gone: ['Devices', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],

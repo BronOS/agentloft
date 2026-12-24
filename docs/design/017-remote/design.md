@@ -175,7 +175,9 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 - **A connection** is a name (the daemon's host name), a URL and, for a self-signed certificate, its fingerprint. The
   list is the app's own, in its own folder. It holds no secret.
 - **The first start asks** "Run agentloft on this computer" or "Connect to another computer". The second asks for a link
-  and nothing else: no daemon is installed or started. Either can be added later.
+  and nothing else: no daemon is installed or started. Either can be added later: with no daemon on this computer, the
+  app offers Install in Connections and under the server's settings on the Daemon page. Both lead to the app's own page,
+  which installs only when the person presses Install there; the server's page can only open it.
 - **Connecting** takes the one-time link from `aloft remote add-device`. The page behind it signs in as in a browser and
   keeps its credential in storage that belongs to that connection only.
 - **A self-signed certificate:** the link carries its fingerprint, so the app accepts exactly that certificate and asks
