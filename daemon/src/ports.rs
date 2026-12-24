@@ -947,6 +947,12 @@ pub trait SettingsStore: Send + Sync {
     fn set(&self, change: SettingChange) -> Result<Settings, DomainError>;
 }
 
+/// The network settings; `None` until they are first changed.
+pub trait NetworkStore: Send + Sync {
+    fn network(&self) -> Option<agentloft_protocol::NetworkSettings>;
+    fn keep_network(&self, settings: &agentloft_protocol::NetworkSettings) -> Result<(), DomainError>;
+}
+
 pub trait AccessStore: Send + Sync {
     fn device_by_hash(&self, hash: &[u8; 32]) -> Option<DeviceRecord>;
     fn guest_by_hash(&self, hash: &[u8; 32]) -> Option<GuestRecord>;

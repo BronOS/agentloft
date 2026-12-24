@@ -861,6 +861,12 @@ impl Visible for SettingsChanged {
     }
 }
 
+impl Visible for agentloft_protocol::NetworkChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
 impl Visible for AccessChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         owner(who).then(|| data.clone())

@@ -10,7 +10,7 @@ use std::io;
 use std::net::IpAddr;
 use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -19,6 +19,9 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tower_service::Service;
+
+use crate::network::allowed::Allowed;
+use crate::ports::{Clock, SystemClock, Time};
 
 /// Connections from elsewhere, all together.
 pub const MAX_ELSEWHERE: usize = 256;
@@ -35,6 +38,8 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 #[derive(Default)]
 pub struct Conns {
     open: Mutex<Table>,
+    allowed: RwLock<Allowed>,
+    last_elsewhere: Mutex<Option<Time>>,
 }
 
 #[derive(Default)]
@@ -67,6 +72,7 @@ pub struct Conn {
 impl Conn {
     /// It asked for an origin from elsewhere: counted there from now on. `false` when there are too many already.
     pub fn elsewhere(&self) -> bool {
+        *self.conns.last_elsewhere.lock().expect("last lock") = Some(SystemClock.now());
         let mut open = self.conns.lock();
         if open.by_id.get(&self.id).is_none_or(|e| e.elsewhere) {
             return true;
@@ -82,6 +88,16 @@ impl Conn {
 impl Conns {
     fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
         self.open.lock().expect("connections table lock")
+    }
+
+    /// The callers let in from now on. Those already in stay until they are [`Conns::cut`].
+    pub fn allow(&self, allowed: Allowed) {
+        *self.allowed.write().expect("allowed lock") = allowed;
+    }
+
+    /// When a request from elsewhere last passed the front door.
+    pub fn last_elsewhere(&self) -> Option<Time> {
+        *self.last_elsewhere.lock().expect("last lock")
     }
 
     /// Counts a new connection, or `None` when there are too many like it.
@@ -175,6 +191,10 @@ pub async fn serve(listener: TcpListener, app: axum::Router, conns: Arc<Conns>) 
             }
         };
         let Ok(arrived) = tcp.local_addr() else { continue };
+        if !conns.allowed.read().expect("allowed lock").holds(peer.ip()) {
+            crate::audit::front_door_refused("connection", "address not allowed");
+            continue;
+        }
         let Some(conn) = conns.admit(peer.ip(), arrived.ip(), tcp.as_raw_fd()) else {
             crate::audit::front_door_refused("connection", "too many");
             continue;

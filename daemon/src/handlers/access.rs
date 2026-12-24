@@ -74,11 +74,23 @@ pub(super) fn approved<M: Method>(
     what: Approve,
     approval: Option<&str>,
 ) -> Result<(), HandlerError> {
-    if !caller.is_by_ticket() {
+    approved_as::<M>(links, s, &caller.identity, caller.is_by_ticket(), what, approval)
+}
+
+/// [`approved`], for a deferred call: who calls, and whether by a window ticket.
+pub(super) fn approved_as<M: Method>(
+    links: &Links,
+    s: &State,
+    who: &Identity,
+    by_ticket: bool,
+    what: Approve,
+    approval: Option<&str>,
+) -> Result<(), HandlerError> {
+    if !by_ticket {
         return Ok(());
     }
     if approval.is_some_and(|a| links.approvals.spend(what, a, s.clock.now().0)) {
-        crate::audit::approval_spent(&caller.identity, M::NAME);
+        crate::audit::approval_spent(who, M::NAME);
         Ok(())
     } else {
         // Audited by the router, as every refusal.
@@ -133,6 +145,12 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
                 Approve::BrowserFolder { project, folder }
             }
+            // Compared in the form they are kept in; settings that could not be saved are not approved.
+            Approve::Network { settings } => {
+                let checked = crate::network::check(&settings, None)
+                    .map_err(|p| HandlerError::bad_params(p[0].message.clone()))?;
+                Approve::Network { settings: checked.settings }
+            }
             Approve::Visibility { plugin, project } => {
                 let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()
                     && s.resolve(&Target::Project(project.clone())).is_some();
@@ -154,7 +172,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             return Err(HandlerError::bad_params(format!("the name must be 1 to {MAX_NAME} characters")));
         }
         let scope = scope_of(p.scope, &p.tabs)?;
-        let origin = origin(&l)?;
+        let origin = l.start().ok_or_else(|| HandlerError::failed("the daemon is not listening yet"))?;
         // Spent last, once the call is known to be good: a bad name or scope does not use the person's approval up.
         let what = invite_approval(&p.project, p.scope, &p.tabs, p.expires);
         approved::<AccessInvite>(&l, s, caller, what, p.approval.as_deref())?;

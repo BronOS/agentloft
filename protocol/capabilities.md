@@ -24,6 +24,10 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `terminal.fit` | `terminal.write` | "Fit to this screen": this connection takes the size; the terminal takes its viewport. |
 | `client.appearance` | `connected` | Report this client's terminal colours, on connect and whenever they change. |
 | `settings.set` | `settings.edit` | Change one setting; answers every setting. |
+| `network.get` | `settings.read` | The daemon's network settings, and what it listens on now. |
+| `network.check` | `settings.read` | Whether network settings can be saved, and the command that saves them. |
+| `network.set` | `access.widen` | Change where the daemon listens, who may call it and how links start, at once. |
+| `network.reset` | `access.narrow` | Listen on localhost only and drop the public URL: every connection from elsewhere ends, a caller's own too. |
 | `access.invite` | `access.invite` | Invite a guest who can watch one project's tabs: a one-time link that expires. |
 | `access.revokeInvite` | `access.narrow` | Revoke an invite not yet used; guests it already made stay. |
 | `access.removeGuest` | `access.narrow` | Remove a guest: its windows are closed at once and its link stops working. |
@@ -205,6 +209,7 @@ A connection receives an event only if its principal holds the capability on the
 | `terminal.changed` | `terminal.read` | A terminal's title, frame, state or run changed, its end included; sent to every client that may see it. |
 | `terminal.size` | `terminal.read` | A terminal's size or size owner changed; in order with its output frames. |
 | `settings.changed` | `settings.read` | A setting changed; carries every setting. |
+| `network.changed` | `settings.read` | The network settings, or what the daemon listens on, changed. |
 | `access.changed` | `access.read` | Devices, guests or invites changed, or one came online or went offline. |
 | `frame.event` | `frame.edit` | A frame's button was pressed, or its program ended: sent to whoever set it or opened it. |
 | `browser.changed` | `project.read` | A page opened, went to another address, or loads again. |

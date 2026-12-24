@@ -252,8 +252,8 @@ pub struct Daemon<S> {
     /// Connections that have not said hello yet: on TCP from this computer, on the local socket, and
     /// on TCP from elsewhere.
     before_hello: [Arc<AtomicUsize>; 3],
-    /// The bound port, told in `welcome` on the local socket only (the desktop app finds the daemon by it).
-    port: Option<u16>,
+    /// Where the port is known: told in `welcome` on the local socket only (the desktop app finds the daemon by it).
+    port: Option<Arc<crate::auth::Links>>,
 }
 
 /// A connection waiting for its hello, counted until dropped.
@@ -291,9 +291,9 @@ impl<S> Daemon<S> {
         }
     }
 
-    /// Tells `port` in the local socket's `welcome`.
-    pub fn telling_port(self, port: u16) -> Self {
-        Daemon { port: Some(port), ..self }
+    /// Tells the port of `links` in the local socket's `welcome`.
+    pub fn telling_port(self, links: Arc<crate::auth::Links>) -> Self {
+        Daemon { port: Some(links), ..self }
     }
 
     /// For tests: fixed tokens on TCP, no token file, no presence.
@@ -535,7 +535,7 @@ where
         }
     };
     let port = match transport {
-        Transport::Socket => daemon.port,
+        Transport::Socket => daemon.port.as_ref().and_then(|links| links.port()),
         Transport::Tcp(_) => None,
     };
     serve_known(Known { who, by, grant, run: Some(run), port }, tx, rx, daemon).await

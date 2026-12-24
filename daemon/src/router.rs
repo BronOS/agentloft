@@ -627,6 +627,8 @@ mod tests {
             "system.ping"
             | "system.fonts"
             | "state.sync"
+            | "network.get"
+            | "network.reset"
             | "access.pairLink"
             | "agents.list"
             | "daemon.stop"
@@ -649,6 +651,9 @@ mod tests {
             "room.confirm" => json!({"room": 1, "seqs": [1]}),
             "room.get" => json!({"path": "shared/a"}),
             "room.put" => json!({"path": "shared/a", "text": "x"}),
+            "network.check" | "network.set" => {
+                json!({"settings": {"listen": "127.0.0.1", "port": 7433, "allow": "", "publicUrl": ""}})
+            }
             "access.approve" => json!({"what": {"kind": "pair"}}),
             "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
             "layout.move" => {

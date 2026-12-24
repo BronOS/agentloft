@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -38,8 +38,8 @@ pub type Alive = Arc<dyn Fn(&Identity) -> bool + Send + Sync>;
 pub struct Files {
     fence: Arc<dyn Fence>,
     alive: Alive,
-    /// The daemon's own origin, the only page that may frame these: set once it listens.
-    client: OnceLock<String>,
+    /// The daemon's own origin, the only page that may frame these: set once it listens, and again when its port changes.
+    client: Arc<RwLock<Option<String>>>,
     data: OnceLock<PathBuf>,
     roots: Mutex<HashMap<Area, Arc<Served>>>,
 }
@@ -72,14 +72,17 @@ impl Served {
     }
 }
 
+fn origin_of(client: &RwLock<Option<String>>) -> String {
+    client.read().expect("client lock").clone().unwrap_or_else(|| "'none'".into())
+}
+
 impl Files {
     pub fn new(fence: Arc<dyn Fence>, alive: Alive) -> Files {
-        Files { fence, alive, client: OnceLock::new(), data: OnceLock::new(), roots: Default::default() }
+        Files { fence, alive, client: Arc::default(), data: OnceLock::new(), roots: Default::default() }
     }
 
-    /// The daemon's own origin and data folder.
-    pub fn at(&self, client: String, data: PathBuf) {
-        let _ = self.client.set(client);
+    /// The daemon's data folder.
+    pub fn at(&self, data: PathBuf) {
         let _ = self.data.set(data);
     }
 
@@ -88,8 +91,13 @@ impl Files {
         self.data.get().map(PathBuf::as_path)
     }
 
-    pub fn client(&self) -> &str {
-        self.client.get().map_or("'none'", String::as_str)
+    /// The client's origin on this computer, now.
+    pub fn client_at(&self, origin: String) {
+        *self.client.write().expect("client lock") = Some(origin);
+    }
+
+    pub fn client(&self) -> String {
+        origin_of(&self.client)
     }
 
     /// Serves `folder` (canonical) with `hidden`, a hidden folder in it, open; on `port` when it is free, else on one
@@ -109,11 +117,11 @@ impl Files {
             keys: Default::default(),
             tasks: Default::default(),
         });
-        let client = self.client().to_string();
+        let client = self.client.clone();
         let (fence, alive, root) = (self.fence.clone(), self.alive.clone(), served.clone());
         let app = axum::Router::new().fallback(move |req: Request| {
             let (fence, alive, client, root) = (fence.clone(), alive.clone(), client.clone(), root.clone());
-            async move { with_headers(answer(fence, alive, root, req).await, &client) }
+            async move { with_headers(answer(fence, alive, root, req).await, &origin_of(&client)) }
         });
         for listener in [Some(bound.v4), bound.v6].into_iter().flatten() {
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;

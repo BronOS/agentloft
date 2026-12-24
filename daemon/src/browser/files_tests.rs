@@ -41,7 +41,8 @@ async fn rig() -> Rig {
     let gone = ended.clone();
     let alive: Alive = Arc::new(move |who| !gone.lock().unwrap().contains(who));
     let files = Files::new(crate::plugins::fence::port(base.join("data")), alive);
-    files.at("http://localhost:7433".into(), base.join("data"));
+    files.at(base.join("data"));
+    files.client_at("http://localhost:7433".into());
     let port = files.serve(&dir, None, None).unwrap().port;
     Rig { _tmp: tmp, dir, files, port, ended }
 }

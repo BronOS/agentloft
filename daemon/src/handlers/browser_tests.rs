@@ -34,7 +34,8 @@ fn rig() -> Rig {
     let s = Arc::new(crate::domain::tests::state_with(&d, |ports| {
         ports.plugins.fence = crate::plugins::fence::port(base.join("data"));
     }));
-    s.files.at("http://localhost:7433".into(), base.join("data"));
+    s.files.at(base.join("data"));
+    s.files.client_at("http://localhost:7433".into());
     Rig { _tmp: tmp, base, d, s, r: crate::router(), p }
 }
 

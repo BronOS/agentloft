@@ -24,6 +24,79 @@ export type InviteId = string;
 
 export type Empty = Record<symbol, never>;
 
+export type NetworkSettings = { 
+/**
+ * An IP address of this computer: `127.0.0.1` is this computer only, `0.0.0.0` all of its addresses. One it does
+ * not have now is waited for. `localhost` is always served besides.
+ */
+listen: string, port: number, 
+/**
+ * The callers let in, comma separated: addresses and ranges (`10.0.0.0/8`). Empty lets in any. This computer
+ * always is.
+ */
+allow: string, 
+/**
+ * What links start with, and the name let in: `https://example.com`. Empty is none.
+ */
+publicUrl: string, };
+
+export type NetworkField = "listen" | "port" | "allow" | "publicUrl";
+
+export type NetworkProblem = { field: NetworkField, message: string, };
+
+export type NetworkState = { "kind": "listening" } | { "kind": "waiting" } | { "kind": "failed", why: string, };
+
+export type NetworkAddress = { ip: string, 
+/**
+ * The network interface's name.
+ */
+name: string, };
+
+export type NetworkInfo = { 
+/**
+ * This computer's name.
+ */
+computer: string, settings: NetworkSettings, state: NetworkState, 
+/**
+ * This computer's addresses now, loopback left out.
+ */
+addresses: Array<NetworkAddress>, 
+/**
+ * What links for others start with.
+ */
+links: string, 
+/**
+ * The port comes from the daemon's command line, so it cannot be changed here.
+ */
+portFixed: boolean, 
+/**
+ * When somebody last came from elsewhere since the daemon started, RFC 3339.
+ */
+lastElsewhere?: string, };
+
+export type NetworkCheckParams = { settings: NetworkSettings, };
+
+export type NetworkCheckResult = { 
+/**
+ * Empty when the settings can be saved.
+ */
+problems: Array<NetworkProblem>, 
+/**
+ * The settings as they would be kept; as sent when there are problems.
+ */
+settings: NetworkSettings, 
+/**
+ * The command that makes this change in a terminal on the daemon's computer; `null` when nothing changes or there
+ * are problems.
+ */
+command: string | null, };
+
+export type NetworkSetParams = { settings: NetworkSettings, 
+/**
+ * From a desktop window signed in by a ticket: the one-time approval for exactly these settings (`access.approve`).
+ */
+approval?: string, };
+
 export type PingParams = Record<symbol, never>;
 
 export type PingResult = { protocol: number, };
@@ -434,7 +507,7 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -2565,6 +2638,14 @@ export type Methods = {
   "client.appearance": { params: ClientAppearanceParams; result: Empty };
   /** Change one setting; answers every setting. Requires `settings.edit`. */
   "settings.set": { params: SettingChange; result: Settings };
+  /** The daemon's network settings, and what it listens on now. Requires `settings.read`. */
+  "network.get": { params: Empty; result: NetworkInfo };
+  /** Whether network settings can be saved, and the command that saves them. Requires `settings.read`. */
+  "network.check": { params: NetworkCheckParams; result: NetworkCheckResult };
+  /** Change where the daemon listens, who may call it and how links start, at once. Requires `access.widen`. */
+  "network.set": { params: NetworkSetParams; result: NetworkInfo };
+  /** Listen on localhost only and drop the public URL: every connection from elsewhere ends, a caller's own too. Requires `access.narrow`. */
+  "network.reset": { params: Empty; result: NetworkInfo };
   /** Invite a guest who can watch one project's tabs: a one-time link that expires. Requires `access.invite`. */
   "access.invite": { params: AccessInviteParams; result: AccessInviteResult };
   /** Revoke an invite not yet used; guests it already made stay. Requires `access.narrow`. */
@@ -2916,6 +2997,8 @@ export type Events = {
   "terminal.size": TerminalSizeData;
   /** A setting changed; carries every setting. Requires `settings.read`. */
   "settings.changed": Settings;
+  /** The network settings, or what the daemon listens on, changed. Requires `settings.read`. */
+  "network.changed": NetworkInfo;
   /** Devices, guests or invites changed, or one came online or went offline. Requires `access.read`. */
   "access.changed": AccessInfo;
   /** A frame's button was pressed, or its program ended: sent to whoever set it or opened it. Requires `frame.edit`. */

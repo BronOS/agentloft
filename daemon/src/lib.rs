@@ -21,6 +21,7 @@ pub mod handlers {
     pub mod daemon;
     pub mod frame;
     pub mod layout;
+    pub mod network;
     pub mod overlay;
     pub mod plugin;
     pub mod rooms;
@@ -31,6 +32,7 @@ pub mod handlers {
 pub mod http;
 pub mod label;
 pub mod layout;
+pub mod network;
 pub mod outbox;
 pub mod plugins;
 pub mod ports;
@@ -60,9 +62,9 @@ pub const DEFAULT_PORT: u16 = 7433;
 /// How long an exiting daemon waits for its connections to take their close frames.
 const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The command line: `agentloft-daemon [--port 7433] [--exit-with-stdin]`.
-/// - `--port`: the loopback port, on `127.0.0.1` and `[::1]` both. A taken port stops the daemon (exit 2); it never
-///   moves to another. `0` picks a free one (tests: no harness binds 7433).
+/// The command line: `agentloft-daemon [--port <n>] [--exit-with-stdin]`.
+/// - `--port`: the port, in place of the network settings' (7433 until they are changed). It is served on `127.0.0.1`
+///   and `[::1]` always, and where the settings say. A taken port stops the daemon (exit 2); it never moves to another. `0` picks a free one (tests: no harness binds 7433).
 /// - `--exit-with-stdin`: exit when stdin closes, so a test runner that dies never leaves a daemon behind.
 /// - `--client-dir <folder>` (debug builds only): serve the web client from a folder instead of the embedded build.
 /// - `--outbox-cap-bytes <n>` (for tests, not shown in help): each connection's outbox cap.
@@ -75,7 +77,8 @@ const CLOSE_CONNECTIONS_WAIT: std::time::Duration = std::time::Duration::from_se
 /// WebSocket is at `/ws`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    pub port: u16,
+    /// `--port`; without it, the port of the network settings.
+    pub port: Option<u16>,
     pub exit_with_stdin: bool,
     pub limits: Limits,
     pub client_dir: Option<PathBuf>,
@@ -95,7 +98,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, Stri
 
 /// [`parse_args`] for a debug (`true`) or release build.
 fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result<Config, String> {
-    let mut port = DEFAULT_PORT;
+    let mut port = None;
     let mut exit_with_stdin = false;
     let mut limits = Limits::default();
     let mut client_dir = None;
@@ -106,7 +109,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
         match arg.as_str() {
             "--port" => {
                 let v = it.next().ok_or("--port needs a number")?;
-                port = v.parse().map_err(|_| format!("--port: not a port: {v}"))?;
+                port = Some(v.parse().map_err(|_| format!("--port: not a port: {v}"))?);
             }
             "--exit-with-stdin" => exit_with_stdin = true,
             "--paths" => paths = true,
@@ -141,7 +144,7 @@ fn parse_args_for(args: impl IntoIterator<Item = String>, debug: bool) -> Result
 /// bound or created.
 pub fn paths(config: &Config, data: &std::path::Path) -> Result<String, String> {
     let socket = agentloft_protocol::paths::socket_path(data).map_err(|e| e.to_string())?;
-    Ok(serde_json::json!({"data": data, "socket": socket, "port": config.port}).to_string())
+    Ok(serde_json::json!({"data": data, "socket": socket, "port": config.port.unwrap_or(DEFAULT_PORT)}).to_string())
 }
 
 /// The daemon's router with every protocol method's handler, its links on port 7433 (tests; `run` uses
@@ -166,6 +169,7 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::browser::register(&mut r, links.clone());
+    handlers::network::register(&mut r, links.clone());
     handlers::rooms::register(&mut r);
     handlers::agents::register(&mut r);
     handlers::plugin::register_with(&mut r, links);
@@ -270,8 +274,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         return Err(fatal(1, format!("no handler for {}", missing.join(", "))));
     }
 
-    // The port first, then the store's lock: a second daemon stops at one of them, before it touches the first one's
-    // socket or token file.
+    // The store's lock first (it knows the port), then the port: a second daemon stops at one of them, before it touches
+    // the first one's socket or token file.
     let taken = |message: String| {
         if auth::socket::answers(&socket_path) {
             fatal(0, format!("already running (its socket {} answers)", socket_path.display()))
@@ -279,13 +283,18 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
             fatal(2, message)
         }
     };
-    let loopback = auth::front_door::bind_loopback(config.port).map_err(taken)?;
-    links.bound(loopback.port);
     let clock: Arc<dyn ports::Clock> = Arc::new(ports::SystemClock);
     let domains = Arc::new(domain::SqlDomains::open(&data, clock.clone()).map_err(|e| match e {
         store::StoreError::Locked => taken(format!("another agentloft is using {}", data.display())),
         other => fatal(2, format!("the store in {}: {other}", data.display())),
     })?);
+    // `--port 0` (tests) is any free port until the settings keep one, and does not win over them.
+    let fixed = config.port.filter(|p| *p != 0);
+    let network = network::listener::starting(&*domains, fixed);
+    let any = config.port == Some(0) && ports::NetworkStore::network(&*domains).is_none();
+    let port = if any { 0 } else { network.settings.port };
+    let loopback = auth::front_door::bind_loopback(port).map_err(taken)?;
+    links.bound(loopback.port);
     let socket = auth::socket::bind(&socket_path).map_err(|e| fatal(2, e))?;
     let local = auth::token_file::write(&data).map_err(|e| fatal(2, e))?;
     audit::install(audit::AccessLog::open(&data).map_err(|e| fatal(2, e))?);
@@ -324,7 +333,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         }),
     };
     let state = Arc::new(State::new(spawner, ports));
-    state.files.at(auth::front_door::canonical_origin(loopback.port), data.clone());
+    state.files.at(data.clone());
+    state.files.client_at(auth::front_door::canonical_origin(loopback.port));
     tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
     tokio::spawn(handlers::rooms::follow_plugins(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
@@ -353,33 +363,45 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let credentials = Arc::new(credentials);
     let stop = links.stop.clone();
     let daemon = Arc::new(
-        server::Daemon::with(router, state.clone(), credentials, config.limits, open, domains.clone(), clock.clone())
-            .telling_port(loopback.port),
+        server::Daemon::with(
+            router,
+            state.clone(),
+            credentials,
+            config.limits,
+            open.clone(),
+            domains.clone(),
+            clock.clone(),
+        )
+        .telling_port(links.clone()),
     );
     let _ = late.set(Arc::downgrade(&daemon));
     let files = config.client_dir.clone().map_or(http::Files::Embedded, http::Files::Dir);
     let lookup = state.clone();
     let grant: plugins::page_files::GrantOf = Arc::new(move |who| access::Lookup::grant(&*lookup, who));
     let views = plugins::page_files::PageFiles::over(&state.plugins, grant, &data);
-    let front = Arc::new(http::Front::new(links, domains, clock, files).with_views(views));
+    let front = Arc::new(http::Front::new(links.clone(), domains.clone(), clock, files).with_views(views));
     let app = http::app(daemon.clone(), front);
 
-    let tcp = |l: std::net::TcpListener| -> Result<tokio::net::TcpListener, Fatal> {
-        l.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
-        tokio::net::TcpListener::from_std(l).map_err(|e| fatal(2, e.to_string()))
-    };
-    let mut servers = tokio::task::JoinSet::new();
+    let port = loopback.port;
     let conns = Arc::new(conns::Conns::default());
-    servers.spawn(conns::serve(tcp(loopback.v4)?, app.clone(), conns.clone()));
-    if let Some(v6) = loopback.v6 {
-        servers.spawn(conns::serve(tcp(v6)?, app, conns));
-    }
+    let deps = network::listener::Deps {
+        store: domains,
+        fanout: open,
+        links: links.clone(),
+        conns,
+        state: state.clone(),
+        app,
+        fixed,
+    };
+    let listener = network::listener::Listener::start(deps, network, loopback).await.map_err(|e| fatal(2, e))?;
+    let _ = links.listener.set(listener);
+    let mut servers = tokio::task::JoinSet::new();
     socket.set_nonblocking(true).map_err(|e| fatal(2, e.to_string()))?;
     let socket = tokio::net::UnixListener::from_std(socket).map_err(|e| fatal(2, e.to_string()))?;
     servers.spawn(server::serve_socket(socket, daemon.clone()));
     tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
     tokio::spawn(agents::start::after_listen(state.clone()));
-    println!("listening 127.0.0.1:{}", loopback.port);
+    println!("listening 127.0.0.1:{port}");
 
     let ending = tokio::select! {
         _ = servers.join_next() => {
@@ -480,11 +502,11 @@ mod tests {
 
     #[test]
     fn only_loopback_is_accepted() {
-        // There is no way to name an address: only a port, bound on the loopbacks.
+        // The command line names no address: that is the network settings'.
         assert!(parse_args(args(&["--listen", "0.0.0.0:0"])).is_err());
         assert!(parse_args(args(&["--listen", "127.0.0.1:0"])).is_err());
-        assert_eq!(parse_args(args(&["--port", "0"])).unwrap().port, 0);
-        assert_eq!(parse_args(args(&[])).unwrap().port, DEFAULT_PORT);
+        assert_eq!(parse_args(args(&["--port", "0"])).unwrap().port, Some(0));
+        assert_eq!(parse_args(args(&[])).unwrap().port, None);
         assert!(parse_args(args(&["--port", "65536"])).is_err());
     }
 

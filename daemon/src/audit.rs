@@ -190,6 +190,10 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("project".into(), project.0.clone().into());
             fields.insert("folder".into(), folder.clone().into())
         }
+        Approve::Network { settings } => {
+            fields.insert("what".into(), "network".into());
+            fields.insert("settings".into(), serde_json::to_value(settings).unwrap_or_default())
+        }
         Approve::Visibility { plugin, project } => {
             fields.insert("what".into(), "visibility".into());
             fields.insert("plugin".into(), plugin.0.clone().into());
@@ -197,6 +201,12 @@ pub fn approved(by: &Identity, what: &Approve) {
         }
     };
     always("approved", fields);
+}
+
+/// The network settings are now these.
+pub fn network(by: &Identity, settings: &agentloft_protocol::NetworkSettings) {
+    let settings = serde_json::to_value(settings).unwrap_or_default();
+    always("network", object([("by", name(by).into()), ("settings", settings)]));
 }
 
 /// A window's widening call spent its approval for `method`. A refused one is a `refused` line, as every refusal.

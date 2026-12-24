@@ -110,6 +110,10 @@ pub struct Links {
     /// Fired once `daemon.stop` has answered: the daemon then ends as on SIGTERM.
     pub stop: Arc<tokio::sync::Notify>,
     doors: RwLock<Option<Doors>>,
+    /// What links for others start with.
+    start: RwLock<Option<Origin>>,
+    /// The network settings' keeper, once the daemon listens.
+    pub listener: std::sync::OnceLock<Arc<crate::network::listener::Listener>>,
 }
 
 impl Links {
@@ -132,6 +136,15 @@ impl Links {
         if let Some(doors) = self.doors.write().expect("doors lock").as_mut() {
             doors.public = public;
         }
+    }
+
+    pub fn set_start(&self, start: Origin) {
+        *self.start.write().expect("start lock") = Some(start);
+    }
+
+    /// What a link for somebody else starts with, or `None` before the daemon listens.
+    pub fn start(&self) -> Option<String> {
+        self.start.read().expect("start lock").as_ref().map(Origin::to_string).or_else(|| self.origin())
     }
 
     /// The bound port, or `None` before the daemon listens.
