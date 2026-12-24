@@ -23,7 +23,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   `browser.html` and `desktop.html` (the desktop app's first run and the system's confirmation), `annotate.html` (notes
   on a page and core's Send to: the split button and its picker, for the Latest reply and a made-up mail page),
   `room.html` (agents messaging each other), `panel-tabs.html` (a side panel's header with one thing open, a few or
-  many: B was picked), `reach.html` (reaching agentloft from other computers: connections, network settings, devices,
+  many: B was picked), `reach.html` (reaching agentloft from other computers: daemons, network settings, clients,
   links; it replaces `access.html`'s pairing by code).
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip. Step 3.3
   adds `manifests.js` (the mock plugins' manifests and the permission words generated from them) and `view.html` (a

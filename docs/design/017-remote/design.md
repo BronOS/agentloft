@@ -2,13 +2,9 @@
 
 Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
-Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start and Connect to another computer, as
-in the mock-up. The Daemon page is agreed too. Next: Devices and guests.
-
-The first draft asked "through a proxy, or directly?" in a dialog. Oleg found it harder to follow than the settings it
-stood for: the people who need this know what a listen address is. So it is now those settings, by their own names. The
-second draft assumed that a daemon runs on the person's own computer. Many will have it on a server only, with nothing
-here to bind. So the design now has two parts, a daemon and a client.
+Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start, Connect to another computer, the
+Network page, and Settings in two parts. Still to look at: the project menu with other computers, sharing with a guest,
+and the place of each small setting.
 
 ## What was probed
 
@@ -30,8 +26,8 @@ firewall; a phone's own keyboard, which has no Esc, Ctrl or arrows.
 
 | | Lives on | Holds |
 |---|---|---|
-| **Daemon** | the computer where the terminals and agents run | its network settings, its devices, its guests |
-| **Client** | the device the person sits at | which daemons it connects to; never a listen address |
+| **Daemon** | the computer where the terminals and agents run | its network settings, the clients and guests it lets in |
+| **Client** | where the person sits: the desktop app, or a browser | which daemons it connects to; never a listen address |
 
 A client reaches a daemon by a URL and is signed in by a one-time link. Everything else follows:
 - **All on one computer:** one connection, `localhost`. As today.
@@ -44,13 +40,12 @@ project lives on one daemon and has its own window, so that daemon goes on servi
 have windows on several daemons at once. Settings follow the same line, in two named parts:
 - **This app** (or "This browser"): the daemons it connects to (the app only), appearance, keyboard. The app keeps these
   itself and hands them to every window; a browser keeps its own.
-- **Daemon on <computer>**: network, access, projects, the New tab menu, agents, rooms, plugins, general.
+- **The computer's name**, for the daemon of the window's project: network, access, projects, the New tab menu, agents,
+  rooms, plugins, general. The app says "This computer" for its own; a browser always uses the name, as it may be
+  anywhere.
 
-Today every setting is in the daemon, appearance and keyboard too: those move to the client. (The layout of Settings and
-the place of each small setting are still to be agreed with the mock-up; the sections below still say "device" where the
-mock-up now says "client".)
-
-Every screen of a daemon names the computer it is on. None says "this computer" for the daemon's, because it may not be.
+Each window is a project, so it is one daemon, so its Settings are that daemon's. There is no switch between daemons
+there. Today every setting is in the daemon, appearance and keyboard too: those move to the client.
 
 ## 1. The daemon's network settings
 
@@ -113,42 +108,40 @@ Rules:
 
 ## 3. Who may change it
 
-Two things are done only on the daemon's own computer: changing the network settings, and adding a device.
+Two things are done only on the daemon's own computer: changing the network settings, and allowing a client.
 - **In the desktop app there**, the system's own dialog lists the values that change, and the approval covers exactly
   those.
 - **In a terminal there** (over SSH for a server): `aloft remote set --public-url https://example.com` and
-  `aloft remote add-device`. Each says what it is about to do and asks. `aloft remote` prints the settings and their
+  `aloft link`. Each says what it is about to do and asks. `aloft remote` prints the settings and their
   state; `reset` and `test` do the rest. An agent's terminal is refused.
 - **Anywhere else** (a browser, or the desktop app connected from another computer), the same form is there and is
   checked, and Save ends with the command to run on the daemon's computer. Besides the guard, a wrong value there would
   cut off the very connection it was typed on.
 
 **Reset to localhost only** clears the listen address and the public URL, and ends every connection from elsewhere. It
-only narrows, so any of the owner's devices may do it; one that is elsewhere is told first that it loses its own
+only narrows, so any of the owner's clients may do it; one that is elsewhere is told first that it loses its own
 connection.
 
-Inviting a guest stays open to any of the owner's devices, as today, so a thin client can share.
+Inviting a guest stays open to any of the owner's clients, as today, so a thin client can share.
 
-## 4. A paired device is the owner
+## 4. A client is the owner
 
-This settles ADR 0021 by its last option. A paired device can open a terminal, and a terminal can do anything the owner
-can. The trusted-device rule stays as a guard against a mistake or a script in a page, and the documents say that it is
-no wall against the owner's own devices. The access log stays a record for the person, not proof against them.
+This settles ADR 0021 by its last option. An allowed client can open a terminal, and a terminal can do anything the
+owner can. The trusted-device rule stays as a guard against a mistake or a script in a page, and the documents say that
+it is no wall against the owner's own clients. The access log stays a record for the person, not proof against them.
 
-What makes that fair:
-- **Adding a device** gives a one-time link, with a QR code for a phone, good for 10 minutes and once. The words above
-  it say that the device can do everything the person can on this computer. A link made for this machine (`aloft open`)
-  works only on the daemon's computer.
-- Both kinds of link can always be made. While the daemon is on localhost only, the dialog says that the link works on
-  that computer only.
-- **Every new device is announced** in each connected owner window until dismissed, with Remove beside it, and by a
-  system notification from the desktop app. A device added while no window was open is announced in the next one.
-- **Disconnect** ends a device's connections and keeps it paired; it can reconnect when its person says so. **Remove**
-  ends them and the pairing.
-- The list says how a device was last seen: on this computer or from elsewhere.
+- **Allow a client** gives a one-time link, with a QR code for a phone, good for 10 minutes and once. It is opened in a
+  browser or pasted into the desktop app, and that browser or app may connect from then on. It is one browser or one
+  app, not a whole computer: the word "device" is not used.
+- The link can always be made. While the daemon is on localhost only, the dialog says that it works on that computer
+  only.
+- **A new client is announced** in each open window of the owner until dismissed, with Remove beside it, and by a system
+  notification from the desktop app. One that came while no window was open is announced in the next one.
+- **Remove** ends a client's connections and its access at once. To come back it needs a new link. There is no separate
+  Disconnect.
 
-The one-time link is kept over the mock-up of a code shown on both devices: a code needs a place where anybody may ask
-to pair, open to the whole internet.
+The one-time link is kept over the mock-up of a code shown on both sides: a code needs a place where anybody may ask to
+connect, open to the whole internet.
 
 Guests are unchanged: one project, chosen tabs, watching only.
 
@@ -173,40 +166,41 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
 - A folder of the client's computer dropped on a window, or picked in the system's dialog: the page's own folder picker
   shows the daemon's folders instead.
 
-## 7. The desktop app's connections
+## 7. The desktop app and its daemons
 
-- **A connection** is a name (the daemon's host name) and a URL. The
-  list is the app's own, in its own folder. It holds no secret.
+- **The list of daemons** is the app's own, in its own folder: a name (the daemon's host name) and a URL each. It holds
+  no secret. It is Settings › This app › Daemons.
 - **The first start asks** "Run agentloft on this computer" or "Connect to another computer". The second asks for a link
   and nothing else: no daemon is installed or started. Either can be added later: with no daemon on this computer, the
-  app offers Install in Connections and under the server's settings on the Daemon page. Both lead to the app's own page,
+  app offers Install in Daemons and under the server's Network page. Both lead to the app's own page,
   which installs only when the person presses Install there; the server's page can only open it.
-- **Connecting** takes the one-time link from `aloft remote add-device`. The page behind it signs in as in a browser and
+- **Connecting** takes the one-time link from `aloft link`. The page behind it signs in as in a browser and
   keeps its credential in storage that belongs to that connection only.
 - **HTTPS** is checked as a browser checks it, by the certificates this computer trusts. There is no "continue anyway".
-- **The Connections window** is the app's own page, so it works with no daemon at all: each connection with its state,
-  Open, and Remove. It shows when there is something to choose or to fix: at a start with no connection that answers, or
-  from "Connections…" in the project menu. With one connection that works it is never in the way.
+- **With no window to show it in** (no daemon that answers), the same list opens as the app's own page, so the app works
+  with no daemon at all.
 - **Which daemon a window is on** is always visible: a window on another computer has that computer's name before the
-  project's in the title bar. The project menu lists that daemon's projects, and has the other connections below them.
-- **At a start** the windows that were open come back, each on its own connection. One that does not answer says so in
+  project's in the title bar. The project menu lists that daemon's projects, and has the other computers below them.
+- **At a start** the windows that were open come back, each on its own daemon. One that does not answer says so in
   its window and tries again by itself.
 - **A window on another computer gets a smaller bridge:** windows, links, menu commands and full screen. Not tickets,
   approvals, the login item, stopping a daemon or this computer's folders: the page comes from another computer, and
   those are about this one. Browser pages show there as they do in a browser, not in a `<webview>`.
-- Removing a connection forgets it here and signs this app out there when it can be reached.
+- Removing a daemon from the list forgets it here, and removes this app's access there when it can be reached.
 - The daemon's version may differ from the app's. The page always comes from the daemon, so it always matches it; the
-  bridge is checked part by part, and Connections says when one side is older.
+  bridge is checked part by part, and Daemons says when one side is older.
 
 ## 8. The screens
 
-In a daemon's Settings, as in the mock-up:
-- **Daemon**, a page of its own, titled "Daemon on <computer>" so that it is plain whose settings these are: the four
-  settings as one plain form, with Save and Reset to localhost only, and one line saying what it listens on now.
-- **Devices and guests**: Add a device; Disconnect in a device's row;
-- Share: the link starts as §1 says. If it starts with `localhost`, a notice says that it works only on that computer.
-
-In the desktop app: the first start, Connect, Connections, the computer's name in the title bar.
+As in the mock-up (`docs/ux/screens/reach.html`):
+- **Settings** in the two parts of §0. Drawn in full: Daemons, Network, Access. The other pages keep today's content.
+- **Network:** the four settings as one plain form, with Save and Reset to localhost only, and one line saying what it
+  listens on now.
+- **Access:** the clients, with Allow a client and Remove; the guests of the window's project, with Invite a guest and
+  Remove.
+- **Share:** the link starts as §1 says. If it starts with `localhost`, it says that it works only on that computer.
+- **The desktop app:** the first start, Connect, Install, the computer's name in the title bar, other computers in the
+  project menu.
 
 ## Not doing
 
@@ -222,14 +216,14 @@ trusting forwarding headers for a caller's address; a password.
    of §2 ever pass.
 2. The settings, their approval, the listener and the allowed IPs, changed while running.
 3. `aloft remote`, the test of the public URL.
-4. Devices: links for elsewhere with the QR code, the announcement, Disconnect.
+4. Clients: links with the QR code, `aloft link`, the announcement, Remove. Appearance and keyboard move to the client.
 5. The daemon's screens, the desktop dialog, the notices of §6.
-6. The desktop app's connections: the first start, the list, windows on another daemon, the smaller bridge.
+6. The desktop app's daemons: the first start, the list, windows on another daemon, the smaller bridge.
 7. Goal 30 in Chromium and WebKit, on `127.0.0.1` under another name, over plain HTTP; a proxy test, HTTPS in front,
    with a small one of our own that behaves as nginx and as Caddy did; the desktop app with no daemon of its own against
    one it is given a link to. A security review by a fresh reader and by Codex.
-8. ADRs (the network settings, plain HTTP allowed; the app's connections; ADR 0021's end), foundations §1 and §2, a page
-   for people on setting up a proxy, the report.
+8. ADRs (the network settings, plain HTTP allowed; settings of the client and of the daemon; ADR 0021's end),
+   foundations §1 and §2, a page for people on setting up a proxy, the report.
 
 By hand, on the owner's machines: a phone, a second computer, Safari, a real proxy or
 tunnel, a firewall.

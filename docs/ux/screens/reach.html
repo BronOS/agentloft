@@ -97,7 +97,7 @@ body { overflow: hidden; }
 <script src="../shared/data.js"></script>
 <script src="../shared/kit.js"></script>
 <script>
-const { h, icon, notice, toast, dialog, reviewStrip } = UI
+const { h, icon, status, notice, toast, dialog, reviewStrip } = UI
 document.getElementById('review').replaceWith(reviewStrip({ page: 'Daemon and access', note: 'Pick a state on the left. The buttons work too.' }))
 const go = (id) => { location.hash = id }
 const HOME = 'studio', SRV = 'my-server', URL_ = 'https://example.com', LAN = '10.0.0.24'
@@ -157,16 +157,16 @@ function net(values = {}, { err = {}, state, bad, result, away, extra } = {}) {
 const PROXY = { url: URL_ }, DIRECT = { listen: '0.0.0.0', allow: '10.0.0.0/8' }
 
 // ── The settings page ──
-const netPage = (form, { away, local } = {}) => h('div', { class: 'content' },
-  h('div', { class: 'phead' }, ttl('Network', `daemon on ${away ? SRV : HOME}`), h('div', { class: 'sub' }, 'Where this daemon listens, and the URL its links use.')),
+const netPage = (form, { away, local, web } = {}) => h('div', { class: 'content' },
+  h('div', { class: 'phead' }, ttl('Network', `daemon on ${away ? SRV : web ? HOME : 'this computer'}`), h('div', { class: 'sub' }, 'Where this daemon listens, and the URL its links use.')),
   h('div', { class: 'al-set-card' }, form),
   local ? h('div', { class: 'al-set-card', style: { marginTop: '18px' } }, row('window', 'No daemon on this computer', 'Install it to run terminals and agents here too.', btn('Install…', () => go('install'), 'al-small'))) : null)
 const section = (title, desc, action, ...kids) => h('section', { class: 'al-set-group', 'aria-label': title }, h('div', { class: 'shead' }, h('div', {}, h('h2', {}, title), h('p', {}, desc)), action), h('div', { class: 'al-set-card' }, kids))
 const out = (what, label = 'Sign out') => btn(label, (e) => { e.target.closest('.dev-row').remove(); toast(what) }, 'al-small al-danger')
 const page = ({ top, away, off, web } = {}) => h('div', { class: 'content' }, top ? h('div', { class: 'top' }, top) : null,
-  h('div', { class: 'phead' }, ttl('Access', `daemon on ${away ? SRV : HOME}`), h('div', { class: 'sub' }, 'Who may connect to this daemon.')),
+  h('div', { class: 'phead' }, ttl('Access', `daemon on ${away ? SRV : web ? HOME : 'this computer'}`), h('div', { class: 'sub' }, 'Who may connect to this daemon.')),
   section('Clients', 'Your own apps and browsers. Each can do everything you can on this daemon.', btn('Allow a client…', () => go(away ? 'awayadd' : 'add')),
-    away ? null : row('window', `Desktop app on ${HOME}`, web ? 'connected now' : 'this app', h('small', {}, 'Always allowed')),
+    away ? null : row('window', web ? `Desktop app on ${HOME}` : 'Desktop app on this computer', web ? 'connected now' : 'this app', h('small', {}, 'Always allowed')),
     away ? row('window', `Desktop app on ${HOME}`, 'this app', out('This app may no longer connect', 'Remove')) : null,
     off ? null : row('phone', 'Safari on iPhone', 'connected now', out('Safari on iPhone may no longer connect', 'Remove')),
     away ? null : row('window', 'Firefox on Linux', web ? 'this browser' : 'last seen Dec 21', out('Firefox on Linux may no longer connect', 'Remove'))),
@@ -201,8 +201,8 @@ const line = (label, help, control) => h('div', { class: 'al-set-row' }, h('div'
 const plainPage = (title, of, sub, ...rows) => h('div', { class: 'content' }, h('div', { class: 'phead' }, ttl(title, of), h('div', { class: 'sub' }, sub)), h('div', { class: 'al-set-card' }, rows))
 function body(who, id, over) {
   if (over) return over
-  const thin = who === 'thn', far = who === 'srv' || thin, me = who === 'web' ? 'this browser' : 'this app', d = `daemon on ${far ? SRV : HOME}`
-  if (id === 'network') return netPage(far ? net(PROXY, { away: true }) : net(), { away: far, local: thin })
+  const thin = who === 'thn', far = who === 'srv' || thin, me = who === 'web' ? 'this browser' : 'this app', d = `daemon on ${far ? SRV : who === 'web' ? HOME : 'this computer'}`
+  if (id === 'network') return netPage(far ? net(PROXY, { away: true }) : net(), { away: far, local: thin, web: who === 'web' })
   if (id === 'access') return page({ away: far, web: who === 'web' })
   if (id === 'daemons') return h('div', { class: 'content' }, h('div', { class: 'phead' }, ttl('Daemons', me), h('div', { class: 'sub' }, 'The daemons this app connects to. Each project window belongs to one of them.')),
     h('div', { class: 'al-set-card' }, thin ? row('window', 'This computer', 'no daemon installed', btn('Install…', () => go('install'), 'al-small')) : row('window', 'This computer', 'running · 4 projects', far ? btn('Open', () => go('set-home-network'), 'al-small') : h('small', {}, 'This window')), row('server', SRV, `${URL_} · connected · 2 projects`, far ? h('small', {}, 'This window') : btn('Open', () => go('set-srv-network'), 'al-small'), btn('Remove', () => toast('Removed from this app'), 'al-small al-danger'))),
@@ -220,7 +220,7 @@ function settings(who, id, over) {
   const far = who === 'srv' || who === 'thn', web = who === 'web'
   const item = ([k, l, ic]) => h('a', { href: `#set-${who}-${k}`, 'aria-current': k === id ? 'page' : null }, icon(ic), l)
   return h('div', { class: 'setw' }, h('div', { class: 'tbar' }, h('span', { class: 'proj' }, far ? h('span', { class: 'host' }, icon('server'), SRV) : null, h('span', { class: far ? 'dot g' : 'dot' }), far ? 'shop-api' : 'harbor-api'), h('span', { class: 'al-subtle' }, 'Settings')),
-    h('div', { class: 'setb' }, h('nav', { class: 'setn', 'aria-label': 'Settings' }, h('h2', {}, web ? 'This browser' : 'This app'), CLIENT.filter(([k]) => !web || k !== 'daemons').map(item), h('h2', {}, `Daemon on ${far ? SRV : HOME}`), DAEMON.map(item)), h('div', { class: 'setc' }, body(who, id, over))))
+    h('div', { class: 'setb' }, h('nav', { class: 'setn', 'aria-label': 'Settings' }, h('h2', {}, web ? 'This browser' : 'This app'), CLIENT.filter(([k]) => !web || k !== 'daemons').map(item), h('h2', {}, far ? SRV : web ? HOME : 'This computer'), DAEMON.map(item)), h('div', { class: 'setc' }, body(who, id, over))))
 }
 
 // ── The desktop app's own pages: they need no daemon ──
@@ -245,14 +245,14 @@ const install = () => mid(h('h1', {}, 'Install the daemon on this computer'), h(
       h('label', {}, h('input', { type: 'radio', name: 's', checked: true }), h('b', {}, 'Start when I log in'), h('p', {}, 'Your sessions are there whenever you open the app.')),
       h('label', {}, h('input', { type: 'radio', name: 's' }), h('b', {}, 'Only when I open the app'), h('p', {}, 'Nothing is added to your login.'))),
     h('div', { class: 'ends' }, btn('Cancel', () => go('thin')), h('button', { type: 'submit', class: 'al-primary' }, 'Install'))))
-const conns = (rows, note) => mid(h('h1', {}, 'Connections'), note || null, h('div', { class: 'conns' }, rows), h('div', { class: 'ends' }, btn('Connect to another computer…', () => go('connect'))))
+const conns = (rows, note) => mid(h('h1', {}, 'Daemons'), note || null, h('div', { class: 'conns' }, rows), h('div', { class: 'ends' }, btn('Connect to another daemon…', () => go('connect'))))
 const hereRow = () => row('window', 'This computer', 'http://localhost:7433 · running · 4 projects', btn('Open', () => go('win'), 'al-small'))
 const noneRow = () => row('window', 'This computer', 'no daemon installed', btn('Install…', () => go('install'), 'al-small'))
 const farRow = (sub = 'connected · 2 projects', ...more) => row('server', SRV, `${URL_} · ${sub}`, more.length ? more : [btn('Open', () => go('winfar'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
 const appWin = (far, body) => app(h('div', { class: 'tbar' }, h('button', { type: 'button', class: 'proj' }, far ? h('span', { class: 'host' }, icon('server'), SRV) : null, h('span', { class: far ? 'dot g' : 'dot' }), far ? 'shop-api' : 'harbor-api', icon('chev'))), body)
-const menu = (far) => { const it = (l, sub, f, ic) => h('button', { type: 'button', onclick: f }, ic ? icon(ic) : h('span', { class: far ? 'dot g' : 'dot' }), l, sub ? h('small', {}, sub) : null)
-  return appWin(far, h('div', { class: 'menu' }, h('div', { class: 'cap' }, far ? `Projects on ${SRV}` : 'Projects on this computer'), (far ? [['shop-api', '3 tabs'], ['deploys', '1 tab']] : [['harbor-api', '7 tabs'], ['notes', '2 tabs']]).map(([a, b]) => it(a, b)), h('hr'), it('Open a folder…', null, null, 'folder'), h('hr'), h('div', { class: 'cap' }, 'Connections'),
-    far ? it('This computer', 'new window', () => go('win'), 'window') : it(SRV, 'new window', () => go('winfar'), 'server'), it('Connections…', null, () => go('conns'), 'globe'))) }
+const menu = (far) => { const it = (l, sub, f, ic, hot) => h('button', { type: 'button', onclick: f }, ic ? icon(ic) : h('span', { class: far ? 'dot g' : 'dot' }), l, sub ? h('small', {}, hot ? status('needs-you') : null, hot ? ' ' : null, sub) : null)
+  return appWin(far, h('div', { class: 'menu' }, h('div', { class: 'cap' }, far ? `Projects on ${SRV}` : 'Projects on this computer'), (far ? [['shop-api', '3 tabs'], ['deploys', '1 tab']] : [['harbor-api', '7 tabs'], ['notes', '2 tabs']]).map(([a, b]) => it(a, b)), it('Open a folder…', null, null, 'folder'), h('hr'), h('div', { class: 'cap' }, 'Other computers'),
+    far ? it('This computer', '1 needs you', () => go('win'), 'window', true) : it(SRV, '1 needs you', () => go('winfar'), 'server', true), it('mac-b', 'not answering', () => toast('mac-b does not answer'), 'server'), h('hr'), it('Settings', null, () => go(far ? 'set-srv-network' : 'set-home-network'), 'gear'))) }
 const term = () => app(h('div', { class: 'tbar' }, icon('server'), `ssh ${SRV}`), h('div', { class: 'term' }, `$ aloft remote set --public-url ${URL_}
 
   Daemon on ${SRV}
@@ -272,16 +272,16 @@ const phone = (...kids) => h('div', { class: 'phone' }, h('div', { class: 'url' 
 const STATES = {
   'set-home-network': ['Settings', 'A project on this computer', () => [settings('home', 'network')]],
   'set-srv-network': ['Settings', 'A project on my-server', () => [settings('srv', 'network')]],
-  'set-thn-network': ['Settings', 'The same, no daemon here', () => [settings('thn', 'network')]],
+  'set-thn-network': ['Settings', '…with no daemon on this computer', () => [settings('thn', 'network')]],
   'set-web-network': ['Settings', 'In a browser', () => [settings('web', 'network')]],
   first: ['The desktop app', 'First start', () => [first()]],
   connect: ['The desktop app', 'Connect to another computer', () => [connect()]],
   nolink: ['The desktop app', '…with the address only', () => [connect(true)]],
   install: ['The desktop app', 'Install the daemon here later', () => [install()]],
-  win: ['The desktop app', 'A window on this computer', () => [menu(false)]],
-  winfar: ['The desktop app', 'A window on a server', () => [menu(true)]],
-  conns: ['The desktop app', 'Connections: both', () => [conns([hereRow(), farRow()])]],
-  thin: ['The desktop app', 'Connections: a server only', () => [conns([farRow(), noneRow()])]],
+  win: ['Project menu', 'In a window on this computer', () => [menu(false)]],
+  winfar: ['Project menu', 'In a window on my-server', () => [menu(true)]],
+  conns: ['The desktop app', 'The list of daemons: both', () => [conns([hereRow(), farRow()])]],
+  thin: ['The desktop app', 'The list of daemons: a server only', () => [conns([farRow(), noneRow()])]],
   down: ['The desktop app', '…the server does not answer', () => [conns([farRow('not answering, trying again', btn('Try now', () => toast('Trying…'), 'al-small'), btn('Remove', () => {}, 'al-small al-danger')), noneRow()])]],
   server: ['On a server', 'Set up over SSH', () => [term()]],
   off: ['Daemon settings', 'Default', () => [settings('home', 'network', netPage(net()))]],
@@ -311,7 +311,7 @@ for (const w of ['home', 'srv', 'thn', 'web']) for (const [k] of [...CLIENT, ...
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.remove())
   const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
-  nav.replaceChildren(...['Settings', 'The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
+  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
   const [view, d] = STATES[id][2]()
   document.getElementById('stage').replaceChildren(view); d?.showModal()
   // Closed, the page under it is the one to go on from.

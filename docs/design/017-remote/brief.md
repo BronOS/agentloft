@@ -33,7 +33,7 @@ Opening it up is the most dangerous change so far: whoever signs in as the owner
   dialog in the desktop app.
 - **Pairing another device** says in plain words what it gives: everything, as the owner. Every connected owner window
   shows a notice when a device is added.
-- **Devices** can be disconnected without being removed, and removing one ends its connections at once.
+- **Removing a client** ends its connections and its access at once.
 - **Guessing does not pay:** sign-in is slowed after failures, without ever locking the owner out, and connections that
   never sign in are limited.
 - **It says what is wrong:** Settings shows what it listens on, and a
@@ -79,7 +79,7 @@ For the design:
 On his own machines, Oleg:
 1. sets the public URL, sends an invite, and it opens on another machine with only the chosen tabs;
 2. pairs a phone or a second computer, sees the notice here, and types in a tab from it;
-3. disconnects that device, then removes it, and it is out at once;
+3. removes that client, and it is out at once;
 4. listens on his network and opens it there by its IP address;
 5. resets to localhost only, and the other machine loses its connection;
 6. uses the desktop app on a computer with no daemon, connected to one on a server;
