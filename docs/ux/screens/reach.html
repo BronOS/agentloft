@@ -73,6 +73,11 @@ body { overflow: hidden; }
 .pick label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; padding: 14px 16px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); cursor: pointer; }
 .pick label:has(:checked) { border-color: var(--al-accent); background: var(--al-accent-soft); }
 .pick input { accent-color: var(--al-accent); margin: 3px 0 0; } .pick p { grid-column: 2; }
+.steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; } .steps li + li { border-top: 1px solid var(--al-border); }
+.steps .t { flex: 1; } .steps small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); } .steps li[data-st='todo'] { color: var(--al-fg-subtle); }
+.steps .ok { color: var(--al-status-waiting); display: inline-flex; } .steps .ok svg { width: 16px; height: 16px; }
+.steps progress { width: 100%; height: 6px; margin-top: 6px; accent-color: var(--al-accent); }
 .ends { display: flex; justify-content: flex-end; gap: 8px; }
 .conns { border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
 .tbar { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border); }
@@ -262,7 +267,7 @@ function connect({ way = 'ssh', to = '', port = '', auth = 'auto', link = '', er
     ]))
   }
   draw()
-  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'It already runs agentloft. Nothing is installed or started here.'),
+  return mid(h('h1', {}, 'Connect to another computer'), h('p', {}, 'Your projects, terminals and agents are there. Nothing is installed on this computer.'),
     h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); go(v.way === 'link' ? (/#./.test(v.link) ? 'winfar' : 'nolink') : 'sshbusy') } },
       h('fieldset', { class: 'pick' }, h('legend', { class: 'al-sr' }, 'How to connect'),
         pick('ssh', 'Over SSH', 'You can sign in to it with ssh. Nothing has to be opened there.'),
@@ -275,6 +280,16 @@ const askKey = () => simple('Is this my-server?', [
   h('p', { class: 'al-subtle', style: { margin: 0 } }, 'ssh remembers your answer, so it asks once.')], [btn('Cancel', () => go('connect')), btn('Connect', () => go('sshpass'), 'al-primary')], 480)
 const askPass = () => simple('Passphrase for your key', [
   h('div', { class: 'al-field' }, h('label', { for: 'pp' }, '~/.ssh/id_ed25519'), h('input', { id: 'pp', type: 'password', autocomplete: 'off' }), h('span', { class: 'al-help' }, 'ssh asks for it. agentloft does not keep it.'))], [btn('Cancel', () => go('connect')), btn('Continue', () => go('winssh'), 'al-primary')], 440)
+// ── Installing there, once ssh is in. The question comes over the form; the steps take its place. ──
+const BUSY = { to: SSH, busy: 'Connecting to my-server…' }
+const askInstall = () => simple('my-server has no agentloft', [h('p', { style: { margin: 0 } }, 'Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on my-server.'), h('p', { style: { margin: 0 } }, 'It keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.')], [btn('Cancel', () => go('connect')), btn('Install', () => go('insrun'), 'al-primary')], 460)
+const askUpdate = () => simple('Update agentloft on my-server?', [h('p', { style: { margin: 0 } }, 'It is older than this app, so the two cannot work together.'), h('p', { style: { margin: 0 } }, 'It restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.'), h('p', { style: { margin: 0 } }, 'It keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.')], [btn('Cancel', () => go('connect')), btn('Update', () => go('insupdrun'), 'al-primary')], 460)
+const mark = (st) => st === 'done' ? h('span', { class: 'ok' }, icon('check')) : h('span', { class: 'al-st', 'data-st': { busy: 'busy', failed: 'exited', todo: 'unknown' }[st] })
+const steps = (title, list, more, foot) => app(h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, title),
+  h('ol', { class: 'steps' }, list.map(([st, name, sub, at]) => h('li', { 'data-st': st }, mark(st), h('span', { class: 't' }, name, sub ? h('small', {}, sub) : null, at === undefined ? null : h('progress', { max: 100, value: at, 'aria-label': name }))))),
+  more || null, h('div', { class: 'ends' }, foot || btn('Cancel', () => go('connect'))))))
+const failed = (title, text, ...actions) => notice({ tone: 'error', title, text, actions: [{ label: 'Try again', onclick: () => go('insrun') }, ...actions] })
+const back = () => btn('Back', () => go('connect'))
 const sshRow = (sub = 'over SSH · connected · 2 projects', ...more) => row('server', SRV, `${SSH} · ${sub}`, more.length ? more : [btn('Open', () => go('winssh'), 'al-small'), btn('Remove', () => toast('Removed, and signed out there'), 'al-small al-danger')])
 const lost = () => appWin(true, h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, 'The connection to my-server was lost'), h('p', {}, 'Your terminals and agents go on there. Trying again every few seconds. The window comes back by itself.'), h('div', {}, btn('Daemons…', () => go('sshlist'))))))
 const lostAsk = () => appWin(true, h('div', { class: 'mid' }, h('div', { class: 'col' }, h('h1', {}, 'my-server needs you to sign in again'), h('p', {}, 'Your terminals and agents go on there. ssh has a question before it connects.'), h('div', {}, btn('Connect', () => go('sshpass'), 'al-primary')))))
@@ -327,7 +342,6 @@ const STATES = {
   sshlost: ['Over SSH', 'The connection drops', () => [lost()]],
   sshagain: ['Over SSH', '…and ssh has to ask again', () => [lostAsk()]],
   sshno: ['Over SSH', 'Wrong: ssh is refused', () => [connect({ to: SSH, err: 'my-server did not let you in: Permission denied (publickey). Check that this works in a terminal:', cmdline: `ssh ${SSH}` })]],
-  sshnone: ['Over SSH', 'Wrong: no agentloft there', () => [connect({ to: SSH, err: 'my-server has no agentloft. Install it there first, then connect again.' })]],
   sshstopped: ['Over SSH', 'Wrong: it is not running', () => [connect({ to: SSH, err: 'agentloft is on my-server, but it is not running. Start it there:', cmdline: 'aloft service install' })]],
   install: ['The desktop app', 'Install the daemon here later', () => [install()]],
   win: ['Project menu', 'In a window on this computer', () => [menu(false)]],
@@ -335,6 +349,15 @@ const STATES = {
   conns: ['The desktop app', 'The list of daemons: both', () => [conns([hereRow(), farRow()])]],
   thin: ['The desktop app', 'The list of daemons: a server only', () => [conns([farRow(), noneRow()])]],
   down: ['The desktop app', '…the server does not answer', () => [conns([farRow('not answering, trying again', btn('Try now', () => toast('Trying…'), 'al-small'), btn('Remove', () => {}, 'al-small al-danger')), noneRow()])]],
+  insask: ['Installing on a server', 'No agentloft there', () => [connect(BUSY), askInstall()]],
+  insrun: ['Installing on a server', 'Installing', () => [steps('Installing agentloft on my-server', [['busy', 'Copying it to my-server', '21 of 53 MB', 40], ['todo', 'Starting it there'], ['todo', 'Signing this app in']])]],
+  insdown: ['Installing on a server', '…a server of another kind', () => [steps('Installing agentloft on my-server', [['busy', 'Downloading it for Linux on ARM', '18 of 51 MB, from GitHub', 35], ['todo', 'Copying it to my-server'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']])]],
+  insstay: ['Installing on a server', 'Done, but it stops at logout', () => [steps('agentloft is on my-server', [['done', 'Copied to my-server'], ['done', 'Started there'], ['done', 'This app is signed in']], h('div', { class: 'col', style: { gap: '8px' } }, h('p', {}, 'my-server stops agentloft and your agents when you disconnect. To keep them running, run this there once:'), cmd('sudo loginctl enable-linger oleg')), btn('Open agentloft', () => go('winssh'), 'al-primary'))]],
+  insnonet: ['Installing on a server', 'Wrong: no download', () => [steps('Installing agentloft on my-server', [['failed', 'Downloading it for Linux on ARM', 'GitHub did not answer'], ['todo', 'Copying it to my-server'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']], failed('The download failed', 'This computer needs the internet for it once; my-server does not. Nothing was changed there.'), back())]],
+  insfull: ['Installing on a server', 'Wrong: no room there', () => [steps('Installing agentloft on my-server', [['failed', 'Copying it to my-server', 'No space left on device'], ['todo', 'Starting it there'], ['todo', 'Signing this app in']], failed('my-server has no room for it', 'It needs about 200 MB in your home folder. What was copied is removed again.'), back())]],
+  inskind: ['Installing on a server', 'Wrong: not a system it runs on', () => [connect({ to: SSH, err: 'my-server has no agentloft, and it cannot be installed there: it needs Linux with glibc 2.28 or newer, on Intel, AMD or ARM.' })]],
+  insupd: ['Installing on a server', 'An older one is there', () => [connect(BUSY), askUpdate()]],
+  insupdrun: ['Installing on a server', '…updating', () => [steps('Updating agentloft on my-server', [['done', 'Copied to my-server'], ['busy', 'Restarting it there', 'Agents resume'], ['todo', 'Signing this app in']])]],
   server: ['On a server', 'Set up over SSH', () => [term()]],
   off: ['Daemon settings', 'Default', () => [settings('home', 'network', netPage(net()))]],
   proxyfar: ['Daemon settings', 'Behind a proxy on another computer', () => [settings('home', 'network', netPage(net({ listen: '0.0.0.0', url: URL_ }, { result: 'Works: agentloft answered there.' })))]],
@@ -363,7 +386,7 @@ for (const w of ['home', 'srv', 'thn', 'web']) for (const [k] of [...CLIENT, ...
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.remove())
   const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
-  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'Over SSH', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
+  nav.replaceChildren(...['Settings', 'Project menu', 'The desktop app', 'Over SSH', 'Installing on a server', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Access', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id || (k.startsWith('set-') && k.slice(0, 7) === id.slice(0, 7)) ? 'page' : null }, s[1]))]))
   const [view, d] = STATES[id][2]()
   document.getElementById('stage').replaceChildren(view); d?.showModal()
   // Closed, the page under it is the one to go on from.

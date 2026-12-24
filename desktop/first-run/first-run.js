@@ -103,13 +103,18 @@ function setBusy(text) {
   for (const el of form.elements) if (el !== $('connect-back')) el.disabled = busy
   $('connect-back').textContent = busy || page === 'connect' || page === 'reconnect' ? 'Cancel' : 'Back'
 }
+/** The try being made, for Try again on an install's steps. */
+let tried = null
 /** One try, whichever way: on success main opens the window and closes this one. */
 async function attempt(text, run) {
+  tried = { text, run }
   wrong(null)
   setBusy(text)
   const w = await run().catch(() => ({ text: 'The app could not connect. Try again.' }))
   setBusy(null)
-  if (w) wrong(w)
+  // An install under way tells its own end; one tried again may fail before it begins.
+  if (!installing) w && wrong(w)
+  else if (!installing.live && w) installed(w)
   return w
 }
 function addKey(key) {
@@ -133,8 +138,9 @@ form.addEventListener('submit', async (e) => {
   if (form.elements.way.value === 'link') return void attempt('Connecting…', () => bridge.connect($('link').value).then((text) => text && { text, field: 'link' }))
   const asked = { to: $('to').value, port: $('port').value, auth: $('auth').value, key: $('key').value, password: $('auth').value === 'pass' ? $('pass').value : '' }
   const w = await attempt(asked.to.trim() ? `Connecting to ${HOST(asked.to)}…` : '', () => bridge.connectSsh(asked))
-  // Not kept here either.
+  // Not kept here either, once there is nothing to try again with it.
   if (w && w.field !== 'port') $('pass').value = ''
+  if (!w?.step) asked.password = ''
 })
 $('connect-back').addEventListener('click', () => {
   if (busy) return void bridge.cancelConnect()
@@ -184,7 +190,13 @@ const ASKS = {
   text: (q) => ({ title: 'ssh asks', label: q.text, yes: 'Continue', help: NOT_KEPT }),
   confirm: (q) => ({ title: 'ssh asks', text: q.text, yes: 'Yes' }),
   notice: (q) => ({ title: 'ssh waits for you', text: q.text }),
+  install: (q) =>
+    q.old
+      ? { title: `Update agentloft on ${q.host}?`, text: 'It is older than this app, so the two cannot work together.\n\nIt restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.', yes: 'Update' }
+      : { title: `${q.host} has no agentloft`, text: `Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on ${q.host}.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.`, yes: 'Install' },
 }
+/** Try again on an install's steps is a yes to the same question. */
+let agreed = null
 let asking = null
 function answer(value) {
   if (!asking) return
@@ -201,6 +213,7 @@ bridge?.onQuestion((said) => {
   if (!said) return
   asking = said
   const { q, again } = said
+  if (q.kind === 'install' && agreed === `${q.old} ${q.host}`) return answer('yes')
   const a = ASKS[q.kind](q)
   $('ask-title').textContent = a.title
   $('ask-text').textContent = a.text ?? ''
@@ -217,11 +230,12 @@ bridge?.onQuestion((said) => {
   $('ask').showModal()
   // Whether it is the right server is worth a look first: Enter alone does not say yes.
   if (a.label) $('ask-value').focus()
+  else if (q.kind === 'install' && !q.old) $('ask-yes').focus()
   else $('ask-no').focus()
 })
 $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault()
-  if (asking) answer(asking.q.kind === 'hostKey' || asking.q.kind === 'confirm' ? 'yes' : $('ask-value').value)
+  if (asking) answer(['hostKey', 'confirm', 'install'].includes(asking.q.kind) ? 'yes' : $('ask-value').value)
 })
 $('ask-no').addEventListener('click', () => (asking?.q.kind === 'notice' ? void bridge.cancelConnect() : answer(null)))
 $('ask').addEventListener('cancel', (e) => {
@@ -298,33 +312,46 @@ function mark(state) {
   return s
 }
 
+/** The words of the steps that are shown. */
+let words = STEPS
 function setRow(step, state, text) {
   const li = rows.get(step)
   if (!li) return
-  li.dataset.st = state
-  li.replaceChildren(mark(state), li.querySelector('.t'))
-  li.querySelector('small').textContent = text ?? (state === 'done' ? STEPS[step].done : STEPS[step].todo)
+  // Drawn anew only when it changes: a download says how far it is many times.
+  if (li.dataset.st !== state) {
+    li.dataset.st = state
+    li.replaceChildren(mark(state), li.querySelector('.t'))
+  }
+  const small = li.querySelector('small')
+  small.textContent = text ?? (state === 'done' ? words[step].done : words[step].todo)
+  // One line while there is nothing to add; the first start's steps keep their height.
+  small.previousElementSibling.hidden = words !== STEPS && small.textContent === ''
 }
-
-function begin() {
+function setRows(steps, said) {
   const list = $('progress').querySelector('.steps')
+  words = said
   rows.clear()
   list.replaceChildren()
-  for (const step of how === 'login' || throwaway ? ['login', 'start', 'signin'] : ['start', 'signin']) {
+  for (const step of steps) {
     const li = document.createElement('li')
     const t = document.createElement('span')
     t.className = 't'
-    t.append(STEPS[step].title, document.createElement('br'), document.createElement('small'))
+    t.append(words[step].title, document.createElement('br'), document.createElement('small'))
     li.append(t)
     list.append(li)
     rows.set(step, li)
     setRow(step, 'todo')
   }
+  for (const id of ['failed', 'log', 'stops', 'progress-back', 'progress-open']) $(id).hidden = true
+  $('show-log').hidden = false
+  $('show-log').textContent = 'Show the log'
+  $('show-log').setAttribute('aria-expanded', 'false')
+}
+
+function begin() {
+  setRows(how === 'login' || throwaway ? ['login', 'start', 'signin'] : ['start', 'signin'], STEPS)
   $('progress-title').textContent = 'Starting agentloft…'
   $('progress-note').textContent = 'This takes a few seconds the first time.'
-  $('failed').hidden = true
-  $('log').hidden = true
-  $('show-log').setAttribute('aria-expanded', 'false')
   show('progress')
   bridge.start(how).catch(() => progress({ step: 'start', state: 'failed', text: 'The app could not start agentloft.' }))
 }
@@ -356,7 +383,93 @@ $('how').addEventListener('submit', (e) => {
   how = new FormData(e.currentTarget).get('how') === 'app' ? 'app' : 'login'
   begin()
 })
-$('again').addEventListener('click', begin)
+$('again').addEventListener('click', () => {
+  if (!installing) return begin()
+  agreed = `${installing.old} ${installing.host}`
+  $('failed').hidden = true
+  $('progress-back').textContent = 'Cancel'
+  installing.live = false
+  installing.over = false
+  // What was asked for, as it was: the form under it has not changed.
+  void attempt(tried.text, tried.run)
+})
+
+// ── installing on a server ──
+
+/** The install whose steps are shown. */
+let installing = null
+const MB = (n) => Math.round(n / 1e6)
+function onInstalling(p) {
+  if (p.step === 'begin') {
+    installing = { ...p, live: true, over: false }
+    const { host } = p
+    setRows(p.steps, {
+      download: { title: `Downloading it for ${p.kind}`, todo: '', done: '' },
+      copy: { title: `Copying it to ${host}`, todo: '', done: '' },
+      start: { title: p.old ? 'Restarting it there' : 'Starting it there', todo: '', done: '' },
+      signin: { title: 'Signing this app in', todo: '', done: '' },
+    })
+    $('progress-title').textContent = `${p.old ? 'Updating' : 'Installing'} agentloft on ${host}`
+    $('progress-note').textContent = ''
+    $('progress-back').textContent = 'Cancel'
+    $('progress-back').hidden = false
+    return show('progress')
+  }
+  if (!installing) return
+  if (p.step === 'end') return installed(p.wrong, p.stops)
+  const li = rows.get(p.step)
+  if (!li) return
+  setRow(p.step, p.state, p.state === 'busy' && p.of ? `${MB(p.got)} of ${MB(p.of)} MB${p.step === 'download' ? ', from GitHub' : ''}` : undefined)
+  let bar = li.querySelector('progress')
+  if (p.state === 'busy' && p.of) {
+    if (!bar) {
+      bar = document.createElement('progress')
+      bar.setAttribute('aria-label', words[p.step].title)
+      li.querySelector('.t').append(bar)
+    }
+    bar.max = p.of
+    bar.value = p.got
+  } else bar?.remove()
+  if (p.state === 'done') $('said').textContent = `${words[p.step].title}: done`
+}
+/** It came to its end; without `w` the project's window is there. `stops`: for whom it ends at logout, or null. */
+function installed(w, stops = null) {
+  installing.over = true
+  if (!w) {
+    if (stops === null) return
+    // A try again may find it finished there, with no steps of its own.
+    for (const step of rows.keys()) setRow(step, 'done')
+    $('stops-text').textContent = `${installing.host} stops agentloft and your agents when you disconnect. To keep them running, run this there once:`
+    $('stops').querySelector('code').textContent = `sudo loginctl enable-linger ${stops}`.trim()
+    $('progress-title').textContent = `agentloft is on ${installing.host}`
+    $('stops').hidden = false
+    $('progress-back').hidden = true
+    $('progress-open').hidden = false
+    return $('progress-title').focus()
+  }
+  if (!w.step) {
+    // Given up, or wrong before anything began.
+    leaveInstall()
+    if (!w.cancelled) wrong(w)
+    return
+  }
+  rows.get(w.step)?.querySelector('progress')?.remove()
+  setRow(w.step, 'failed', w.detail ?? '')
+  $('failed-title').textContent = w.title ?? 'It did not work'
+  $('failed-text').textContent = [w.text, w.command].filter(Boolean).join(' ')
+  $('show-log').hidden = true
+  $('failed').hidden = false
+  $('progress-back').textContent = 'Back'
+}
+function leaveInstall() {
+  installing = null
+  agreed = null
+  tried = null
+  show('connect')
+}
+$('progress-back').addEventListener('click', () => (installing.over ? leaveInstall() : void bridge.cancelConnect()))
+$('progress-open').addEventListener('click', () => void bridge.close())
+bridge?.onInstalling(onInstalling)
 $('show-log').addEventListener('click', (e) => {
   const open = $('log').hidden
   $('log').hidden = !open

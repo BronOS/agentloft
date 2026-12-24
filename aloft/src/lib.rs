@@ -20,6 +20,7 @@ pub mod browser;
 pub mod command;
 pub mod hook;
 pub mod overlay;
+pub mod package;
 pub mod plugin;
 pub mod remote;
 pub mod room;

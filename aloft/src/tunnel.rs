@@ -1,7 +1,8 @@
 //! The two ends of the desktop app's SSH connection (design 018).
 //!
 //! ```text
-//! aloft tunnel [--link]     on the server, run by the app through `ssh`: says where the daemon listens (with --link,
+//! aloft tunnel [--needs N] [--link]
+//!                           on the server, run by the app through `ssh`: says where the daemon listens (with --link,
 //!                           also a one-time link that lets the app in as you), then stays until its input closes
 //! ```
 //!
@@ -20,7 +21,10 @@ use serde_json::{Value, json};
 
 use crate::{call, connect};
 
-pub const USAGE: &str = "usage: aloft tunnel [--link]   (run by the desktop app, over ssh)";
+pub const USAGE: &str = "usage: aloft tunnel [--needs N] [--link]   (run by the desktop app, over ssh)";
+/// What this end can do for the app, one more with each thing the app came to need of it. An app that needs more is
+/// refused as one that says something unknown is, with the usage and exit 2, and offers to update this end.
+const SPEAKS: u32 = 1;
 /// Set by the app for the `ssh` it starts: the socket its questions go to. `aloft` is then `ssh`'s askpass program.
 pub const ASKPASS_VAR: &str = "AGENTLOFT_ASKPASS";
 /// What `ssh` says a question is: nothing for a secret, `confirm` for a yes or no, `none` for a notice (touch your
@@ -31,7 +35,12 @@ const MAX_ANSWER: u64 = 16 * 1024;
 
 /// `aloft tunnel <args>`: whether to make a link. `Err` is the usage.
 pub fn parse(args: &[String]) -> Result<bool, String> {
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let rest = match args.as_slice() {
+        ["--needs", n, rest @ ..] if n.parse::<u32>().is_ok_and(|n| n <= SPEAKS) => rest,
+        rest => rest,
+    };
+    match rest {
         [] => Ok(false),
         ["--link"] => Ok(true),
         _ => Err(USAGE.into()),
@@ -95,7 +104,11 @@ mod tests {
     fn what_is_typed_is_read() {
         assert_eq!(parse(&[]), Ok(false));
         assert_eq!(parse(&["--link".into()]), Ok(true));
-        assert_eq!(parse(&["now".into()]), Err(USAGE.into()));
+        let said = |line: &str| parse(&line.split(' ').map(String::from).collect::<Vec<_>>());
+        assert_eq!((said("--needs 1"), said("--needs 1 --link")), (Ok(false), Ok(true)));
+        for refused in ["now", "--needs", "--needs 2", "--needs 2 --link", "--needs x"] {
+            assert_eq!(said(refused), Err(USAGE.into()), "{refused}");
+        }
     }
 
     /// One question over a socket, answered with `reply`: the code, what `ssh` reads, and what the app was asked.

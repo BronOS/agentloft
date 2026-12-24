@@ -1,0 +1,294 @@
+// Installing on a server: the server's command run by a real `sh` against a stand-in package, what the app reads from it,
+// and the packages the app carries or downloads. Never this machine's own services: `loginctl` is a stand-in too, and
+// the package's `aloft` installs nothing.
+
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { installing, type Progress } from '../src/main/installing.ts'
+import { packages } from '../src/main/packages.ts'
+import { installWrong, platformOf, readTold, remoteCommand, type Bare } from '../src/main/ssh.ts'
+import { tunnels, type Installer } from '../src/main/tunnels.ts'
+
+const ID = 'a1'.repeat(16)
+const SAID = `{"aloftTunnel":1,"port":7433,"install":"${ID}","link":"http://localhost:7433/open#k"}`
+const linux = process.platform === 'linux'
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+
+function rig(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'al-ins-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const at = (...p: string[]) => join(dir, ...p)
+  const put = (path: string, text: string, mode = 0o700) => {
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, text, { mode })
+  }
+  put(at('path/loginctl'), `#!/bin/sh\necho "$*" >> "${at('loginctl')}"\n[ "$1" = show-user ] && echo "Linger=$(cat "${at('linger')}")"\nexit 0\n`)
+  // The real one would find the real `loginctl`.
+  put(at('path/sudo'), `#!/bin/sh\necho "$*" >> "${at('sudo')}"\n[ -f "${at('sudoer')}" ] && echo yes > "${at('linger')}"\nexit 0\n`)
+  put(at('linger'), 'yes')
+  const data = at('home/.local/share/agentloft')
+  // What the real one does, without a service: goes to its place, and answers from there.
+  put(at('pkg/agentloft/aloft'), `#!/bin/sh
+T=$(dirname "$0")
+if [ "$1" = service ]; then
+  echo "$*" >> "${at('installs')}"
+  [ -f "${at('refuses')}" ] && { echo "installing"; echo "aloft: systemctl reenable failed: no bus" >&2; exit 1; }
+  mv "$T" "${data}/versions/$(cat "$T/VERSION")"
+else
+  echo '${SAID}'; exec cat >/dev/null
+fi
+`)
+  put(at('pkg/agentloft/VERSION'), '0.1.0-test\n')
+  execFileSync('tar', ['-czf', at('p.tar.gz'), '-C', at('pkg'), 'agentloft'])
+  const pkg = { path: at('p.tar.gz'), size: statSync(at('p.tar.gz')).size, sha256: sha(readFileSync(at('p.tar.gz'))) }
+  const env = { HOME: at('home'), PATH: `${at('path')}:/usr/bin:/bin` }
+  mkdirSync(at('home'))
+  /** The server's command, with `say` for its input; ends with its output. */
+  const run = (say: (line: string) => Buffer | string | null) =>
+    new Promise<string>((done) => {
+      const c = spawn('sh', ['-c', remoteCommand(true)], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+      let out = ''
+      let told = false
+      c.stdin.on('error', () => {})
+      c.stdout.on('data', (b: Buffer) => {
+        out += b.toString()
+        const bare = /^aloftTunnel (?:missing|old) .*\n/m.exec(out)
+        if (bare && !told) {
+          told = true
+          const s = say(bare[0])
+          if (s === null) c.stdin.end()
+          else c.stdin.write(s)
+        }
+        if (out.includes(SAID)) c.stdin.end()
+      })
+      c.once('close', () => done(out))
+    })
+  const send = (p = pkg) => Buffer.concat([Buffer.from(`${p.size} ${p.sha256}\n`), readFileSync(p.path)])
+  const versions = () => (existsSync(join(data, 'versions')) ? readdirSync(join(data, 'versions')) : [])
+  return { at, put, data, pkg, env, run, send, versions }
+}
+
+test('the server’s command unpacks what it is sent, installs it and goes on as the server’s end', { skip: !linux }, async (t) => {
+  const r = rig(t)
+  const lines = (await r.run(() => r.send())).trim().split('\n')
+  const bare = readTold(lines[0]!)
+  assert.ok(bare?.kind === 'bare' && !bare.bare.old && bare.bare.system === 'Linux')
+  assert.deepEqual(lines.slice(1).map((l) => readTold(l)?.kind ?? l), ['copied', 'stays', SAID])
+  assert.deepEqual(r.versions(), ['0.1.0-test'], 'nothing else is left')
+  assert.equal(statSync(r.data).mode & 0o777, 0o700, 'the daemon refuses another')
+  assert.equal(readFileSync(r.at('installs'), 'utf8'), 'service install --restart\n')
+  assert.match(readFileSync(r.at('loginctl'), 'utf8'), /^enable-linger\n/)
+  assert.equal(existsSync(r.at('sudo')), false, 'not needed')
+})
+
+test('where the account may not allow it to stay, sudo does if it asks for no password', { skip: !linux }, async (t) => {
+  const stays = async (sudoer: boolean) => {
+    const r = rig(t)
+    r.put(r.at('linger'), 'no')
+    if (sudoer) r.put(r.at('sudoer'), '')
+    const told = (await r.run(() => r.send())).split('\n').map((l) => readTold(l)).find((x) => x?.kind === 'stays')
+    assert.match(readFileSync(r.at('sudo'), 'utf8'), /^-n loginctl enable-linger \S+\n$/)
+    return told?.kind === 'stays' && told.stays
+  }
+  assert.equal(await stays(true), true)
+  assert.equal(await stays(false), false)
+})
+
+test('one too old for this app is updated, and one that is not is just used', { skip: !linux }, async (t) => {
+  const r = rig(t)
+  const aloft = join(r.data, 'bin/aloft')
+  r.put(aloft, `#!/bin/sh\necho "$*" >> "${r.at('old')}"\necho "usage: aloft" >&2\nexit 2\n`)
+  const out = await r.run(() => r.send())
+  assert.match(out, /^aloftTunnel old Linux/)
+  assert.ok(out.includes(SAID))
+  assert.equal(readFileSync(r.at('old'), 'utf8'), 'tunnel --needs 1 --link\n')
+  assert.equal(readFileSync(r.at('installs'), 'utf8'), 'service install --restart\n')
+  r.put(aloft, `#!/bin/sh\necho '${SAID}'; exec cat >/dev/null\n`)
+  assert.equal(await r.run(() => assert.fail('nothing to install')), `${SAID}\n`)
+})
+
+test('nothing stays behind of an install that did not finish', { skip: !linux }, async (t) => {
+  const r = rig(t)
+  const last = (out: string) => readTold(out.trim().split('\n').at(-1)!)
+  assert.equal(last(await r.run(() => null))?.kind, 'bare', 'a no')
+  assert.deepEqual(r.versions(), [])
+  assert.deepEqual(last(await r.run(() => r.send({ ...r.pkg, sha256: '0'.repeat(64) }))), { kind: 'failed', at: 'sum', why: '' })
+  // The connection gone in the middle of it.
+  const cut = spawn('sh', ['-c', remoteCommand(true)], { env: r.env, stdio: ['pipe', 'ignore', 'ignore'] })
+  cut.stdin.end(r.send().subarray(0, 200))
+  await new Promise((done) => cut.once('close', done))
+  r.put(r.at('refuses'), '')
+  assert.deepEqual(last(await r.run(() => r.send())), { kind: 'failed', at: 'install', why: 'systemctl reenable failed: no bus' })
+  assert.deepEqual(r.versions(), [])
+})
+
+const bare: Bare = { old: false, system: 'Linux', machine: 'x86_64', glibc: [2, 35], systemd: true }
+
+test('what a server says of itself is read strictly, and decides the package', () => {
+  assert.deepEqual(readTold('aloftTunnel missing Linux x86_64 glibc 2.35 systemd\r'), { kind: 'bare', bare })
+  assert.deepEqual(readTold('aloftTunnel old Darwin arm64 none none'), { kind: 'bare', bare: { old: true, system: 'Darwin', machine: 'arm64', glibc: null, systemd: false } })
+  assert.deepEqual(readTold('aloftTunnel stays Linger=no you'), { kind: 'stays', stays: false, user: 'you' })
+  assert.deepEqual(readTold('aloftTunnel stays  $(x)'), { kind: 'stays', stays: false, user: '' }, 'never put into a command')
+  for (const no of ['', 'aloftTunnel missing', 'x aloftTunnel copied', 'aloftTunnel failed']) assert.equal(readTold(no), null)
+  const box = { to: 'you@box', auth: 'auto' as const }
+  const on = (b: Partial<Bare>) => platformOf({ ...bare, ...b }, box)
+  assert.equal(on({}), 'linux-x86_64')
+  assert.equal(on({ machine: 'aarch64', glibc: [2, 28] }), 'linux-aarch64')
+  assert.equal(on({ glibc: [3, 0] }), 'linux-x86_64')
+  for (const [no, why] of [[{ glibc: [2, 27] }, /glibc 2\.28/], [{ glibc: null }, /glibc/], [{ machine: 'riscv64' }, /Intel/], [{ systemd: false }, /systemd/], [{ system: 'Darwin' }, /another Mac/], [{ system: 'FreeBSD' }, /needs Linux/]] as [Partial<Bare>, RegExp][]) {
+    const w = on(no)
+    assert.ok(typeof w === 'object' && why.test(w.text) && w.text.startsWith('box has no agentloft'), JSON.stringify(w))
+  }
+  assert.equal(installWrong('copy', 'head: write error: No space left on device', box).title, 'box has no room for it')
+})
+
+/** An `ssh` that runs the server's command here. */
+async function through(t: TestContext, r: ReturnType<typeof rig>, installer: Partial<Installer>, before?: { origin: string; install: string }) {
+  r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nfor c; do :; done\nexec sh -c "$c"\n`)
+  const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
+  const origin = before?.origin ?? `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
+  t.after(() => tun.stop(origin))
+  const heard: string[] = []
+  const all: Installer = {
+    offer: async () => r.pkg,
+    copying: (n, of) => heard.push(`${n === of ? 'all' : 'some'}`),
+    copied: () => heard.push('copied'),
+    stops: (user) => heard.push(`stops ${user !== ''}`),
+    started: () => heard.push('started'),
+    ...installer,
+  }
+  const got = await tun.connect(origin, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, install: before?.install, installer: all })
+  return { got, heard, tun, origin }
+}
+
+test('one connection installs and is then the tunnel; a new installation is taken for what it is', { skip: !linux }, async (t) => {
+  const r = rig(t)
+  r.put(r.at('linger'), 'no')
+  const { got, heard, tun, origin } = await through(t, r, {}, { origin: `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`, install: 'b2'.repeat(16) })
+  assert.deepEqual(got, { port: 7433, install: ID, link: 'http://localhost:7433/open#k' })
+  assert.deepEqual(heard, ['all', 'copied', 'stops true', 'started'])
+  assert.ok(tun.isUp(origin))
+})
+
+test('lines that arrive together are all heard', async (t) => {
+  const r = rig(t)
+  r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h; head -c "$n" >/dev/null\nprintf '%s\\n' 'aloftTunnel copied' 'aloftTunnel stays Linger=no you' '${SAID}'\nexec cat >/dev/null\n`)
+  const heard: string[] = []
+  const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
+  const origin = `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
+  t.after(() => tun.stop(origin))
+  const installer: Installer = { offer: async () => r.pkg, copying: () => {}, copied: () => heard.push('copied'), stops: (u) => heard.push(u), started: () => heard.push('started') }
+  await tun.connect(origin, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
+  assert.deepEqual(heard, ['copied', 'you', 'started'])
+})
+
+test('a no, a wrong and a failure there each end the connection', { skip: !linux }, async (t) => {
+  const r = rig(t)
+  const no = await through(t, r, { offer: async () => null })
+  assert.ok('cancelled' in no.got)
+  assert.deepEqual((await through(t, r, { offer: async () => ({ text: 'no' }) })).got, { text: 'no' })
+  assert.deepEqual(r.versions(), [])
+  r.put(r.at('refuses'), '')
+  const failed = await through(t, r, {})
+  assert.deepEqual(failed.got, { title: 'It could not be started on box', text: 'systemctl reenable failed: no bus', step: 'start' })
+  assert.deepEqual(r.versions(), [])
+})
+
+test('a package is the one this app knows, carried or downloaded once, or none', async (t) => {
+  const r = rig(t)
+  const whole = readFileSync(r.pkg.path)
+  let serve: Buffer | null = whole
+  let asked = 0
+  const s = createServer((q, a) => {
+    asked++
+    if (!serve || q.url !== '/v1/agentloft-linux-aarch64.tar.gz') return void a.writeHead(404).end()
+    a.writeHead(200, { 'content-length': serve.length }).end(serve)
+  })
+  await new Promise<void>((up) => s.listen(0, '127.0.0.1', up))
+  t.after(() => s.close())
+  const make = () => packages({ carried: r.at('carried'), cache: r.at('cache'), from: `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1`, fetch: (u, i) => fetch(u, i) })
+  const p = make()
+  const signal = new AbortController().signal
+  const got = () => p.download('linux-aarch64', signal, () => {})
+  assert.equal(await p.has('linux-aarch64'), false)
+  assert.deepEqual(await got(), { failed: 'This app does not know that package' })
+  assert.equal(asked, 0)
+
+  const line = `${r.pkg.sha256}  agentloft-linux-aarch64.tar.gz\n`
+  r.put(r.at('carried/agentloft-linux-aarch64.tar.gz.sha256'), line)
+  assert.equal(await p.here('linux-aarch64'), null)
+  serve = Buffer.concat([whole, Buffer.from('x')])
+  assert.deepEqual(await got(), { failed: 'What GitHub sent is not the package' })
+  serve = null
+  assert.deepEqual(await got(), { failed: 'GitHub answered 404' })
+  assert.deepEqual(readdirSync(r.at('cache')), [], 'nothing half')
+  serve = whole
+  const down = await got()
+  assert.deepEqual(down, { path: r.at('cache/agentloft-linux-aarch64.tar.gz'), size: whole.length, sha256: r.pkg.sha256 })
+  assert.deepEqual(await make().here('linux-aarch64'), down, 'kept')
+  writeFileSync(r.at('cache/agentloft-linux-aarch64.tar.gz'), 'changed')
+  assert.equal(await p.here('linux-aarch64'), null, 'looked at each time')
+  writeFileSync(r.at('carried/agentloft-linux-aarch64.tar.gz'), whole)
+  assert.equal((await p.here('linux-aarch64'))?.path, r.at('carried/agentloft-linux-aarch64.tar.gz'))
+  const off = packages({ carried: r.at('carried'), cache: r.at('cache'), from: 'http://127.0.0.1:1', fetch: (u, i) => fetch(u, i) })
+  assert.deepEqual(await off.download('linux-aarch64', signal, () => {}), { failed: 'GitHub did not answer' })
+})
+
+test('a download and a copy that stand still are given up', async (t) => {
+  const r = rig(t)
+  const s = createServer((_, a) => void a.writeHead(200, { 'content-length': 100 }).write('x'))
+  await new Promise<void>((up) => s.listen(0, '127.0.0.1', up))
+  t.after(() => (s.closeAllConnections(), s.close()))
+  r.put(r.at('carried/agentloft-linux-x86_64.tar.gz.sha256'), `${r.pkg.sha256}  x\n`)
+  const p = packages({ carried: r.at('carried'), cache: r.at('cache'), from: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, stallMs: 80, fetch: (u, i) => fetch(u, i) })
+  assert.deepEqual(await p.download('linux-x86_64', new AbortController().signal, () => {}), { failed: 'The download was cut off' })
+
+  const big = r.at('big')
+  writeFileSync(big, Buffer.alloc(1 << 20))
+  // It answers for a tunnel before it has the package: not believed.
+  r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h\necho '${SAID}'\nsleep 5\n`)
+  const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, stallMs: 150 })
+  const installer: Installer = { offer: async () => ({ path: big, size: 1 << 20, sha256: 'x' }), copying: () => {}, copied: () => {}, stops: () => {}, started: () => {} }
+  const got = await tun.connect('http://box.localhost:28123', { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
+  await tun.stop('http://box.localhost:28123')
+  assert.deepEqual(got, { title: 'It could not be copied to box', text: 'It stopped taking the copy.', step: 'copy' })
+})
+
+test('a server that ends programs at logout is told of, by the next try too', async () => {
+  const told: Progress[] = []
+  const one = () => installing({ spec: { to: 'you@far', auth: 'auto' }, tell: (p) => told.push(p), ask: async () => 'yes', packages: { has: async () => true, here: async () => ({ path: '', size: 1, sha256: '' }), download: async () => assert.fail() } })
+  const first = one()
+  await first.installer.offer(bare, new AbortController().signal)
+  first.installer.stops('you')
+  first.installer.started()
+  assert.equal(first.end({ text: 'no sign-in' }).stay, false)
+  assert.deepEqual(one().end(null), { wrong: null, stay: true })
+  assert.deepEqual(told.at(-1), { step: 'end', wrong: null, stops: 'you' })
+  assert.deepEqual(one().end(null), { wrong: null, stay: false }, 'once')
+})
+
+test('the page is asked before anything, and hears the steps there are', async () => {
+  const told: Progress[] = []
+  const asked: unknown[] = []
+  const store = { has: async () => true, here: async () => null, download: async () => ({ failed: 'GitHub did not answer' }) }
+  const it = (yes: boolean, has = true) =>
+    installing({ spec: { to: 'you@box', auth: 'auto' }, packages: { ...store, has: async () => has }, tell: (p) => told.push(p), ask: async (q) => (asked.push(q), yes ? 'yes' : null) })
+  const gone = new AbortController().signal
+  assert.match(((await it(true, false).installer.offer(bare, gone)) as { text: string }).text, /built without a package for Linux/)
+  assert.equal(await it(false).installer.offer({ ...bare, old: true }, gone), null)
+  assert.deepEqual(asked, [{ kind: 'install', host: 'box', old: true }])
+  assert.deepEqual(told, [])
+  const one = it(true)
+  const wrong = (await one.installer.offer(bare, gone)) as { step: string }
+  assert.equal(wrong.step, 'download')
+  assert.deepEqual(told, [{ step: 'begin', host: 'box', old: false, kind: 'Linux', steps: ['download', 'copy', 'start', 'signin'] }, { step: 'download', state: 'busy' }])
+  assert.deepEqual(one.end({ text: 'x' }).wrong, { text: 'x', step: 'download' }, 'whatever went wrong belongs to a step by now')
+  assert.deepEqual(told.at(-1), { step: 'end', wrong: { text: 'x', step: 'download' }, stops: null })
+})

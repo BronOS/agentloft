@@ -33,6 +33,9 @@ body { margin: 0; background: var(--al-bg); color: var(--al-fg); font: var(--al-
 .steps .ok { color: var(--al-status-waiting); display: inline-flex; }
 .steps li[data-st='skipped'] { color: var(--al-fg-subtle); }
 .steps .skip { color: var(--al-fg-subtle); display: inline-flex; }
+/* `accent-color` and a width only: more turns the system's own drawing off. */
+.steps progress { display: block; width: 100%; margin-top: 6px; accent-color: var(--al-accent); }
+#ask-text { white-space: pre-line; }
 .log { margin: 8px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--al-radius-s); background: var(--al-surface-2); color: var(--al-fg-muted); font: 11px / 1.5 'JetBrains Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cmd { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
 .cmd code { flex: 1; font: 12px 'JetBrains Mono', monospace; }

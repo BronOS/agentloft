@@ -4,8 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: the rest of Step 3.6 (installing on a server over SSH). Steps 3.5 and 3.6 have not run on the Mac yet: read
-`docs/handoff.md`.
+Next: read `docs/handoff.md`. Steps 3.5 and 3.6 have not run on the Mac yet.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`
@@ -43,9 +42,11 @@ Step 3.6's first half, reaching agentloft from elsewhere, is built (ADRs 0046 to
 daemon's network settings over plain HTTP, `aloft remote` and `aloft link`, clients that keep their own looks and keys,
 Settings in two parts, and the desktop app with windows on several computers' daemons; its report is
 `docs/spikes/step-3.6-elsewhere.md`, and `docs/remote.md` is for people.
-Its second half has begun: the desktop app connects over SSH (ADR 0049, `docs/design/018-ssh/`).
+Its second half is built too: the desktop app connects over SSH (ADR 0049, `docs/design/018-ssh/`), and installs or
+updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports are
+`docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`.
 Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy, transfers, installing on a server (the rest of Step 3.6), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+proxy, transfers, installers for the desktop app itself, write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
 
@@ -105,7 +106,8 @@ screen follows it.
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
   `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft room` is how an agent talks in its room,
   `aloft remote` and `aloft link` reach this daemon from elsewhere, `aloft tunnel` is a server's end of the desktop app's
-  SSH connection (and `aloft` the askpass program of the app's `ssh`; ADR 0049), `aloft service` installs the login service,
+  SSH connection (and `aloft` the askpass program of the app's `ssh`; ADR 0049), `aloft service` installs the login service (from an unpacked release, `aloft/src/package.rs` first
+  puts it in `<data>/versions/`),
   `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
   (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
   exit 0, at most 2 s).
@@ -123,7 +125,7 @@ screen follows it.
   `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
 - `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
-  `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH. See its README.
+  `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH, `installing.ts` and `packages.ts` install there. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
 - `docs/plugins/guide.md`: writing a plugin against the SDK.
@@ -182,7 +184,8 @@ screen follows it.
 - `scripts/build-release --container` (after `pnpm -C client build`): the package a server or the app installs, built in an
   old Linux (ADR 0050), into `target/dist/`; on a Mac without `--container`. `scripts/check-release <package>` starts it
   on this system, or on another in a container. `.github/workflows/release.yml` does both for the three platforms, by
-  hand or for a `v*` tag, and publishes nothing.
+  hand or for a `v*` tag, which also makes a draft release; publishing it is by hand. The tag, `daemon/Cargo.toml` and
+  `desktop/package.json` have the same version.
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
   the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;
@@ -254,6 +257,8 @@ screen follows it.
 - What is typed for `ssh` is one checked argument after `--`, and the server's command is fixed text in one pair of quotes
   (`desktop/test/ssh.test.ts`); a typed password goes only to a question that names its server, and is in no argument
   (`desktop/test/tunnels.test.ts`).
+- The server's install command is run by a real `sh` against a stand-in package and leaves nothing half done
+  (`desktop/test/install.test.ts`); no test installs a service or runs `loginctl` on this machine.
 - A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).
 - A change of the network settings cuts only the connections older than it (`daemon/tests/network.rs`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's

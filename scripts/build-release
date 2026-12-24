@@ -31,13 +31,19 @@ fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
+# The version, and the commit it was built from: also its folder's name where it is installed (ADR 0051).
+if [ -z "${AGENTLOFT_BUILD:-}" ]; then
+  AGENTLOFT_BUILD="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/daemon/Cargo.toml" | head -1)-$(git -C "$repo" rev-parse --short=12 HEAD)"
+  [ -z "$(git -C "$repo" status --porcelain)" ] || AGENTLOFT_BUILD="$AGENTLOFT_BUILD.$(date +%s)"
+fi
+
 if [ -n "$container" ]; then
   tool="$(command -v podman || command -v docker)" || { echo "build-release: needs podman or docker" >&2; exit 2; }
   rust="$(rustc --version | cut -d' ' -f2)"
   mkdir -p "$repo/target/release-build"
   # The repository is read-only there; what is built stays in target/release-build, so the next build is quick.
   exec "$tool" run --rm --security-opt label=disable -v "$repo:/src:ro" -v "$repo/target/release-build:/build" -v "$out:/out" \
-    -e CARGO_TARGET_DIR=/build/target -e CARGO_HOME=/build/cargo -e RUSTUP_HOME=/build/rustup "$IMAGE" bash -euc "
+    -e AGENTLOFT_BUILD="$AGENTLOFT_BUILD" -e CARGO_TARGET_DIR=/build/target -e CARGO_HOME=/build/cargo -e RUSTUP_HOME=/build/rustup "$IMAGE" bash -euc "
       dnf install -qy gcc gcc-c++ make git curl binutils unzip python3 >/dev/null
       [ -x /build/cargo/bin/rustup ] || curl --fail --silent --show-error --location https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
       . /build/cargo/env
@@ -62,6 +68,7 @@ trap 'rm -rf "$work"' EXIT
 top="$work/agentloft"
 mkdir -p "$top/plugins"
 cp "$built/agentloft-daemon" "$built/aloft" LICENSE "$top/"
+echo "$AGENTLOFT_BUILD" > "$top/VERSION"
 scripts/fetch-deno --out "$top/deno"
 # Where the daemon looks for them: beside itself. Their tests stay here.
 for p in bundled/*/; do

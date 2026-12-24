@@ -40,7 +40,7 @@ test('two pages, two bridges: the app’s own page gets its few verbs only', asy
       node: typeof (window as { require?: unknown }).require,
       process: typeof (window as { process?: unknown }).process,
     }))
-    expect(seen).toEqual({ firstRun: ['answer', 'cancelConnect', 'chooseKey', 'close', 'connect', 'connectSsh', 'daemons', 'forgetDaemon', 'keys', 'onDaemons', 'onProgress', 'onQuestion', 'openDaemon', 'platform', 'reconnect', 'reconnecting', 'start', 'throwaway'], project: 'undefined', node: 'undefined', process: 'undefined' })
+    expect(seen).toEqual({ firstRun: ['answer', 'cancelConnect', 'chooseKey', 'close', 'connect', 'connectSsh', 'daemons', 'forgetDaemon', 'keys', 'onDaemons', 'onInstalling', 'onProgress', 'onQuestion', 'openDaemon', 'platform', 'reconnect', 'reconnecting', 'start', 'throwaway'], project: 'undefined', node: 'undefined', process: 'undefined' })
     // A bad argument is refused by main before anything runs.
     const bad = await page.evaluate(() =>
       (window as unknown as { agentloftFirstRun: { start(h: unknown): Promise<void> } }).agentloftFirstRun.start('service').then(

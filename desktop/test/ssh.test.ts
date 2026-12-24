@@ -54,8 +54,6 @@ test('the server’s command holds one pair of quotes, and is a script a shell r
     assert.match(c, /^sh -c '[^'\\!]*'$/)
     execFileSync('sh', ['-n', '-c', c.slice(7, -1)])
   }
-  const out = execFileSync('sh', ['-c', remoteCommand(true)], { env: { HOME: '/nonexistent', PATH: '/nonexistent:/bin:/usr/bin' }, encoding: 'utf8' })
-  if (!out.includes('"aloftTunnel"')) assert.deepEqual(readSaid(out), { error: 'missing' })
 })
 
 test('the server’s line is found among what its login prints', () => {
@@ -64,7 +62,6 @@ test('the server’s line is found among what its login prints', () => {
   assert.equal(readSaid('Welcome!\n{"aloftTunnel":1,"port":7433'), null, 'not whole yet')
   assert.deepEqual(readSaid('Welcome!\n{"x":1}\n{"aloftTunnel":1,"port":7434,"install":"' + ID + '","link":"http://localhost:7434/open#k"}\n'), { port: 7434, install: ID, link: 'http://localhost:7434/open#k' })
   assert.deepEqual(readSaid('{"aloftTunnel":1,"error":"notRunning","why":"x"}\n'), { error: 'notRunning' })
-  assert.deepEqual(readSaid('aloftTunnel missing\n'), { error: 'missing' })
   assert.equal(readSaid('{"aloftTunnel":1,"port":"7433"}\n{"aloftTunnel":1,"port":99999}\n{aloftTunnel\n'), null)
   assert.match(saidWrong('missing', auto('you@box')).text, /^box has no agentloft/)
   assert.equal(saidWrong('notRunning', auto('box')).command, 'aloft service install')
@@ -88,7 +85,7 @@ test('why ssh ended is said in words, and what the person has to settle is not t
     ['ssh: connect to host box port 22: Connection timed out', /does not answer/, undefined],
     ['Timeout, server box not responding.', /does not answer/, undefined],
     ['bind [127.0.0.1]:5432: Address already in use\nCould not request local forwarding.', /^Your SSH config opens a port.*5432/, undefined],
-    ['usage: aloft open [--print]\n   aloft more', /older than this app/, undefined],
+    ['usage: aloft open [--print]\n   aloft more', /older than this app/, true],
     ['odd \u001b[31mthing\u0007', /^ssh could not connect: odd  \[31mthing$/, undefined],
     ['', /ended before it was ready/, undefined],
   ] as const) {

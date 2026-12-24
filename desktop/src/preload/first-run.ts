@@ -22,6 +22,12 @@ contextBridge.exposeInMainWorld('agentloftFirstRun', {
     ipcRenderer.on('agentloft-first-run:question', handler)
     return () => void ipcRenderer.removeListener('agentloft-first-run:question', handler)
   },
+  /** How an install on a server goes (`Progress` in main/installing.ts). */
+  onInstalling: (cb: (p: unknown) => void) => {
+    const handler = (_e: IpcRendererEvent, p: unknown) => cb(p)
+    ipcRenderer.on('agentloft-first-run:installing', handler)
+    return () => void ipcRenderer.removeListener('agentloft-first-run:installing', handler)
+  },
   answer: (id: unknown, value: unknown) => ipcRenderer.invoke('agentloft-first-run:answer', id, value),
   /** The keys in `~/.ssh`, and the system's dialog for any other file. */
   keys: () => ipcRenderer.invoke('agentloft-first-run:keys'),

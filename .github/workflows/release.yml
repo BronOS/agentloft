@@ -1,6 +1,7 @@
 # Builds the packages a server or the desktop app installs (ADR 0050), and checks each on the systems it is for. By hand
-# (`gh workflow run release`) or for a version's tag. It publishes nothing: the packages are the run's artifacts.
-# First-party actions only, pinned to commit SHAs; the job needs no token beyond reading the repo.
+# (`gh workflow run release`) or for a version's tag. The packages are the run's artifacts; a tag also makes a draft
+# release of them, which nobody sees until it is published by hand. The app downloads from there (ADR 0051).
+# First-party actions only, pinned to commit SHAs; only the draft's job may write.
 name: release
 
 on:
@@ -48,3 +49,27 @@ jobs:
           path: target/dist/
           retention-days: 14
           if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the tag is the version the daemon and the app have
+        run: |
+          for v in "$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -1)" "$(node -p 'require("./desktop/package.json").version')"; do
+            [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag is $GITHUB_REF_NAME, a version is $v" >&2; exit 1; }
+          done
+      - name: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --dir packages
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "agentloft $GITHUB_REF_NAME" --notes '' packages/*/*

@@ -47,7 +47,7 @@ from that page, never by themselves. Closing the page gives up.
 
 ## Not built
 
-- Installing or updating agentloft on the server: next.
+- Installing or updating agentloft on the server: `../019-install/`.
 - Keeping a password (the keychain), an Edit for a server (remove it and connect again), a list of names from the SSH
   config.
 - SSH's own host certificates and so on need nothing: `ssh` does them.
