@@ -35,11 +35,17 @@ logout notice was not shown. The end now travels with the steps.
 | Ubuntu 24.04 | 3 to 4 s | yes | yes |
 | Debian 12 | 2 to 6 s | yes | yes |
 | AlmaLinux 9 (SELinux on) | 2 to 4 s | yes | yes |
+| CentOS Stream 9 and 10 (SELinux on) | 3 s | not tried | yes |
+| Arch, with polkit as on Omarchy | yes | not tried | yes |
+| Arch, bare cloud image | 2 s | not tried | no, no polkit; the app says so |
+| Amazon Linux 2023 (EC2's) | 2 to 6 s | not tried | no, no polkit; yes after the command the app shows |
 | Ubuntu 24.04, minimal image | 8 s | yes | no, and the app says so; it starts again at the next login |
 
-- Also there: an update over a daemon started by hand, and, except on the minimal image, two updates at once, a damaged
-  version, and a new version that does not start (the earlier one ran again after 3 s). On Ubuntu 22.04, an
-  `XDG_DATA_HOME` that only the shell has.
+- After a power cut, agentloft was running again without a sign-in on Ubuntu 24.04, CentOS Stream 9 and 10 and, with the
+  app's command run, Amazon Linux 2023.
+- Also there: an update over a daemon started by hand, and, on Ubuntu 22.04 and 24.04, Debian and AlmaLinux, two
+  updates at once, a damaged version, and a new version that does not start (the earlier one ran again after 3 s). On
+  Ubuntu 22.04, an `XDG_DATA_HOME` that only the shell has.
 - The desktop app itself against the minimal image (installed, notice shown, window open) and against a full disk.
 - The first install on this computer, as `aloft service install` from a folder of its own, on AlmaLinux 9. Not from a
   packed app: there is none yet.
@@ -57,5 +63,6 @@ logout notice was not shown. The end now travels with the steps.
 
 - A download from a real release: none is published. The download is checked against a server of the test's own.
 - The `draft` job of the release workflow, which runs only for a tag.
+- A real EC2 machine; only Amazon's own image, on this computer.
 - ARM servers over SSH; a real network, where 53 MB takes longer.
 - macOS: the app there, and a daemon copied out of it (Apple's signature).
