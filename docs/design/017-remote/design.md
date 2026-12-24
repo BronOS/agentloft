@@ -3,7 +3,7 @@
 Draft of 2026-12-24, to approve with the mock-up (`docs/ux/screens/reach.html`). Follows `brief.md`.
 
 Gone through with Oleg one screen at a time. Agreed on 2026-12-24: the first start and Connect to another computer, as
-in the mock-up. Next: the Daemon page.
+in the mock-up. The Daemon page is agreed too. Next: Devices and guests.
 
 The first draft asked "through a proxy, or directly?" in a dialog. Oleg found it harder to follow than the settings it
 stood for: the people who need this know what a listen address is. So it is now those settings, by their own names. The
@@ -128,6 +128,8 @@ What makes that fair:
 - **Adding a device** gives a one-time link, with a QR code for a phone, good for 10 minutes and once. The words above
   it say that the device can do everything the person can on this computer. A link made for this machine (`aloft open`)
   works only on the daemon's computer.
+- Both kinds of link can always be made. While the daemon is on localhost only, the dialog says that the link works on
+  that computer only.
 - **Every new device is announced** in each connected owner window until dismissed, with Remove beside it, and by a
   system notification from the desktop app. A device added while no window was open is announced in the next one.
 - **Disconnect** ends a device's connections and keeps it paired; it can reconnect when its person says so. **Remove**

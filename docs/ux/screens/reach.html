@@ -161,7 +161,7 @@ const page = ({ top, away, off } = {}) => h('div', { class: 'content' }, top ? h
     away ? row('window', `The desktop app on ${HOME}`, 'this app, connected now · paired 2026-12-23', btn('Sign out', () => go('conns'), 'al-small al-danger')) : null,
     off ? null : row('phone', 'Safari on iPhone', 'connected now, from elsewhere · paired 2026-12-23', [btn('Disconnect', () => toast('Disconnected. It stays paired.'), 'al-small'), btn('Remove', () => toast('Removed: it is signed out'), 'al-small al-danger')]),
     away ? null : row('window', 'Firefox on Linux', `seen Dec 21, on ${HOME}`+' · paired 2026-12-18', btn('Remove', () => toast('Removed'), 'al-small al-danger')),
-    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Add a device'), h('small', {}, away ? `Done on ${SRV} itself.` : off ? 'Set a listen address or a public URL in Daemon first.' : 'A phone or another computer of yours.')), btn('Add…', () => go(away ? 'awayadd' : 'add'), 'al-primary al-small', { disabled: off }))),
+    h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Add a device'), h('small', {}, away ? `Done on ${SRV} itself.` : 'A phone or another computer of yours.')), btn('Add…', () => go(away ? 'awayadd' : 'add'), 'al-primary al-small'))),
   group('Guests in harbor-api', 'A guest sees one project’s shared tabs, and watches only.',
     h('div', { class: 'dev-row' }, h('div', { class: 't' }, h('b', {}, 'Invite a guest'), h('small', {}, 'A link for one person, once, that expires.')), btn('Invite…', () => go('share'), 'al-primary al-small'))))
 
@@ -174,13 +174,15 @@ function qr() {
   return c
 }
 const linkBox = (v) => h('div', { class: 'link' }, h('input', { class: 'mono', readonly: true, value: v, 'aria-label': 'Link' }), btn('Copy', () => toast('Copied'), 'al-primary'))
-const add = () => simple('Add a device', [
-  notice({ tone: 'warn', title: `It can do everything you can on ${HOME}`, text: 'It opens terminals as you. Use this only for a device of your own; for anyone else, invite a guest.' }),
-  h('div', { class: 'pairing' }, qr(), h('div', {}, h('p', {}, 'Scan this with the phone, or open the link on the other computer: in a browser, or in its desktop app.'), linkBox(`${URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15.')))])
+const onlyHere = () => notice({ tone: 'info', title: `This link works on ${HOME} only`, text: 'The daemon listens on localhost, and has no public URL.', actions: [{ label: 'Settings › Daemon', onclick: () => go('off') }] })
+const add = (local) => simple('Add a device', [
+  h('p', { style: { margin: 0 } }, `For a phone or computer of your own: it can do everything you can on ${HOME}. For anyone else, invite a guest.`),
+  h('div', { class: 'pairing' }, qr(), h('div', {}, h('p', {}, 'Scan this with the phone, or open the link on the other computer: in a browser, or in its desktop app.'), linkBox(`${local ? 'http://localhost:7433' : URL_}/open#q7Zk…`), h('p', { class: 'al-subtle', style: { fontSize: 'var(--al-text-s)' } }, 'Works once, until 12:15.'))),
+  local ? onlyHere() : null])
 const share = (local) => simple('Share harbor-api', [
   notice({ tone: 'ok', title: 'Link for Sam', text: 'Works once, until 13:05. Watch only: webhooks, api docs. It is shown only now: copy it before you close this.' }),
   linkBox(local ? 'http://localhost:7433/join#h7Q2…' : `${URL_}/join#h7Q2…`),
-  local ? notice({ tone: 'warn', title: `This link works on ${HOME} only`, text: 'Set a listen address or a public URL to send links to others.', actions: [{ label: 'Settings › Daemon', onclick: () => go('off') }] }) : null])
+  local ? onlyHere() : null])
 
 // ── The desktop app's own pages: they need no daemon ──
 const app = (...kids) => h('div', { class: 'app' }, kids)
@@ -249,20 +251,23 @@ const STATES = {
   badproxy: ['Something is wrong', 'The proxy changes the host', () => [netPage(net(PROXY, { result: h('span', { class: 'err' }, 'The proxy answers, but sends Host: localhost:7433. It must pass on example.com. In nginx: proxy_set_header Host $http_host;') }))]],
   waiting: ['Daemon settings', 'A VPN address that is down', () => [netPage(net({ listen: '100.64.0.7' }, { state: 'Waiting for 100.64.0.7. Listening on localhost:7433 meanwhile.' }))]],
   taken: ['Something is wrong', 'The port is taken', () => [netPage(net({ listen: LAN }, { bad: true, state: `Cannot listen on ${LAN}:7433: another program uses it. localhost still works.` }))]],
-  add: ['Devices', 'Add a device', () => [page(), add()]],
-  added: ['Devices', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
+  devices: ['Devices and guests', 'The page', () => [page()]],
+  devoff: ['Devices and guests', '…on localhost only', () => [page({ off: true })]],
+  add: ['Devices and guests', 'Add a device', () => [page(), add()]],
+  addlocal: ['Devices and guests', '…on localhost only', () => [page({ off: true }), add(true)]],
+  added: ['Devices and guests', 'A new device is announced', () => [page({ top: notice({ tone: 'info', title: 'New device: Safari on iPhone', text: 'Added at 12:06 with the link you made here. It can do everything you can on studio.', actions: [{ label: 'It’s mine', primary: true, onclick: () => go('proxy') }, { label: 'Remove it', onclick: () => { toast('Removed: it is signed out'); go('proxy') } }] }) })]],
   away: ['On a server', 'Its daemon, and none here', () => [netPage(net(PROXY, { away: true }), { away: true, local: true })]],
   awaysave: ['On a server', '…Save', () => [netPage(net({ ...PROXY, allow: '10.0.0.0/8' }, { away: true }), { away: true }), simple(`Finish on ${SRV}`, [h('p', { style: { margin: 0 } }, `The daemon’s settings are changed on ${SRV} itself, so a wrong value cannot cut you off for good. Run this there. It shows what changes and asks first.`), cmd('aloft remote set --allow 10.0.0.0/8')])]],
   awayadd: ['On a server', '…Add a device', () => [page({ away: true }), simple('Add a device', [h('p', { style: { margin: 0 } }, `Run this in a terminal on ${SRV}. It prints a link and a QR code for the new device.`), cmd('aloft remote add-device')])]],
-  gone: ['Devices', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],
-  share: ['Guests', 'A link that works elsewhere', () => [page(), share()]],
-  sharelocal: ['Guests', '…on localhost only', () => [page({ off: true }), share(true)]],
+  gone: ['Devices and guests', 'The phone, disconnected', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'Disconnected'), h('p', {}, 'You disconnected this device from another one. It is still paired.'), btn('Reconnect', () => toast('Connected'), 'al-primary')))]],
+  share: ['Devices and guests', 'Invite a guest: the link', () => [page(), share()]],
+  sharelocal: ['Devices and guests', '…on localhost only', () => [page({ off: true }), share(true)]],
   local: ['From elsewhere', 'A localhost page', () => [phone(h('div', { class: 'c' }, h('h1', {}, 'localhost:5173'), h('p', {}, 'This page runs on the computer where agentloft is. It cannot be shown on other devices yet.')))]]
 }
 function route() {
   document.querySelectorAll('dialog').forEach((d) => d.remove())
   const id = STATES[location.hash.slice(1)] ? location.hash.slice(1) : 'first', nav = document.getElementById('idx')
-  nav.replaceChildren(...['The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Devices', 'Guests', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, s[1]))]))
+  nav.replaceChildren(...['The desktop app', 'On a server', 'Daemon settings', 'Saving', 'Something is wrong', 'Devices and guests', 'From elsewhere'].flatMap((g) => [h('h2', {}, g), ...Object.entries(STATES).filter(([, s]) => s[0] === g).map(([k, s]) => h('a', { href: `#${k}`, 'aria-current': k === id ? 'page' : null }, s[1]))]))
   const [view, d] = STATES[id][2]()
   document.getElementById('stage').replaceChildren(view); d?.showModal()
 }
