@@ -165,7 +165,7 @@ test('what main cannot read for its dialog is a failure the window shows, never 
 
 test('the network dialog lists what changes, from what main read, and asks nothing when nothing does', () => {
   const now = { listen: '127.0.0.1', port: 7433, allow: '', publicUrl: '' }
-  const words = (settings: typeof now) => widenWords({ kind: 'network', settings }, null, null, now)
+  const words = (settings: typeof now) => widenWords({ kind: 'network', was: now, settings }, null, null, now)
   const w = words({ ...now, listen: '0.0.0.0', publicUrl: 'https://example.com' })!
   assert.equal(w.message, 'Change the daemon’s network settings?')
   assert.match(w.detail, /^Listen address: 127\.0\.0\.1 → 0\.0\.0\.0\nPublic URL: none → https:\/\/example\.com\n/)
@@ -173,5 +173,7 @@ test('the network dialog lists what changes, from what main read, and asks nothi
   assert.equal(words(now), null)
   // A value too long to be read whole is not asked about; nor anything main could not read.
   assert.equal(words({ ...now, allow: '10.0.0.0/8,'.repeat(40) }), null)
-  assert.equal(widenWords({ kind: 'network', settings: { ...now, port: 1 } }, null), null)
+  assert.equal(widenWords({ kind: 'network', was: now, settings: { ...now, port: 1 } }, null), null)
+  const stale = { ...now, allow: '10.0.0.0/8' }
+  assert.equal(widenWords({ kind: 'network', was: stale, settings: { ...now, port: 1 } }, null, null, now), null, 'they changed since the page read them')
 })

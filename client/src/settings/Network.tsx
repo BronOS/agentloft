@@ -109,7 +109,7 @@ export function Network({ app = appBridge, win = appWindow }: { app?: Bridge | n
         return
       }
       if (!mayChange) return setCommand(checked.command)
-      const approval = app ? await app.confirmWiden({ kind: 'network', settings: checked.settings }) : undefined
+      const approval = app ? await app.confirmWiden({ kind: 'network', was: info.settings, settings: checked.settings }) : undefined
       if (approval === null) return
       setInfo(await session.call('network.set', { settings: checked.settings, ...(approval ? { approval } : {}) }))
       setDraft(null)

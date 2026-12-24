@@ -102,7 +102,7 @@ describe('Settings › Network', () => {
     type('Public URL', 'https://example.com')
     await save()
     const settings = { ...info.settings, publicUrl: 'https://example.com' }
-    expect(confirmWiden).toHaveBeenCalledWith({ kind: 'network', settings })
+    expect(confirmWiden).toHaveBeenCalledWith({ kind: 'network', was: info.settings, settings })
     expect(calls.some((c) => c.method === 'network.set')).toBe(false)
     expect(value('Public URL')).toBe('https://example.com')
     await save()

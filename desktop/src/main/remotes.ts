@@ -6,7 +6,7 @@ import electron from 'electron'
 import type { BrowserWindow, Session } from 'electron'
 import type { DaemonReport, DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { loadFailure, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
+import { loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
 
@@ -48,9 +48,10 @@ const LINK_FAILED: Record<Extract<DaemonReport, { kind: 'linkFailed' }>['reason'
 export function remotes(d: RemoteDeps) {
   const states = new Map<string, State>()
   const sessions = new Set<string>()
-  /** Told what a page of that daemon reports, or why it did not load. */
-  const waiting = new Map<string, (r: DaemonReport | { kind: 'failed'; why: string }) => void>()
-  let connecting = false
+  /** Told what one page of that daemon reports, or why it did not load. */
+  const waiting = new Map<string, { page: number; tell: (r: DaemonReport | { kind: 'failed'; why: string }) => void }>()
+  /** Being connected or forgotten: no hidden page is opened there meanwhile. */
+  const busy = new Set<string>()
 
   const of = (origin: string): { rec: Win; kind: Project }[] =>
     [...d.wins()].flatMap((rec) => (rec.kind.kind === 'project' && rec.kind.remote === origin && !rec.window.isDestroyed() ? [{ rec, kind: rec.kind }] : []))
@@ -101,7 +102,7 @@ export function remotes(d: RemoteDeps) {
     const failed = (why: string) => {
       away(origin)
       const told = waiting.get(origin)
-      if (told && kind.link) return told({ kind: 'failed', why })
+      if (told?.page === wc.id) return told.tell({ kind: 'failed', why })
       const name = d.known.get(origin)?.name ?? new URL(origin).host
       void wc.loadURL(`${FIRST_RUN_ORIGIN}/away.html#${encodeURIComponent(JSON.stringify({ name, origin, why: why === NO_ANSWER ? '' : why }))}`).catch(() => {})
       retry()
@@ -135,15 +136,17 @@ export function remotes(d: RemoteDeps) {
     })
   }
 
-  function report(origin: string, r: DaemonReport): void {
+  function report(origin: string, r: DaemonReport, page: number): void {
     if (r.kind === 'here') {
       set(origin, { state: 'answering', needs: r.needs, projects: r.projects, protocol: r.protocol })
       const known = d.known.get(origin)
-      if (known && r.computer && known.name !== r.computer) void d.known.put({ ...known, name: r.computer }).then(d.changed)
+      const name = nameFor(origin, r.computer, d.known.all())
+      if (known && r.computer && known.name !== name) void d.known.put({ ...known, name }).then(d.changed)
       if (known) for (const c of r.newClients) d.newClient(origin, known.name, c)
     } else if (r.kind === 'away') away(origin)
     else if (r.kind === 'notAllowed') set(origin, { needs: 0, projects: 0, protocol: PROTOCOL_VERSION, state: 'notAllowed' })
-    waiting.get(origin)?.(r)
+    const w = waiting.get(origin)
+    if (w?.page === page) w.tell(r)
   }
 
   /** Brings a window forward, or opens one. False when it must not open one more. */
@@ -162,6 +165,7 @@ export function remotes(d: RemoteDeps) {
   /** One hidden page for each daemon the person has no window on, and none for the others. */
   function watch(): void {
     for (const { origin } of d.known.all()) {
+      if (busy.has(origin)) continue
       const hidden = of(origin).filter((w) => w.kind.hidden && !w.kind.link)
       if (seen(origin).length) for (const w of hidden) w.rec.window.destroy()
       else if (!hidden.length) d.open({ kind: 'project', port: 0, remote: origin, project: null, hidden: true })
@@ -172,36 +176,40 @@ export function remotes(d: RemoteDeps) {
   async function connect(text: string): Promise<string | null> {
     const link = parseLink(text)
     if ('error' in link) return link.error
-    if (connecting) return 'It is connecting already.'
-    connecting = true
     const { origin } = link
+    if (busy.size) return 'Something else is still under way. Try again in a moment.'
+    busy.add(origin)
+    try {
+      return await signIn(origin, link.url)
+    } finally {
+      busy.delete(origin)
+      watch()
+    }
+  }
+
+  async function signIn(origin: string, url: string): Promise<string | null> {
     const host = new URL(origin).host
-    const kind: Project = { kind: 'project', port: 0, remote: origin, project: null, hidden: true, link: link.url }
+    const kind: Project = { kind: 'project', port: 0, remote: origin, project: null, hidden: true, link: url }
     let timer: ReturnType<typeof setTimeout> | undefined
-    const answer = new Promise<DaemonReport | { kind: 'failed'; why: string }>((done) => {
-      waiting.set(origin, (r) => {
-        // A window already open there may say it is away: only the new page's word counts.
-        if (r.kind !== 'away') done(r)
-      })
-      timer = setTimeout(() => done({ kind: 'failed', why: 'It did not sign this app in.' }), CONNECT_MS)
-    })
-    // A window that is signed in there already would answer in the new one's place.
+    // What the old sign-in's pages say does not count, and they would keep its storage in use.
     for (const w of of(origin)) w.rec.window.destroy()
     const w = d.open(kind)
+    const answer = new Promise<DaemonReport | { kind: 'failed'; why: string }>((done) => {
+      waiting.set(origin, { page: w.webContents.id, tell: (r) => void (r.kind !== 'away' && done(r)) })
+      timer = setTimeout(() => done({ kind: 'failed', why: 'It did not sign this app in.' }), CONNECT_MS)
+    })
     const r = await answer
     clearTimeout(timer)
     waiting.delete(origin)
-    connecting = false
     if (r.kind !== 'here') {
       if (!w.isDestroyed()) w.destroy()
-      watch()
       if (r.kind === 'linkFailed') return LINK_FAILED[r.reason]
       return r.kind === 'failed' ? `Could not connect to ${host}. ${r.why}` : LINK_FAILED.refused
     }
     kind.hidden = false
     delete kind.link
     const last = w.isDestroyed() ? null : projectOf(w.webContents.getURL())
-    await d.known.put({ ...d.known.get(origin), origin, name: r.computer || host, ...(last ? { last } : {}) })
+    await d.known.put({ ...d.known.get(origin), origin, name: nameFor(origin, r.computer, d.known.all()), ...(last ? { last } : {}) })
     if (!w.isDestroyed()) {
       w.show()
       w.focus()
@@ -212,11 +220,22 @@ export function remotes(d: RemoteDeps) {
 
   /** Forgets a daemon: its page gives up this app's access there, when it can; then the app's storage for it goes. */
   async function forget(origin: string): Promise<void> {
+    if (busy.size) throw new Error('something else is still under way')
+    busy.add(origin)
+    try {
+      await leave(origin)
+    } finally {
+      busy.delete(origin)
+      watch()
+    }
+  }
+
+  async function leave(origin: string): Promise<void> {
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined
       await new Promise<void>((done) => {
-        waiting.set(origin, (r) => void (r.kind === 'notAllowed' && done()))
+        waiting.set(origin, { page: page.rec.window.webContents.id, tell: (r) => void (r.kind === 'notAllowed' && done()) })
         timer = setTimeout(done, LEAVE_MS)
         page.rec.window.webContents.send(EVENTS.leave)
       })
@@ -225,7 +244,8 @@ export function remotes(d: RemoteDeps) {
     }
     await d.known.remove(origin)
     for (const w of of(origin)) w.rec.window.destroy()
-    await prepare(origin).clearStorageData()
+    const s = prepare(origin)
+    await Promise.all([s.clearStorageData(), s.clearCache(), s.clearAuthCache(), s.closeAllConnections()])
     set(origin, null)
   }
 

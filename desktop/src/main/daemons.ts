@@ -55,6 +55,14 @@ export const plainName = (v: unknown, or: string): string => {
   return s || or
 }
 
+/** The name a daemon goes by here: the one its page gives, unless that is this computer's label or another daemon's
+ * name; then its address. */
+export const nameFor = (origin: string, given: string, all: readonly Known[]): string => {
+  const same = given.toLowerCase()
+  const taken = /^this (computer|mac)$/.test(same) || all.some((k) => k.origin !== origin && k.name.toLowerCase() === same)
+  return given && !taken ? given : new URL(origin).host
+}
+
 const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? Math.min(v, 9999) : 0)
 const REASONS = ['spent', 'missing', 'limited', 'refused', 'unreachable'] as const
 

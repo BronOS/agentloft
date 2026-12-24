@@ -147,7 +147,7 @@ impl Listener {
     /// Makes everything what `now.checked` says: the ports, the names let in, the callers let in.
     async fn settle(&self, now: &mut Now) {
         let Checked { listen, public, allowed, settings } = now.checked.clone();
-        let there = listen.is_unspecified() || listen.is_loopback() || now.seen.iter().any(|a| a.ip == settings.listen);
+        let there = listen.is_unspecified() || listen.is_loopback() || super::has(listen);
         let mut want = wanted(listen);
         want.retain(|ip| there || *ip != listen);
         // What gives up its place goes first.
@@ -215,12 +215,20 @@ impl Listener {
         info
     }
 
-    /// Keeps `new` and does it. A port that is taken on `localhost` changes nothing. `Err` is for the person.
-    pub async fn set(&self, new: Checked) -> Result<NetworkInfo, String> {
+    /// Keeps `new` in place of `was` and does it. A port that is taken on `localhost` changes nothing. `Err` is for the
+    /// person.
+    pub async fn set(&self, was: &NetworkSettings, new: Checked) -> Result<NetworkInfo, String> {
         let mut now = self.now.lock().await;
+        if now.checked.settings != *was {
+            return Err("Somebody else changed the settings meanwhile. Look at them again.".into());
+        }
+        self.change(&mut now, new).await
+    }
+
+    async fn change(&self, now: &mut Now, new: Checked) -> Result<NetworkInfo, String> {
         let old = now.checked.clone();
         if new == old {
-            return Ok(self.tell(&now));
+            return Ok(self.tell(now));
         }
         let port = new.settings.port;
         let moved = if port == old.settings.port {
@@ -250,34 +258,38 @@ impl Listener {
         }
         now.checked = new;
         now.seen = addresses();
-        self.settle(&mut now).await;
+        self.settle(now).await;
         // Whoever came another way than there is now comes again, or not at all.
         let ways = |c: &Checked| (c.listen, c.public.clone(), c.settings.port);
         let (everybody, allowed) = (ways(&old) != ways(&now.checked), now.checked.allowed.clone());
         let conns = self.deps.conns.clone();
+        // Those that come from now on came by the new settings.
+        let until = conns.last();
         tokio::spawn(async move {
             tokio::time::sleep(CUT_AFTER).await;
-            conns.cut(|peer, elsewhere| elsewhere && (everybody || !allowed.holds(peer)));
+            conns.cut(until, |peer, elsewhere| elsewhere && (everybody || !allowed.holds(peer)));
         });
-        Ok(self.tell(&now))
+        Ok(self.tell(now))
     }
 
     /// `localhost` only, with no public URL. The port and the allowed callers stay.
     pub async fn reset(&self) -> Result<NetworkInfo, String> {
-        let mut settings = self.now.lock().await.checked.settings.clone();
+        let mut now = self.now.lock().await;
+        let mut settings = now.checked.settings.clone();
         settings.listen = defaults().listen;
         settings.public_url = String::new();
-        self.set(check(&settings, None).expect("kept settings are good")).await
+        self.change(&mut now, check(&settings, None).expect("kept settings are good")).await
     }
 
-    /// Looks at this computer's addresses, and settles again when they changed.
+    /// Looks at this computer's addresses, and settles again when they changed or something is still not open.
     async fn look(&self) {
         let mut now = self.now.lock().await;
-        if now.checked.listen.is_loopback() {
+        let open = matches!(now.state, NetworkState::Listening);
+        if open && now.checked.listen.is_loopback() {
             return;
         }
         let seen = addresses();
-        if seen != now.seen {
+        if !open || seen != now.seen {
             now.seen = seen;
             self.settle(&mut now).await;
         }

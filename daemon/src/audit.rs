@@ -190,7 +190,7 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("project".into(), project.0.clone().into());
             fields.insert("folder".into(), folder.clone().into())
         }
-        Approve::Network { settings } => {
+        Approve::Network { settings, .. } => {
             fields.insert("what".into(), "network".into());
             fields.insert("settings".into(), serde_json::to_value(settings).unwrap_or_default())
         }

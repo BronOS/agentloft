@@ -294,8 +294,8 @@ pub enum Approve {
     },
     /// Letting a project's pages show files from this folder outside it.
     BrowserFolder { project: ProjectId, folder: String },
-    /// Changing the daemon's network settings to exactly these.
-    Network { settings: super::NetworkSettings },
+    /// Changing the daemon's network settings from `was` to exactly `settings`: none once somebody changed them between.
+    Network { was: super::NetworkSettings, settings: super::NetworkSettings },
     /// Letting a project's guests see a plugin.
     Visibility { plugin: crate::plugin::PluginId, project: ProjectId },
 }

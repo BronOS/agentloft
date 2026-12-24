@@ -44,6 +44,11 @@ pub fn check(typed: &NetworkSettings, fixed: Option<u16>) -> Result<Checked, Vec
             wrong(NetworkField::Listen, format!("{ip} is not a computer's address."));
             ip
         }
+        // It means a computer only together with a network interface.
+        Ok(IpAddr::V6(ip)) if ip.is_unicast_link_local() => {
+            wrong(NetworkField::Listen, format!("{ip} is a link-local address. Use another of this computer's."));
+            ip.into()
+        }
         Ok(ip) => ip,
         Err(_) => {
             wrong(NetworkField::Listen, "Type an IP address, such as 192.168.1.20.".into());
@@ -103,6 +108,11 @@ pub fn addresses() -> Vec<NetworkAddress> {
     found.sort_by_key(|a| (a.ip.contains(':'), a.name.clone(), a.ip.clone()));
     found.dedup();
     found
+}
+
+/// Whether this computer has `ip` now, whatever its kind.
+pub fn has(ip: IpAddr) -> bool {
+    if_addrs::get_if_addrs().unwrap_or_default().iter().any(|i| i.ip() == ip)
 }
 
 /// This computer's address on its main network: the one it would call out from. Nothing is sent.

@@ -120,11 +120,17 @@ impl Conns {
         Some(Conn { id, arrived, conns: self.clone() })
     }
 
-    /// Ends the connections `which` picks by their peer and by whether they are from elsewhere, at once. Answers how many.
-    pub fn cut(&self, which: impl Fn(IpAddr, bool) -> bool) -> usize {
+    /// The newest connection until now.
+    pub fn last(&self) -> u64 {
+        self.lock().last
+    }
+
+    /// Ends the connections `which` picks by their peer and by whether they are from elsewhere, at once: none newer than
+    /// `until`. Answers how many.
+    pub fn cut(&self, until: u64, which: impl Fn(IpAddr, bool) -> bool) -> usize {
         let open = self.lock();
         let mut cut = 0;
-        for e in open.by_id.values().filter(|e| which(e.peer, e.elsewhere)) {
+        for (_, e) in open.by_id.iter().filter(|(id, e)| **id <= until && which(e.peer, e.elsewhere)) {
             // SAFETY: an entry leaves the table, under this lock, before its socket closes (`Held`'s drop), so the
             // descriptor is still that socket's. Shutting it down wakes whoever reads or writes it.
             unsafe { libc::shutdown(e.fd, libc::SHUT_RDWR) };
@@ -278,7 +284,8 @@ mod tests {
         let mut away = ask("/away").await;
         let mut here = ask("/other").await;
         assert_eq!(conns.lock().by_id.len(), 2);
-        assert_eq!(conns.cut(|_, elsewhere| elsewhere), 1);
+        assert_eq!(conns.cut(0, |_, elsewhere| elsewhere), 0, "all are newer");
+        assert_eq!(conns.cut(conns.last(), |_, elsewhere| elsewhere), 1);
         let mut rest = Vec::new();
         tokio::time::timeout(Duration::from_secs(5), away.read_to_end(&mut rest)).await.expect("cut").ok();
         let mut buf = [0; 4096];

@@ -139,6 +139,15 @@ test('with no daemon here: connect with a link, nothing installed, and the windo
     app = await launch(sb)
     const again = await windowAt(app, far.origin)
     await expect(again.getByRole('button', { name: /^Project: shop-api on / })).toBeVisible()
+
+    // Access removed there, then a new link: only the new page's word counts, not the old sign-in's.
+    const s = await shell(far.sb)
+    const theirs = (await s.sync()).access!.devices.filter((x) => x.announced)
+    for (const x of theirs) await s.call('access.removeDevice', { device: x.id })
+    s.close()
+    await expect(again.getByRole('heading', { name: 'Not allowed' })).toBeVisible()
+    await again.getByRole('button', { name: 'Connect with a link…' }).click()
+    await connect(app, await windowAt(app, 'agentloft-app://first-run/'), far)
   } finally {
     await app.close().catch(() => {})
     await far.done()
@@ -202,6 +211,35 @@ test('a daemon here and one elsewhere: each window on its own, the menu goes bet
   } finally {
     await r.done()
     await far.done()
+  }
+})
+
+test('another computer’s page does nothing to this app without a click', async () => {
+  const sb = sandbox()
+  const far = await farDaemon()
+  const app = await launch(sb)
+  try {
+    const page = await windowAt(app, 'agentloft-app://first-run/')
+    await page.getByText('Connect to another computer', { exact: true }).first().click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    const win = await connect(app, page, far)
+    type Any = { agentloft: { quit(): Promise<void>; setClientSettings(c: object): Promise<void> } }
+    // Once the last click is a few seconds old. The font size is the one it has already, for a try that is still let through.
+    await expect
+      .poll(() => asScript(win, () => (window as unknown as Any).agentloft.setClientSettings({ termSize: 13 }).then(() => 'done', (e: Error) => e.message), undefined), { timeout: 15_000, intervals: [1000] })
+      .toMatch(/takes a click or a key/)
+    expect(await asScript(win, () => (window as unknown as Any).agentloft.quit().then(() => 'done', (e: Error) => e.message), undefined)).toMatch(/takes a click or a key/)
+
+    // It opens no dialog, and does not keep its window open.
+    expect(await win.evaluate(() => { onbeforeunload = (e) => e.preventDefault(); return confirm('?') })).toBe(false)
+    await win.getByRole('button', { name: /^Project: / }).click()
+    const gone = win.waitForEvent('close')
+    await app.evaluate(({ BrowserWindow }, o) => BrowserWindow.getAllWindows().find((w) => w.isVisible() && w.webContents.getURL().startsWith(o))!.close(), far.origin)
+    await gone
+  } finally {
+    await app.close().catch(() => {})
+    await far.done()
+    sb.done()
   }
 })
 

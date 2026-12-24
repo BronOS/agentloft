@@ -12,9 +12,10 @@ test('a good field is taken, a bad one leaves what was there, and an unknown one
 })
 
 test('a plugin key is one chord for one action', () => {
+  const plain = { ...key('a', 'Enter'), shortcut: { code: 'Enter', ctrl: false, alt: false, shift: true, meta: false } }
   const good = [key('review', 'KeyR'), key('open', 'KeyO')]
   assert.deepEqual(merge(null, { pluginKeys: good }, false).pluginKeys, good)
-  for (const bad of [[key('a', 'KeyR'), key('b', 'KeyR')], [key('a', 'KeyR'), key('a', 'KeyO')], [{ plugin: 'x' }], 'x']) {
+  for (const bad of [[key('a', 'KeyR'), key('b', 'KeyR')], [key('a', 'KeyR'), key('a', 'KeyO')], [{ plugin: 'x' }], 'x', [plain]]) {
     assert.deepEqual(merge(null, { pluginKeys: bad }, false).pluginKeys, [])
   }
 })

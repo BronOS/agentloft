@@ -53,7 +53,8 @@ const text = (v: unknown, max: number): v is string => typeof v === 'string' && 
 const bool = (v: unknown): v is boolean => typeof v === 'boolean'
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const shortcut = (v: unknown): v is Shortcut => object(v) && text(v.code, 32) && bool(v.ctrl) && bool(v.alt) && bool(v.shift) && bool(v.meta)
+/** With Ctrl, Alt or ⌘, as the recorder makes them: a plain key is the program's. */
+const shortcut = (v: unknown): v is Shortcut => object(v) && text(v.code, 32) && bool(v.ctrl) && bool(v.alt) && bool(v.shift) && bool(v.meta) && (v.ctrl || v.alt || v.meta)
 
 /** At most `MAX_PLUGIN_KEYS`, one action a chord and one chord an action: any other list is none. */
 function pluginKeys(v: unknown): v is PluginKey[] {

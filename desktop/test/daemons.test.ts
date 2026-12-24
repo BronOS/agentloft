@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { daemonId, knownList, loadFailure, parseKnown, parseLink, parseReport, partition } from '../src/main/daemons.ts'
+import { daemonId, knownList, loadFailure, nameFor, parseKnown, parseLink, parseReport, partition } from '../src/main/daemons.ts'
 
 test('a link is taken whole, and each wrong one says what is wrong', () => {
   assert.deepEqual(parseLink('  https://example.com/open#abc\n'), { origin: 'https://example.com', url: 'https://example.com/open#abc' })
@@ -23,6 +23,13 @@ test('a link is taken whole, and each wrong one says what is wrong', () => {
     const r = parseLink(bad)
     assert.ok('error' in r && why.test(r.error), `${bad}: ${JSON.stringify(r)}`)
   }
+})
+
+test('a daemon does not go by this computer’s label or another daemon’s name', () => {
+  const all = [{ origin: 'https://a.example', name: 'studio' }]
+  assert.equal(nameFor('https://b.example', 'server', all), 'server')
+  assert.equal(nameFor('https://a.example', 'studio', all), 'studio', 'its own')
+  for (const name of ['Studio', 'This computer', 'this Mac', '']) assert.equal(nameFor('https://b.example:8443', name, all), 'b.example:8443', name)
 })
 
 test('what a page reports is read strictly', () => {

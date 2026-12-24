@@ -142,10 +142,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 Approve::BrowserFolder { project, folder }
             }
             // Compared in the form they are kept in; settings that could not be saved are not approved.
-            Approve::Network { settings } => {
+            Approve::Network { was, settings } => {
                 let checked = crate::network::check(&settings, None)
                     .map_err(|p| HandlerError::bad_params(p[0].message.clone()))?;
-                Approve::Network { settings: checked.settings }
+                Approve::Network { was, settings: checked.settings }
             }
             Approve::Visibility { plugin, project } => {
                 let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()

@@ -3,7 +3,7 @@
 // verb's exact shape. Anything else is refused the same way: no hint of why.
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { Approve, NetworkSettings, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { daemonId, parseReport, webOrigin } from './daemons.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
@@ -53,6 +53,15 @@ function plainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype
 }
 
+function networkSettings(s: unknown): NetworkSettings | null {
+  if (!plainObject(s) || !exactKeys(s, ['listen', 'port', 'allow', 'publicUrl'])) return null
+  const { listen, port, allow, publicUrl } = s
+  const text = (x: unknown, max: number): x is string => typeof x === 'string' && x.length <= max
+  if (!text(listen, 64) || !text(allow, 4096) || !text(publicUrl, 512)) return null
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return { listen, port, allow, publicUrl }
+}
+
 const MAIL = /^[A-Za-z0-9.!#$&'*+/=^_`{|}~-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/
 
 /** What a link the page hands to the system becomes: web pages as they are, a mail link with its address only (a
@@ -99,14 +108,9 @@ export function approveOf(v: unknown): Approve | null {
     const { folder } = v
     return typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'browserFolder', project: v.project, folder } : null
   }
-  if (v.kind === 'network' && exactKeys(v, ['kind', 'settings'])) {
-    const s = v.settings
-    if (!plainObject(s) || !exactKeys(s, ['listen', 'port', 'allow', 'publicUrl'])) return null
-    const { listen, port, allow, publicUrl } = s
-    const text = (x: unknown, max: number): x is string => typeof x === 'string' && x.length <= max
-    if (!text(listen, 64) || !text(allow, 4096) || !text(publicUrl, 512)) return null
-    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return null
-    return { kind: 'network', settings: { listen, port, allow, publicUrl } }
+  if (v.kind === 'network' && exactKeys(v, ['kind', 'was', 'settings'])) {
+    const [was, settings] = [networkSettings(v.was), networkSettings(v.settings)]
+    return was && settings ? { kind: 'network', was, settings } : null
   }
   if (v.kind === 'install') {
     // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in): the daemon
@@ -141,7 +145,6 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
   switch (verb) {
     case 'ticket':
     case 'windows':
-    case 'quit':
     case 'loginItem':
     case 'lastPress':
     case 'fullScreen':
@@ -151,7 +154,7 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return args.length === 0 ? [] : null
     case 'setClientSettings':
       // Its fields are checked one by one where it is kept (client-settings.ts).
-      return args.length === 1 && plainObject(args[0]) ? [args[0]] : null
+      return args.length === 2 && plainObject(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null
       return what ? [what] : null
@@ -161,6 +164,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return args.length === 3 && projectId(args[0]) && typeof args[1] === 'boolean' && (args[2] === null || terminalId(args[2]))
         ? [args[0], args[1], args[2]]
         : null
+    case 'quit':
+      return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
     case 'openWindow':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
@@ -198,8 +203,8 @@ export function originOf(url: string): string | null {
   } catch {
     return null
   }
-  if (u.protocol === 'http:' && u.hostname === 'localhost' && u.port !== '' && u.username === '' && u.password === '') {
-    return `http://localhost:${u.port}`
+  if (u.protocol === 'http:' && u.hostname === 'localhost' && u.username === '' && u.password === '') {
+    return u.origin
   }
   if (u.protocol === 'agentloft-app:' && u.host === 'first-run') return FIRST_RUN_ORIGIN
   return null

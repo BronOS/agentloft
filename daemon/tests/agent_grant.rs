@@ -178,10 +178,14 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "access.invite" => json!({"project": a, "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
         "access.revokeInvite" => json!({"invite": "i1"}),
         "access.removeGuest" => json!({"guest": "g1"}),
-        "access.removeDevice" => json!({"device": "d1"}),
+        "access.removeDevice" | "access.deviceSeen" => json!({"device": "d1"}),
         "agents.check" => json!({}),
         "agents.sendText" => json!({"placement": 1}),
         "agents.send" => json!({"terminal": t, "text": "x"}),
+        "network.get" | "network.test" | "network.reset" => json!({}),
+        "network.check" | "network.set" => {
+            json!({"settings": {"listen": "0.0.0.0", "port": 7433, "allow": "", "publicUrl": ""}})
+        }
         "agents.cancel" => json!({"send": "s1"}),
         "agents.clear" | "agents.queue" => json!({"terminal": t}),
         "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"

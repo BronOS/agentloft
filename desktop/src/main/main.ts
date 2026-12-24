@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { join, normalize, sep, extname, resolve } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { CommandId } from '@agentloft/sdk/commands.ts'
-import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type AccessInfo, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type AccessInfo, type NetworkSettings, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { BROWSER_PARTITION, type AppPage, type DaemonReport, type DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PRESETS } from '@agentloft/sdk/client-settings.ts'
 import { keeper, type Keeper } from './client-settings.ts'
@@ -23,7 +23,7 @@ import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { lastPress } from './presses.ts'
-import { makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
@@ -85,7 +85,7 @@ const refused = new Set<number>()
 /** A stop is under way: windows close without being forgotten. */
 let stopping = false
 
-const origin = () => (main ? `http://localhost:${main.port}` : null)
+const origin = () => (main ? localOrigin(main.port) : null)
 const userData = () => app.getPath('userData')
 
 function sender(e: IpcMainInvokeEvent): Sender | null {
@@ -344,11 +344,11 @@ function moveWindows(): void {
   // the window's guard holds, so its navigation rule moves with it.
   for (const [id, r] of wins) {
     if (r.kind.kind !== 'project' || r.kind.remote || r.kind.port === m.port || r.window.isDestroyed()) continue
-    const was = `http://localhost:${r.kind.port}`
+    const was = localOrigin(r.kind.port)
     const url = r.window.webContents.getURL()
     r.kind.port = m.port
     refused.delete(id)
-    const here = url.startsWith(`${was}/`) ? `http://localhost:${m.port}${url.slice(was.length)}` : startUrl(r.kind)
+    const here = url.startsWith(`${was}/`) ? `${localOrigin(m.port)}${url.slice(was.length)}` : startUrl(r.kind)
     void r.window.loadURL(here).catch(() => {})
   }
   for (const id of refused) {
@@ -517,14 +517,22 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
 
 /** New clients the system's notification was shown for, in this run. */
 const announced = new Set<string>()
+const notified = new Map<string, number>()
+const MAX_NOTIFIED = 5
 
 /** A client that signed in with a link: the system says so when no window of that daemon is in front, where it shows. */
 function newClient(daemon: string | undefined, computer: string, client: { id: string; name: string }): void {
   const key = `${daemon ?? HERE} ${client.id}`
   if (announced.has(key)) return
   announced.add(key)
+  // Another computer's page names its clients itself: it gets a few notifications, not a flood.
+  if (daemon) {
+    const shown = (notified.get(daemon) ?? 0) + 1
+    notified.set(daemon, shown)
+    if (shown > MAX_NOTIFIED) return
+  }
   if (scratch || !electron.Notification.isSupported() || projectWindows().some((w) => w.remote === daemon && w.window.isFocused())) return
-  const n = new electron.Notification({ title: `New client: ${client.name}`, body: `It may now connect to ${computer}, as you.` })
+  const n = new electron.Notification({ title: `New client: ${client.name}`, body: `It may now connect to ${computer}${daemon ? ` (${new URL(daemon).host})` : ''}, as you.` })
   n.on('click', () => void openDaemon(daemon ?? HERE).catch(() => {}))
   n.show()
 }
@@ -548,7 +556,8 @@ async function loginItem(): Promise<'on' | 'off' | 'foreign'> {
 }
 
 /** D2: the system's confirmation, in words from main's own model, then the approval the daemon mints for it. */
-async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden>[2]): Promise<string | null> {
+async function widen(e: IpcMainInvokeEvent, what: Approve): Promise<string | null> {
+  let exact = what
   // The words come from main's own model: the project's name and its tabs' titles, never the page's.
   // What main cannot read is a failure the window shows; null is only the person's no.
   let seen: ProjectSeen | null = null
@@ -560,12 +569,23 @@ async function widen(e: IpcMainInvokeEvent, what: Parameters<typeof confirmWiden
   let plugin: PluginSeen | null = null
   if (what.kind === 'install' || what.kind === 'settingsGrant' || what.kind === 'visibility')
     plugin = await readForDialog(what.kind === 'install' ? 'what this plugin asks for' : 'the plugin', () => pluginSeen(what))
-  const network =
-    what.kind === 'network' ? await readForDialog('the network settings', async () => (main ? (await main.client.call('network.get', {})).settings : null)) : null
+  let network: NetworkSettings | null = null
+  if (what.kind === 'network') {
+    const { settings } = what
+    // The daemon's own reading of them, which is what it approves and keeps.
+    const kept = await readForDialog('the network settings', async () => {
+      if (!main) return null
+      const now = (await main.client.call('network.get', {})).settings
+      const checked = await main.client.call('network.check', { settings })
+      return checked.problems.length ? null : { now, next: checked.settings }
+    })
+    network = kept.now
+    exact = { ...what, settings: kept.next }
+  }
   const w = Windows.fromWebContents(e.sender)
-  if (!(await confirmWiden(dialog, w, what, seen, mac, plugin, network))) return null
+  if (!(await confirmWiden(dialog, w, exact, seen, mac, plugin, network))) return null
   if (!main) throw new Error('agentloft is not connected')
-  return (await main.client.call('access.approve', { what })).approval
+  return (await main.client.call('access.approve', { what: exact })).approval
 }
 
 /** What the daemon says about a plugin approval: the stage, the plugin's name, what a setting allows. */
@@ -629,10 +649,13 @@ const handlers: Handlers = {
   },
   report: async (e, ...[r]: [DaemonReport]) => {
     const on = remoteOf(e)
-    if (on) far.report(on, r)
+    if (on) far.report(on, r, e.sender.id)
   },
   clientSettings: async () => own?.now() ?? null,
-  setClientSettings: async (_e, ...[change]: [Record<string, unknown>]) => {
+  setClientSettings: async (e, ...[change, active]: [Record<string, unknown>, boolean]) => {
+    // They are every window's: another computer's page changes them only for the person, or gives an app without any its
+    // first.
+    if (remoteOf(e) && own!.now()) byHand(e, active)
     const next = await own!.set(change)
     for (const { window } of projectWindows()) window.webContents.send(EVENTS.clientSettings, next)
     buildMenu()
@@ -678,7 +701,10 @@ const handlers: Handlers = {
     const r = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? null : (r.filePaths[0] ?? null)
   },
-  quit: async () => void explicitQuit(),
+  quit: async (e, ...[active]: [boolean]) => {
+    if (remoteOf(e)) byHand(e, active)
+    void explicitQuit()
+  },
   lastPress: async (e) => lastPress(e.sender),
   fullScreen: async (e) => Windows.fromWebContents(e.sender)?.isFullScreen() ?? false,
   loginItem: async () => loginItem(),

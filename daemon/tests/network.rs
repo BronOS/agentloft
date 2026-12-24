@@ -72,6 +72,13 @@ async fn only_this_computer_changes_the_settings_and_a_window_needs_approval_for
     assert_eq!(window.call("network.set", want.clone()).await["error"]["code"], "refused", "no approval");
     let mut what = want.clone();
     what["kind"] = json!("network");
+    what["was"] = now["settings"].clone();
+    let mut stale = what.clone();
+    stale["was"]["allow"] = json!("10.0.0.0/8");
+    let approval = shell.call("access.approve", json!({"what": stale})).await["result"]["approval"].clone();
+    let mut late = want.clone();
+    late["approval"] = approval;
+    assert_eq!(window.call("network.set", late).await["error"]["code"], "refused", "approved over other settings");
     let approval = shell.call("access.approve", json!({"what": what.clone()})).await["result"]["approval"].clone();
     let mut other = settings("127.0.0.1", d.port, "", "https://other.example");
     other["approval"] = approval;
@@ -134,6 +141,14 @@ async fn a_reset_ends_everybody_elsewhere() {
 
     let link = shell.call("access.pairLink", json!({})).await["result"]["link"].as_str().unwrap().to_string();
     let paired = credential(&redeem(&d, "pair", secret(&link).as_str()).await);
+    // A change cuts those who came before it, a moment later: one who came by the new settings meanwhile stays.
+    let set = shell.call("network.set", settings("127.0.0.1", d.port, "", "https://two.example")).await;
+    assert_eq!(set["error"], Value::Null, "{set}");
+    let mut soon = tcp_as(&d, "two.example").await;
+    assert_eq!(soon.hello(&paired).await["type"], "welcome");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(soon.call("network.get", json!({})).await["error"], Value::Null, "cut with those before it");
+    shell.call("network.set", settings("127.0.0.1", d.port, "", "https://example.com")).await;
     let mut away = tcp_as(&d, "example.com").await;
     assert_eq!(away.hello(&paired).await["type"], "welcome");
     let mut here = tcp(&d).await;

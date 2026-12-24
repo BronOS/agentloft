@@ -96,6 +96,8 @@ export const MAX_LISTED = 8
 /** The most characters of a value the network dialog shows: a longer one could hide its end, so it is not asked. */
 const MAX_VALUE = 300
 
+const sameNetwork = (a: NetworkSettings, b: NetworkSettings): boolean => a.listen === b.listen && a.port === b.port && a.allow === b.allow && a.publicUrl === b.publicUrl
+
 /** Each value that changes, before and after: what main read from the daemon, and what the approval covers. */
 function networkWords(now: NetworkSettings, next: NetworkSettings): { message: string; detail: string } | null {
   const rows: [string, string, string][] = [
@@ -117,7 +119,7 @@ const WITHIN = { hour: 'within an hour', day: 'within a day', week: 'within a we
 /** The words of the widening dialog, from main's own model: which project, which tabs, how long the link works. Null
  * when the project, or one of its tabs, is not one main knows: nothing is asked about it. */
 export function widenWords(what: Approve, project: ProjectSeen | null, plugin: PluginSeen | null = null, network: NetworkSettings | null = null): { message: string; detail: string } | null {
-  if (what.kind === 'network') return network && networkWords(network, what.settings)
+  if (what.kind === 'network') return network && sameNetwork(network, what.was) ? networkWords(network, what.settings) : null
   if (what.kind === 'pair') {
     return {
       message: 'Allow a new client to connect?',

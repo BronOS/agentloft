@@ -89,8 +89,8 @@ function fakeContents() {
 test('the guard refuses a redirect, a navigation and a frame elsewhere, and every new window', () => {
   const { wc, fire } = fakeContents()
   guard(wc as never, P)
-  assert.equal(fire('will-redirect', 'http://evil.example/'), true, 'a redirect away')
-  assert.equal(fire('will-redirect', 'http://localhost:7433/p/p1'), false, 'a redirect home')
+  assert.equal(fire('will-redirect', { url: 'http://evil.example/', isMainFrame: true }), true, 'a redirect away')
+  assert.equal(fire('will-redirect', { url: 'http://localhost:7433/p/p1', isMainFrame: true }), false, 'a redirect home')
   assert.equal(fire('will-navigate', 'file:///etc/passwd'), true)
   assert.equal(fire('will-frame-navigate', { url: 'about:srcdoc', isMainFrame: false }), true)
   // A plugin page in a frame may load; it may not navigate itself away.
@@ -108,6 +108,7 @@ test('only the clipboard, and only for the daemon page', () => {
   assert.ok(permitted('clipboard-read', 'http://localhost:7433/p/p1', origin))
   assert.ok(permitted('clipboard-sanitized-write', 'http://localhost:7433/', origin))
   assert.ok(!permitted('clipboard-read', 'http://evil.example/', origin), 'a foreign origin')
+  assert.ok(permitted('clipboard-sanitized-write', 'https://example.com/p/p1', 'https://example.com'), 'another computer’s, in its own session')
   assert.ok(!permitted('clipboard-read', 'http://localhost:7434/', origin), 'another port')
   assert.ok(!permitted('clipboard-read', 'http://localhost:7433/', null), 'no confirmed daemon')
   for (const p of ['notifications', 'media', 'geolocation', 'openExternal', 'fullscreen']) assert.ok(!permitted(p, 'http://localhost:7433/', origin), p)
@@ -242,4 +243,18 @@ test('a remembered window keeps its daemon; one with no good origin is dropped',
   assert.deepEqual(parseSaved(JSON.stringify([{ project: 'p1', daemon: 'https://example.com' }, { project: 'p1', daemon: 'https://example.com/x' }, { project: 'p1', daemon: 3 }])), [
     { project: 'p1', daemon: 'https://example.com' },
   ])
+})
+
+test('a site in the Browser of a window elsewhere may redirect, though never into the daemon', () => {
+  const on = new Map<string, (...a: unknown[]) => void>()
+  guard({ on: (n: string, f: (...a: unknown[]) => void) => on.set(n, f), setWindowOpenHandler: () => {} } as never, { kind: 'project', project: null, port: 0, remote: 'https://example.com' } as never)
+  const refused = (url: string) => {
+    let no = false
+    const frame = { parent: { url: 'https://example.com/page-frame', parent: { url: 'https://example.com/p/p1' } } }
+    on.get('will-redirect')!({ url, isMainFrame: false, frame, preventDefault: () => (no = true) }, url)
+    return no
+  }
+  assert.equal(refused('https://www.site.example/'), false)
+  assert.equal(refused('https://example.com/p/p1'), true)
+  assert.ok(on.has('will-prevent-unload'), 'its page does not keep the window open')
 })

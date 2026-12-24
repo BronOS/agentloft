@@ -47,6 +47,11 @@ impl Range {
         if bits > width(ip) {
             return None;
         }
+        // An IPv4 address written as IPv6: callers are compared as IPv4.
+        let (ip, bits) = match (ip.to_canonical(), bits.checked_sub(96)) {
+            (v4 @ IpAddr::V4(_), Some(of_v4)) if ip.is_ipv6() => (v4, of_v4),
+            _ => (ip, bits),
+        };
         // The range's own first address, as it is shown again.
         let first = top(ip) & mask(bits);
         let ip = match ip {
@@ -128,6 +133,8 @@ mod tests {
         for outside in ["11.0.0.1", "192.168.1.6", "fe80::1", "a00::1", "203.0.113.9"] {
             assert!(!some.holds(ip(outside)), "{outside}");
         }
+        let mapped = Allowed::parse("::ffff:10.1.2.3/104, ::ffff:192.168.1.5").unwrap();
+        assert_eq!(mapped.to_string(), "10.0.0.0/8, 192.168.1.5", "IPv4 written as IPv6");
         assert!(Allowed::parse("0.0.0.0/0").unwrap().holds(ip("203.0.113.9")));
         assert!(!Allowed::parse("0.0.0.0/0").unwrap().holds(ip("2001:db8::1")), "every IPv4 is no IPv6");
     }

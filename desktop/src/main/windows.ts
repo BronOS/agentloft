@@ -23,7 +23,9 @@ export type WindowKind =
   | { kind: 'firstRun'; page?: AppPage }
 
 /** The one origin a project window belongs to. */
-export const originFor = (o: Extract<WindowKind, { kind: 'project' }>): string => o.remote ?? `http://localhost:${o.port}`
+/** The local daemon's origin, as a URL writes it: port 80 is left out. */
+export const localOrigin = (port: number): string => new URL(`http://localhost:${port}`).origin
+export const originFor = (o: Extract<WindowKind, { kind: 'project' }>): string => o.remote ?? localOrigin(o.port)
 
 /** What every window's page gets: the sandbox, isolation, no Node anywhere, web security on. `pages`: a project window,
  * whose Browser shows its pages in a `<webview>` that main vets (`pages.ts`). */
@@ -138,21 +140,24 @@ export function requestAllowed(url: string, daemonOrigin: string | null): boolea
 /** The one permission a page gets: the clipboard, for the confirmed daemon's own page. */
 export function permitted(permission: string, requestingUrl: string, daemonOrigin: string | null): boolean {
   if (permission !== 'clipboard-read' && permission !== 'clipboard-sanitized-write') return false
-  return daemonOrigin !== null && originOf(requestingUrl) === daemonOrigin
+  return daemonOrigin !== null && webOrigin(requestingUrl) === daemonOrigin
 }
 
 /** Keeps a window's page where it belongs: navigation, redirects and frames elsewhere and new windows are all refused,
  * and so is every webview that is not a page of the Browser (`mayAttach`). */
 export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind, attach: (params: Record<string, string>) => boolean = () => false): void {
-  const stay = (e: { preventDefault(): void }, url: string) => {
+  wc.on('will-navigate', (e, url) => {
     if (!mayShow(url, o)) e.preventDefault()
-  }
-  wc.on('will-navigate', stay)
-  wc.on('will-redirect', stay)
-  wc.on('will-frame-navigate', (e) => {
+  })
+  const stay = (e: Electron.Event<{ url: string; isMainFrame: boolean; frame: WebFrameMain | null }>) => {
     const over = above(e.frame)
     if (e.isMainFrame ? !mayShow(e.url, o) : !frameMayShow(e.url, o, over[0] ?? null, over.some((u) => isPageFrame(u, o)))) e.preventDefault()
-  })
+  }
+  wc.on('will-frame-navigate', stay)
+  wc.on('will-redirect', stay)
+  // Another computer's page has no say in whether its window closes.
+  if (o.kind === 'project' && o.remote)
+    wc.on('will-prevent-unload', (e) => e.preventDefault())
   wc.on('will-attach-webview', (e, prefs, params) => {
     if (o.kind !== 'project' || o.remote || !attach(params)) return e.preventDefault()
     lockGuest(prefs)
@@ -305,7 +310,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
     ...frameOf(o, process.platform),
     webPreferences: {
       ...preferences(preload, args, o.kind === 'project' && !o.remote),
-      ...(o.kind === 'project' && o.remote ? { partition: partition(o.remote) } : {}),
+      ...(o.kind === 'project' && o.remote ? { partition: partition(o.remote), disableDialogs: true } : {}),
     },
   })
   guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false)

@@ -59,9 +59,14 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let (l, s) = (l.clone(), s.clone());
         Box::pin(async move {
             let checked = good(&l, &p.settings)?;
-            let what = Approve::Network { settings: checked.settings.clone() };
+            // Without a listener nothing is approved either: the approval is asked for first.
+            let was = match l.listener.get() {
+                Some(on) => on.info().await.settings,
+                None => checked.settings.clone(),
+            };
+            let what = Approve::Network { was: was.clone(), settings: checked.settings.clone() };
             approved_as::<NetworkSet>(&l, &s, &call.identity, call.is_by_ticket(), what, p.approval.as_deref())?;
-            let info = whole(listener(&l)?, |l| async move { l.set(checked).await }).await?;
+            let info = whole(listener(&l)?, |l| async move { l.set(&was, checked).await }).await?;
             crate::audit::network(&call.identity, &info.settings);
             Ok(info)
         })
