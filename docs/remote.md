@@ -36,7 +36,7 @@ If the server has no agentloft, the app offers to install it, and offers an upda
 - It needs Linux with systemd and glibc 2.28 or newer (Ubuntu 20.04, Debian 12, AlmaLinux 8 and later), on Intel, AMD
   or ARM. On another Mac, install it there yourself.
 - It keeps running after you disconnect. Some servers allow that only to an administrator: the app then uses `sudo` for
-  this one setting, or shows you the command to run once if `sudo` needs a password.
+  this one setting, and asks for its password if it needs one. The password is used once and not kept.
 - An update restarts agentloft there: programs in its tabs stop, agents resume.
 - To remove it: `~/.local/share/agentloft/bin/aloft service uninstall` on the server.
 

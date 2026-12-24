@@ -27,6 +27,8 @@ const ANSWER_MS = 45_000
 const INSTALL_MS = 240_000
 /** With nothing more taken by the server while the package is copied. */
 const STALL_MS = 60_000
+/** For the server's `sudo` to take or refuse a password. */
+const SUDO_MS = 60_000
 
 /** Shows a question; the answer, or null when the person gives none. `gone`: `ssh` no longer waits for it. */
 export type Ask = (q: Question, again: boolean, gone: AbortSignal) => Promise<string | null>
@@ -38,8 +40,10 @@ export interface Installer {
   copying: (sent: number, of: number) => void
   /** All of it is there, and is being unpacked and started. */
   copied: () => void
-  /** The server ends the person's programs when they log out, agentloft too. */
-  stops: (user: string) => void
+  /** The server's `sudo` wants the person's password, so that agentloft may stay after logout; null for "not now". */
+  sudo: (user: string, again: boolean, gone: AbortSignal) => Promise<string | null>
+  /** For whom the server ends programs at logout, agentloft too; null when it stays. */
+  stops: (user: string | null) => void
   /** It answers. */
   started: () => void
 }
@@ -56,6 +60,7 @@ export interface TunnelDeps {
   answerMs?: number
   installMs?: number
   stallMs?: number
+  sudoMs?: number
 }
 
 /** `connecting`: the first time in this run; `lost`: it was up, or did not come up, and is tried again. */
@@ -291,6 +296,16 @@ export function tunnels(d: TunnelDeps) {
           })
         })
       }
+      const sudo = async (user: string, again: boolean, to: NodeJS.WritableStream) => {
+        clearTimeout(slow)
+        const typed = (await o.installer?.sudo(user, again, gone.signal)) ?? ''
+        if (stopped) return
+        // One line, whatever was typed: the rest would answer the next question.
+        to.write(`${typed.split(/[\r\n]/)[0]}\n`)
+        if (!typed) return wait(d.installMs ?? INSTALL_MS)
+        clearTimeout(slow)
+        slow = setTimeout(() => giveUp({ title: `sudo on ${hostOf(spec.to)} did not answer`, text: 'agentloft is installed there: try again.', step: 'start' }), d.sudoMs ?? SUDO_MS)
+      }
       try {
         dir = await mkdtemp(join(tmpdir(), 'al-ssh-'))
         const { known } = o.said
@@ -367,7 +382,11 @@ export function tunnels(d: TunnelDeps) {
               o.installer?.copied()
               wait(d.installMs ?? INSTALL_MS)
             }
-            if (told.kind === 'stays' && !told.stays) o.installer?.stops(told.user)
+            if (told.kind === 'sudo' && whole) void sudo(told.user, told.again, c.stdin!)
+            if (told.kind === 'stays') {
+              o.installer?.stops(told.stays ? null : told.user)
+              if (whole) wait(d.installMs ?? INSTALL_MS)
+            }
           }
         })
         c.stderr!.on('data', (b: Buffer) => void (err = (err + b.toString()).slice(-16 * 1024)))

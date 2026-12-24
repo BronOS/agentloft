@@ -18,6 +18,8 @@ import { tunnels, type Installer } from '../src/main/tunnels.ts'
 
 const ID = 'a1'.repeat(16)
 const SAID = `{"aloftTunnel":1,"port":7433,"install":"${ID}","link":"http://localhost:7433/open#k"}`
+/** What a shell would change, if it touched it. */
+const PASSWORD = " a'b\\n$HOME `x` \"%s\" -n "
 const linux = process.platform === 'linux'
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
@@ -31,7 +33,8 @@ function rig(t: TestContext) {
   }
   put(at('path/loginctl'), `#!/bin/sh\necho "$*" >> "${at('loginctl')}"\n[ "$1" = show-user ] && echo "Linger=$(cat "${at('linger')}")"\nexit 0\n`)
   // The real one would find the real `loginctl`.
-  put(at('path/sudo'), `#!/bin/sh\necho "$*" >> "${at('sudo')}"\n[ -f "${at('sudoer')}" ] && echo yes > "${at('linger')}"\nexit 0\n`)
+  put(at('path/sudo'), `#!/bin/sh\necho "$*" >> "${at('sudo')}"\nif [ "$1" = -n ]; then [ -f "${at('sudoer')}" ] || exit 1\nelse IFS= read -r p; [ "$p" = "$(cat "${at('password')}")" ] || { echo "Sorry, try again."; exit 1; }; [ ! -f "${at('nobody')}" ] || { echo "you is not in the sudoers file."; exit 1; }; fi\necho yes > "${at('linger')}"\n`)
+  put(at('password'), PASSWORD)
   put(at('linger'), 'yes')
   const data = at('home/.local/share/agentloft')
   // What the real one does, without a service: goes to its place, and answers from there.
@@ -93,12 +96,40 @@ test('where the account may not allow it to stay, sudo does if it asks for no pa
     const r = rig(t)
     r.put(r.at('linger'), 'no')
     if (sudoer) r.put(r.at('sudoer'), '')
-    const told = (await r.run(() => r.send())).split('\n').map((l) => readTold(l)).find((x) => x?.kind === 'stays')
-    assert.match(readFileSync(r.at('sudo'), 'utf8'), /^-n loginctl enable-linger \S+\n$/)
+    // The empty line: not now.
+    const told = (await r.run(() => Buffer.concat([r.send(), Buffer.from('\n')]))).split('\n').map((l) => readTold(l)).find((x) => x?.kind === 'stays')
+    assert.match(readFileSync(r.at('sudo'), 'utf8'), /^-n loginctl enable-linger \S+\n/)
     return told?.kind === 'stays' && told.stays
   }
   assert.equal(await stays(true), true)
   assert.equal(await stays(false), false)
+})
+
+test('a password typed for sudo is tried as it is, in no argument, until it is right, refused or not now', { skip: !linux }, async (t) => {
+  const go = async (typed: (string | null)[], nobody = false) => {
+    const r = rig(t)
+    r.put(r.at('linger'), 'no')
+    if (nobody) r.put(r.at('nobody'), '')
+    // The rig's own server, reached by a stand-in `ssh`.
+    r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nfor c; do :; done\nexec sh -c "$c"\n`)
+    const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {} })
+    const asked: string[] = []
+    const i = installing({
+      spec: { to: `you@${typed.length}${nobody}`, auth: 'auto' },
+      tell: () => {},
+      ask: async (q, again) => (q.kind === 'sudo' ? (asked.push(again ? 'again' : 'first'), typed[asked.length - 1]!) : 'yes'),
+      packages: { has: async () => true, here: async () => r.pkg, download: async () => assert.fail() },
+    })
+    const o = 'http://box.localhost:28131'
+    const got = await tun.connect(o, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer: i.installer })
+    await tun.stop(o)
+    assert.ok('port' in got, JSON.stringify(got))
+    assert.doesNotMatch(readFileSync(r.at('sudo'), 'utf8'), /HOME|wrong/)
+    return { asked, stay: i.end(null).stay, linger: readFileSync(r.at('linger'), 'utf8').trim() }
+  }
+  assert.deepEqual(await go(['wrong', PASSWORD]), { asked: ['first', 'again'], stay: false, linger: 'yes' })
+  assert.deepEqual(await go([null]), { asked: ['first'], stay: false, linger: 'no' }, 'not now')
+  assert.deepEqual(await go([PASSWORD], true), { asked: ['first'], stay: true, linger: 'no' }, 'sudo is not for this account')
 })
 
 test('one too old for this app is updated, and one that is not is just used', { skip: !linux }, async (t) => {
@@ -134,6 +165,8 @@ const bare: Bare = { old: false, system: 'Linux', machine: 'x86_64', glibc: [2, 
 test('what a server says of itself is read strictly, and decides the package', () => {
   assert.deepEqual(readTold('aloftTunnel missing Linux x86_64 glibc 2.35 systemd\r'), { kind: 'bare', bare })
   assert.deepEqual(readTold('aloftTunnel old Darwin arm64 none none'), { kind: 'bare', bare: { old: true, system: 'Darwin', machine: 'arm64', glibc: null, systemd: false } })
+  assert.deepEqual(readTold('aloftTunnel sudo again you'), { kind: 'sudo', again: true, user: 'you' })
+  assert.equal(readTold('aloftTunnel sudo ask $(x)'), null)
   assert.deepEqual(readTold('aloftTunnel stays Linger=no you'), { kind: 'stays', stays: false, user: 'you' })
   assert.deepEqual(readTold('aloftTunnel stays  $(x)'), { kind: 'stays', stays: false, user: '' }, 'never put into a command')
   for (const no of ['', 'aloftTunnel missing', 'x aloftTunnel copied', 'aloftTunnel failed']) assert.equal(readTold(no), null)
@@ -160,7 +193,8 @@ async function through(t: TestContext, r: ReturnType<typeof rig>, installer: Par
     offer: async () => r.pkg,
     copying: (n, of) => heard.push(`${n === of ? 'all' : 'some'}`),
     copied: () => heard.push('copied'),
-    stops: (user) => heard.push(`stops ${user !== ''}`),
+    sudo: async () => null,
+    stops: (user) => heard.push(`stops ${!!user}`),
     started: () => heard.push('started'),
     ...installer,
   }
@@ -184,7 +218,7 @@ test('lines that arrive together are all heard', async (t) => {
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
   const origin = `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
   t.after(() => tun.stop(origin))
-  const installer: Installer = { offer: async () => r.pkg, copying: () => {}, copied: () => heard.push('copied'), stops: (u) => heard.push(u), started: () => heard.push('started') }
+  const installer: Installer = { offer: async () => r.pkg, copying: () => {}, copied: () => heard.push('copied'), sudo: async () => null, stops: (u) => heard.push(String(u)), started: () => heard.push('started') }
   await tun.connect(origin, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
   assert.deepEqual(heard, ['copied', 'you', 'started'])
 })
@@ -255,7 +289,7 @@ test('a download and a copy that stand still are given up', async (t) => {
   // It answers for a tunnel before it has the package: not believed.
   r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h\necho '${SAID}'\nsleep 5\n`)
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, stallMs: 150 })
-  const installer: Installer = { offer: async () => ({ path: big, size: 1 << 20, sha256: 'x' }), copying: () => {}, copied: () => {}, stops: () => {}, started: () => {} }
+  const installer: Installer = { offer: async () => ({ path: big, size: 1 << 20, sha256: 'x' }), copying: () => {}, copied: () => {}, sudo: async () => null, stops: () => {}, started: () => {} }
   const got = await tun.connect('http://box.localhost:28123', { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
   await tun.stop('http://box.localhost:28123')
   assert.deepEqual(got, { title: 'It could not be copied to box', text: 'It stopped taking the copy.', step: 'copy' })

@@ -114,6 +114,8 @@ export function remoteCommand(link: boolean): string {
     // Without polkit nobody may allow it for themselves: then as root, where `sudo` asks for no password.
     'U=$(id -un); k() { loginctl show-user "$U" -p Linger 2>/dev/null; }; loginctl enable-linger >/dev/null 2>&1',
     '[ "$(k)" = Linger=yes ] || sudo -n loginctl enable-linger "$U" </dev/null >/dev/null 2>&1',
+    // Or with the password the person types, a line for each try; an empty line is a no. It is never an argument.
+    'Q=ask; until [ "$(k)" = Linger=yes ]; do command -v sudo >/dev/null || break; echo "aloftTunnel sudo $Q $U"; IFS= read -r p || exit 1; [ -n "$p" ] || break; E=$({ printf %s "$p"; echo; } | LC_ALL=C sudo -k -S -p "" loginctl enable-linger "$U" 2>&1); p=; case "$E" in *sudoers*|*"not allowed"*|*"may not"*|*afraid*|*" tty"*) break ;; esac; Q=again; done',
     'echo "aloftTunnel stays $(k) $U"',
     `x; "$a" ${end}`,
   ]
@@ -133,13 +135,15 @@ export interface Bare {
 }
 
 /** A line of the server's while it installs, or null: a login script's, or the server's end's own. */
-export type Told = { kind: 'bare'; bare: Bare } | { kind: 'copied' } | { kind: 'stays'; stays: boolean; user: string } | { kind: 'failed'; at: 'copy' | 'sum' | 'install'; why: string }
+export type Told = { kind: 'bare'; bare: Bare } | { kind: 'copied' } | { kind: 'sudo'; again: boolean; user: string } | { kind: 'stays'; stays: boolean; user: string } | { kind: 'failed'; at: 'copy' | 'sum' | 'install'; why: string }
 
 export function readTold(line: string): Told | null {
   const l = line.trim()
   const b = /^aloftTunnel (missing|old) (\S+) (\S+) (?:none|glibc (\d+)\.(\d+)\S*) (systemd|none)$/.exec(l)
   if (b) return { kind: 'bare', bare: { old: b[1] === 'old', system: b[2]!, machine: b[3]!, glibc: b[4] ? [Number(b[4]), Number(b[5])] : null, systemd: b[6] === 'systemd' } }
   if (l === 'aloftTunnel copied') return { kind: 'copied' }
+  const q = /^aloftTunnel sudo (ask|again) ([\w.][\w.-]*)$/.exec(l)
+  if (q) return { kind: 'sudo', again: q[1] === 'again', user: q[2]! }
   const s = /^aloftTunnel stays (?:Linger=(\w+))? ?(\S*)$/.exec(l)
   if (s) return { kind: 'stays', stays: s[1] === 'yes', user: /^[\w.][\w.-]*$/.test(s[2]!) ? s[2]! : '' }
   const f = /^aloftTunnel failed (copy|sum|install) ?(.*)$/.exec(l)
@@ -312,6 +316,8 @@ export type Question =
   | { kind: 'notice'; text: string }
   /** The app's own: whether to install agentloft there, or a newer one. */
   | { kind: 'install'; host: string; old: boolean }
+  /** The app's own: the password with which `sudo` there lets agentloft stay after logout. */
+  | { kind: 'sudo'; host: string; user: string }
 
 export function parseQuestion(prompt: string, kind: string): Question {
   const text = plain(prompt, 600)
