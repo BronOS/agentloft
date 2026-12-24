@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: the second half of Step 3.6 (SSH, installing on a server). Steps 3.5 and 3.6 have not run on the Mac yet: read
+Next: the rest of Step 3.6 (installing on a server over SSH). Steps 3.5 and 3.6 have not run on the Mac yet: read
 `docs/handoff.md`.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
@@ -43,8 +43,9 @@ Step 3.6's first half, reaching agentloft from elsewhere, is built (ADRs 0046 to
 daemon's network settings over plain HTTP, `aloft remote` and `aloft link`, clients that keep their own looks and keys,
 Settings in two parts, and the desktop app with windows on several computers' daemons; its report is
 `docs/spikes/step-3.6-elsewhere.md`, and `docs/remote.md` is for people.
+Its second half has begun: the desktop app connects over SSH (ADR 0049, `docs/design/018-ssh/`).
 Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy, transfers, SSH and installing on a server (the rest of Step 3.6), write guests, and no plugin for people (Step 4). The UX for Step 3 is
+proxy, transfers, installing on a server (the rest of Step 3.6), write guests, and no plugin for people (Step 4). The UX for Step 3 is
 designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
 screen follows it.
 
@@ -103,7 +104,8 @@ screen follows it.
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
   `aloft overlay` opens a program over the project's windows, `aloft browser` shows a page there, `aloft room` is how an agent talks in its room,
-  `aloft remote` and `aloft link` reach this daemon from elsewhere, `aloft service` installs the login service,
+  `aloft remote` and `aloft link` reach this daemon from elsewhere, `aloft tunnel` is a server's end of the desktop app's
+  SSH connection (and `aloft` the askpass program of the app's `ssh`; ADR 0049), `aloft service` installs the login service,
   `aloft plugin` links, installs and manages plugins, `aloft [--stdin] <name>` runs a plugin's own command
   (stdin is sent only with `--stdin`), and `aloft hook <event>` is what an agent's CLI runs for its hooks (silent,
   exit 0, at most 2 s).
@@ -121,7 +123,7 @@ screen follows it.
   `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
 - `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones signed in by one-time
   window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
-  See its README.
+  `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
 - `docs/plugins/guide.md`: writing a plugin against the SDK.
@@ -245,6 +247,10 @@ screen follows it.
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click
   (`desktop/test/ipc.test.ts`, `desktop/e2e/far.spec.ts`).
+- What is typed for `ssh` is one checked argument after `--`, and the server's command is fixed text in one pair of quotes
+  (`desktop/test/ssh.test.ts`); a typed password goes only to a question that names its server, and is in no argument
+  (`desktop/test/tunnels.test.ts`).
+- A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).
 - A change of the network settings cuts only the connections older than it (`daemon/tests/network.rs`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
   environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).

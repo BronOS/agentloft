@@ -6,17 +6,33 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DaemonReport } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import { hostOf, isInstall, parseSpec, type SshSpec } from './ssh.ts'
 
 /** This computer's own daemon, among the others' origins. */
 export const HERE = 'here'
 
 export interface Known {
-  /** `https://example.com`: scheme, host and port, nothing more. */
+  /** `https://example.com`: scheme, host and port, nothing more. Over SSH, this computer's end of the tunnel:
+   * `http://my-server.localhost:21500`. */
   origin: string
   name: string
   /** The project its last window showed. */
   last?: ProjectId
+  /** Reached over SSH, and how. */
+  ssh?: SshSpec
+  /** Over SSH: the installation the app signed in to there. */
+  install?: string
 }
+
+/** How a daemon's address is shown: its URL, or what `ssh` is told. */
+export const addressOf = (d: Pick<Known, 'origin' | 'ssh'>): string =>
+  d.ssh ? `${d.ssh.to}${d.ssh.port === undefined ? '' : ` port ${d.ssh.port}`} · over SSH` : d.origin
+
+/** What a daemon is called while it has given no name. */
+export const hostName = (d: Pick<Known, 'origin' | 'ssh'>): string => (d.ssh ? hostOf(d.ssh.to) : new URL(d.origin).host)
+
+/** Whether an origin can be this computer's end of a tunnel. */
+export const isTunnel = (origin: string): boolean => /^http:\/\/[a-z0-9-]{1,63}\.localhost:\d+$/.test(origin)
 
 /** The origin of a web address, or null; an address with a name or a password in it has none here. */
 export function webOrigin(url: string): string | null {
@@ -57,10 +73,10 @@ export const plainName = (v: unknown, or: string): string => {
 
 /** The name a daemon goes by here: the one its page gives, unless that is this computer's label or another daemon's
  * name; then its address. */
-export const nameFor = (origin: string, given: string, all: readonly Known[]): string => {
+export const nameFor = (origin: string, given: string, all: readonly Known[], ssh?: SshSpec): string => {
   const same = given.toLowerCase()
   const taken = /^this (computer|mac)$/.test(same) || all.some((k) => k.origin !== origin && k.name.toLowerCase() === same)
-  return given && !taken ? given : new URL(origin).host
+  return given && !taken ? given : hostName({ origin, ...(ssh ? { ssh } : {}) })
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? Math.min(v, 9999) : 0)
@@ -104,9 +120,13 @@ export function parseKnown(text: string): Known[] {
   if (!Array.isArray(v)) return []
   const out = new Map<string, Known>()
   for (const d of v.slice(0, 64)) {
-    const { origin, name, last } = (d ?? {}) as Record<string, unknown>
+    const { origin, name, last, ssh: how, install } = (d ?? {}) as Record<string, unknown>
     if (!isOrigin(origin) || out.has(origin)) continue
-    out.set(origin, { origin, name: plainName(name, new URL(origin).host), ...(typeof last === 'string' && PROJECT.test(last) ? { last } : {}) })
+    const ssh = how === undefined ? null : parseSpec(how)
+    // One whose way there cannot be read is no daemon at that address.
+    if (how !== undefined && (!ssh || !isTunnel(origin) || !isInstall(install))) continue
+    const at = { origin, ...(ssh ? { ssh, install: install as string } : {}) }
+    out.set(origin, { ...at, name: plainName(name, hostName(at)), ...(typeof last === 'string' && PROJECT.test(last) ? { last } : {}) })
   }
   return [...out.values()]
 }
@@ -138,7 +158,7 @@ export async function knownList(userData: string): Promise<KnownList> {
     get: (origin) => list.find((d) => d.origin === origin),
     put(d) {
       const old = list.find((x) => x.origin === d.origin)
-      if (old && old.name === d.name && old.last === d.last) return writes
+      if (old && old.name === d.name && old.last === d.last && old.install === d.install && JSON.stringify(old.ssh) === JSON.stringify(d.ssh)) return writes
       list = old ? list.map((x) => (x === old ? d : x)) : [...list, d]
       return save()
     },

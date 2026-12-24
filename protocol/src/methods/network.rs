@@ -65,6 +65,9 @@ pub struct NetworkAddress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkInfo {
+    /// Names this installation, the same for its life: how the desktop app knows that a server is still the one it signed
+    /// in to.
+    pub install_id: String,
     /// This computer's name.
     pub computer: String,
     pub settings: NetworkSettings,

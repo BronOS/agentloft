@@ -6,9 +6,11 @@
 //!   POST must carry our exact origin, and an upgrade from a browser (which always sends `Origin`) must too. There
 //!   are no cookies at all, so nothing ambient rides along.
 //!
-//! The origins that are ours ([`Doors`]): `http://localhost:<port>`; the public URL, when one is set; and the address
-//! the connection arrived at, as a number, over `http`. The last needs no setting to be safe: a hostile site can point
-//! its own name at this computer, but the browser then sends that name. On loopback the canonical origin is
+//! The origins that are ours ([`Doors`]): `http://localhost:<port>`; the public URL, when one is set; the address
+//! the connection arrived at, as a number, over `http`; and a tunnel's name, `http://<name>.localhost:<any port>`, on a
+//! connection that arrived at loopback (the desktop app's SSH tunnels: ADR 0049). The last two need no setting to be
+//! safe: a hostile site can point its own name at this computer, but the browser then sends that name, and nobody can
+//! own a name under `localhost`. On loopback the canonical origin is
 //! `http://localhost:<port>`, because `localStorage` (where a browser keeps its credential) is per origin: a page asked
 //! for through `127.0.0.1` or `[::1]` is redirected there, and a POST or upgrade from another origin is refused.
 //!
@@ -75,7 +77,7 @@ impl Why {
 pub enum Place {
     /// On this computer: it arrived at loopback and asked for `localhost`.
     Here,
-    /// Through the public URL, or at one of this computer's other addresses.
+    /// Through the public URL, a tunnel, or at one of this computer's other addresses.
     Elsewhere,
 }
 
@@ -95,6 +97,21 @@ impl Origin {
             IpAddr::V6(ip) => format!("[{ip}]"),
         };
         Origin { https: false, host, port }
+    }
+
+    /// A tunnel's origin, from a `Host` header `<name>.localhost:<port>`: one label before `localhost`, and whatever
+    /// port the other computer's end has.
+    fn of_tunnel(header: &str) -> Option<Origin> {
+        let (host, port) = header.split_once(':').unwrap_or((header, "80"));
+        let host = host.to_ascii_lowercase();
+        let name = host.strip_suffix(".localhost")?;
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if name.is_empty() || name.len() > 63 || !name.chars().all(plain) {
+            return None;
+        }
+        // As a browser writes it: digits only, no zero in front.
+        let number: u16 = port.parse().ok().filter(|n: &u16| *n > 0 && n.to_string() == port)?;
+        Some(Origin { https: false, host, port: number })
     }
 
     /// `http://localhost:<port>`.
@@ -194,6 +211,8 @@ pub fn decide(asked: &Asked<'_>, doors: &Doors) -> Decision {
         (public.clone(), Place::Elsewhere, false)
     } else if arrived.is_loopback() && (loopback("127.0.0.1") || loopback("::1")) {
         (localhost, Place::Here, true)
+    } else if let Some(tunnel) = Origin::of_tunnel(host).filter(|_| arrived.is_loopback()) {
+        (tunnel, Place::Elsewhere, false)
     } else {
         let address = Origin::of_address(arrived, doors.port);
         if arrived.is_loopback() || !address.is_host(host) {
@@ -550,19 +569,19 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Whatever is asked, what passes asked for one of the three origins, and a browser's page was of that origin.
+        /// Whatever is asked, what passes asked for one of our origins, and a browser's page was of that origin.
         #[test]
         fn only_our_origins_ever_pass(
             kind in proptest::sample::select(vec![Kind::Static, Kind::Post, Kind::Upgrade, Kind::Ticket]),
             name in proptest::sample::select(vec![
                 "localhost", "LOCALHOST", "127.0.0.1", "[::1]", "192.168.1.20", "192.168.1.21", "0.0.0.0", "example.com",
-                "evil.example", "localhost.evil.example", "[fd00::1]", "",
+                "evil.example", "localhost.evil.example", "[fd00::1]", "", "box.localhost", "a.b.localhost", ".localhost",
             ]),
             port in proptest::sample::select(vec!["", ":7433", ":443", ":80", ":7434", ":07433"]),
             origin in proptest::option::of(proptest::sample::select(vec![
                 "http://localhost:7433", "https://localhost:7433", "https://example.com", "http://example.com",
                 "http://192.168.1.20:7433", "http://127.0.0.1:7433", "http://[fd00::1]:7433", "http://evil.example",
-                "null", "",
+                "null", "", "http://box.localhost:7434", "http://box.localhost",
             ])),
             forwarded in proptest::bool::ANY,
             arrived in proptest::sample::select(vec!["127.0.0.1", "::1", "192.168.1.20", "fd00::1"]),
@@ -587,6 +606,8 @@ mod tests {
                     assert!(["localhost:7433", "127.0.0.1:7433", "[::1]:7433"].contains(&host.as_str()), "{ask:?}");
                 } else if Some(ours.as_str()) == public {
                     assert!(host.starts_with("example.com"), "{ask:?}");
+                } else if ours.starts_with("http://box.localhost") {
+                    assert!(arrived.is_loopback() && host.starts_with("box.localhost"), "{ask:?}");
                 } else {
                     assert!(ours == address && !arrived.is_loopback() && ours == format!("http://{host}"), "{ask:?}");
                 }
@@ -617,6 +638,51 @@ mod tests {
             ] {
                 let origin = Some("http://localhost:7433");
                 assert_eq!(decide(kind, host, origin, "/", P), Decision::Refuse(Why::Host), "{kind:?} {host:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tunnel_s_name_passes_at_loopback_only() {
+        let tunnel = |o: &str| Decision::Pass { origin: o.into(), place: Place::Elsewhere };
+        let at = |arrived: &str, host: &str, origin: Option<&str>, kind| {
+            let doors = Doors { port: P, public: None };
+            let ask = Ask {
+                kind,
+                host: Some(host.into()),
+                origin: origin.map(Into::into),
+                forwarded: false,
+                arrived: arrived.parse().unwrap(),
+            };
+            ask.at(&doors)
+        };
+        let own = "http://my-server.localhost:21500";
+        for arrived in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            assert_eq!(at(arrived, "My-Server.localhost:21500", None, Kind::Static), tunnel(own));
+            assert_eq!(at(arrived, "my-server.localhost:21500", Some(own), Kind::Post), tunnel(own));
+        }
+        assert_eq!(at("127.0.0.1", "a.localhost", None, Kind::Static), tunnel("http://a.localhost"));
+        assert_eq!(at("192.168.1.20", "my-server.localhost:21500", None, Kind::Static), Decision::Refuse(Why::Host));
+        for host in [
+            ".localhost:1",
+            "a.b.localhost:1",
+            "a_b.localhost:1",
+            "a.localhost:01",
+            "a.localhost:0",
+            "a.localhost:+1",
+            "a.localhost:",
+            "a.localhost:70000",
+            "a.localhost.:1",
+            "a.localhost.evil.example:1",
+            "evil.example:80.localhost",
+        ] {
+            assert_eq!(at("127.0.0.1", host, None, Kind::Static), Decision::Refuse(Why::Host), "{host}");
+        }
+        // Another tunnel's page, or one of a server on this computer, is no page of ours.
+        for origin in ["http://localhost:7433", "http://other.localhost:21500", "http://my-server.localhost:3000"] {
+            for kind in [Kind::Post, Kind::Upgrade] {
+                let got = at("127.0.0.1", "my-server.localhost:21500", Some(origin), kind);
+                assert_eq!(got, Decision::Refuse(Why::Origin), "{origin}");
             }
         }
     }

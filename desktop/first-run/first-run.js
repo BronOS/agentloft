@@ -1,5 +1,6 @@
 // The app's own page. The first start: where agentloft runs, how it starts, and the steps as main reports them. Later,
-// by the address's part after #: `connect` (another computer's daemon, by its link), `install` (one here), `daemons`
+// by the address's part after #: `connect` (another computer's daemon, over SSH or by its link), `reconnect` (one over SSH
+// that a window waits for), `install` (one here), `daemons`
 // (the list). Main does the work (the first-run preload), opens the project window, and closes this one then.
 
 const bridge = window.agentloftFirstRun
@@ -38,7 +39,7 @@ function show(id, focus = true) {
 let page = null
 function route() {
   const asked = location.hash.slice(1)
-  page = ['connect', 'install', 'daemons'].includes(asked) ? asked : null
+  page = ['connect', 'reconnect', 'install', 'daemons'].includes(asked) ? asked : null
   const install = page === 'install'
   $('how-title').textContent = install ? `Install the daemon on ${mac ? 'this Mac' : 'this computer'}` : 'How should agentloft start?'
   $('how-lede').textContent = install
@@ -46,61 +47,191 @@ function route() {
     : 'agentloft is a small background program. The app is a window onto it.'
   $('how-go').textContent = install ? 'Install' : 'Start agentloft'
   $('back').textContent = install ? 'Cancel' : 'Back'
-  $('connect-back').textContent = page === 'connect' ? 'Cancel' : 'Back'
-  show(page === null ? 'choose' : install ? 'how' : page, page !== null)
+  const again = page === 'reconnect'
+  $('connect-back').textContent = page === 'connect' || again ? 'Cancel' : 'Back'
+  fields()
+  show(page === null ? 'choose' : install ? 'how' : again ? 'connect' : page, page !== null)
   // Enter continues, and the page stays at its top: the heading first, as it reads.
   if (page === null) $('continue').focus({ preventScroll: true })
-  if (page === 'connect') $('link').focus()
+  if (page === 'connect') $('to').focus()
+  if (again) void reconnect()
 }
 addEventListener('hashchange', route)
-route()
 
 $('choose').addEventListener('submit', (e) => {
   e.preventDefault()
   if (new FormData(e.currentTarget).get('where') === 'far') {
     show('connect')
-    $('link').focus()
+    $('to').focus()
   } else show('how')
 })
 $('back').addEventListener('click', () => (page === 'install' ? bridge.close() : show('choose')))
 
 // ── connect ──
 
-const link = $('link')
-function wrong(text) {
-  $('link-error').textContent = text ?? ''
-  $('link-error').hidden = !text
-  if (text) {
-    link.setAttribute('aria-invalid', 'true')
-    link.focus()
-  } else link.removeAttribute('aria-invalid')
+const form = $('connect')
+let busy = false
+
+/** Shows the fields of the chosen way, and of the chosen way to sign in. */
+function fields() {
+  const way = form.elements.way.value
+  for (const el of form.querySelectorAll('.way')) el.hidden = el.dataset.way !== way
+  for (const el of form.querySelectorAll('[data-auth]')) el.hidden = el.dataset.auth !== $('auth').value
 }
-link.addEventListener('input', () => wrong(null))
-$('connect-back').addEventListener('click', () => (page === 'connect' ? bridge.close() : show(page ?? 'choose')))
-$('connect').addEventListener('submit', async (e) => {
-  e.preventDefault()
-  if ($('connect-go').disabled) return
+/** What went wrong, under the form's fields, and the field it is about. */
+function wrong(w) {
+  $('connect-error').textContent = w?.text ?? ''
+  $('wrong-cmd').hidden = !w?.command
+  $('wrong-cmd').querySelector('code').textContent = w?.command ?? ''
+  $('wrong').hidden = !w?.text
+  for (const el of form.querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid')
+  if (!w?.text) return
+  const at = $(w.field ?? '')
+  if (at && !at.closest('[hidden]')) {
+    at.setAttribute('aria-invalid', 'true')
+    // Beside the field it is about.
+    at.closest('.al-field').append($('wrong'))
+    at.focus()
+  } else {
+    form.querySelector('.foot').before($('wrong'))
+    $('connect-go').focus()
+  }
+}
+function setBusy(text) {
+  busy = text !== null
+  $('connecting').textContent = text ?? ''
+  for (const el of form.elements) if (el !== $('connect-back')) el.disabled = busy
+  $('connect-back').textContent = busy || page === 'connect' || page === 'reconnect' ? 'Cancel' : 'Back'
+}
+/** One try, whichever way: on success main opens the window and closes this one. */
+async function attempt(text, run) {
   wrong(null)
-  $('connect-go').disabled = true
-  $('connecting').textContent = 'Connecting…'
-  // On success main opens the window and closes this one.
-  const text = await bridge.connect(link.value).catch(() => 'The app could not connect. Try again.')
-  $('connecting').textContent = ''
-  $('connect-go').disabled = false
-  wrong(text)
+  setBusy(text)
+  const w = await run().catch(() => ({ text: 'The app could not connect. Try again.' }))
+  setBusy(null)
+  if (w) wrong(w)
+  return w
+}
+function addKey(key) {
+  if (![...$('key').options].some((o) => o.value === key)) $('key').add(new Option(key, key))
+  $('key').value = key
+}
+
+form.addEventListener('change', (e) => {
+  if (e.target.name === 'way' || e.target.id === 'auth') {
+    wrong(null)
+    fields()
+  }
 })
-$('copy').addEventListener('click', () => {
-  // The app gives its pages no clipboard: the command is selected and copied as the person would.
-  const range = document.createRange()
-  range.selectNodeContents(document.querySelector('.cmd code'))
-  getSelection().removeAllRanges()
-  getSelection().addRange(range)
-  if (document.execCommand('copy')) $('copy').textContent = 'Copied'
+form.addEventListener('input', (e) => {
+  if (e.target.hasAttribute('aria-invalid')) wrong(null)
+})
+const HOST = (to) => to.trim().replace(/^ssh\s+/, '').split('@').at(-1)
+form.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (busy) return
+  if (form.elements.way.value === 'link') return void attempt('Connecting…', () => bridge.connect($('link').value).then((text) => text && { text, field: 'link' }))
+  const asked = { to: $('to').value, port: $('port').value, auth: $('auth').value, key: $('key').value, password: $('auth').value === 'pass' ? $('pass').value : '' }
+  const w = await attempt(asked.to.trim() ? `Connecting to ${HOST(asked.to)}…` : '', () => bridge.connectSsh(asked))
+  // Not kept here either.
+  if (w && w.field !== 'port') $('pass').value = ''
+})
+$('connect-back').addEventListener('click', () => {
+  if (busy) return void bridge.cancelConnect()
+  if (page === 'connect' || page === 'reconnect') return void bridge.close()
+  show(page ?? 'choose')
+})
+$('choose-key').addEventListener('click', async () => {
+  const file = await bridge.chooseKey()
+  if (file) addKey(file)
+})
+bridge?.keys().then((keys) => {
+  const chosen = $('key').value
+  for (const k of keys) addKey(k)
+  $('key').value = chosen || (keys.find((k) => k.endsWith('/id_ed25519')) ?? keys[0] ?? '')
+}, () => {})
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.addEventListener('click', () => {
+    // The app gives its pages no clipboard: the command is selected and copied as the person would.
+    const range = document.createRange()
+    range.selectNodeContents(b.parentElement.querySelector('code'))
+    getSelection().removeAllRanges()
+    getSelection().addRange(range)
+    if (document.execCommand('copy')) b.textContent = 'Copied'
+  })
+}
+
+/** A window's server over SSH, connected again: its form as it was, already under way. */
+async function reconnect() {
+  const spec = await bridge.reconnecting()
+  if (!spec) return
+  form.elements.way.value = 'ssh'
+  $('to').value = spec.to
+  $('port').value = spec.port ?? ''
+  $('auth').value = spec.auth
+  if (spec.key) addKey(spec.key)
+  fields()
+  await attempt(`Connecting to ${HOST(spec.to)}…`, () => bridge.reconnect())
+}
+
+// ── what ssh asks ──
+
+const NOT_KEPT = 'ssh asks for it. agentloft does not keep it.'
+const ASKS = {
+  hostKey: (q) => ({ title: `Is this ${q.host}?`, text: 'This computer has not connected to it before. Its key is:', yes: 'Connect', note: 'ssh remembers your answer, so it asks once.' }),
+  passphrase: (q) => ({ title: 'Passphrase for your key', label: q.key, yes: 'Continue', help: NOT_KEPT }),
+  password: (q) => ({ title: 'Password', label: q.who, yes: 'Continue', help: NOT_KEPT }),
+  text: (q) => ({ title: 'ssh asks', label: q.text, yes: 'Continue', help: NOT_KEPT }),
+  confirm: (q) => ({ title: 'ssh asks', text: q.text, yes: 'Yes' }),
+  notice: (q) => ({ title: 'ssh waits for you', text: q.text }),
+}
+let asking = null
+function answer(value) {
+  if (!asking) return
+  const { id } = asking
+  asking = null
+  $('ask-value').value = ''
+  $('ask').close()
+  void bridge.answer(id, value)
+}
+bridge?.onQuestion((said) => {
+  asking = null
+  $('ask-value').value = ''
+  if ($('ask').open) $('ask').close()
+  if (!said) return
+  asking = said
+  const { q, again } = said
+  const a = ASKS[q.kind](q)
+  $('ask-title').textContent = a.title
+  $('ask-text').textContent = a.text ?? ''
+  $('ask-text').hidden = !a.text
+  $('ask-code').textContent = q.fingerprint ?? ''
+  $('ask-code').hidden = !q.fingerprint
+  $('ask-label').textContent = a.label ?? ''
+  $('ask-field').hidden = !a.label && !a.note
+  $('ask-label').hidden = $('ask-value').hidden = !a.label
+  $('ask-again').hidden = !(again && a.label)
+  $('ask-help').textContent = a.help ?? a.note ?? ''
+  $('ask-yes').textContent = a.yes ?? ''
+  $('ask-yes').hidden = !a.yes
+  $('ask').showModal()
+  // Whether it is the right server is worth a look first: Enter alone does not say yes.
+  if (a.label) $('ask-value').focus()
+  else $('ask-no').focus()
+})
+$('ask-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  if (asking) answer(asking.q.kind === 'hostKey' || asking.q.kind === 'confirm' ? 'yes' : $('ask-value').value)
+})
+$('ask-no').addEventListener('click', () => (asking?.q.kind === 'notice' ? void bridge.cancelConnect() : answer(null)))
+$('ask').addEventListener('cancel', (e) => {
+  e.preventDefault()
+  $('ask-no').click()
 })
 
 // ── the list ──
 
-const STATES = { answering: 'connected', away: 'not answering', notAllowed: 'does not allow this app any more', none: 'no daemon installed' }
+const STATES = { answering: 'connected', away: 'not answering', notAllowed: 'does not allow this app any more', asks: 'needs you to sign in again', none: 'no daemon installed' }
 function act(label, what, danger) {
   const b = document.createElement('button')
   b.type = 'button'
@@ -234,3 +365,4 @@ $('show-log').addEventListener('click', (e) => {
 })
 
 bridge?.onProgress(progress)
+route()

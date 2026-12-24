@@ -23,19 +23,79 @@
     <div class="foot"><span class="note">Nothing is installed or started until you continue.</span><button class="al-primary" id="continue">Continue</button></div>
   </form>
 
-  <!-- Another computer's daemon, by its one-time link. -->
-  <form class="col" id="connect" novalidate hidden>
-    <h1 tabindex="-1">Connect to another computer</h1>
-    <p class="lede">In a terminal on that computer, run this. It prints a link that works once.</p>
-    <div class="cmd"><code>aloft link</code><button type="button" class="al-small" id="copy">Copy</button></div>
-    <div class="al-field">
-      <label for="link">Link</label>
-      <input id="link" name="link" type="text" inputmode="url" placeholder="https://example.com/open#…" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-describedby="link-error link-help">
-      <span class="al-error" id="link-error" hidden></span>
-      <span class="al-help" id="link-help">After this, the app stays signed in.</span>
+  <!-- Another computer's daemon: over SSH, or by its one-time link. Only the chosen way shows its fields. -->
+  <form class="col" id="connect" novalidate hidden aria-labelledby="connect-title">
+    <h1 tabindex="-1" id="connect-title">Connect to another computer</h1>
+    <p class="lede">It already runs agentloft. Nothing is installed or started here.</p>
+    <fieldset class="choices ways">
+      <legend class="al-sr">How to connect</legend>
+      <label class="choice"><input type="radio" name="way" value="ssh" checked><span class="ic"><svg class="al-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 9l3 3-3 3M12 15h5"/></svg></span><b>Over SSH</b><span></span><p>You can sign in to it with ssh. Nothing has to be opened there.</p></label>
+      <label class="choice"><input type="radio" name="way" value="link"><span class="ic"><svg class="al-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></span><b>With a link</b><span></span><p>It has an address you can reach: a domain, or one on your network.</p></label>
+    </fieldset>
+    <div class="way" data-way="ssh">
+      <div class="two">
+        <div class="al-field">
+          <label for="to">Server</label>
+          <input id="to" name="to" type="text" placeholder="you@my-server" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-describedby="connect-error to-help">
+          <span class="al-help" id="to-help">Or a name from your SSH config.</span>
+        </div>
+        <div class="al-field">
+          <label for="port">Port</label>
+          <input id="port" name="port" type="text" inputmode="numeric" placeholder="22" autocomplete="off" aria-describedby="connect-error">
+        </div>
+      </div>
+      <div class="al-field">
+        <label for="auth">Sign in with</label>
+        <select id="auth" name="auth" aria-describedby="auth-help">
+          <option value="auto">My SSH setup</option>
+          <option value="key">A key file</option>
+          <option value="pass">A password</option>
+        </select>
+        <span class="al-help" id="auth-help" data-auth="auto">Whatever ssh does in your terminal: your SSH config, your agent, your usual keys.</span>
+      </div>
+      <div class="al-field" data-auth="key">
+        <label for="key">Key</label>
+        <div class="beside"><select id="key" name="key" aria-describedby="connect-error key-help"></select><button type="button" id="choose-key">Choose a file…</button></div>
+        <span class="al-help" id="key-help">If it has a passphrase, you are asked for it.</span>
+      </div>
+      <div class="al-field" data-auth="pass">
+        <label for="pass">Password</label>
+        <input id="pass" name="password" type="password" autocomplete="current-password" aria-describedby="connect-error pass-help">
+        <span class="al-help" id="pass-help">agentloft does not keep it. You are asked again each time it has to connect.</span>
+      </div>
+    </div>
+    <div class="way" data-way="link">
+      <p class="lede">In a terminal on that computer, run this. It prints a link that works once.</p>
+      <div class="cmd"><code>aloft link</code><button type="button" class="al-small" data-copy>Copy</button></div>
+      <div class="al-field">
+        <label for="link">Link</label>
+        <input id="link" name="link" type="text" inputmode="url" placeholder="https://example.com/open#…" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" aria-describedby="connect-error">
+      </div>
+    </div>
+    <div id="wrong" hidden>
+      <span class="al-error" id="connect-error"></span>
+      <div class="cmd" id="wrong-cmd" hidden><code></code><button type="button" class="al-small" data-copy>Copy</button></div>
     </div>
     <div class="foot"><span class="note" id="connecting" role="status"></span><button type="button" id="connect-back">Back</button><button class="al-primary" id="connect-go">Connect</button></div>
   </form>
+
+  <!-- What ssh asks while it connects. -->
+  <dialog class="al-dialog" id="ask" aria-labelledby="ask-title">
+    <form method="dialog" id="ask-form">
+      <div class="al-dialog-head"><h1 id="ask-title"></h1></div>
+      <div class="al-dialog-body">
+        <p id="ask-text"></p>
+        <code class="mono" id="ask-code"></code>
+        <div class="al-field" id="ask-field">
+          <label for="ask-value" id="ask-label"></label>
+          <input id="ask-value" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="ask-again ask-help">
+          <span class="al-error" id="ask-again" hidden>That was not accepted. Try again.</span>
+          <span class="al-help" id="ask-help"></span>
+        </div>
+      </div>
+      <div class="al-dialog-foot"><button type="button" id="ask-no">Cancel</button><button class="al-primary" id="ask-yes"></button></div>
+    </form>
+  </dialog>
 
   <!-- The daemons, while no window can show them. -->
   <section class="col" id="daemons" hidden aria-labelledby="daemons-title">

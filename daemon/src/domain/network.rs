@@ -7,6 +7,15 @@ use super::SqlDomains;
 use crate::ports::{DomainError, NetworkStore};
 
 impl NetworkStore for SqlDomains {
+    fn install_id(&self) -> String {
+        self.store
+            .read(|c| c.query_row("SELECT value FROM meta WHERE key = 'install_id'", [], |r| r.get(0)))
+            .unwrap_or_else(|e| {
+                eprintln!("agentloft-daemon: this installation's id could not be read: {e}");
+                String::new()
+            })
+    }
+
     fn network(&self) -> Option<NetworkSettings> {
         self.store
             .read(|c| {

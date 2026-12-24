@@ -2,7 +2,7 @@
 
 agentloft is a **daemon** (where your terminals and agents run) and **clients** (the desktop app, or a browser). A
 fresh daemon listens on this computer only. To use it from another one, tell the daemon where to listen, then let a
-client in. Do both on the daemon's computer: in the desktop app (Settings › Network, and Access › Allow a client), or in
+client in. Do both on the daemon's computer (or, if you can reach it with `ssh`, neither: see below): in the desktop app (Settings › Network, and Access › Allow a client), or in
 a terminal:
 
 ```sh
@@ -22,6 +22,24 @@ computer only.
 
 agentloft speaks plain HTTP. For HTTPS put a proxy or a tunnel in front; how others reach the daemon, and how safe that
 is, is yours to choose. An allowed client can do everything you can, terminals included.
+
+## Over SSH
+
+The desktop app needs nothing set up on a server you can sign in to with `ssh`, once agentloft runs there. Choose
+Connect to another computer › Over SSH and type what you type after `ssh`: `you@my-server`, or a name from your SSH
+config. The app opens a tunnel, signs in and reconnects by itself.
+
+- **My SSH setup** does what `ssh` does in your terminal. **A key file** uses that key. **A password** is asked for at each
+  connection, as agentloft does not keep it.
+- The app uses your computer's own `ssh`, so your config, agent, hardware keys and jump hosts work. If it cannot
+  connect, try the same `ssh` command in a terminal first.
+- If your config opens a port for that server (`LocalForward`) and a terminal has it open already, `ssh` refuses the
+  app's connection. Give the app a name of its own in the config, without that line.
+
+- "Leads to another agentloft": the name now reaches another installation than the one you signed in to. If that is
+  right, remove the server from the list and connect again.
+
+A browser or a phone cannot do this: they need a link, and an address they can reach.
 
 ## A proxy on the same computer
 

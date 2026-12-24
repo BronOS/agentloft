@@ -54,6 +54,11 @@ name: string, };
 
 export type NetworkInfo = { 
 /**
+ * Names this installation, the same for its life: how the desktop app knows that a server is still the one it signed
+ * in to.
+ */
+installId: string, 
+/**
  * This computer's name.
  */
 computer: string, settings: NetworkSettings, state: NetworkState, 

@@ -87,6 +87,7 @@ pub struct Deps {
 
 pub struct Listener {
     deps: Deps,
+    install_id: String,
     now: tokio::sync::Mutex<Now>,
     /// What was last told, so an event is sent only for a change.
     told: Mutex<Option<NetworkInfo>>,
@@ -110,7 +111,8 @@ impl Listener {
     pub async fn start(deps: Deps, checked: Checked, loopback: Loopback) -> Result<Arc<Listener>, String> {
         let mut now = Now { checked, doors: BTreeMap::new(), state: NetworkState::Listening, seen: addresses() };
         now.checked.settings.port = loopback.port;
-        let listener = Listener { deps, told: Mutex::default(), now: tokio::sync::Mutex::new(now) };
+        let install_id = deps.store.install_id();
+        let listener = Listener { deps, install_id, told: Mutex::default(), now: tokio::sync::Mutex::new(now) };
         {
             let mut now = listener.now.lock().await;
             for (ip, tcp) in [(V4, Some(loopback.v4)), (V6, loopback.v6)] {
@@ -190,6 +192,7 @@ impl Listener {
 
     fn info_of(&self, now: &Now) -> NetworkInfo {
         NetworkInfo {
+            install_id: self.install_id.clone(),
             computer: super::computer(),
             settings: now.checked.settings.clone(),
             state: now.state.clone(),

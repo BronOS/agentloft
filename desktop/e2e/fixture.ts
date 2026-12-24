@@ -7,7 +7,7 @@ import { Client } from '@agentloft/sdk/client.ts'
 import { connect } from 'node:net'
 import WebSocket from 'ws'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 
@@ -65,7 +65,10 @@ export function sandbox(): Sandbox {
     AGENTLOFT_DATA_DIR: data,
     AGENTLOFT_DAEMON: BIN.daemon,
     AGENTLOFT_ALOFT: BIN.aloft,
+    // `ssh` finds the person's ~/.ssh by their account, not by HOME: under test it reads this file only.
+    AGENTLOFT_SSH_CONFIG: join(dir, 'ssh_config'),
   })
+  writeFileSync(env.AGENTLOFT_SSH_CONFIG!, `UserKnownHostsFile ${join(dir, 'known_hosts')}\nGlobalKnownHostsFile none\nIdentityFile none\nIdentityAgent none\n`)
   let ended = false
   return {
     dir,

@@ -21,6 +21,9 @@ quit, and the first run.
   (`daemons.json`, no secret) and the strict reading of links and of what a page reports; the second their sessions (one
   Electron partition each), connecting, the page that says a daemon does not answer, Remove, and the hidden page that
   watches a daemon with no window. Those windows get `REMOTE_VERBS` only.
+- `ssh.ts` and `tunnels.ts` (in `src/main/`): a daemon over SSH (ADR 0049). The first is what `ssh` is told and what it says,
+  as plain functions; the second runs it, asks through the app's page and connects again. Under test `ssh` reads
+  `AGENTLOFT_SSH_CONFIG` in place of the person's own config; `e2e/ssh.spec.ts` needs OpenSSH's `sshd`.
 - `src/preload/`: `preload.ts` is the bridge of a window on this computer's daemon, `remote.ts` the smaller one of a
   window elsewhere (`sdk/src/bridge.ts`), `shared.ts` what both have; `first-run.ts` the app's own page's verbs.
 - `first-run/`: the app's own pages (the first start, Connect, Install, the list of daemons, `away.html`), served by the private scheme `agentloft-app:`, with the design system's stylesheet.

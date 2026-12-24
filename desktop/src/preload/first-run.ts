@@ -10,6 +10,22 @@ contextBridge.exposeInMainWorld('agentloftFirstRun', {
   start: (how: unknown) => ipcRenderer.invoke('agentloft-first-run:start', how),
   /** Connects with a one-time link: null once its window is open, else what went wrong. */
   connect: (link: unknown) => ipcRenderer.invoke('agentloft-first-run:connect', link),
+  /** The same over SSH: null, or `{ text, command?, field?, cancelled? }`. */
+  connectSsh: (form: unknown) => ipcRenderer.invoke('agentloft-first-run:connectSsh', form),
+  /** The server a window asked to connect again, and doing so. */
+  reconnecting: () => ipcRenderer.invoke('agentloft-first-run:reconnecting'),
+  reconnect: () => ipcRenderer.invoke('agentloft-first-run:reconnect'),
+  cancelConnect: () => ipcRenderer.invoke('agentloft-first-run:cancelConnect'),
+  /** What `ssh` asks meanwhile: `{ id, q, again }`, or null once it no longer waits. */
+  onQuestion: (cb: (q: unknown) => void) => {
+    const handler = (_e: IpcRendererEvent, q: unknown) => cb(q)
+    ipcRenderer.on('agentloft-first-run:question', handler)
+    return () => void ipcRenderer.removeListener('agentloft-first-run:question', handler)
+  },
+  answer: (id: unknown, value: unknown) => ipcRenderer.invoke('agentloft-first-run:answer', id, value),
+  /** The keys in `~/.ssh`, and the system's dialog for any other file. */
+  keys: () => ipcRenderer.invoke('agentloft-first-run:keys'),
+  chooseKey: () => ipcRenderer.invoke('agentloft-first-run:chooseKey'),
   daemons: () => ipcRenderer.invoke('agentloft-first-run:daemons'),
   openDaemon: (id: unknown) => ipcRenderer.invoke('agentloft-first-run:openDaemon', id, navigator.userActivation.isActive),
   forgetDaemon: (id: unknown) => ipcRenderer.invoke('agentloft-first-run:forgetDaemon', id, navigator.userActivation.isActive),

@@ -71,3 +71,9 @@ test('each daemon has storage of its own', () => {
   assert.match(loadFailure(-201, 'ERR_CERT_DATE_INVALID'), /certificate/)
   assert.doesNotMatch(loadFailure(-102, 'ERR_CONNECTION_REFUSED'), /certificate/)
 })
+
+test('a server over SSH is kept with the installation signed in to there, or not at all', () => {
+  const kept = { origin: 'http://box.localhost:21500', name: 'studio', ssh: { to: 'you@box', auth: 'auto' as const }, install: 'a1'.repeat(16) }
+  assert.deepEqual(parseKnown(JSON.stringify([kept])), [kept])
+  for (const bad of [{ install: undefined }, { install: 'x' }, { ssh: { to: '-x', auth: 'auto' } }, { origin: 'http://box.example:21500' }]) assert.deepEqual(parseKnown(JSON.stringify([{ ...kept, ...bad }])), [])
+})

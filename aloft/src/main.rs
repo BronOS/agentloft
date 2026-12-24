@@ -14,6 +14,10 @@ const USAGE: &str = "usage: aloft open [--print]
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    // Started by the app's `ssh` to ask the person something: nothing else is looked at.
+    if let Some(code) = aloft::tunnel::asked() {
+        std::process::exit(code);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("open") => open(&args[1..]).await,
@@ -40,6 +44,7 @@ async fn main() {
         Some("plugin") => plugin(&args[1..]).await,
         Some("remote") => remote(aloft::remote::parse(&args[1..])).await,
         Some("link") => remote(aloft::remote::parse_link(&args[1..])).await,
+        Some("tunnel") => tunnel(&args[1..]).await,
         Some("hook") => {
             hook(&args[1..]).await;
             std::process::exit(0)
@@ -74,6 +79,20 @@ async fn remote(cmd: Result<aloft::remote::Cmd, String>) {
     let colour = out.is_terminal();
     if let Err(e) = aloft::remote::execute(cmd, &socket, &token, &mut out, colour, &mut aloft::plugin::Terminal).await {
         fail(&e);
+    }
+}
+
+/// `aloft tunnel`: one line for the app, then nothing until the app's end closes.
+async fn tunnel(args: &[String]) {
+    let link = aloft::tunnel::parse(args).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2)
+    });
+    let (socket, token) = daemon();
+    let line = aloft::tunnel::answer(&socket, &token, link).await;
+    println!("{line}");
+    if line["error"].is_null() {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
     }
 }
 
