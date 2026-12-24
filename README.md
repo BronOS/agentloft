@@ -52,3 +52,7 @@ AGENTLOFT_DATA_DIR=/tmp/al-try cargo run -p aloft -- open     # in another termi
 ```
 
 Tests and the bench: see `CLAUDE.md` (Commands).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The fonts in `client/theme/fonts/` have their own (SIL Open Font License), beside them.

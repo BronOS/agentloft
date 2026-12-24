@@ -61,7 +61,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 top="$work/agentloft"
 mkdir -p "$top/plugins"
-cp "$built/agentloft-daemon" "$built/aloft" "$top/"
+cp "$built/agentloft-daemon" "$built/aloft" LICENSE "$top/"
 scripts/fetch-deno --out "$top/deno"
 # Where the daemon looks for them: beside itself. Their tests stay here.
 for p in bundled/*/; do

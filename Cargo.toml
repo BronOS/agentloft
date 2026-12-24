@@ -4,5 +4,5 @@ members = ["protocol", "daemon", "bench", "aloft", "testkit/stand-in-agent"]
 
 [workspace.package]
 edition = "2024"
-license = "UNLICENSED"
+license = "MIT"
 publish = false

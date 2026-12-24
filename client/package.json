@@ -2,6 +2,7 @@
   "name": "@agentloft/client",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "The web client the daemon serves (foundations \u00a71): React, built to a static dist/ the daemon embeds.",
   "scripts": {
