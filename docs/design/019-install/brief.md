@@ -13,7 +13,7 @@ says "Install it there first", and there is nothing to install it from.
 - The app carries the package for its own computer, so the first install here needs no download.
 - For a server of another kind the app downloads the package, checks it, and copies it over SSH. The server needs no
   internet.
-- Packages are in a public GitHub repository that holds nothing else. The code stays private.
+- Packages are the releases of `BronOS/agentloft`, which is public since 2026-12-24 (Oleg).
 - Windows: WSL 2 is required, used from a browser; a native app later (`docs/backlog/windows-client.md`).
 
 ## What the person sees
@@ -67,5 +67,4 @@ Installers for the desktop app itself (dmg, deb, AppImage) and its own updates; 
 
 ## To decide
 
-1. Linux servers first, and a Mac as a server once it has been tried on a real one? (Proposed: yes.)
-2. The public repository's name. (Proposed: `BronOS/agentloft-releases`.)
+Linux servers first, and a Mac as a server once it has been tried on a real one? (Proposed: yes.)
