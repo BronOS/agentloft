@@ -78,7 +78,7 @@ jobs:
           cp -R /tmp/dmg/agentloft.app /Applications/
           hdiutil detach /tmp/dmg
           mkdir /tmp/newer && tar -xzf target/dist/agentloft-macos-aarch64.tar.gz -C /tmp/newer
-          echo 0.1.999-newer > /tmp/newer/agentloft/VERSION
+          echo 0.999.0-newer > /tmp/newer/agentloft/VERSION
           scripts/check-app /Applications/agentloft.app --service /tmp/newer/agentloft
           cd target/app && shasum -a 256 *.dmg | tee "$(basename "$dmg").sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

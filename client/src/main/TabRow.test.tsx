@@ -11,6 +11,7 @@ import type { Actions } from './actions.ts'
 import { ProjectMenu } from './ProjectMenu.tsx'
 import { TabRow } from './TabRow.tsx'
 import { Bar } from './Bar.tsx'
+import { NO_PANEL_STATE } from './panelStore.ts'
 
 afterEach(cleanup)
 // happy-dom has no popovers: open and close them by an attribute, with the toggle event a menu listens for.
@@ -52,7 +53,8 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     pages: new Map(), rooms: new Map(),
     view,
     guest: o.guest ?? false,
-    panels: { left: false, bottom: false, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions: (o.actions ?? {}) as Actions,
     ask: () => {},
     notice: () => {},

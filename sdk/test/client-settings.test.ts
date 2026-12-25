@@ -19,3 +19,19 @@ test('a plugin key is one chord for one action', () => {
     assert.deepEqual(merge(null, { pluginKeys: bad }, false).pluginKeys, [])
   }
 })
+
+test('what an earlier version kept still loads, and panels make room as they do by default', () => {
+  const { panelsMakeRoom, centreWidth, centreHeight, ...before } = { ...clientDefaults(true), termSize: 16 }
+  assert.deepEqual([panelsMakeRoom, centreWidth, centreHeight], [true, 720, 300])
+  assert.deepEqual(merge(null, before, true), { ...clientDefaults(true), termSize: 16 })
+})
+
+test('the centre is at least 400 to 2000 by 160 to 1200 pixels', () => {
+  const size = (centreWidth: unknown, centreHeight: unknown) => {
+    const s = merge(null, { centreWidth, centreHeight }, false)
+    return [s.centreWidth, s.centreHeight]
+  }
+  assert.deepEqual(size(400, 160), [400, 160])
+  assert.deepEqual(size(2000, 1200), [2000, 1200])
+  for (const [w, h] of [[399, 159], [2001, 1201], [500.5, 200.5], ['800', '400'], [Number.NaN, null]]) assert.deepEqual(size(w, h), [720, 300])
+})

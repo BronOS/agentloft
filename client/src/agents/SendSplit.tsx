@@ -3,15 +3,17 @@
 // tab gone, the main part opens the picker with nothing checked: a press never sends somewhere the person did not see.
 
 import type { SendTo } from '@agentloft/sdk/protocol.gen.ts'
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useId, useState, type ReactNode } from 'react'
+import { HAS_HINTS } from '../ui/hints.ts'
 import { AgentMark, Icon } from '../ui/kit.tsx'
 import { SendSplit } from './SendHost.tsx'
 import { nameOf } from './SendPanel.tsx'
 import './agents.css'
 
-export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo; placement: number; plugin: string }): ReactNode {
+export function SendSplitButton({ sendTo, placement, plugin, own }: { sendTo: SendTo; placement: number; plugin: string; own: boolean }): ReactNode {
   const split = useContext(SendSplit)
   const [busy, setBusy] = useState(false)
+  const hint = useId()
   if (!split) return null
   const tab = 'terminal' in sendTo ? (split.targets.find((t) => t.terminal === sendTo.terminal) ?? null) : null
   const kind = 'newTab' in sendTo ? (split.kinds.find((k) => k.agent === sendTo.newTab.agent) ?? null) : null
@@ -20,22 +22,29 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
   const words = tab ? `Send to ${nameOf(split.targets, tab)}` : gone ? 'Send to…' : `Send to a new ${newLabel} tab`
   const mark = tab?.mark ?? (gone ? null : (kind?.mark ?? newLabel.slice(0, 1).toUpperCase()))
   const title = gone ? 'This view’s tab is closed: pick where to send' : `${words} (${tab ? 'this view’s tab' : 'the default of this view'}); ▾ for another`
+  // With the tab gone a press opens the picker, which shows the line itself.
+  const line = own && !gone ? sendTo.typed : undefined
   const onMain = () => {
     if (busy) return
     if (gone) return split.pick(placement, plugin, sendTo)
     setBusy(true)
     void split.press(placement, plugin, sendTo).finally(() => setBusy(false))
   }
+  const sends = `${words}, then types:`
+  const hints = line === undefined ? { title } : HAS_HINTS ? { interestfor: hint, 'aria-describedby': hint } : { title: `${sends} “${line}”` }
   return (
-    <>
-    {sendTo.typed !== undefined ? <LineCaption line={sendTo.typed} /> : null}
-    {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two buttons that act as one, not a form's fieldset */}
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two buttons that act as one, not a form's fieldset
     <div className="splitb" role="group" aria-label="Send the view’s text" data-placement={placement}>
-      <button type="button" className="al-primary main" title={title} aria-disabled={busy || undefined} onClick={onMain}>
+      <button type="button" className="al-primary main" {...hints} aria-disabled={busy || undefined} onClick={onMain}>
         <Icon name="send" />
         {mark ? <AgentMark glyph={mark} /> : null}
         <span className="lbl">{words}</span>
       </button>
+      {line !== undefined && HAS_HINTS ? (
+        <div id={hint} className="ptip send" popover="hint" role="tooltip">
+          {sends} <q>{line}</q>
+        </div>
+      ) : null}
       <button
         type="button"
         className="al-primary more"
@@ -48,40 +57,21 @@ export function SendSplitButton({ sendTo, placement, plugin }: { sendTo: SendTo;
         <Icon name="chev" />
       </button>
     </div>
-    </>
   )
 }
 
 /**
- * The line a press types after the text, beside the button: 'Sends with: "…"', whole and never cut, wrapping to at
- * most two lines (a declared line is at most 100 characters). Its narrowest is set so that two lines always hold it;
- * the header's other words give way first. The press carries this line.
+ * The line a press types after the text, under the header of a view whose plugin is not agentloft's own: the plugin's
+ * words, sent as the person's, so it is always in sight, whole. For agentloft's own it is in the button's hint.
  */
-function LineCaption({ line }: { line: string }): ReactNode {
-  const ref = useRef<HTMLSpanElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el) el.style.minWidth = `${twoLines(el, `Sends with: “${line}”`)}px`
-  }, [line])
+export function SendLine({ line }: { line: string }): ReactNode {
   return (
-    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a note on the button beside it, not an aside
-    <span ref={ref} className="sendwith" role="note" aria-label="The line Send to types after the text">
-      Sends with: “{line}”
-    </span>
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a note on the button above it, not an aside
+    <p className="sendwith" role="note" aria-label="The line Send to types after the text">
+      Send to types this after the text: <q>{line}</q>
+    </p>
   )
 }
 
-/** The narrowest width at which `text` fits in two lines in `el`'s font: the best place to break it, measured. Without
- * a canvas (tests), by characters, each as wide as a capital M. */
-function twoLines(el: HTMLElement, text: string): number {
-  const style = getComputedStyle(el)
-  const pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) + 2
-  const words = text.split(' ')
-  const ctx = typeof document !== 'undefined' ? document.createElement('canvas').getContext?.('2d') : null
-  const em = parseFloat(style.fontSize) || 11
-  if (ctx) ctx.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-  const w = (t: string) => (ctx ? ctx.measureText(t).width : t.length * em)
-  let best = w(text)
-  for (let k = 1; k < words.length; k++) best = Math.min(best, Math.max(w(words.slice(0, k).join(' ')), w(words.slice(k).join(' '))))
-  return Math.ceil(best) + pad
-}
+/** Whether a plugin is agentloft's own: the daemon refuses the prefix to any other. */
+export const isOwn = (plugin: string): boolean => plugin.startsWith('agentloft.')

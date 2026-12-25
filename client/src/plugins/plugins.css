@@ -13,6 +13,10 @@
 /* The frame layer: plugin frames drawn over the places their hosts keep, never moved in the DOM. */
 .frame-layer { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 .frame-layer .vframe { position: fixed; pointer-events: auto; contain: strict; }
+/* The window's layer is no layer of its own, so a panel over the centre lies between the centre's pages and its own. */
+.window > .frame-layer { display: contents; }
+.window > .frame-layer .vframe { z-index: 1; }
+.window > .frame-layer .vframe.over { z-index: 6; }
 .frame-layer .vframe[hidden] { display: block; visibility: hidden; width: 0; height: 0; }
 
 /* A view's body: the page, and what core says over it. Backend down: the page stays where it is, dimmed and out of
@@ -67,7 +71,7 @@ dialog.ovl .ob-body > .vplace { flex: 1; }
 .vh .by svg.al-i { width: 13px; height: 13px; }
 .vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
 .vh .t { color: var(--al-fg); }
-.vh .al-badge, .tab .al-badge, .ppick .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.vh .al-badge, .tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
 .vh .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }
 /* A narrow frame (a view in a panel): the plugin's meta goes, the plugin's buttons keep their icon; core's word on its
    backend (restarting, stopped) stays. */

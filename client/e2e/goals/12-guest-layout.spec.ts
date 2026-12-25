@@ -68,6 +68,7 @@ test('a guest sees the shared layout and only looks', async ({ context, page }) 
   await expect(rightPanel(guest)).toHaveCount(0)
   await expect(panelButton(guest, 'Bottom panel')).toHaveCount(0)
   await expect(panelButton(guest, 'Right panel')).toHaveCount(0)
+  await expect(guest.getByRole('toolbar', { name: /^In the / })).toHaveCount(0)
   // Positive control: the owner's page has what the guest's lacks.
   await page.goto(`${daemon.url}/p/${project}/t/${t[0]}`)
   await expect(panelButton(page, 'Bottom panel')).toBeVisible()

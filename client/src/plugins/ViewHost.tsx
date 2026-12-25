@@ -22,7 +22,7 @@ import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
 import { SendToAgent } from '../agents/SendHost.tsx'
-import { SendSplitButton } from '../agents/SendSplit.tsx'
+import { isOwn, SendLine, SendSplitButton } from '../agents/SendSplit.tsx'
 import { fontFamily } from '../terminal/fonts.ts'
 import { giveFrameFocus } from './frameFocus.ts'
 
@@ -73,7 +73,8 @@ export function ViewHeader({
     actions.closeView(placement)
   }
   return (
-    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset
+    <>
+    {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
     <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
       <span className="by" title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
@@ -95,7 +96,7 @@ export function ViewHeader({
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
       {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
-      {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} /> : null}
+      {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} own={isOwn(v.plugin)} /> : null}
       {extra}
       {closable && !guest ? (
         <button
@@ -112,6 +113,8 @@ export function ViewHeader({
         </button>
       ) : null}
     </div>
+    {v?.sendTo?.typed !== undefined && !guest && !isOwn(v.plugin) ? <SendLine line={v.sendTo.typed} /> : null}
+    </>
   )
 }
 

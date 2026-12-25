@@ -141,40 +141,25 @@ test('Annotate: a note on a passage goes with the frame header’s Send to the t
   await v.page.getByRole('textbox', { name: 'Your note' }).fill('Use a smaller refill.')
   await page.keyboard.press('Enter')
   await expect(v.page.getByRole('button', { name: 'Notes 1' })).toBeVisible()
-  // The header with the view's Send to is the overlay's, around the frame; beside it, the line a press types, whole.
+  // The header with the view's Send to is the overlay's, around the frame. The line a press types is in the button's
+  // hint, whole, and nowhere else in the header.
   const head = page.locator('dialog.ovl').filter({ has: box })
   const line = 'These are my notes on the reply above; please address each one.'
-  const caption = head.getByRole('note', { name: 'The line Send to types after the text' })
   const send = head.getByRole('button', { name: 'Send to annotated' })
-  // Whole and never cut, in at most two lines, beside the button and not under it: wide, and in a narrow window.
-  const whole = async () => {
-    await expect(caption).toHaveText(`Sends with: “${line}”`)
-    await expect(caption).toBeInViewport({ ratio: 1 })
-    await page.screenshot({ path: test.info().outputPath(`caption-${page.viewportSize()!.width}.png`) })
-    const fit = await caption.evaluate((el) => {
-      const r = document.createRange()
-      r.selectNodeContents(el)
-      const lines = new Set([...r.getClientRects()].map((x) => Math.round(x.top)))
-      const at = el.getBoundingClientRect()
-      const header = el.closest('.fh')!.getBoundingClientRect()
-      return { lines: lines.size, inHeader: at.top >= header.top - 0.5 && at.bottom <= header.bottom + 0.5, over: el.scrollWidth > el.clientWidth + 1 }
-    })
-    expect(fit.lines).toBeLessThanOrEqual(2)
-    expect({ inHeader: fit.inHeader, over: fit.over }).toEqual({ inHeader: true, over: false })
-    const [c, b] = [(await caption.boundingBox())!, (await send.boundingBox())!]
-    expect(c.x + c.width).toBeLessThanOrEqual(b.x)
-    // The button still says where it sends, and the header's close is still there.
-    expect(b.width).toBeGreaterThan(110)
-    await expect(head.getByRole('button', { name: /^Close/ })).toBeInViewport({ ratio: 1 })
-  }
-  await whole()
-  const wide = page.viewportSize()!
-  await page.setViewportSize({ width: 560, height: wide.height })
-  await whole()
-  await page.setViewportSize(wide)
+  await expect(head.getByText(line)).toBeHidden()
+  await expect(head.getByRole('note')).toHaveCount(0)
+  if (await page.evaluate(() => 'interestForElement' in HTMLButtonElement.prototype)) {
+    await send.hover()
+    const hint = page.getByRole('tooltip').filter({ hasText: line })
+    await expect(hint).toBeInViewport({ ratio: 1 })
+    await expect(hint).toContainText('Send to annotated, then types:')
+    await page.screenshot({ path: test.info().outputPath('hint.png') })
+    await head.getByRole('button', { name: /^Close/ }).hover()
+    await expect(hint).toBeHidden()
+  } else await expect(send).toHaveAttribute('title', `Send to annotated, then types: “${line}”`)
   await send.click()
   await expect(page.getByText('Delivered to annotated')).toBeVisible({ timeout: 15_000 })
-  // The line shown beside the button is what was typed after the text.
+  // The line in the hint is what was typed after the text.
   await expect(page.getByRole('main').locator('.xterm-rows')).toContainText('please address each one.', { timeout: 10_000 })
   // The overlay's view is closed, not sent out of sight, and the target tab is the one shown.
   await expect(box).toHaveCount(0, { timeout: 10_000 })

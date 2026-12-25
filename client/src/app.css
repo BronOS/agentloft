@@ -32,12 +32,13 @@ body { margin: 0; overflow: hidden; }
   --gap: 8px; position: relative; height: calc(100dvh - var(--al-top, 0px)); margin-top: var(--al-top, 0px); display: grid; background: var(--al-bg-bar);
   /* The bar's height: the title row, and the tab row under it while there are tabs to show. */
   --al-tabs-h: 36px; --al-head-h: calc(var(--al-bar-h) + var(--al-tabs-h));
-  grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr);
+  /* The centre is the third column; what is around it, in frame.css. */
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto auto;
 }
 .window:not(:has(.tabline)) { --al-tabs-h: 0px; }
 .pd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
 .card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
-.centre { grid-column: 1; grid-row: 2; margin: 0 var(--gap) var(--gap); position: relative; background: var(--al-term-bg); }
+.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap); position: relative; background: var(--al-term-bg); }
 .ch { flex: none; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
 .ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch .sp { flex: 1; }

@@ -101,7 +101,7 @@ describe('input', () => {
   it("a key down just after the keys moved to another terminal is that terminal's, never this pane's", () => {
     const keys = new KeyOwner()
     const t1 = { terminal: 1, run: 1 }
-    // The keys moved to terminal 2 (a panel's tab picked by its key) while this pane still shows 1 and has the focus.
+    // The keys moved to terminal 2 (a panel's program picked by its key) while this pane still shows 1 and has the focus.
     keys.down(2, t1)
     expect([keys.route(t1), keys.elsewhere(t1)]).toEqual([null, 2])
     // Shown here by then (the pane moved on to 2): the key's data is this pane's to take as typed before.

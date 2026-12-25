@@ -21,6 +21,27 @@ export function onFrameGrab(fn: (frame: HTMLElement) => void): () => void {
   return () => void grabbed.delete(fn)
 }
 
+/** Who hears of a frame the person pressed in. */
+const pressed = new Set<(frame: HTMLElement) => void>()
+
+/** How often to look whether the focus went from one page to another, while someone hears of presses: often enough that
+ * the app still knows of the press (`lastPress`). */
+const LOOK_MS = 150
+
+/** The guard's look, while there is one. */
+let look: (() => void) | null = null
+
+/** Hear of each press that moved the focus into a page: this window sees nothing else of it. */
+export function onFramePress(fn: (frame: HTMLElement) => void): () => void {
+  pressed.add(fn)
+  // The focus going straight from one page to another makes no event in this window at all, so it is looked for.
+  const timer = window.setInterval(() => look?.(), LOOK_MS)
+  return () => {
+    window.clearInterval(timer)
+    pressed.delete(fn)
+  }
+}
+
 /** The one frame this window itself is moving the focus into, for that one move. */
 let given: HTMLElement | null = null
 
@@ -88,21 +109,26 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   const check = () => {
     const a = doc.activeElement
     if (!(a instanceof win.HTMLElement) || !a.matches(FRAME) || a === entered) return
-    const moved = given === a || tab || (over === a && !typed)
+    const moved = given === a || tab
     given = null
     tab = false
     if (moved) {
       entered = a
       return
     }
+    if (over === a && !typed) return press(a)
     if (o.pressedIn) {
       void o.pressedIn(a).then(
-        (inside) => (inside ? void (entered = a) : takeBack(a)),
+        (inside) => (inside ? press(a) : takeBack(a)),
         () => takeBack(a),
       )
       return
     }
     takeBack(a)
+  }
+  const press = (a: HTMLElement) => {
+    entered = a
+    for (const fn of pressed) fn(a)
   }
   const takeBack = (a: HTMLElement) => {
     // The focus moved on meanwhile (an answer from the app comes later): nothing to take back.
@@ -126,7 +152,12 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   doc.addEventListener('focusin', onFocusIn, true)
   doc.addEventListener('focusout', onBlur, true)
   win.addEventListener('blur', onBlur)
+  const looking = () => {
+    if (entered !== null) check()
+  }
+  look = looking
   return () => {
+    if (look === looking) look = null
     doc.removeEventListener('pointerover', onOver, true)
     doc.removeEventListener('pointerout', onOut, true)
     doc.removeEventListener('keydown', onDown, true)

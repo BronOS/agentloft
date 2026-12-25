@@ -94,6 +94,8 @@
 .sp-typed { margin: 6px 14px 0; font-size: var(--al-text-s); line-height: 1.5; overflow-wrap: anywhere; }
 .sp-typed .cap { color: var(--al-fg-subtle); }
 .sp-typed q { quotes: '“' '”'; color: var(--al-fg); }
-/* The line a press types, beside the view's Send to: whole, never cut, in at most two lines. Its narrowest is set from
-   the line (SendSplit's twoLines); the title and the other header words give way first. */
-.sendwith { flex: 0 1 auto; max-width: 52ch; font-size: var(--al-text-s); line-height: 12px; color: var(--al-fg-subtle); white-space: normal; text-wrap: balance; overflow-wrap: normal; padding: 0 4px; }
+/* The line a press types: in the button's hint for agentloft's own plugins, else a line of its own under the header. */
+.ptip.send { max-width: 44ch; margin: 6px; padding: 8px 10px; line-height: 1.5; text-wrap: pretty; pointer-events: auto; user-select: text; position-area: block-end span-inline-start; position-try-fallbacks: flip-block; }
+.splitb [interestfor] { interest-delay: .3s .15s; }
+.sendwith { flex: none; margin: 0; padding: 5px 10px; font-size: var(--al-text-s); line-height: 1.5; color: var(--al-fg-muted); background: var(--al-surface-1); border-bottom: 1px solid var(--al-border); overflow-wrap: anywhere; }
+:is(.ptip.send, .sendwith) q { quotes: '“' '”'; color: var(--al-fg); }

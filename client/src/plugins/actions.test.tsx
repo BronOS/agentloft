@@ -10,6 +10,7 @@ import { Switcher } from '../main/Switcher.tsx'
 import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
 import { actionsAt, byPlugin, paletteActions, sameTarget } from './actions.ts'
 import { pluginRows } from './Palette.tsx'
+import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -105,7 +106,8 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     rooms: new Map(),
     view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
     guest: opts.guest ?? false,
-    panels: { left: false, bottom: false, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions: {} as Actions,
     ask: () => {},
     notice: (t) => void notices.push(t),

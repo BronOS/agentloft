@@ -11,7 +11,7 @@ import type { Daemon } from '../fixture.ts'
 import { joinAsGuest } from '../pages.ts'
 import { installAgentPlugins, typeLine, untilStatus } from './agent-helpers.ts'
 import { expect, fileText, sync, test } from './helpers.ts'
-import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, closeIn, shownIn } from './layout-helpers.ts'
+import { catTo, freshProject, menu, open, overlay, panelButton, rightPanel, topTab, closeIn, inStrip, shownIn } from './layout-helpers.ts'
 import { copyPlugin, linkAndApprove, pluginDaemon, probe, showProject, signInTrusted } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -76,7 +76,7 @@ test.afterEach(async () => {
 })
 
 test('it opens beside the terminal, the typing stays there, and what the agents say is plain text', async ({ page }) => {
-  await expect(shownIn(rightPanel(page))).toHaveText('Retries')
+  await expect(shownIn(page, 'right')).toHaveAccessibleName('Retries')
   await page.keyboard.type('two')
   await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('onetwo')
   await expect(row(page, 'lead')).toContainText('coordinator')
@@ -135,7 +135,7 @@ test('the person pauses, resumes, removes, ends and deletes', async ({ page }) =
   await page.getByRole('dialog').getByRole('button', { name: 'End the room' }).click()
   await expect(room(page).getByText('This room has ended')).toBeVisible()
   // Its pane closed, the project's menu still leads to it.
-  await shownIn(rightPanel(page)).focus()
+  await shownIn(page, 'right').focus()
   await page.keyboard.press('Delete')
   await expect(room(page)).toHaveCount(0)
   await page.getByRole('button', { name: 'Project: harbor' }).click()
@@ -298,19 +298,23 @@ test('a click on a member goes to its tab: in a group, by the keyboard, and from
 
 test('a hidden room goes on, says where it went, and is one click away in the empty panel', async ({ page }) => {
   const panel = rightPanel(page)
-  await closeIn(panel, 'Retries')
+  await closeIn(page, 'right', 'Retries')
   const asks = page.getByRole('dialog', { name: 'Close the room “Retries”?' })
   await expect(asks.getByText('its 2 agents can’t send messages here any more')).toBeVisible()
   await shot(page, 'close')
   await asks.getByRole('button', { name: 'Cancel' }).click()
+  await expect(asks).toHaveCount(0)
   await expect(room(page)).toBeVisible()
-  await closeIn(panel, 'Retries')
+  await closeIn(page, 'right', 'Retries')
   await expect(asks.getByRole('button', { name: 'Hide' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(room(page)).toHaveCount(0)
   await expect(page.getByText('“Retries” is hidden, its agents go on.')).toBeVisible()
   expect((await info())?.ended).toBe(false)
   await say(lead, 'send tester still here')
+  // Nothing is left there, so the panel is gone too; its button opens it, empty, with the way back.
+  await expect(panel).toBeHidden()
+  await panelButton(page, 'Right panel').click()
   const hidden = panel.getByRole('region', { name: 'Hidden rooms' }).getByRole('button', { name: /Retries/ })
   await expect(hidden).toContainText('2 agents, 1 unread')
   await shot(page, 'hidden')
@@ -321,25 +325,48 @@ test('a hidden room goes on, says where it went, and is one click away in the em
   // Shown by the person's click, the room takes the keys, a moment after it is drawn.
   await expect(room(page).getByRole('tabpanel')).toBeFocused()
   // Ended from the same question: its pane goes, and the project's menu still leads to it.
-  await shownIn(panel).focus()
+  await shownIn(page, 'right').focus()
   await page.keyboard.press('Delete')
   await asks.getByRole('button', { name: 'End the room' }).click()
   await expect(page.getByText('“Retries” ended.')).toBeVisible()
   await expect(room(page)).toHaveCount(0)
   expect((await info())?.ended).toBe(true)
+  await panelButton(page, 'Right panel').click()
+  await expect(panel.getByText('The right panel is empty')).toBeVisible()
   await expect(panel.getByRole('region', { name: 'Hidden rooms' })).toHaveCount(0)
+})
+
+test('a room hidden with its panel says on its icon what waits there, and takes nothing over', async ({ page }) => {
+  await panelButton(page, 'Right panel').click()
+  await expect(room(page)).toBeHidden()
+  const icon = inStrip(page, 'right', /^Retries/)
+  await expect(icon).toHaveAccessibleName('Retries')
+  await page.getByRole('main').locator('.xterm').first().click()
+  await page.keyboard.type('three')
+  await say(lead, 'send tester while you were out')
+  await expect(icon).toHaveAccessibleName('Retries, 1 unread')
+  await expect(icon).toHaveText('1')
+  await expect(icon).toHaveAttribute('aria-pressed', 'false')
+  await expect(room(page)).toBeHidden()
+  await page.keyboard.type('four')
+  await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain('threefour')
+  await icon.click()
+  await expect(log(page).getByText('while you were out')).toBeVisible()
+  await say(tester, 'read')
+  await expect(icon).toHaveAccessibleName('Retries')
 })
 
 test('ending a room closes the tabs opened for it when asked to, and remembers the choice', async ({ page }) => {
   const alive = async () => (await sync(owner)).tabs.filter((t) => t.project === project && t.state.kind === 'running').map((t) => t.terminal)
   const asks = page.getByRole('dialog', { name: /Retries/ })
   const box = asks.getByRole('checkbox', { name: /also close the 2 tabs opened for it: lead, tester/ })
-  const close = () => closeIn(rightPanel(page), 'Retries')
+  const close = () => closeIn(page, 'right', 'Retries')
   await close()
   await expect(box).not.toBeChecked()
   // Ticked and cancelled is no choice.
   await box.check()
   await asks.getByRole('button', { name: 'Cancel' }).click()
+  await expect(asks).toHaveCount(0)
   await close()
   await expect(box).not.toBeChecked()
   await box.check()

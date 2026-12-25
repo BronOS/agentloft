@@ -12,7 +12,7 @@ import type { FrameLocator, Locator, Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { joinAsGuest, recordViolations } from '../pages.ts'
 import { aloft, expect, fileText, sync, test } from './helpers.ts'
-import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, showIn, shownIn } from './layout-helpers.ts'
+import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, inStrip, shownIn } from './layout-helpers.ts'
 import { showProject, signInTrusted } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -110,13 +110,15 @@ test('an agent’s page never takes the place of a panel’s terminal the person
   await side.click()
   await page.keyboard.type('one')
   const id = await cli('open', `${folder}/mock.html`)
-  // Said on the panel's name, which stays the terminal's.
-  await expect(shownIn(rightPanel(page))).toHaveText(/side1 of 2new$/)
+  // Said on its own button of the panel's strip; the terminal is still all the panel shows.
+  await expect(inStrip(page, 'right', 'mock.html, new')).toHaveAttribute('aria-pressed', 'false')
+  await expect(shownIn(page, 'right')).toHaveAccessibleName('side')
   await page.keyboard.type('two')
   await expect.poll(() => fileText(`${daemon.home}/side`)).toContain('onetwo')
-  await showIn(rightPanel(page), /mock\.html new/)
+  await inStrip(page, 'right', 'mock.html, new').click()
   await expect(inside(page, id).getByText('part loaded')).toBeVisible()
-  await expect(shownIn(rightPanel(page))).toHaveText(/^mock\.html2 of 2$/)
+  await expect(shownIn(page, 'right')).toHaveCount(2)
+  await expect(inStrip(page, 'right', 'mock.html')).toHaveAccessibleName('mock.html')
   await owner.call('terminal.close', { terminal: t })
 })
 

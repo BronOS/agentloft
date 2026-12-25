@@ -110,7 +110,11 @@ export function DialogHost() {
           <CommandDialog
             open={asked?.kind === 'command'}
             onClose={done}
-            onRun={(argv) => void actions.open({ kind: 'command', argv }, { title: programName(argv) })}
+            onRun={(argv) => {
+              const side = asked?.kind === 'command' ? asked.side : undefined
+              if (side) void actions.openIn(side, { kind: 'command', argv }, programName(argv))
+              else void actions.open({ kind: 'command', argv }, { title: programName(argv) })
+            }}
           />
           <RenameDialog tab={renaming} onClose={back} />
           <CloseTab

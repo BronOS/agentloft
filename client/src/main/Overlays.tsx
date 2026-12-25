@@ -220,9 +220,8 @@ export function dockedNow(m: Pick<Model, 'layouts'>): void {
     if (!l) continue
     if (l[d.side].some((i) => panes(i).includes(terminal))) {
       state.docking.delete(terminal)
-      d.w.actions.panel(d.side, true)
       d.w.view.show(terminal)
-      focus.take(terminal)
+      d.w.actions.showDocked(`t${terminal}`)
     } else if ([...l.main, ...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(terminal))) {
       state.docking.delete(terminal)
     }

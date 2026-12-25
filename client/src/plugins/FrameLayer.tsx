@@ -60,6 +60,10 @@ function place(el: HTMLElement, host: HTMLElement | null): { width: number; heig
   el.style.top = `${r.top}px`
   el.style.width = `${r.width}px`
   el.style.height = `${r.height}px`
+  // A panel over the centre covers the centre's pages, and has its own over it.
+  el.classList.toggle('over', host.closest('.panel.over') !== null)
+  // The page lies over its card, so the card's round corners would not cut it.
+  el.style.borderRadius = getComputedStyle(host).borderRadius
   return { width: Math.round(r.width), height: Math.round(r.height) }
 }
 

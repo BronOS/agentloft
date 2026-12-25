@@ -1,11 +1,11 @@
-import { closeIn, panelList, showIn, shownIn } from './goals/layout-helpers.ts'
+import { closeIn, inStrip, menuIn, showIn, shownIn, strip } from './goals/layout-helpers.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
-import { signIn, watchSocket } from './pages.ts'
+import { ownSettings, signIn, watchSocket } from './pages.ts'
 import { terminalsOnly } from '@agentloft/sdk/layout.ts'
 
 // xterm draws with WebGL, which leaves no text to read: these tests turn WebGL off, so it falls back to its DOM
@@ -50,33 +50,69 @@ async function open(page: Page) {
 test('hiding a panel keeps its programs', async ({ page }) => {
   const logs = await shell('logs')
   await dock(logs)
-  const { bottom, button, keys } = await open(page)
+  const { bottom, button } = await open(page)
 
   // A program in it: the panel is shown at the start.
   await expect(bottom).toBeVisible()
-  await expect(shownIn(bottom)).toContainText('logs')
-  await showIn(bottom, 'logs')
-  await expect(keys(bottom)).toBeFocused()
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName('logs')
+  await bottom.locator('.xterm').click()
   await page.keyboard.type('echo kept-$((6*7))')
   await page.keyboard.press('Enter')
   await expect(bottom).toContainText('kept-42')
 
   // Hidden: the program runs on, and comes back as it was.
-  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await button.click()
   await expect(bottom).toBeHidden()
+  await expect(inStrip(page, 'bottom', 'logs')).toHaveAttribute('aria-pressed', 'false')
   await expect(button).toHaveAccessibleDescription(/logs running in it/)
   expect(await docked()).toEqual([logs])
   expect((await state()).tabs.find((t) => t.terminal === logs)?.state.kind).toBe('running')
   await button.click()
   await expect(bottom).toContainText('kept-42')
 
-  // ✕ on its tab ends it, and the panel says what can go there.
-  await closeIn(bottom, 'logs')
-  await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
-  await expect(bottom.getByRole('button', { name: 'Open here…' })).toBeVisible()
+  // ✕ on its strip button ends it, and with nothing left the panel and its strip are gone.
+  await inStrip(page, 'bottom', 'logs').locator('.cx').click()
+  await expect(bottom).toBeHidden()
+  await expect(strip(page, 'bottom')).toHaveCount(0)
   await expect.poll(async () => (await state()).tabs.some((t) => t.terminal === logs)).toBe(false)
-  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
   await expect(button).not.toHaveAccessibleDescription(/running in it/)
+})
+
+test('a hidden panel comes back on what it showed, each part its size', async ({ page }) => {
+  // Blank pages: a terminal would come back by having had the keys last, a page or a room has only this.
+  for (let i = 0; i < 3; i++) await owner.call('browser.open', { project, address: '', place: 'panel', new: true })
+  await open(page)
+  const right = page.getByRole('complementary', { name: 'Right panel' })
+  const buttons = strip(page, 'right').getByRole('button')
+  const pressed = () => buttons.evaluateAll((els) => els.map((e) => e.getAttribute('aria-pressed') === 'true'))
+  await expect.poll(pressed).toEqual([true, false, false])
+  await buttons.nth(2).click()
+  await expect.poll(pressed).toEqual([true, false, true])
+  const line = right.getByRole('separator')
+  await line.focus()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  const heights = () => right.locator('.psec').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))
+  const was = await heights()
+  expect(was[1]! - was[0]!).toBeGreaterThan(40)
+
+  const button = page.getByRole('button', { name: 'Right panel', exact: true })
+  await button.click()
+  await expect(right).toBeHidden()
+  await expect.poll(pressed).toEqual([false, false, false])
+  await button.click()
+  await expect.poll(pressed).toEqual([true, false, true])
+  expect(await heights()).toEqual(was)
+
+  // The same after a reload, hidden or not.
+  await button.click()
+  await expect(right).toBeHidden()
+  await page.reload()
+  await expect.poll(pressed).toEqual([false, false, false])
+  await button.click()
+  await expect.poll(pressed).toEqual([true, false, true])
+  await expect.poll(heights).toEqual(was)
 })
 
 test('a panel with programs is shown when the window opens, until the person hides it', async ({ page }) => {
@@ -87,7 +123,7 @@ test('a panel with programs is shown when the window opens, until the person hid
 
   await page.reload()
   await expect(bottom).toBeVisible()
-  await bottom.getByRole('button', { name: 'Hide the bottom panel' }).click()
+  await button.click()
   await expect(bottom).toBeHidden()
 
   // Hidden stays hidden for this window across reloads; the program is still there.
@@ -95,7 +131,7 @@ test('a panel with programs is shown when the window opens, until the person hid
   await expect(button).toHaveAttribute('aria-pressed', 'false')
   await expect(bottom).toBeHidden()
   await button.click()
-  await expect(shownIn(bottom)).toContainText('kept')
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName('kept')
 })
 
 test('a panel with no programs stays closed on a fresh page', async ({ page }) => {
@@ -119,11 +155,11 @@ test('a misplaced terminal is told once', async ({ page }) => {
   await page.goto(`${daemon.url}/p/${project}`)
   await expect(told).toHaveCount(1)
   await expect(told).toContainText('lost')
-  await expect((await panelList(page.getByRole('region', { name: 'Bottom panel' }))).getByRole('menuitemradio', { name: /lost/ })).toBeVisible()
+  await expect(inStrip(page, 'bottom', 'lost')).toBeVisible()
 
   // Again in this browser: the same terminals are not told twice. The button shows them, so the layout is in.
   await page.reload()
-  await expect((await panelList(page.getByRole('region', { name: 'Bottom panel' }))).getByRole('menuitemradio', { name: /lost/ })).toBeVisible()
+  await expect(inStrip(page, 'bottom', 'lost')).toBeVisible()
   await expect(told).toHaveCount(0)
 })
 
@@ -131,7 +167,8 @@ test("splitters are this window's own", async ({ page, context }) => {
   const socket = await watchSocket(page)
   const { button, splitter, bottom } = await open(page)
   await button.click()
-  await expect(bottom).toBeVisible()
+  // An empty bottom panel's button starts a shell there; the other windows open on it.
+  await expect(bottom.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
   const before = await splitter.getAttribute('aria-valuenow')
   const sent = () => ['layout.move', 'settings.set', 'client.appearance', 'project.update'].map((m) => socket.count(m))
   const sentBefore = sent()
@@ -139,7 +176,6 @@ test("splitters are this window's own", async ({ page, context }) => {
   // Another window of this browser on the same project.
   const other = await context.newPage()
   await other.goto(`${daemon.url}/p/${project}/t/${first}`)
-  await other.getByRole('button', { name: 'Bottom panel', exact: true }).click()
   const otherSplitter = other.getByRole('separator', { name: 'Resize the bottom panel' })
   await expect(otherSplitter).toHaveAttribute('aria-valuenow', before!)
 
@@ -156,7 +192,6 @@ test("splitters are this window's own", async ({ page, context }) => {
   // A window started now reads what this browser wrote last; the one already open did not follow.
   const next = await context.newPage()
   await next.goto(`${daemon.url}/p/${project}/t/${first}`)
-  await next.getByRole('button', { name: 'Bottom panel', exact: true }).click()
   await expect(next.getByRole('separator', { name: 'Resize the bottom panel' })).toHaveAttribute('aria-valuenow', after!)
   await expect(otherSplitter).toHaveAttribute('aria-valuenow', before!)
 })
@@ -165,7 +200,7 @@ test('a splitter works without a mouse', async ({ page }) => {
   const { button, splitter, bottom } = await open(page)
   await button.click()
   await expect(splitter).toHaveAttribute('aria-orientation', 'horizontal')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '75')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '72')
   const height = async () => (await bottom.boundingBox())!.height
   const was = await height()
 
@@ -173,14 +208,14 @@ test('a splitter works without a mouse', async ({ page }) => {
   await expect(splitter).toBeFocused()
   await page.keyboard.press('ArrowUp')
   await page.keyboard.press('ArrowUp')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '65')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '62')
   await expect.poll(height).toBeGreaterThan(was)
   await page.keyboard.press('ArrowDown')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '70')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '67')
 
   // A double click puts the panel back to its default size.
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '75')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '72')
 })
 
 test('closing a docked program gives the keys back', async ({ page }) => {
@@ -192,21 +227,22 @@ test('closing a docked program gives the keys back', async ({ page }) => {
   const centre = page.getByRole('main', { name: 't1' })
   await expect(bottom).toBeVisible()
 
-  // Closed here while it has the keys: they go back to the tab on show.
-  await showIn(bottom, 'mine')
+  // Closed here while it has the keys: they go back to the tab on show, and its neighbour is shown.
+  await showIn(page, 'bottom', 'theirs')
+  await showIn(page, 'bottom', 'mine')
   await expect(keys(bottom)).toBeFocused()
-  await closeIn(bottom, 'mine')
-  await expect(shownIn(bottom).filter({ hasText: 'mine' })).toHaveCount(0)
+  await closeIn(page, 'bottom', 'mine')
+  await expect(inStrip(page, 'bottom', 'mine')).toHaveCount(0)
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName('theirs')
   await expect(keys(centre)).toBeFocused()
   await page.keyboard.type('echo back-$((6*7))')
   await page.keyboard.press('Enter')
   await expect(centre).toContainText('back-42')
 
   // Closed from elsewhere while it has the keys: they stay off until a click.
-  await showIn(bottom, 'theirs')
-  await expect(keys(bottom)).toBeFocused()
+  await bottom.locator('.xterm').click()
   await owner.call('terminal.close', { terminal: theirs })
-  await expect(bottom.getByText('The bottom panel is empty')).toBeVisible()
+  await expect(bottom).toBeHidden()
   await expect(keys(centre)).not.toBeFocused()
 })
 
@@ -226,19 +262,20 @@ const job = async (title: string, code: number) =>
 test('a failed docked program says its code', async ({ page }) => {
   const fine = await job('fine-job', 0)
   const bad = await job('bad-job', 3)
-  const { bottom, keys } = await open(page)
+  const { bottom } = await open(page)
   await expect(bottom).toBeVisible()
   const toasts = page.getByRole('status')
   /** The person ends a job: Enter in it. */
   const end = async (title: string) => {
-    await showIn(bottom, title)
-    await expect(keys(bottom)).toBeFocused()
+    await showIn(page, 'bottom', title)
+    await bottom.locator('.xterm').click()
     await page.keyboard.press('Enter')
   }
 
   // Ended with 0: not told.
   await end('fine-job')
   await expect.poll(async () => (await state()).tabs.find((t) => t.terminal === fine)?.state.kind ?? 'gone').not.toBe('running')
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName('bad-job')
   // Ended with 3: told, with its code.
   await end('bad-job')
   await expect.poll(async () => (await state()).tabs.find((t) => t.terminal === bad)?.state.kind ?? 'gone').not.toBe('running')
@@ -260,11 +297,12 @@ test('a program opened into the bottom panel is not drawn in the centre, one ope
   const { bottom, button } = await open(page)
   const centre = page.getByRole('main', { name: 't1' })
   await button.click()
+  await expect(bottom).toBeVisible()
 
-  // Opened from the panel's Open here: the panel shows it; the centre and the address stay on the tab before.
-  await bottom.getByRole('button', { name: 'Open here…' }).click()
+  // Opened from the panel's +: the panel shows it; the centre and the address stay on the tab before.
+  await inStrip(page, 'bottom', 'New terminal here').click()
   await page.getByRole('menuitem', { name: /^inpanel/ }).click()
-  await expect(shownIn(bottom)).toContainText('inpanel')
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName('inpanel')
   await expect(centre).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/t/${first}$`))
 
@@ -280,7 +318,7 @@ const panelEntry = (id: string, label: string, argv: string[]) => ({ id, label, 
 test('a program opened into the bottom panel becomes the one shown, and opens the panel', async ({ page }) => {
   const menu = (await state()).settings!.newTabMenu
   await owner.call('settings.set', { key: 'newTabMenu', value: [...menu, panelEntry('pa', 'pone', ['sleep', '600']), panelEntry('pb', 'ptwo', ['cat'])] })
-  const { bottom, button } = await open(page)
+  const { button } = await open(page)
   await expect(button).toHaveAttribute('aria-pressed', 'false')
   const plus = async (label: string) => {
     await page.getByRole('button', { name: 'New tab', exact: true }).click()
@@ -289,40 +327,37 @@ test('a program opened into the bottom panel becomes the one shown, and opens th
 
   // The panel is closed: opening one opens it, with that one shown.
   await plus('pone')
-  await expect(shownIn(bottom)).toContainText(/pone|sleep/)
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName(/pone|sleep/)
   // Another one: it is the one shown now.
   await plus('ptwo')
-  await expect(shownIn(bottom)).toContainText(/ptwo|cat/)
-  await expect((await panelList(bottom)).getByRole('menuitemradio', { name: /pone|sleep/ })).toHaveAttribute('aria-checked', 'false')
+  await expect(shownIn(page, 'bottom')).toHaveAccessibleName(/ptwo|cat/)
+  await expect(inStrip(page, 'bottom', /pone|sleep/)).toHaveAttribute('aria-pressed', 'false')
 })
 
-test('a program in a panel has a menu on its tab: right click, Shift+F10 and the menu key', async ({ page }) => {
+test('a program in a panel has a menu on its strip button: right click, Shift+F10 and the menu key', async ({ page }) => {
   const logs = await shell('logs')
   await dock(logs)
-  const { bottom } = await open(page)
-  const tab = shownIn(bottom).filter({ hasText: 'logs' })
+  await open(page)
 
   // Right click: back to the tab row, or to another panel; no move to the panel it is in.
-  await tab.click({ button: 'right' })
-  const menu = page.getByRole('menu', { name: 'logs: panel tab' })
-  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the right panel', 'Move to the left panel', 'Close'])
+  const menu = await menuIn(page, 'bottom', 'logs')
+  await expect(menu.getByRole('menuitem')).toHaveText(['Show only this here', 'Move left on the strip', 'Move right on the strip', 'Move to the left panel', 'Move to the right panel', 'Move to a tab', 'Close'])
   await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
   await expect.poll(() => docked('right')).toEqual([logs])
   await expect.poll(() => docked('bottom')).toEqual([])
 
-  // The keys open it too, on the right panel's tab; Esc gives the focus back to the tab.
-  const right = page.getByRole('complementary', { name: 'Right panel' })
+  // The keys open it too, on the right panel's strip; Esc gives the focus back to the button.
+  const button = inStrip(page, 'right', 'logs')
   for (const key of ['Shift+F10', 'ContextMenu']) {
-    await shownIn(right).filter({ hasText: 'logs' }).focus()
+    await button.focus()
     await page.keyboard.press(key)
-    await expect(page.getByRole('menu', { name: 'logs: panel tab' }).getByRole('menuitem', { name: 'Move to tabs' })).toBeFocused()
+    await expect(page.getByRole('menu', { name: 'logs: panel' }).getByRole('menuitem', { name: 'Show only this here' })).toBeFocused()
     await page.keyboard.press('Escape')
-    await expect(shownIn(right).filter({ hasText: 'logs' })).toBeFocused()
+    await expect(button).toBeFocused()
   }
 
-  // Move to tabs: the program is a tab of the row again, and leaves the panel.
-  await shownIn(right).filter({ hasText: 'logs' }).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Move to tabs' }).click()
+  // Move to a tab: the program is a tab of the row again, and leaves the panel.
+  await (await menuIn(page, 'right', 'logs')).getByRole('menuitem', { name: 'Move to a tab' }).click()
   await expect.poll(() => docked('right')).toEqual([])
   await expect(page.getByRole('tablist').getByRole('tab', { name: 'logs' })).toBeVisible()
 })
@@ -348,7 +383,7 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await expect(left).toHaveCount(0)
   await expect(button).toHaveAttribute('aria-pressed', 'false')
 
-  // Shown on the left of the centre, with its splitter at 25% of the window.
+  // Shown on the left of the centre, with its splitter at 28% of the window (its strip is part of that).
   await button.click()
   await expect(left.getByText('The left panel is empty')).toBeVisible()
   await expect(bottom).toHaveCount(0)
@@ -357,18 +392,19 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   expect(l.x + l.width).toBeLessThanOrEqual(c.x)
   const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await expect(splitter).toHaveAttribute('aria-orientation', 'vertical')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
 
-  // The keys move it, and a double click puts it back at 25%.
+  // The keys move it, and a double click puts it back at 28%.
   await splitter.focus()
   await page.keyboard.press('ArrowRight')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '30')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
   await expect.poll(async () => (await left.boundingBox())!.width).toBeGreaterThan(l.width)
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
   await page.keyboard.press('ArrowRight')
 
-  // The right and left panels at once leave the centre between them.
+  // The right and left panels at once leave the centre between them, in a window with room for all three.
+  await page.setViewportSize({ width: 2000, height: 720 })
   await page.getByRole('button', { name: 'Right panel', exact: true }).click()
   const right = page.getByRole('complementary', { name: 'Right panel' })
   const r = (await right.boundingBox())!
@@ -377,12 +413,12 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await page.getByRole('button', { name: 'Right panel', exact: true }).click()
 
   // Hidden and shown again, then after a reload: the size is the one kept for this project.
-  await left.getByRole('button', { name: 'Hide the left panel' }).click()
+  await button.click()
   await expect(left).toHaveCount(0)
   await page.reload()
   await expect(centre).toBeVisible()
   await button.click()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '30')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
 })
 
 const leftPanel = (page: Page) => page.getByRole('complementary', { name: 'Left panel' })
@@ -398,35 +434,36 @@ test('a tab moves to the left panel from its menu, between the panels, and back 
   // From the tab row: the left panel opens and shows it; the row no longer has it.
   await row(page).getByRole('tab', { name: 'side' }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to the left panel' }).click()
-  await expect(shownIn(left)).toContainText('side')
+  await expect(left.getByRole('group', { name: 'side' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Left panel', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(row(page).getByRole('tab', { name: 'side' })).toHaveCount(0)
   await expect.poll(() => docked('left')).toEqual([side])
 
-  // Its panel tab's menu: the other panels and the row, not the left panel it is in.
-  const menuOf = async (where: typeof left) => {
-    await shownIn(where).filter({ hasText: 'side' }).click({ button: 'right' })
-    return page.getByRole('menu', { name: 'side: panel tab' })
-  }
-  let menu = await menuOf(left)
-  await expect(menu.getByRole('menuitem')).toHaveText(['Move to tabs', 'Move to the bottom panel', 'Move to the right panel', 'Close'])
+  // Its menu: the other panels and the row, not the left panel it is in. Its header has the same one.
+  let menu = await menuIn(page, 'left', 'side')
+  const items = ['Show only this here', 'Move up on the strip', 'Move down on the strip', 'Move to the bottom panel', 'Move to the right panel', 'Move to a tab', 'Close']
+  await expect(menu.getByRole('menuitem')).toHaveText(items)
+  await page.keyboard.press('Escape')
+  await left.getByRole('button', { name: 'side: more' }).click()
+  menu = page.getByRole('menu', { name: 'side: more' })
+  await expect(menu.getByRole('menuitem')).toHaveText(items)
   await menu.getByRole('menuitem', { name: 'Move to the right panel' }).click()
-  await expect(shownIn(right)).toContainText('side')
-  await expect(left.getByText('The left panel is empty')).toBeVisible()
+  await expect(right.getByRole('group', { name: 'side' })).toBeVisible()
+  await expect(left).toHaveCount(0)
   await expect.poll(() => docked('left')).toEqual([])
   await expect.poll(() => docked('right')).toEqual([side])
 
   // And back from the right to the left.
-  menu = await menuOf(right)
+  menu = await menuIn(page, 'right', 'side')
   await menu.getByRole('menuitem', { name: 'Move to the left panel' }).click()
-  await expect(shownIn(left)).toContainText('side')
+  await expect(left.getByRole('group', { name: 'side' })).toBeVisible()
   await expect.poll(() => docked('left')).toEqual([side])
 
-  // Move to tabs: a tab of the row again, and gone from the panel.
-  menu = await menuOf(left)
-  await menu.getByRole('menuitem', { name: 'Move to tabs' }).click()
+  // Move to a tab: a tab of the row again, and gone from the panel.
+  menu = await menuIn(page, 'left', 'side')
+  await menu.getByRole('menuitem', { name: 'Move to a tab' }).click()
   await expect(row(page).getByRole('tab', { name: 'side' })).toBeVisible()
-  await expect(left.getByText('The left panel is empty')).toBeVisible()
+  await expect(left).toHaveCount(0)
   await expect.poll(() => docked('left')).toEqual([])
 })
 
@@ -436,28 +473,28 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   const left = leftPanel(page)
   const button = page.getByRole('button', { name: 'Left panel', exact: true })
   const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
-  await expect(shownIn(left)).toContainText('kept')
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
   await expect(button).toHaveAttribute('aria-pressed', 'true')
 
   // Dragged wider.
-  await expect(splitter).toHaveAttribute('aria-valuenow', '25')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
   const box = (await splitter.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 5 })
   await page.mouse.up()
-  await expect(splitter).not.toHaveAttribute('aria-valuenow', '25')
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', '28')
   const size = (await splitter.getAttribute('aria-valuenow'))!
   const width = (await left.boundingBox())!.width
 
   // A reload: shown again, at that size.
   await page.reload()
-  await expect(shownIn(left)).toContainText('kept')
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
   await expect(splitter).toHaveAttribute('aria-valuenow', size)
   await expect.poll(async () => Math.round((await left.boundingBox())!.width)).toBe(Math.round(width))
 
   // Hidden, then a reload: it stays hidden, and the program is still in it.
-  await left.getByRole('button', { name: 'Hide the left panel' }).click()
+  await button.click()
   await expect(left).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('main', { name: 't1' })).toBeVisible()
@@ -465,33 +502,38 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   await expect(button).toHaveAccessibleDescription(/kept running in it/)
   await expect(left).toHaveCount(0)
   await button.click()
-  await expect(shownIn(left)).toContainText('kept')
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
   await expect(splitter).toHaveAttribute('aria-valuenow', size)
 })
 
 test('after a daemon restart the program is still on the left and the panel shows it', async ({ page }) => {
   const kept = await shell('kept')
+  const two = await shell('two')
   await dock(kept, 'left')
+  await dock(two, 'left')
   await open(page)
   const left = leftPanel(page)
-  await expect(shownIn(left)).toContainText('kept')
+  await showIn(page, 'left', 'two')
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
 
   await daemon.restart()
   owner = await daemon.owner()
-  expect(await docked('left')).toEqual([kept])
+  expect(await docked('left')).toEqual([kept, two])
 
   // The open page draws it again once it is back.
   await expect(page.getByText('Reconnecting to agentloft…')).toBeHidden({ timeout: 20_000 })
-  await expect(shownIn(left)).toContainText('kept')
-  await showIn(left, 'kept')
-  await expect(left.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
+  await expect(shownIn(page, 'left')).toHaveCount(2)
+  const at = left.getByRole('group', { name: 'kept' })
+  await at.locator('.xterm').click()
+  await expect(at.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
   await page.keyboard.type('echo left-$((6*7))')
   await page.keyboard.press('Enter')
   await expect(left).toContainText('left-42')
 
   // A page opened now shows it too.
   await page.goto(`${daemon.url}/p/${project}/t/${first}`)
-  await expect(shownIn(left)).toContainText('kept')
+  await expect(left.getByRole('group', { name: 'kept' })).toBeVisible()
   await expect(row(page).getByRole('tab', { name: 'kept' })).toHaveCount(0)
 })
 
@@ -499,12 +541,14 @@ test('the left, right and bottom panels at once do not overlap each other or the
   await dock(await shell('on-left'), 'left')
   await dock(await shell('on-right'), 'right')
   await dock(await shell('below'), 'bottom')
+  // None makes room for the centre: all of them are beside it, however wide.
+  await ownSettings(page.context(), { panelsMakeRoom: false })
   const { bottom } = await open(page)
   const left = leftPanel(page)
   const right = page.getByRole('complementary', { name: 'Right panel' })
   const centre = page.getByRole('main', { name: 't1' })
   for (const [panel, name] of [[left, 'on-left'], [right, 'on-right'], [bottom, 'below']] as const)
-    await expect(shownIn(panel)).toContainText(name)
+    await expect(panel.getByRole('group', { name })).toBeVisible()
 
   const boxes = async () => {
     const [l, c, r, b] = await Promise.all([left, centre, right, bottom].map(async (x) => (await x.boundingBox())!))
@@ -521,10 +565,17 @@ test('the left, right and bottom panels at once do not overlap each other or the
     expect(b.x).toBeGreaterThanOrEqual(l.x + l.width)
     expect(l.y + l.height).toBeGreaterThanOrEqual(b.y + b.height - 1)
     expect(b.x + b.width).toBeGreaterThanOrEqual(r.x + r.width)
+    // Each strip lies along its panel's outer edge, over nothing.
+    const [ls, rs, bs] = await Promise.all((['left', 'right', 'bottom'] as const).map(async (x) => (await strip(page, x).boundingBox())!))
+    expect(ls!.x + ls!.width).toBeLessThanOrEqual(l.x)
+    expect(rs!.x).toBeGreaterThanOrEqual(r.x + r.width)
+    expect(rs!.y + rs!.height).toBeLessThanOrEqual(b.y)
+    expect(bs!.y).toBeGreaterThanOrEqual(b.y + b.height)
+    expect(bs!.x).toBeGreaterThanOrEqual(l.x + l.width)
     // Everything inside the window.
     const vp = page.viewportSize()!
-    expect(b.y + b.height).toBeLessThanOrEqual(vp.height)
-    expect(r.x + r.width).toBeLessThanOrEqual(vp.width)
+    expect(bs!.y + bs!.height).toBeLessThanOrEqual(vp.height)
+    expect(rs!.x + rs!.width).toBeLessThanOrEqual(vp.width)
   }
   await check()
 
@@ -532,15 +583,15 @@ test('the left, right and bottom panels at once do not overlap each other or the
   const leftSplitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await leftSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
-  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '45')
+  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '48')
   const rightSplitter = page.getByRole('separator', { name: 'Resize the right panel' })
   await rightSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
-  await expect(rightSplitter).toHaveAttribute('aria-valuenow', '55')
+  await expect(rightSplitter).toHaveAttribute('aria-valuenow', '52')
   await check()
 })
 
-test('a panel names one thing and lists all of it, however many and however narrow', async ({ page }) => {
+test('a strip with many things: one stop for Tab, the arrows along it, and nothing leaves the window', async ({ page }) => {
   const ids: number[] = []
   for (let i = 1; i <= 9; i++) {
     ids.push(await shell(`a rather long name ${i}`))
@@ -548,49 +599,54 @@ test('a panel names one thing and lists all of it, however many and however narr
   }
   await open(page)
   const right = page.getByRole('complementary', { name: 'Right panel' })
-  const name = shownIn(right)
-  await expect(name).toContainText('1 of 9')
-  await expect(right.getByRole('tab')).toHaveCount(0)
+  const buttons = strip(page, 'right').getByRole('button')
+  await expect(buttons).toHaveCount(9)
+  await expect(shownIn(page, 'right')).toHaveAccessibleName('a rather long name 1')
 
-  // The keys: Enter opens it on the first row, Esc gives the focus back; a pick shows it and it gets the keys.
-  await name.focus()
+  // The arrows go along the strip and round its end; Tab leaves it, and comes back to the same button.
+  await buttons.first().focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(buttons.nth(1)).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(buttons.last()).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(strip(page, 'right').locator(':focus')).toHaveCount(0)
+  await page.keyboard.press('Shift+Tab')
+  await expect(buttons.last()).toBeFocused()
+
+  // Enter shows one beside what is there, and its terminal gets the keys.
+  await buttons.nth(6).focus()
   await page.keyboard.press('Enter')
-  await expect(right.getByRole('menuitemradio').first()).toBeFocused()
-  await expect(right.getByRole('menuitemradio')).toHaveCount(9)
-  const shots = process.env.ROOM_SHOTS
-  await expect(right.locator('.rx').last()).toHaveCSS('opacity', '1')
-  if (shots) await page.waitForTimeout(300)
-  if (shots) await page.screenshot({ path: `${shots}/list.png` })
-  await page.keyboard.press('Escape')
-  await expect(name).toBeFocused()
-  await expect(right.getByRole('menuitemradio')).toHaveCount(0)
-  await showIn(right, /name 7/)
-  await expect(name).toContainText('7 of 9')
-  await expect(right.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  const seven = right.getByRole('group', { name: 'a rather long name 7' })
+  await expect(seven.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
   await page.keyboard.type('echo seven-$((6*7))')
   await page.keyboard.press('Enter')
-  await expect(right).toContainText('seven-42')
+  await expect(seven).toContainText('seven-42')
 
-  // A row's ✕ closes that one alone, and the one on show stays.
-  await closeIn(right, 'a rather long name 2')
+  // Delete closes the one it is pressed on alone; what is on show stays.
+  await buttons.nth(1).focus()
+  await page.keyboard.press('Delete')
   await expect.poll(() => docked('right')).toEqual(ids.filter((_, i) => i !== 1))
-  await expect(name).toContainText('name 7')
-  await expect(name).toContainText('6 of 8')
-  await expect(right.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  await expect(shownIn(page, 'right')).toHaveCount(2)
+  await expect(seven).toBeVisible()
 
-  // At its narrowest the name gives way, and nothing leaves the panel.
+  // At the panel's narrowest a name gives way to its menu, and nothing leaves the panel.
   const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
   await splitter.focus()
   for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '90')
+  await expect.poll(async () => Number(await splitter.getAttribute('aria-valuenow'))).toBeGreaterThan(80)
   const box = (await right.boundingBox())!
-  const hide = right.getByRole('button', { name: 'Hide the right panel' })
-  const arrow = (await name.locator('svg').last().boundingBox())!
-  expect(arrow.x + arrow.width).toBeLessThanOrEqual((await hide.boundingBox())!.x)
-  for (const b of [name, hide]) {
-    const at = (await b.boundingBox())!
-    expect(at.x).toBeGreaterThanOrEqual(box.x)
-    expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width)
-  }
-  if (shots) await page.screenshot({ path: `${shots}/narrow.png` })
+  const more = (await right.getByRole('button', { name: 'a rather long name 7: more' }).boundingBox())!
+  const title = (await seven.getByRole('heading').boundingBox())!
+  expect(title.x).toBeGreaterThanOrEqual(box.x)
+  expect(title.x + title.width).toBeLessThanOrEqual(more.x)
+  expect(more.x + more.width).toBeLessThanOrEqual(box.x + box.width)
+
+  // In a low window the strip scrolls, and the arrows bring the last one into view.
+  await page.setViewportSize({ width: 1280, height: 320 })
+  await buttons.first().focus()
+  await page.keyboard.press('End')
+  await expect(buttons.last()).toBeFocused()
+  await expect(buttons.last()).toBeInViewport({ ratio: 1 })
 })

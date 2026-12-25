@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WinContext, type Win } from '../context.ts'
 import type { Actions } from './actions.ts'
 import { Frame } from './Frame.tsx'
+import { NO_PANEL_STATE } from './panelStore.ts'
 
 afterEach(cleanup)
 
@@ -37,7 +38,8 @@ function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
     rooms: new Map(),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
     guest: false,
-    panels: { left: false, bottom: true, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions,
     ask: () => {},
     notice: () => {},

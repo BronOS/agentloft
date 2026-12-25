@@ -136,13 +136,10 @@ dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
 
 /* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack. */
 @media (max-width: 760px) {
-  /* The rows are frame.css's: the shown tab keeps half the height, the panels share the rest. */
-  .window { grid-template-columns: minmax(0, 1fr) !important; }
   .titlerow { padding-left: 6px; }
   .tabline { padding-left: 4px; }
   .proj .name { display: none; }
   .wide-only { display: none !important; }
-  .centre { margin: 0 6px 6px !important; }
   .split[data-axis] { flex-direction: column; }
   .split .sep { display: none; }
 }

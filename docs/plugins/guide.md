@@ -285,7 +285,7 @@ await view.setSendTo(null) // no default: the button goes
   picker instead.
 - `sendTo` may carry `typed`, the line the button's direct press types after the text (`{ terminal, typed }`, at
   most 100 characters, else the rules of `sendToAgent`'s `typed`, checked when you set it). The window shows it whole
-  beside the button, and a press types exactly that line, or none without it: an `onSendText` answer on a press may
+  in a row under the header, and a press types exactly that line, or none without it: an `onSendText` answer on a press may
   repeat it but not change it (another line fails the press). Change it with `setSendTo`; a press of a line that
   changed after the window showed it is refused and sends nothing.
 - A send from a view in an overlay that its agent takes at once (the agent waiting, no draft of the person's) closes

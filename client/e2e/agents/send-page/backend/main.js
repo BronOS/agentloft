@@ -10,7 +10,7 @@ export default definePlugin({
       await ctx.views.open({ view: 'page', host: 'overlay', key: 'over', focus: 'take', ...(from.client ? { client: from.client } : {}) })
     })
     ctx.actions.on('mail', async (_target, from) => {
-      await ctx.views.open({ view: 'page', host: 'overlay', key: 'mail', focus: 'take', sendTo: { newTab: { agent: 'qa' } }, ...(from.client ? { client: from.client } : {}) })
+      await ctx.views.open({ view: 'page', host: 'overlay', key: 'mail', focus: 'take', sendTo: { newTab: { agent: 'qa' }, typed: 'Please answer this mail.' }, ...(from.client ? { client: from.client } : {}) })
     })
     ctx.actions.on('follow', async (_target, from) => {
       // The newest QA agent, and a page of its own: a test's earlier page follows the agent it was opened for.

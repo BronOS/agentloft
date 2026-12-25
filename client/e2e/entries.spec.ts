@@ -4,6 +4,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
+import { inStrip } from './goals/layout-helpers.ts'
 import { BUNDLED_ROOTS, approveBundled } from './goals/agent-helpers.ts'
 import { keyLog } from './keylog.ts'
 import { ownSettings, signIn } from './pages.ts'
@@ -98,14 +99,19 @@ test('a left panel entry’s key shows its program there, with the keys', async 
   await expect(left).toContainText('west-here')
   await page.keyboard.press('Control+Alt+KeyH')
   await expect(left).toContainText('west2-here')
-  // Pressed again with another program on show there: its own is picked, and what is typed at once reaches it, every
-  // key (its view is the panel's one view, shown anew: the keys never leave it).
+  // Pressed again while only the other one is on show there: its own is shown again, and what is typed at once reaches it,
+  // every key (the other one's view has the focus until this one's is drawn).
+  const west = left.getByRole('group', { name: 'west', exact: true })
+  await inStrip(page, 'left', /^west$/).click()
+  await expect(west).toHaveCount(0)
+  await left.locator('.xterm').click()
   await page.keyboard.press('Control+Alt+KeyP')
-  await expect(left.locator('.ppick .nm')).toHaveText('west')
+  await expect(west).toBeVisible()
   await page.keyboard.type('typed-west')
   await page.keyboard.press('Enter')
-  await expect(left.locator('.xterm-rows')).toContainText('typed-west')
-  await expect(left.locator('textarea.xterm-helper-textarea')).toBeFocused()
+  await expect(west.locator('.xterm-rows')).toContainText('typed-west')
+  await expect(west.locator('textarea.xterm-helper-textarea')).toBeFocused()
+  await expect(left.getByRole('group', { name: 'west2' })).not.toContainText('typed-west')
   await expect(page.getByRole('main')).not.toContainText('typed-west')
 })
 

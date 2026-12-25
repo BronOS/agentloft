@@ -6,7 +6,7 @@
 import { keyOf, pagesOf, panes, placements, roomsOf } from '@agentloft/sdk/layout.ts'
 import type { Docked, Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, Overlay, PagePlace, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
-import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { useApp, useHere, useWin } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, Status } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
@@ -251,7 +251,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
       )}
       <hr />
       {DOCKS.map((where) => (
-        <MenuItem key={where} onSelect={() => void dock(w, terminal, where)}>
+        <MenuItem key={where} onSelect={() => void actions.dock(`t${terminal}`, where)}>
           <Icon name={DOCK_ICON[where]} />
           <span className="al-lbl">Move to the {where} panel</span>
         </MenuItem>
@@ -272,10 +272,6 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
       </MenuItem>
     </>
   )
-}
-
-export async function dock(w: Win, terminal: number, where: Zone) {
-  if ((await w.actions.move({ kind: 'terminal', terminal }, { kind: 'dock', where })) !== null) w.actions.panel(where, true)
 }
 
 /** A group's or split's own items: in its ▾ list, and after its member's items in its tab's menu. */
@@ -387,14 +383,7 @@ export function ViewItems({ placement }: { placement: number }): ReactNode {
   return (
     <>
       {moves.map((m) => (
-        <MenuItem
-          key={m.label}
-          onSelect={() =>
-            void actions.move(me, m.to).then((rev) => {
-              if (rev !== null && m.to.kind === 'dock') actions.panel(m.to.where, true)
-            })
-          }
-        >
+        <MenuItem key={m.label} onSelect={() => void (m.to.kind === 'dock' ? actions.dock(`v${placement}`, m.to.where) : actions.move(me, m.to))}>
           <Icon name={m.icon} />
           <span className="al-lbl">{m.label}</span>
         </MenuItem>

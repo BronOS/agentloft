@@ -65,7 +65,10 @@ export function Dialog({
       aria-labelledby={titleId}
       {...{ closedby: 'any' }}
       style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}
-      onClose={onClose}
+      // The event comes a moment after the dialog closed: one opened again meanwhile stays.
+      onClose={(e) => {
+        if (!e.currentTarget.open) onClose()
+      }}
     >
       {open ? (
         <>

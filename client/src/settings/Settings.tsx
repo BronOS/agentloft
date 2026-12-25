@@ -48,7 +48,7 @@ export const CLIENT_PAGES: SettingsPage[] = [
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'Close button'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'Panels make room for the agent', 'The agent’s least width', 'The agent’s least height', 'Close button'],
   },
   {
     id: 'keyboard',

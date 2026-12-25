@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadHidden, loadRestore, saveHidden, saveRestore, sizesFor, untold, type KeyStore } from './sizes.ts'
+import { loadPanels, loadRestore, savePanels, saveRestore, sizesFor, untold, type KeyStore } from './sizes.ts'
 
 /** A browser's storage, as far as the window uses it. */
 function memory(): KeyStore & { keys(): string[] } {
@@ -75,29 +75,30 @@ describe('the view this device last saw', () => {
   })
 })
 
-describe('hidden panels', () => {
-  it('are kept per project, beside the sizes', () => {
-    const store = memory()
-    sizesFor('p1', store).set('bottom', 0.7)
-    saveHidden('p1', 'bottom', true, store)
-    expect(loadHidden('p1', store)).toEqual(['bottom'])
-    expect(loadHidden('p2', store)).toEqual([])
-    saveHidden('p1', 'bottom', false, store)
-    expect(loadHidden('p1', store)).toEqual([])
-    expect(sizesFor('p1', store).get('bottom', 0.5)).toBe(0.7)
-  })
-})
+describe('what the panels showed', () => {
+  const shown = { hidden: ['bottom'], pinned: ['right'], on: { right: ['w1', 't2'] }, shares: { w1: 0.25, t2: 0.75 } }
 
-describe('the left panel', () => {
-  it('keeps its size and its hide per project, apart from the other panels', () => {
+  it('is kept per project, beside the sizes', () => {
     const store = memory()
     sizesFor('p1', store).set('left', 0.3)
-    saveHidden('p1', 'left', true, store)
+    savePanels('p1', shown, store)
+    expect(loadPanels('p1', store)).toEqual(shown)
+    expect(loadPanels('p2', store)).toEqual({ hidden: [], pinned: [], on: {}, shares: {} })
     expect(sizesFor('p1', store).get('left', 0.25)).toBe(0.3)
     expect(sizesFor('p1', store).get('right', 0.75)).toBe(0.75)
-    expect(sizesFor('p2', store).get('left', 0.25)).toBe(0.25)
-    expect(loadHidden('p1', store)).toEqual(['left'])
-    expect(loadHidden('p2', store)).toEqual([])
+  })
+
+  it('what an earlier version stored still loads: its sizes and hidden panels', () => {
+    const store = memory()
+    store.setItem('agentloft.window.p1', JSON.stringify({ sizes: { bottom: 0.7 }, told: [3], hidden: ['bottom'] }))
+    expect(loadPanels('p1', store)).toEqual({ hidden: ['bottom'], pinned: [], on: {}, shares: {} })
+    expect(sizesFor('p1', store).get('bottom', 0.5)).toBe(0.7)
+  })
+
+  it('a stored value of another shape is left out, and the rest loads', () => {
+    const store = memory()
+    store.setItem('agentloft.window.p1', JSON.stringify({ hidden: ['left', 4], pinned: [1, 'left'], on: { left: ['t1', 2, null], right: 'w3' }, shares: { t1: 0.5, t2: 0, t3: 'x', t4: 7 } }))
+    expect(loadPanels('p1', store)).toEqual({ hidden: ['left'], pinned: ['left'], on: { left: ['t1'] }, shares: { t1: 0.5 } })
   })
 })
 
