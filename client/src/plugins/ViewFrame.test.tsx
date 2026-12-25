@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
 
 afterEach(cleanup)
@@ -79,6 +79,23 @@ describe('a view frame', () => {
     // The theme comes in the address, so the page draws its first frame in it.
     expect(f.getAttribute('src')).toBe('http://localhost:7433/v/tK/reviewer@0.8.0/index.html#al=n0.hearth.dark')
     expect(v.container.querySelector('[data-view-state]')!.getAttribute('data-view-state')).toBe('loading')
+  })
+
+  it('a page that never says it is ready is said to have not loaded, until it does', async () => {
+    vi.useFakeTimers()
+    try {
+      const v = await mount()
+      expect(screen.getByText('Starting Reviewer…')).toBeTruthy()
+      await act(async () => void vi.advanceTimersByTime(LOAD_MS))
+      expect(screen.getByText('Reviewer’s page did not load')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+      // A slow page still comes up.
+      const port = await handshake(v.iframe()!)
+      expect(screen.queryByText('Reviewer’s page did not load')).toBeNull()
+      port.close()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a backend that restarts is down, then up, for the page: what view.js turns into onReconnect', async () => {

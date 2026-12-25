@@ -73,6 +73,9 @@ export interface ViewFrameProps {
   escWait?: number
 }
 
+/** How long a page may take to say it is ready before the window says that it did not load. */
+export const LOAD_MS = 10_000
+
 /** The page's address: the daemon's, with this window's fragment (`#al=<nonce>.<theme>.<scheme>`) in place of any it
  * came with. The page reads the fragment whole, and this window's look is the one it is drawn in. */
 export function pageSrc(url: string, nonce: string, theme: { name: string; scheme: string }): string {
@@ -94,6 +97,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const [src, setSrc] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [left, setLeft] = useState(false)
+  // The page has had its address for a while and said nothing: it did not load, or it failed as it started.
+  const [silent, setSilent] = useState(false)
   // The page took the keyboard without the person's click, and the window took it back. Once may be a page focusing
   // its own field as it loads; twice, it is unloaded until the person shows it again.
   const [paused, setPaused] = useState(false)
@@ -267,6 +272,12 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     return () => props.current.handle?.(null)
   }, [])
 
+  useEffect(() => {
+    if (src === null || ready) return
+    const t = setTimeout(() => setSilent(true), LOAD_MS)
+    return () => clearTimeout(t)
+  }, [src, ready])
+
   // Changes reach a ready page on its port.
   const { kind, side, width, height } = p.host
   useEffect(() => {
@@ -331,7 +342,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     )
   return (
     <div className="vbody" data-view-state={state}>
-      {state === 'loading' ? (
+      {state === 'loading' && silent ? (
+        <div className="vstrip">
+          <Notice tone="error" title={`${p.pluginName}’s page did not load`} actions={[{ label: 'Try again', primary: true, onClick: p.reload }]}>
+            {`The plugin runs, but its page has not answered.${p.guest ? '' : ' Its log, in Settings › Plugins, may say why.'}`}
+          </Notice>
+        </div>
+      ) : state === 'loading' ? (
         <output className="vload">{`Starting ${p.pluginName}…`}</output>
       ) : null}
       {state === 'restarting' ? (

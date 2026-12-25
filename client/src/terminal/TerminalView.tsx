@@ -254,6 +254,8 @@ export function TerminalView({
       const m = xterm.measure()
       if (m) {
         last = m
+        // What sits over the terminal keeps clear of its last lines by this (the plugins' buttons).
+        pane.closest<HTMLElement>('.cpane')?.style.setProperty('--term-row', `${(pane.clientHeight / m.rows).toFixed(2)}px`)
         if (activeRef.current) Object.assign(viewportHint, m)
       }
       return m

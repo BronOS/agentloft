@@ -127,6 +127,24 @@ export function guardGuest(wc: Guest, outside: (url: string) => void, now: () =>
   })
 }
 
+type Keys = Pick<WebContents, 'on'>
+
+/** Tells the window of Ctrl+Tab pressed inside a page, which otherwise keeps every key: the switcher opens and takes the
+ * keys. Ctrl may be let go before it has them, so that is told too. */
+export function passSwitchKey(page: Keys, tell: (what: 'nextTab' | 'previousTab' | 'up') => void): void {
+  let held = false
+  page.on('before-input-event', (e, k) => {
+    if (k.type === 'keyDown' && k.key === 'Tab' && k.control && !k.alt && !k.meta) {
+      e.preventDefault()
+      held = true
+      tell(k.shift ? 'previousTab' : 'nextTab')
+    } else if (k.key === 'Control') {
+      if (held && k.type === 'keyUp') tell('up')
+      held = false
+    }
+  })
+}
+
 /** Whether a page's request may go out: never to agentloft itself, nor to this machine's files past the daemon. */
 export function guestRequestAllowed(url: string, daemonPort: number | null): boolean {
   let u: URL

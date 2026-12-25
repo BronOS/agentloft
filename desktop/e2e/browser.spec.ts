@@ -208,3 +208,30 @@ test('a script in the window gets no other webview', async () => {
     await r.done()
   }
 })
+
+test('Ctrl+Tab pressed inside a page goes back to the tab before, and again to the page', async () => {
+  const r = await ready()
+  try {
+    await r.local.call('terminal.open', { project: r.project, launch: { kind: 'command', argv: ['sleep', '600'] }, title: 'one', cols: 80, rows: 24 })
+    await r.local.call('browser.open', { project: r.project, address: 'a.html', cwd: join(r.sb.home, 'harbor'), place: 'tab', new: true })
+    const tab = (name: string | RegExp) => r.page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name })
+    await tab('one').click()
+    await tab(/Mock|a\.html/).click()
+    await expect.poll(() => inGuest(r.app, 'document.body.innerText')).toBe('a file')
+    await expect(tab('Mock')).toHaveAttribute('aria-selected', 'true')
+    // The keys as the person presses them in the page: its own contents get them, until the list has the keyboard.
+    await r.app.evaluate(({ webContents }) => {
+      const g = webContents.getAllWebContents().find((w) => w.getType() === 'webview')!
+      g.focus()
+      g.sendInputEvent({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] })
+      g.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['control'] })
+    })
+    await expect(r.page.getByRole('listbox', { name: 'Tabs, most recent first' })).toBeFocused()
+    await r.page.keyboard.up('Control')
+    await expect(tab('one')).toHaveAttribute('aria-selected', 'true')
+    await r.page.keyboard.press('Control+Tab')
+    await expect(tab('Mock')).toHaveAttribute('aria-selected', 'true')
+  } finally {
+    await r.done()
+  }
+})

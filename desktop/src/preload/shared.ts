@@ -54,6 +54,7 @@ export const appWindow = {
   onProjectClosed: listen('agentloft:projectClosed'),
   quit: () => call('quit', navigator.userActivation.isActive),
   onCommand: listen('agentloft:command'),
+  onSwitchUp: listen('agentloft:switchUp'),
   lastPress: () => call('lastPress'),
   fullScreen: () => call('fullScreen'),
   onFullScreen: listen('agentloft:fullScreen'),

@@ -118,10 +118,10 @@ fn page_files_never_reach_the_data_folder() {
     let mut w = world();
     let t = |w: &World, id: &str| w.tickets.mint(&owner(), &pid(id));
     let (a, b) = (t(&w, "a"), t(&w, "b"));
-    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("a"))));
+    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("a"), Vec::new())));
     assert_eq!(page(&w, &a, "a@1.0.0/views/v/index.html"), None, "a package in the data folder");
     assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some(), "another package");
-    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("b/views/v/css"))));
+    w.files.never = Some(Arc::new(DataFolder::open(&w.root.path().join("b/views/v/css"), Vec::new())));
     assert_eq!(page(&w, &b, "b@1.0.0/views/v/css/app.css"), None, "the data folder inside a package");
     assert!(page(&w, &b, "b@1.0.0/views/v/index.html").is_some());
     // An installed package lives in the data folder, under its packages: served. A folder elsewhere in it is not.
@@ -129,14 +129,22 @@ fn page_files_never_reach_the_data_folder() {
     let installed = package(&agentloft_protocol::paths::plugin_dirs(&data).packages, "c");
     let c = record("c", true);
     assert!(
-        page_file(&c, &installed, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data))).is_some(),
+        page_file(&c, &installed, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data, Vec::new()))).is_some(),
         "installed"
     );
     let elsewhere = package(&agentloft_protocol::paths::plugin_dirs(&data).data, "c");
     assert!(
-        page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data))).is_none(),
+        page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data, Vec::new()))).is_none(),
         "another plugin's data"
     );
+    // One of agentloft's own, in the folder of an installed daemon's version (ADR 0051): served from the bundled root only.
+    let root = data.join("versions/1/plugins");
+    let own = package(&root, "c");
+    let open = |bundled: Vec<PathBuf>| {
+        page_file(&c, &own, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data, bundled))).is_some()
+    };
+    assert!(open(vec![root.clone()]), "bundled");
+    assert!(!open(Vec::new()), "the same folder when it is no bundled root");
 }
 
 /// r3-1: the data folder is the one held open since the start, compared by identity, not whatever its path names on
@@ -147,7 +155,7 @@ fn a_data_folder_moved_into_a_package_is_still_refused() {
     let data = w.root.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("local-token"), "secret").unwrap();
-    w.files.never = Some(Arc::new(DataFolder::open(&data)));
+    w.files.never = Some(Arc::new(DataFolder::open(&data, Vec::new())));
     let b = w.tickets.mint(&owner(), &pid("b"));
     std::fs::rename(&data, w.root.path().join("b/views/v/data")).unwrap();
     assert_eq!(page(&w, &b, "b@1.0.0/views/v/data/local-token"), None, "the data folder, by its new name");

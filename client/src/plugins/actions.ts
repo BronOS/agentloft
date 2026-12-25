@@ -28,6 +28,7 @@ export const CORE_ICON: Record<CoreIcon, IconName> = {
   search: 'search',
   trash: 'trash',
   info: 'info',
+  bubble: 'bubble',
 }
 
 /** Two targets are one when they name the same thing (an overlay's data compared as JSON). */

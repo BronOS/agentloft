@@ -2,7 +2,7 @@
 // group is named "From <plugin>"; each button carries `data-action` (`<plugin>/<action>`). Guests get none.
 
 import type { ActionPlace, ActionTarget } from '@agentloft/sdk/protocol.gen.ts'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
 import { ContextMenu, MenuItem, type MenuAt } from '../ui/menu.tsx'
@@ -52,16 +52,41 @@ function common(s: Shown) {
   }
 }
 
-/** The buttons a terminal shows while the pointer is over it (⌘. lists the same). */
+/** The buttons a terminal shows while the pointer is over it (⌘. lists the same): icons alone, their names in the
+ * tooltip. A key typed in the terminal hides them until the pointer moves. */
 export function HoverButtons({ terminal, title }: { terminal: number; title: string }): ReactNode {
   const shown = usePluginActions('terminalHover', { terminal })
   const press = usePress()
-  if (shown.length === 0) return null
+  const bar = useRef<HTMLDivElement>(null)
+  const [typing, setTyping] = useState(false)
+  const any = shown.length > 0
+  useEffect(() => {
+    const pane = bar.current?.closest<HTMLElement>('.cpane')
+    if (!any || !pane) return
+    const typed = (e: KeyboardEvent) => {
+      if (!bar.current?.contains(e.target as Node)) setTyping(true)
+    }
+    const moved = () => setTyping(false)
+    pane.addEventListener('keydown', typed, { capture: true })
+    pane.addEventListener('pointermove', moved)
+    return () => {
+      pane.removeEventListener('keydown', typed, { capture: true })
+      pane.removeEventListener('pointermove', moved)
+    }
+  }, [any])
+  if (!any) return null
   return (
-    <div className="pbtns" role="toolbar" aria-label={`Terminal actions for ${title}`}>
+    <div className="pbtns" ref={bar} data-typing={typing || undefined} role="toolbar" aria-label={`Terminal actions for ${title}`}>
       {shown.map((s) => (
-        <button key={actionHook(s)} type="button" className="pbtn" {...common(s)} onClick={() => press(s)}>
-          <Inner s={s} />
+        <button key={actionHook(s)} type="button" className="pbtn" data-icon={s.icon ? '' : undefined} aria-label={s.label} {...common(s)} onClick={() => press(s)}>
+          {s.icon ? (
+            <>
+              <Icon name={s.icon} />
+              {s.badge ? <span className="al-badge al-quiet">{s.badge}</span> : null}
+            </>
+          ) : (
+            <Inner s={s} />
+          )}
         </button>
       ))}
     </div>

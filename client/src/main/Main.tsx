@@ -355,14 +355,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault()
         openSwitcher({ ask: askDialog }, e.shiftKey)
       }
     }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
+    // Before the terminal, which takes every key it sees.
+    addEventListener('keydown', onKey, { capture: true })
+    return () => removeEventListener('keydown', onKey, { capture: true })
   })
 
   useEffect(() => {

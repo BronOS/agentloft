@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -248,7 +248,17 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   }
   // Always test knobs: programs are found on the test PATH (never the login shell's), and no bundled plugin shows up
   // unasked.
-  const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...opts.plugins })]
+  // agentloft's own plugins are where an installed daemon has them: in its version's folder, inside the data folder.
+  const plugins = { ...opts.plugins }
+  if (plugins.bundledRoots) {
+    plugins.bundledRoots = plugins.bundledRoots.map((from, i) => {
+      const to = join(dataDir, 'versions', 'test', `plugins${i || ''}`)
+      rmSync(to, { recursive: true, force: true })
+      cpSync(from, to, { recursive: true })
+      return to
+    })
+  }
+  const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...plugins })]
   let { child, port } = await launch(env, 0, extra)
   const url = `http://localhost:${port}`
   const clients: Client[] = []

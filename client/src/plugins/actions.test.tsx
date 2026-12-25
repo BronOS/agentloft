@@ -131,6 +131,22 @@ describe('the plugins’ buttons in core’s places', () => {
     expect(calls).toContainEqual({ method: 'action.press', params: { project: 'p1', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } } })
   })
 
+  it('the hover corner is icons alone, gone while the person types until the pointer moves', () => {
+    inWindow(
+      <div className="cpane" data-testid="pane">
+        <textarea />
+        <HoverButtons terminal={3} title="server" />
+      </div>,
+      { actions: [review] },
+    )
+    const bar = screen.getByRole('toolbar')
+    expect(within(bar).getByRole('button', { name: 'Review' }).textContent).toBe('')
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'a' })
+    expect(bar.dataset.typing).toBe('true')
+    fireEvent.pointerMove(screen.getByTestId('pane'))
+    expect(bar.dataset.typing).toBeUndefined()
+  })
+
   it('a terminal no plugin adds to draws no corner', () => {
     inWindow(<HoverButtons terminal={4} title="t4" />, { actions: [review] })
     expect(screen.queryByRole('toolbar')).toBeNull()

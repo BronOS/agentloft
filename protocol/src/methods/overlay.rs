@@ -22,6 +22,7 @@ pub enum CoreIcon {
     Search,
     Trash,
     Info,
+    Bubble,
 }
 
 /// One button in a frame's header. Its label is drawn as text, cleaned of control, bidi and zero-width characters.

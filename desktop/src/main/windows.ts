@@ -10,9 +10,9 @@ import type { AppPage } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
+import { EVENTS, FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 import { partition, webOrigin } from './daemons.ts'
-import { guestRequestAllowed, isWeb, lockGuest } from './pages.ts'
+import { guestRequestAllowed, isWeb, lockGuest, passSwitchKey } from './pages.ts'
 import { watchPresses } from './presses.ts'
 
 /** `terminal`: the project's tab it opens on. `remote`: the origin of another computer's daemon, whose window it is
@@ -314,7 +314,14 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
     },
   })
   guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false)
-  w.webContents.on('did-attach-webview', (_e, guest) => watchPresses(guest, () => w.getContentBounds(), Date.now, w.webContents))
+  w.webContents.on('did-attach-webview', (_e, guest) => {
+    watchPresses(guest, () => w.getContentBounds(), Date.now, w.webContents)
+    passSwitchKey(guest, (what) => {
+      if (what === 'up') return w.webContents.send(EVENTS.switchUp)
+      w.webContents.focus()
+      w.webContents.send(EVENTS.command, what)
+    })
+  })
   watchPresses(w.webContents, () => w.getContentBounds())
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)

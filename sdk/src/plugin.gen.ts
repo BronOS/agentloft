@@ -23,7 +23,7 @@ export type Zone = "left" | "right" | "bottom";
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble";
 
 export type RoomPause = "person" | "limit" | "restart";
 
