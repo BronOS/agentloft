@@ -22,6 +22,15 @@ describe('a window’s panels at its start', () => {
     expect(shows(started({ right: ['a', 'b'] }, memory(), 'b'), 'right')).toEqual(['b'])
   })
 
+  it('opened on one that was not shown last time: it shows, beside the others at a side', () => {
+    const store = memory()
+    const p = started({ right: ['a', 'b'], bottom: ['x', 'y'] }, store)
+    expect([shows(p, 'right'), shows(p, 'bottom')]).toEqual([['a'], ['x']])
+    p.show('x')
+    expect(shows(started({ right: ['a', 'b'], bottom: ['x', 'y'] }, store, 'y'), 'bottom')).toEqual(['y'])
+    expect(shows(started({ right: ['a', 'b'], bottom: ['x', 'y'] }, store, 'b'), 'right')).toEqual(['a', 'b'])
+  })
+
   it('come back as they were: what each showed, hidden or not', () => {
     const store = memory()
     const p = started({ right: ['a', 'b', 'c'], bottom: ['x', 'y'] }, store)

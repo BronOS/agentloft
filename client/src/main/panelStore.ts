@@ -183,7 +183,10 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
       const first = (s: Zone): Panel => {
         if (k.sides[s].open || !l[s].length) return settle(s, k.sides[s], l[s])
         const kept = (saved.on[s] ?? []).filter((x) => l[s].includes(x))
-        return { open: !saved.hidden.includes(s), on: kept.length ? kept : [o.focused !== null && l[s].includes(o.focused) ? o.focused : l[s][0]!], keys: l[s] }
+        const was: Panel = { open: true, on: kept, keys: l[s] }
+        // The window's address names what it was opened for: that shows too, whatever was shown here last time.
+        const on = o.focused !== null && l[s].includes(o.focused) && !kept.includes(o.focused) ? show(s, was, o.focused).panel.on : kept
+        return { open: !saved.hidden.includes(s), on: on.length ? on : [l[s][0]!], keys: l[s] }
       }
       return placed({ ...k, lists, rev, moves, decided: true, sides: { left: first('left'), bottom: first('bottom'), right: first('right') } })
     }

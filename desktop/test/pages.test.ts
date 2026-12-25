@@ -65,6 +65,12 @@ test('new windows go to the system’s browser, on a click only', () => {
   now = 5000
   assert.deepEqual(opener!({ url: 'https://example.com/' }), { action: 'deny' })
   assert.deepEqual(out, [])
+  // Ctrl+Tab goes to the window, and a modifier alone does nothing: neither is the person's act in the page.
+  const key = (k: string, control = false) => on.get('before-input-event')!({} as never, { type: 'keyDown', key: k, control, alt: false, meta: false } as never)
+  key('Control', true)
+  key('Tab', true)
+  opener!({ url: 'https://example.com/' })
+  assert.deepEqual(out, [])
   on.get('before-mouse-event')!({} as never, { type: 'mouseDown' } as never)
   assert.deepEqual(opener!({ url: 'https://example.com/' }), { action: 'deny' })
   opener!({ url: 'file:///etc/passwd' })

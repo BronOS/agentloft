@@ -85,6 +85,11 @@ export function mayGo(from: string, to: string, person: boolean, files: Readonly
   return person || at === originOf(to) || !(isFilePage(from) || (at !== null && files.has(at)))
 }
 
+/** Keys that do nothing in a page by themselves. */
+const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta'])
+/** Ctrl+Tab is the window's, never an act in the page. */
+const switches = (k: { key: string; control: boolean; alt: boolean; meta: boolean }) => k.key === 'Tab' && k.control && !k.alt && !k.meta
+
 type Guest = Pick<WebContents, 'on' | 'setWindowOpenHandler' | 'getURL' | 'stop'>
 
 /** Keeps a page to what it may do. `outside` opens a link in the system's browser. */
@@ -101,7 +106,7 @@ export function guardGuest(wc: Guest, outside: (url: string) => void, now: () =>
     if (m.type === 'mouseDown') act()
   })
   wc.on('before-input-event', (_e, k) => {
-    if (k.type === 'keyDown') act()
+    if (k.type === 'keyDown' && !MODIFIERS.has(k.key) && !switches(k)) act()
   })
   const leave = (url: string) => {
     const target = person() ? linkTarget(url) : null
@@ -134,7 +139,7 @@ type Keys = Pick<WebContents, 'on'>
 export function passSwitchKey(page: Keys, tell: (what: 'nextTab' | 'previousTab' | 'up') => void): void {
   let held = false
   page.on('before-input-event', (e, k) => {
-    if (k.type === 'keyDown' && k.key === 'Tab' && k.control && !k.alt && !k.meta) {
+    if (k.type === 'keyDown' && switches(k)) {
       e.preventDefault()
       held = true
       tell(k.shift ? 'previousTab' : 'nextTab')
