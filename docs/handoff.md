@@ -1,6 +1,20 @@
-# Handoff: what is next (2026-12-24, Step 3.6 built)
+# Handoff: what is next (2026-12-25, 0.2.0 released)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
+
+## 0.2.0, released on 2026-12-25
+
+The owner tried Steps 3.5 and 3.6 on the Mac in the installed app; what he found is in 0.2.0, on GitHub and Homebrew:
+panels with icon strips (ADR 0053) that make room for the agent (ADR 0054), Ctrl+Tab over every tab, and the Latest
+reply fixes (ADR 0040, amended).
+
+Left, by hand, after he upgrades: the Latest reply button's height above the real Claude's prompt, Latest reply on a
+real answer, and ending a room.
+
+The suites at the release, on GitHub (`ci`) and on the Mac. No GitHub run was wholly green:
+- browser e2e: Linux 601 passed, 1 failed (`close.spec.ts:128`, then 12 of 12 on the Mac); the Mac run was cut at 25
+  minutes with 543 passed, 1 failed (goal 29, "a click on a member", WebKit) and the rest of the 621 not run;
+- the timing tests that fail on GitHub's machines are in `docs/backlog/timing-tests-fail-on-github.md`.
 
 ## Where things stand
 
@@ -75,9 +89,9 @@ Backlog items filed in Step 3.4:
 ## Step 3.5, the Browser and rooms: merged on 2026-12-23
 
 Built without a team and tried by the owner on Linux; the reports are `docs/spikes/step-3.5-browser.md` and
-`docs/spikes/step-3.5-rooms.md`. Merged on Linux's checks alone, by the owner's choice: nothing of it has run on a Mac
-yet. Left, when the owner is next at the Mac:
-1. the suites there, and a page and a room in Safari and the desktop app; what fails is fixed there;
+`docs/spikes/step-3.5-rooms.md`. The owner has since tried a page and a room in
+the Mac's desktop app. Left:
+1. a page and a room in Safari;
 2. `scripts/check-agent-clis --only codex` by hand, on the Mac and on Linux: whether a real Codex runs `aloft room`
    without asking (ADR 0045).
 
@@ -93,7 +107,7 @@ phone, a second computer, a tunnel.
 
 - Connecting over SSH is built (ADR 0049, report `docs/spikes/step-3.6-ssh.md`, with what is not checked yet).
 - Installing and updating agentloft on a Linux server from the app is built (ADR 0051, report
-  `docs/spikes/step-3.6-install.md`). No release is published yet: until one is, the app has only the packages built here.
+  `docs/spikes/step-3.6-install.md`).
 - `the-app-s-own-installers.md` (dmg, deb or AppImage, and updates) and `install-on-a-mac-over-ssh.md`.
 - `secrets-keychain-backend-and-migrate.md`.
 - The Browser's proxy for ports, and sharing a page with a guest (ADR 0041).
