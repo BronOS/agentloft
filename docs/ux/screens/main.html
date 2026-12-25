@@ -200,7 +200,7 @@ body.resizing { user-select: none; }
 body.resizing.h { cursor: col-resize; } body.resizing.v { cursor: row-resize; }
 
 /* Terminal buttons: shown while the pointer is over the terminal, in the corner each plugin chose. (Step 3.3) */
-.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 12px; bottom: 10px; }
+.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 24px; bottom: 80px; }
 .pane:hover .pbtns { opacity: 1; translate: 0; pointer-events: auto; }
 .pane.typing .pbtns { opacity: 0 !important; pointer-events: none !important; }
 @media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
@@ -1022,7 +1022,7 @@ function paneEl(t, tab) {
   if (t.kind === 'view') return viewPane(t, tab)
   const inSplit = isSplit(tab); const focus = inSplit && focusedLeaf(tab).id === t.id
   const agent = !['shell', 'command'].includes(t.kind)
-  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title} (⌘. lists them)` }, h('button', { class: 'pbtn', title: 'Review the diff · added by Reviewer', onclick: () => openOverlay('review') }, icon('eye'), 'Review'), h('button', { class: 'pbtn', title: 'Latest reply · added by Latest reply', onclick: () => openReply(t) }, icon('note'), 'Latest reply')) : null
+  const pb = agent ? h('div', { class: 'pbtns', role: 'toolbar', 'aria-label': `Terminal actions for ${t.title} (⌘. lists them)` }, h('button', { class: 'pbtn', title: 'Review the diff · added by Reviewer', onclick: () => openOverlay('review') }, icon('eye')), h('button', { class: 'pbtn', title: 'Latest reply · added by Latest reply', onclick: () => openReply(t) }, icon('note'))) : null
   // In a split, each pane has a frame header (D18). A lone tab needs none: the tab is its title.
   const fh = inSplit ? h('div', { class: 'fh' }, status(t.status), agentMark(t.kind), h('span', { class: 't' }, t.title), t.model ? h('span', { class: 'meta' }, t.model) : null, isoChip(t), h('span', { class: 'sp' }),
     ...(t.buttons || []).map((b) => h('button', { class: 'ob al-small', title: 'Added by the command that opened it', onclick: () => toast(`${b}: sent to ${t.title}`) }, b)),

@@ -8,7 +8,7 @@ import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Page } from '@playwright/test'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
-import { ctrlKeysEverywhere, freshProject, panelButton } from './layout-helpers.ts'
+import { ctrlKeysEverywhere, freshProject, panelButton, strip } from './layout-helpers.ts'
 import { installTestPlugins, openView, pluginDaemon, shown, signInTrusted, untilReady } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -64,4 +64,17 @@ test('a chord from a frame without the focus is ignored', async ({ page }) => {
   await v.page.getByRole('button', { name: 'Ping backend' }).click()
   await expect(shown(v.page, 'Pong')).toHaveText(/^pong \d+ for owner$/)
   await expect(bottom(page)).toHaveAttribute('aria-pressed', was ?? 'false')
+})
+
+test('Esc in a view of a panel over the centre puts the panel away, and the keys go back to the centre', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 })
+  const icon = strip(page, 'right').getByRole('button').first()
+  await expect(icon).toHaveAttribute('aria-pressed', 'false')
+  await icon.click()
+  const v = await untilReady(page, zone)
+  await v.page.getByRole('heading', { name: 'Probe panel' }).click()
+  await expect(page.locator('.panel.right.over')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.panel.right')).toHaveCount(0)
+  await expect(page.getByRole('main').getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
 })

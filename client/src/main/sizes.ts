@@ -1,5 +1,5 @@
-// What this browser remembers of a project's window: the sizes of its panels and splits, what its view last showed,
-// and the misplaced terminals it already told the person about. Kept per device (the browser's storage) and per
+// What this browser remembers of a project's window: the sizes of its panels and splits, what its view and each panel
+// last showed, and the misplaced terminals it already told the person about. Kept per device (the browser's storage) and per
 // project; nothing of it is sent. Each window reads it once at its start and then keeps its own copy, so two open
 // windows never follow each other; what the next start reads is the last one written.
 
@@ -14,7 +14,9 @@ export interface KeyStore {
 /** What a view needs to come back as it was: each group's or split's shown member, and the pane chosen. */
 export type Restore = { shown: Record<NodeId, string>; focused: number | null }
 
-type Saved = { sizes: Record<string, number>; restore?: Restore; told: number[]; hidden: string[] }
+/** `pinned`: the panels that stay beside the centre whatever the room. `on`: what each panel shows, or comes back with, the one shown longest first. `shares`: the part of its panel each
+ * thing takes beside others. Both by the things' keys (shown.ts). */
+type Saved = { sizes: Record<string, number>; restore?: Restore; told: number[]; hidden: string[]; pinned: string[]; on: Record<string, string[]>; shares: Record<string, number> }
 
 /** This browser's storage; null where there is none (or it may not be used): then nothing outlives the page. */
 export function browserStore(): KeyStore | null {
@@ -37,12 +39,15 @@ function read(store: KeyStore | null, project: ProjectId): Saved {
   } catch {
     raw = null
   }
-  const out: Saved = { sizes: {}, told: [], hidden: [] }
+  const out: Saved = { sizes: {}, told: [], hidden: [], pinned: [], on: {}, shares: {} }
   if (!isRecord(raw)) return out
   if (isRecord(raw.sizes))
     for (const [k, v] of Object.entries(raw.sizes)) if (typeof v === 'number' && v >= 0 && v <= 1) out.sizes[k] = v
   if (Array.isArray(raw.told)) out.told = raw.told.filter((t): t is number => Number.isInteger(t))
   if (Array.isArray(raw.hidden)) out.hidden = raw.hidden.filter((h): h is string => typeof h === 'string')
+  if (Array.isArray(raw.pinned)) out.pinned = raw.pinned.filter((h): h is string => typeof h === 'string')
+  if (isRecord(raw.on)) for (const [side, keys] of Object.entries(raw.on)) if (Array.isArray(keys)) out.on[side] = keys.filter((k): k is string => typeof k === 'string')
+  if (isRecord(raw.shares)) for (const [k, v] of Object.entries(raw.shares)) if (typeof v === 'number' && v > 0 && v <= 1) out.shares[k] = v
   const r = raw.restore
   if (isRecord(r) && isRecord(r.shown) && (r.focused === null || Number.isInteger(r.focused))) {
     const shown: Record<NodeId, string> = {}
@@ -87,13 +92,17 @@ export function saveRestore(project: ProjectId, r: Restore, store: KeyStore | nu
   write(store, project, (s) => ({ ...s, restore: { shown: { ...r.shown }, focused: r.focused } }))
 }
 
-/** The panels ("bottom", "right") this device's person hid; a panel with programs shows unless it is named here. */
-export function loadHidden(project: ProjectId, store: KeyStore | null = browserStore()): string[] {
-  return read(store, project).hidden
+/** What the panels showed: `hidden`, the ones ("bottom", "right") this device's person hid (one that holds something shows
+ * unless it is named here), what each shows, the parts beside each other, and the pinned ones. */
+export type SavedPanels = Pick<Saved, 'hidden' | 'pinned' | 'on' | 'shares'>
+
+export function loadPanels(project: ProjectId, store: KeyStore | null = browserStore()): SavedPanels {
+  const { hidden, pinned, on, shares } = read(store, project)
+  return { hidden, pinned, on, shares }
 }
 
-export function saveHidden(project: ProjectId, side: string, hidden: boolean, store: KeyStore | null = browserStore()): void {
-  write(store, project, (s) => ({ ...s, hidden: [...s.hidden.filter((h) => h !== side), ...(hidden ? [side] : [])] }))
+export function savePanels(project: ProjectId, p: SavedPanels, store: KeyStore | null = browserStore()): void {
+  write(store, project, (s) => ({ ...s, ...p }))
 }
 
 /**

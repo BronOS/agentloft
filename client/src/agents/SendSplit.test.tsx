@@ -2,7 +2,7 @@ import type { SendTo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SendSplit, type SplitSend } from './SendHost.tsx'
-import { SendSplitButton } from './SendSplit.tsx'
+import { isOwn, SendLine, SendSplitButton } from './SendSplit.tsx'
 
 afterEach(cleanup)
 
@@ -15,7 +15,7 @@ function rig(sendTo: SendTo, press: SplitSend['press'] = async () => {}) {
   }
   render(
     <SendSplit.Provider value={split}>
-      <SendSplitButton sendTo={sendTo} placement={7} plugin="Reply" />
+      <SendSplitButton sendTo={sendTo} placement={7} plugin="Reply" own />
     </SendSplit.Provider>,
   )
   return split
@@ -44,27 +44,29 @@ describe('the view’s Send to button', () => {
     }
     render(
       <SendSplit.Provider value={split}>
-        <SendSplitButton sendTo={{ terminal: 4 }} placement={7} plugin="Reply" />
+        <SendSplitButton sendTo={{ terminal: 4 }} placement={7} plugin="Reply" own />
       </SendSplit.Provider>,
     )
     expect(main().textContent).toContain('Send to Codex 1')
   })
 
-  it('a line declared with the default: shown whole beside the button, as text, and the press carries it', () => {
+  it('a line declared with the default: in the button’s hint for an own plugin, and the press carries it', () => {
     const line = 'These are my notes on the reply above; please address each one.'
     const s = rig({ terminal: 1, typed: line })
-    const caption = screen.getByRole('note', { name: 'The line Send to types after the text' })
-    // Whole, never cut: no ellipsis to open, nothing to click.
-    expect(caption.textContent).toBe(`Sends with: “${line}”`)
-    expect(caption.querySelector('button')).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Sends with/ })).toBeNull()
+    // This browser has no hints: the title says it all.
+    expect(main().title).toBe(`Send to webhooks retry backoff and the dead letter queue, then types: “${line}”`)
+    expect(screen.queryByRole('note')).toBeNull()
     fireEvent.click(main())
     expect(s.press).toHaveBeenCalledWith(7, 'Reply', { terminal: 1, typed: line })
   })
 
-  it('no line declared: no caption', () => {
-    rig({ terminal: 1 })
-    expect(screen.queryByRole('note', { name: 'The line Send to types after the text' })).toBeNull()
+  it('another plugin’s line is in sight, whole, as text', () => {
+    render(<SendLine line="<b>all</b> of it" />)
+    expect(screen.getByRole('note', { name: 'The line Send to types after the text' }).textContent).toContain('<b>all</b> of it')
+  })
+
+  it('only agentloft’s own ids are own', () => {
+    expect(['agentloft.reply', 'agentloftx.reply', 'dev.agentloft.reply'].map(isOwn)).toEqual([true, false, false])
   })
 
   it('names the view it sends for, so the picker can open under its ▾', () => {

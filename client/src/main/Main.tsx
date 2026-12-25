@@ -3,16 +3,18 @@
 // The guest view is the same window with less: no + menu, no menus, no panels, the project button disabled.
 
 import { appWindow } from '@agentloft/sdk/bridge.ts'
+import type { ClientSettings } from '@agentloft/sdk/client-settings.ts'
 import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
-import type { Leaf, ProjectId, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Leaf, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom } from '@agentloft/sdk/layout.ts'
+import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom } from '@agentloft/sdk/layout.ts'
 import { focusRoom } from '../rooms/RoomPane.tsx'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
+import { own, useOwn } from '../own.ts'
 import { navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -35,14 +37,21 @@ import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
-import { panelCommands, Panels, showDocked } from './Panels.tsx'
-import { loadHidden, loadRestore, saveHidden, type Restore } from './sizes.ts'
+import { panelCommands, Panels, typingIn } from './Panels.tsx'
+import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
+import { listsOf, sideOf } from './shown.ts'
+import { loadRestore, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
 import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
+const never = () => () => {}
+
 const notice = (text: string, opts?: { error?: boolean }) => toast(text, opts ?? {})
+
+/** How much of the window the centre keeps, as this client's settings say. */
+const leastOf = (s: ClientSettings) => ({ on: s.panelsMakeRoom, width: s.centreWidth, height: s.centreHeight })
 
 /** A window's view of one project's layout, and the way to hand it each new layout. */
 function viewOf(first: Layout, start: number | null, restore?: Restore): { view: ClientView; set(l: Layout): void } {
@@ -76,18 +85,20 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const { project, tab } = guest ? guestSelection(model, route.terminal, route.view, route.web) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
-  // A panel shows once the person opened it, or when it holds programs and this device did not hide it last time.
-  const [chosen, setChosen] = useState<Partial<Record<Zone, boolean>>>({})
-  const [decided, setDecided] = useState<string | null>(null)
-  const sides = (['left', 'bottom', 'right'] as const).filter((s) => layout[s].length > 0)
-  // The first layout that holds programs in a panel decides it, once per project (set while drawing, as the view is).
-  if (project && !guest && decided !== project.id && sides.length > 0) {
-    const hidden = loadHidden(project.id)
-    setDecided(project.id)
-    setChosen({ ...chosen, ...Object.fromEntries(sides.filter((s) => chosen[s] === undefined).map((s) => [s, !hidden.includes(s)])) })
-  }
-  const panels = { left: chosen.left ?? false, bottom: chosen.bottom ?? false, right: chosen.right ?? false }
   const [fresh, setFresh] = useState<number | null>(null)
+  /** The panels of each project this window showed (ADR 0053), made when first asked for. */
+  const [stores] = useState(() => new Map<string, PanelStore>())
+  const panelsOf = (id: string, focused: number | null = null): PanelStore => {
+    const had = stores.get(id)
+    if (had) return had
+    // Until it is measured (below), as large as the page, with its title and tab rows.
+    const size = { width: innerWidth, height: innerHeight, head: 76 }
+    const made = createPanelStore({ project: id, focused: focused === null ? null : `t${focused}`, size, least: leastOf(own()) })
+    stores.set(id, made)
+    return made
+  }
+  /** This project's panels, for what runs between two drawings; null for a guest. */
+  const panelStore = useRef<PanelStore | null>(null)
 
   const go = (p: string | undefined, terminal?: number) => {
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
@@ -105,6 +116,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
   const pick = (projectId: string, leaf: Leaf) => {
     cameFrom.current = null
+    // One of a panel is shown there, too.
+    const l = now.current.model.layouts[projectId]?.layout
+    if (!guest && l && sideOf(listsOf(l, new Map((now.current.model.tabs[projectId] ?? []).map((t) => [t.terminal, t]))), leafKey(leaf))) panelsOf(projectId).show(leafKey(leaf))
     if (typeof leaf === 'number') {
       go(projectId, leaf)
       focusTerminal(leaf)
@@ -133,16 +147,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     now.current = { project, model, tab, go, pick }
   })
 
-  /** Opens, hides or (without `open`) toggles a panel, and keeps the person's choice for this window. */
-  const setPanel = (which: Zone, open?: boolean) => {
-    const p = now.current.project
-    setChosen((c) => {
-      const next = open ?? !(c[which] ?? false)
-      if (p) saveHidden(p.id, which, !next)
-      return { ...c, [which]: next }
-    })
-  }
-
   /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
    * tab row, and is let go once the layout puts it anywhere else. */
   const waiting = useRef<{ terminal: number; project: string; from: number | null } | null>(null)
@@ -156,8 +160,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       focusTerminal(w.terminal)
     } else if ([...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(w.terminal))) {
       waiting.current = null
-      // Opened into a panel: the panel opens.
-      for (const side of ['left', 'bottom', 'right'] as const) if (l[side].some((i) => panes(i).includes(w.terminal))) setPanel(side, true)
+      // Opened into a panel: it is shown there.
+      if ([...l.left, ...l.right, ...l.bottom].some((i) => panes(i).includes(w.terminal))) {
+        panelStore.current?.show(`t${w.terminal}`)
+        focusTerminal(w.terminal)
+      }
     }
   }
   /** A page this window opened or moved, until the layout holds it: then it is shown there, with the keys. */
@@ -166,12 +173,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     const page = waitingPage.current
     const p = now.current.project
     if (page === null || !p) return
-    const side = (['left', 'bottom', 'right'] as const).find((z) => l[z].some((d) => pagesOf(d).includes(page)))
+    const side = [...l.left, ...l.bottom, ...l.right].some((d) => pagesOf(d).includes(page))
     if (topOfPage(l, page)) now.current.pick(p.id, { page })
-    else if (side) {
-      setPanel(side, true)
-      showDocked(`w${page}`)
-    } else if (!l.overlays.some((o) => pagesOf(o).includes(page))) return
+    else if (side) panelStore.current?.show(`w${page}`)
+    else if (!l.overlays.some((o) => pagesOf(o).includes(page))) return
     waitingPage.current = null
     // An overlay's keys are the stack's to give.
     if (topOfPage(l, page) || side) focusWebPage(page)
@@ -182,12 +187,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     const room = waitingRoom.current
     const p = now.current.project
     if (room === null || !p) return
-    const side = (['left', 'bottom', 'right'] as const).find((z) => l[z].some((d) => roomsOf(d).includes(room)))
+    const side = [...l.left, ...l.bottom, ...l.right].some((d) => roomsOf(d).includes(room))
     if (topOfRoom(l, room)) now.current.pick(p.id, { room })
-    else if (side) {
-      setPanel(side, true)
-      showDocked(`r${room}`)
-    } else if (!l.overlays.some((o) => roomsOf(o).includes(room))) return
+    else if (side) panelStore.current?.show(`r${room}`)
+    else if (!l.overlays.some((o) => roomsOf(o).includes(room))) return
     waitingRoom.current = null
     if (topOfRoom(l, room) || side) focusRoom(room)
   }
@@ -198,9 +201,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     roomPlaced(layout)
   })
 
-  // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, so a panel
-  // tab the person types in stays too, and the page's is marked. One it loads
-  // again comes to the front of its panel, but a panel the person hid stays hidden.
+  // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, and so
+  // does what the person types in: the new one is marked then. A page loaded again shows too, but a panel the person hid
+  // stays hidden.
   const known = useRef<{ project: string | undefined; loads: ReadonlyMap<number, number>; rooms: ReadonlySet<string> }>({ project: undefined, loads: new Map(), rooms: new Set() })
   useEffect(() => {
     const was = known.current
@@ -211,15 +214,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         loads.set(page, at)
         if (guest || was.project !== project?.id) continue
         const before = was.loads.get(page)
-        if (before === undefined) setPanel(side, true)
-        if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) showDocked(`w${page}`, true)
+        if (before === undefined || (before !== at && model.pages[page]?.openedBy != null)) panelStore.current?.quiet(`w${page}`, { open: before === undefined, typing: typingIn })
       }
     const rooms = new Set((['left', 'bottom', 'right'] as const).flatMap((side) => layout[side].flatMap((d) => roomsOf(d).map((r) => `${side}/${r}`))))
     for (const at of rooms) {
       if (guest || was.project !== project?.id || was.rooms.has(at)) continue
-      const [side, room] = at.split('/') as [Zone, string]
-      setPanel(side, true)
-      showDocked(`r${room}`, true)
+      panelStore.current?.quiet(`r${at.split('/')[1]}`, { open: true, typing: typingIn })
     }
     known.current = { project: project?.id, loads, rooms }
   })
@@ -232,7 +232,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     shown: () => now.current.tab?.terminal ?? null,
     notice,
     ask: askDialog,
-    panel: setPanel,
+    panels: () => panelStore.current,
     opened: (terminal) => {
       const { project: p, tab: from, model: m } = now.current
       setFresh(terminal)
@@ -355,14 +355,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault()
         openSwitcher({ ask: askDialog }, e.shiftKey)
       }
     }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
+    // Before the terminal, which takes every key it sees.
+    addEventListener('keydown', onKey, { capture: true })
+    return () => removeEventListener('keydown', onKey, { capture: true })
   })
 
   useEffect(() => {
@@ -370,6 +371,34 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }, [project, tab, guest])
 
   const byId = useMemo(() => new Map(tabs.map((t) => [t.terminal, t])), [tabs])
+  // What the panels show: this window's own, over the layout as it is now.
+  const store = projectId && !guest ? panelsOf(projectId, viewed.view.focused) : null
+  const kept = useSyncExternalStore(store?.subscribe ?? never, () => store?.state ?? null)
+  const lists = useMemo(() => listsOf(layout, byId), [layout, byId])
+  const rev = (projectId && model.layouts[projectId]?.rev) || 0
+  const panels = useMemo(() => (store && kept ? store.at(lists, rev) : NO_PANEL_STATE), [store, kept, lists, rev])
+  // Before the effects that show things in the panels, which ask for what this layout holds.
+  useLayoutEffect(() => {
+    panelStore.current = store
+    store?.settle(lists, rev)
+  }, [store, lists, rev])
+  // The window's size, before each drawing: a panel makes room, or has it again, in the same frame (ADR 0054).
+  const box = useRef<HTMLDivElement>(null)
+  const { on, width, height } = leastOf(useOwn())
+  useLayoutEffect(() => {
+    const el = box.current
+    const bar = el?.querySelector(':scope > .bar')
+    if (!store || !el || !bar) return
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0) store.room({ width: r.width, height: r.height, head: bar.getBoundingClientRect().height }, { on, width, height })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    ro.observe(bar)
+    return () => ro.disconnect()
+  }, [store, on, width, height])
   const views = useMemo(
     () => new Map(Object.values(model.views).flatMap((v) => (v.project === projectId ? [[v.placement, v] as const] : []))),
     [model.views, projectId],
@@ -386,6 +415,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     view: viewed.view,
     guest,
     panels,
+    panelStore: store,
     actions,
     ask: (d: Ask) => askDialog(d),
     notice,
@@ -415,12 +445,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
           return
         }
         const at = t.placement
-        const side = (['left', 'right', 'bottom'] as const).find((z) => l[z].some((d) => 'placement' in d && d.placement === at))
         if (topOfView(l, at)) choose(p.id, { view: at })
-        else if (side) {
-          a.panel(side, true)
-          showDocked(`v${at}`)
-        } else {
+        else if ([...l.left, ...l.right, ...l.bottom].some((d) => 'placement' in d && d.placement === at)) a.showDocked(`v${at}`)
+        else {
           const top = l.overlays.at(-1)
           if (!top || !('placement' in top) || top.placement !== at) return
           showFromMark()
@@ -521,12 +548,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         <HostsContext.Provider value={hosts}>
         <PageHostsContext.Provider value={pageHosts}>
           <SendHost project={guest ? null : project} tabs={guest ? [] : tabs} start={startAgent} off={guest} kinds={kinds}>
-          <div className="window" data-guest={guest ? '' : undefined}>
+          <div ref={box} className="window" data-guest={guest ? '' : undefined} data-phone={panels.phone ? '' : undefined}>
             <Bar />
             <Centre />
             <Panels />
             {/* The window's plugin frames, over their hosts' places: the tab row's views, and for the owner the panels'. */}
-            <ViewLayer placements={windowViews} />
+            <ViewLayer placements={windowViews} onEscape={(p) => overCentre(panels).includes(`v${p}`) && store?.putAway()} />
             <PageLayer pages={layerPages} />
             <Overlays />
             <DialogHost />

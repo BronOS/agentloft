@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, guardFrameFocus, onFrameGrab } from './frameFocus.ts'
+import { giveFrameFocus, guardFrameFocus, onFrameGrab, onFramePress } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -22,7 +22,7 @@ afterEach(() => {
 function pageTakesFocus() {
   frame.focus()
   window.dispatchEvent(new FocusEvent('blur'))
-  vi.runAllTimers()
+  vi.advanceTimersByTime(20)
 }
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
@@ -64,6 +64,43 @@ describe('focus entering a plugin’s frame', () => {
     over(frame)
     pageTakesFocus()
     expect(document.activeElement).toBe(frame)
+  })
+
+  it('a press in a frame is told; a grab, a Tab and this window’s own move are not', { timeout: 2000 }, () => {
+    const pressed: HTMLElement[] = []
+    const stop = onFramePress((f) => void pressed.push(f))
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    pageTakesFocus()
+    term.focus()
+    giveFrameFocus(frame)
+    pageTakesFocus()
+    expect(pressed).toEqual([])
+    term.focus()
+    over(frame)
+    pageTakesFocus()
+    expect(pressed).toEqual([frame])
+    stop()
+  })
+
+  it('a press that goes straight from one page to another, which this window is told nothing of, is found', { timeout: 2000 }, () => {
+    document.body.insertAdjacentHTML('beforeend', '<div class="vframe"><iframe title="other"></iframe></div>')
+    const other = document.querySelector<HTMLIFrameElement>('[title="other"]')!
+    const pressed: HTMLElement[] = []
+    const stop = onFramePress((f) => void pressed.push(f))
+    over(frame)
+    pageTakesFocus()
+    over(other)
+    // The active element alone changes: no event comes here.
+    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(other)
+    vi.advanceTimersByTime(200)
+    expect(pressed).toEqual([frame, other])
+    vi.advanceTimersByTime(1000)
+    expect(pressed).toEqual([frame, other])
+    vi.restoreAllMocks()
+    stop()
   })
 
   it('stays when the person moved it there with Tab, and only for that move', { timeout: 2000 }, () => {

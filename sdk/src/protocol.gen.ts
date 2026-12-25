@@ -679,7 +679,7 @@ export type FramePressParams = { terminal: TerminalId, button: string, };
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble";
 
 export type Button = { 
 /**

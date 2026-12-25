@@ -1,42 +1,127 @@
-/* Frames, splitters and the bottom and right panels, from the main window's mock-up (docs/ux/screens/main.html).
-   The panels add a column on the left and one on the right of the window's grid and a row at its bottom while they
-   show; the centre is the middle column. */
+/* Frames, splitters and the panels, from the main window's mock-up (docs/ux/screens/main.html); the panels' strips and
+   what a panel shows from docs/ux/screens/side-strip.html (ADR 0053), a panel over the centre and the phone's from
+   docs/ux/screens/panels-room.html (ADR 0054). */
 
-/* ── The window's grid with panels ── */
-.window:has(> .panel.right) { grid-template-columns: minmax(0, 1fr) auto; }
-.window:has(> .panel.left) { grid-template-columns: auto minmax(0, 1fr); }
-.window:has(> .panel.left):has(> .panel.right) { grid-template-columns: auto minmax(0, 1fr) auto; }
-.window:has(> .panel.left) > .centre { grid-column: 2; }
-.window:has(> .panel.left) > .panel.right { grid-column: 3; }
-.panel.left { grid-column: 1; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); min-width: 0; }
-.window:has(> .panel.bottom) { grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
-.panel.right { grid-column: 2; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; min-width: 0; }
-.panel.bottom { grid-column: 1 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); min-height: 0; }
-/* The left panel runs the window's full height; the bottom panel starts to its right. */
-.window:has(> .panel.left) > .panel.bottom { grid-column: 2 / -1; margin-left: 0; }
-.window:has(> .panel.left) > .sep[aria-orientation='horizontal'] { grid-column: 2 / -1; margin-left: 0; }
-.panel .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
-.panel .pb > .cb { flex: 1; }
+/* ── The window's grid with panels: the left strip and panel, the centre, the right panel and strip; under them the bottom
+   panel and strip. The left ones run the window's full height, the bottom ones start to their right. A strip stays while
+   its panel is hidden; `--edge-*` is what lies between a panel and the window's edge: its strip, or a gap, and `--size` what a
+   panel takes beside that. room.ts works out from the same sizes which panels there is room for. ── */
+.window { --strip: 44px; --strip-b: 42px; --edge-left: var(--gap); --edge-right: var(--gap); --edge-bottom: var(--gap); }
+.window:has(> .pstrip.left) { --edge-left: var(--strip); }
+.window:has(> .pstrip.right) { --edge-right: var(--strip); }
+.window:has(> .pstrip.bottom) { --edge-bottom: var(--strip-b); }
+.window > .centre { grid-column: 3; }
+.window:has(> .pstrip.left):not(:has(> .panel.left:not(.over))) > :is(.centre, .panel.bottom) { margin-left: 0; }
+.window:has(> .pstrip.right):not(:has(> .panel.right:not(.over))) > .centre { margin-right: 0; }
+.window:has(> .pstrip.bottom):not(:has(> .panel.bottom:not(.over))) > :is(.centre, .panel.right) { margin-bottom: 0; }
+.panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.panel[data-axis='row'] { flex-direction: row; }
+.panel.left { grid-column: 2; grid-row: 2 / -1; margin: 0 0 var(--gap) var(--gap); }
+.panel.right { grid-column: 4; grid-row: 2; margin: 0 var(--gap) var(--gap) 0; }
+.panel.bottom { grid-column: 3 / -1; grid-row: 3; margin: 0 var(--gap) var(--gap); }
+.panel:is(.left, .right) { width: var(--size); min-width: 160px; }
+.panel.bottom { height: var(--size); }
+.window:has(> .pstrip.left) > .panel.left { margin-left: 0; }
+.window:has(> .pstrip.right) > .panel.right { margin-right: 0; }
+.window:has(> .pstrip.bottom) > .panel.bottom { margin-bottom: 0; }
+
+/* Over the centre, for want of room beside it: out of the grid's flow, so the centre keeps its size, beside the panel's
+   strip, and never over all of the centre. Its line goes along; its pages (`.vframe.over`, plugins.css) lie over it. */
+.window > .panel.over { position: absolute; z-index: 5; }
+.window > .panel.over:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 1px; border-radius: var(--al-radius-l); }
+.window > .panel.over > .psec { border-color: var(--al-border-strong); box-shadow: 0 6px 18px var(--al-shadow); }
+.window > :is(.panel.over, .sep.over) { --at: min(var(--size), 100% - 40px); }
+.window > :is(.panel.left, .sep[data-side='left']).over { grid-area: 2 / 2 / 3 / 4; }
+.window > :is(.panel.right, .sep[data-side='right']).over { grid-area: 2 / 3 / 3 / 5; }
+.window > :is(.panel.bottom, .sep[data-side='bottom']).over { grid-area: 2 / 3 / 3 / 4; }
+.window > .panel.left.over { inset: 0 auto 0 0; width: var(--at); }
+.window > .panel.right.over { inset: 0 0 0 auto; width: var(--at); }
+.window > .panel.bottom.over { inset: auto 0 0; height: var(--at); margin-inline: var(--gap); }
+.window:has(> .pstrip.left):not(:has(> .panel.left:not(.over))) > .panel.bottom.over { margin-left: 0; }
+.window:has(> .pstrip.right):not(:has(> .panel.right:not(.over))) > .panel.bottom.over { margin-right: 0; }
+.window:has(> .pstrip.bottom):not(:has(> .panel.bottom:not(.over))) > .panel:is(.left, .right).over { margin-bottom: 0; }
+
+/* A thing on show in a panel, a card of its own: its header and itself, its part of the panel in `flex-grow`. */
+.psec { flex: 1 1 0; }
+.panel:not([data-axis='row']) > .psec { min-height: 96px; }
+.panel[data-axis='row'] > .psec { min-width: 180px; }
+.psec > .ch > svg.al-i { flex: none; width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.psec > .ch h2 { flex: 0 1 auto; min-width: 3ch; margin: 0; font-size: var(--al-text-m); font-weight: 650; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.psec .pin[aria-pressed='true'] { color: var(--al-accent); }
+.psec > .fh { height: 34px; padding-right: 6px; }
+.psec > .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
+.psec > .pb > .cb { flex: 1; }
+.psec .vplace { border-radius: 0 0 calc(var(--al-radius-l) - 1px) calc(var(--al-radius-l) - 1px); }
+
+/* ── The strips ── */
+.pstrip { flex: none; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; width: var(--strip); min-height: 0; padding: 2px 0 8px; overflow: hidden auto; scrollbar-width: none; }
+.pstrip::-webkit-scrollbar { display: none; }
+.pstrip.left { grid-column: 1; grid-row: 2 / -1; }
+.pstrip.right { grid-column: 5; grid-row: 2; }
+.pstrip.bottom { grid-column: 3 / -1; grid-row: 4; flex-direction: row; width: auto; min-width: 0; height: var(--strip-b); padding: 0 var(--gap); overflow: auto hidden; }
+.psb { position: relative; flex: none; width: 34px; height: 34px; padding: 0; gap: 7px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); display: inline-flex; align-items: center; justify-content: center; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.psb:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.psb .mk { display: grid; pointer-events: none; }
+.psb svg.al-i { width: 18px; height: 18px; }
+/* On show: raised, with a bar at the window's edge, so it is not told by colour alone. */
+.psb[aria-pressed='true'] { color: var(--al-fg); background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+.psb[aria-pressed='true']::after { content: ''; position: absolute; inset: 7px 0 7px auto; width: 3px; border-radius: 2px; background: var(--al-accent); }
+.pstrip.left .psb[aria-pressed='true']::after { inset: 7px auto 7px 0; }
+.pstrip.bottom .psb[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
+@media (hover: hover) { .psb:not([aria-pressed='true']):hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); } }
+.psb[aria-expanded='true'] { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+.psb .al-badge { position: absolute; top: -1px; right: 0; height: 15px; min-width: 15px; padding: 0 4px; font-size: 10px; pointer-events: none; }
+.psb .al-st { position: absolute; bottom: 3px; right: 4px; pointer-events: none; }
+/* The bottom holds terminals, which would all look the same: a name each, a ✕, and + for one more. */
+.pstrip.bottom .psb { width: auto; padding: 0 10px; font-weight: 500; }
+.pstrip.bottom .psb svg.al-i { width: 15px; height: 15px; }
+.pstrip.bottom .psb.add { width: 34px; padding: 0; }
+.psb .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
+.pstrip.bottom :is(.al-badge, .al-st) { position: static; }
+.psb .cx { display: grid; place-content: center; width: 24px; height: 24px; margin-right: -8px; border-radius: var(--al-radius-s); opacity: 0; }
+.pstrip.bottom .psb .cx svg.al-i { width: 11px; height: 11px; }
+.psb:is(:hover, :focus-visible, [aria-pressed='true']) .cx { opacity: 1; }
+.psb .cx:hover { background: color-mix(in srgb, var(--al-fg) 14%, transparent); }
+:root[data-close='left'] .psb .cx { order: -1; margin: 0 -4px 0 -8px; }
+@media (hover: none) { .psb .cx { opacity: 1; } }
+
+/* Its menu: one arrow, turned the way it moves. */
+.al-mi.to-up svg.al-i { rotate: 90deg; }
+.al-mi.to-down svg.al-i { rotate: -90deg; }
+.al-mi.to-right svg.al-i { rotate: 180deg; }
+
+/* A drag: the icon follows the pointer, a line says where it lands, a panel with nothing in it shows its place. */
+:root.strip-press :is(.vframe, iframe, webview) { pointer-events: none !important; }
+:root.strip-drag, :root.strip-drag * { cursor: grabbing !important; }
+.psb.lifted { opacity: 0; }
+.pstrip.pghost { position: fixed; z-index: 60; padding: 0; overflow: visible; pointer-events: none; }
+.pghost .psb { width: 100% !important; height: 100%; color: var(--al-fg); background: var(--al-bg-menu); box-shadow: 0 6px 18px var(--al-shadow), inset 0 0 0 1px var(--al-border-strong); }
+.pghost .psb::after { content: none !important; }
+.pmark { position: fixed; z-index: 59; border-radius: 2px; background: var(--al-accent); pointer-events: none; }
+.pzone { position: relative; z-index: 8; box-sizing: border-box; display: grid; place-content: center; border: 2px dashed var(--al-border-strong); border-radius: var(--al-radius-m); background: color-mix(in srgb, var(--al-bg-menu) 85%, transparent); color: var(--al-fg-muted); font-size: var(--al-text-s); text-align: center; pointer-events: none; }
+.pzone.over { border-color: var(--al-accent); color: var(--al-fg); }
+.pzone.left { grid-column: 1 / -1; grid-row: 2 / -1; justify-self: start; width: 76px; margin: 0 0 66px 4px; }
+.pzone.right { grid-column: 1 / -1; grid-row: 2 / -1; justify-self: end; width: 76px; margin: 0 4px 66px 0; }
+.pzone.bottom { grid-column: 1 / -1; grid-row: 2 / -1; align-self: end; height: 54px; margin: 0 90px 6px; }
+@media (forced-colors: active) {
+  .psb[aria-pressed='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .psb[aria-pressed='true']::after, .pmark { background: Highlight; }
+  .pzone.over { border-color: Highlight; }
+  .psec .pin[aria-pressed='true'] { color: Highlight; outline: 1px solid Highlight; outline-offset: -1px; }
+}
+
+/* A strip's hint: its button is the anchor. Never over an open menu, and none during a drag. */
+.ptip { inset: auto; margin: 4px; padding: 4px 8px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-s); background: var(--al-bg-menu); color: var(--al-fg); font-size: var(--al-text-s); pointer-events: none; position-area: inline-start; position-try-fallbacks: flip-inline; }
+.ptip.flat { position-area: block-start; position-try-fallbacks: flip-block; }
+.psb[interestfor] { interest-delay: .15s .05s; }
+:root:is(.strip-drag, :has(.al-menu:popover-open)) .ptip { display: none; }
+
 .panel-btns { display: contents; }
 
 /* A closed panel with programs still running in it: a small dot on its button. */
 .tb { position: relative; }
 .tb .run { position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--al-status-busy); box-shadow: 0 0 0 2px var(--al-bg-bar); }
 
-/* A panel's header: the name of what it shows, which opens the list of all that is open there (.members, bar.css). */
-.ppick { flex: 0 1 auto; min-width: 0; height: 26px; margin-left: -4px; padding: 0 6px; gap: 7px; justify-content: start; border: 0; border-radius: var(--al-radius-s); background: none; font-weight: 600; white-space: nowrap; }
-.ppick:hover, .ppick[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
-.ppick > * { flex: none; }
-/* The list is where a thing here is closed, so its ✕ always show. */
-.al-menu.panel-open .rx { opacity: 1; }
-.al-menu.panel-open .al-lbl { line-height: 1.5; }
-.ppick .nm { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
-.ppick .of { font-weight: 500; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
-.ppick > svg.al-i { width: 13px; height: 13px; color: var(--al-fg-subtle); }
-/* A narrow panel keeps the name and the arrow; the count goes. */
-.panel { container: side-panel / inline-size; }
-@container side-panel (max-width: 260px) { .ppick .of { display: none; } }
-.ppick .alert { display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--al-status-needs-you); color: var(--al-bg); font-weight: 700; font-size: 10px; }
 .ch .ob { height: 20px; padding: 0 7px; font-size: var(--al-text-s); font-weight: 500; border-radius: 5px; }
 
 /* An empty panel says what can go there and gives one way to put it there. */
@@ -72,29 +157,47 @@
 .sep:focus-visible::after { box-shadow: 0 0 0 2px var(--al-focus); }
 @media (forced-colors: active) { .sep:focus-visible::after { outline: 2px solid CanvasText; } }
 
-/* The panels' splitters sit in the 8px gaps beside them, invisible until hovered or focused. */
-.window > .sep { background: none; }
-.window > .sep[aria-orientation='vertical'] { grid-column: 2; grid-row: 2; justify-self: start; width: 8px; margin-left: -8px; margin-bottom: var(--gap); }
-.window > .sep[data-side='left'] { grid-column: 2; margin-left: 0; }
-.window:has(> .panel.left) > .sep[data-side='right'] { grid-column: 3; }
-.window > .sep[aria-orientation='horizontal'] { grid-column: 1 / -1; grid-row: 3; align-self: start; height: 8px; margin-top: -8px; margin-inline: var(--gap); }
-.window > .sep::before { inset: 0; }
-.window > .sep[aria-orientation='vertical']::after { inset: 0 auto 0 3px; width: 2px; }
-.window > .sep[aria-orientation='horizontal']::after { inset: 3px 0 auto; height: 2px; }
-.window > .sep:is(:hover, :focus-visible, .drag)::after { background: var(--al-accent); }
+/* The panels' splitters, and those between the things in one, sit in the 8px gaps, invisible until hovered or focused. */
+:is(.window, .panel) > .sep { background: none; }
+:is(.window, .panel) > .sep[aria-orientation='vertical'] { width: 8px; }
+:is(.window, .panel) > .sep[aria-orientation='horizontal'] { height: 8px; }
+.window > .sep[data-side='left'] { grid-column: 3; grid-row: 2 / -1; justify-self: start; margin-bottom: var(--gap); }
+.window > .sep[data-side='right'] { grid-column: 4; grid-row: 2; justify-self: start; margin-left: -8px; margin-bottom: var(--gap); }
+.window > .sep[data-side='bottom'] { grid-column: 3 / -1; grid-row: 3; align-self: start; margin-top: -8px; margin-inline: var(--gap); }
+:is(.window, .panel) > .sep::before { inset: 0; }
+:is(.window, .panel) > .sep[aria-orientation='vertical']::after { inset: 0 auto 0 3px; width: 2px; }
+:is(.window, .panel) > .sep[aria-orientation='horizontal']::after { inset: 3px 0 auto; height: 2px; }
+:is(.window, .panel) > .sep:is(:hover, :focus-visible, .drag)::after { background: var(--al-accent); }
+/* A panel's over the centre: in the same places beside it. */
+.window > .sep.over { position: absolute; z-index: 7; margin: 0; }
+.window > .sep[data-side='left'].over { inset: 0 auto 0 var(--at); }
+.window > .sep[data-side='right'].over { inset: 0 var(--at) 0 auto; }
+.window > .sep[data-side='bottom'].over { inset: auto 0 var(--at); }
 body.resizing { -webkit-user-select: none; user-select: none; }
 body.resizing.h { cursor: col-resize; }
 body.resizing.v { cursor: row-resize; }
 
-/* Narrow: the panels that show stack under the centre, one row each, so the centre keeps the window's width and the
-   docked programs stay reachable. */
-@media (max-width: 760px) {
-  /* The shown tab keeps at least half the height; the panels under it share the rest, each a row. */
-  .window { grid-template-rows: var(--al-head-h) minmax(50dvh, 1fr) !important; grid-auto-rows: minmax(0, 1fr); }
-  .window > .centre { grid-column: 1 !important; }
-  .window > .sep { display: none !important; }
-  .window > .panel { grid-column: 1 !important; grid-row: auto !important; width: auto !important; height: auto !important; margin: 0 6px 6px !important; }
-}
+/* ── A phone (room.ts says when): the centre has the window, the strips are one row under it, and what a person opens covers
+   the centre. ── */
+.window[data-phone] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
+.window[data-phone] > .centre { grid-area: 2 / 1; margin: 0 6px; }
+.window[data-phone]:not(:has(.pstrip)) > .centre { margin-bottom: 6px; }
+.strips { grid-area: 3 / 1; min-width: 0; height: 48px; display: flex; align-items: center; justify-content: safe center; overflow: auto hidden; padding: 0 4px; scrollbar-width: none; }
+.strips::-webkit-scrollbar { display: none; }
+.strips:empty { display: none; }
+.strips > .pstrip { flex-direction: row; width: auto; height: 44px; padding: 0 5px; overflow: visible; }
+.strips > .pstrip ~ .pstrip { border-left: 1px solid var(--al-border); }
+/* The row is scrolled by a finger on an icon; with one, an icon is moved from its thing's menu. */
+.strips > .pstrip .psb.psb { width: 40px; height: 40px; padding: 0; touch-action: pan-x; }
+.strips > .pstrip .psb.psb svg.al-i { width: 19px; height: 19px; }
+.strips > .pstrip .psb.psb[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
+.strips > .pstrip.bottom :is(.al-badge, .al-st) { position: absolute; }
+.window[data-phone] > .panel.over { grid-area: 2 / 1 / 3 / 2; inset: 0 6px; width: auto; height: auto; margin: 0; }
+.window[data-phone] > .panel.over > .psec { min-width: 0; box-shadow: none; }
+.window[data-phone] > .pzone { position: absolute; margin: 0; }
+.window[data-phone] > .pzone.left { inset: calc(var(--al-head-h) + 4px) auto 60px 4px; }
+.window[data-phone] > .pzone.right { inset: calc(var(--al-head-h) + 4px) 4px 60px auto; }
+.window[data-phone] > .pzone.bottom { inset: auto 90px 52px; }
 /* Hidden rooms, in the empty right panel: a list to click, above what else can go there. */
 .pempty .hrooms { display: grid; justify-items: center; gap: 8px; width: min(320px, 100%); padding-bottom: 20px; margin-bottom: 12px; border-bottom: 1px solid var(--al-border); }
 .pempty .hrooms .al-list { width: 100%; }

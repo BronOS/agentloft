@@ -94,7 +94,9 @@ async fn a_page_opens_reloads_and_closes() {
     // A folder outside the project: the page asks the person, and the second line says so.
     let (code, lines) = browser(&folder, &socket, &["open", "--new", "file:///etc/passwd"]).await;
     assert_eq!((code, lines.len()), (0, 2), "{lines:?}");
-    assert_eq!(lines[1]["folder"], "/etc");
+    // On macOS /etc is a link to /private/etc.
+    let etc = std::fs::canonicalize("/etc").unwrap().display().to_string();
+    assert_eq!(lines[1]["folder"], etc);
     let asking = lines[0]["page"].to_string();
     assert_eq!(browser(&folder, &socket, &["close", &asking]).await, (0, vec![]));
 

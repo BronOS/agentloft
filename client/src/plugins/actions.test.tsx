@@ -10,6 +10,7 @@ import { Switcher } from '../main/Switcher.tsx'
 import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
 import { actionsAt, byPlugin, paletteActions, sameTarget } from './actions.ts'
 import { pluginRows } from './Palette.tsx'
+import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -105,7 +106,8 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     rooms: new Map(),
     view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
     guest: opts.guest ?? false,
-    panels: { left: false, bottom: false, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions: {} as Actions,
     ask: () => {},
     notice: (t) => void notices.push(t),
@@ -129,6 +131,22 @@ describe('the plugins’ buttons in core’s places', () => {
     fireEvent.click(b)
     await act(async () => {})
     expect(calls).toContainEqual({ method: 'action.press', params: { project: 'p1', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } } })
+  })
+
+  it('the hover corner is icons alone, gone while the person types until the pointer moves', () => {
+    inWindow(
+      <div className="cpane" data-testid="pane">
+        <textarea />
+        <HoverButtons terminal={3} title="server" />
+      </div>,
+      { actions: [review] },
+    )
+    const bar = screen.getByRole('toolbar')
+    expect(within(bar).getByRole('button', { name: 'Review' }).textContent).toBe('')
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'a' })
+    expect(bar.dataset.typing).toBe('true')
+    fireEvent.pointerMove(screen.getByTestId('pane'))
+    expect(bar.dataset.typing).toBeUndefined()
   })
 
   it('a terminal no plugin adds to draws no corner', () => {

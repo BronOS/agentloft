@@ -58,14 +58,16 @@ pub struct PageFiles {
 pub struct DataFolder {
     spellings: Vec<PathBuf>,
     held: Arc<crate::plugins::fence::Held>,
+    /// Where agentloft's own plugins are: an installed daemon and its plugins are inside the data folder (ADR 0051).
+    bundled: Vec<PathBuf>,
 }
 
 impl DataFolder {
-    /// Opens it now (the daemon does so once, at its start).
-    pub fn open(data: &Path) -> DataFolder {
+    /// Opens it now (the daemon does so once, at its start). `bundled`: the bundled roots.
+    pub fn open(data: &Path, bundled: Vec<PathBuf>) -> DataFolder {
         let spellings = crate::plugins::fence::OutsideRoots::new(None, data.to_path_buf()).data_spellings();
         let held = Arc::new(crate::plugins::fence::Held::open(&spellings));
-        DataFolder { spellings, held }
+        DataFolder { spellings, held, bundled }
     }
 }
 
@@ -106,8 +108,9 @@ pub fn page_file(
     }
     let real = package.canonicalize().ok()?;
     let package = Root::open(&real, false, Vec::new()).ok()?;
-    // An installed package is a copy agentloft keeps in its own data folder, under its packages; any other package
-    // folder (a linked one) holds no part of the data folder, nor sits in it (n3).
+    // An installed package is a copy agentloft keeps in its own data folder, under its packages, and a bundled one comes
+    // with the daemon, which may be installed there too; any other package folder (a linked one) holds no part of the
+    // data folder, nor sits in it (n3).
     let package = match never {
         None => package,
         Some(data) => {
@@ -115,7 +118,7 @@ pub fn page_file(
                 let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
                 real.starts_with(packages.canonicalize().unwrap_or(packages))
             });
-            if installed {
+            if installed || crate::plugins::install::is_bundled(&real, &data.bundled) {
                 package
             } else {
                 // No data folder held (it did not open at the start, or it is gone): nothing to compare against, so
@@ -141,12 +144,13 @@ impl PageFiles {
     /// Over the daemon's hub; `grant` is the daemon's lookup.
     pub fn over(hub: &crate::plugins::Hub, grant: GrantOf, data: &Path) -> PageFiles {
         let (views, registry) = (hub.views.clone(), hub.registry.clone());
+        let bundled = registry.manager().map(|m| m.bundled_roots().to_vec()).unwrap_or_default();
         PageFiles {
             holder: Arc::new(move |ticket| views.holder(ticket)),
             grant,
             package: Arc::new(move |id| Some((registry.record(id)?, registry.package_dir(id)?))),
             blobs: hub.blobs.clone(),
-            never: Some(Arc::new(DataFolder::open(data))),
+            never: Some(Arc::new(DataFolder::open(data, bundled))),
         }
     }
 

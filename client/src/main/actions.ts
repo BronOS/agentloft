@@ -27,6 +27,8 @@ import type { Status } from '../session/session.ts'
 import { roomName } from '../rooms/names.ts'
 import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
+import type { PanelStore } from './panelStore.ts'
+import { itemOfKey, leafOfKey, sideOf } from './shown.ts'
 import { askValue, asksBeforeClose, isLone } from './tabs.ts'
 
 export interface Actions {
@@ -50,8 +52,8 @@ export interface Actions {
    * other one asks here. `asked`: the person already said yes.
    */
   closeView(placement: number, o?: { asked?: boolean }): void
-  /** Opens an empty page of the Browser (or its home page), where the settings say. */
-  openPage(): Promise<void>
+  /** Opens an empty page of the Browser (or its home page), where the settings say, or in the panel named. */
+  openPage(side?: Zone): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
   /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
@@ -64,8 +66,15 @@ export interface Actions {
   endRoom(room: number, o: { hide: boolean; close: number[] }): void
   /** A press of a button an opener put in a terminal's frame. */
   press(terminal: number, button: string): void
-  /** Opens, hides or (without `open`) toggles a panel of this window. */
-  panel(which: Zone, open?: boolean): void
+  /** Puts a panel of this window in sight, or away. The bottom one, empty, starts a shell there. */
+  panel(which: Zone): void
+  /** Opens a terminal in a panel and shows it, with the keys. */
+  openIn(side: Zone, launch: Launch, title?: string): Promise<void>
+  /** Shows a thing of a panel, by its key (shown.ts): now, or once the layout puts it in one. */
+  showDocked(key: string): void
+  /** Moves a thing to a panel: in front of `before`, else last. One from outside the panels is shown there, one of a
+   * panel only when it was on show. */
+  dock(key: string, to: Zone, before?: string | null): Promise<void>
   openProject(id: ProjectId, newWindow?: boolean): void
   /** Shows a tab of any project: here when it is this window's project (or in a browser), else in its own window. */
   showTab(project: ProjectId, terminal: number): void
@@ -83,7 +92,8 @@ export interface ActionDeps {
   shown(): number | null
   notice(text: string, opts?: { error?: boolean }): void
   ask(d: Ask): void
-  panel(which: Zone, open?: boolean): void
+  /** This window's panels in its project; null for a guest, or with no project. */
+  panels(): PanelStore | null
   /** A terminal this window opened (the person's act): the window may switch to it. */
   opened(terminal: number): void
   /** A page opened or moved here: shown where it is, with the keys. */
@@ -251,6 +261,9 @@ export function createActions(d: ActionDeps): Actions {
     return t !== undefined && asksBeforeClose(t, p, d.model().settings)
   }
 
+  /** A shell for the empty bottom panel is on its way. */
+  let starting = false
+
   const opened = (terminal: number) => {
     openedHere.add(terminal)
     d.opened(terminal)
@@ -347,9 +360,16 @@ export function createActions(d: ActionDeps): Actions {
       if (p && !o.asked && !dirty && askValue(p, d.model().settings) === 'always') return d.ask({ kind: 'closeViewAsk', placement })
       if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
-    async openPage() {
+    async openPage(side) {
       const p = d.project()
       if (!p) return
+      if (side) {
+        // A tab on its way there: the daemon opens a page in the right panel or as a tab, and the right panel would show it.
+        const at = await d.call('browser.open', { project: p.id, address: '', new: true, place: 'tab' }).then((r) => r.page.id, fail('The Browser did not open.'))
+        if (typeof at !== 'number') return
+        await this.dock(`w${at}`, side)
+        return d.openedPage(at)
+      }
       await d.call('browser.open', { project: p.id, address: '', new: true }).then((r) => d.openedPage(r.page.id), fail('The Browser did not open.'))
     },
     async placePage(page, place) {
@@ -385,7 +405,33 @@ export function createActions(d: ActionDeps): Actions {
     press(terminal, button) {
       d.call('frame.press', { terminal, button }).catch(fail('The button did nothing.'))
     },
-    panel: (which, open) => d.panel(which, open),
+    panel(which) {
+      const panels = d.panels()
+      if (!panels) return
+      const p = panels.state.sides[which]
+      if (which !== 'bottom' || p.open || p.keys.length) return panels.panel(which)
+      // Nothing at the bottom to show: a shell, one however often it is pressed until it is there.
+      if (starting) return
+      starting = true
+      void this.openIn('bottom', { kind: 'shell' }).finally(() => (starting = false))
+    },
+    async openIn(side, launch, title) {
+      const t = await this.open(launch, { ...(title === undefined ? {} : { title }), place: { kind: 'dock', where: side } })
+      if (t !== null) this.showDocked(`t${t}`)
+    },
+    showDocked(key) {
+      d.panels()?.show(key)
+      const leaf = leafOfKey(key)
+      if (typeof leaf === 'number') focus.take(leaf)
+    },
+    async dock(key, to, before = null) {
+      const panels = d.panels()
+      const inPanel = panels !== null && sideOf(panels.state.sides, key) !== null
+      const settle = panels?.move(key, to, before)
+      const rev = await this.move(itemOfKey(key), { kind: 'dock', where: to, ...(before === null ? {} : { before: leafOfKey(before) }) })
+      settle?.(rev)
+      if (rev !== null && !inPanel) d.panels()?.show(key)
+    },
     openProject: (id, newWindow = false) => d.openProject(id, newWindow),
     showTab: (project, terminal) => d.showTab(project, terminal),
   }

@@ -254,6 +254,8 @@ export function TerminalView({
       const m = xterm.measure()
       if (m) {
         last = m
+        // What sits over the terminal keeps clear of its last lines by this (the plugins' buttons).
+        pane.closest<HTMLElement>('.cpane')?.style.setProperty('--term-row', `${(pane.clientHeight / m.rows).toFixed(2)}px`)
         if (activeRef.current) Object.assign(viewportHint, m)
       }
       return m
@@ -312,7 +314,7 @@ export function TerminalView({
       // tab is attached, they wait (up to 1 Mi characters); leaving the tab first, or its attach failing, drops them.
       const target = owned ? visible.target : keys.route(visible.target)
       if (!target) {
-        // The keys had just moved to another terminal (a panel's tab, picked by its key): its view takes what was typed
+        // The keys had just moved to another terminal (a panel's program, picked by its key): its view takes what was typed
         // before it took the focus, as typed into it; or this view does, once it shows that terminal.
         const to = live ? keys.elsewhere(visible.target) : null
         if (to !== null) typeBeforeView(to, data)
@@ -470,7 +472,7 @@ export function TerminalView({
           if (ctl.current === c && c.xterm() === x && focus.terminal === terminal && !field) x.focus()
         })
       } else if (host.current?.contains(document.activeElement)) {
-        // Not at once: the keys may have moved to the terminal this pane is about to show (a panel's tab picked by its
+        // Not at once: the keys may have moved to the terminal this pane is about to show (a panel's program picked by its
         // key), and a blur now would leave them nowhere until it is drawn.
         requestAnimationFrame(() => {
           if (ctl.current !== c || c.xterm() !== x || (focus.terminal !== null && focus.terminal === shownRef.current)) return

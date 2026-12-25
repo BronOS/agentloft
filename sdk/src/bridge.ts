@@ -68,6 +68,8 @@ export interface AppWindow {
   quit(): Promise<void>
   /** A command chosen in the app's menu. */
   onCommand(cb: (id: CommandId) => void): () => void
+  /** Ctrl let go inside a page of the Browser, after Ctrl+Tab there opened the tab switcher. An older app has none. */
+  onSwitchUp?(cb: () => void): () => void
   /** The window's last mouse press, in the page's pixels, if it was a moment ago: a press inside a frame from another
    * origin never reaches the page, so the page asks main, which sees it first. */
   lastPress(): Promise<{ x: number; y: number } | null>

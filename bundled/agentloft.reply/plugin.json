@@ -8,7 +8,7 @@
   "main": "backend/main.ts",
   "description": "A button on an agent's terminal that shows its latest reply, to read and copy. It also sends your notes on a reply to that agent.",
   "author": "agentloft",
-  "icon": "info",
+  "icon": "bubble",
   "capabilities": {
     "protocol": ["agents.read", "agents.send"]
   },
@@ -19,9 +19,9 @@
         "page": "view/index.html",
         "title": "Latest reply",
         "hosts": ["overlay"],
-        "icon": "info"
+        "icon": "bubble"
       }
     ],
-    "actions": [{ "id": "reply", "label": "Latest reply", "place": "terminalHover", "only": "agentReplies", "icon": "info" }]
+    "actions": [{ "id": "reply", "label": "Latest reply", "place": "terminalHover", "only": "agentReplies", "icon": "bubble" }]
   }
 }

@@ -13,6 +13,7 @@ import { pageSrc } from './ViewFrame.tsx'
 import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
 import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -68,7 +69,8 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
     rooms: new Map(),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
     guest: opts.guest ?? false,
-    panels: { left: false, bottom: false, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
     ask: () => {},
     notice: () => {},

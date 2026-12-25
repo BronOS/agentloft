@@ -80,14 +80,16 @@ const axeRule = async (page: import('@playwright/test').Page, rule: string) =>
     v.nodes.map((n) => n.target.join(' ')),
   )
 
-test('Q5: the ✕ on a side panel tab is a 24 px target (WCAG 2.2 AA, the bar a11y.spec.ts sets)', async ({ page }) => {
+test('Q5: what is on the panels’ strips is a 24 px target (WCAG 2.2 AA, the bar a11y.spec.ts sets)', async ({ page }) => {
   const { project, tabs } = await freshProject(daemon, owner, 'targets', 3)
-  const dock = (t: number, where: 'left' | 'right') =>
+  const dock = (t: number, where: 'left' | 'bottom') =>
     owner.call('layout.move', { project, item: { kind: 'terminal', terminal: t }, to: { kind: 'dock', where } })
   await dock(tabs[1]!, 'left')
-  await dock(tabs[2]!, 'right')
+  await dock(tabs[2]!, 'bottom')
   await signIn(page, daemon)
-  await expect(page.getByRole('complementary', { name: 'Right panel' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Bottom panel' })).toBeVisible()
+  const x = await box(page.getByRole('toolbar', { name: 'In the bottom panel' }).locator('.cx'))
+  expect(Math.min(x.width, x.height), 'the ✕ of a thing at the bottom').toBeGreaterThanOrEqual(24)
   expect(await axeRule(page, 'target-size')).toEqual([])
 })
 
@@ -124,7 +126,8 @@ test("Q8: the tab menu shows its commands' keys (mock-up main.html?open=split: C
 test('Q9: in a 700 px window with programs in all three panels, the shown tab keeps a usable height (left over from F2)', async ({
   page,
 }) => {
-  // The narrow layout stacks the panels under the tab. At 700×800 the tab is left about 84 px, three terminal rows.
+  // The narrow layout once stacked the panels under the tab, which left it about 84 px at 700×800, three terminal rows.
+  // Now the panels make room for it (ADR 0054).
   const { project, tabs } = await freshProject(daemon, owner, 'stacked', 4)
   const move = (t: number, where: 'left' | 'bottom' | 'right') =>
     owner.call('layout.move', { project, item: { kind: 'terminal', terminal: t }, to: { kind: 'dock', where } })

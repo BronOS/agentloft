@@ -43,6 +43,10 @@ async function openReply(page: import('@playwright/test').Page, terminal: Termin
   const replies = page.locator('.vframe[data-placement]').filter({ has: page.locator('iframe[title*="Latest reply"]') })
   const before = new Set(await replies.evaluateAll((els) => els.map((e) => e.getAttribute('data-placement'))))
   await page.getByRole('tabpanel').hover()
+  // Its button is clear of the terminal's last four lines, where an agent has its prompt and its messages.
+  const button = (await page.getByRole('toolbar', { name: /Terminal actions for/ }).boundingBox())!
+  const screen = (await page.getByRole('tabpanel').locator('.xterm-screen').boundingBox())!
+  expect(screen.y + screen.height - (button.y + button.height)).toBeGreaterThan(50)
   await page.getByRole('toolbar', { name: /Terminal actions for/ }).getByRole('button', { name: 'Latest reply' }).click()
   let placement = ''
   await expect(async () => {

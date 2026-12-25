@@ -28,10 +28,14 @@ instructions" label around them said the same. Typing the whole text instead is 
   (bad params otherwise), so a client cannot type a line the backend never gave.
 - **The button's direct press.** A view declares the line its send button types with its send default
   (`sendTo.typed`, at the open, a keyed re-open or `setSendTo`), checked then on the rules below and at most 100
-  characters, so the caption shows it whole in two lines (bad params); the window shows it beside the button. A
+  characters (bad params); the window shows it (below). A
   direct press names the line the window showed (`agents.sendText` with `press`): the daemon types the line it holds for that placement, refuses the press (`changed`, nothing sent) when
   the two differ, and fails it when the backend's `onSendText` answer gives another line; with no declared line a
   press types none. The picker keeps the backend's line as above.
+- **Where the window shows it** (changed 2026-12-25, from Oleg's try-out: a sentence in the header, there all the time,
+  did not look like the app). For a plugin bundled with agentloft (`agentloft.*`, an id the daemon refuses to any other)
+  it is in the button's hint, on hover and on focus. For any other plugin it is a row of its own under the header, always
+  in sight: those are a stranger's words sent as the person's. The picker shows it before Send for both.
 - **The line's rules.** One line of at most 200 characters, counted as characters and never cut; no C0, DEL or C1
   control, no U+2028 or U+2029, no Unicode format character (bidi controls, zero-width ones, the BOM, tags):
   `control`; no `@` anywhere, and not starting with a space, `/ ! # &` or a start the adapter refuses: `prefix`; over

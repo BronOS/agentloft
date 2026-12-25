@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panels that make room — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* Approved on 2026-12-25 (ADR 0054): when the agent would get too narrow or too low, a panel makes room by itself: only its strip stays. Its icon
+   then opens it over the agent, which keeps its size; the pin keeps it beside. Built on the approved side-strip.html
+   (ADR 0053): the left, right and bottom panels show several things at once, and a strip of icons at each
+   edge has a button for each: a click shows or hides it, a drag moves it, also to another panel. The strips stay while
+   nothing is shown; the window's three panel buttons hide a whole panel and bring back what it showed. The bottom panel is
+   for terminals: named tabs, + for a new one, and a click switches instead of adding. */
+html, body { height: 100%; overflow: clip; }
+#said { top: 0; }
+.win { position: relative; margin: 0 auto; max-width: 100%; height: calc(100vh - var(--review-h)); display: grid; grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr); background: var(--al-bg-bar); }
+.top { display: flex; align-items: center; gap: 4px; padding: 0 12px; }
+.top b { margin-right: 12px; }
+.grow { flex: 1; }
+.top [aria-pressed='true'] { color: var(--al-fg); background: var(--al-surface-3); }
+.wt { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: var(--al-radius-m); color: var(--al-fg-muted); }
+.wt.on { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+/* The mock-up's own: the window's right edge, dragged to try a width. */
+.grab { position: absolute; z-index: 9; inset: 0 -12px 0 auto; width: 12px; cursor: ew-resize; touch-action: none; background: var(--al-surface-3); display: grid; place-content: center; color: var(--al-fg-muted); font-size: 10px; }
+.full .grab { right: 0; width: 6px; opacity: .5; }
+.rv-num { width: 58px; height: 24px; font-size: 12px; }
+/* A panel with no room: over the agent, beside its strip, until a click elsewhere. */
+.over { position: absolute; z-index: 2; display: flex; filter: drop-shadow(0 6px 18px var(--al-shadow)); }
+.over .box { border-color: var(--al-border-strong); }
+.over.left { inset: 0 auto 8px 44px; max-width: calc(100% - 96px); }
+.over.right { inset: 0 0 0 auto; max-width: calc(100% - 40px); }
+.over.bottom { inset: auto 0 0; flex-direction: column; max-height: calc(100% - 40px); }
+.over > .side { flex: 0 1 auto; background: var(--al-bg-bar); border-radius: var(--al-radius-l); }
+.over .side { max-width: 100%; }
+.pin[aria-pressed='true'] { color: var(--al-accent); }
+/* A phone: the agent has the whole window, the strips are one row under it, and a panel covers the agent. */
+.phone .area { flex-direction: column; }
+.phone .row { padding: 0 6px; position: relative; }
+.phone .top { overflow: hidden; }
+.phone .strips { flex: none; width: 100%; display: flex; height: 48px; align-items: center; justify-content: safe center; overflow: auto hidden; scrollbar-width: none; padding: 0 4px; }
+.phone .strip { width: auto; height: 44px; flex-direction: row; padding: 0 5px; overflow: visible; }
+.phone .strip + .strip { border-left: 1px solid var(--al-border); }
+.phone .strip.strip .sbn { width: 40px; height: 40px; padding: 0; }
+.phone .strip.strip .sbn[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
+.phone .strip.strip .nm, .phone .strip.strip .cx { display: none; }
+.phone .strip.strip .sbn svg { width: 19px; height: 19px; }
+.phone .strip.strip .al-badge, .phone .strip.strip .al-st { position: absolute; }
+.phone .over { inset: 0 6px !important; max-width: none; max-height: none; filter: none; }
+.phone .over > .side { flex: 1 !important; width: auto !important; height: auto !important; }
+.phone .over .div, .phone .pin, .phone .wt:not(.on) { display: none; }
+
+/* As the app has it: the left panel is the window's full height, the bottom one starts to its right. */
+.area { position: relative; min-height: 0; display: flex; }
+.rest { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.row { position: relative; flex: 1; min-height: 0; display: flex; }
+.edge { flex: none; width: 8px; }
+.under { flex: none; height: 8px; }
+.box { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.centre { flex: 1; }
+.term { flex: 1; margin: 0; padding: 12px 14px; border-radius: 0; overflow: auto; white-space: pre-wrap; }
+
+.div { flex: none; position: relative; touch-action: none; }
+.div.x { width: 8px; cursor: col-resize; }
+.div.y { height: 8px; cursor: row-resize; }
+.div::after { content: ''; position: absolute; inset: 3px; border-radius: 2px; }
+.div:hover::after, .div:focus-visible::after, .div.drag::after { background: var(--al-accent); }
+.div:focus-visible { outline: none; }
+
+.side { flex: none; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.side.bottom { flex-direction: row; }
+.sec { min-height: 96px; min-width: 0; }
+.side.bottom .sec { min-height: 0; min-width: 180px; }
+.sh { flex: none; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); }
+.sh h2 { flex: 1; min-width: 0; margin: 0 0 0 4px; font-size: var(--al-text-m); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh > svg { flex: none; width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.sb { flex: 1; min-height: 0; overflow: auto; }
+.sb ul, .sb ol { list-style: none; margin: 0; padding: 6px; }
+.sb ol { padding: 6px 14px; border-top: 1px solid var(--al-border); }
+.sb ol li { padding: 7px 0; }
+.sb ol span { color: var(--al-fg-muted); }
+.web { height: 100%; min-height: 60px; display: grid; place-content: center; text-align: center; color: #f3f7fd; background: linear-gradient(#0b1430, #2c3768); }
+.sb .term { height: 100%; }
+.blank { flex: 1; display: grid; place-content: center; padding: 20px; text-align: center; color: var(--al-fg-muted); }
+
+/* The strips. */
+.strip { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 2px 0 8px; overflow: hidden auto; scrollbar-width: none; }
+.strip.bottom { width: auto; height: 42px; flex-direction: row; padding: 0 8px; overflow: auto hidden; }
+.sbn { position: relative; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; touch-action: none; -webkit-user-select: none; user-select: none; }
+.sbn svg { flex: none; width: 18px; height: 18px; pointer-events: none; }
+.sbn:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.sbn[aria-pressed='true'] { color: var(--al-fg); background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+.sbn[aria-pressed='true']::after { content: ''; position: absolute; border-radius: 2px; background: var(--al-accent); inset: 7px 0 7px auto; width: 3px; }
+.strip.left .sbn[aria-pressed='true']::after { inset: 7px auto 7px 0; }
+.strip.bottom .sbn[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
+@media (hover: hover) { .sbn:not([aria-pressed='true']):hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); } }
+.sbn .nm { display: none; }
+.sbn .al-badge { position: absolute; top: -1px; right: 0; }
+.sbn .al-st { position: absolute; bottom: 3px; right: 4px; }
+/* The bottom one holds terminals, which would all look the same: a name each, a ✕, and + for one more. */
+.strip.bottom .sbn { width: auto; flex-direction: row; gap: 7px; padding: 0 10px; }
+.strip.bottom .nm { display: block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.strip.bottom .al-badge, .strip.bottom .al-st { position: static; }
+.strip.bottom .sbn svg { width: 15px; height: 15px; }
+.strip.bottom .add { width: 34px; padding: 0; }
+.sbn .cx { display: grid; place-content: center; width: 18px; height: 18px; margin-right: -5px; border-radius: 4px; opacity: 0; }
+.strip.bottom .sbn .cx svg { width: 11px; height: 11px; }
+.sbn:hover .cx, .sbn[aria-pressed='true'] .cx { opacity: 1; }
+.sbn .cx:hover { background: color-mix(in srgb, var(--al-fg) 14%, transparent); }
+
+/* A drag: the icon follows the pointer, a line says where it lands, and a panel with nothing in it shows its place. */
+.dragging, .dragging * { cursor: grabbing !important; }
+.sbn.lift { z-index: 5; pointer-events: none; background: var(--al-bg-menu); color: var(--al-fg); box-shadow: var(--al-shadow); }
+.dragging .strip { overflow: visible; }
+.mark { position: fixed; z-index: 4; border-radius: 2px; background: var(--al-accent); pointer-events: none; }
+.zone { display: none; position: absolute; z-index: 3; place-content: center; border: 2px dashed var(--al-border-strong); border-radius: var(--al-radius-m); background: color-mix(in srgb, var(--al-bg-menu) 85%, transparent); color: var(--al-fg-muted); font-size: var(--al-text-s); text-align: center; }
+.dragging .zone { display: grid; }
+.zone.over { border-color: var(--al-accent); color: var(--al-fg); }
+.zone.left { inset: 0 auto 66px 4px; width: 76px; }
+.zone.right { inset: 0 4px 66px auto; width: 76px; }
+.zone.bottom { inset: auto 90px 6px; height: 54px; }
+.tip { border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-s); padding: 4px 8px; background: var(--al-bg-menu); color: var(--al-fg); font-size: var(--al-text-s); }
+@supports (position-area: inline-start) { .tip { inset: auto; margin: 4px; position-area: inline-start; position-try-fallbacks: flip-inline; } .tip.bottom { position-area: block-start; } }
+[interestfor] { interest-delay: .15s .05s; }
+.up svg { rotate: 90deg; }
+.down svg { rotate: -90deg; }
+.fwd svg { rotate: 180deg; }
+.rv-try { height: 24px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win" id="win"><div class="grab" id="grab" title="Drag to try another width" aria-hidden="true">⋮</div>
+  <div class="top"><b>agentloft</b><span class="wt on">Claude Code</span><span class="wt">helper</span><span class="grow"></span><span id="toggles" style="display: contents"></span></div>
+  <div class="area" id="area"></div>
+</div>
+<div id="tips"></div>
+<p class="al-sr" role="status" id="said"></p>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, toast, reviewStrip, wireMenu, makeMenu, mi, status, agentMark } = UI
+const SIDES = ['left', 'bottom', 'right'], MAX = 3 // at once in a panel; one more takes the place of the one shown longest
+const THINGS = {
+  loft: { name: 'The loft on Christmas Eve', ic: 'browser', kind: 'page' },
+  mac: { name: 'Mac room test', ic: 'room', kind: 'room' },
+  dev: { name: 'dev server', ic: 'term', kind: 'term', st: 'busy' },
+  tests: { name: 'tests', ic: 'term', kind: 'term' },
+  logs: { name: 'daemon logs', ic: 'term', kind: 'term' },
+  retries: { name: 'Webhook retries', ic: 'room', kind: 'room' },
+  docs: { name: 'API docs', ic: 'globe', kind: 'page' },
+  files: { name: 'Files', ic: 'files', kind: 'files' },
+  flaky: { name: 'Flaky tests', ic: 'room', kind: 'room', st: 'needsYou' },
+}
+const START = {
+  few: { at: { left: [], bottom: [], right: ['loft', 'mac', 'dev'] }, shown: { left: [], bottom: [], right: ['loft', 'mac'] } },
+  many: { at: { left: ['files'], bottom: ['dev', 'tests', 'logs'], right: ['loft', 'mac', 'retries', 'docs', 'flaky'] }, shown: { left: ['files'], bottom: ['dev'], right: ['loft', 'mac'] } },
+}
+const KEY = 'panels-room-mock'
+const fresh = (k) => ({ ...structuredClone(START[k]), before: {}, empty: {}, size: { left: 260, bottom: 210, right: 400 }, share: {}, unread: {}, made: {}, pin: {}, over: null, auto: true, min: { w: 720, h: 300 } })
+let st = fresh('many'), n = 0
+// The places are kept: a reload shows them again, as the app would after a restart.
+try { st = { ...st, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch { /* starts afresh */ }
+Object.assign(THINGS, st.made)
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)) } catch { /* not kept */ } }
+const PHONE = 600
+/** How each panel is now: 'beside' the agent, 'over' it, 'away' (no room: its strip alone), or null (nothing shown). */
+let now = {}, phone = false
+function fit() {
+  const a = document.getElementById('area'), open = SIDES.filter((s) => st.shown[s].length || (st.empty[s] && !st.at[s].length))
+  phone = a.clientWidth < PHONE
+  const beside = new Set(phone ? [] : open)
+  if (!phone && st.auto) {
+    const wide = () => a.clientWidth - ['left', 'right'].reduce((w, s) => w + (st.at[s].length ? 44 : 8) + (beside.has(s) ? st.size[s] + 8 : 0), 0)
+    // The right one makes room first, then the left; a pinned one never.
+    for (const s of ['right', 'left']) if (beside.has(s) && !st.pin[s] && wide() < st.min.w) beside.delete(s)
+    if (beside.has('bottom') && !st.pin.bottom && a.clientHeight - (st.at.bottom.length ? 42 : 8) - st.size.bottom - 8 < st.min.h) beside.delete('bottom')
+  }
+  if (phone) { if (st.over && sideOf(st.solo) !== st.over) st.solo = st.shown[st.over][0] ?? st.at[st.over][0]; if (!st.solo || !sideOf(st.solo)) st.over = null }
+  // There is room again: it is beside, and would make room again later.
+  else if (beside.has(st.over) || !open.includes(st.over)) st.over = null
+  now = Object.fromEntries(SIDES.map((s) => [s, phone && st.over === s ? 'over' : !open.includes(s) ? null : beside.has(s) ? 'beside' : st.over === s ? 'over' : 'away']))
+}
+const seen = (s) => now[s] === 'beside' || now[s] === 'over'
+const flatIn = (s) => phone || s === 'bottom'
+const sideOf = (id) => SIDES.find((s) => st.at[s].includes(id))
+const say = (t) => { const p = document.getElementById('said'); p.textContent = ''; setTimeout(() => (p.textContent = t), 500) }
+
+function show(id, side = sideOf(id)) {
+  let on = [...st.shown[side].filter((x) => x !== id), id]
+  if (on.length > MAX) { toast(`“${THINGS[on[0]].name}” made room. Its icon is still on the strip.`); on = on.slice(1) }
+  st.shown[side] = on; st.unread[id] = 0
+}
+/** `beside`: at the bottom a click switches; with Shift, or from the menu, it adds. */
+function toggle(id, beside = false) {
+  const s = sideOf(id), away = !seen(s)
+  // One thing at a time on a phone, whatever a wide window shows.
+  if (phone) { if (st.over === s && st.solo === id) st.over = null; else { st.solo = id; st.unread[id] = 0; st.over = s } return draw(id) }
+  // Out of sight for want of room: over the agent, with what it showed.
+  if (away) { if (!st.shown[s].includes(id)) { if (s === 'bottom') st.shown[s] = []; show(id) } st.unread[id] = 0; st.over = s; return draw(id) }
+  // Its last one: the panel is put away, and has it again when there is room.
+  if (now[s] === 'over' && st.shown[s].length === 1 && st.shown[s][0] === id) { st.over = null; return draw(id) }
+  if (st.shown[s].includes(id)) st.shown[s] = st.shown[s].filter((x) => x !== id)
+  else { if (s === 'bottom' && !beside) st.shown[s] = []; show(id) }
+  draw(id)
+}
+function only(id) { const s = sideOf(id); st.shown[s] = [id]; st.unread[id] = 0; st.over = s; draw(id) }
+const NEW = [['Shell', 'term'], ['Claude Code', 'claude'], ['Codex', 'codex'], ['pnpm dev', 'bolt']]
+/** A new terminal at the bottom, shown at once. */
+function open(name) {
+  let k = 1, id; do id = `new${k++}`; while (THINGS[id])
+  const same = Object.keys(THINGS).filter((x) => sideOf(x) && THINGS[x].name.replace(/ \d+$/, '') === name).length
+  THINGS[id] = st.made[id] = { name: same ? `${name} ${same + 1}` : name, ic: 'term', kind: 'term', fresh: true }
+  st.at.bottom.push(id); st.shown.bottom = [id]; st.solo = id; st.over = 'bottom'; draw(id)
+}
+function panel(s) {
+  // Nothing at the bottom: a shell, at once.
+  if (s === 'bottom' && !st.at[s].length) return open('Shell')
+  if (phone) { st.over = st.over === s || !st.at[s].length ? null : s; return draw() }
+  if (now[s] === 'away') st.over = s
+  else if (now[s] === 'over') st.over = null
+  else if (!st.at[s].length) { st.empty[s] = !st.empty[s]; st.over = s }
+  else if (st.shown[s].length) { st.before[s] = st.shown[s]; st.shown[s] = [] }
+  else { const was = (st.before[s] || []).filter((x) => st.at[s].includes(x)); st.shown[s] = was.length ? was : [st.at[s][0]]; st.over = s }
+  draw()
+}
+/** Moves an icon before `ref` (else last) in a panel's strip; what was shown is shown there too. */
+function place(id, side, ref = null) {
+  const from = sideOf(id), was = st.shown[from].includes(id)
+  st.at[from] = st.at[from].filter((x) => x !== id); st.shown[from] = st.shown[from].filter((x) => x !== id)
+  const i = ref ? st.at[side].indexOf(ref) : -1
+  st.at[side].splice(i < 0 ? st.at[side].length : i, 0, id); st.empty[side] = false
+  if (from === side) { if (was) st.shown[side].push(id) } else { delete st.share[id]; if (was) { if (side === 'bottom') st.shown[side] = []; show(id, side); st.over = side } }
+  draw(id); say(`${THINGS[id].name}: ${st.at[side].indexOf(id) + 1} of ${st.at[side].length} in the ${side} panel`)
+}
+function step(id, by) {
+  const l = st.at[sideOf(id)], i = l.indexOf(id)
+  if (l[i + by]) place(id, sideOf(id), by < 0 ? l[i - 1] : (l[i + 2] ?? null))
+}
+function close(id) {
+  const o = THINGS[id], s = sideOf(id)
+  st.at[s] = st.at[s].filter((x) => x !== id); st.shown[s] = st.shown[s].filter((x) => x !== id)
+  draw(); toast(o.kind === 'room' ? `Here it asks: end “${o.name}”?` : `“${o.name}” closed`)
+}
+
+const btn = (label, i, attrs = {}) => h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, ...attrs }, icon(i))
+function menuOf(id) {
+  const o = THINGS[id], s = sideOf(id), l = st.at[s], i = l.indexOf(id), flat = s === 'bottom'
+  return makeMenu(`m${++n}`, o.name, [
+    mi({ onclick: () => only(id) }, icon('fit'), 'Show only this here'),
+    flat && !st.shown[s].includes(id) ? mi({ onclick: () => toggle(id, true) }, icon('split'), 'Show beside the others') : null, h('hr'),
+    mi({ class: flat ? 'al-mi' : 'al-mi up', disabled: i === 0, onclick: () => step(id, -1) }, icon('back'), flat ? 'Move left on the strip' : 'Move up on the strip'),
+    mi({ class: flat ? 'al-mi fwd' : 'al-mi down', disabled: i === l.length - 1, onclick: () => step(id, 1) }, icon('back'), flat ? 'Move right on the strip' : 'Move down on the strip'),
+    SIDES.filter((x) => x !== s).map((x) => mi({ onclick: () => place(id, x) }, icon({ left: 'panelL', bottom: 'panelB', right: 'panelR' }[x]), `Move to the ${x} panel`)),
+    mi({ onclick: () => toast('It moves to the tab row') }, icon('window'), 'Move to a tab'),
+    h('hr'), mi({ onclick: () => close(id) }, icon(o.kind === 'room' ? 'power' : 'close'), o.kind === 'room' ? 'End this room…' : 'Close')], 'end')
+}
+function body(o) {
+  if (o.kind === 'page') return h('div', { class: 'web' }, h('b', {}, o.name), h('span', {}, 'a page'))
+  if (o.fresh) return h('pre', { class: 'term al-term' }, `${o.name}\n\n❯ `)
+  if (o.kind === 'term') return h('pre', { class: 'term al-term' }, 'VITE v9.1.0  ready in 212 ms\n\n  ➜  Local:   http://localhost:5173/\n\n19:04:11 [vite] hmr update /src/App.tsx')
+  if (o.kind === 'files') return h('ul', {}, ['client', 'daemon', 'docs', 'sdk', 'CLAUDE.md'].map((f) => h('li', { class: 'al-row' }, icon(f.includes('.') ? 'file' : 'folder'), f)))
+  const m = (name) => h('li', { class: 'al-row' }, status('waiting'), agentMark('claude'), h('span', { class: 'al-row-title' }, name))
+  return [h('ul', { 'aria-label': 'Members' }, m('lead'), m('helper')),
+    h('ol', {}, h('li', {}, h('b', {}, 'lead'), h('span', {}, ' to helper'), h('div', {}, 'The code word is SNOWPLOUGH.')), h('li', {}, h('b', {}, 'helper'), h('span', {}, ' to lead'), h('div', {}, 'Summary written. Code word: SNOWPLOUGH')))]
+}
+/** In a panel's first header, when the panel has no room of its own or is pinned. */
+function pinOf(id) {
+  const s = sideOf(id), on = !!st.pin[s]
+  if (id !== st.at[s].find((x) => st.shown[s].includes(x)) || (now[s] !== 'over' && !on)) return null
+  return btn(on ? 'Unpin: the panel makes room for the agent again' : 'Keep this panel beside the agent', 'pin', { class: 'al-ghost al-icon al-small pin', 'aria-pressed': String(on),
+    onclick: () => { st.pin[s] = !on; st.over = on ? s : null; draw() } })
+}
+function section(id) {
+  const o = THINGS[id], dots = btn(`${o.name}: more`, 'dots'), menu = menuOf(id); wireMenu(dots, menu)
+  return h('section', { class: 'box sec', 'aria-label': o.name, 'data-id': id, style: { flex: `${st.share[id]} 1 0` } },
+    // A terminal alone at the bottom has its name on the strip right below: no header, more lines.
+    sideOf(id) === 'bottom' && o.kind === 'term' && st.shown.bottom.length === 1 && now.bottom === 'beside' && !st.pin.bottom ? null : h('div', { class: 'sh' }, icon(o.ic), h('h2', { title: o.name }, o.name), o.kind === 'room' ? h('button', { type: 'button', class: 'al-small' }, 'Pause') : null, pinOf(id), dots, menu),
+    h('div', { class: 'sb' }, body(o)))
+}
+// A divider: dragged, or moved with the arrow keys.
+function divider(axis, label, start) {
+  const d = h('div', { class: `div ${axis}`, role: 'separator', tabindex: '0', 'aria-label': label, 'aria-orientation': axis === 'x' ? 'vertical' : 'horizontal' })
+  const pos = (e) => (axis === 'x' ? e.clientX : e.clientY)
+  d.addEventListener('pointerdown', (e) => {
+    const go = start(), at = pos(e), mv = (ev) => go(pos(ev) - at)
+    d.setPointerCapture(e.pointerId); d.classList.add('drag'); d.addEventListener('pointermove', mv)
+    d.addEventListener('lostpointercapture', () => { d.removeEventListener('pointermove', mv); d.classList.remove('drag'); keep() }, { once: true })
+  })
+  d.addEventListener('keydown', (e) => {
+    const s = (axis === 'x' ? { ArrowLeft: -24, ArrowRight: 24 } : { ArrowUp: -24, ArrowDown: 24 })[e.key]
+    if (s) { e.preventDefault(); start()(s); keep() }
+  })
+  return d
+}
+const between = (side, a, b) => divider(side === 'bottom' ? 'x' : 'y', `Resize ${THINGS[a].name} and ${THINGS[b].name}`, () => {
+  const long = (el) => (side === 'bottom' ? el.offsetWidth : el.offsetHeight), min = side === 'bottom' ? 180 : 96
+  const secs = [...document.querySelectorAll(`.side.${side} .sec`)].map((s) => [s, long(s)])
+  for (const [s, px] of secs) st.share[s.dataset.id] = s.style.flexGrow = px
+  const [x, y] = [a, b].map((id) => secs.find(([s]) => s.dataset.id === id))
+  return (d) => { const v = Math.max(min, Math.min(x[1] + y[1] - min, x[1] + d)); st.share[a] = x[0].style.flexGrow = v; st.share[b] = y[0].style.flexGrow = x[1] + y[1] - v }
+})
+function sideEl(side) {
+  const ids = phone ? [st.solo] : st.at[side].filter((id) => st.shown[side].includes(id))
+  if (!ids.length && !(st.empty[side] && !st.at[side].length)) return null
+  // One that joins others gets an equal part, whatever sizes they were dragged to.
+  const had = ids.map((id) => Number(st.share[id])).filter(Boolean), mean = had.length ? had.reduce((a, b) => a + b, 0) / had.length : 1
+  for (const id of ids) st.share[id] ??= mean
+  return h('div', { class: `side ${side}`, role: 'group', 'aria-label': `${side[0].toUpperCase() + side.slice(1)} panel`, style: { [side === 'bottom' ? 'height' : 'width']: `${st.size[side]}px` } },
+    ids.length ? ids.flatMap((id, i) => (i ? [between(side, ids[i - 1], id), section(id)] : [section(id)])) : h('div', { class: 'box blank', style: { flex: '1' } }, `Nothing in the ${side} panel. Drag an icon here.`))
+}
+function sizer(side) {
+  return divider(side === 'bottom' ? 'y' : 'x', `Resize the ${side} panel`, () => {
+    const was = st.size[side], el = document.querySelector(`.side.${side}`)
+    // Beside the agent it grows only while the agent keeps its size; pinned or over it, as far as the person likes.
+    const c = document.querySelector('.centre'), free = !st.auto || st.pin[side] || now[side] === 'over', area = document.getElementById('area')
+    const most = free ? (side === 'bottom' ? area.offsetHeight - 110 : area.offsetWidth - 160) : was + Math.max(0, side === 'bottom' ? c.offsetHeight - st.min.h : c.offsetWidth - st.min.w)
+    return (d) => { st.size[side] = Math.max(side === 'bottom' ? 120 : 220, Math.min(most, was + (side === 'left' ? d : -d))); el.style[side === 'bottom' ? 'height' : 'width'] = `${st.size[side]}px` }
+  })
+}
+
+// ── The strips ──
+let dragged = false // the click that ends a drag shows nothing
+function dragIcon(b, id) {
+  b.addEventListener('pointerdown', (e) => {
+    if (e.button || !e.isPrimary) return
+    dragged = false
+    const x0 = e.clientX, y0 = e.clientY; let live = false, to = null, mark = null
+    const strips = () => SIDES.map((s) => [s, document.querySelector(`.strip.${s}`) || document.querySelector(`.zone.${s}`)])
+      // A strip under the pointer wins over an empty panel's place beside it.
+      .sort(([, a], [, b]) => a.classList.contains('zone') - b.classList.contains('zone'))
+    const find = (x, y) => {
+      for (const [s, el] of strips()) {
+        const r = el.getBoundingClientRect(), pad = 14
+        if (x < r.left - pad || x > r.right + pad || y < r.top - pad || y > r.bottom + pad) continue
+        const flat = flatIn(s), bs = [...el.querySelectorAll('.sbn')].filter((o) => o !== b && o.dataset.key)
+        const nx = bs.find((o) => { const q = o.getBoundingClientRect(); return flat ? x < q.left + q.width / 2 : y < q.top + q.height / 2 })
+        return { side: s, el, flat, ref: nx?.dataset.key ?? null, nx, last: bs.at(-1) }
+      }
+      return null
+    }
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return
+      const dx = ev.clientX - x0, dy = ev.clientY - y0
+      if (!live) {
+        if (Math.hypot(dx, dy) < 5) return
+        live = dragged = true; b.setPointerCapture(e.pointerId); b.classList.add('lift'); document.documentElement.classList.add('dragging')
+        for (const t of document.querySelectorAll('.tip')) t.hidePopover()
+        mark = document.body.appendChild(h('div', { class: 'mark' }))
+      }
+      b.style.translate = `${dx}px ${dy}px`
+      to = find(ev.clientX, ev.clientY)
+      for (const z of document.querySelectorAll('.zone')) z.classList.toggle('over', z === to?.el)
+      const own = to && to.side === sideOf(id) && (st.at[to.side][st.at[to.side].indexOf(id) + 1] ?? null) === to.ref
+      const by = to?.nx || to?.last
+      mark.hidden = !by || own
+      if (by && !own) {
+        const r = by.getBoundingClientRect(), a = to.nx ? (to.flat ? r.left : r.top) - 3 : (to.flat ? r.right : r.bottom) + 1
+        Object.assign(mark.style, to.flat ? { left: `${a}px`, top: `${r.top}px`, width: '2px', height: `${r.height}px` } : { top: `${a}px`, left: `${r.left}px`, height: '2px', width: `${r.width}px` })
+      }
+    }
+    const end = (ok) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', no); removeEventListener('keydown', esc, true)
+      if (!live) return
+      mark.remove(); b.classList.remove('lift'); b.style.translate = ''; document.documentElement.classList.remove('dragging')
+      if (ok && to) place(id, to.side, to.ref)
+    }
+    const up = (ev) => ev.pointerId === e.pointerId && end(true), no = (ev) => ev.pointerId === e.pointerId && end(false)
+    const esc = (ev) => { if (ev.key === 'Escape' && live) { ev.preventDefault(); end(false) } }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', no); addEventListener('keydown', esc, true)
+  })
+}
+function strip(side) {
+  if (!st.at[side].length) return null
+  const flat = flatIn(side), low = side === 'bottom', tips = document.getElementById('tips')
+  const el = h('div', { class: `strip ${side}`, role: 'toolbar', 'aria-label': `In the ${side} panel`, 'aria-orientation': flat ? 'horizontal' : 'vertical', focusgroup: flat ? 'toolbar wrap' : 'toolbar wrap block' })
+  for (const id of st.at[side]) {
+    const o = THINGS[id], u = st.unread[id], on = seen(side) && (phone ? st.solo === id : st.shown[side].includes(id))
+    const b = h('button', { type: 'button', class: 'sbn', 'data-key': id, 'aria-pressed': String(on), title: o.name, 'aria-label': o.name + (u ? `, ${u} unread` : '') + (o.st === 'needsYou' ? ', needs you' : ''),
+      onclick: (e) => { if (dragged) return void (dragged = false); if (e.target.closest('.cx')) return close(id); toggle(id, e.shiftKey) } },
+      icon(o.ic), h('span', { class: 'nm', 'aria-hidden': 'true' }, o.name), u ? h('span', { class: 'al-badge', 'aria-hidden': 'true' }, String(u)) : null, o.st ? status(o.st) : null, low ? h('span', { class: 'cx', 'aria-hidden': 'true' }, icon('close')) : null)
+    b.style.setProperty('anchor-name', `--s-${id}`)
+    b.addEventListener('contextmenu', (e) => { e.preventDefault(); const menu = menuOf(id); tips.append(menu); menu._trigger = b; menu.style.setProperty('position-anchor', `--s-${id}`); menu.addEventListener('toggle', (t) => t.newState === 'closed' && setTimeout(() => menu.remove()))
+      // WebKit closes a menu that opens before the button is let go.
+      if (e.buttons) addEventListener('pointerup', () => setTimeout(() => menu.showPopover()), { once: true }); else menu.showPopover() })
+    dragIcon(b, id); el.append(b)
+  }
+  if (low) {
+    const add = h('button', { type: 'button', class: 'sbn add', 'aria-label': 'New terminal here', title: 'New terminal here' }, icon('plus'))
+    const menu = makeMenu(`m${++n}`, 'New terminal here', NEW.map(([l, k]) => mi({ onclick: () => open(l) }, k === 'claude' || k === 'codex' ? agentMark(k) : icon(k), l)), 'up')
+    wireMenu(add, menu); el.append(add); tips.append(menu)
+  }
+  const bs = [...el.querySelectorAll('.sbn')]
+  if (!('focusGroup' in HTMLElement.prototype)) {
+    bs.forEach((b, i) => (b.tabIndex = i ? -1 : 0))
+    el.addEventListener('focusin', ({ target }) => bs.forEach((b) => (b.tabIndex = b === target ? 0 : -1)))
+    el.addEventListener('keydown', (e) => {
+      const i = bs.indexOf(document.activeElement), to = { [flat ? 'ArrowRight' : 'ArrowDown']: i + 1, [flat ? 'ArrowLeft' : 'ArrowUp']: i - 1 + bs.length, Home: 0, End: bs.length - 1 }[e.key]
+      if (to !== undefined) { e.preventDefault(); bs[to % bs.length].focus() }
+    })
+  }
+  if ('interestForElement' in HTMLButtonElement.prototype && CSS.supports('position-area', 'inline-start'))
+    for (const b of bs) { const t = h('div', { id: `tip${++n}`, class: `tip ${flat ? 'bottom' : side}`, popover: 'hint' }, b.title); b.setAttribute('interestfor', t.id); b.removeAttribute('title'); tips.append(t) }
+  return el
+}
+function draw(focus) {
+  document.getElementById('tips').replaceChildren()
+  fit()
+  document.getElementById('win').classList.toggle('phone', phone)
+  const area = document.getElementById('area'), P = Object.fromEntries(SIDES.map((s) => [s, seen(s) ? sideEl(s) : null]))
+  const beside = (s) => (now[s] === 'beside' ? P[s] : null)
+  const over = (s) => now[s] === 'over' ? h('div', { class: `over ${s}` }, s === 'left' ? [P[s], sizer(s)] : [sizer(s), P[s]]) : null
+  const term = h('div', { class: 'box centre' }, h('pre', { class: 'term al-term' }, '❯ hide the panels when there is no room for you\n\n● Drag this window’s right edge, or pick a width above. When I would get too narrow, the right panel goes first, then the left. The strips stay.\n\n● Click an icon then: its panel opens over me, and I keep my size. Click me to put it away, or press its pin to keep it beside me.\n\n❯ '))
+  // A click on the agent puts away what is over it.
+  term.addEventListener('pointerdown', () => { if (st.over) { st.over = null; draw() } })
+  const strips = Object.fromEntries(SIDES.map((s) => [s, strip(s)])), zones = SIDES.filter((s) => !st.at[s].length).map((s) => h('div', { class: `zone ${s}`, 'aria-hidden': 'true' }, `${s[0].toUpperCase() + s.slice(1)} panel`))
+  if (P.bottom) P.bottom.style.flex = now.bottom === 'beside' ? '1' : ''
+  area.replaceChildren(...(phone
+    ? [h('div', { class: 'row' }, term, SIDES.map(over)), h('div', { class: 'strips' }, SIDES.map((s) => strips[s]))]
+    : [strips.left || h('div', { class: 'edge' }), beside('left'), beside('left') && sizer('left'), over('left'),
+      h('div', { class: 'rest' },
+        h('div', { class: 'row' }, h('div', { class: 'row' }, term, beside('right') && sizer('right'), beside('right'), over('right'), over('bottom')), strips.right || h('div', { class: 'edge' })),
+        beside('bottom') && sizer('bottom'), beside('bottom') && h('div', { style: { display: 'flex', flex: 'none', paddingRight: '8px' } }, P.bottom), strips.bottom || h('div', { class: 'under' }))
+    ]).flat().filter(Boolean), ...zones)
+  document.getElementById('toggles').replaceChildren(...SIDES.map((s) => { const on = seen(s); return btn(`${s[0].toUpperCase() + s.slice(1)} panel`, { left: 'panelL', bottom: 'panelB', right: 'panelR' }[s], { 'aria-pressed': String(on), 'data-side': s, onclick: () => panel(s) }) }))
+  if (focus) area.querySelector(`[data-key="${focus}"]`)?.focus({ focusVisible: false, preventScroll: true })
+  if (focus && phone) area.querySelector(`[data-key="${focus}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  keep()
+}
+const win = document.getElementById('win')
+const setWidth = (w) => { win.style.width = w ? `${w}px` : ''; win.classList.toggle('full', !w || w >= innerWidth - 12) }
+const again = (k) => { st = { ...fresh(k), min: st.min, auto: st.auto }; draw() }
+const num = (k, label, lo, hi) => h('label', {}, `${label} `, h('input', { class: 'rv-num', type: 'number', min: lo, max: hi, step: 20, value: st.min[k], onchange: (e) => { st.min[k] = Math.max(lo, Math.min(hi, Number(e.target.value) || lo)); e.target.value = st.min[k]; draw() } }))
+const go = (label, w) => h('button', { type: 'button', class: 'rv-try', onclick: () => setWidth(w) }, label)
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Panels make room', extra: h('span', { class: 'rv-links' },
+  go('Whole width', 0), go('1100', 1100), go('850', 850), go('Phone', 390), num('w', 'Agent at least', 400, 2000), num('h', 'by', 160, 1200),
+  h('button', { type: 'button', class: 'rv-try', onclick: () => again('many') }, 'Start again')) }))
+document.getElementById('grab').addEventListener('pointerdown', (e) => {
+  const g = e.currentTarget, left = win.getBoundingClientRect()
+  const mv = (ev) => setWidth(Math.max(340, Math.round((ev.clientX - (left.left + left.right) / 2) * 2)))
+  g.setPointerCapture(e.pointerId); g.addEventListener('pointermove', mv); g.addEventListener('lostpointercapture', () => g.removeEventListener('pointermove', mv), { once: true })
+})
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.over && !document.querySelector(':popover-open')) { st.over = null; draw() } })
+let was = ''
+new ResizeObserver(() => { const a = document.getElementById('area'), k = `${a.clientWidth}x${a.clientHeight}`; if (k !== was) { was = k; draw() } }).observe(document.getElementById('area'))
+setWidth(0)
+</script>
+</body>
+</html>

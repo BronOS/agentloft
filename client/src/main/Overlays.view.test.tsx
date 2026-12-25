@@ -6,6 +6,7 @@ import { HereContext, WinContext, type Win } from '../context.ts'
 import { setWhere } from '../keys.ts'
 import type { Actions } from './actions.ts'
 import { Overlays, showFromMark } from './Overlays.tsx'
+import { NO_PANEL_STATE } from './panelStore.ts'
 
 // A terminal needs xterm.js and a live connection; these tests look only at what sits around it.
 vi.mock('../terminal/TerminalView.tsx', async (actual) => ({ ...(await actual<object>()), TerminalView: () => <div className="cb" /> }))
@@ -34,7 +35,8 @@ async function padOnTop(): Promise<{ dialog: HTMLDialogElement; closed: number[]
     views: new Map([[7, pad]]),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
-    panels: { left: false, bottom: false, right: false },
+    panels: NO_PANEL_STATE,
+    panelStore: null,
     actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
     ask: () => {},
     notice: () => {},
@@ -102,7 +104,8 @@ describe('an agent on top of the overlays', () => {
       rooms: new Map(), views: new Map(),
       view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
       guest: false,
-      panels: { left: false, bottom: false, right: false },
+      panels: NO_PANEL_STATE,
+    panelStore: null,
       actions: { close: () => {} } as unknown as Actions,
       ask: () => {},
       notice: () => {},

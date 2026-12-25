@@ -74,8 +74,9 @@ function useCall() {
   }
 }
 
-/** A room's Pause and its menu: beside its name, wherever that is. */
-export function RoomActions({ room: id }: { room: number }): ReactNode {
+/** A room's Pause and its menu: beside its name, wherever that is. `items`: where it may go from there, when its place
+ * has more to say than a room's own menu does. */
+export function RoomActions({ room: id, items }: { room: number; items?: ReactNode }): ReactNode {
   const { rooms, ask } = useWin()
   const call = useCall()
   const [asking, setAsking] = useState<Asking | null>(null)
@@ -97,7 +98,7 @@ export function RoomActions({ room: id }: { room: number }): ReactNode {
           </button>
         )}
       >
-        <RoomItems room={id} close={false} />
+        {items ?? <RoomItems room={id} close={false} />}
         <hr />
         {room.ended ? (
           <MenuItem danger onSelect={() => setAsking({ kind: 'delete' })}>

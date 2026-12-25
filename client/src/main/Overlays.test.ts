@@ -43,7 +43,7 @@ describe('a docked entry opened by its key', () => {
       guest: false,
       project: { id: 'p' },
       layout: empty,
-      actions: { panel: vi.fn(), openEntry: vi.fn() },
+      actions: { showDocked: vi.fn(), openEntry: vi.fn() },
       view: { show: vi.fn() },
       notice: vi.fn(),
     }
@@ -61,7 +61,7 @@ describe('a docked entry opened by its key', () => {
     testState.call = (() => Promise.reject(new Error('failed: no such entry'))) as unknown as typeof testState.call
     openEntryByKey(ww, 'logs', menu)
     await flush()
-    expect(w.actions.panel).not.toHaveBeenCalled()
+    expect(w.actions.showDocked).not.toHaveBeenCalled()
     expect(w.notice).toHaveBeenCalled()
   })
 
@@ -71,10 +71,10 @@ describe('a docked entry opened by its key', () => {
     testState.model = () => placed({})
     openEntryByKey(ww, 'logs', menu)
     await flush()
-    expect(w.actions.panel).not.toHaveBeenCalled()
+    expect(w.actions.showDocked).not.toHaveBeenCalled()
     expect(w.view.show).not.toHaveBeenCalled()
     dockedNow(placed({ bottom: [{ terminal: 9 }] }))
-    expect(w.actions.panel).toHaveBeenCalledWith('bottom', true)
+    expect(w.actions.showDocked).toHaveBeenCalledWith('t9')
     expect(w.view.show).toHaveBeenCalledWith(9)
   })
 
@@ -84,7 +84,7 @@ describe('a docked entry opened by its key', () => {
     testState.model = () => placed({ bottom: [{ terminal: 9 }] })
     openEntryByKey(ww, 'logs', menu)
     await flush()
-    expect(w.actions.panel).toHaveBeenCalledWith('bottom', true)
+    expect(w.actions.showDocked).toHaveBeenCalledWith('t9')
     expect(w.view.show).toHaveBeenCalledWith(9)
   })
 })

@@ -72,6 +72,12 @@ test('the ▾ opens the picker with the default tab checked and its chip; Cancel
 
 test('a new-tab default: pressing it opens a new QA tab, and its text is delivered there', async ({ page }) => {
   const ovl = await run(page, /Send page › Show a mail over the window/, 'mail')
+  // Not agentloft's own plugin: the line its press types is in sight, whole, under the header.
+  const line = ovl.getByRole('note', { name: 'The line Send to types after the text' })
+  await expect(line).toHaveText('Send to types this after the text: Please answer this mail.')
+  await expect(line).toBeInViewport({ ratio: 1 })
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: test.info().outputPath('line.png') })
   const tabs = page.getByRole('tab')
   const before = await tabs.count()
   await ovl.getByRole('button', { name: 'Send to a new QA stand-in tab' }).click()

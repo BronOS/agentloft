@@ -13,6 +13,10 @@
 /* The frame layer: plugin frames drawn over the places their hosts keep, never moved in the DOM. */
 .frame-layer { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 .frame-layer .vframe { position: fixed; pointer-events: auto; contain: strict; }
+/* The window's layer is no layer of its own, so a panel over the centre lies between the centre's pages and its own. */
+.window > .frame-layer { display: contents; }
+.window > .frame-layer .vframe { z-index: 1; }
+.window > .frame-layer .vframe.over { z-index: 6; }
 .frame-layer .vframe[hidden] { display: block; visibility: hidden; width: 0; height: 0; }
 
 /* A view's body: the page, and what core says over it. Backend down: the page stays where it is, dimmed and out of
@@ -29,10 +33,14 @@
 .vleft .al-empty span { max-width: 46ch; }
 
 /* A plugin's buttons on a terminal: shown while the pointer is over it, hidden while one types. */
-.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 12px; bottom: 10px; }
+/* The buttons over a terminal: four of its lines up, clear of an agent's prompt box and the messages under it. They go
+ * while the person types there, and while a selection is dragged. */
+.pbtns { position: absolute; display: flex; gap: 6px; z-index: 2; opacity: 0; translate: 0 4px; transition: opacity .12s, translate .12s; pointer-events: none; right: 24px; bottom: calc(4 * var(--term-row, 17px) + 12px); }
 .cpane:hover .pbtns, .pbtns:focus-within { opacity: 1; translate: 0; pointer-events: auto; }
+.cpane:has(.pane:active) .pbtns, .pbtns[data-typing]:not(:focus-within) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
 .pbtn { height: 28px; padding: 0 9px; gap: 6px; border-radius: 8px; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pbtn[data-icon] { min-width: 30px; height: 30px; padding: 0 6px; justify-content: center; }
 .pgrp { display: inline-flex; gap: 4px; }
 /* The tab switcher's selected row: its plugin buttons beside it. */
 .swl li:has(> .pgrp) { display: flex; align-items: center; gap: 6px; }
@@ -63,7 +71,7 @@ dialog.ovl .ob-body > .vplace { flex: 1; }
 .vh .by svg.al-i { width: 13px; height: 13px; }
 .vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
 .vh .t { color: var(--al-fg); }
-.vh .al-badge, .tab .al-badge, .ppick .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.vh .al-badge, .tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
 .vh .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }
 /* A narrow frame (a view in a panel): the plugin's meta goes, the plugin's buttons keep their icon; core's word on its
    backend (restarting, stopped) stays. */

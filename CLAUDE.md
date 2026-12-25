@@ -4,7 +4,8 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`. Steps 3.5 and 3.6 have not run on the Mac yet.
+Next: read `docs/handoff.md`. The owner tried the Browser, rooms and the installed Mac app on the Mac (2026-12-25); what he
+found is in 0.2.0: panels with icon strips that make room for the agent (ADRs 0053, 0054), Ctrl+Tab over every tab.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
 `docs/spikes/step-2.md`). Step 3.1 (daemon core) added the store, the permission layer (owner devices, `aloft open`

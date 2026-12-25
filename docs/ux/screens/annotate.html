@@ -48,10 +48,6 @@ dialog.ovl::backdrop { background: rgb(0 0 0 / .42); }
 .splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
 .splitb .more svg.al-i { width: 14px; height: 14px; }
 .splitb .main[aria-disabled='true'] { opacity: .55; cursor: default; }
-/* Core: the line a press types, declared by the view with its send default, beside Send to: whole, never cut, in at
-   most two lines (a declared line is at most 100 characters); the header's other words give way first. A view that
-   declares none shows none, and a press then types none. */
-.sendwith { max-width: 52ch; font-size: var(--al-text-s); line-height: 13px; color: var(--al-fg-subtle); text-wrap: balance; }
 
 /* The plugin's page (a frame in the app; drawn inline here). Its own header row, the document, its drawer. */
 .vbody { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 0; border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); overflow: hidden; transition: grid-template-columns .16s ease-out; }
@@ -169,7 +165,6 @@ mark.nt.flash { outline: 2px solid var(--al-focus); outline-offset: 2px; }
     <span class="pl" id="plName"></span><span class="sep" aria-hidden="true"></span>
     <span class="ti" id="ovlT"></span><span class="mt" id="ovlMeta"></span>
     <div class="core" role="toolbar" aria-label="Overlay">
-      <span class="sendwith" id="sendWith" role="note" aria-label="The line Send to types after the text" hidden></span>
       <div class="splitb" role="group" aria-label="Send the notes">
         <button type="button" class="al-primary main" id="sendMain"></button>
         <button type="button" class="al-primary more" id="sendMore" popovertarget="pick" aria-label="Choose where to send" title="Choose where to send"></button>
@@ -432,7 +427,8 @@ function targetWords(t) {
 function drawSplit() {
   const t = defaultTarget()
   sendMain.replaceChildren(...[icon('send'), t?.tab ? agentMark(tab(t.tab).agent) : t?.newTab ? agentMark(t.newTab) : null, h('span', { class: 'lbl' }, targetWords(t))].filter(Boolean))
-  sendMain.title = t ? `${targetWords(t)} (the ${t.tab ? 'tab this reply came from' : 'default of this plugin'}); \u25be for another` : 'The tab this reply came from is closed: pick where to send'
+  const types = sc().typed ? `. Then types: \u201c${sc().typed}\u201d` : ''
+  sendMain.title = t ? `${targetWords(t)} (the ${t.tab ? 'tab this reply came from' : 'default of this plugin'}); \u25be for another${types}` : 'The tab this reply came from is closed: pick where to send'
   sendMain.setAttribute('aria-disabled', String(!ST.notes.length))
 }
 sendMain.addEventListener('click', () => {
@@ -508,9 +504,6 @@ function render() {
   document.getElementById('plName').replaceChildren(icon(s.ic), s.plugin)
   document.getElementById('ovlT').textContent = s.title
   document.getElementById('ovlMeta').textContent = s.meta
-  const sw = document.getElementById('sendWith')
-  sw.hidden = !s.typed
-  if (s.typed) sw.textContent = `Sends with: \u201c${s.typed}\u201d`
   drawWindow()
   drawDrawer()
   drawSplit()

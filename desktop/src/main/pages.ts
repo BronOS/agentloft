@@ -85,6 +85,11 @@ export function mayGo(from: string, to: string, person: boolean, files: Readonly
   return person || at === originOf(to) || !(isFilePage(from) || (at !== null && files.has(at)))
 }
 
+/** Keys that do nothing in a page by themselves. */
+const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta'])
+/** Ctrl+Tab is the window's, never an act in the page. */
+const switches = (k: { key: string; control: boolean; alt: boolean; meta: boolean }) => k.key === 'Tab' && k.control && !k.alt && !k.meta
+
 type Guest = Pick<WebContents, 'on' | 'setWindowOpenHandler' | 'getURL' | 'stop'>
 
 /** Keeps a page to what it may do. `outside` opens a link in the system's browser. */
@@ -101,7 +106,7 @@ export function guardGuest(wc: Guest, outside: (url: string) => void, now: () =>
     if (m.type === 'mouseDown') act()
   })
   wc.on('before-input-event', (_e, k) => {
-    if (k.type === 'keyDown') act()
+    if (k.type === 'keyDown' && !MODIFIERS.has(k.key) && !switches(k)) act()
   })
   const leave = (url: string) => {
     const target = person() ? linkTarget(url) : null
@@ -124,6 +129,24 @@ export function guardGuest(wc: Guest, outside: (url: string) => void, now: () =>
   wc.setWindowOpenHandler(({ url }) => {
     leave(url)
     return { action: 'deny' }
+  })
+}
+
+type Keys = Pick<WebContents, 'on'>
+
+/** Tells the window of Ctrl+Tab pressed inside a page, which otherwise keeps every key: the switcher opens and takes the
+ * keys. Ctrl may be let go before it has them, so that is told too. */
+export function passSwitchKey(page: Keys, tell: (what: 'nextTab' | 'previousTab' | 'up') => void): void {
+  let held = false
+  page.on('before-input-event', (e, k) => {
+    if (k.type === 'keyDown' && switches(k)) {
+      e.preventDefault()
+      held = true
+      tell(k.shift ? 'previousTab' : 'nextTab')
+    } else if (k.key === 'Control') {
+      if (held && k.type === 'keyUp') tell('up')
+      held = false
+    }
   })
 }
 

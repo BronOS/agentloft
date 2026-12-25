@@ -14,6 +14,14 @@ at compile time, so a client always matches its daemon.
 - `src/browser/` is the Browser: `PageFrame.tsx` is a page and its controls, `WebFrame.tsx` a browser's frame for it
   (inside the daemon's `/page-frame`), `WebView.tsx` the desktop app's `<webview>`, `PageHost.tsx` the places a page is
   drawn over. Pages and plugin views are drawn by the same layer (`plugins/FrameLayer.tsx`), each kind its own.
+- `src/main/` is the main window. A panel shows up to three things at once, each from its icon on the panel's strip (ADR
+  0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's
+  storage beside the sizes, `sizes.ts`; which panel holds what, and in which order, is the daemon's layout),
+  `PanelStrip.tsx` and `stripDrag.ts` the icons and their drag, `things.tsx` a thing's name, marks and menu, `Panels.tsx`
+  the panels. The agent keeps a minimum size (ADR 0054): `room.ts` works out from the window's size whether each open
+  panel is beside the centre, over it or away, and how far its line may go. Nothing of that is stored; the pins are, with
+  the rest. A panel over the centre is out of the grid's flow (`frame.css`), so the centre's terminal is not resized, and
+  its pages are raised over the centre's in the frame layer, never moved in the page.
 - `e2e/` runs the real daemon in a browser (Playwright): `fixture.ts` starts one on throwaway data, serving the client
   it embeds, and signs in through `aloft open --print`. Axe runs in both schemes; the CSP check in WebKit too.
 - `test/` checks the dependency allowlist and the built `dist/`: no inline script, the stable theme paths, and the

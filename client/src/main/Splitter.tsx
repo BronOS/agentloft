@@ -3,7 +3,7 @@
 // `at` is where it sits along its parent, from 0 to 1. Sizes are this window's own: a move only calls `set`, nothing
 // is sent, and the caller keeps the value (sizes.ts).
 
-import { useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 
 const MIN = 0.1
 const MAX = 0.9
@@ -24,8 +24,10 @@ export function Splitter(p: {
   set(at: number): void
   label: string
   reset?: number
-  /** The panel it belongs to, for the stylesheet to place it. */
+  /** The panel it belongs to, for the stylesheet to place it; `over`: that one is over the centre. */
   side?: string
+  over?: boolean
+  style?: CSSProperties
 }): ReactNode {
   const { axis, set, label, reset = 0.5 } = p
   const at = clamp(p.at)
@@ -70,7 +72,8 @@ export function Splitter(p: {
     // cannot hold focus or a value.
     <div
       ref={ref}
-      className="sep"
+      className={p.over ? 'sep over' : 'sep'}
+      style={p.style}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a focusable separator with a value, see above
       role="separator"
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focusable separator is interactive

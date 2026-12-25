@@ -1,6 +1,6 @@
 // Appearance and Projects.
 
-import { OVERLAY_SIZES } from '@agentloft/sdk/client-settings.ts'
+import { CENTRE_HEIGHT, CENTRE_WIDTH, OVERLAY_SIZES } from '@agentloft/sdk/client-settings.ts'
 import type { AskBeforeClose, CloseButton, CloseOnExit, ProjectAskBeforeClose, ProjectColor, ProjectInfo, Settings } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
@@ -90,6 +90,31 @@ const ON_EXIT_HELP: Record<CloseOnExit, string> = {
 }
 
 
+/** A size in pixels, within its range: one outside it is brought to its nearest end, what is no number changes nothing. */
+function PixelRow({ label, range, step, value, off, set }: { label: string; range: { min: number; max: number }; step: number; value: number; off: boolean; set(v: number): void }) {
+  const id = useId()
+  return (
+    <Row id={id} label={label} help={`In pixels, ${range.min} to ${range.max}.`}>
+      <input
+        id={id}
+        type="number"
+        {...range}
+        step={step}
+        disabled={off}
+        style={{ width: 90 }}
+        defaultValue={value}
+        key={value}
+        onBlur={(e) => {
+          const typed = e.target.value.trim() === '' ? Number.NaN : Number(e.target.value)
+          const n = Number.isFinite(typed) ? Math.min(range.max, Math.max(range.min, Math.round(typed))) : value
+          e.target.value = String(n)
+          if (n !== value) set(n)
+        }}
+      />
+    </Row>
+  )
+}
+
 export function Appearance() {
   const { session } = useApp()
   const s = useOwn()
@@ -148,6 +173,17 @@ export function Appearance() {
             ))}
           </fieldset>
         </Row>
+      </Group>
+      <Group title="Panels" desc="The panels at the left, right and bottom of the window. The agent, or whatever tab you have open, is in the middle.">
+        <Row
+          id={`${id}-pr`}
+          label="Panels make room for the agent"
+          help="With too little room, a panel hides and its icons stay. Click an icon to open it over the agent, or pin it to keep it beside. It comes back by itself when there is room."
+        >
+          <Switch id={`${id}-pr`} checked={s.panelsMakeRoom} onChange={(e) => setOwn({ panelsMakeRoom: e.target.checked })} />
+        </Row>
+        <PixelRow label="The agent’s least width" range={CENTRE_WIDTH} step={20} value={s.centreWidth} off={!s.panelsMakeRoom} set={(centreWidth) => setOwn({ centreWidth })} />
+        <PixelRow label="The agent’s least height" range={CENTRE_HEIGHT} step={20} value={s.centreHeight} off={!s.panelsMakeRoom} set={(centreHeight) => setOwn({ centreHeight })} />
       </Group>
       <Group title="Tabs">
         <Row id={`${id}-cb`} label="Close button" help="Which side of a tab, and of an overlay’s or a pane’s header, its ✕ sits on.">

@@ -48,6 +48,9 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
           echo "AGENTLOFT_REQUIRE_USER_MANAGER=1" >> "$GITHUB_ENV"
+      # Two network tests make a network of their own, which Ubuntu's AppArmor keeps from ordinary programs.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The pinned Deno, checked against its pin: the daemon's plugin tests run backends on it, and the Deno suites
       # below run with it (never a deno from PATH).
       - run: scripts/fetch-deno
@@ -82,14 +85,19 @@ jobs:
           node --test test/
           "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
             --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
+      # From here on also after a failed test above: one flaky test is no reason to see nothing of the rest.
       - run: pnpm -C sdk typecheck
+        if: ${{ !cancelled() }}
       - run: pnpm -C sdk test
+        if: ${{ !cancelled() }}
       # End to end: the real daemon (the debug build from cargo test, which embeds client/dist) in Chromium, and the
       # CSP check, the layout check and the goal specs (client/e2e/goals, one per goal of Steps 3.1 and 3.2) in WebKit
       # too.
       # Browsers are installed each run; caching them would need a pinned cache action.
       - run: pnpm -C client exec playwright install --with-deps chromium webkit
+        if: ${{ !cancelled() }}
       - run: pnpm -C client e2e
+        if: ${{ !cancelled() }}
         timeout-minutes: 25
       # A failed e2e keeps its traces and page snapshots for a few days, per system: the only way to read a failure that
       # happens on one runner's system and nowhere else.

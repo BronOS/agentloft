@@ -1,97 +1,68 @@
-// The side panels: one thing on show at a time, named in the header; the name opens the list of all that is open there
-// (PanelPick.tsx). Beside it, the buttons of the one on show, and one that hides the panel. Hiding ends nothing. A
-// panel's size is this window's own (sizes.ts).
+// The panels at the window's edges (ADR 0053): each draws up to three of its things at once, stacked at the sides and side by
+// side at the bottom, with a line between each two, and its strip beside it (PanelStrip.tsx). What is shown and the sizes
+// are this window's own (panelStore.ts, sizes.ts). Hiding ends nothing.
+// With no room beside the centre a panel makes room, and the person has it over the centre (ADR 0054): a click on the
+// centre, or Esc with the keys in it, puts it away; its pin keeps it beside the centre. On a phone the strips are one row
+// under the centre, and one thing at a time covers it.
 // Also the window's word about programs out of the tab row: a terminal the daemon put in the bottom panel because it
 // had no place is told once, and a docked or overlay program that failed is told with its code.
 
 import type { CommandHandlers, PanelCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyLabel } from '@agentloft/sdk/keymap.ts'
 import type { TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { PaneNotes } from '../agents/PaneNotes.tsx'
+import { PageHost } from '../browser/PageHost.tsx'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { where } from '../keys.ts'
+import { onFramePress } from '../plugins/frameFocus.ts'
+import { ViewHeader, ViewPlace } from '../plugins/ViewHost.tsx'
+import { hiddenRooms, roomWords } from '../rooms/names.ts'
+import { RoomActions, RoomPane } from '../rooms/RoomPane.tsx'
+import { RoomSign } from '../rooms/RoomSign.tsx'
 import { focus } from '../terminal/focus.ts'
-import { ViewHost } from '../plugins/ViewHost.tsx'
 import { TerminalView } from '../terminal/TerminalView.tsx'
-import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
+import { Menu, MenuItem } from '../ui/menu.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
-import { ContextMenu, Menu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { entriesFor, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
-import { saveRestore, sizesFor, untold } from './sizes.ts'
+import { inSight, isSeen } from './panelStore.ts'
+import { PanelStrip } from './PanelStrip.tsx'
+import { AT, part } from './room.ts'
+import { leafOfKey, places, resized, shares, SIDES } from './shown.ts'
+import { saveRestore, untold } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
-import { dock, DOCK_ICON, DOCKS, PageItems, RoomItems, ViewItems } from './TabMenu.tsx'
-import { viewName } from './tabs.ts'
-import { PageHost } from '../browser/PageHost.tsx'
-import { pageName } from '../browser/names.ts'
-import { hiddenRooms, roomName, roomWords } from '../rooms/names.ts'
-import { RoomActions, RoomPane } from '../rooms/RoomPane.tsx'
-import { PanelPick } from './PanelPick.tsx'
-import { useViewState } from './TabRow.tsx'
+import { DOCK_ICON } from './TabMenu.tsx'
+import { TabMarks } from './TabMarks.tsx'
+import { ThingItems, thingOf, type MoveThing, type Thing } from './things.tsx'
 import './frame.css'
 
-type Side = Zone
-const SIDES: readonly Side[] = ['left', 'bottom', 'right']
-const NAME: Record<Side, string> = { left: 'Left panel', bottom: 'Bottom panel', right: 'Right panel' }
-const COMMAND: Record<Side, PanelCommand> = { left: 'leftPanel', bottom: 'bottomPanel', right: 'rightPanel' }
-
-/** Where a panel's splitter sits along the window by default, and how far it may go: a panel takes 10% to 60%. The
- * left one's line is 25% along the window, the others' 75%. */
-const AT: Record<Side, number> = { left: 0.25, bottom: 0.75, right: 0.75 }
-const clampPanel = (side: Side, at: number) => (side === 'left' ? Math.min(0.6, Math.max(0.1, at)) : Math.min(0.9, Math.max(0.4, at)))
+const NAME: Record<Zone, string> = { left: 'Left panel', bottom: 'Bottom panel', right: 'Right panel' }
+const COMMAND: Record<Zone, PanelCommand> = { left: 'leftPanel', bottom: 'bottomPanel', right: 'rightPanel' }
 
 /** The keys that show or hide the panels; a guest has no panels. */
 export function panelCommands(w: Win): Pick<CommandHandlers, PanelCommand> {
-  // The left panel's key: none until the left panel is wired here.
   if (w.guest || !w.project) return { leftPanel: null, bottomPanel: null, rightPanel: null }
   return { leftPanel: () => w.actions.panel('left'), bottomPanel: () => w.actions.panel('bottom'), rightPanel: () => w.actions.panel('right') }
 }
 
-/** A panel tab to show, by its key (`v6`), asked for by something other than a click on it (a plugin's reveal). */
-const wanted = new EventTarget()
-interface Ask {
-  key: string
-  /** Not the person's act (an agent's page): a panel tab the person types in stays, and the new one is marked. */
-  quiet: boolean
-}
-/** Kept until a panel holding it takes it: the panel may open only after it is asked for. */
-let pendingTab: Ask | null = null
-export function showDocked(key: string, quiet = false): void {
-  pendingTab = { key, quiet }
-  wanted.dispatchEvent(new CustomEvent('show', { detail: pendingTab }))
-}
-
-/** Whether the panel's tab on show has the keys: its terminal in `body`, or its view or page, drawn in the layer over
- * the window. */
-function hasKeys(body: HTMLElement | null, on: DockTab | null): boolean {
+/** Whether what a panel shows has the keys: in its body, or in one of its views or pages, drawn in the layer over the
+ * window. */
+export function typingIn(side: Zone, on: readonly string[]): boolean {
   const at = document.activeElement
   if (!at || at === document.body) return false
-  if (body?.contains(at)) return true
-  const over = at.closest<HTMLElement>('.vframe')?.dataset
-  if (!over || !on) return false
-  // A room is drawn in the panel itself.
-  return on.page !== undefined ? over.page === String(on.page) : on.view !== undefined && over.placement === String(on.view)
+  return at.closest(`.panel.${side} .pb`) !== null || inFrameOf(at, on)
 }
 
-/** A panel's tab: a docked terminal, a plugin view, a page of the Browser, or a room. */
-export type DockTab =
-  | { key: string; tab: TabInfo; view?: undefined; page?: undefined; room?: undefined }
-  | { key: string; tab?: undefined; view: number; page?: undefined; room?: undefined }
-  | { key: string; tab?: undefined; view?: undefined; page: number; room?: undefined }
-  | { key: string; tab?: undefined; view?: undefined; page?: undefined; room: number }
-
-/** The terminals the window knows and the views docked on a side, in the layout's order. */
-function docked(layout: Layout, tabs: ReadonlyMap<number, TabInfo>, side: Zone): DockTab[] {
-  return layout[side].flatMap((d): DockTab[] => {
-    if ('placement' in d) return [{ key: `v${d.placement}`, view: d.placement }]
-    if ('page' in d) return [{ key: `w${d.page}`, page: d.page }]
-    if ('room' in d) return [{ key: `r${d.room}`, room: d.room }]
-    const t = tabs.get(d.terminal)
-    return t ? [{ key: `t${d.terminal}`, tab: t }] : []
-  })
+/** Whether `at` is in the frame of one of these things. */
+function inFrameOf(at: Element, on: readonly string[]): boolean {
+  const frame = at.closest<HTMLElement>('.vframe')?.dataset
+  return frame !== undefined && (on.includes(`w${frame.page}`) || on.includes(`v${frame.placement}`))
 }
+
+/** Whether `at` is in a panel: anywhere in it, or in a view or page it shows. */
+const isIn = (at: Element | null, side: Zone, on: readonly string[]) => at !== null && (at.closest(`.panel.${side}`) !== null || inFrameOf(at, on))
 
 /** What a program that ended by itself, and not well, is told with; null for a clean end or any other state. */
 export function failure(t: TabInfo): string | null {
@@ -103,23 +74,9 @@ export function Panels(): ReactNode {
   const w = useWin()
   const { model } = useApp()
   const { tab: shown } = useHere()
-  const { project, layout, tabs, view, guest, panels, actions, notice } = w
+  const { project, layout, tabs, view, guest, panels, panelStore, actions, notice } = w
   const id = project?.id ?? null
-  const sizes = useMemo(() => (id ? sizesFor(id) : null), [id])
-  const read = () => ({
-    sizes,
-    left: sizes?.get('left', AT.left) ?? AT.left,
-    bottom: sizes?.get('bottom', AT.bottom) ?? AT.bottom,
-    right: sizes?.get('right', AT.right) ?? AT.right,
-  })
-  const [at, setAt] = useState(read)
-  // Another project: its own sizes.
-  if (at.sizes !== sizes) setAt(read())
-  const move = (side: Side) => (v: number) => {
-    const next = clampPanel(side, v)
-    setAt((a) => ({ ...a, [side]: next }))
-    sizes?.set(side, next)
-  }
+  const leaving = useOverFocus()
 
   // What this device's view last showed, for the next start of this project here.
   useEffect(() => {
@@ -137,8 +94,11 @@ export function Panels(): ReactNode {
     notice(
       `${names.join(', ')} had no place in the layout, so ${fresh.length === 1 ? 'it is' : 'they are'} in the bottom panel now.`,
     )
-    actions.panel('bottom', true)
-  }, [id, guest, repaired, tabs, notice, actions])
+    panelStore?.reveal('bottom')
+  }, [id, guest, repaired, tabs, notice, panelStore])
+
+  // One more than a panel shows took the place of the one shown longest.
+  useEffect(() => w.panelStore?.onMadeRoom((key) => notice(`“${thingOf(w, key).name}” made room. Its icon is still on the strip.`)), [w, notice])
 
   // Programs out of the tab row (docked, or in the stack) as they were: a failed end is told, and the keys of one that
   // went away are handed on.
@@ -167,156 +127,332 @@ export function Panels(): ReactNode {
     }
   })
 
+  /** The icon picked up, while one is dragged. */
+  const [dragging, setDragging] = useState<string | null>(null)
+  /** What moved, until its button is drawn in its new place: that one has the focus then. */
+  const follow = useRef<string | null>(null)
+  const [said, setSaid] = useState('')
+  const saying = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(saying.current), [])
+  const moveThing: MoveThing = (key, to, anchor) => {
+    follow.current = key
+    void actions.dock(key, to, anchor)
+    const l = [...(w.panelStore?.state.sides[to].keys ?? [])]
+    clearTimeout(saying.current)
+    setSaid('')
+    // After what the focus says of itself.
+    saying.current = setTimeout(() => setSaid(`${thingOf(w, key).name}: ${l.indexOf(key) + 1} of ${l.length} in the ${to} panel`), 500)
+  }
+  useLayoutEffect(() => {
+    const key = follow.current
+    if (key === null) return
+    follow.current = null
+    const b = document.querySelector<HTMLElement>(`.pstrip [data-key="${key}"]`)
+    b?.focus({ preventScroll: true })
+    b?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+
   if (!project || guest) return null
+  const panel = (side: Zone) => (isSeen(panels, side) ? <PanelSide key={side} side={side} moveThing={moveThing} leaving={leaving} /> : null)
+  const strip = (side: Zone) => <PanelStrip key={`${side} strip`} side={side} onDrag={setDragging} move={moveThing} />
   return (
     <>
-      {SIDES.map((side) =>
-        panels[side] ? (
-          <PanelSide key={side} side={side} at={at[side]} set={move(side)} programs={docked(layout, tabs, side)} />
-        ) : null,
+      {panels.phone ? (
+        <>
+          {SIDES.map(panel)}
+          <div className="strips">{SIDES.map(strip)}</div>
+        </>
+      ) : (
+        SIDES.map((side) => (
+          <Fragment key={side}>
+            {panel(side)}
+            {strip(side)}
+          </Fragment>
+        ))
       )}
+      {dragging === null
+        ? null
+        : SIDES.filter((side) => !panels.sides[side].keys.length).map((side) => (
+            <div key={side} className={`pzone ${side}`} data-side={side} aria-hidden="true">
+              {NAME[side]}
+            </div>
+          ))}
+      <div className="al-sr" aria-live="polite">
+        {said}
+      </div>
     </>
   )
 }
 
-function PanelSide({ side, at, set, programs }: { side: Side; at: number; set(at: number): void; programs: DockTab[] }) {
-  const { session, look } = useApp()
-  const { project, actions, view } = useWin()
-  const [pick, setPick] = useState<string | null>(null)
-  // The program whose tab's menu is open, and where.
-  const [menu, setMenu] = useState<{ key: string; at: MenuAt } | null>(null)
-  // A program opened or shown into this panel by the window (not by a click here) takes the panel's tab.
-  const { focused } = useViewState(view)
-  const [lastFocused, setLastFocused] = useState(focused)
-  if (focused !== lastFocused) {
-    setLastFocused(focused)
-    if (focused !== null && programs.some((t) => t.tab?.terminal === focused)) setPick(`t${focused}`)
-  }
-  const keys = programs.map((d) => d.key).join(',')
-  const body = useRef<HTMLDivElement>(null)
-  /** The tab on show, for the asks below. */
-  const onShow = useRef<DockTab | null>(null)
-  /** Tabs that came, or loaded again, while the person typed in another one here: marked until shown. */
-  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set())
-  useEffect(() => {
-    const take = (ask: Ask | null) => {
-      if (ask === null || !keys.split(',').includes(ask.key)) return
-      pendingTab = null
-      if (!ask.quiet || !hasKeys(body.current, onShow.current)) return setPick(ask.key)
-      // The one on show stays by name: the pick may have been the panel's own.
-      if (onShow.current?.key === ask.key) return
-      setPick(onShow.current?.key ?? null)
-      setUnseen((was) => new Set(was).add(ask.key))
-    }
-    take(pendingTab)
-    const on = (e: Event) => take((e as CustomEvent<Ask>).detail)
-    wanted.addEventListener('show', on)
-    return () => wanted.removeEventListener('show', on)
-  }, [keys])
-  const sel = programs.find((t) => t.key === pick) ?? programs.find((t) => t.tab && t.tab.terminal === view.focused) ?? programs[0] ?? null
+/** The least a thing beside others takes, in pixels: its header and some lines, or some columns. */
+const LEAST = { column: 96, row: 180 }
+
+/** The keys while a panel is over the centre: they go into it as it opens, and back once it is away. Also what puts it
+ * away: a press on the centre, and Esc while the keys are in it and are not a terminal's. Answers what a panel calls as it
+ * goes out of sight, still in the page; `covered`: it was over the centre. */
+function useOverFocus(): (side: Zone, was: readonly string[], covered: boolean) => void {
+  const w = useWin()
+  const { tab } = useHere()
+  const { panels, panelStore } = w
+  const over = SIDES.find((s) => panels.where[s] === 'over') ?? null
+  const on = over ? inSight(panels, over) : []
+  const last = useRef({ w, tab, on })
   useLayoutEffect(() => {
-    onShow.current = sel
+    last.current = { w, tab, on }
   })
-  if (sel && unseen.has(sel.key)) setUnseen(new Set([...unseen].filter((k) => k !== sel.key)))
-  const size = side === 'left' ? { width: `${at * 100}vw` } : side === 'right' ? { width: `${(1 - at) * 100}vw` } : { height: `calc(${1 - at} * (100dvh - var(--al-top, 0px)))` }
-  const show = (d: DockTab) => {
-    setPick(d.key)
-    if (!d.tab) return
-    const t = d.tab.terminal
-    view.show(t)
-    // A person's pick: the program on show gets the keys, once the list has closed and given the focus back.
-    requestAnimationFrame(() => focus.take(t))
+  /** The button the person opened it with from the keyboard: the focus goes back there. */
+  const back = useRef<HTMLElement | null>(null)
+  const here = useRef(true)
+  useLayoutEffect(() => {
+    here.current = true
+    return () => void (here.current = false)
+  }, [])
+
+  const { front } = panels
+  useEffect(() => {
+    if (over === null) return void (back.current = null)
+    const at = document.activeElement
+    if (at instanceof HTMLElement && at.matches('.psb:focus-visible, .panel-btns > :focus-visible')) back.current = at
+    if (isIn(at, over, last.current.on)) return
+    const leaf = front !== null && last.current.on.includes(front) ? leafOfKey(front) : null
+    if (typeof leaf === 'number') {
+      last.current.w.view.show(leaf)
+      focus.take(leaf)
+    } else {
+      // The tab on show has the keys no more: what is typed now is not for it.
+      focus.off()
+      document.querySelector<HTMLElement>(`.panel.${over}`)?.focus({ preventScroll: true })
+    }
+  }, [over, front])
+
+  useEffect(() => {
+    if (over === null || !panelStore) return
+    const onDown = (e: PointerEvent) => {
+      const at = e.target as Element
+      if (at.closest('.centre') || (at.closest('.window > .frame-layer') && !inFrameOf(at, last.current.on))) panelStore.putAway()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      const at = e.target as Element
+      // A terminal's programs have a use for Esc; an open menu or dialog closes first.
+      if (!isIn(at, over, last.current.on) || at.closest('.xterm') || document.querySelector('dialog[open], .al-menu:popover-open')) return
+      e.preventDefault()
+      panelStore.putAway()
+    }
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('keydown', onKey)
+    // This window sees no press inside a page, only that the focus went there.
+    const off = onFramePress((frame) => {
+      if (frame.closest('.window > .frame-layer') && !inFrameOf(frame, last.current.on)) panelStore.putAway()
+    })
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('keydown', onKey)
+      off()
+    }
+  }, [over, panelStore])
+
+  return useCallback((side, was, covered) => {
+    if (!here.current) return
+    const at = document.activeElement
+    const had = focus.terminal !== null && was.includes(`t${focus.terminal}`)
+    // The keys of its terminal, with the focus on a button just clicked, reach nothing.
+    const idle = at === null || at === document.body || (at instanceof HTMLButtonElement && !at.matches(':focus-visible'))
+    if (!isIn(at, side, was) && !(had && idle)) return
+    const to = back.current
+    back.current = null
+    // Once the store has this drawing's layout too.
+    queueMicrotask(() => {
+      const { w: win, tab: shown } = last.current
+      const p = win.panelStore?.state
+      if (!p || SIDES.some((s) => p.where[s] === 'over')) return
+      // Closed or moved, its keys go the way of its terminal; hidden from beside the centre, it keeps them.
+      const { keys, open } = p.sides[side]
+      if (was.length ? !was.some((k) => keys.includes(k)) || !(covered || open) : !covered) return
+      if (to?.isConnected) {
+        focus.off()
+        to.focus()
+      } else if (shown) {
+        win.view.show(shown.terminal)
+        focus.take(shown.terminal)
+      } else if (had) focus.off()
+    })
+  }, [])
+}
+
+function PanelSide({ side, moveThing, leaving }: { side: Zone; moveThing: MoveThing; leaving(side: Zone, was: readonly string[], covered: boolean): void }) {
+  const w = useWin()
+  const { panels, panelStore } = w
+  const { phone } = panels
+  const at = panels.at[side]
+  const over = panels.where[side] === 'over'
+  const keys = inSight(panels, side)
+  const box = useRef<HTMLElement>(null)
+  const now = useRef({ keys, over })
+  useLayoutEffect(() => {
+    now.current = { keys, over }
+  })
+  useLayoutEffect(() => () => leaving(side, now.current.keys, now.current.over), [side, leaving])
+  const [placed, setPlaced] = useState(() => ({ keys, at: places(new Map(), keys) }))
+  if (placed.keys.join() !== keys.join()) setPlaced({ keys, at: places(placed.at, keys) })
+  const axis = side === 'bottom' ? 'row' : 'column'
+  const parts = shares(keys, panels.shares)
+  /** Where the line after the `i`th sits, 0 to 1 along the panel. */
+  const line = (i: number) => parts.slice(0, i + 1).reduce((a, b) => a + b, 0)
+  const resize = (i: number) => (to: number) => {
+    const r = box.current?.getBoundingClientRect()
+    const long = r ? (axis === 'row' ? r.width : r.height) : 0
+    const next = resized(parts, i, to, long > 0 ? LEAST[axis] / long : 0.1)
+    panelStore?.share(Object.fromEntries(keys.map((k, j) => [k, next[j]!])))
   }
+  // Its strip, or the gap to the window's edge, is part of what the line takes.
+  const of = part(side, at)
+  const size = { '--size': side === 'bottom' ? `calc(${of} * (100dvh - var(--al-top, 0px)) - var(--edge-bottom))` : `calc(${of * 100}vw - var(--edge-${side}))` } as CSSProperties
   const Tag = side === 'bottom' ? 'section' : 'aside'
   return (
     <>
-      <Splitter axis={side === 'bottom' ? 'column' : 'row'} side={side} at={at} set={set} reset={AT[side]} label={`Resize the ${side} panel`} />
-      <Tag className={`card panel ${side}`} aria-label={NAME[side]} style={size}>
-        <div className="ch">
-          {sel ? (
-            <PanelPick label={NAME[side]} open={programs} on={sel} unseen={unseen} show={show} menu={(key, here) => setMenu({ key, at: here })} />
-          ) : (
-            <span className="meta">{NAME[side]}</span>
-          )}
-          <PanelTabMenu side={side} tab={programs.find((d) => d.key === menu?.key)?.tab ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
-          <ViewMenu placement={programs.find((d) => d.key === menu?.key)?.view ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
-          <PageMenu page={programs.find((d) => d.key === menu?.key)?.page ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
-          <RoomMenu room={programs.find((d) => d.key === menu?.key)?.room ?? null} at={menu?.at ?? null} onClose={() => setMenu(null)} />
-          <span className="sp" />
-          {sel?.tab ? <FrameButtons tab={sel.tab} /> : null}
-          {sel?.room !== undefined ? <RoomActions key={sel.room} room={sel.room} /> : null}
-          <button
-            type="button"
-            className="al-ghost al-icon al-small"
-            aria-label={`Hide the ${side} panel`}
-            title={`Hide${keyHint(side)}. Programs here keep running.`}
-            onClick={() => actions.panel(side, false)}
-          >
-            <Icon name="minus" />
-          </button>
-        </div>
-        <div className="pb" ref={body}>
-          {sel?.view !== undefined ? (
-            <ViewHost placement={sel.view} closable={false} />
-          ) : sel?.page !== undefined ? (
-            <PageHost page={sel.page} />
-          ) : sel?.room !== undefined ? (
-            <RoomPane key={sel.room} room={sel.room} head={false} />
-          ) : sel?.tab ? (
-            <>
-              {project ? <PaneNotes key={sel.tab.terminal} tab={sel.tab} project={project.id} /> : null}
-              <TerminalView
-                // One view while the person goes from tab to tab, as the centre's lone tab has: a view made anew would
-                // drop the focus until it is drawn, and keys typed meanwhile would reach nothing.
-                key="terminal"
-                session={session}
-                tab={sel.tab}
-                owner
-                look={look}
-                folder={project?.folder ?? null}
-                active
-                onClose={(t) => actions.close([t.terminal])}
+      {phone ? null : (
+        <Splitter
+          axis={side === 'bottom' ? 'column' : 'row'}
+          side={side}
+          over={over}
+          style={size}
+          at={at}
+          set={(to) => panelStore?.resize(side, to)}
+          reset={AT[side]}
+          label={`Resize the ${side} panel`}
+        />
+      )}
+      <Tag ref={box} className={`panel ${side}${over ? ' over' : ''}`} aria-label={NAME[side]} data-axis={axis} tabIndex={over ? -1 : undefined} style={size}>
+        {keys.length ? (
+          keys.map((key, i) => (
+            <Fragment key={placed.at.get(key) ?? key}>
+              {i > 0 ? (
+                <Splitter
+                  axis={axis}
+                  at={line(i - 1)}
+                  set={resize(i - 1)}
+                  reset={line(i - 1) + (parts[i]! - parts[i - 1]!) / 2}
+                  label={`Resize ${thingOf(w, keys[i - 1]!).name} and ${thingOf(w, key).name}`}
+                />
+              ) : null}
+              <Section
+                thing={thingOf(w, key)}
+                share={parts[i]!}
+                bare={side === 'bottom' && keys.length === 1 && !over && !panels.pins.has(side)}
+                pin={i === 0 && !phone && (over || panels.pins.has(side)) ? side : null}
+                move={moveThing}
               />
-            </>
-          ) : (
+            </Fragment>
+          ))
+        ) : (
+          <div className="card psec">
             <Empty side={side} />
-          )}
-        </div>
+          </div>
+        )}
       </Tag>
     </>
   )
 }
 
-/** The menu of a docked program's tab: back to the tab row, or to another panel. */
-function PanelTabMenu({ side, tab, at: placed, onClose }: { side: Side; tab: TabInfo | null; at: MenuAt | null; onClose: () => void }) {
-  const w = useWin()
+/** Keeps the panel beside the centre whatever the room, or lets it make room again. */
+function Pin({ side }: { side: Zone }) {
+  const { panels, panelStore } = useWin()
+  const on = panels.pins.has(side)
   return (
-    <ContextMenu at={tab ? placed : null} label={`${tab?.title ?? ''}: panel tab`} onClose={onClose}>
-      {tab ? (
-        <>
-          <MenuItem onSelect={() => void w.actions.move({ kind: 'terminal', terminal: tab.terminal }, { kind: 'tab' })}>
-            <Icon name="ungroup" />
-            <span className="al-lbl">Move to tabs</span>
-          </MenuItem>
-          {DOCKS.filter((s) => s !== side).map((s) => (
-            <MenuItem key={s} onSelect={() => void dock(w, tab.terminal, s)}>
-              <Icon name={DOCK_ICON[s]} />
-              <span className="al-lbl">Move to the {s} panel</span>
-            </MenuItem>
-          ))}
-          <hr />
-          <MenuItem danger onSelect={() => w.actions.close([tab.terminal])}>
-            <Icon name="close" />
-            <span className="al-lbl">Close</span>
-          </MenuItem>
-        </>
-      ) : null}
-    </ContextMenu>
+    <button
+      type="button"
+      className="al-ghost al-icon al-small pin"
+      aria-pressed={on}
+      aria-label="Keep this panel beside the agent"
+      title={on ? 'Unpin: this panel makes room for the agent again' : 'Keep this panel beside the agent'}
+      onClick={() => panelStore?.pin(side, !on)}
+    >
+      <Icon name="pin" />
+    </button>
+  )
+}
+
+/** One thing on show in a panel: its header (its name, its own buttons, its menu) and itself. `bare`: a terminal alone at
+ * the bottom has its name on the strip right below, so it has no header, unless what opened it put buttons there. `pin`:
+ * the panel whose pin it has. */
+function Section({ thing, share, bare, pin, move }: { thing: Thing; share: number; bare: boolean; pin: Zone | null; move: MoveThing }) {
+  const { session, look } = useApp()
+  const { project, actions, views } = useWin()
+  const { key, name, tab } = thing
+  const leaf = leafOfKey(key)
+  const room = typeof leaf === 'object' && 'room' in leaf ? leaf.room : null
+  const view = typeof leaf === 'object' && 'view' in leaf ? leaf.view : null
+  const more = (
+    <Menu
+      label={`${name}: more`}
+      where="end"
+      trigger={(t) => (
+        <button type="button" className="al-ghost al-icon al-small" aria-label={`${name}: more`} title="More" {...t}>
+          <Icon name="dots" />
+        </button>
+      )}
+    >
+      <ThingItems thing={thing} move={move} />
+    </Menu>
+  )
+  return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header and what it names, not a form's fieldset
+    <div className="card psec" role="group" aria-label={name} data-key={key} data-plugin={view === null ? undefined : views.get(view)?.plugin} style={{ flexGrow: share }}>
+      {view !== null ? (
+        <ViewHeader
+          v={views.get(view)}
+          placement={view}
+          closable={false}
+          extra={
+            <>
+              {pin ? <Pin side={pin} /> : null}
+              {more}
+            </>
+          }
+        />
+      ) : bare && tab && !tab.frame?.buttons.length ? null : (
+        <div className="ch">
+          {tab ? <TabMarks tab={tab} /> : <Icon name={thing.icon} />}
+          <h2 title={name}>{name}</h2>
+          {tab ? <RoomSign terminal={tab.terminal} /> : null}
+          <span className="sp" />
+          {tab ? <FrameButtons tab={tab} /> : null}
+          {pin ? <Pin side={pin} /> : null}
+          {room === null ? more : <RoomActions room={room} items={<ThingItems thing={thing} move={move} end={false} />} />}
+        </div>
+      )}
+      <div className="pb">
+        {view !== null ? (
+          <ViewPlace placement={view} />
+        ) : room !== null ? (
+          <RoomPane room={room} head={false} />
+        ) : tab ? (
+          <>
+            {project ? <PaneNotes key={tab.terminal} tab={tab} project={project.id} /> : null}
+            <TerminalView
+              // One view while the bottom goes from terminal to terminal, as the centre's lone tab has: a view made anew
+              // would drop the focus until it is drawn, and keys typed meanwhile would reach nothing.
+              key="terminal"
+              session={session}
+              tab={tab}
+              owner
+              look={look}
+              folder={project?.folder ?? null}
+              active
+              onClose={(t) => actions.close([t.terminal])}
+            />
+          </>
+        ) : typeof leaf === 'object' && 'page' in leaf ? (
+          <PageHost page={leaf.page} />
+        ) : null}
+      </div>
+    </div>
   )
 }
 
 /** An empty panel says what can go there and offers one way to put something there. */
-function Empty({ side }: { side: Side }) {
+function Empty({ side }: { side: Zone }) {
   const { model } = useApp()
   const { project, rooms, layout, actions } = useWin()
   // Rooms open in this panel, so it is where one that was hidden is looked for.
@@ -362,10 +498,7 @@ function Empty({ side }: { side: Side }) {
           <MenuItem
             key={e.id}
             onSelect={() =>
-              void actions.open(e.launch, {
-                ...(e.launch.kind === 'shell' ? {} : { title: e.label }),
-                place: { kind: 'dock', where: side },
-              })
+              void actions.openIn(side, e.launch, e.launch.kind === 'shell' ? undefined : e.label)
             }
           >
             {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
@@ -378,30 +511,31 @@ function Empty({ side }: { side: Side }) {
   )
 }
 
-const keyHint = (side: Side) => {
+const keyHint = (side: Zone) => {
   const command = COMMAND[side]
   const k = command ? keyLabel(command, where()) : null
   return k ? ` (${k})` : ''
 }
 
 /**
- * The bar's two panel buttons, at its right end: pressed while the panel shows; a closed panel with programs in it
+ * The bar's three panel buttons, at its right end: pressed while the panel is in sight; one out of sight with programs in it
  * shows a dot, and says which. A guest has no panels.
  */
 export function PanelButtons(): ReactNode {
-  const { project, guest, layout, tabs, panels, actions } = useWin()
+  const w = useWin()
+  const { project, guest, panels, actions } = w
   if (!project || guest) return null
   return (
     <span className="panel-btns">
       {SIDES.map((side) => {
-        const open = panels[side]
-        const running = open ? [] : docked(layout, tabs, side).flatMap((d) => d.tab ?? [])
+        const seen = isSeen(panels, side)
+        const running = seen ? [] : panels.sides[side].keys.flatMap((k) => thingOf(w, k).tab ?? [])
         return (
           <button
             key={side}
             type="button"
             className="tb icon"
-            aria-pressed={open}
+            aria-pressed={seen}
             aria-label={NAME[side]}
             title={`${NAME[side]}${keyHint(side)}${running.length ? `: ${running.map((t) => t.title).join(', ')} running in it` : ''}`}
             onClick={() => actions.panel(side)}
@@ -412,35 +546,5 @@ export function PanelButtons(): ReactNode {
         )
       })}
     </span>
-  )
-}
-
-/** The menu of a view's panel tab: where it may go, its plugin's items, Close. */
-function ViewMenu({ placement, at, onClose }: { placement: number | null; at: MenuAt | null; onClose: () => void }) {
-  const { views } = useWin()
-  return (
-    <ContextMenu at={placement === null ? null : at} label={`${placement === null ? '' : viewName(views.get(placement), placement)}: panel tab`} onClose={onClose}>
-      {placement === null ? null : <ViewItems placement={placement} />}
-    </ContextMenu>
-  )
-}
-
-/** The menu of a room's panel tab. */
-function RoomMenu({ room, at, onClose }: { room: number | null; at: MenuAt | null; onClose: () => void }) {
-  const { rooms } = useWin()
-  return (
-    <ContextMenu at={room === null ? null : at} label={`${room === null ? '' : roomName(rooms.get(room))}: panel tab`} onClose={onClose}>
-      {room === null ? null : <RoomItems room={room} />}
-    </ContextMenu>
-  )
-}
-
-/** The menu of a page's panel tab. */
-function PageMenu({ page, at, onClose }: { page: number | null; at: MenuAt | null; onClose: () => void }) {
-  const { pages } = useWin()
-  return (
-    <ContextMenu at={page === null ? null : at} label={`${page === null ? '' : pageName(pages.get(page), page)}: panel tab`} onClose={onClose}>
-      {page === null ? null : <PageItems page={page} />}
-    </ContextMenu>
   )
 }

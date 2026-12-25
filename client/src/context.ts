@@ -6,6 +6,7 @@ import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
+import type { PanelState, PanelStore } from './main/panelStore.ts'
 import type { PaletteRow } from './plugins/Palette.tsx'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
@@ -67,7 +68,9 @@ export function plain(text: string, max: number): string {
 
 /** A dialog of the window's own, asked for by any part of it; one is open at a time. */
 export type Ask =
-  | { kind: 'find' | 'switcher' | 'openProject' | 'command' | 'share' }
+  | { kind: 'find' | 'switcher' | 'openProject' | 'share' }
+  /** "Command…"; `side`: what it starts opens in that panel. */
+  | { kind: 'command'; side?: Zone }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
   /** Closing a plugin view when the person asked to be asked before every close. */
@@ -96,8 +99,10 @@ export interface Win {
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
-  /** The left, bottom and right panels, open or hidden in this window. */
-  panels: Record<Zone, boolean>
+  /** What the left, bottom and right panels show in this window. */
+  panels: PanelState
+  /** The same, to change it; null for a guest. */
+  panelStore: PanelStore | null
   actions: Actions
   ask(d: Ask): void
   notice(text: string, opts?: { error?: boolean }): void

@@ -41,6 +41,29 @@ describe('Overlays', () => {
   })
 })
 
+const field = (name: string) => screen.getByRole('spinbutton', { name }) as HTMLInputElement
+const type = (name: string, value: string) => act(async () => void (fireEvent.change(field(name), { target: { value } }), fireEvent.blur(field(name))))
+
+describe('Panels', () => {
+  it('make room for the agent, 720 by 300 pixels, unless switched off', async () => {
+    renderInApp(<Appearance />)
+    const on = screen.getByRole('switch', { name: 'Panels make room for the agent' })
+    expect([on.getAttribute('aria-checked'), field('The agent’s least width').value, field('The agent’s least height').value]).toEqual(['true', '720', '300'])
+    await act(async () => fireEvent.click(on))
+    expect(own().panelsMakeRoom).toBe(false)
+    expect(field('The agent’s least width').disabled).toBe(true)
+  })
+
+  it('a size out of its range is brought to the nearest end; none at all changes nothing', async () => {
+    renderInApp(<Appearance />)
+    await type('The agent’s least width', '100')
+    await type('The agent’s least height', '5000')
+    expect([own().centreWidth, own().centreHeight]).toEqual([400, 1200])
+    await type('The agent’s least width', '')
+    expect([own().centreWidth, field('The agent’s least width').value]).toEqual([400, '400'])
+  })
+})
+
 describe('the search', () => {
   it('finds every row of Appearance by its label ("Size" twice: the overlay\'s is "Overlay size")', () => {
     renderInApp(<Appearance />)

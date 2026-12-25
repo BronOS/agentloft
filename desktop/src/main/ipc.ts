@@ -33,7 +33,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
+export const EVENTS = { command: 'agentloft:command', switchUp: 'agentloft:switchUp', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
