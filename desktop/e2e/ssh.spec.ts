@@ -249,7 +249,7 @@ test('what is wrong is said where it was typed: refused, not running, no agentlo
     writeFileSync(join(s.sb.home, '.local/share/agentloft/bin/aloft'), '#!/bin/sh\necho "usage: aloft open [--print]" >&2\nexit 2\n')
     await go(page)
     await expect(wrong).toContainText('The agentloft on box is older than this app')
-    await expect(wrong).toContainText('without a package')
+    await expect(wrong).toContainText(process.platform === 'darwin' ? 'cannot install it on another Mac yet' : 'without a package')
 
     await s.stopSshd()
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(s.sb.dir, 'host2')])
