@@ -48,6 +48,9 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
           echo "AGENTLOFT_REQUIRE_USER_MANAGER=1" >> "$GITHUB_ENV"
+      # Two network tests make a network of their own, which Ubuntu's AppArmor keeps from ordinary programs.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The pinned Deno, checked against its pin: the daemon's plugin tests run backends on it, and the Deno suites
       # below run with it (never a deno from PATH).
       - run: scripts/fetch-deno
