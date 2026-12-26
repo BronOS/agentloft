@@ -78,6 +78,8 @@ pub struct Call {
     pub outbox: Outbox,
     /// The pending call this request acts for (its `for`), when it named one.
     pub cause: Option<CallFrom>,
+    /// Which one that is.
+    pub cause_call: Option<CallId>,
     pub deadline: Instant,
     after: Arc<Mutex<Afters>>,
     by_ticket: bool,
@@ -110,6 +112,8 @@ pub struct Caller {
     after: Mutex<Afters>,
     /// The cause of the request being handled (its `for`), set for the handler's run only.
     cause: Mutex<Option<CallFrom>>,
+    /// Which call that is.
+    cause_call: Mutex<Option<CallId>>,
     /// This connection's deferred calls still waiting, by request id: `cancel` ends one.
     waiting: Mutex<HashMap<u32, AbortHandle>>,
 }
@@ -123,6 +127,7 @@ impl Caller {
             ticket: false,
             after: Mutex::new(Vec::new()),
             cause: Mutex::new(None),
+            cause_call: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
         }
     }
@@ -169,6 +174,11 @@ impl Caller {
     /// The pending call the request being handled acts for, if it named one.
     pub fn cause(&self) -> Option<CallFrom> {
         self.cause.lock().expect("caller lock").clone()
+    }
+
+    /// Which pending call that is.
+    pub fn cause_call(&self) -> Option<CallId> {
+        *self.cause_call.lock().expect("caller lock")
     }
 
     /// Gives up one of this connection's waiting deferred calls: it is answered `cancelled`. False when no such call
@@ -383,6 +393,7 @@ impl<S: Lookup + 'static> Router<S> {
                 serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
             let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
             *caller.cause.lock().expect("caller lock") = cause;
+            *caller.cause_call.lock().expect("caller lock") = ask.cause.map(CallId);
             // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
             // audited as the grant's refusal is.
             let result = handler(state, caller, params).map_err(|e| {
@@ -423,6 +434,7 @@ impl<S: Lookup + 'static> Router<S> {
                 connection: caller.connection,
                 outbox: caller.outbox.clone(),
                 cause,
+                cause_call: ask.cause.map(CallId),
                 deadline,
                 after: after.clone(),
                 by_ticket: caller.is_by_ticket(),
@@ -489,6 +501,7 @@ impl<S: Lookup + 'static> Router<S> {
                 connection,
                 outbox: caller.outbox.clone(),
                 cause,
+                cause_call: ask.cause.map(CallId),
                 deadline,
                 after: after.clone(),
                 by_ticket: caller.is_by_ticket(),

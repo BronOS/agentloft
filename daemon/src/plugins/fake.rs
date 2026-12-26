@@ -18,6 +18,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
+use super::click::Click;
 use super::ports::*;
 use super::record::PluginRecord;
 use crate::router::ConnectionId;
@@ -215,6 +216,9 @@ pub struct RecordingHosts {
     asked: Mutex<u32>,
     /// Each backend's subscriptions: every scripted backend is running.
     subs: Mutex<HashMap<HostKey, Arc<Subs>>>,
+    /// The person's acts that calls carried, and those of the calls pending.
+    pub acts: Mutex<Vec<Option<Arc<Click>>>>,
+    pub clicks: Mutex<HashMap<CallId, Arc<Click>>>,
     /// Not started yet: a notification is dropped, as a backend that is not ready drops it; a call starts it.
     pub cold: AtomicBool,
     /// The backends each hold was taken on.
@@ -272,6 +276,20 @@ impl Hosts for RecordingHosts {
         let kind = self.record(key, what, from);
         let answer = self.replies.lock().expect("replies").get(&kind).cloned().unwrap_or_else(|| Err(not_built()));
         std::future::ready(answer).boxed()
+    }
+    fn call_with(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        act: Option<Arc<Click>>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        self.acts.lock().expect("acts").push(act);
+        self.call(key, what, from, deadline)
+    }
+    fn click_of(&self, _: &HostKey, call: CallId) -> Option<Arc<Click>> {
+        self.clicks.lock().expect("clicks").get(&call).cloned()
     }
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {
         if !self.cold.load(Ordering::SeqCst) {

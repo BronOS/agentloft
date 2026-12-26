@@ -1,8 +1,13 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use super::*;
+
+fn long() -> Stop {
+    Stop::at(Instant::now() + Duration::from_secs(60))
+}
 
 struct World {
     tmp: tempfile::TempDir,
@@ -27,7 +32,7 @@ impl World {
         let root = Root::open(&self.at("").canonicalize().unwrap(), false, Vec::new()).unwrap();
         let real = RelPath::parse(path).unwrap();
         let (folder, name) = real.split_leaf().unwrap();
-        Level::of(&root, &folder).unwrap().ignores(name, path.ends_with('/'))
+        Level::of(&root, &folder, &long()).unwrap().ignores(name, path.ends_with('/'))
     }
 
     fn check(&self, out: &[&str], kept: &[&str]) {
@@ -118,4 +123,28 @@ fn of_a_long_file_the_first_lines_count() {
     let long = format!("*.first\n{}\n*.last\n", "# padding\n".repeat(30_000));
     let w = World::new(&[(".gitignore", &long)]);
     w.check(&["x.first"], &["x.last"]);
+}
+
+/// A project made to keep the daemon busy: a full ignore file in each of many folders, one in the other.
+#[test]
+fn many_long_files_are_read_up_to_a_limit() {
+    let lines = "x\n".repeat(MAX_LINES);
+    let (mut files, mut path) = (Vec::new(), String::new());
+    for n in 0..MAX_ALL / (MAX_LINES * LINE_COST) + 3 {
+        files.push((format!("{path}.gitignore"), format!("{lines}\n")));
+        path += &format!("d{n}/");
+    }
+    files.push((format!("{path}.gitignore"), "*.late\n".into()));
+    let w = World::new(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+    let root = Root::open(&w.at("").canonicalize().unwrap(), false, Vec::new()).unwrap();
+    let real = RelPath::parse(path.trim_end_matches('/')).unwrap();
+    let deep = Level::of(&root, &real, &long()).unwrap();
+    assert!(deep.ignores("x".as_ref(), false));
+    assert!(!deep.ignores("a.late".as_ref(), false), "past the limit no more is read");
+    // Nobody waits any more: it ends before the next file.
+    let stop = long();
+    drop(stop.with_me());
+    assert_eq!(Level::of(&root, &real, &stop).err(), Some(Refusal::Stopped));
+    let what = crate::plugins::search::Search { words: "", limit: 200, ignored: true };
+    assert!(crate::plugins::search::search(&root, &what, &long()).unwrap().more, "a search says that it ended there");
 }

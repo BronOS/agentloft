@@ -39,6 +39,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   let onMessage: ((e: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void) | null = null
   let onKey: ((e: KeyLike & KeyEventLike) => void) | null = null
   let onLeave: (() => void) | null = null
+  let onKeys: ((here: boolean) => void) | null = null
   let onHeight: ((px: number) => void) | null = null
   const ownFrame = { nested: true }
   let active = false
@@ -60,6 +61,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     isOwnFrame: (source) => source === ownFrame,
     hasGesture: () => active,
     onLeave: (l) => void (onLeave = l),
+    onKeys: (l) => void (onKeys = l),
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -95,6 +97,8 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     gesture(on: boolean) {
       active = on
     },
+    /** The keys come to the page, or go. */
+    keys: (here: boolean) => onKeys!(here),
     /** The keys leave the page, or it is hidden or goes. */
     leave() {
       onLeave!()

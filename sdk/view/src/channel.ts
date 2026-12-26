@@ -76,6 +76,8 @@ export interface Env {
   hasGesture(): boolean
   /** The keys left the page, it was hidden, or it goes away. */
   onLeave(listener: () => void): void
+  /** The keys came to the page, or left it. */
+  onKeys(listener: (here: boolean) => void): void
 }
 
 export interface KeyEventLike {
@@ -119,6 +121,7 @@ type Outgoing =
   | { t: 'key'; chord: Chord }
   | { t: 'esc'; handled: boolean }
   | { t: 'dirty'; dirty: boolean }
+  | { t: 'here'; here: boolean }
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
@@ -396,6 +399,10 @@ export function createView(env: Env): View {
   })
 
   env.onLeave(() => side.leave())
+  // Not every browser's window can see for itself that the person went on from one page to another.
+  env.onKeys((here) => {
+    if (init !== null) send({ t: 'here', here })
+  })
 
   /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
   const act = (a: Act): Promise<void> => {

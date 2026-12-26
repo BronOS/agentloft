@@ -2,6 +2,7 @@
 // for (`client.effect`): a link or a copy right after the person's press happens at once; without one it asks, with
 // one click of the person's own ("Reviewer wants to open example.com" [Open] [Not now]). Guests get none of it.
 
+import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { plain, why } from '../context.ts'
@@ -9,6 +10,7 @@ import { REVEAL } from '../files/system.ts'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
 import type { EffectAct } from './channel.ts'
+import { acts } from './gesture.ts'
 import './plugins.css'
 
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
@@ -102,7 +104,10 @@ export async function runEffect(
     return
   }
   if (fx.kind !== 'focus' && fx.kind !== 'reveal') {
+    // At once, so that the person's next click is their next act; the desktop app's own doors ask for this one first.
+    if (e.click && !appWindow) acts.came()
     if (e.click || (await notices.ask(name, fx))) await files(fx, e.plugin).catch((x: unknown) => notices.show(name, why(x), 'error'))
+    if (e.click && appWindow) acts.came()
     return
   }
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target

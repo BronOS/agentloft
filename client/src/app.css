@@ -170,4 +170,5 @@ body { margin: 0; overflow: hidden; }
 /* The question before the Trash. */
 .trash { display: grid; gap: 8px; }
 .trash p { margin: 0; }
-.trash .at { font: 12px var(--al-font-mono); overflow-wrap: anywhere; }
+.trash .at { font: 12px var(--al-font-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.named { overflow-wrap: anywhere; white-space: pre-wrap; }

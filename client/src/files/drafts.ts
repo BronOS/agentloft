@@ -30,9 +30,9 @@ export interface Drafts {
   /** Takes over the newest draft of a file that no window has any more: one under its name, or, with its pane, one typed
    * there under the name the file had then. `elsewhere`: its file has another name now, so it is not this one's. */
   claim(f: { project: string; path: string; id?: number; generation?: number }, elsewhere?: (d: Draft) => boolean): Promise<Draft | null>
-  /** The file of a pane was `was` and is `path` now: what any window typed there goes along, and this window's text of it,
-   * whichever pane that was typed in. */
-  follow(f: { project: string; was: string; path: string; file: number; generation: number }): Promise<void>
+  /** Files of a project have other names now: what any window typed in their panes goes along, and this window's text of
+   * them, whichever pane that was typed in. `another`: it was typed in a pane of another file that is open. */
+  follow(project: string, moves: readonly Move[], another: (d: Draft) => boolean): Promise<void>
   /** Gives a claimed draft back, for the next window that opens the file. */
   leave(d: Draft): Promise<void>
 }
@@ -43,7 +43,41 @@ const STORE = 'drafts'
 const ANSWER_MS = 150
 const STORAGE_MS = 3000
 
-type Row = Draft & { window: string }
+/** The file of a pane was `was` and is `path` now. */
+export interface Move {
+  was: string
+  path: string
+  file: number
+  generation: number
+}
+
+/** A draft as it is kept: one window has one of a name. */
+export type Row = Draft & { window: string }
+
+/** What of a project's drafts goes, and what is kept in its place, when files get other names. All in one, for two may have
+ * changed names. Nothing typed goes without another copy of it. */
+export function renamed(all: readonly Row[], moves: readonly Move[], me: string, another: (d: Draft) => boolean): { gone: Row[]; put: Row[] } {
+  const key = (r: Row) => JSON.stringify([r.path, r.window])
+  const moveOf = (r: Row) =>
+    moves.find((m) => r.file === m.file && r.generation === m.generation) ?? (r.window === me && !another(r) ? moves.find((m) => m.was === r.path) : undefined)
+  const going = all.flatMap((r) => {
+    const to = moveOf(r)
+    return to && to.path !== r.path ? [{ r, to }] : []
+  })
+  const gone = going.map(({ r }) => r)
+  const there = new Map(all.filter((r) => !gone.includes(r)).map((r) => [key(r), r]))
+  const put = going.flatMap(({ r, to }) => {
+    const now: Row = { ...r, path: to.path, file: to.file, generation: to.generation }
+    const old = there.get(key(now))
+    if (!old) return [now]
+    // Its own window was faster.
+    if (old.file === to.file && old.generation === to.generation) return []
+    // Typed in another file that had the name: it stays, for the next window that opens one of that name.
+    there.delete(key(now))
+    return [{ ...old, window: anId() }, now]
+  })
+  return { gone, put }
+}
 
 const done = (tx: IDBTransaction) =>
   new Promise<void>((resolve, reject) => {
@@ -161,19 +195,14 @@ export function openDrafts(o: DraftDeps = {}): Drafts {
         rows.put({ ...d, window: anId() } satisfies Row)
         await ended
       }).catch(() => {}),
-    follow: ({ project, was, path, file, generation }) =>
+    follow: (project, moves, another) =>
       queued(async () => {
         const { tx, rows } = await store('readwrite')
         const ended = done(tx)
         const all = (await result(rows.getAll(IDBKeyRange.bound([project], [project, []])))) as Row[]
-        const there = new Set(all.filter((r) => r.path === path).map((r) => r.window))
-        for (const r of all) {
-          const its = (r.file === file && r.generation === generation) || (r.window === me && r.path === was)
-          if (!its || r.path === path) continue
-          // Its own window was faster.
-          if (!there.has(r.window)) rows.put({ ...r, path, file, generation } satisfies Row)
-          rows.delete([project, r.path, r.window])
-        }
+        const { gone, put } = renamed(all, moves, me, another)
+        for (const r of gone) rows.delete([project, r.path, r.window])
+        for (const r of put) rows.put(r)
         await ended
       }).catch(() => {}),
     claim: ({ project, path, id, generation }, elsewhere = () => false) =>

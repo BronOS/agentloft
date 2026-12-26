@@ -131,6 +131,56 @@ fn what_took_the_name_meanwhile_is_put_back() {
     );
 }
 
+/// One that took it, and whose name was taken once more by then: both are somebody's, so the first stays in the Trash with
+/// its note, from which a file manager can put it back.
+#[test]
+fn what_cannot_go_back_keeps_its_note() {
+    let w = World::new();
+    let dir = open_folder(&w.at("")).unwrap();
+    let can = Can { folder: w.trash(""), top: None };
+    own_folder(&w.trash(""), true).unwrap();
+    let whole = w.at("a b%.txt");
+    let again = || fs::write(&whole, "one more").unwrap();
+    assert_eq!(can.take_while(dir.as_fd(), "a b%.txt".as_ref(), &whole, (0, 0), again), Err(Refusal::Stale));
+    assert_eq!(fs::read_to_string(&whole).unwrap(), "one more");
+    assert_eq!(fs::read_to_string(w.trash("files/a b%.txt")).unwrap(), "text");
+    assert!(w.trash("info/a b%.txt.trashinfo").exists());
+    assert_eq!(fs::read_dir(w.trash("files")).unwrap().count(), 1);
+}
+
+/// A disk that knows only the plain rename, as some network folders.
+#[test]
+fn it_works_on_a_plain_disk() {
+    struct Plain;
+    impl Drop for Plain {
+        fn drop(&mut self) {
+            crate::files::save::plain_disk::set(false);
+        }
+    }
+    let w = World::new();
+    own_folder(&w.trash("files"), true).unwrap();
+    fs::write(w.trash("files/a b%.txt"), "somebody's").unwrap();
+    let item = w.look("a b%.txt").unwrap();
+    crate::files::save::plain_disk::set(true);
+    let _plain = Plain;
+    w.put(&item).unwrap();
+    assert_eq!(fs::read_to_string(w.trash("files/a b%.txt")).unwrap(), "somebody's");
+    assert_eq!(fs::read_to_string(w.trash("files/a b%.txt.2")).unwrap(), "text");
+    assert!(!w.at("a b%.txt").exists());
+}
+
+/// Only the address: nothing goes to the person's Trash from a test.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_to_a_folder_is_named_itself() {
+    let w = World::new();
+    symlink("sub", w.at("link")).unwrap();
+    let path = w.at("link").to_str().unwrap().to_string();
+    let url = |folder| address(&path, folder).absoluteString().unwrap().to_string();
+    assert!(url(false).ends_with("/root/link"), "{}", url(false));
+    assert!(url(true).ends_with("/root/link/"));
+}
+
 #[test]
 fn the_deny_list_and_the_root_stay() {
     let w = World::new();

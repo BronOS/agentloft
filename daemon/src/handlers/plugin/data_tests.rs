@@ -218,6 +218,7 @@ pub(crate) fn rig_full(
         hosts.clone(),
         deps.fanout.clone(),
         Arc::new(crate::plugins::fake::NotBuilt),
+        deps.clock.clone(),
     ));
     use crate::plugins::ports::Registry as _;
     actions.follow(plugins.changes());

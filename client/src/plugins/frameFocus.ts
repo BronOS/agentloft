@@ -51,7 +51,33 @@ export function giveFrameFocus(frame: HTMLElement): void {
   // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
   // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
   if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
-  if (frame.ownerDocument.activeElement !== frame) frame.focus()
+  marked = null
+  if (frame.ownerDocument.activeElement === frame) return
+  // WebKit refuses the other way for a page that the person has not touched yet.
+  frame.focus()
+  marked = { frame, left: false }
+}
+
+/** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
+ * `left`: its page has said since that the keys are gone. */
+let marked: { frame: HTMLElement; left: boolean } | null = null
+/** What the pointer came over last, as the guard sees it. */
+let over: EventTarget | null = null
+
+/** A page's word that the keys came to it or left it. */
+export function saysHere(frame: HTMLElement, here: boolean): void {
+  if (marked?.frame === frame) marked.left = !here
+}
+
+/**
+ * Whether what the person does now is done in this frame. The document knows, but for a frame given the keys by its element:
+ * once that one's page has said that they are gone, they are in the page under the pointer. Neither page alone can take a
+ * click from another: the one that has the keys would have to give them up, and the pointer has to be over the other.
+ */
+export function hasKeys(frame: unknown): boolean {
+  const active = globalThis.document?.activeElement
+  if (marked && active !== marked.frame) marked = null
+  return marked?.left ? over === frame : active === frame
 }
 
 export interface GuardOptions {
@@ -71,7 +97,7 @@ export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLEleme
 /** Watch the focus entering plugin frames, until the returned function is called. */
 export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}): () => void {
   const win = doc.defaultView!
-  let over: EventTarget | null = null
+  over = null
   // The person typed here since the pointer came over `over`: it is resting there, not pressing.
   let typed = false
   // A Tab that moved the focus, for that one move. Only one nobody kept (a terminal keeps it for its shell's completion,

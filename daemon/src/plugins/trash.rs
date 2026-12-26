@@ -180,7 +180,7 @@ pub fn put(root: &Root, rel: &RelPath, item: &Item, bin: &Bin) -> Result<(), Ref
         Bin::None => Err(Refusal::NoTrash),
         Bin::Desktop(home) => desktop(home, dir.fd.as_fd(), &leaf, &whole, item.id),
         #[cfg(target_os = "macos")]
-        Bin::Mac => mac(dir.fd.as_fd(), &leaf, &whole, item.id),
+        Bin::Mac => mac(dir.fd.as_fd(), &leaf, &whole, item.id, files::kind_of(&there) == Kind::Dir),
     }
 }
 
@@ -189,12 +189,12 @@ pub fn put(root: &Root, rel: &RelPath, item: &Item, bin: &Bin) -> Result<(), Ref
 /// The Mac's own way, which also knows the Trash of every other disk. It takes a path: what it took is looked at after, and
 /// goes back when somebody had put another thing there in that moment.
 #[cfg(target_os = "macos")]
-fn mac(from: BorrowedFd, leaf: &OsStr, whole: &Path, id: Id) -> Result<(), Refusal> {
-    use objc2_foundation::{NSFileManager, NSString, NSURL};
+fn mac(from: BorrowedFd, leaf: &OsStr, whole: &Path, id: Id, folder: bool) -> Result<(), Refusal> {
+    use objc2_foundation::NSFileManager;
 
     let path = whole.to_str().ok_or(Refusal::BadPath)?;
     let went = objc2::rc::autoreleasepool(|_| {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let url = address(path, folder);
         let mut to = None;
         NSFileManager::defaultManager()
             .trashItemAtURL_resultingItemURL_error(&url, Some(&mut to))
@@ -205,18 +205,38 @@ fn mac(from: BorrowedFd, leaf: &OsStr, whole: &Path, id: Id) -> Result<(), Refus
     let Some(went) = went else { return Ok(()) };
     let (Some(folder), Some(name)) = (went.parent(), went.file_name()) else { return Ok(()) };
     let Ok(folder) = open_folder(folder) else { return Ok(()) };
-    undo_another(folder.as_fd(), name, from, leaf, id)
+    match undo_another(folder.as_fd(), name, from, leaf, id) {
+        Took::It => Ok(()),
+        Took::AnotherPutBack | Took::AnotherStays => Err(Refusal::Stale),
+    }
 }
 
-/// Puts back what is not `id`: it took the name after the look.
-fn undo_another(trash: BorrowedFd, name: &OsStr, from: BorrowedFd, leaf: &OsStr, id: Id) -> Result<(), Refusal> {
+/// The path as the Mac's Trash takes it. `folder` is said, not asked of the disk: the system would look through a link to a
+/// folder, and name what it leads to.
+#[cfg(target_os = "macos")]
+fn address(path: &str, folder: bool) -> objc2::rc::Retained<objc2_foundation::NSURL> {
+    objc2_foundation::NSURL::fileURLWithPath_isDirectory(&objc2_foundation::NSString::from_str(path), folder)
+}
+
+/// What went to the Trash.
+#[derive(Debug, PartialEq, Eq)]
+enum Took {
+    It,
+    /// Another thing had taken the name after the look; it is back under it.
+    AnotherPutBack,
+    /// The same, but by then the name was taken once more: it stays in the Trash.
+    AnotherStays,
+}
+
+/// Puts back what is not `id`.
+fn undo_another(trash: BorrowedFd, name: &OsStr, from: BorrowedFd, leaf: &OsStr, id: Id) -> Took {
     match files::lstat_at(trash, name) {
-        Ok(Some(st)) if id_of(&st) != id => {
-            files::rename_at(trash, name, from, leaf, true)?;
-            Err(Refusal::Stale)
-        }
+        Ok(Some(st)) if id_of(&st) != id => match files::rename_new_into(trash, name, from, leaf) {
+            Ok(()) => Took::AnotherPutBack,
+            Err(_) => Took::AnotherStays,
+        },
         // The Mac lets no program look into its Trash without the person's leave: then what it says must do.
-        _ => Ok(()),
+        _ => Took::It,
     }
 }
 
@@ -272,6 +292,18 @@ fn top_of(path: &Path, dev: u64) -> Option<PathBuf> {
 
 impl Can {
     fn take(&self, from: BorrowedFd, leaf: &OsStr, whole: &Path, id: Id) -> Result<(), Refusal> {
+        self.take_while(from, leaf, whole, id, || ())
+    }
+
+    /// [`Can::take`], with what others do once the name is free.
+    fn take_while(
+        &self,
+        from: BorrowedFd,
+        leaf: &OsStr,
+        whole: &Path,
+        id: Id,
+        mut meanwhile: impl FnMut(),
+    ) -> Result<(), Refusal> {
         let sub = |name: &str| {
             let path = self.folder.join(name);
             own_folder(&path, false).and_then(|_| Ok((open_folder(&path)?, path))).map_err(|_| Refusal::NoTrash)
@@ -290,20 +322,26 @@ impl Can {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 made => made.map_err(|_| Refusal::NoTrash)?,
             };
-            let done = note
+            let went = note
                 .write_all(info.as_bytes())
                 .map_err(|_| Refusal::Failed)
-                .and_then(|()| files::rename_at(from, leaf, files.as_fd(), &name, true))
-                .and_then(|()| undo_another(files.as_fd(), &name, from, leaf, id));
-            if done.is_err() {
+                .and_then(|()| files::rename_new_into(from, leaf, files.as_fd(), &name))
+                .map(|()| {
+                    meanwhile();
+                    undo_another(files.as_fd(), &name, from, leaf, id)
+                });
+            // The note stays with whatever is in the Trash: without it no file manager could put that back.
+            if !matches!(went, Ok(Took::It | Took::AnotherStays)) {
                 let _ = std::fs::remove_file(&info_path);
             }
-            match done {
+            match went {
+                Ok(Took::It) => return Ok(()),
+                Ok(Took::AnotherPutBack | Took::AnotherStays) => return Err(Refusal::Stale),
                 // Somebody's file without a note.
                 Err(Refusal::Exists) => continue,
                 // Another disk after all, under the same number.
                 Err(Refusal::Outside) => return Err(Refusal::NoTrash),
-                done => return done,
+                Err(e) => return Err(e),
             }
         }
         Err(Refusal::NoTrash)
@@ -347,6 +385,11 @@ fn local_time() -> String {
 
 // ---- the question --------------------------------------------------------------------------------------------------
 
+/// Nobody clicked, or the click has had its question.
+pub fn no_click() -> WireError {
+    WireError::new(ErrorCode::Refused, "only right after the person's click in the plugin").because(reason::NO_GESTURE)
+}
+
 /// The questions open now, at most one in a window.
 pub struct Asks {
     fanout: Arc<dyn Fanout>,
@@ -386,14 +429,23 @@ impl Asks {
         self.open.lock().expect("trash lock")
     }
 
-    /// Asks in one window, and waits for the person, as long as the caller does. `ask` in `data` is set here.
-    pub async fn ask(self: &Arc<Self>, connection: ConnectionId, mut data: TrashAskData) -> Result<bool, WireError> {
+    /// Asks in one window, and waits for the person, as long as the caller does. `ask` in `data` is set here. `take`
+    /// uses up the click that the question answers, once it is this question's turn.
+    pub async fn ask(
+        self: &Arc<Self>,
+        connection: ConnectionId,
+        mut data: TrashAskData,
+        take: impl FnOnce() -> bool,
+    ) -> Result<bool, WireError> {
         let (tx, rx) = oneshot::channel();
         let pending = {
             let mut open = self.open();
             if open.asks.contains_key(&connection) {
                 let e = WireError::new(ErrorCode::Limited, "the person is being asked about the Trash there already");
                 return Err(e.because("busy"));
+            }
+            if !take() {
+                return Err(no_click());
             }
             open.last = open.last.wrapping_add(1);
             data.ask = open.last;

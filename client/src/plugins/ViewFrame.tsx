@@ -8,6 +8,7 @@ import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { hasKeys, saysHere } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
 import type { PageEdits, PageFile } from './pageFile.ts'
 
@@ -19,8 +20,9 @@ export interface Attached {
   params?: unknown
   /** The page's message for its backend, with the client's own gesture reading; `req`: the page waits for the answer,
    * which comes back as a `msg` with `re`. */
-  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. */
-  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }): void
+  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. `act`: the person's act it
+   * belongs to (`Acts`). */
+  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }, act?: number): void
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
    * the client's own reading of the person's click. */
@@ -78,6 +80,8 @@ export interface ViewFrameProps {
   /** `signal` aborts when the page gives up on the ask: the window takes it back. */
   onSendToAgent?: (ask: { text?: string; to?: number }, signal: AbortSignal) => Promise<{ code: string; reason?: string } | null>
   handle?: (h: FrameHandle | null) => void
+  /** Nothing its plugin may do with a click asks the browser for it. */
+  clickEnds?: boolean
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
   escWait?: number
@@ -187,6 +191,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       frame: el,
       nonce: attached.nonce,
       ...(props.current.activation ? { activation: props.current.activation } : {}),
+      clickEnds: () => props.current.clickEnds === true,
       init: () => {
         const q = props.current
         toldLine.current = q.file?.line
@@ -204,13 +209,16 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },
-      onMessage: (m, gesture) => {
+      onMessage: (m, gesture, act) => {
         const q = props.current
         // From a page that is gone only what the person typed in it.
         if (gone && m.t !== 'edited' && m.t !== 'save') return
         switch (m.t) {
           case 'msg':
-            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined)
+            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined, act)
+            return
+          case 'here':
+            saysHere(el, m.here)
             return
           case 'dirty':
             attached.dirty(m.dirty)
@@ -228,7 +236,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'key':
             // A chord counts only from the frame that has the focus, right after the person's own key press there (it
             // activates this window too): a page in the background, or one sending on a timer, cannot press keys.
-            if (!gesture || document.activeElement !== el || spent) return
+            if (!gesture || !hasKeys(el) || spent) return
             spent = true
             q.onChord?.(m.chord)
             return

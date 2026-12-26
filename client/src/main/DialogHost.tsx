@@ -9,7 +9,6 @@ import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
 import { TrashQuestion } from '../files/Trash.tsx'
 import { CloseRoom } from '../rooms/CloseRoom.tsx'
-import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
@@ -21,6 +20,7 @@ import { Switcher } from './Switcher.tsx'
 import { isLone, programName } from './tabs.ts'
 
 const OpenWith = lazy(() => import('../files/OpenWith.tsx'))
+const InviteDialog = lazy(() => import('../settings/InviteDialog.tsx').then((m) => ({ default: m.InviteDialog })))
 
 let current: Ask | null = null
 const listeners = new Set<() => void>()
@@ -159,6 +159,7 @@ export function DialogHost() {
           ) : null}
           <TrashQuestion
             ask={trash?.ask ?? null}
+            project={trash?.ask.project && trash.ask.project !== project?.id ? (model.projects.find((p) => p.id === trash.ask.project)?.name ?? '') : null}
             by={trashBy?.source.kind === 'bundled' ? null : (trashBy?.name ?? trash?.ask.plugin ?? null)}
             onAnswer={(yes) => {
               trash?.answer(yes)
@@ -190,7 +191,11 @@ export function DialogHost() {
               )
             }}
           />
-          {project ? <InviteDialog project={project} tabs={list} open={asked?.kind === 'share'} onClose={done} /> : null}
+          {project && asked?.kind === 'share' ? (
+            <Suspense fallback={null}>
+              <InviteDialog project={project} tabs={list} open onClose={done} />
+            </Suspense>
+          ) : null}
         </>
       )}
     </>

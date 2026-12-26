@@ -2,11 +2,13 @@
 //! their generation, so what is typed there, and a page that shows the file, stay with it. For anybody else's rename the
 //! file is gone, and its pane says so.
 
+use std::cell::OnceCell;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{FileId, FileInfo};
 
-use crate::plugins::fence::{Refusal, RelPath, Root};
+use crate::plugins::fence::{Refusal, RelPath, Root, fold};
 use crate::plugins::files::{self, Moving};
 use crate::state::State;
 
@@ -36,16 +38,34 @@ impl Open {
     }
 }
 
+/// Whether the disk that has `path` takes both cases of a letter for one: it finds what is there under the other one too.
+fn ignores_case(path: &Path) -> bool {
+    let id = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    let swapped = path.ancestors().find_map(|p| {
+        let name = p.file_name()?.to_str()?;
+        let other = [name.to_uppercase(), name.to_lowercase()].into_iter().find(|other| other != name)?;
+        Some((p, p.with_file_name(other)))
+    });
+    swapped.is_some_and(|(p, other)| id(p).is_some() && id(p) == id(&other))
+}
+
 /// [`files::rename`], with the panes of what moves. Refused when a tab has a file of the new name open: that one is gone
 /// from the disk, and may have text nobody saved. Blocking, on the daemon's runtime.
 pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> {
     let mut held = Vec::new();
     let moved = files::rename(root, from, to, |moving| {
         let open = open(s);
+        let one_case = OnceCell::new();
         let goes: Vec<(&Open, String)> = open.iter().filter_map(|o| Some((o, o.after(moving)?))).collect();
         let taken = |project, path: &str| {
             let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
-            open.iter().filter(stays).any(|o| &o.file.project == project && o.file.path == path)
+            // `b.md` and `B.md` are one file on a disk that takes both cases for one.
+            let same = |other: &str| {
+                other == path
+                    || (fold(other.as_ref()) == fold(path.as_ref())
+                        && *one_case.get_or_init(|| ignores_case(&moving.from)))
+            };
+            open.iter().filter(stays).any(|o| &o.file.project == project && same(&o.file.path))
         };
         if goes.iter().any(|(o, path)| taken(&o.file.project, path)) {
             return Err(Refusal::TabOpen);

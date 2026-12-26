@@ -16,9 +16,7 @@ use super::*;
 use crate::access::Rights;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::fake::{NotBuilt, RecordingHosts};
-use crate::plugins::ports::{
-    ByteSink, ByteSource, Effects as _, Granted, HoldGuard, HoldKind, Hosts, Registry, Streams, Subs,
-};
+use crate::plugins::ports::{ByteSink, ByteSource, Granted, HoldGuard, HoldKind, Hosts, Registry, Streams, Subs};
 use crate::router::{Answer, Ask, Caller, ConnectionId};
 
 #[test]
@@ -148,6 +146,9 @@ impl Hosts for RunningHosts {
         deadline: std::time::Instant,
     ) -> BoxFuture<'static, Result<Value, WireError>> {
         self.inner.call(key, what, from, deadline)
+    }
+    fn click_of(&self, key: &HostKey, call: CallId) -> Option<Arc<crate::plugins::click::Click>> {
+        self.inner.click_of(key, call)
     }
     fn notify(&self, key: &HostKey, what: agentloft_protocol::CallPayload, from: Option<CallFrom>) {
         self.inner.notify(key, what, from)
@@ -418,7 +419,6 @@ struct Window {
     /// Where its Trash is.
     bin: tempfile::TempDir,
     outbox: Outbox,
-    effects: Arc<crate::plugins::effects::Limiter>,
     clock: Arc<crate::ports::fake::FixedClock>,
 }
 
@@ -434,9 +434,10 @@ fn window(also: &[ProtocolRight]) -> Window {
     rights.protocol.extend(also.iter().copied());
     let bin = tempfile::tempdir().unwrap();
     let home = bin.path().canonicalize().unwrap();
-    let (f, e) = (fanout.clone(), effects.clone());
+    let (f, e, c) = (fanout.clone(), effects.clone(), clock.clone());
     let r = rig_full(Default::default(), rights, move |hub| {
         hub.effects = e;
+        hub.clock = c;
         hub.trash = trash::Trash::new(trash::Bin::Desktop(home), f);
     });
     let who = crate::state::owner();
@@ -450,12 +451,14 @@ fn window(also: &[ProtocolRight]) -> Window {
         guest: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), owner);
-    Window { r, bin, outbox, effects, clock }
+    Window { r, bin, outbox, clock }
 }
 
 impl Window {
+    /// The person clicks, and the call that their click made is the pending one.
     fn click(&self) {
-        self.effects.gesture(ConnectionId(1), &PluginId("a".into()));
+        let click = crate::plugins::click::Click::new(*self.clock.0.lock().unwrap());
+        self.r.hosts.inner.clicks.lock().unwrap().insert(CallId(41), Arc::new(click));
     }
 
     /// What it was sent about `topic`, oldest first.
@@ -516,6 +519,46 @@ async fn a_file_goes_to_the_trash_after_the_persons_yes() {
         assert_eq!(code(w.trash(path).await).1.as_deref(), Some(why), "{path}");
     }
     assert_eq!(w.heard("trash.ask").len(), 2);
+}
+
+/// Two calls for one click: the first has the question, and its "no" leaves nothing for the other, which looked at its
+/// file meanwhile. The other way round too: a question uses up the click that would have opened a file.
+#[tokio::test]
+async fn one_click_asks_one_question() {
+    let w = window(&[]);
+    for f in ["a.md", "b.md"] {
+        std::fs::write(w.r.path(&format!("project/{f}")), "x").unwrap();
+    }
+    w.click();
+    let (a, b, _) = tokio::join!(w.trash("a.md"), w.trash("b.md"), w.answer(1, false));
+    let (a, b) = if a.is_ok() { (a, b) } else { (b, a) };
+    assert_eq!(a.unwrap(), json!({"trashed": false}));
+    let why = code(b).1;
+    assert!(matches!(why.as_deref(), Some("busy" | "noGesture")), "{why:?}");
+    for f in ["a.md", "b.md"] {
+        assert_eq!(code(w.trash(f).await).1.as_deref(), Some("noGesture"), "{f}");
+    }
+    assert_eq!(w.heard("trash.ask").len(), 1);
+    w.r.call_for("host.files.open", json!({"path": "a.md", "client": 1}), CAUSE).await.unwrap();
+    assert_eq!(w.heard("client.effect")[0]["click"], false);
+}
+
+/// The path alone would not tell: a plugin may have more folders than the project.
+#[tokio::test]
+async fn the_question_says_in_which_folder() {
+    let w = window(&[]);
+    w.r.folders.settings.lock().unwrap().get_mut("notes").unwrap().write = true;
+    for f in ["project/src", "notes/src"] {
+        std::fs::create_dir(w.r.path(f)).unwrap();
+    }
+    let ask = |root: Value| w.r.call_for("host.files.trash", json!({"root": root, "path": "src", "client": 1}), CAUSE);
+    w.click();
+    let (_, asked) = tokio::join!(ask(json!({"kind": "project"})), w.answer(1, false));
+    assert_eq!((&asked["project"], &asked["folder"]), (&json!("p1"), &Value::Null));
+    w.click();
+    let (_, asked) = tokio::join!(ask(json!({"kind": "setting", "key": "notes"})), w.answer(2, false));
+    let notes = w.r.path("notes").canonicalize().unwrap();
+    assert_eq!((&asked["project"], &asked["folder"]), (&Value::Null, &json!(notes)));
 }
 
 /// A click on the tree takes the keys from the editor, which saves then: that crosses the question, and the file goes with

@@ -224,9 +224,10 @@ A project plugin with a backend, in the left panel. It uses `ctx.files`, which g
 - `search(words, limit)` over the project: 200 results, `.git` never, ignored folders only when they are shown.
   Only the ignore files inside the project count: not a global one, not one of a repository around it.
 - `makeFolder`, and `trash`, which core confirms with the person. On a Linux server the trash is the desktop standard's
-  folder, which works without a desktop. It takes a click; one question at a time in a window, for 5 minutes. What goes
-  is what the dialog named: the daemon looks again after the yes, at the plugin's right and at the file itself. A disk
-  without a Trash refuses, and nothing is copied to another disk.
+  folder, which works without a desktop. It takes a click, and one click is one question or one file, however many
+  messages the page posts for it; one question at a time in a window, for 5 minutes. What goes is what the dialog named:
+  the daemon looks again after the yes, at the plugin's right and at the file itself. A disk without a Trash refuses, and
+  nothing is copied to another disk.
 - `open` and `openWith` (section 4), `reveal`, and transfers (section 8). The window opens the file, not the plugin: one
   for one click, and past that it asks. The plugin hears nothing of the file or of what opened it.
 - `rename`: an open pane goes along, and so does what is typed in it. A tab with a file of the new name open refuses it

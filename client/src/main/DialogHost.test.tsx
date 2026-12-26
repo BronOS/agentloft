@@ -231,6 +231,30 @@ describe('the question about the Trash', () => {
     expect(trashDialog()).toBeNull()
   })
 
+  it('names what goes as the disk has it, however long its folder', { timeout: 2000 }, () => {
+    asked()
+    trash({ path: `${'very/long/'.repeat(80)}two  spaces.md` })
+    expect(screen.getByRole('dialog').querySelector('h1')?.textContent).toBe('Move two  spaces.md to the Trash?')
+    expect(screen.getByRole('dialog').textContent).toMatch(/It is in ….*long\/very\/long\//)
+    act(() => endTrashQuestion(5))
+    const long = `${'n'.repeat(251)}.md`
+    trash({ path: `src/${long}` })
+    expect(screen.getByRole('dialog').querySelector('h1')?.textContent).toBe(`Move ${long} to the Trash?`)
+  })
+
+  it('says which folder it is in, when that is not this project', { timeout: 2000 }, () => {
+    asked()
+    trash({ project: 'p1' })
+    expect(screen.getByRole('dialog').textContent).toContain('It is in src/deep/')
+    expect(screen.getByRole('dialog').textContent).not.toContain('not in this one')
+    act(() => endTrashQuestion(5))
+    trash({ project: 'p2' })
+    expect(screen.getByRole('dialog').textContent).toContain('It is in src/deep/ in another project, not in this one')
+    act(() => endTrashQuestion(5))
+    trash({ path: 'a.md', folder: '/home/me/Notes' })
+    expect(screen.getByRole('dialog').textContent).toContain('It is in /home/me/Notes/')
+  })
+
   it('another dialog in its place is a no, and so is its end', { timeout: 2000 }, () => {
     asked()
     const said = trash()

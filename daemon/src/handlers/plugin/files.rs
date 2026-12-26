@@ -9,13 +9,13 @@ use std::io::Read;
 use std::sync::{Arc, LazyLock};
 
 use agentloft_protocol::{
-    Effect, Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult, HostFilesMakeFolder,
-    HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
+    CallId, Effect, Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult,
+    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
     HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult, HostFilesRemove, HostFilesRename,
     HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams, HostFilesSearchResult,
     HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
     HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId, RevisionResult, StreamId,
-    SubId, SubResult, TrashAnswer, TrashAskData, WireError, reason,
+    SubId, SubResult, TrashAnswer, TrashAskData, WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -23,6 +23,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::links::cause_client;
 use crate::access::Identity;
+use crate::plugins::click::{Click, Use};
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
 use crate::plugins::files::Stop;
@@ -74,7 +75,9 @@ pub fn register(r: &mut Router<State>) {
     // The question waits for a person, not a program.
     r.add_later::<HostFilesTrash>(Limit::taking(PERSONS_ANSWER), |s, call, p| {
         let s = s.clone();
-        async move { trash(&s, &call, p).await.map_err(HandlerError) }.boxed()
+        // Now: the handler may return before this has got to the question, and its act goes with it.
+        let act = click_of(&s, &call.identity, call.cause_call);
+        async move { trash(&s, &call, act, p).await.map_err(HandlerError) }.boxed()
     });
     r.add::<TrashAnswer>(|s, caller, p| {
         s.plugins.trash.asks.answer(caller.connection, p.ask, p.trash).map(|()| Empty {}).map_err(HandlerError)
@@ -95,7 +98,11 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostFilesShowTypes>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
-        s.plugins.effects.send(ConnectionId(client), Effect::ShowFileTypes {}, &key.plugin).map_err(HandlerError)?;
+        let act = click_of(s, &caller.identity, caller.cause_call());
+        s.plugins
+            .effects
+            .send_once(ConnectionId(client), Effect::ShowFileTypes {}, &key.plugin, act.as_deref())
+            .map_err(HandlerError)?;
         Ok(Empty {})
     });
     r.add_later::<HostFilesReadOutside>(Limit::DEFAULT, |s, call, p| {
@@ -384,16 +391,25 @@ fn make_folder(p: HostFilesPathParams) -> Work<Empty> {
     })
 }
 
+/// The act of the person's that the call `cause` brought to this backend, while its handler runs.
+fn click_of(s: &State, who: &Identity, cause: Option<CallId>) -> Option<Arc<Click>> {
+    s.plugins.hosts.click_of(&host_of(who).ok()?, cause?)
+}
+
 /// Asks the person in the window of their click, and moves to the Trash what they were asked about.
-async fn trash(s: &Arc<State>, call: &Call, p: HostFilesTrashParams) -> Result<HostFilesTrashResult, WireError> {
+async fn trash(
+    s: &Arc<State>,
+    call: &Call,
+    act: Option<Arc<Click>>,
+    p: HostFilesTrashParams,
+) -> Result<HostFilesTrashResult, WireError> {
     let key = host_of(&call.identity)?;
     let connection = ConnectionId(cause_client(call.cause.as_ref(), p.client)?);
     let (root, rel) = (root_of(s, &key, &p.root)?, rel(&p.path)?);
+    let folder = root.real().display().to_string();
     let slot = IN_FLIGHT.try_take(&slot_key(&key)).ok_or_else(busy)?;
-    if !s.plugins.effects.take_click(connection, &key.plugin) {
-        let e = WireError::new(ErrorCode::Refused, "only right after the person's click in the plugin");
-        return Err(e.because(reason::NO_GESTURE));
-    }
+    let clicked = s.plugins.clock.now();
+    let act = act.filter(|act| act.is_good(clicked, &Use::Other)).ok_or_else(trash::no_click)?;
     let named = rel.clone();
     let since = s.transfers.replaced.now();
     let counting = Stop::at(std::time::Instant::now() + COUNT_TIME);
@@ -402,15 +418,22 @@ async fn trash(s: &Arc<State>, call: &Call, p: HostFilesTrashParams) -> Result<H
         trash::look(&root, &named, &counting).map_err(Refusal::wire)
     })
     .await?;
+    let (project, folder) = match &p.root {
+        FileRoot::Project { project } => (project.clone().or_else(|| key.project.clone()), None),
+        FileRoot::Setting { .. } => (None, Some(folder)),
+    };
     let ask = TrashAskData {
         ask: 0,
         plugin: key.plugin.clone(),
         path: item.path.clone(),
+        project,
+        folder,
         kind: item.kind,
         files: item.files,
         more: item.more,
     };
-    if !s.plugins.trash.asks.ask(connection, ask).await? {
+    // One act, one question: whichever call gets there first has it, and a "no" does not give it back.
+    if !s.plugins.trash.asks.ask(connection, ask, || act.take(clicked, Use::Other)).await? {
         return Ok(HostFilesTrashResult { trashed: false });
     }
     // Minutes may have gone by: the grant is asked for again, and whether this is what the person was asked about.
@@ -436,7 +459,11 @@ fn show(
     })?;
     // Only a file beneath the project, whatever a window would take.
     RelPath::parse(&p.path).map_err(|e| HandlerError(e.wire()))?;
-    s.plugins.effects.send(ConnectionId(client), effect(project, p.path), &key.plugin).map_err(HandlerError)?;
+    let act = click_of(s, &caller.identity, caller.cause_call());
+    s.plugins
+        .effects
+        .send_once(ConnectionId(client), effect(project, p.path), &key.plugin, act.as_deref())
+        .map_err(HandlerError)?;
     Ok(Empty {})
 }
 

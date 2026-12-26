@@ -3,6 +3,7 @@
 //! all through the fence, so nothing above the granted folder counts, and neither do the person's own git settings. A
 //! file that is ignored and tracked all the same counts as ignored: only git's index knows better.
 
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
@@ -14,10 +15,38 @@ use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use super::fence::{Refusal, RelPath, Root, fold, openat};
+use super::files::Stop;
 
 /// How much of an ignore file is read, and how many lines of it: each may become a pattern to compile.
 const MAX_BYTES: u64 = 256 * 1024;
 const MAX_LINES: usize = 10_000;
+/// How much of all ignore files one call reads, a short line counted as [`LINE_COST`] bytes.
+const MAX_ALL: usize = 4 * 1024 * 1024;
+const LINE_COST: usize = 32;
+
+/// What one call may still read of ignore files. The files of a whole project are far below it; one made to keep the
+/// daemon busy is read up to it.
+pub struct Budget(Cell<usize>);
+
+impl Default for Budget {
+    fn default() -> Budget {
+        Budget(Cell::new(MAX_ALL))
+    }
+}
+
+impl Budget {
+    /// Takes a line's cost; false when it is used up.
+    fn take(&self, line: &[u8]) -> bool {
+        let left = self.0.get().checked_sub(line.len().max(LINE_COST));
+        self.0.set(left.unwrap_or(0));
+        left.is_some()
+    }
+
+    /// Rules may be missing from here on.
+    pub fn is_spent(&self) -> bool {
+        self.0.get() == 0
+    }
+}
 
 /// The rules for the names in one folder: its own ignore file's, then those of the folders above it.
 #[derive(Clone)]
@@ -34,28 +63,33 @@ struct In {
 
 impl Level {
     /// The granted folder's own.
-    pub fn top(root: &Root) -> Result<Level, Refusal> {
+    pub fn top(root: &Root, budget: &Budget) -> Result<Level, Refusal> {
         let dir = root.open_at(&RelPath::root(), libc::O_DIRECTORY | libc::O_RDONLY)?;
         // Below every `.gitignore`: a level of its own, over the same folder.
-        let exclude = Level(Arc::new(In { up: None, name: OsString::new(), rules: exclude(root), all: false }));
-        Ok(Level(Arc::new(In { up: Some(exclude), name: OsString::new(), rules: read(dir.fd.as_fd()), all: false })))
+        let exclude = Level(Arc::new(In { up: None, name: OsString::new(), rules: exclude(root, budget), all: false }));
+        let rules = read(dir.fd.as_fd(), budget);
+        Ok(Level(Arc::new(In { up: Some(exclude), name: OsString::new(), rules, all: false })))
     }
 
-    /// The folder's at `real`, a path with no link in it.
-    pub fn of(root: &Root, real: &RelPath) -> Result<Level, Refusal> {
-        let (mut level, mut at) = (Level::top(root)?, RelPath::root());
+    /// The folder's at `real`, a path with no link in it. `stop` is asked before each folder's rules.
+    pub fn of(root: &Root, real: &RelPath, stop: &Stop) -> Result<Level, Refusal> {
+        let budget = Budget::default();
+        let (mut level, mut at) = (Level::top(root, &budget)?, RelPath::root());
         for name in real.names() {
+            if stop.now() {
+                return Err(Refusal::Stopped);
+            }
             at = at.join(name);
             let dir = root.open_at(&at, libc::O_DIRECTORY | libc::O_RDONLY)?;
-            level = level.below(name, dir.fd.as_fd());
+            level = level.below(name, dir.fd.as_fd(), &budget);
         }
         Ok(level)
     }
 
     /// Those of the folder `name` in this one, opened as `dir`.
-    pub fn below(&self, name: &OsStr, dir: BorrowedFd) -> Level {
+    pub fn below(&self, name: &OsStr, dir: BorrowedFd, budget: &Budget) -> Level {
         let all = self.ignores(name, true);
-        let rules = if all { Gitignore::empty() } else { read(dir) };
+        let rules = if all { Gitignore::empty() } else { read(dir, budget) };
         Level(Arc::new(In { up: Some(self.clone()), name: name.to_os_string(), rules, all }))
     }
 
@@ -86,24 +120,24 @@ pub fn is_git(name: &OsStr) -> bool {
 }
 
 /// A folder's `.gitignore`.
-fn read(dir: BorrowedFd) -> Gitignore {
-    rules(dir, ".gitignore")
+fn read(dir: BorrowedFd, budget: &Budget) -> Gitignore {
+    rules(dir, ".gitignore", budget)
 }
 
 /// The project's own list beside its `.gitignore` files; none where `.git` is a file (a worktree, whose list is elsewhere).
-fn exclude(root: &Root) -> Gitignore {
+fn exclude(root: &Root, budget: &Budget) -> Gitignore {
     let git = RelPath::root().join(".git".as_ref());
     let Ok(git) = root.open_at(&git, libc::O_DIRECTORY | libc::O_RDONLY) else { return Gitignore::empty() };
     let flags = libc::O_DIRECTORY | libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     match openat(git.fd.as_fd(), "info".as_ref(), flags, 0) {
-        Ok(info) => rules(info.as_fd(), "exclude"),
+        Ok(info) => rules(info.as_fd(), "exclude", budget),
         Err(_) => Gitignore::empty(),
     }
 }
 
 /// The rules in the file `name`; none when there is no such file, or it is a link, which git does not follow either. Of one
 /// that is too long the first lines count.
-fn rules(dir: BorrowedFd, name: &str) -> Gitignore {
+fn rules(dir: BorrowedFd, name: &str, budget: &Budget) -> Gitignore {
     let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
     let Ok(file) = openat(dir, name.as_ref(), flags, 0).map(File::from) else { return Gitignore::empty() };
     let mut bytes = Vec::new();
@@ -118,7 +152,7 @@ fn rules(dir: BorrowedFd, name: &str) -> Gitignore {
     let mut all = GitignoreBuilder::new(".");
     // As git has it on a Mac, whose disks take both cases for one.
     let _ = all.case_insensitive(cfg!(target_os = "macos"));
-    for line in bytes.split(|b| *b == b'\n').take(MAX_LINES) {
+    for line in bytes.split(|b| *b == b'\n').take(MAX_LINES).take_while(|line| budget.take(line)) {
         // A line that is no pattern is left out, as git does.
         if let Ok(line) = std::str::from_utf8(line) {
             let _ = all.add_line(None, line.strip_suffix('\r').unwrap_or(line));

@@ -495,18 +495,24 @@ export class Documents {
       this.#links.delete(from)
       return it
     })
-    for (const { was, f, doc, links } of taken) {
+    for (const { f, doc } of taken) {
+      const there = doc && this.#docs.get(keyOf(f))
+      if (there) this.#aside(there)
+    }
+    // What a window that is gone left goes along too: the pane may be closed before anybody opens the file.
+    const another = (d: Draft) => d.file !== undefined && this.#where.get(d.file)?.generation === d.generation
+    for (const project of new Set(taken.map(({ f }) => f.project))) {
+      const moves = taken.filter(({ f }) => f.project === project).map(({ was, f }) => ({ was, path: f.path, file: f.id, generation: f.generation }))
+      void this.#drafts.follow(project, moves, another)
+    }
+    for (const { f, doc, links } of taken) {
       const to = keyOf(f)
-      // What a window that is gone left goes along too: the pane may be closed before anybody opens the file.
-      void this.#drafts.follow({ project: f.project, was, path: f.path, file: f.id, generation: f.generation })
       this.#early.get(to)?.end()
       if (links) {
         for (const l of links) l.key = to
         this.#links.set(to, new Set([...(this.#links.get(to) ?? []), ...links]))
       }
       if (!doc) continue
-      const there = this.#docs.get(to)
-      if (there) this.#aside(there)
       doc.path = f.path
       if (doc.names.size) doc.names.add(f.path)
       this.#docs.set(to, doc)
@@ -518,7 +524,10 @@ export class Documents {
   #aside(doc: Doc): void {
     clearTimeout(doc.timer)
     const { revision, is } = doc.base
-    if (unsaved(doc)) void this.#drafts.leave({ project: doc.project, path: doc.path, text: doc.text, revision, lineEnds: is.text?.lineEnds ?? 'lf', bom: is.text?.bom ?? false, time: Date.now() })
+    this.#docs.delete(keyOf(doc))
+    if (!unsaved(doc)) return
+    void this.#drafts.leave({ project: doc.project, path: doc.path, text: doc.text, revision, lineEnds: is.text?.lineEnds ?? 'lf', bom: is.text?.bom ?? false, time: Date.now() })
+    void this.#drafts.remove(doc.project, doc.path)
   }
 
   /** Something of it has changed: the panes say so, and its draft follows. */

@@ -32,6 +32,8 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Tree</title><link rel=
 <script type="module" src="page.js"></script></head><body><main>
 <label>File <input id="path"></label> <label>New name <input id="to"></label>
 <p>${['Open', 'Open two', 'Open later', 'Open with', 'Rename', 'New folder', 'Search', 'Trash'].map((b) => `<button type="button">${b}</button>`).join(' ')}</p>
+<p><button type="button" data-flood="Open">Open for ever</button> <button type="button" data-flood="Trash">Ask for ever</button>
+<label>Type <input id="type"></label></p>
 <output aria-label="Said">none</output> <output aria-label="Reveal"></output></main></body></html>`
 
 const SCRIPT = `import { view } from '/sdk/1/view.js'
@@ -39,8 +41,29 @@ await view.ready
 const $ = (q) => document.querySelector(q)
 const said = $('[aria-label=Said]')
 $('[aria-label=Reveal]').textContent = view.reveal ?? 'no reveal'
-view.onMessage((m) => (said.textContent = m.said))
-for (const b of document.querySelectorAll('button')) b.addEventListener('click', () => {
+view.onMessage((m) => (m.nth === undefined ? (said.textContent = m.said) : heard.push(m.said)))
+// A page that goes on asking: one file after the other, or the same question, for four seconds.
+const heard = []
+let file = 0
+function flood(what) {
+  said.textContent = '…'
+  let nth = 0
+  const more = setInterval(() => {
+    if (nth === 40) {
+      clearInterval(more)
+      return setTimeout(() => (said.textContent = 'over ' + JSON.stringify(heard)), 500)
+    }
+    void view.post({ do: what, path: what === 'Open' ? 'src/' + file++ + '.txt' : 'src/a.ts', keep: true, nth: nth++ })
+  }, 100)
+}
+for (const b of document.querySelectorAll('[data-flood]')) b.addEventListener('click', () => flood(b.dataset.flood))
+let typed
+$('#type').addEventListener('input', () => {
+  void view.post({ do: 'Nothing' })
+  clearTimeout(typed)
+  typed = setTimeout(flood, 500, 'Open')
+})
+for (const b of document.querySelectorAll('button:not([data-flood])')) b.addEventListener('click', () => {
   said.textContent = '…'
   void view.post({ do: b.textContent, path: $('#path').value, to: $('#to').value })
 })
@@ -55,7 +78,8 @@ export default definePlugin({
       return { code: 0 }
     })
     const verbs = {
-      Open: async (m) => (await ctx.files.open(m.path), 'opened'),
+      Nothing: async () => 'nothing',
+      Open: async (m) => (await ctx.files.open(m.path, m.keep ? { keep: true } : {}), 'opened'),
       'Open two': async (m) => {
         const [a, b] = await Promise.allSettled([ctx.files.open(m.path), ctx.files.open(m.to)])
         return a.status + ' ' + (b.status === 'rejected' ? b.reason.code : 'asked')
@@ -69,16 +93,21 @@ export default definePlugin({
       Rename: async (m) => (await ctx.files.rename(m.path, m.to), 'renamed'),
       'New folder': async (m) => (await ctx.files.makeFolder(m.path), 'made'),
       Search: async (m) => (await ctx.files.search(m.path)).files.map((f) => f.path).join(' '),
-      Trash: async (m) => ((await ctx.files.trash(m.path)) ? 'gone' : 'kept'),
     }
     ctx.views.onMessage('tree', async (m, instance) => {
+      const why = (e) => 'refused ' + e.code + ' ' + e.reason
+      if (m.do === 'Trash') {
+        // The person may take minutes, and this handler may not.
+        const tell = (said) => instance.post({ said, nth: m.nth })
+        return void ctx.files.trash(m.path).then((gone) => tell(gone ? 'gone' : 'kept'), (e) => tell(why(e)))
+      }
       let said
       try {
         said = await verbs[m.do](m)
       } catch (e) {
-        said = 'refused ' + e.code + ' ' + e.reason
+        said = why(e)
       }
-      await instance.post({ said })
+      await instance.post({ said, nth: m.nth })
     })
   },
 })
@@ -130,12 +159,6 @@ async function at(page: Page, p: Project, file?: number) {
   await expect(said(page)).toHaveText('ready')
 }
 
-/** WebKit counts a click in the tree for the page the window gave the keys to before (`docs/backlog/`,
- * `safari-click-after-given-focus.md`): a click on the window itself comes first there. */
-async function keysHere(page: Page) {
-  if (test.info().project.name === 'webkit') await page.getByRole('banner').click()
-}
-
 /** With a click first: agentloft pauses a page that takes the keyboard without one. */
 async function fill(page: Page, field: string, value: string) {
   await side(page).getByLabel(field).click()
@@ -143,7 +166,6 @@ async function fill(page: Page, field: string, value: string) {
 }
 
 async function does(page: Page, what: string, path: string, to = '') {
-  await keysHere(page)
   await fill(page, 'File', path)
   await fill(page, 'New name', to)
   await side(page).getByRole('button', { name: what, exact: true }).click()
@@ -180,6 +202,43 @@ test('a click opens one file; a second one, and one that comes late, ask the per
   await expect(topTab(page, 'a.ts')).toHaveCount(0)
 })
 
+test('a page that goes on asking after one click gets one file, or one question; typing banks no clicks', async ({ page }) => {
+  const p = await project()
+  for (let i = 0; i < 80; i++) writeFileSync(join(p.folder, 'src', `${i}.txt`), `${i}\n`)
+  await at(page, p)
+  // Nothing looks at the page while it goes on: that makes it active in Chromium, as a click does.
+  const over = async () => {
+    await page.waitForTimeout(5000)
+    await expect(said(page)).toContainText('over')
+  }
+  const tabs = page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab', { name: /\.txt/ })
+  await side(page).getByRole('button', { name: 'Open for ever' }).click()
+  await over()
+  await expect(tabs).toHaveCount(1)
+  await expect(page.getByText('Test tree wants to open a file')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Not now' }).click()
+
+  // A plugin may do three things in ten seconds: nothing here is that limit's.
+  await page.waitForTimeout(6000)
+  await side(page).getByLabel('Type').click()
+  await page.keyboard.type('some words', { delay: 30 })
+  await over()
+  await expect(tabs).toHaveCount(2)
+  await expect(page.getByText('Test tree wants to open a file')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Not now' }).click()
+
+  await side(page).getByRole('button', { name: 'Ask for ever' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move a.ts to the Trash?' })
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await over()
+  await expect(dialog).toBeHidden()
+  const said1 = (await said(page).textContent())!
+  expect(said1.match(/kept/g)).toHaveLength(1)
+  expect(said1).toContain('noGesture')
+  expect(p.has('src/a.ts')).toBe(true)
+})
+
 test('a command of the person’s does not start through a plugin that may start none', async ({ page }) => {
   const p = await project()
   await p.owner.call('files.setType', { kind: '.say', choice: { opener: { kind: 'command', argv: ['sh', '-c', 'echo ran > ran; exec sleep 600', 'x', '{file}'] }, place: 'tab' } })
@@ -189,6 +248,9 @@ test('a command of the person’s does not start through a plugin that may start
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
+  // WebKit does not tell the window that the pointer came back over the page (`docs/backlog/`,
+  // `safari-click-after-a-dialog.md`).
+  if (test.info().project.name === 'webkit') await page.getByRole('banner').hover()
   await does(page, 'Open', 'run.say')
   await expect(page.locator('.file')).toBeVisible()
   await expect(text(page)).toContainText('// run.say')
@@ -245,7 +307,6 @@ const goes = (page: Page) => page.getByRole('dialog', { name: 'Move a.ts to the 
 test('what is typed just before the question goes to the Trash with the file', async ({ page }) => {
   const p = await project()
   await at(page, p, (await p.file('src/a.ts')).id)
-  await keysHere(page)
   await fill(page, 'File', 'src/a.ts')
   // The click takes the keys from the editor, which saves then: that crosses the question.
   await type(page, ' mine')

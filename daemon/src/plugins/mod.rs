@@ -48,6 +48,7 @@ pub mod watch;
 
 // Views, actions, effects, the guest closure, page tickets and files.
 pub mod actions;
+pub mod click;
 pub mod closure;
 pub mod effects;
 pub mod instances;

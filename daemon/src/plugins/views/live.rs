@@ -25,6 +25,7 @@ use futures_util::future::BoxFuture;
 
 use super::{OpenRate, Seen, Spot, host_at};
 use crate::access::{Identity, Resolved};
+use crate::plugins::click::Click;
 use crate::plugins::instances::{Instance, Instances, Link};
 use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginRecords, Subs, Views};
 use crate::plugins::record::PluginRecord;
@@ -76,6 +77,8 @@ struct Inner {
     subs: HashMap<PlacementId, Handle>,
     /// Connections that attached as a guest, and who.
     guests: HashMap<ConnectionId, Identity>,
+    /// The person's last act in a page of each window, by the window's own number for it.
+    acts: HashMap<ConnectionId, (u32, Arc<Click>)>,
     /// The close questions waiting for an answer, by id.
     asks: HashMap<u32, Ask>,
     last_ask: u32,
@@ -739,6 +742,27 @@ impl Live {
         let i = inner.instances.mine(connection, placement, instance).ok_or_else(|| refused("not this client's"))?;
         Ok(f(i))
     }
+
+    /// The act the window calls `n`, whichever of its pages the message is from. `now`: the person is still at it; a message
+    /// after that only names an act that is known.
+    fn act_of(&self, connection: ConnectionId, n: u32, now: bool) -> Option<Arc<Click>> {
+        let at = self.clock.now();
+        let mut inner = self.inner();
+        match inner.acts.get(&connection) {
+            Some((last, click)) if *last == n => {
+                if now {
+                    click.again(at);
+                }
+                Some(click.clone())
+            }
+            _ if !now => None,
+            _ => {
+                let click = Arc::new(Click::new(at));
+                inner.acts.insert(connection, (n, click.clone()));
+                Some(click)
+            }
+        }
+    }
 }
 
 impl Live {
@@ -1101,6 +1125,7 @@ impl Views for Live {
         if p.gesture {
             self.effects.gesture(connection, &key.plugin);
         }
+        let act = p.act.and_then(|n| self.act_of(connection, n, p.gesture));
         // A plain message waits at most 10 s for the handler; a request, the page's own deadline (S26).
         let deadline = if p.req.is_some() { deadline } else { deadline.min(Instant::now() + MESSAGE_DEADLINE) };
         let what = CallPayload::ViewMessage { instance: p.instance, data: p.data, gesture: p.gesture, req: p.req };
@@ -1117,7 +1142,7 @@ impl Views for Live {
             if let Some(linking) = linking {
                 linking.await;
             }
-            hosts.call(key, what, from, deadline).await.map(|_| ())
+            hosts.call_with(key, what, from, act, deadline).await.map(|_| ())
         }
         .boxed()
     }
@@ -1204,6 +1229,7 @@ impl Views for Live {
         let ended = {
             let mut inner = self.inner();
             inner.guests.remove(&connection);
+            inner.acts.remove(&connection);
             inner.instances.closed_connection(connection)
         };
         let dirty: BTreeSet<PlacementId> = ended.iter().filter(|i| i.dirty).map(|i| i.placement).collect();

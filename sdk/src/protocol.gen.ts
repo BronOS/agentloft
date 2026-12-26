@@ -2248,6 +2248,11 @@ export type ViewPostParams = { placement: PlacementId, instance: InstanceId, dat
  */
 gesture: boolean, 
 /**
+ * The person's act in the page this message comes from, as this window counts them: the same number is the same
+ * act. It is good for one file opened, or one question about the Trash. Absent: none.
+ */
+act?: number, 
+/**
  * A request: the backend's answer comes back as `view.message` with `re`.
  */
 req?: number, };
@@ -2279,6 +2284,14 @@ export type TrashAskData = { ask: number, plugin: PluginId,
  * In the folder it was granted, as the disk spells it.
  */
 path: string, 
+/**
+ * That folder: this project's...
+ */
+project?: ProjectId, 
+/**
+ * ...or one of the plugin's settings, by its whole path.
+ */
+folder?: string, 
 /**
  * `link`: the link goes, not what it leads to.
  */

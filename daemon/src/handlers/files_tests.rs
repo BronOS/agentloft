@@ -738,6 +738,22 @@ async fn a_rename_onto_the_name_of_an_open_file_is_refused() {
     assert_eq!(r.now(&a).path, "b.md");
 }
 
+/// The same file under another case, where the disk takes both for one; where it does not, they are two files.
+#[tokio::test]
+async fn a_rename_onto_an_open_file_in_another_case_is_refused() {
+    let r = rig();
+    let me = r.owner();
+    let (a, _) = (r.kept(&me, "a.md").await, r.kept(&me, "b.md").await);
+    let one = r.base.join("project/B.md").exists();
+    std::fs::remove_file(r.base.join("project/b.md")).unwrap();
+    assert_eq!(r.rename("a.md", "B.md"), if one { Err(Refusal::TabOpen) } else { Ok(()) });
+    assert_eq!(r.now(&a).path, if one { "a.md" } else { "B.md" });
+    // Its own name in another case is no other file's.
+    let mine = r.now(&a).path;
+    r.rename(&mine, "A.md").unwrap();
+    assert_eq!(r.now(&a).path, "A.md");
+}
+
 /// A folder is shown where it is; everything else asks for a file.
 #[tokio::test]
 async fn a_folder_is_located_only_to_be_shown() {

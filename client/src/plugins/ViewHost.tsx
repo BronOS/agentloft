@@ -4,7 +4,7 @@
 
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
-import type { Layout, PlacementId, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, PlacementId, PluginInfo, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
@@ -13,6 +13,7 @@ import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import type { Files } from '../files/names.ts'
+import { openInSystem, reveal } from '../files/system.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
@@ -231,6 +232,13 @@ function connectionKey(c: object): number {
   return n
 }
 
+/** Whether a click in a plugin's page is for its backend alone. A link needs the browser's word of the click later on, and so
+ * do the desktop app's own doors for files; one file for one click is counted best without waiting for them. */
+function clickEnds(p: PluginInfo | undefined): boolean {
+  const may = (right: string) => p?.permissions.some((x) => x.key === `p:${right}`) === true
+  return openInSystem === null && reveal === null && may('files.open') && !may('links.open')
+}
+
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
 function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
   const { session, model, look, guest } = useApp()
@@ -272,9 +280,9 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
-      post: (data, gesture, id) => {
+      post: (data, gesture, id, act) => {
         const req = id && 'req' in id ? id.req : undefined
-        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })
+        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(act === undefined ? {} : { act }), ...(req === undefined ? {} : { req }) })
         if (id === undefined) return fire(sent)
         if ('req' in id) {
           // A request the daemon refused is answered here, at once: no backend will.
@@ -364,6 +372,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
+      clickEnds={clickEnds(v ? model.plugins?.find((p) => p.id === v.plugin) : undefined)}
       {...(file ? { file } : {})}
       {...(onEscape ? { onEscape } : {})}
       onChord={(c) => void forwardedChord(c)}

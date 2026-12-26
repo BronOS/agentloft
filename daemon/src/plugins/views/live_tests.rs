@@ -927,7 +927,7 @@ fn post(
     placement: PlacementId,
     data: serde_json::Value,
 ) -> Result<(), agentloft_protocol::WireError> {
-    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, req: Some(4) };
+    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, act: None, req: Some(4) };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline))
         .expect("a scripted backend answers at once")
@@ -950,6 +950,7 @@ async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect()
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -965,6 +966,7 @@ async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect()
         instance: mine.instance,
         data: serde_json::json!({"hi": 2}),
         gesture: false,
+        act: None,
         req: None,
     };
     w.views.post(ConnectionId(1), p, deadline).await.unwrap();
@@ -988,6 +990,7 @@ async fn a_message_waits_for_the_connect_on_its_way() {
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1021,6 +1024,7 @@ async fn a_cancelled_message_leaves_its_connect_running() {
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1063,6 +1067,35 @@ async fn a_post_reaches_the_backend_with_its_pages_from() {
         "each page's own From"
     );
     assert_eq!(*w.effects.0.lock().unwrap(), vec!["gesture 1".to_string(), "gesture 2".to_string()]);
+}
+
+/// However many messages the page posts for one act of the person's, they carry the one click; the window's next number is
+/// another. A message without one carries none.
+#[tokio::test]
+async fn one_act_is_one_click_in_all_its_messages() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (mine, theirs) = (attacher(1, false), attacher(2, false));
+    let (mine, theirs) = (w.views.attach(mine, placement).unwrap(), w.views.attach(theirs, placement).unwrap());
+    settle().await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let say_as = |connection, instance, act: Option<u32>, gesture| {
+        let data = serde_json::json!(1);
+        let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture, act, req: None };
+        futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline)).unwrap().unwrap();
+        w.hosts.acts.lock().unwrap().last().cloned().unwrap()
+    };
+    let say = |connection, instance, act: Option<u32>| say_as(connection, instance, act, act.is_some());
+    assert!(say_as(1, mine.instance, Some(1), false).is_none(), "no act begins without the person");
+    let first = say(1, mine.instance, Some(1)).unwrap();
+    assert!(Arc::ptr_eq(&first, &say_as(1, mine.instance, Some(1), false).unwrap()));
+    for _ in 0..20 {
+        assert!(Arc::ptr_eq(&first, &say(1, mine.instance, Some(1)).unwrap()));
+    }
+    assert!(say(1, mine.instance, None).is_none());
+    assert!(!Arc::ptr_eq(&first, &say(2, theirs.instance, Some(1)).unwrap()), "each window counts its own");
+    assert!(!Arc::ptr_eq(&first, &say(1, mine.instance, Some(2)).unwrap()));
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 
 use super::fence::{PATH_NAMES, Refusal, RelPath, Root};
 use super::files::{self, Kind, Stop};
-use super::ignored::{Level, is_git};
+use super::ignored::{Budget, Level, is_git};
 
 /// The most files one search answers.
 pub const FOUND_MAX: usize = 200;
@@ -62,6 +62,7 @@ fn search_at_most(root: &Root, what: &Search<'_>, stop: &Stop, most: usize) -> R
     }
     let (mut best, mut more, mut seen) = (BinaryHeap::new(), false, 0);
     let mut folders = VecDeque::from([(RelPath::root(), None::<Level>)]);
+    let budget = Budget::default();
     'walk: while let Some((at, above)) = folders.pop_front() {
         let dir = match root.open_at(&at, libc::O_DIRECTORY | libc::O_RDONLY) {
             Ok(dir) => dir,
@@ -74,9 +75,14 @@ fn search_at_most(root: &Root, what: &Search<'_>, stop: &Stop, most: usize) -> R
             continue;
         }
         let level = match (&above, at.split_leaf()) {
-            (Some(above), Some((_, name))) => above.below(name, dir.fd.as_fd()),
-            _ => Level::top(root)?,
+            (Some(above), Some((_, name))) => above.below(name, dir.fd.as_fd(), &budget),
+            _ => Level::top(root, &budget)?,
         };
+        // What git ignores is not known any more.
+        if budget.is_spent() {
+            more = true;
+            break;
+        }
         let Some(folder) = at.names().iter().map(|n| n.to_str()).collect::<Option<Vec<_>>>() else { continue };
         let folder = folder.iter().map(|n| format!("{n}/")).collect::<String>();
         let folder_plain = plain(&folder);

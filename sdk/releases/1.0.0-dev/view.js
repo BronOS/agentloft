@@ -499,6 +499,9 @@ function createView(env) {
     if (declared !== void 0) keyHandlers.emit(declared, e);
   });
   env.onLeave(() => side.leave());
+  env.onKeys((here) => {
+    if (init !== null) send({ t: "here", here });
+  });
   const act = (a) => {
     const ms = ACT_TIMEOUT;
     const id = nextId++;
@@ -732,6 +735,10 @@ var view = createView({
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") listener();
     });
+  },
+  onKeys: (listener) => {
+    window.addEventListener("focus", () => listener(true));
+    window.addEventListener("blur", () => listener(false));
   },
   watchContentHeight: (listener) => {
     const measure = () => {

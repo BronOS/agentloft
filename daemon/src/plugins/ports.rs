@@ -21,6 +21,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
+use super::click::Click;
 use super::record::PluginRecord;
 use crate::router::ConnectionId;
 
@@ -255,6 +256,22 @@ pub trait Hosts: Send + Sync {
         from: Option<CallFrom>,
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
+    /// [`Hosts::call`] with the act of the person's that it carries: its handler may use it, while the call is pending.
+    fn call_with(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        act: Option<Arc<Click>>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let _ = act;
+        self.call(key, what, from, deadline)
+    }
+    /// The act a call still pending to this backend carries.
+    fn click_of(&self, _key: &HostKey, _call: CallId) -> Option<Arc<Click>> {
+        None
+    }
     /// An unanswered call to a running backend; dropped when it is not running (never starts one).
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
     /// An answered call to a running backend, pending until its answer or `deadline` (so its handler's ctx calls
@@ -412,9 +429,17 @@ pub trait Effects: Send + Sync {
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
     /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
     fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
-    /// Uses up one gesture of the person's there, for what is done once for each: false when there is none left.
-    fn take_click(&self, _connection: ConnectionId, _plugin: &PluginId) -> bool {
-        false
+    /// [`Effects::send`] for what is done once for each act of the person's (a file opened or shown): `act` is the one
+    /// the call answers, and is used up. Without one the window asks first.
+    fn send_once(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        act: Option<&Click>,
+    ) -> Result<(), WireError> {
+        let _ = act;
+        self.send(connection, effect, by)
     }
 }
 

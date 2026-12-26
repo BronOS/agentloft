@@ -3,10 +3,11 @@
 
 import type { TrashAskData } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
-import { plain } from '../context.ts'
+import { plainName } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { parts } from './names.ts'
 
+/** The most characters of the folder that are shown; of a longer one the end is, nearest to the name. */
 const LONG = 400
 
 const back = (it: string) => `You can put ${it} back from the Trash.`
@@ -20,14 +21,19 @@ export function whatGoes({ kind, files, more }: Pick<TrashAskData, 'kind' | 'fil
   return `The folder and ${files === 1 ? 'the file in it' : `its ${files.toLocaleString('en-US')} files`} go. ${back('them')}`
 }
 
-/** `by`: the plugin that asked, when it is not one of agentloft's own. */
-export function TrashQuestion({ ask, by, onAnswer }: { ask: TrashAskData | null; by: string | null; onAnswer: (yes: boolean) => void }): ReactNode {
-  const { dir, name } = parts(plain(ask?.path ?? '', LONG))
+/** `by`: the plugin that asked, when it is not one of agentloft's own; `project`: the name of the project it is in, when that
+ * is not the window's. */
+export function TrashQuestion({ ask, by, project, onAnswer }: { ask: TrashAskData | null; by: string | null; project: string | null; onAnswer: (yes: boolean) => void }): ReactNode {
+  // The name first, and whole: it is what the person says yes to.
+  const { dir: beneath, name: whole } = parts(ask?.path ?? '')
+  const name = plainName(whole)
+  const all = plainName(ask?.folder ? `${ask.folder.replace(/\/$/, '')}/${beneath}` : beneath)
+  const dir = all.length > LONG ? `…${all.slice(-LONG)}` : all
   return (
     <Dialog
       open={ask !== null}
       onClose={() => onAnswer(false)}
-      title={`Move ${name} to the Trash?`}
+      title={<span className="named">{`Move ${name} to the Trash?`}</span>}
       width={420}
       foot={
         <>
@@ -42,9 +48,11 @@ export function TrashQuestion({ ask, by, onAnswer }: { ask: TrashAskData | null;
     >
       {ask ? (
         <div className="trash">
-          {dir ? (
+          {dir || project !== null ? (
             <p>
-              It is in <span className="at">{dir}</span>
+              {'It is in '}
+              {dir ? <span className="at">{dir}</span> : null}
+              {project === null ? null : `${dir ? ' in ' : ''}${project ? `the project ${project}` : 'another project'}, not in this one`}
             </p>
           ) : null}
           <p>{whatGoes(ask)}</p>

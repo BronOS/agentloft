@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, guardFrameFocus, onFrameGrab, onFramePress } from './frameFocus.ts'
+import { giveFrameFocus, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -26,6 +26,28 @@ function pageTakesFocus() {
 }
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+
+describe('whose click it is', () => {
+  it('in a browser that stays on the frame it was told to focus, the page’s word and the pointer say it', () => {
+    const other = document.createElement('iframe')
+    frame.parentElement!.append(other)
+    // As WebKit: the frame's own window does not take them.
+    giveFrameFocus(frame)
+    expect(document.activeElement).toBe(frame)
+    over(other)
+    // Resting there is not enough: the person types in the first.
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(other, true)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(frame, false)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([false, true])
+    saysHere(frame, true)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(frame, false)
+    term.focus()
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([false, false])
+  })
+})
 
 describe('focus entering a plugin’s frame', () => {
   it('a page that takes the focus on its own gives it back to where the person was typing', { timeout: 2000 }, () => {

@@ -6,7 +6,8 @@
 // Everything a page sends is checked here, and anything else is dropped: a page is a stranger's code.
 
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
-import { gesture, type Activation } from './gesture.ts'
+import { acts, gesture, type Activation } from './gesture.ts'
+import { hasKeys } from './frameFocus.ts'
 import type { FileAnswer, FileForm } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
@@ -82,6 +83,8 @@ export type FromPage =
   | { t: 'esc'; handled: boolean }
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
+  /** The keys came to the page, or left it: its own word, which can only take from it what this window would give it. */
+  | { t: 'here'; here: boolean }
   | { t: 'act'; id: number; act: Act }
   /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
   | { t: 'refused'; id: number; error: PageError }
@@ -144,6 +147,8 @@ export function readPage(x: unknown): FromPage | null {
     }
     case 'dirty':
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
+    case 'here':
+      return typeof x.here === 'boolean' ? { t: 'here', here: x.here } : null
     case 'cancel':
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
     case 'read':
@@ -207,16 +212,19 @@ export interface ChannelOptions {
   nonce: string
   /** The page's first state, read when the port is handed over (the size and theme of that moment). */
   init: () => Init
-  /** A checked message from the page, stamped with the client's own reading of the person's activation. */
-  onMessage: (m: FromPage, gesture: boolean) => void
+  /** A checked message from the page, stamped with the client's own reading of the person's activation; `act`: which act of
+   * theirs a message for the backend belongs to. */
+  onMessage: (m: FromPage, gesture: boolean, act?: number) => void
   /** The frame loaded a second time: the page went to another address. */
   onLeft: () => void
   /** The port was handed over: the page holds its first state. */
   onReady?: () => void
+  /** Whether nothing the page's plugin may do with a click asks the browser for it (`Acts.of`). */
+  clickEnds?: () => boolean
   inbox?: Inbox
   activation?: Activation
   /** Whether the frame has the focus: a click in the page focuses its frame, one on core's chrome does not. By default,
-   * the document's focus is the frame. */
+   * as `hasKeys` finds it. */
   focused?: () => boolean
 }
 
@@ -243,14 +251,19 @@ export function openChannel(o: ChannelOptions): Channel {
     const d: unknown = e.data
     if (!isObj(d) || d.type !== 'al-ready' || d.nonce !== o.nonce) return
     handed = true
-    const focused = o.focused ?? (() => globalThis.document?.activeElement === (o.frame as unknown))
+    const focused = o.focused ?? (() => hasKeys(o.frame))
     const ch = new MessageChannel()
     port = ch.port1
     port.addEventListener('message', (m) => {
       const msg = readPage(m.data)
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page.
-      if (msg !== null) o.onMessage(msg, gesture(o.activation) && focused())
+      if (msg === null) return
+      const here = focused()
+      const active = here && gesture(o.activation)
+      const act = msg.t === 'msg' && here ? acts.of(active, o.clickEnds?.()) : undefined
+      if (act === undefined) o.onMessage(msg, active)
+      else o.onMessage(msg, active, act)
     })
     port.start()
     // The init goes first, queued on the port before the page holds it.

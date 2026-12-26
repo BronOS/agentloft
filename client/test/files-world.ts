@@ -5,7 +5,7 @@ import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { vi } from 'vitest'
 import { Documents } from '../src/files/documents.ts'
-import type { Draft, Drafts } from '../src/files/drafts.ts'
+import { renamed, type Draft, type Drafts } from '../src/files/drafts.ts'
 import type { Session } from '../src/session/session.ts'
 
 const refused = (reason: string, message = 'no') => new ProtocolError('refused', message, undefined, undefined, reason)
@@ -137,6 +137,9 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
   const kept = new Map<string, Draft>()
   /** What windows that are gone left. */
   const left = new Map<string, Draft>()
+  /** By name, as long as one window left one of it. */
+  const leave = (d: Draft) => void left.set(left.has(d.path) ? `${d.path} ${++nth}` : d.path, d)
+  let nth = 0
   const never = new Promise<never>(() => {})
   /** A window of the person's. One that is gone hears nothing, and none of its calls are ever answered. */
   let now = 0
@@ -171,23 +174,24 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
       claim: async (f, elsewhere = () => false) => {
         await o.claims?.()
         const its = (x: Draft) => (x.path === f.path && !elsewhere(x)) || (f.id !== undefined && x.file === f.id && x.generation === f.generation)
-        const d = [...left.values()].toSorted((x, y) => y.time - x.time).find(its)
+        const [key, d] = [...left].toSorted(([, x], [, y]) => y.time - x.time).find(([, x]) => its(x)) ?? []
         if (!d) return null
-        left.delete(d.path)
+        left.delete(key!)
         const got = { ...d, path: f.path, ...(f.id === undefined || f.generation === undefined ? {} : { file: f.id, generation: f.generation }) }
         kept.set(f.path, got)
         return got
       },
-      follow: async (f) => {
-        for (const rows of [kept, left])
-          for (const [path, x] of rows) {
-            const its = (x.file === f.file && x.generation === f.generation) || (rows === kept && path === f.was)
-            if (!its || path === f.path) continue
-            if (!rows.has(f.path)) rows.set(f.path, { ...x, path: f.path, file: f.file, generation: f.generation })
-            rows.delete(path)
-          }
+      follow: async (_, moves, another) => {
+        if (me !== now) return
+        const all = [...[...kept.values()].map((d) => ({ ...d, window: 'me' })), ...[...left].map(([key, d]) => ({ ...d, window: key }))]
+        const { gone, put } = renamed(all, moves, 'me', another)
+        for (const r of gone) (r.window === 'me' ? kept : left).delete(r.window === 'me' ? r.path : r.window)
+        for (const { window, ...d } of put) {
+          if (window === 'me') kept.set(d.path, d)
+          else left.set(window, d)
+        }
       },
-      leave: async (d) => void left.set(d.path, d),
+      leave: async (d) => leave(d),
     }
     return { session, docs: new Documents(session, { drafts, fetch, pause: async () => {} }) }
   }
@@ -239,7 +243,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
     /** And the person opens another. */
     another: () => {
       for (const heard of [events, modelHeard, clientHeard]) heard.clear()
-      for (const [path, d] of kept) left.set(path, d)
+      for (const d of kept.values()) leave(d)
       kept.clear()
       flying.clear()
       win = opened()

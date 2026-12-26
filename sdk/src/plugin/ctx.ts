@@ -794,14 +794,16 @@ export interface Files {
   /** Makes a folder, and those above it that are missing. Refused (`exists`) when something has the name. */
   makeFolder(path: string, options?: FileOptions): Promise<void>
   /**
-   * Files whose path has every word, in any case; words are split at white space. Give it a `signal` and abort it when the
-   * person types on: the search ends there. At most 2 at once.
+   * Files whose path has every word, in any case; words are split at white space. At most 16 words and 1,024 bytes; more is
+   * refused with `tooBig`. Give it a `signal` and abort it when the person types on: the search ends there. At most 2 at
+   * once.
    */
   search(words: string, options?: SearchOptions): Promise<FilesFound>
   /**
    * Moves a file or a folder to the Trash. Only for a click of the person's: agentloft asks them first, in its own dialog,
-   * and the answer is `false` when they said no. It waits for them for up to 5 min, longer than a page's `request` does:
-   * have the page post a message, and learn from the watch that the file is gone. Refused with `noTrash` where the disk has
+   * and the answer is `false` when they said no. One click is one question. It waits for them for up to
+   * 5 min, longer than any message of a page may take: a handler that awaits it is cancelled, and the question goes. Start it
+   * there without `await`, and go on in its `then`. Refused with `noTrash` where the disk has
    * none; nothing is ever deleted instead.
    */
   trash(path: string, options?: TrashOptions): Promise<boolean>

@@ -35,6 +35,10 @@ export const view: View = createView({
       if (document.visibilityState === 'hidden') listener()
     })
   },
+  onKeys: (listener) => {
+    window.addEventListener('focus', () => listener(true))
+    window.addEventListener('blur', () => listener(false))
+  },
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body

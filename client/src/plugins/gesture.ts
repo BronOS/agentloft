@@ -10,3 +10,56 @@ export function gesture(nav: Activation | undefined = globalThis.navigator): boo
 
 /** The longest an act activates a window, in ms (5 s in Chromium, WebKit and Firefox). */
 export const ACTIVE_MS = 5000
+
+/**
+ * The person's acts in this window's pages, counted. One act is good for one thing (one file, one question), however many
+ * messages a page posts for it: the daemon goes by the number. The browser says "active" for seconds after an act, and says
+ * nothing when the next one comes. So what an act brought about uses up the browser's word too (`came`), and "active" after
+ * that is a new act. Typing counts the same way: until something came of it, all of it is one act.
+ */
+export class Acts {
+  #n = 0
+  #spent = true
+  /** When a page last sent something while the person was active there. */
+  #at = -Infinity
+  readonly #nav: Activation | undefined
+
+  constructor(nav?: Activation) {
+    this.#nav = nav
+  }
+
+  /** The act a page's message belongs to. `active`: the person acted in that page, by the browser's word. `last`: nothing
+   * that comes of the message asks the browser for the act, so its word is used up here: then two acts that come faster
+   * than the daemon answers are two. */
+  of(active: boolean, last = false, now = performance.now()): number | undefined {
+    const late = now - this.#at > ACTIVE_MS
+    if (!active) return late || this.#n === 0 ? undefined : this.#n
+    if (this.#spent || late) this.#n++
+    this.#spent = false
+    this.#at = now
+    if (last) this.spend()
+    return this.#n
+  }
+
+  /** Something came of the last act. Not to be said before that is done: the system's own doors (a link, the desktop app) ask
+   * the browser for the act as well. */
+  came(): void {
+    // Used up already: what the browser says now is of another one, whose message is on its way.
+    if (!this.#spent) this.spend()
+  }
+
+  /** What the person did just now is for no page. */
+  spend(): void {
+    // Asking for a picker uses the act up in every engine, and a text field has none to show. In an engine where it does not,
+    // the act stays the old one: agentloft asks once more than it had to.
+    try {
+      document.createElement('input').showPicker()
+    } catch {
+      // Not active, or no such call.
+    }
+    this.#spent = !gesture(this.#nav)
+  }
+}
+
+/** This window's. */
+export const acts = new Acts()

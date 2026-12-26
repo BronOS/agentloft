@@ -40,6 +40,7 @@ import { reveal as revealFile } from '../files/system.ts'
 import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
+import { acts } from '../plugins/gesture.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark } from './Overlays.tsx'
@@ -609,11 +610,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
       const e = c.on('view.askEnded', (d) => endCloseQuestion(d.placement, d.ask))
       const t = c.on('trash.ask', (d) => {
+        // The question is what the click in the page was for.
+        acts.came()
         // Once: the dialog that goes says no as well.
         let said = false
         const answer = (yes: boolean) => {
           if (said) return
           said = true
+          // The answer's click is none for the page that gets the keys back.
+          acts.spend()
           // Refused: nobody waits for it any more, and nothing went.
           c.call('trash.answer', { ask: d.ask, trash: yes }).catch(() => yes && notice('That question had already ended, so nothing was moved to the Trash.', { error: true }))
         }

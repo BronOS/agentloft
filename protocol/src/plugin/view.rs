@@ -211,6 +211,11 @@ pub struct ViewPostParams {
     pub data: serde_json::Value,
     /// The client's own reading of a recent user activation in the frame.
     pub gesture: bool,
+    /// The person's act in the page this message comes from, as this window counts them: the same number is the same
+    /// act. It is good for one file opened, or one question about the Trash. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub act: Option<u32>,
     /// A request: the backend's answer comes back as `view.message` with `re`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -382,6 +387,14 @@ pub struct TrashAskData {
     pub plugin: PluginId,
     /// In the folder it was granted, as the disk spells it.
     pub path: String,
+    /// That folder: this project's...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    /// ...or one of the plugin's settings, by its whole path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
     /// `link`: the link goes, not what it leads to.
     pub kind: FileKind,
     /// How many files a folder has in it.

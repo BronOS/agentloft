@@ -37,6 +37,15 @@ const MAX_WHY = 300
 const MAX_MARKS = 4
 const PICTOGRAPH = /\p{Extended_Pictographic}/u
 
+/** The name of something on the disk as the disk has it, white space and length included, without what would write over the
+ * words around it or hide in it. For `white-space: pre-wrap`. */
+export function plainName(name: string): string {
+  return name
+    .split(/(\s)/u)
+    .map((part) => (/^\s$/u.test(part) ? ' ' : plain(part, part.length)))
+    .join('')
+}
+
 /** `text` as plain words on one line, as the daemon cleans a label: control and invisible format characters (terminal
  * escapes, bidirectional controls, zero-width and tag characters) go, white space runs become one space, marks past
  * four on a letter go; every script and emoji stays, an emoji's joiner included. Cut to `max` characters with "…". */

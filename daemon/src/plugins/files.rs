@@ -253,7 +253,7 @@ pub fn list(
         return Err(Refusal::TooBig);
     }
     let dir = root.open_at(rel, DIR_FLAGS)?;
-    let rules = if ignored { Some(Level::of(root, &dir.real)?) } else { None };
+    let rules = if ignored { Some(Level::of(root, &dir.real, stop)?) } else { None };
     let mut names = read_names(dir.fd.as_fd(), usize::MAX, stop)?.names;
     names.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     let mut skipped = 0;
@@ -618,11 +618,20 @@ pub(crate) fn rename_at(
 /// exFAT) is asked whether the name is free, and then renames plainly: a file made between the two, a few microseconds
 /// apart, is lost.
 pub(crate) fn rename_new(dir: BorrowedFd, from: &OsStr, to: &OsStr) -> Result<(), Refusal> {
-    let done = renamed(dir, &c_name(from)?, dir, &c_name(to)?, true);
-    match done {
-        Err(e) if no_such_rename(&e) => match lstat_at(dir, to)? {
+    rename_new_into(dir, from, dir, to)
+}
+
+/// [`rename_new`], from one folder to another.
+pub(crate) fn rename_new_into(
+    from_dir: BorrowedFd,
+    from: &OsStr,
+    to_dir: BorrowedFd,
+    to: &OsStr,
+) -> Result<(), Refusal> {
+    match renamed(from_dir, &c_name(from)?, to_dir, &c_name(to)?, true) {
+        Err(e) if no_such_rename(&e) => match lstat_at(to_dir, to)? {
             Some(_) => Err(Refusal::Exists),
-            None => rename_at(dir, from, dir, to, false),
+            None => rename_at(from_dir, from, to_dir, to, false),
         },
         done => done.map_err(io_refusal),
     }

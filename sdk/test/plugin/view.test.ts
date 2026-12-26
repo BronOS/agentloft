@@ -146,6 +146,17 @@ describe('the page module', () => {
     return { h, file: h.view.file! }
   }
 
+  it('the page says when the keys come to it and leave it', async () => {
+    const h = harness()
+    h.keys(true)
+    await ready(h)
+    h.keys(false)
+    assert.deepEqual(await h.next(), { t: 'here', here: false })
+    h.keys(true)
+    assert.deepEqual(await h.next(), { t: 'here', here: true })
+    h.close()
+  })
+
   it('typed_text_goes_to_the_window_soon_after_an_edit_and_at_once_when_the_person_leaves', async () => {
     const { h, file } = await editing()
     file.edited('one t')

@@ -30,6 +30,7 @@ function rig(activation = false, focused = true) {
     removeEventListener: () => void (onMessage = null),
   }
   const got: { m: FromPage; gesture: boolean }[] = []
+  const acts: (number | undefined)[] = []
   let wake: (() => void) | null = null
   const arrives = () => new Promise<void>((res) => (wake = res))
   let left = 0
@@ -37,8 +38,9 @@ function rig(activation = false, focused = true) {
     frame,
     nonce: 'n0nce',
     init: () => INIT,
-    onMessage: (m, gesture) => {
+    onMessage: (m, gesture, act) => {
       got.push({ m, gesture })
+      acts.push(act)
       wake?.()
     },
     onLeft: () => void left++,
@@ -48,7 +50,7 @@ function rig(activation = false, focused = true) {
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
-  return { ch, win, sent, got, arrives, ready, load, left: () => left }
+  return { ch, win, sent, got, acts, arrives, ready, load, left: () => left }
 }
 
 /** The page's end of the port the rig handed over. */
@@ -117,6 +119,7 @@ describe('what a page sends', () => {
       p.postMessage({ t: 'msg', data: { hi: 1 }, gesture: true })
       await arrived
       expect(r.got).toEqual([{ m: { t: 'msg', data: { hi: 1 } }, gesture: active }])
+      expect(r.acts).toEqual([active ? expect.any(Number) : undefined])
       p.close()
       r.ch.close()
     }
@@ -133,6 +136,7 @@ describe('what a page sends', () => {
     p.postMessage({ t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } })
     await arrived
     expect(r.got).toEqual([{ m: { t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } }, gesture: false }])
+    expect(r.acts).toEqual([undefined])
     p.close()
     r.ch.close()
   })

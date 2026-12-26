@@ -130,10 +130,12 @@ await ctx.files.showTypes()
 
 - **`ignored`** follows the ignore files inside your folder. agentloft reads them itself and never runs `git`, so a file
   that git tracks all the same counts as ignored too, and the person's global ignore file is not read.
-- **`search`** looks for files whose path has every word. At most 2 run at once: give each a `signal`, and abort it when
+- **`search`** looks for files whose path has every word: 16 words and 1,024 bytes of text at most, and more is refused
+  with `tooBig`, so cut what is pasted into a filter. At most 2 run at once: give each a `signal`, and abort it when
   the person types on. `more` says that there are others, or that the time (5 s) was up.
-- **`open` needs the person's click**, and one click opens one file; without one the window asks them, 3 times in 10 s
-  at most. The file opens with what the person chose for it. Two limits hold: your own view gets a file only when your
+- **`open` needs the person's click**, and one click opens one file, however many messages your page posts for it. A press
+  of a key counts the same way, and so does all typing until something came of it. Without a click the window asks them,
+  3 times in 10 s at most. The file opens with what the person chose for it. Two limits hold: your own view gets a file only when your
   right to files covers the project (with `write` for an opener that writes), and a command of the person's or the
   system's app starts only when you also have `terminals.open`. Where a limit stops one, the next opener takes the file.
   You are told that the window was asked, not what came of it.
@@ -141,7 +143,10 @@ await ctx.files.showTypes()
   ("Reveal in Finder"), and `undefined` where it cannot be done: show no button then.
 - **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
-  you get `false` when they say no. That can take minutes: `post` the message from the page rather than `request` it.
+  you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take
+  minutes, and a page's `post` only 10 s, a `request` a minute at most: past that the handler is cancelled, and the question goes. So
+  start it in the handler, do not wait for it there, and go on in its `then`:
+  `void ctx.files.trash(path).then((gone) => instance.post({ gone }), (e) => instance.post({ why: e.message }))`.
   It is refused with `noTrash` where the disk has no Trash. Nothing is ever deleted instead (`remove` deletes, without a
   question and without a way back: do not use it for the person's files).
 - **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
