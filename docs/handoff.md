@@ -8,8 +8,8 @@ The owner tried Steps 3.5 and 3.6 on the Mac in the installed app; what he found
 panels with icon strips (ADR 0053) that make room for the agent (ADR 0054), Ctrl+Tab over every tab, and the Latest
 reply fixes (ADR 0040, amended).
 
-Left, by hand, after he upgrades: the Latest reply button's height above the real Claude's prompt, Latest reply on a
-real answer, and ending a room.
+He upgraded the same day and checked with the real Claude Code: Latest reply opens on a real answer and sends a note
+back, and a room resumes and ends. The button is a little low (`latest-reply-button-touches-the-prompt-line.md`).
 
 The suites at the release, on GitHub (`ci`) and on the Mac. No GitHub run was wholly green:
 - browser e2e: Linux 601 passed, 1 failed (`close.spec.ts:128`, then 12 of 12 on the Mac); the Mac run was cut at 25
