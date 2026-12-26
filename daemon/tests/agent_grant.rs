@@ -169,7 +169,9 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "project.update" => json!({"project": a, "name": "x"}),
         "project.remove" => json!({"project": a}),
         "terminal.open" => json!({"project": a, "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
-        "terminal.close" | "terminal.restart" | "terminal.detach" | "terminal.fit" => json!({"terminal": t}),
+        "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
+            json!({"terminal": t})
+        }
         "terminal.rename" => json!({"terminal": t, "title": "x"}),
         "terminal.attach" | "terminal.viewport" => json!({"terminal": t, "cols": 80, "rows": 24}),
         "terminal.input" => json!({"terminal": t, "data": "x"}),
