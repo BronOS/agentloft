@@ -142,6 +142,41 @@ fn a_file_is_open_once() {
     assert_eq!(stack(), [Leaf::File { file: two }, Leaf::File { file: one }]);
 }
 
+/// A split or a group a person moves takes the preview with it: that file is kept too.
+#[test]
+fn a_moved_node_keeps_the_preview_in_it() {
+    for group in [false, true] {
+        let w = world();
+        let other = w.keep("other.rs");
+        let look = w.look("a.rs");
+        let node_of = |w: &World| {
+            w.layout().main.iter().find_map(|t| match t {
+                Top::Split(s) => Some(s.id.clone()),
+                Top::Group(g) => Some(g.id.clone()),
+                _ => None,
+            })
+        };
+        let pane = Leaf::File { file: look.id };
+        let to = if group {
+            MoveTo::Into { target: LayoutItem::File { file: look.id }, before: None }
+        } else {
+            MoveTo::Beside { pane, side: Side::Right }
+        };
+        w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::File { file: other.id }, to }).unwrap();
+        assert!(w.file(look.id).preview, "what is moved beside or into it leaves it a preview");
+        let node = node_of(&w).unwrap();
+        let to = MoveTo::Dock { zone: agentloft_protocol::Zone::Right, before: None };
+        let dock = w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::Node { node: node.clone() }, to });
+        // A node goes to no panel: a refusal keeps nothing.
+        assert!(dock.is_err() && w.file(look.id).preview, "{dock:?}");
+        w.keep("last.rs");
+        let to = MoveTo::Tab { before: None };
+        w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::Node { node }, to }).unwrap();
+        assert_eq!(w.file(look.id), FileInfo { preview: false, ..look.clone() }, "group: {group}");
+        assert_ne!(w.look("b.rs").id, look.id);
+    }
+}
+
 /// An agent's file, one over the window and one a person moves are kept: the next look never takes their place.
 #[test]
 fn what_is_meant_to_stay_is_no_preview() {

@@ -81,6 +81,8 @@ export const SNAPSHOT_TOPICS: ReadonlySet<string> = new Set([
   'browser.closed',
   'room.changed',
   'room.deleted',
+  'files.pane',
+  'files.closed',
 ])
 
 export class Client {

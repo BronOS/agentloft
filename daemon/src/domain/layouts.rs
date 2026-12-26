@@ -130,11 +130,16 @@ impl Layouts for SqlDomains {
         if after == before {
             return Ok(rev);
         }
-        // The preview, moved by a person, is a file they keep.
+        // The preview, moved by a person, by itself or in its split or group, is a file they keep.
         let kept = match &change {
-            LayoutChange::Move { item: LayoutItem::File { file }, .. } => {
-                let file = self.read().files.get(file).filter(|f| f.preview).cloned();
-                file.map(|f| FileInfo { preview: false, ..f })
+            LayoutChange::Move { item, .. } => {
+                let m = self.read();
+                let preview = m.files.values().find(|f| {
+                    f.preview
+                        && &f.project == project
+                        && layout::inside(&before, item, &LayoutItem::File { file: f.id })
+                });
+                preview.map(|f| FileInfo { preview: false, ..f.clone() })
             }
             _ => None,
         };

@@ -263,7 +263,7 @@ fn off_main(l: &Layout, what: &LayoutItem) -> bool {
 }
 
 /// Whether `what` is `item` or inside it, in `l`.
-fn inside(l: &Layout, item: &LayoutItem, what: &LayoutItem) -> bool {
+pub(crate) fn inside(l: &Layout, item: &LayoutItem, what: &LayoutItem) -> bool {
     if item == what {
         return true;
     }
