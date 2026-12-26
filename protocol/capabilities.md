@@ -219,6 +219,8 @@ A connection receives an event only if its principal holds the capability on the
 | `browser.closed` | `project.read` | A page closed. |
 | `room.changed` | `room.read` | A room was made, or its members, messages, documents or pause changed. |
 | `room.deleted` | `room.read` | A room was deleted. |
+| `files.pane` | `project.read` | A file opened, or its pane shows another file, opener or line, or is kept. |
+| `files.closed` | `project.read` | A file's pane closed. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |

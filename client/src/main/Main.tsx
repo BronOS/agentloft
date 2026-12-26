@@ -99,6 +99,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   /** This project's panels, for what runs between two drawings; null for a guest. */
   const panelStore = useRef<PanelStore | null>(null)
+  /** This project's view, for the same. */
+  const viewNow = useRef<ClientView | null>(null)
 
   const go = (p: string | undefined, terminal?: number) => {
     navigate(guest ? { page: 'guest', ...(terminal === undefined ? {} : { terminal }) } : { page: 'main', ...(p ? { project: p } : {}), ...(terminal === undefined ? {} : { terminal }) })
@@ -124,7 +126,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       focusTerminal(leaf)
     } else if ('view' in leaf) goView(projectId, leaf.view)
     else if ('page' in leaf) goPage(projectId, leaf.page)
-    else navigate({ page: 'main', project: projectId, room: leaf.room })
+    else if ('room' in leaf) navigate({ page: 'main', project: projectId, room: leaf.room })
+    else viewNow.current?.showFile(leaf.file)
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -324,6 +327,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     setViewed({ project: projectId, ...viewOf(layout, tab?.terminal ?? null, projectId ? loadRestore(projectId) : undefined) })
   useEffect(() => viewed.set(layout), [viewed, layout])
   useEffect(() => {
+    viewNow.current = viewed.view
     shownNow.current = viewed.view.shown
     return viewed.view.onChange(() => (shownNow.current = viewed.view.shown))
   }, [viewed])

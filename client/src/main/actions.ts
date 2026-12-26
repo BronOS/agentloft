@@ -112,8 +112,8 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [],
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view, a page or a room holds no terminal.
-  if (item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return []
+  // A plugin view, a page, a room or a file holds no terminal.
+  if (item.kind !== 'node') return []
   const find = (t: Top | Item): number[] | null => {
     if (isLone(t)) return null
     if (t.id === item.node) return panes(t)
@@ -342,7 +342,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p || item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return
+      if (!p || (item.kind !== 'terminal' && item.kind !== 'node')) return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })

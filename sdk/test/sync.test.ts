@@ -59,6 +59,7 @@ function snapshot(seq: number): StateSnapshot {
     views: [],
     pages: [],
     rooms: [],
+    files: [],
     actions: [],
   }
 }

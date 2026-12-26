@@ -10,11 +10,12 @@
 use std::collections::HashMap;
 
 use agentloft_protocol::{
-    Docked, EntryId, Item, Layout, LayoutRefusal, NodeId, Overlay, PlacementId, ProjectId, TerminalId, Top, ViewHost,
+    Docked, EntryId, FileInfo, Item, Layout, LayoutItem, LayoutRefusal, NodeId, Overlay, PlacementId, ProjectId,
+    TerminalId, Top, ViewHost,
 };
 use rusqlite::{Connection, params};
 
-use super::{SqlDomains, new_id};
+use super::{SqlDomains, files, new_id};
 use crate::access::Place;
 use crate::layout;
 use crate::ports::{At, DomainError, LayoutChange, LayoutError, Layouts, TerminalRecord};
@@ -84,12 +85,12 @@ pub(crate) fn place_in(l: Option<&Layout>, terminal: TerminalId) -> Place {
 pub(crate) fn has_node(l: &Layout, node: &NodeId) -> bool {
     fn item(i: &Item, node: &NodeId) -> bool {
         match i {
-            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } => false,
+            Item::Pane { .. } | Item::View { .. } | Item::Page { .. } | Item::Room { .. } | Item::File { .. } => false,
             Item::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         }
     }
     l.main.iter().any(|t| match t {
-        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => false,
+        Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } | Top::File { .. } => false,
         Top::Split(s) => &s.id == node || s.children.iter().any(|c| item(c, node)),
         Top::Group(g) => &g.id == node || g.members.iter().any(|m| item(m, node)),
     })
@@ -129,16 +130,35 @@ impl Layouts for SqlDomains {
         if after == before {
             return Ok(rev);
         }
-        self.store.transact(|tx| save(tx, project, &after).map_err(DomainError::from))?;
+        // The preview, moved by a person, is a file they keep.
+        let kept = match &change {
+            LayoutChange::Move { item: LayoutItem::File { file }, .. } => {
+                let file = self.read().files.get(file).filter(|f| f.preview).cloned();
+                file.map(|f| FileInfo { preview: false, ..f })
+            }
+            _ => None,
+        };
+        self.store.transact(|tx| {
+            if let Some(file) = &kept {
+                files::save(tx, file)?;
+            }
+            save(tx, project, &after).map_err(DomainError::from)
+        })?;
         let rev = {
             let mut m = self.write();
             m.layouts.entry(project.clone()).or_default().layout = after.clone();
+            if let Some(file) = &kept {
+                m.files.insert(file.id, file.clone());
+            }
             m.bump(project)
         };
         if let Some(w) = self.wired.get() {
             for id in left_main(&before, &after) {
                 w.live.cut_guests(id);
             }
+        }
+        if let Some(file) = &kept {
+            self.send_file(file);
         }
         self.send_layout(project);
         Ok(rev)

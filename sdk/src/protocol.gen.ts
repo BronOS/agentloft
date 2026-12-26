@@ -185,6 +185,10 @@ pages: Array<PageInfo>,
  */
 rooms: Array<RoomInfo>, 
 /**
+ * The open files; a guest's say only that one is open.
+ */
+files: Array<FileInfo>, 
+/**
  * Plugins' actions; `null` for a caller who gets none.
  */
 actions: Array<ActionInfo> | null, };
@@ -584,11 +588,11 @@ export type Group = { id: NodeId,
  */
 name?: string, members: Array<Item>, };
 
-export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "split" } & Split;
+export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "split" } & Split;
 
-export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
+export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
 
-export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, };
+export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, };
 
 export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, } | { "kind": "plugin", plugin: PluginId, };
 
@@ -596,7 +600,7 @@ export type Overlay = {
 /**
  * Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
  */
-size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, });
+size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, });
 
 export type Layout = { 
 /**
@@ -627,7 +631,7 @@ rev: number, layout: Layout,
  */
 repaired: Array<TerminalId>, };
 
-export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "node", node: NodeId, };
+export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "node", node: NodeId, };
 
 export type Side = "left" | "right" | "up" | "down";
 
@@ -961,6 +965,36 @@ export type RoomChangedData = { room: RoomInfo, };
 
 export type RoomDeletedData = { project: ProjectId, room: RoomId, };
 
+export type FilePlace = "tab" | "overlay";
+
+export type FileOpener = { "kind": "card" } | { "kind": "plugin", plugin: PluginId, opener: string, };
+
+export type FileInfo = { id: FileId, project: ProjectId, 
+/**
+ * Relative to the project when the file is in it, else absolute.
+ */
+path: string, opener: FileOpener, 
+/**
+ * The line it was opened at, from 1.
+ */
+line?: number, 
+/**
+ * The project's one preview: the next file looked at takes its place.
+ */
+preview: boolean, 
+/**
+ * The agent's terminal that opened it.
+ */
+openedBy?: TerminalId, 
+/**
+ * Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
+ */
+generation: number, };
+
+export type FilePaneData = { file: FileInfo, };
+
+export type FileClosedData = { project: ProjectId, file: FileId, };
+
 export type AgentId = string;
 
 export type Choice = { id: string, label: string, };
@@ -1140,6 +1174,8 @@ export type PageId = number;
 
 export type RoomId = number;
 
+export type FileId = number;
+
 export type InstanceId = number;
 
 export type CallId = number;
@@ -1170,7 +1206,7 @@ size: number,
  */
 type: string, };
 
-export type Leaf = TerminalId | { view: PlacementId, } | { page: PageId, } | { room: RoomId, };
+export type Leaf = TerminalId | { view: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, };
 
 export type Manifest = { 
 /**
@@ -3067,6 +3103,10 @@ export type Events = {
   "room.changed": RoomChangedData;
   /** A room was deleted. Requires `room.read`. */
   "room.deleted": RoomDeletedData;
+  /** A file opened, or its pane shows another file, opener or line, or is kept. Requires `project.read`. */
+  "files.pane": FilePaneData;
+  /** A file's pane closed. Requires `project.read`. */
+  "files.closed": FileClosedData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */

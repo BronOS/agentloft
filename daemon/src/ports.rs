@@ -42,7 +42,9 @@ use agentloft_protocol::{
     LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
     ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
 };
-use agentloft_protocol::{PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty};
+use agentloft_protocol::{
+    FileId, FileInfo, FileOpener, FilePlace, PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty,
+};
 
 pub use agentloft_protocol::{Launch, TabState};
 
@@ -816,6 +818,58 @@ pub trait Pages: Send + Sync {
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String);
     fn page_port(&self, folder: &Path) -> Option<u16>;
     fn keep_page_port(&self, folder: &Path, port: u16);
+}
+
+/// A file to open.
+pub struct NewFile {
+    pub project: ProjectId,
+    /// As kept: relative to the project when the file is in it, else absolute, and the same text for the same file.
+    pub path: String,
+    pub opener: FileOpener,
+    pub line: Option<u32>,
+    /// For a new pane. A file already open stays where it is.
+    pub place: FilePlace,
+    /// Only looked at: it takes the place of the project's preview. Kept all the same when it is an agent's or an
+    /// overlay.
+    pub preview: bool,
+    /// The agent's terminal that opens it.
+    pub opened_by: Option<TerminalId>,
+    pub by: Opener,
+}
+
+/// What changes a file's pane.
+pub enum FileChange {
+    /// It is no longer the preview.
+    Keep,
+    /// Another opener shows the same file.
+    OpenWith(FileOpener),
+}
+
+/// The open files' panes (ADR 0055). Each change commits, updates memory, then emits, under the emit mutex. The defaults
+/// are a daemon without files: nothing is there.
+pub trait FilePanes: Send + Sync {
+    /// Opens a file. One open already comes to the top, at the new line if there is one, with the opener it has. A
+    /// preview replaces the project's preview in place, under its id and a new generation.
+    fn open_file(&self, _: NewFile) -> Result<FileInfo, LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top.
+    fn place_file(&self, _: FileId, _place: FilePlace, _by: Opener) -> Result<(), LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// Refused when the pane is no longer at `generation`: it shows another file now.
+    fn change_file(&self, _: FileId, _generation: u32, _: FileChange) -> Result<FileInfo, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn close_file(&self, _: FileId) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn file(&self, _: FileId) -> Option<FileInfo> {
+        None
+    }
+    fn files_of(&self, _: &ProjectId) -> Vec<FileInfo> {
+        Vec::new()
+    }
 }
 
 /// Where a terminal sits in its room.

@@ -365,7 +365,10 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
-                    LayoutItem::View { .. } | LayoutItem::Page { .. } | LayoutItem::Room { .. } => false,
+                    LayoutItem::View { .. }
+                    | LayoutItem::Page { .. }
+                    | LayoutItem::Room { .. }
+                    | LayoutItem::File { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
@@ -399,6 +402,7 @@ impl Model for MemModel {
             views: Vec::new(),
             pages: Vec::new(),
             rooms: Vec::new(),
+            files: Vec::new(),
             actions: Some(Vec::new()),
         }
     }
@@ -1072,6 +1076,8 @@ impl Fanout for RecordingFanout {
 pub struct NotBuilt;
 
 impl crate::ports::Rooms for NotBuilt {}
+
+impl crate::ports::FilePanes for NotBuilt {}
 
 impl crate::ports::Pages for NotBuilt {
     fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {

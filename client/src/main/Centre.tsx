@@ -3,7 +3,7 @@
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import { keyOf, leafKey, neighbour, panes, topOf, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
+import { keyOf, leafKey, neighbour, panes, topOf, topOfFile, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import type { Item, Leaf, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
@@ -95,7 +95,7 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
   }
   const move = (side: Side) => () => {
     const f = from()
-    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : 'view' in f ? topOfView(w.layout, f.view) : 'page' in f ? topOfPage(w.layout, f.page) : topOfRoom(w.layout, f.room)
+    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : 'view' in f ? topOfView(w.layout, f.view) : 'page' in f ? topOfPage(w.layout, f.page) : 'room' in f ? topOfRoom(w.layout, f.room) : topOfFile(w.layout, f.file)
     if (f === null || !top || isLone(top)) return
     // A group draws its shown member: the panes beside are in it.
     const key = leafKey(f)
@@ -105,7 +105,8 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     if (typeof next === 'number') goTo(w, next)
     else if ('view' in next) goToView(w, next.view)
     else if ('page' in next) goToPage(w, next.page)
-    else goToRoom(w, next.room)
+    else if ('room' in next) goToRoom(w, next.room)
+    else w.view.showFile(next.file)
   }
   if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
   return {
@@ -213,7 +214,7 @@ export function Centre() {
             <PageHost page={drawn.page} />
           ) : drawn.kind === 'room' ? (
             <RoomPane key={drawn.room} room={drawn.room} />
-          ) : (
+          ) : drawn.kind === 'file' ? null : (
             <SplitView
               split={drawn}
               sizes={sizes}
@@ -291,7 +292,7 @@ function SplitView(p: {
                 <RoomHeader room={c.room} />
                 <RoomPane room={c.room} titled={false} />
               </div>
-            ) : (
+            ) : c.kind === 'file' ? null : (
               <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
             )}
           </div>

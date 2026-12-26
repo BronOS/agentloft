@@ -352,6 +352,7 @@ fn a_guest_snapshot_has_no_actions() {
         views: Vec::new(),
         pages: Vec::new(),
         rooms: Vec::new(),
+        files: Vec::new(),
         actions: None,
     };
     full.actions = Some(w.actions.infos());

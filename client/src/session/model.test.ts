@@ -1,4 +1,4 @@
-import type { ActionInfo, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { ActionInfo, FileInfo, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import { snapshot } from '../../test/daemon-stub.ts'
 import { apply, fromSnapshot } from './model.ts'
@@ -6,6 +6,7 @@ import { apply, fromSnapshot } from './model.ts'
 const plugin = (id: string, version = '1.0.0') => ({ id, name: id, version }) as unknown as PluginInfo
 const view = (placement: number, title = 'Review') => ({ placement, project: 'p1', plugin: 'dev.x.review', title }) as unknown as ViewInfo
 const action = (owner: string, name: string, label = 'Go') => ({ plugin: owner, action: name, place: 'palette', label, targets: [] }) as ActionInfo
+const file = (path: string, generation: number): FileInfo => ({ id: 3, project: 'p1', path, opener: { kind: 'card' }, preview: true, generation })
 
 describe('the plugins in the model', () => {
   it('starts from the snapshot: a guest reads no plugins', () => {
@@ -44,6 +45,13 @@ describe('the plugins in the model', () => {
     m = apply(m, { topic: 'view.removed', data: { project: 'p1', placement: 7 } })
     expect(m.views[7]).toBeUndefined()
     expect(before.views[7]).toBeDefined()
+  })
+
+  it('an open file changes in place under its id, and goes when it closes', () => {
+    let m = fromSnapshot(snapshot({ files: [file('a.rs', 1)] }))
+    m = apply(m, { topic: 'files.pane', data: { file: file('b.rs', 2) } })
+    expect(m.files).toEqual({ 3: file('b.rs', 2) })
+    expect(apply(m, { topic: 'files.closed', data: { project: 'p1', file: 3 } }).files).toEqual({})
   })
 
   it('a message, a question, an effect or a notice leaves the model as it was', () => {

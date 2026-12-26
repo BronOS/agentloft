@@ -138,6 +138,7 @@ export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, view
   if (i.kind === 'view') return viewName(views.get(i.placement), i.placement)
   if (i.kind === 'page') return pageName(pages.get(i.page), i.page)
   if (i.kind === 'room') return roomName(rooms.get(i.room))
+  if (i.kind === 'file') return 'File'
   if (i.name) return i.name
   if (i.kind === 'group') return i.members[0] ? itemName(i.members[0], tabs, views, pages, rooms) : 'Group'
   return leaves(i)
@@ -147,14 +148,14 @@ export function itemName(i: Top | Item, tabs: ReadonlyMap<number, TabInfo>, view
 
 /** A terminal's pane, a view's place or a page's, as a layout item. */
 export const leafItem = (l: Leaf): Item =>
-  typeof l === 'number' ? { kind: 'pane', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : 'page' in l ? { kind: 'page', page: l.page } : { kind: 'room', room: l.room }
+  typeof l === 'number' ? { kind: 'pane', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : 'page' in l ? { kind: 'page', page: l.page } : 'room' in l ? { kind: 'room', room: l.room } : { kind: 'file', file: l.file }
 
-/** A tab or member that is one pane, not several: a terminal's, a view's, a page's or a room's. */
-export type Lone = Extract<Item, { kind: 'pane' | 'view' | 'page' | 'room' }>
-export const isLone = (i: Top | Item): i is Lone => i.kind === 'pane' || i.kind === 'view' || i.kind === 'page' || i.kind === 'room'
+/** A tab or member that is one pane, not several: a terminal's, a view's, a page's, a room's or a file's. */
+export type Lone = Exclude<Item, { kind: 'split' }>
+export const isLone = (i: Top | Item): i is Lone => i.kind !== 'split' && i.kind !== 'group'
 
 /** The leaf of a lone pane. */
-export const leafOf = (i: Lone): Leaf => (i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : i.kind === 'page' ? { page: i.page } : { room: i.room })
+export const leafOf = (i: Lone): Leaf => (i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : i.kind === 'page' ? { page: i.page } : i.kind === 'room' ? { room: i.room } : { file: i.file })
 
 /** The terminals' panes and views' places of a tab or member, in order (depth first). */
 export function leaves(i: Top | Item): Leaf[] {
@@ -173,7 +174,7 @@ export function currentMember(top: Top, view: Pick<ClientView, 'shown' | 'focuse
 
 export interface RowItem {
   key: string
-  kind: 'tab' | 'view' | 'page' | 'room' | 'split' | 'group'
+  kind: 'tab' | 'view' | 'page' | 'room' | 'file' | 'split' | 'group'
   text: string
   /** " · dev-1": a group showing another member than its first. */
   also?: string
@@ -191,7 +192,7 @@ export function rowItem(
 ): RowItem {
   const key = keyOf(top)
   const text = itemName(top, w.tabs, w.views, w.pages, w.rooms)
-  if (top.kind === 'view' || top.kind === 'page' || top.kind === 'room') return { key, kind: top.kind, text, count: 1, needs: [] }
+  if (top.kind === 'view' || top.kind === 'page' || top.kind === 'room' || top.kind === 'file') return { key, kind: top.kind, text, count: 1, needs: [] }
   const named = (ts: number[]) => ts.flatMap((t) => w.tabs.get(t) ?? []).filter(needs).map(label)
   if (top.kind === 'pane') return { key, kind: 'tab', text, count: 1, needs: [] }
   if (top.kind === 'split') {

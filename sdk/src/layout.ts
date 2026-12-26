@@ -4,7 +4,7 @@
 // A tab's key is what a view remembers it by: a node's id, or `t<terminal>` for a lone pane, which has no node. Node
 // ids are never reused, so an old key either names the same tab or nothing.
 
-import type { Docked, Group, Item, Layout, Leaf, Opener, Overlay, PageId, PlacementId, RoomId, Split, TerminalId, Top } from './protocol.gen.ts'
+import type { Docked, FileId, Group, Item, Layout, Leaf, Opener, Overlay, PageId, PlacementId, RoomId, Split, TerminalId, Top } from './protocol.gen.ts'
 
 export type Side = 'left' | 'right' | 'up' | 'down'
 
@@ -30,7 +30,7 @@ export type TerminalLayout = {
 
 const item = (i: Item): TerminalItem | null => {
   if (i.kind === 'pane') return { kind: 'pane', terminal: i.terminal }
-  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room') return null
+  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room' || i.kind === 'file') return null
   const children = i.children.map(item).filter((c) => c !== null)
   return normalSplit({ ...i, children })
 }
@@ -103,11 +103,16 @@ export function topOfRoom<T extends Top>(l: { readonly main: readonly T[] }, roo
   return l.main.find((t) => roomsOf(t).includes(room)) ?? null
 }
 
+/** The tab of the tab row that holds the open file `file`; null when it is elsewhere or nowhere. */
+export function topOfFile<T extends Top>(l: { readonly main: readonly T[] }, file: FileId): T | null {
+  return l.main.find((t) => filesOf(t).includes(file)) ?? null
+}
+
 /** The terminals of a tab, a split, a panel's pane or an overlay, in order (depth first); a view has none. */
 export function panes(i: Top | Item | Docked | Overlay): number[] {
   if (!('kind' in i)) return 'terminal' in i ? [i.terminal] : []
   if (i.kind === 'pane') return [i.terminal]
-  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room') return []
+  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room' || i.kind === 'file') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(panes)
 }
 
@@ -115,7 +120,7 @@ export function panes(i: Top | Item | Docked | Overlay): number[] {
 export function placements(i: Top | Item | Docked | Overlay): PlacementId[] {
   if (!('kind' in i)) return 'placement' in i ? [i.placement] : []
   if (i.kind === 'view') return [i.placement]
-  if (i.kind === 'pane' || i.kind === 'page' || i.kind === 'room') return []
+  if (i.kind === 'pane' || i.kind === 'page' || i.kind === 'room' || i.kind === 'file') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(placements)
 }
 
@@ -123,7 +128,7 @@ export function placements(i: Top | Item | Docked | Overlay): PlacementId[] {
 export function pagesOf(i: Top | Item | Docked | Overlay): PageId[] {
   if (!('kind' in i)) return 'page' in i ? [i.page] : []
   if (i.kind === 'page') return [i.page]
-  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'room') return []
+  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'room' || i.kind === 'file') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(pagesOf)
 }
 
@@ -131,16 +136,26 @@ export function pagesOf(i: Top | Item | Docked | Overlay): PageId[] {
 export function roomsOf(i: Top | Item | Docked | Overlay): RoomId[] {
   if (!('kind' in i)) return 'room' in i ? [i.room] : []
   if (i.kind === 'room') return [i.room]
-  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'page') return []
+  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'page' || i.kind === 'file') return []
   return (i.kind === 'split' ? i.children : i.members).flatMap(roomsOf)
 }
 
-/** A leaf's key, as `keyOf` gives its pane's: `t12`, `v3`, `w4`, `r5`. */
-export function leafKey(l: Leaf): string {
-  return typeof l === 'number' ? `t${l}` : 'view' in l ? `v${l.view}` : 'page' in l ? `w${l.page}` : `r${l.room}`
+/** The open files of a tab, a split, a panel's pane or an overlay, in order (depth first). */
+export function filesOf(i: Top | Item | Docked | Overlay): FileId[] {
+  if (!('kind' in i)) return 'file' in i ? [i.file] : []
+  if (i.kind === 'file') return [i.file]
+  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'page' || i.kind === 'room') return []
+  return (i.kind === 'split' ? i.children : i.members).flatMap(filesOf)
 }
 
-/** `t12` for a lone pane, `v3` for a lone view, `w4` for a lone page, `r5` for a lone room, else the node's id. */
+/** A leaf's key, as `keyOf` gives its pane's: `t12`, `v3`, `w4`, `r5`, `f6`. */
+export function leafKey(l: Leaf): string {
+  if (typeof l === 'number') return `t${l}`
+  return 'view' in l ? `v${l.view}` : 'page' in l ? `w${l.page}` : 'room' in l ? `r${l.room}` : `f${l.file}`
+}
+
+/** `t12` for a lone pane, `v3` for a lone view, `w4` for a lone page, `r5` for a lone room, `f6` for a lone file,
+ * else the node's id. */
 export function keyOf(t: Top | Item): string {
   switch (t.kind) {
     case 'pane':
@@ -151,6 +166,8 @@ export function keyOf(t: Top | Item): string {
       return `w${t.page}`
     case 'room':
       return `r${t.room}`
+    case 'file':
+      return `f${t.file}`
     default:
       return t.id
   }
@@ -173,11 +190,23 @@ export function allPlacements(l: Layout): PlacementId[] {
 
 type Rect = { x0: number; y0: number; x1: number; y1: number }
 
+/** The leaf a pane of a split or a group is. */
+const leafOf = (i: Exclude<Item, { kind: 'split' }>): Leaf =>
+  i.kind === 'pane'
+    ? i.terminal
+    : i.kind === 'view'
+      ? { view: i.placement }
+      : i.kind === 'page'
+        ? { page: i.page }
+        : i.kind === 'room'
+          ? { room: i.room }
+          : { file: i.file }
+
 /** Where each pane of `i` sits in a unit square, its splits cut evenly (sizes are each window's own, not known here). */
 function rects(i: Item, r: Rect, out: Map<string, { leaf: Leaf; r: Rect }>): void {
-  // A view, a page or a room is a pane like a terminal's: it takes its share of the space, and the keys move into it and out of it.
-  if (i.kind === 'pane' || i.kind === 'view' || i.kind === 'page' || i.kind === 'room') {
-    out.set(keyOf(i), { leaf: i.kind === 'pane' ? i.terminal : i.kind === 'view' ? { view: i.placement } : i.kind === 'page' ? { page: i.page } : { room: i.room }, r })
+  // A view, a page, a room or a file is a pane like a terminal's: it takes its share of the space, and the keys move into it and out of it.
+  if (i.kind !== 'split') {
+    out.set(keyOf(i), { leaf: leafOf(i), r })
     return
   }
   const n = i.children.length

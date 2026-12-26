@@ -30,6 +30,8 @@ export function itemOf(t: Top | Item): LayoutItem {
         ? { kind: 'page', page: t.page }
       : t.kind === 'room'
         ? { kind: 'room', room: t.room }
+      : t.kind === 'file'
+        ? { kind: 'file', file: t.file }
         : { kind: 'node', node: t.id }
 }
 
@@ -100,13 +102,13 @@ export const DOCK_ICON = { bottom: 'panelB', right: 'panelR', left: 'panelL' } a
 
 // ── The items ──
 
-/** A lone tab's mark where a terminal has its status: a view's, a page's or a room's. */
+/** A lone tab's mark where a terminal has its status: a view's, a page's, a room's or a file's. */
 export function LeafMark({ leaf }: { leaf: Exclude<Leaf, number> }) {
   return 'view' in leaf ? (
     <ViewMark placement={leaf.view} />
   ) : (
     <span className="vic">
-      <Icon name={'page' in leaf ? 'browser' : 'room'} />
+      <Icon name={'page' in leaf ? 'browser' : 'room' in leaf ? 'room' : 'file'} />
     </span>
   )
 }
@@ -128,7 +130,7 @@ function ViewMark({ placement }: { placement: number }) {
 function SplitItems({ terminal }: { terminal: number }) {
   const { layout, tabs, views, pages, rooms, actions } = useWin()
   const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
-  const otherViews = layout.main.flatMap((t) => (t.kind === 'view' || t.kind === 'page' || t.kind === 'room' ? [t] : []))
+  const otherViews = layout.main.flatMap((t) => (isLone(t) && t.kind !== 'pane' ? [t] : []))
   const bring = (x: TabInfo, side: 'right' | 'down') =>
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
   const bringView = (item: Item, side: 'right' | 'down') =>
@@ -325,9 +327,9 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
   if (leaf !== null && typeof leaf !== 'number') {
     const name = itemName(leafItem(leaf), tabs, views, pages, rooms)
     return (
-      <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room'}`} onClose={onClose}>
+      <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room' in leaf ? 'room' : 'file'}`} onClose={onClose}>
         <div className="al-menu-cap">{name}</div>
-        {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : <RoomItems room={leaf.room} />}
+        {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : 'room' in leaf ? <RoomItems room={leaf.room} /> : null}
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>
             <hr />

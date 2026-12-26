@@ -10,7 +10,7 @@ use super::{ProjectId, TabInfo, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
-use crate::plugin::{Leaf, PageId, PlacementId, PluginId, RoomId};
+use crate::plugin::{FileId, Leaf, PageId, PlacementId, PluginId, RoomId};
 
 /// A split's or a group's id, minted by the daemon. It lives as long as its node and is never reused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -51,8 +51,8 @@ pub struct Group {
     pub members: Vec<Item>,
 }
 
-/// What a split or a group holds: a terminal's pane, a plugin view's placement, a page, a room, or a split. A pane's identity is its
-/// terminal; a view's, its placement.
+/// What a split or a group holds: a terminal's pane, a plugin view's placement, a page, a room, a file, or a
+/// split. A pane's identity is its terminal; a view's, its placement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Item {
@@ -60,6 +60,7 @@ pub enum Item {
     View { placement: PlacementId },
     Page { page: PageId },
     Room { room: RoomId },
+    File { file: FileId },
     Split(Split),
 }
 
@@ -71,6 +72,7 @@ impl Item {
             Item::View { placement } => Some(Leaf::View { view: *placement }),
             Item::Page { page } => Some(Leaf::Page { page: *page }),
             Item::Room { room } => Some(Leaf::Room { room: *room }),
+            Item::File { file } => Some(Leaf::File { file: *file }),
             Item::Split(_) => None,
         }
     }
@@ -83,6 +85,7 @@ impl From<Leaf> for Item {
             Leaf::View { view } => Item::View { placement: view },
             Leaf::Page { page } => Item::Page { page },
             Leaf::Room { room } => Item::Room { room },
+            Leaf::File { file } => Item::File { file },
         }
     }
 }
@@ -95,6 +98,7 @@ pub enum Top {
     View { placement: PlacementId },
     Page { page: PageId },
     Room { room: RoomId },
+    File { file: FileId },
     Split(Split),
     Group(Group),
 }
@@ -107,6 +111,7 @@ impl Top {
             Top::View { placement } => Some(Leaf::View { view: *placement }),
             Top::Page { page } => Some(Leaf::Page { page: *page }),
             Top::Room { room } => Some(Leaf::Room { room: *room }),
+            Top::File { file } => Some(Leaf::File { file: *file }),
             Top::Split(_) | Top::Group(_) => None,
         }
     }
@@ -119,6 +124,7 @@ impl From<Item> for Top {
             Item::View { placement } => Top::View { placement },
             Item::Page { page } => Top::Page { page },
             Item::Room { room } => Top::Room { room },
+            Item::File { file } => Top::File { file },
             Item::Split(split) => Top::Split(split),
         }
     }
@@ -151,6 +157,9 @@ pub enum Docked {
     Room {
         room: RoomId,
     },
+    File {
+        file: FileId,
+    },
 }
 
 impl Docked {
@@ -165,6 +174,7 @@ impl Docked {
             Docked::View { placement } => Leaf::View { view: *placement },
             Docked::Page { page } => Leaf::Page { page: *page },
             Docked::Room { room } => Leaf::Room { room: *room },
+            Docked::File { file } => Leaf::File { file: *file },
         }
     }
 
@@ -172,7 +182,7 @@ impl Docked {
     pub fn entry(&self) -> Option<&EntryId> {
         match self {
             Docked::Terminal { entry, .. } => entry.as_ref(),
-            Docked::View { .. } | Docked::Page { .. } | Docked::Room { .. } => None,
+            Docked::View { .. } | Docked::Page { .. } | Docked::Room { .. } | Docked::File { .. } => None,
         }
     }
 
@@ -183,6 +193,7 @@ impl Docked {
             Leaf::View { view } => Docked::View { placement: view },
             Leaf::Page { page } => Docked::Page { page },
             Leaf::Room { room } => Docked::Room { room },
+            Leaf::File { file } => Docked::File { file },
         }
     }
 }
@@ -251,6 +262,7 @@ pub enum LayoutItem {
     View { placement: PlacementId },
     Page { page: PageId },
     Room { room: RoomId },
+    File { file: FileId },
     Node { node: NodeId },
 }
 
@@ -262,6 +274,7 @@ impl LayoutItem {
             LayoutItem::View { placement } => Some(Leaf::View { view: *placement }),
             LayoutItem::Page { page } => Some(Leaf::Page { page: *page }),
             LayoutItem::Room { room } => Some(Leaf::Room { room: *room }),
+            LayoutItem::File { file } => Some(Leaf::File { file: *file }),
             LayoutItem::Node { .. } => None,
         }
     }
@@ -274,6 +287,7 @@ impl From<Leaf> for LayoutItem {
             Leaf::View { view } => LayoutItem::View { placement: view },
             Leaf::Page { page } => LayoutItem::Page { page },
             Leaf::Room { room } => LayoutItem::Room { room },
+            Leaf::File { file } => LayoutItem::File { file },
         }
     }
 }
@@ -533,6 +547,28 @@ mod tests {
         );
         let beside = MoveTo::Beside { pane: Leaf::Terminal(TerminalId(2)), side: Side::Left };
         assert_eq!(serde_json::to_value(&beside).unwrap(), json!({"kind": "beside", "pane": 2, "side": "left"}));
+
+        // An open file, in each place it goes.
+        let files = Layout {
+            main: vec![Top::File { file: FileId(1) }],
+            right: vec![Docked::File { file: FileId(2) }],
+            overlays: vec![Overlay { shows: Docked::File { file: FileId(3) }, size: None, opener: Opener::Shell }],
+            ..Layout::default()
+        };
+        let wire = json!({
+            "main": [{"kind": "file", "file": 1}],
+            "left": [],
+            "right": [{"file": 2}],
+            "bottom": [],
+            "overlays": [{"file": 3, "opener": {"kind": "shell"}}],
+            "slots": []
+        });
+        assert_eq!(serde_json::to_value(&files).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Layout>(wire).unwrap(), files);
+        let beside = MoveTo::Beside { pane: Leaf::File { file: FileId(1) }, side: Side::Left };
+        let wire = json!({"kind": "beside", "pane": {"file": 1}, "side": "left"});
+        assert_eq!(serde_json::from_value::<MoveTo>(wire.clone()).unwrap(), beside);
+        assert_eq!(serde_json::to_value(&beside).unwrap(), wire);
 
         let dock = MoveTo::Dock { zone: Zone::Bottom, before: None };
         assert_eq!(serde_json::to_value(&dock).unwrap(), json!({"kind": "dock", "where": "bottom"}));

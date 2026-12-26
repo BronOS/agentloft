@@ -20,7 +20,7 @@ type Block = Exclude<Top, Lone>
 
 /** A member's state in words: a pane's own, a split member's its first pane's. */
 function words(i: Item, tabs: ReadonlyMap<number, TabInfo>): { st: ReturnType<typeof tabStatus>; text: string } {
-  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room') return { st: null, text: i.kind }
+  if (i.kind === 'view' || i.kind === 'page' || i.kind === 'room' || i.kind === 'file') return { st: null, text: i.kind }
   const t = tabs.get(panes(i)[0]!)
   const st = t ? tabStatus(t) : null
   return { st, text: st?.label ?? (t?.kind === 'command' ? 'running' : 'shell') }
@@ -118,7 +118,7 @@ export function MemberList({ top, row }: { top: Block; row: RowItem }) {
                     }
               }
             >
-              {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : m.kind === 'page' ? <Icon name="browser" /> : m.kind === 'room' ? <Icon name="room" /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
+              {m.kind === 'split' ? <Icon name="split" /> : m.kind === 'view' ? <Icon name={views.get(m.placement)?.pluginIcon ?? 'puzzle'} /> : m.kind === 'page' ? <Icon name="browser" /> : m.kind === 'room' ? <Icon name="room" /> : m.kind === 'file' ? <Icon name="file" /> : tabs.get(m.terminal) ? <TabMarks tab={tabs.get(m.terminal)!} /> : <KindMark kind="shell" />}
               <span className="al-lbl">{n}</span>
               {m.kind === 'pane' ? <RoomSign terminal={m.terminal} still /> : null}
               <span className="al-hint">

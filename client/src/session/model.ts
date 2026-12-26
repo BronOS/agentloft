@@ -5,6 +5,7 @@ import type {
   AccessInfo,
   ActionInfo,
   Events,
+  FileInfo,
   Layout,
   PageInfo,
   RoomInfo,
@@ -40,6 +41,8 @@ export interface Model {
   readonly pages: Readonly<Record<number, PageInfo>>
   /** The rooms, by id (none for a guest). */
   readonly rooms: Readonly<Record<number, RoomInfo>>
+  /** The open files, by id. */
+  readonly files: Readonly<Record<number, FileInfo>>
   /** The plugins' actions, with their targets' state. */
   readonly actions: readonly ActionInfo[]
 }
@@ -69,6 +72,7 @@ export function fromSnapshot(s: StateSnapshot): Model {
     views: Object.fromEntries(s.views.map((v) => [v.placement, v])),
     pages: Object.fromEntries(s.pages.map((p) => [p.id, p])),
     rooms: Object.fromEntries(s.rooms.map((r) => [r.id, r])),
+    files: Object.fromEntries(s.files.map((f) => [f.id, f])),
     actions: s.actions ?? [],
   }
 }
@@ -138,6 +142,12 @@ export function apply(m: Model, c: Change): Model {
     case 'room.deleted': {
       const { [c.data.room]: _gone, ...rooms } = m.rooms
       return { ...m, rooms }
+    }
+    case 'files.pane':
+      return { ...m, files: { ...m.files, [c.data.file.id]: c.data.file } }
+    case 'files.closed': {
+      const { [c.data.file]: _gone, ...files } = m.files
+      return { ...m, files }
     }
     // A backend's state, a message to one instance, a question, an effect, a notice: for the pieces that draw them,
     // not the model.

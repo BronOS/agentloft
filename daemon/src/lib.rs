@@ -319,6 +319,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         layouts: domains.clone(),
         pages: domains.clone(),
         rooms: domains.clone(),
+        file_panes: domains.clone(),
         plugins: plugins::Hub::real(&plugins::hub::Deps {
             data: data.clone(),
             clock: clock.clone(),

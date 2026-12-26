@@ -270,6 +270,7 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
 /** The name of an overlay that is not a terminal's. */
 export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages, rooms: Rooms): string {
   if ('room' in o) return roomName(rooms.get(o.room))
+  if ('file' in o) return 'File'
   return 'page' in o ? pageName(pages.get(o.page), o.page) : (views.get(o.placement)?.title ?? '')
 }
 

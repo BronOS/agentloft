@@ -104,7 +104,7 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     views: new Map(),
     pages: new Map(),
     rooms: new Map(),
-    view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
+    view: { selected: null, shown: {}, focused: 3, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {} },
     guest: opts.guest ?? false,
     panels: NO_PANEL_STATE,
     panelStore: null,

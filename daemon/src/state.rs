@@ -86,6 +86,8 @@ pub struct Ports {
     /// The Browser's pages.
     pub pages: Arc<dyn crate::ports::Pages>,
     pub rooms: Arc<dyn crate::ports::Rooms>,
+    /// The open files' panes.
+    pub file_panes: Arc<dyn crate::ports::FilePanes>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
 }
@@ -109,6 +111,7 @@ impl Ports {
             layouts: model,
             pages: not_built.clone(),
             rooms: not_built.clone(),
+            file_panes: not_built.clone(),
             plugins: crate::plugins::Hub::fake(),
         }
     }
@@ -130,6 +133,8 @@ pub struct State {
     pub pages: Arc<dyn crate::ports::Pages>,
     pub files: crate::browser::files::Files,
     pub rooms: Arc<dyn crate::ports::Rooms>,
+    /// The open files' panes.
+    pub file_panes: Arc<dyn crate::ports::FilePanes>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
@@ -374,6 +379,7 @@ impl State {
             layouts,
             pages,
             rooms,
+            file_panes,
             plugins,
         } = ports;
         let model_too = model.clone();
@@ -394,6 +400,7 @@ impl State {
             layouts,
             pages,
             rooms,
+            file_panes,
             files,
             plugins,
             terminals: Terminals::default(),

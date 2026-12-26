@@ -1,0 +1,252 @@
+//! The open files as the domain keeps them: one `files` row per pane and its leaf in the project's layout, written in
+//! one transaction. What a pane shows changes in place, under the same id and a new generation, so the preview is one
+//! leaf of the layout whose file changes.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use agentloft_protocol::{
+    Docked, FileClosed, FileClosedData, FileId, FileInfo, FileOpener, FilePaneChanged, FilePaneData, FilePlace, Layout,
+    LayoutRefusal, MoveTo, Opener, Overlay, ProjectId, TerminalId,
+};
+use rusqlite::{Connection, params};
+
+use super::{Mem, SqlDomains, layouts};
+use crate::layout::{self, Place};
+use crate::ports::{DomainError, FileChange, FilePanes, LayoutError, NewFile};
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;
+
+/// The most files a project has open.
+pub const MAX_FILES: usize = 32;
+
+pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<FileId, FileInfo>> {
+    let mut stmt = c.prepare("SELECT file, project, path, opener, line, preview, opened_by, generation FROM files")?;
+    stmt.query_map([], |r| {
+        let id = FileId(r.get(0)?);
+        let file = FileInfo {
+            id,
+            project: ProjectId(r.get(1)?),
+            path: r.get(2)?,
+            // One this daemon cannot read starts nothing: core's card.
+            opener: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or(FileOpener::Card),
+            line: r.get(4)?,
+            preview: r.get(5)?,
+            opened_by: r.get::<_, Option<u32>>(6)?.map(TerminalId),
+            generation: r.get(7)?,
+        };
+        Ok((id, file))
+    })?
+    .collect()
+}
+
+/// The files of `project` that have a row: what its layout may name.
+pub(super) fn of_project(files: &BTreeMap<FileId, FileInfo>, project: &ProjectId) -> BTreeSet<FileId> {
+    files.values().filter(|f| &f.project == project).map(|f| f.id).collect()
+}
+
+/// The rows whose leaf the layouts lack: the loader deletes them.
+pub(super) fn orphans(m: &Mem) -> Vec<FileId> {
+    let placed = |f: &FileInfo| m.layouts.get(&f.project).is_some_and(|k| layout::place_of(&k.layout, f.id).is_some());
+    m.files.values().filter(|f| !placed(f)).map(|f| f.id).collect()
+}
+
+pub(super) fn delete(c: &Connection, ids: &[FileId]) -> rusqlite::Result<()> {
+    ids.iter().try_for_each(|id| c.execute("DELETE FROM files WHERE file = ?1", [id.0]).map(drop))
+}
+
+/// Writes a file's row, new or changed.
+pub(super) fn save(c: &Connection, f: &FileInfo) -> rusqlite::Result<()> {
+    let opener = serde_json::to_string(&f.opener).expect("an opener is plain data");
+    c.execute(
+        "INSERT INTO files (file, project, path, opener, line, preview, opened_by, generation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (file) DO UPDATE SET path = excluded.path, opener = excluded.opener, line = excluded.line,
+             preview = excluded.preview, opened_by = excluded.opened_by, generation = excluded.generation",
+        params![f.id.0, f.project.0, f.path, opener, f.line, f.preview, f.opened_by.map(|t| t.0), f.generation],
+    )?;
+    Ok(())
+}
+
+/// `l` with the file put at `place`: a new leaf, or one moved from where it is.
+fn put(l: &Layout, file: FileId, place: FilePlace, opener: Opener) -> Result<Layout, LayoutError> {
+    let shows = Docked::File { file };
+    match place {
+        FilePlace::Tab => layout::insert(l, shows, &MoveTo::Tab { before: None }, &mut layouts::new_node),
+        FilePlace::Overlay => layout::push_overlay(l, Overlay { shows, size: None, opener }),
+    }
+    .map_err(LayoutError::Refused)
+}
+
+/// `l` with the file on top, when it is an overlay. In a tab or a panel each window shows it itself.
+fn raised(l: &Layout, file: FileId) -> Result<Layout, LayoutError> {
+    match layout::place_of(l, file) {
+        Some(Place::Overlay) => layout::raise(l, file).map_err(LayoutError::Refused),
+        _ => Ok(l.clone()),
+    }
+}
+
+impl Mem {
+    fn layout_now(&self, project: &ProjectId) -> Layout {
+        self.layouts.get(project).map(|k| k.layout.clone()).unwrap_or_default()
+    }
+}
+
+impl SqlDomains {
+    pub(super) fn send_file(&self, file: &FileInfo) {
+        self.send::<FilePaneChanged>(&FilePaneData { file: file.clone() });
+    }
+
+    /// Writes a file and its project's layout, updates memory, then emits what changed. The caller holds the emit mutex.
+    fn commit_file(&self, file: &FileInfo, after: Layout) -> Result<(), DomainError> {
+        let (known, new_layout) = {
+            let m = self.read();
+            (m.files.get(&file.id).cloned(), m.layout_now(&file.project) != after)
+        };
+        let new_file = known.as_ref() != Some(file);
+        if !new_file && !new_layout {
+            return Ok(());
+        }
+        let next = u64::from(file.id.0) + 1;
+        self.store.transact(|tx| {
+            if new_file {
+                save(tx, file)?;
+            }
+            if new_layout {
+                layouts::save(tx, &file.project, &after)?;
+            }
+            if known.is_none() {
+                tx.execute("UPDATE meta SET value = ?1 WHERE key = 'next_file_id'", [next.to_string()])?;
+            }
+            Ok::<_, DomainError>(())
+        })?;
+        {
+            let mut m = self.write();
+            m.files.insert(file.id, file.clone());
+            if known.is_none() {
+                m.next_file = next;
+            }
+            if new_layout {
+                m.layouts.entry(file.project.clone()).or_default().layout = after;
+                m.bump(&file.project);
+            }
+        }
+        // The file before the layout that names it.
+        if new_file {
+            self.send_file(file);
+        }
+        if new_layout {
+            self.send_layout(&file.project);
+        }
+        Ok(())
+    }
+}
+
+impl FilePanes for SqlDomains {
+    fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
+        let NewFile { project, path, opener, line, place, preview, opened_by, by } = new;
+        // What an agent shows stays, and so does what covers the window.
+        let preview = preview && opened_by.is_none() && place == FilePlace::Tab;
+        let line = line.filter(|n| *n > 0);
+        let _emit = self.emitting();
+        let (file, after) = {
+            let m = self.read();
+            m.project(&project).ok_or(DomainError::NotFound)?;
+            let before = m.layout_now(&project);
+            let here = || m.files.values().filter(|f| f.project == project);
+            if let Some(open) = here().find(|f| f.path == path) {
+                let after = raised(&before, open.id)?;
+                (FileInfo { line: line.or(open.line), preview: open.preview && preview, ..open.clone() }, after)
+            } else if let Some(old) = here().find(|f| f.preview && preview) {
+                let generation = old.generation.wrapping_add(1);
+                (FileInfo { id: old.id, project, path, opener, line, preview, opened_by, generation }, before)
+            } else {
+                if here().count() >= MAX_FILES {
+                    return Err(LayoutError::Refused(LayoutRefusal::Full { cap: MAX_FILES as u32 }));
+                }
+                let id = u32::try_from(m.next_file)
+                    .ok()
+                    .filter(|id| *id > 0)
+                    .map(FileId)
+                    .ok_or_else(|| DomainError::Store("no file ids left".into()))?;
+                let after = put(&before, id, place, by)?;
+                (FileInfo { id, project, path, opener, line, preview, opened_by, generation: 1 }, after)
+            }
+        };
+        self.commit_file(&file, after)?;
+        Ok(file)
+    }
+
+    fn place_file(&self, id: FileId, place: FilePlace, by: Opener) -> Result<(), LayoutError> {
+        let _emit = self.emitting();
+        let (file, before) = {
+            let m = self.read();
+            let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            let before = m.layout_now(&file.project);
+            (file, before)
+        };
+        let after = match (place, layout::place_of(&before, id)) {
+            (FilePlace::Tab, Some(Place::Main)) => before,
+            (FilePlace::Overlay, Some(Place::Overlay)) => raised(&before, id)?,
+            _ => put(&before, id, place, by)?,
+        };
+        Ok(self.commit_file(&FileInfo { preview: false, ..file }, after)?)
+    }
+
+    fn change_file(&self, id: FileId, generation: u32, change: FileChange) -> Result<FileInfo, DomainError> {
+        let _emit = self.emitting();
+        let (mut file, layout) = {
+            let m = self.read();
+            let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            let layout = m.layout_now(&file.project);
+            (file, layout)
+        };
+        if file.generation != generation {
+            return Err(DomainError::Invalid("this pane shows another file now".into()));
+        }
+        match change {
+            FileChange::Keep => file.preview = false,
+            FileChange::OpenWith(opener) if opener == file.opener => {}
+            FileChange::OpenWith(opener) => {
+                file.opener = opener;
+                file.generation = file.generation.wrapping_add(1);
+            }
+        }
+        self.commit_file(&file, layout)?;
+        Ok(file)
+    }
+
+    fn close_file(&self, id: FileId) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        let (project, before) = {
+            let m = self.read();
+            let project = m.files.get(&id).ok_or(DomainError::NotFound)?.project.clone();
+            let before = m.layout_now(&project);
+            (project, before)
+        };
+        let after = layout::remove(&before, id);
+        self.store.transact(|tx| {
+            delete(tx, &[id])?;
+            layouts::save(tx, &project, &after)?;
+            Ok::<_, DomainError>(())
+        })?;
+        {
+            let mut m = self.write();
+            m.files.remove(&id);
+            m.layouts.entry(project.clone()).or_default().layout = after;
+            m.bump(&project);
+        }
+        self.send_layout(&project);
+        self.send::<FileClosed>(&FileClosedData { project, file: id });
+        Ok(())
+    }
+
+    fn file(&self, id: FileId) -> Option<FileInfo> {
+        self.read().files.get(&id).cloned()
+    }
+
+    fn files_of(&self, project: &ProjectId) -> Vec<FileInfo> {
+        self.read().files.values().filter(|f| &f.project == project).cloned().collect()
+    }
+}

@@ -68,7 +68,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     )
     return (
       <WinContext.Provider value={win()}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : 'view' in t ? view.showView(t.view) : 'page' in t ? view.showPage(t.page) : view.showRoom(t.room)) }}>{children}</HereContext.Provider>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : 'view' in t ? view.showView(t.view) : 'page' in t ? view.showPage(t.page) : 'room' in t ? view.showRoom(t.room) : view.showFile(t.file)) }}>{children}</HereContext.Provider>
       </WinContext.Provider>
     )
   }

@@ -36,7 +36,7 @@ function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
     views: new Map(),
     pages: new Map(),
     rooms: new Map(),
-    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {} },
     guest: false,
     panels: NO_PANEL_STATE,
     panelStore: null,

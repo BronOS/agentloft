@@ -8,6 +8,7 @@
 
 mod access;
 pub(crate) mod agents;
+pub mod files;
 pub(crate) mod layouts;
 mod network;
 pub mod pages;
@@ -206,6 +207,9 @@ pub(crate) struct Mem {
     /// The Browser's pages, by id, and the next page id.
     pages: BTreeMap<agentloft_protocol::PageId, agentloft_protocol::PageInfo>,
     next_page: u64,
+    /// The open files, by id, and the next file id.
+    files: BTreeMap<agentloft_protocol::FileId, agentloft_protocol::FileInfo>,
+    next_file: u64,
     /// Rooms, by id, and the next room id.
     rooms: BTreeMap<agentloft_protocol::RoomId, rooms::Room>,
     next_room: u64,
@@ -380,12 +384,13 @@ impl SqlDomains {
             )?;
             rooms::sweep(tx)
         })?;
-        let (mem, repaired, orphans, lost_pages) = store.read(load)?;
+        let (mem, repaired, orphans, lost_pages, lost_files) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
-        if !repaired.is_empty() || !orphans.is_empty() || !lost_pages.is_empty() {
+        if !repaired.is_empty() || !orphans.is_empty() || !lost_pages.is_empty() || !lost_files.is_empty() {
             store.write(|tx| {
                 views::delete(tx, &orphans)?;
                 pages::delete(tx, &lost_pages)?;
+                files::delete(tx, &lost_files)?;
                 repaired
                     .iter()
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
@@ -508,11 +513,21 @@ impl SqlDomains {
 
 /// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
 /// whose stored document is not the one loaded, to be written back.
-type Loaded = (Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>, Vec<agentloft_protocol::PageId>);
+type Loaded = (
+    Mem,
+    Vec<ProjectId>,
+    Vec<agentloft_protocol::PlacementId>,
+    Vec<agentloft_protocol::PageId>,
+    Vec<agentloft_protocol::FileId>,
+);
 
 fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     let next_room = c
         .query_row("SELECT value FROM meta WHERE key = 'next_room_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
+    let next_file = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_file_id'", [], |r| r.get::<_, String>(0))?
         .parse()
         .unwrap_or(u64::from(u32::MAX) + 1);
     let next_page = c
@@ -550,6 +565,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         views: views::load(c)?,
         pages: pages::load(c)?,
         next_page,
+        files: files::load(c)?,
+        next_file,
         rooms: BTreeMap::new(),
         next_room,
         page_folders: pages::load_folders(c)?,
@@ -655,6 +672,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             &placed,
             &pages::of_project(&m.pages, &p.id),
             &rooms::of_project(&m.rooms, &p.id),
+            &files::of_project(&m.files, &p.id),
             &mut layouts::new_node,
         );
         if !repaired.is_empty() {
@@ -777,7 +795,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     for id in &lost_pages {
         m.pages.remove(id);
     }
-    Ok((m, rewrite, orphans, lost_pages))
+    let lost_files = files::orphans(&m);
+    for id in &lost_files {
+        m.files.remove(id);
+    }
+    Ok((m, rewrite, orphans, lost_pages, lost_files))
 }
 
 impl crate::plugins::ports::PluginRecords for SqlDomains {
@@ -886,6 +908,7 @@ impl Model for SqlDomains {
                     }
                     LayoutItem::Page { page } => m.pages.get(page).is_some_and(|p| &p.project == project),
                     LayoutItem::Room { room } => rooms::owner_of(&m, *room).is_some_and(|(p, _)| p == project),
+                    LayoutItem::File { file } => m.files.get(file).is_some_and(|f| &f.project == project),
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
@@ -919,7 +942,7 @@ impl Model for SqlDomains {
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent, layouts, parts, pages, rooms) = {
+        let (projects, records, titles, settings, access, recent, layouts, parts, pages, rooms, files) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
@@ -937,6 +960,7 @@ impl Model for SqlDomains {
                 parts,
                 pages,
                 rooms::infos(&m),
+                m.files.values().filter(|f| m.project(&f.project).is_some()).cloned().collect(),
             )
         };
         let seq = seq();
@@ -957,6 +981,7 @@ impl Model for SqlDomains {
             views: Vec::new(),
             pages,
             rooms,
+            files,
             actions: Some(Vec::new()),
         }
     }

@@ -207,6 +207,7 @@ impl Projects for SqlDomains {
             m.layouts.remove(id);
             m.pages.retain(|_, p| &p.project != id);
             m.rooms.retain(|_, r| !r.is_in(id));
+            m.files.retain(|_, f| &f.project != id);
             m.page_folders.retain(|(p, _)| p != id);
             for t in gone {
                 m.program_titles.remove(&t);

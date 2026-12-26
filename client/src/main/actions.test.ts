@@ -46,6 +46,7 @@ function model(guests: GuestInfo[]): Model {
     repaired: {},
     pages: {},
     rooms: {},
+    files: {},
     settings: null,
     access: { devices: [], guests, invites: [] },
     recent: [],

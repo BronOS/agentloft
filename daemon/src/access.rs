@@ -11,11 +11,12 @@ use std::collections::BTreeSet;
 
 use agentloft_protocol::{
     AccessChanged, ActionChanged, AgentsChanged, AgentsOutcome, CallFrom, CallId, Capability, ChildId, ClientEffect,
-    DeviceId, Event, FrameEvent, FromPrincipal, GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData,
-    NoticeShow, PageChanged, PageClosed, PageId, PageInfo, PageState, PlacementId, PluginCall, PluginChanged, PluginId,
-    PluginRemoved, PrincipalKind, ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged,
-    RoomChangedData, RoomDeleted, RoomDeletedData, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target,
-    TerminalChanged, TerminalId, TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
+    DeviceId, Event, FileClosed, FileInfo, FileOpener, FilePaneChanged, FrameEvent, FromPrincipal, GuestAccess,
+    GuestId, HostChanged, LayoutChanged, LayoutChangedData, Leaf, NoticeShow, PageChanged, PageClosed, PageInfo,
+    PageState, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged,
+    ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged, RoomChangedData, RoomDeleted,
+    RoomDeletedData, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target, TerminalChanged, TerminalId,
+    TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
 pub use crate::layout::Place;
@@ -953,6 +954,35 @@ impl Visible for PageChanged {
     }
 }
 
+/// An open file as a guest sees it: that one is open. Every field is named, so a new one reaches a guest only by a
+/// decision made here.
+fn guest_file(file: &FileInfo) -> FileInfo {
+    let FileInfo { id, project, path: _, opener: _, line: _, preview: _, opened_by: _, generation: _ } = file;
+    FileInfo {
+        id: *id,
+        project: project.clone(),
+        path: String::new(),
+        opener: FileOpener::Card,
+        line: None,
+        preview: false,
+        opened_by: None,
+        generation: 0,
+    }
+}
+
+/// Which file a pane shows is the owner's: a guest learns that one is open from its snapshot and its layout.
+impl Visible for FilePaneChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for FileClosed {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
 /// Rooms are the owner's: a guest, an agent and a plugin hear nothing.
 impl Visible for RoomChanged {
     fn view(who: &Grant, data: &RoomChangedData) -> Option<RoomChangedData> {
@@ -1117,14 +1147,8 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
             let layouts: Vec<ProjectLayout> =
                 full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope, views)).collect();
             let tabs = layouts.first().map(|shown| guest_tabs(&full.tabs, project, shown)).unwrap_or_default();
-            let shown_pages: BTreeSet<PageId> = layouts
-                .iter()
-                .flat_map(|l| crate::layout::leaves(&l.layout))
-                .filter_map(|leaf| match leaf {
-                    agentloft_protocol::Leaf::Page { page } => Some(page),
-                    _ => None,
-                })
-                .collect();
+            // Those its layout shows: a page or a file in a panel or the stack is the owner's alone.
+            let shown: BTreeSet<Leaf> = layouts.iter().flat_map(|l| crate::layout::leaves(&l.layout)).collect();
             StateSnapshot {
                 seq: full.seq,
                 me: full.me.clone(),
@@ -1151,10 +1175,10 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
                     .filter(|v| guest_sees_view(v, project, scope, plugins))
                     .map(guest_view)
                     .collect(),
-                // Those its layout shows: a page in a panel or the stack is the owner's alone.
-                pages: full.pages.iter().filter(|p| shown_pages.contains(&p.id)).map(guest_page).collect(),
+                pages: full.pages.iter().filter(|p| shown.contains(&p.id.into())).map(guest_page).collect(),
                 // A guest learns nothing about rooms.
                 rooms: Vec::new(),
+                files: full.files.iter().filter(|f| shown.contains(&f.id.into())).map(guest_file).collect(),
                 actions: None,
             }
         }
@@ -1172,6 +1196,7 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
             views: Vec::new(),
             pages: Vec::new(),
             rooms: Vec::new(),
+            files: Vec::new(),
             actions: None,
         },
     }

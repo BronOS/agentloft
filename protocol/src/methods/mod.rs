@@ -12,6 +12,7 @@ mod access;
 mod agents;
 mod browser;
 mod client;
+mod files;
 mod layout;
 mod network;
 mod overlay;
@@ -26,6 +27,7 @@ pub use access::*;
 pub use agents::*;
 pub use browser::*;
 pub use client::*;
+pub use files::*;
 pub use layout::*;
 pub use network::*;
 pub use overlay::*;
@@ -306,6 +308,8 @@ registry! {
         PageClosed,
         RoomChanged,
         RoomDeleted,
+        FilePaneChanged,
+        FileClosed,
         AgentsChanged,
         AgentsOutcome,
         crate::plugin::ActionChanged,
@@ -488,6 +492,11 @@ registry! {
         RoomPutParams,
         RoomChangedData,
         RoomDeletedData,
+        FilePlace,
+        FileOpener,
+        FileInfo,
+        FilePaneData,
+        FileClosedData,
         AgentId,
         Choice,
         AgentModel,
@@ -524,6 +533,7 @@ registry! {
         crate::plugin::PlacementId,
         crate::plugin::PageId,
         crate::plugin::RoomId,
+        crate::plugin::FileId,
         crate::plugin::InstanceId,
         crate::plugin::CallId,
         crate::plugin::SubId,
