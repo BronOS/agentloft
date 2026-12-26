@@ -9,6 +9,9 @@ import type { Call } from '../main/actions.ts'
 /** What became of reading a file. */
 export type FileRead =
   | { kind: 'text'; text: string; is: FilesReadResult }
+  | { kind: 'bytes'; bytes: ArrayBuffer; is: FilesReadResult }
+  /** What it is, when that was all the question. */
+  | { kind: 'facts'; is: FilesReadResult }
   /** Not text: only what it is. */
   | { kind: 'other'; is: FilesReadResult }
   | { kind: 'gone' }
@@ -44,19 +47,24 @@ async function take(get: typeof globalThis.fetch, bytes: { token: string; length
   }
 }
 
-/** Reads the file a pane shows now, as text when it is text. */
-export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: ReadDeps, signal: AbortSignal): Promise<FileRead> {
+/** What is asked of a file: its text when it is text, its bytes as they are, or only what it is. */
+export type FileAsk = 'text' | 'bytes' | 'facts'
+
+/** Reads the file a pane shows now. */
+export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: ReadDeps, signal: AbortSignal, ask: FileAsk = 'text'): Promise<FileRead> {
   const get = d.fetch ?? ((...a: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...a))
   const pause = d.pause ?? sleep
   const at = { file: file.id, generation: file.generation }
   for (let n = 0; ; n++) {
     let wait: number | undefined = PAUSES[n]
     try {
-      const is = await d.call('files.read', { ...at, form: 'text' })
+      const is = await d.call('files.read', ask === 'facts' ? at : { ...at, form: ask })
       if (signal.aborted) return { kind: 'stale' }
+      if (ask === 'facts') return { kind: 'facts', is }
       const got = is.bytes ? await take(get, is.bytes, signal) : null
       // Text in another encoding is most often this one, and it has a letter for every byte. The mark at a text's start is
       // no part of what is shown.
+      if (got && ask === 'bytes') return { kind: 'bytes', bytes: got, is }
       if (got) return { kind: 'text', text: new TextDecoder(is.text?.utf8 === false ? 'windows-1252' : 'utf-8').decode(got), is }
     } catch (error) {
       if (signal.aborted || error instanceof ConnectionClosed) return { kind: 'stale' }

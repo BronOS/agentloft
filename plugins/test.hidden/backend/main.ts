@@ -110,6 +110,11 @@ export default definePlugin({
         saw('views.watch', null, list.map((i) => ({ instance: i.instance, shown: i.shown, from: i.from })))
       })
       .catch((e) => saw('views.watch', null, fail(e)))
+    // A file's page: it says what it was given, and hears it back.
+    ctx.views.onMessage('opened', (message: Json, instance: ViewInstance) => {
+      saw('view.message', instance.from, message)
+      return json({ heard: message })
+    })
     ctx.views.onMessage('panel', async (message: Json, instance: ViewInstance) => {
       saw('view.message', instance.from, message)
       instances.set(String(instance.instance), instance)

@@ -14,6 +14,8 @@
 :root[data-close='left'] .fbar .fx { order: -1; margin-left: -6px; }
 
 .file > .fbody { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; background: var(--al-term-bg); }
+/* A page is drawn over its place, with the place's corners. */
+.file > .fbody > .vplace { border-radius: inherit; }
 .file > .fbody:focus { outline: none; }
 .file > .fbody:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
 

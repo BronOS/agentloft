@@ -168,6 +168,30 @@ const state = await view.request({ q: 'state' })
   (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which the person
   sees before Send, does.
 
+### Showing files
+
+A view with the host `file` shows one of the project's files in a pane under core's bar. The manifest says which files
+it opens:
+
+```jsonc
+"contributes": {
+  "views": [{ "id": "page", "page": "view/index.html", "title": "PDF", "hosts": ["file"] }],
+  "openers": [{ "id": "pdf", "title": "PDF viewer", "view": "page", "files": [".pdf"], "place": "tab" }]
+}
+```
+
+- **`files`** are endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. The closest one wins; `"*"` is
+  every text file, after all that name its kind. `place` is `tab` (the default) or `overlay`. `"write": true` is for an
+  editor.
+- **No right to files is needed.** The approval says "Reads the files you open with it", or "Reads and changes the
+  files you open with it" with `write`. An update that adds an opener, or `write` to one, asks the person again.
+- **In the page**, `view.file` (after `await view.ready`) has `name`, `line`, `readOnly`, `onLine`, and `text()` and
+  `bytes()`, which read the file anew each time through the window. It never has the file's folder. A read rejects with
+  `failed` and a reason (`notText`, `notFound`, `tooBig`).
+- **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
+  opens these views with the file: `ctx.views.open` refuses the host `file`.
+- While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.
+
 ## Agents
 
 A plugin with the right `agents.read`, `agents.open` or `agents.send` (approved as "See your agents…", "Start agents

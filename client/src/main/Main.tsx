@@ -10,7 +10,7 @@ import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom, filesOf, topOfFile } from '@agentloft/sdk/layout.ts'
 import { focusRoom } from '../rooms/RoomPane.tsx'
-import { focusFile } from '../files/FilePane.tsx'
+import { focusFile } from '../files/keys.ts'
 import { fileName } from '../files/names.ts'
 import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
@@ -600,7 +600,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const [hosts] = useState(() => new Hosts())
   const [pageHosts] = useState(() => new Hosts())
   const layerPages = useMemo(() => windowPages(layout), [layout])
-  const windowViews = useMemo(() => windowPlacements(layout, guest), [layout, guest])
+  const windowViews = useMemo(() => windowPlacements(layout, guest, files, views), [layout, guest, files, views])
+  /** Esc a view's page did not use puts away the panel over the centre that shows it. */
+  const onViewEscape = (p: number) => {
+    const file = views.get(p)?.file
+    if (overCentre(panels).includes(file ? `f${file.file}` : `v${p}`)) store?.putAway()
+  }
   // "Send to agent" with no agent here offers the first agent that can start here (an entry of the New tab menu, or an
   // installed adapter's agent that has none yet).
   const entries = project ? entriesFor(model.settings?.newTabMenu ?? [], project.id) : []
@@ -632,7 +637,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
             <Centre />
             <Panels />
             {/* The window's plugin frames, over their hosts' places: the tab row's views, and for the owner the panels'. */}
-            <ViewLayer placements={windowViews} onEscape={(p) => overCentre(panels).includes(`v${p}`) && store?.putAway()} />
+            <ViewLayer placements={windowViews} onEscape={onViewEscape} />
             <PageLayer pages={layerPages} />
             <Overlays />
             <DialogHost />

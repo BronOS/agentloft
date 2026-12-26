@@ -6,7 +6,7 @@ them: they are QA's, and they test the runtime from the outside.
 
 | Folder | Scope | What it is for |
 |---|---|---|
-| `test.runtime/` | project | Every runtime path: the views in each host (`panel`, and `file`, the same page as an overlay of the core type `file`), actions in every place, settings with grants, storage, secrets, files through the daemon, processes, services, holds, the stop hook. |
+| `test.runtime/` | project | Every runtime path: the views in each host (`panel`, and `file`, the same page as an overlay of the core type `file`), an opener (`probe`: `.probe` files and `Probefile`, in the view `opened`), actions in every place, settings with grants, storage, secrets, files through the daemon, processes, services, holds, the stop hook. |
 | `test.provider/` | app | Provides the `test-echo` service (`echo`, `whoami`), so a project plugin calls across scopes. Guest-aware, so ADR 0015's closure can show `test.runtime` to a guest. |
 | `test.hidden/` | project | A copy of `test.runtime` that does not declare itself guest-aware: a guest must never see any of it. Its command is `probe-hidden`; it uses no service, so it does not join test.provider's group for guests (goal 19 makes a copy that does). |
 
@@ -70,6 +70,12 @@ reconnects, the last key, the theme) and has buttons a test clicks: Count (a cou
 backend, Open link and Copy text (gestures), Load a 5 MiB blob, Upload a blob, Probe the sandbox (each line says
 `open` or `blocked`), Leave this page (a second load of the frame), Unsaved changes, and Open in-page dialog (Esc
 closes it first). A nested sandboxed `srcdoc` frame shows a `data:` image.
+
+## The page for a file
+
+`test.runtime`'s view `opened` shows what `view.file` gives it: the name, the line, whether it is read only, the text and
+the count of bytes (or `refused <code> <reason>`), and what the backend heard. Read again reads both anew; Esc empties
+Search first.
 
 ## The test agent
 

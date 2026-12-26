@@ -407,6 +407,13 @@
             "$ref": "#/$defs/CommandDecl"
           }
         },
+        "openers": {
+          "description": "The kinds of file its views show, each in a pane of its own.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpenerDecl"
+          }
+        },
         "overlayTypes": {
           "type": "array",
           "default": [],
@@ -623,6 +630,14 @@
         }
       ]
     },
+    "FilePlace": {
+      "description": "Where a file opens.",
+      "type": "string",
+      "enum": [
+        "tab",
+        "overlay"
+      ]
+    },
     "FilesGrant": {
       "description": "One folder grant.",
       "type": "object",
@@ -708,6 +723,53 @@
       "additionalProperties": false,
       "required": [
         "env"
+      ]
+    },
+    "OpenerDecl": {
+      "description": "Opens files in one of the plugin's views. The view gets the one file its pane shows, and needs no right to the\nproject's files.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "Endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. `*` is every text file, for a general\neditor: it never comes before an opener that names the file's kind.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "place": {
+          "description": "Where a file opens when the person names no place; absent, a tab. A file an agent opens is always a tab.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "What the file's bar calls it.",
+          "type": "string"
+        },
+        "view": {
+          "description": "One of the plugin's views, with the host `file`.",
+          "type": "string"
+        },
+        "write": {
+          "description": "It also changes the files opened with it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "view",
+        "files"
       ]
     },
     "OverlayTypeDecl": {
@@ -966,6 +1028,11 @@
           "description": "Under the plugin's settings rows, on its settings page.",
           "type": "string",
           "const": "settings"
+        },
+        {
+          "description": "In a file's pane, below core's bar: the view of an opener.",
+          "type": "string",
+          "const": "file"
         }
       ]
     },

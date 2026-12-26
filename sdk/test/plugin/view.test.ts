@@ -87,6 +87,61 @@ describe('the page module', () => {
     other.close()
   })
 
+  it('a_file_view_reads_its_file_through_the_window', async () => {
+    const h = harness()
+    assert.throws(() => h.view.file, (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable', 'known once ready')
+    await ready(h, { ...INIT, host: 'file', backend: 'down', file: { name: 'retry.ts', line: 12, readOnly: true } })
+    const file = h.view.file!
+    assert.deepEqual([h.view.host, file.name, file.line, file.readOnly], ['file', 'retry.ts', 12, true])
+
+    // The window reads it, so a stopped backend is no reason to refuse.
+    const text = file.text()
+    const ask = await h.next()
+    assert.deepEqual(ask, { t: 'read', id: ask['id'], form: 'text' })
+    h.send({ t: 'read', id: ask['id'], text: '' })
+    assert.equal(await text, '', 'an empty file is a text')
+
+    const bytes = file.bytes()
+    const { id } = await h.next()
+    h.send({ t: 'read', id, bytes: new Uint8Array([1, 2, 255]).buffer })
+    assert.deepEqual(await bytes, new Uint8Array([1, 2, 255]))
+
+    const none = file.text()
+    h.send({ t: 'read', id: (await h.next())['id'], error: { code: 'failed', reason: 'notText', message: 'not text' } })
+    await assert.rejects(none, (e: unknown) => AgentloftError.is(e) && e.code === 'failed' && e.reason === 'notText')
+
+    const at: number[] = []
+    file.onLine((line) => at.push(line))
+    h.send({ t: 'file', line: 40 })
+    await settle()
+    assert.deepEqual([at, file.line], [[40], 40])
+    h.close()
+  })
+
+  it('a_read_nobody_waits_for_is_taken_back', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.bin', readOnly: false } })
+    assert.equal(h.view.file!.line, undefined)
+    const stop = new AbortController()
+    const p = h.view.file!.bytes({ signal: stop.signal })
+    const { id } = await h.next()
+    stop.abort()
+    await assert.rejects(p, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    assert.deepEqual(await h.next(), { t: 'cancel', id })
+    h.send({ t: 'read', id, bytes: new ArrayBuffer(1) })
+    await settle()
+    await assert.rejects(h.view.file!.text({ timeoutMs: 1 }), (e: unknown) => AgentloftError.is(e) && e.code === 'timeout')
+    await assert.rejects(h.view.file!.text({ timeoutMs: 0 }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
+    h.close()
+  })
+
+  it('a_view_that_is_not_a_file_s_has_no_file', async () => {
+    const h = harness()
+    await ready(h)
+    assert.equal(h.view.file, undefined)
+    h.close()
+  })
+
   it('the_queue_refuses_past_its_cap', async () => {
     const h = harness()
     const queued: Promise<void>[] = []

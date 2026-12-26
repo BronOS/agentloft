@@ -7,10 +7,11 @@
 
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { gesture, type Activation } from './gesture.ts'
+import type { FileAnswer, FileForm } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
 export interface HostSize {
-  kind: 'tab' | 'zone' | 'overlay' | 'slot' | 'settings'
+  kind: 'tab' | 'zone' | 'overlay' | 'slot' | 'settings' | 'file'
   side?: 'left' | 'right' | 'bottom'
   width: number
   height: number
@@ -35,6 +36,8 @@ export interface Init extends Omit<HostSize, 'kind'> {
   backend: 'up' | 'down'
   /** The path a page reads and posts its blobs under. */
   blob: string
+  /** The file it was opened for, in a file's pane: its name alone, never where it is. */
+  file?: { name: string; line?: number; readOnly: boolean }
 }
 
 /** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */
@@ -51,6 +54,10 @@ export type ToPage =
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
   | { t: 'done'; id: number; error?: PageError }
+  /** Its file was opened at another line. */
+  | { t: 'file'; line: number }
+  /** The page's file, as it asked for it. */
+  | ({ t: 'read'; id: number } & FileAnswer)
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
@@ -72,9 +79,12 @@ export type FromPage =
   | { t: 'refused'; id: number; error: PageError }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
+  /** The page asks for its file. */
+  | { t: 'read'; id: number; form: FileForm }
   /**
-   * The page gave up on an act (its deadline passed): the window takes it back, so it never goes through after. Only
-   * an ask to send to an agent waits that long (its popover closes); a link or a copy is done once the daemon answers.
+   * The page gave up on an act or a read (its deadline passed): the window takes it back, so it never goes through
+   * after. Of the acts only an ask to send to an agent waits that long (its popover closes); a link or a copy is done
+   * once the daemon answers.
    */
   | { t: 'cancel'; id: number }
 
@@ -121,6 +131,8 @@ export function readPage(x: unknown): FromPage | null {
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
     case 'cancel':
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
+    case 'read':
+      return wireId(x.id) && (x.form === 'text' || x.form === 'bytes') ? { t: 'read', id: x.id, form: x.form } : null
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
@@ -189,7 +201,7 @@ export interface ChannelOptions {
 
 export interface Channel {
   /** Sends on the port; before the page is ready, nothing is sent (the host keeps its state for `init`). */
-  send(m: ToPage): void
+  send(m: ToPage, transfer?: Transferable[]): void
   readonly ready: boolean
   /** Ends the channel: the listeners go, the port closes. */
   close(): void
@@ -244,7 +256,7 @@ export function openChannel(o: ChannelOptions): Channel {
   inbox.addEventListener('message', onReady)
   o.frame.addEventListener('load', onLoad)
   return {
-    send: (m) => port?.postMessage(m),
+    send: (m, transfer = []) => port?.postMessage(m, transfer),
     get ready() {
       return port !== null
     },

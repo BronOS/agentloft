@@ -4,7 +4,7 @@
 use agentloft_protocol::{FileText, LineEnds};
 
 /// A NUL in the first this many bytes makes a file no text.
-const SNIFFED: usize = 8000;
+pub const SNIFFED: usize = 8000;
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 /// A file's bytes read so far.

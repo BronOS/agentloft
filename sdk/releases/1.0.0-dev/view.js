@@ -194,6 +194,7 @@ function createView(env) {
   let theme;
   let keys = { app: [], declared: [] };
   let backend = "up";
+  let line;
   let wentDown = false;
   let nextId = 1;
   let sentHeight = 0;
@@ -202,6 +203,7 @@ function createView(env) {
   const requests = /* @__PURE__ */ new Map();
   const acts = /* @__PURE__ */ new Map();
   const posts = /* @__PURE__ */ new Map();
+  const reads = /* @__PURE__ */ new Map();
   const messages = new Listeners();
   const resizes = new Listeners();
   const themes = new Listeners();
@@ -209,6 +211,7 @@ function createView(env) {
   const reconnects = new Listeners();
   const keyHandlers = new Listeners();
   const escapes = new Listeners();
+  const lines = new Listeners();
   let ready;
   const readyPromise = new Promise((r) => ready = r);
   const send = (m) => port.postMessage(m);
@@ -251,6 +254,7 @@ function createView(env) {
         theme = i.theme;
         keys = i.keys;
         backend = i.backend;
+        line = i.file?.line;
         if (env.root !== null) apply(env.root, i.theme);
         for (const q of queue.drain()) send(q);
         if (i.host === "settings") env.watchContentHeight(reportHeight);
@@ -312,6 +316,20 @@ function createView(env) {
       }
       case "esc": {
         send({ t: "esc", handled: escape() });
+        return;
+      }
+      case "file": {
+        if (typeof m["line"] !== "number") return;
+        line = m["line"];
+        lines.emit(line);
+        return;
+      }
+      case "read": {
+        const pending = typeof m["id"] === "number" ? reads.get(m["id"]) : void 0;
+        if (pending === void 0) return;
+        if (typeof m["text"] === "string") pending.resolve(m["text"]);
+        else if (m["bytes"] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m["bytes"]));
+        else pending.reject(toError(m["error"] ?? { code: "failed", message: "the file could not be read" }));
         return;
       }
       case "done": {
@@ -411,9 +429,12 @@ function createView(env) {
     if (init !== null && backend === "down") {
       return Promise.reject(new AgentloftError("unavailable", "the plugin is not running; try again when it is back", { reason: "backendDown" }));
     }
+    return pend(table, what, ms, options?.signal, (id) => wrap(JSON.parse(text), id), bytes);
+  }
+  function pend(table, what, ms, signal, message, bytes, dropped = () => {
+  }) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const signal = options?.signal;
       const end = () => {
         table.delete(id);
         clearTimeout(timer);
@@ -421,10 +442,12 @@ function createView(env) {
       };
       const abort = () => {
         end();
+        dropped(id);
         reject(new AgentloftError("cancelled", `${what} was aborted`));
       };
       const timer = setTimeout(() => {
         end();
+        dropped(id);
         reject(new AgentloftError("timeout", `${what} had no answer in ${ms} ms`));
       }, ms);
       if (signal?.aborted) return abort();
@@ -439,12 +462,37 @@ function createView(env) {
           reject(e);
         }
       });
-      out(wrap(JSON.parse(text), id), bytes).catch((e) => {
+      out(message(id), bytes).catch((e) => {
         end();
         reject(e);
       });
     });
   }
+  const read = (form, options) => {
+    let ms;
+    try {
+      ms = deadline(options);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    const drop = (id) => void out({ t: "cancel", id }, 0).catch(() => {
+    });
+    return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: "read", id, form }), 0, drop);
+  };
+  const file = {
+    get name() {
+      return init.file.name;
+    },
+    get line() {
+      return line;
+    },
+    get readOnly() {
+      return init.file.readOnly;
+    },
+    text: (options) => read("text", options),
+    bytes: (options) => read("bytes", options),
+    onLine: (h) => lines.add(h)
+  };
   const view2 = {
     ready: readyPromise,
     get host() {
@@ -464,6 +512,9 @@ function createView(env) {
     },
     get backend() {
       return backend;
+    },
+    get file() {
+      return need(init ?? void 0, "file").file === void 0 ? void 0 : file;
     },
     post(message, options) {
       return waitFor(posts, "view.post", message, options, (data, id) => ({ t: "msg", data, post: id })).then(() => {

@@ -15,7 +15,7 @@ use crate::plugins::fake::{RecordingHosts, kind_of};
 use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
 use crate::ports::fake::{FixedClock, RecordingFanout};
-use crate::ports::{Layouts, Placements, Projects, Time};
+use crate::ports::{Layouts, Model as _, Placements, Projects, Time};
 use crate::router::ConnectionId;
 
 struct World {
@@ -59,8 +59,9 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
-        { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" }
-    ] });
+        { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" },
+        { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
+    ], "openers": [{ "id": "o", "title": "O", "view": "f", "files": [".md"], "write": true }] });
     r.manifest = Arc::new(serde_json::from_value(m).unwrap());
     d.set_plugin(Arc::new(r));
 }
@@ -690,6 +691,92 @@ async fn the_settings_view_is_one_standing_placement() {
     w.views.removed(&a());
     assert!(w.d.placement(id).is_none());
     settle().await;
+}
+
+/// A file at `path`, opened by the person as a preview with plugin "a"'s opener.
+fn file(w: &World, path: &str) -> agentloft_protocol::FileInfo {
+    use crate::ports::FilePanes as _;
+    let new = crate::ports::NewFile {
+        project: w.p.clone(),
+        path: path.into(),
+        opener: agentloft_protocol::FileOpener::Plugin { plugin: a(), opener: "o".into() },
+        line: None,
+        place: agentloft_protocol::FilePlace::Tab,
+        preview: true,
+        opened_by: None,
+        by: agentloft_protocol::Opener::Shell,
+    };
+    w.d.open_file(new).unwrap()
+}
+
+/// A file's view is one placement for each generation of its pane, with no leaf of its own; what was made for the file
+/// before is nobody's from the moment the pane shows the next.
+#[tokio::test]
+async fn a_files_view_is_bound_to_its_pane_and_generation() {
+    let w = world();
+    let first = file(&w, "a.md");
+    let id = w.views.file_view(&first).unwrap();
+    assert_eq!(w.views.file_view(&first).unwrap(), id, "one for all windows");
+    assert!(crate::layout::placements(&w.d.layout(&w.p).unwrap().1).is_empty(), "no leaf");
+    let info = w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    assert_eq!((info.place, info.project.as_ref()), (ViewHost::File, Some(&w.p)));
+    let shows = info.file.unwrap();
+    assert_eq!((shows.file, shows.generation, shows.write), (first.id, first.generation, true));
+    let shown = w.views.attach(attacher(1, false), id).unwrap();
+    assert!(shown.url.contains("/a@1.0.0/views/f/index.html#al="), "{}", shown.url);
+    settle().await;
+    let connects = |c: &CallPayload| matches!(c, CallPayload::ViewConnect { host: ViewHost::File, .. });
+    assert!(calls(&w).iter().any(connects), "its backend hears of the page as of any other");
+    // It is not a view its plugin or a window closes, raises or moves.
+    assert!(w.views.close(id, "person").is_err() && w.views.raise(id).is_err());
+
+    let next = file(&w, "b.md");
+    assert_eq!((next.id, next.generation), (first.id, first.generation + 1));
+    assert!(w.d.resolve(&agentloft_protocol::Target::View(id)).is_none(), "at once, before anything is swept");
+    assert!(w.views.attach(attacher(2, false), id).is_err());
+    assert_eq!(w.views.file_view(&first).unwrap_err().reason.as_deref(), Some("changed"));
+    w.views.files_changed();
+    assert!(calls(&w).iter().any(|c| matches!(c, CallPayload::ViewDisconnect { .. })), "its page ended");
+    let then = w.views.file_view(&next).unwrap();
+    assert_ne!(then, id);
+    w.views.files_changed();
+    assert_eq!(w.views.file_view(&next).unwrap(), then, "the one of the file shown now stays");
+}
+
+/// Off in the project, gone, or updated: the file's view closes, and is refused until the plugin opens files again.
+#[tokio::test]
+async fn a_files_view_goes_with_its_plugin() {
+    let w = world();
+    let f = file(&w, "a.md");
+    let before = w.views.file_view(&f).unwrap();
+    w.views.updated(&a());
+    assert!(w.d.placement(before).is_none());
+    let after = w.views.file_view(&f).unwrap();
+    assert_ne!(after, before, "the new code's view starts afresh");
+    record(&w.d, &[]);
+    w.views.removed(&a());
+    assert!(w.d.placement(after).is_none());
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+    // On again, without that opener.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    only_a_view(&mut r);
+    w.d.set_plugin(Arc::new(r));
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+    record(&w.d, &[&w.p]);
+    w.views.file_view(&f).unwrap();
+    // A plugin opens its views for files only through a file.
+    let mut p = open(&w, ViewHost::File, None);
+    p.view = "f".into();
+    assert_eq!(w.views.open(&key(), p).unwrap_err().code, ErrorCode::BadParams);
+}
+
+/// Gives a record the view for files, and no opener.
+fn only_a_view(r: &mut crate::plugins::record::PluginRecord) {
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
+    ] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
 }
 
 #[tokio::test]

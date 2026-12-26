@@ -933,6 +933,10 @@ impl Model for SqlDomains {
             // A placement resolves while its plugin is installed and its project (if any) is live.
             Target::View(id) => {
                 let r = m.views.get(id).filter(|r| m.plugins.contains_key(&r.plugin))?;
+                // A file's view is gone the moment its pane shows another file.
+                if r.file.as_ref().is_some_and(|f| !m.shows(f)) {
+                    return None;
+                }
                 let place = match &r.project {
                     Some(p) => {
                         m.project(p)?;

@@ -791,6 +791,7 @@ fn full_snapshot() -> StateSnapshot {
             view_info(3, "b", Some("p1"), ViewHost::Tab),
             view_info(4, "a", Some("p2"), ViewHost::Tab),
             view_info(5, "a", None, ViewHost::Settings),
+            view_info(6, "a", Some("p1"), ViewHost::File),
         ],
         pages: vec![page_info(1, "p1")],
         rooms: vec![room_info(1, "p1")],
@@ -866,6 +867,7 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         keys: Vec::new(),
         // Where the owner's notes go: never a guest's.
         send_to: Some(agentloft_protocol::SendTo::terminal(TerminalId(1))),
+        file: Some(agentloft_protocol::ViewFile { file: agentloft_protocol::FileId(1), generation: 7, write: true }),
     }
 }
 
@@ -1013,6 +1015,7 @@ proptest! {
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
         prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.file.is_none()));
         // Pages: that its project's main-area ones are open, to a guest of every tab; nothing of what they show.
         let pages: Vec<_> = full
             .pages

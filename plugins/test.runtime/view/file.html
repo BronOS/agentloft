@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Probed file</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="file.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Probed file</h1>
+      <dl aria-label="What the page knows of its file">
+        <dt>Host</dt><dd><output aria-label="Host" id="host">…</output></dd>
+        <dt>Name</dt><dd><output aria-label="Name" id="name">…</output></dd>
+        <dt>Line</dt><dd><output aria-label="Line" id="line">…</output></dd>
+        <dt>Read only</dt><dd><output aria-label="Read only" id="read-only">…</output></dd>
+        <dt>Bytes</dt><dd><output aria-label="Bytes" id="bytes">…</output></dd>
+        <dt>Backend heard</dt><dd><output aria-label="Backend heard" id="heard">…</output></dd>
+        <dt>Loads</dt><dd><output aria-label="Loads" id="loads">0</output></dd>
+      </dl>
+      <section aria-label="Reading">
+        <button type="button" id="again">Read again</button>
+        <label>Search <input id="search" type="text" /></label>
+      </section>
+      <pre aria-label="Text" id="text" role="status">…</pre>
+    </main>
+  </body>
+</html>

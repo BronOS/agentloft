@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { LOAD_MS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, MAX_READS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
+import type { FileAnswer, PageFile } from './pageFile.ts'
 
 afterEach(cleanup)
 
@@ -365,6 +366,67 @@ describe('a view frame', () => {
     expect(first).toMatchObject({ t: 'init', host: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
     expect(first).not.toHaveProperty('kind')
     expect((first.keys as { declared: unknown[] }).declared).toHaveLength(1)
+    port.close()
+  })
+
+  it('a_file_s_page_gets_its_name_line_and_bytes_and_never_where_it_is', async () => {
+    const asked: string[] = []
+    const drawn = vi.fn()
+    const file: PageFile = {
+      generation: 2,
+      name: 'retry.ts',
+      line: 12,
+      readOnly: true,
+      read: async (form) => (asked.push(form), form === 'text' ? { text: 'hi' } : { bytes: new Uint8Array([1, 255]).buffer }),
+      drawn,
+    }
+    const v = await mount({ file })
+    expect(drawn).not.toHaveBeenCalled()
+    const port = await handshake(v.iframe()!)
+    expect((await nextOn(port, 'init')).file).toEqual({ name: 'retry.ts', line: 12, readOnly: true })
+    expect(drawn).toHaveBeenCalledOnce()
+    const text = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 1, form: 'text' })
+    expect(await text).toEqual({ t: 'read', id: 1, text: 'hi' })
+    const bytes = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 2, form: 'bytes' })
+    expect(new Uint8Array((await bytes).bytes as ArrayBuffer)).toEqual(new Uint8Array([1, 255]))
+    expect(asked).toEqual(['text', 'bytes'])
+    // The same file at another line: the page stays and is told, once.
+    const line = nextOn(port, 'file')
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, line: 40 }} />)
+    expect(await line).toEqual({ t: 'file', line: 40 })
+    port.close()
+  })
+
+  it('a_page_s_reads_are_bounded_and_end_with_it', async () => {
+    const reads: { signal: AbortSignal; answer: (a: FileAnswer) => void }[] = []
+    const file: PageFile = { generation: 1, name: 'a.bin', readOnly: false, read: (_f, signal) => new Promise((answer) => reads.push({ signal, answer })), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const over = nextOn(port, 'read')
+    for (let id = 1; id <= MAX_READS + 1; id++) port.postMessage({ t: 'read', id, form: 'bytes' })
+    expect(await over).toMatchObject({ id: MAX_READS + 1, error: { code: 'limited' } })
+    expect(reads).toHaveLength(MAX_READS)
+    // One the page gave up on is not answered any more, and makes room.
+    port.postMessage({ t: 'cancel', id: 1 })
+    await vi.waitFor(() => expect(reads[0]!.signal.aborted).toBe(true))
+    const next = nextOn(port, 'read')
+    reads[0]!.answer({ text: 'late' })
+    reads[1]!.answer({ text: 'two' })
+    expect(await next).toEqual({ t: 'read', id: 2, text: 'two' })
+    v.unmount()
+    expect(reads.slice(2).every((r) => r.signal.aborted)).toBe(true)
+    port.close()
+  })
+
+  it('a view that is no file’s has none to read', async () => {
+    const v = await mount()
+    const port = await handshake(v.iframe()!)
+    expect(await nextOn(port, 'init')).not.toHaveProperty('file')
+    const answer = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 1, form: 'text' })
+    expect(await answer).toMatchObject({ error: { code: 'unavailable' } })
     port.close()
   })
 

@@ -2,13 +2,16 @@ import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
 import { focus } from '../terminal/focus.ts'
 import type { Held } from './FileBar.tsx'
-import { FilePane, focusFile } from './FilePane.tsx'
+import { FilePane } from './FilePane.tsx'
+import { focusFile } from './keys.ts'
 
+// The pane fetches this part when the first file opens.
+beforeAll(async () => void (await import('./OwnersFile.tsx')))
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

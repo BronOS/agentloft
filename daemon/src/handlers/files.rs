@@ -8,7 +8,7 @@ use agentloft_protocol::*;
 use super::browser::layout_refused;
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
-use crate::files::{self, BYTES_MAX, Look};
+use crate::files::{self, BYTES_MAX, Look, openers};
 use crate::plugins::fence::Refusal;
 use crate::ports::{FileChange, NewFile, ProjectRecord};
 use crate::router::{Call, HandlerError, Limit, Router};
@@ -66,22 +66,30 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
     }
     let folder = project(&s, &p.project)?.folder;
     let fence = s.transfers.fence.clone();
-    let path = on_disk(move || {
+    let (path, text) = on_disk(move || {
         let root = files::root(&*fence, &folder)?;
-        files::find(&root, &folder, &p.path).map_err(refused)
+        let path = files::find(&root, &folder, &p.path).map_err(refused)?;
+        let text = files::is_text(&root, &path);
+        Ok((path, text))
     })
     .await?;
+    let (with, place) = openers::pick(&openers::offers(&s.plugins, &p.project), &path, text);
+    // An agent's file never covers what the person has in front, whatever its opener says.
+    let place = if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(place) };
     let new = NewFile {
         project: p.project,
         path,
-        opener: FileOpener::Card,
+        opener: with,
         line: p.line,
-        place: p.place.unwrap_or(FilePlace::Tab),
+        place,
         preview: !p.keep,
         opened_by: agent,
         by: opener(&call.identity, call.connection),
     };
-    Ok(FileResult { file: s.file_panes.open_file(new).map_err(layout_refused)? })
+    let file = s.file_panes.open_file(new).map_err(layout_refused)?;
+    // The preview shows another file: the view of the one before goes.
+    s.plugins.views.files_changed();
+    Ok(FileResult { file })
 }
 
 /// How many bytes a view gets in the form it wants, or why none.
@@ -133,6 +141,10 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
 pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
     r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
+    r.add::<FilesView>(|s: &State, _, p| {
+        let file = pane(s, p.file, p.generation)?;
+        Ok(FilesViewResult { placement: s.plugins.views.file_view(&file)? })
+    });
     r.add::<FilesKeep>(|s: &State, _, p| {
         pane(s, p.file, p.generation)?;
         Ok(FileResult { file: s.file_panes.change_file(p.file, p.generation, FileChange::Keep)? })
@@ -146,6 +158,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<FilesClose>(|s: &State, _, p| {
         pane(s, p.file, p.generation)?;
         s.file_panes.close_file(p.file, p.generation)?;
+        s.plugins.views.files_changed();
         Ok(Empty {})
     });
 }

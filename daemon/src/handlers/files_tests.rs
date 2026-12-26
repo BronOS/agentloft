@@ -20,12 +20,63 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(|_, _, _| {})
+}
+
+/// Plugins on in the project: `edit` for any text and for .md, `pics` for .png in an overlay, `down`, whose backend
+/// failed, for .txt, and `off`, for .csv, which is on nowhere.
+fn rig_with_openers() -> Rig {
+    use crate::plugins::fake::RecordingHosts;
+    use crate::plugins::host_fake::ManyRecords;
+    use crate::plugins::ports::{PluginRecords as _, Registry as _};
+    let hosts = Arc::new(RecordingHosts::default());
+    let failed = json!({"state": "failed", "since": "", "holds": [], "restarts": 3});
+    let failed = serde_json::from_value(failed).unwrap();
+    hosts.statuses.lock().unwrap().insert(PluginId("down".into()), vec![failed]);
+    rig_with(|d, p, ports| {
+        let project = p.0.clone();
+        let registry = Arc::new(ManyRecords::new("/none".into()));
+        for (id, on, openers) in [
+            ("edit", true, json!([{"id": "code", "title": "E", "view": "v", "files": ["*", ".md"], "write": true}])),
+            ("pics", true, json!([{"id": "pic", "title": "P", "view": "v", "files": [".png"], "place": "overlay"}])),
+            ("down", true, json!([{"id": "txt", "title": "D", "view": "v", "files": [".txt"]}])),
+            ("off", false, json!([{"id": "csv", "title": "O", "view": "v", "files": [".csv"]}])),
+        ] {
+            let on: &[&str] = if on { &[&project] } else { &[] };
+            let mut r = crate::plugins::record::test_record(id, PluginScope::App, on, Default::default());
+            let mut m = serde_json::to_value(&*r.manifest).unwrap();
+            m["contributes"] = json!({
+                "views": [{"id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V"}], "openers": openers,
+            });
+            r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+            d.set_plugin(Arc::new(r.clone()));
+            registry.add(r);
+        }
+        assert_eq!(registry.on_in(&ProjectId(project)).len(), 3);
+        let views = crate::plugins::views::live::Live::new(
+            d.clone(),
+            d.clone(),
+            hosts.clone(),
+            d.clone(),
+            ports.fanout.clone(),
+            ports.clock.clone(),
+        );
+        ports.plugins.registry = registry;
+        ports.plugins.hosts = hosts;
+        ports.plugins.views = Arc::new(views);
+    })
+}
+
+fn rig_with(change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state::Ports)) -> Rig {
     let tmp = tempfile::Builder::new().prefix("files").tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     for (path, text) in [
         ("project/a.md", "# a\r\n"),
         ("project/b.md", "b"),
         ("project/picture.png", "\u{89}PNG\0"),
+        ("project/a.csv", "1,2"),
+        ("project/a.txt", "t"),
+        ("project/a.bin", "\0"),
         ("elsewhere/secret", "SECRET"),
         ("data/x", ""),
     ] {
@@ -37,6 +88,7 @@ fn rig() -> Rig {
     let p = d.add(base.join("project")).unwrap().id;
     let s = Arc::new(crate::domain::tests::state_with(&d, |ports| {
         ports.plugins.fence = crate::plugins::fence::port(base.join("data"));
+        change(&d, &p, ports);
     }));
     Rig { _tmp: tmp, base, d, s, r: crate::router(), p }
 }
@@ -97,6 +149,67 @@ async fn a_window_opens_a_file_and_reads_it() {
     let refused = r.read(&me, &picture, Some("text")).await.unwrap_err();
     assert_eq!(why(refused), (ErrorCode::Failed, Some("notText".into())));
     assert_eq!(r.read(&me, &picture, Some("bytes")).await.unwrap().text, None);
+}
+
+fn plugin(id: &str, opener: &str) -> FileOpener {
+    FileOpener::Plugin { plugin: PluginId(id.into()), opener: opener.into() }
+}
+
+#[tokio::test]
+async fn a_file_opens_with_the_plugin_that_names_its_kind() {
+    use crate::ports::Layouts as _;
+    let r = rig_with_openers();
+    let me = r.owner();
+    for (path, with) in [
+        ("a.md", plugin("edit", "code")),
+        ("a.csv", plugin("edit", "code")),
+        ("a.txt", plugin("edit", "code")),
+        ("a.bin", FileOpener::Card),
+        ("picture.png", plugin("pics", "pic")),
+    ] {
+        assert_eq!(r.open(&me, path).await.unwrap().opener, with, "{path}");
+    }
+    let overlays = || r.d.layout(&r.p).unwrap().1.overlays.len();
+    assert_eq!(overlays(), 1, "the picture's opener says an overlay");
+    // The person names a place: that one.
+    let file = r.d.files_of(&r.p).into_iter().find(|f| f.path == "picture.png").unwrap();
+    r.call(&me, "files.close", json!({"file": file.id.0, "generation": file.generation})).await.unwrap();
+    let params = json!({"project": r.p.0, "path": "picture.png", "place": "tab"});
+    r.call(&me, "files.open", params).await.unwrap();
+    assert_eq!(overlays(), 0);
+    // An agent never covers what the person has in front.
+    let file = r.d.files_of(&r.p).into_iter().find(|f| f.path == "picture.png").unwrap();
+    r.call(&me, "files.close", json!({"file": file.id.0, "generation": file.generation})).await.unwrap();
+    let file = r.open(&r.agent(2), "picture.png").await.unwrap();
+    assert_eq!((file.opener, overlays()), (plugin("pics", "pic"), 0));
+}
+
+#[tokio::test]
+async fn a_files_view_is_the_windows_for_one_generation() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    let at = |f: &FileInfo| json!({"file": f.id.0, "generation": f.generation});
+    let first = r.open(&me, "a.md").await.unwrap();
+    let view = r.call(&me, "files.view", at(&first)).await.unwrap()["placement"].clone();
+    assert_eq!(r.call(&me, "files.view", at(&first)).await.unwrap()["placement"], view);
+    r.call(&me, "view.attach", json!({"placement": view})).await.unwrap();
+    // The next file takes the preview's pane: the view of the one before is gone with it.
+    let next = r.open(&me, "b.md").await.unwrap();
+    assert_eq!(next.id, first.id);
+    let e = r.call(&me, "view.attach", json!({"placement": view})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused);
+    assert!(r.s.plugins.views.infos().is_empty(), "swept");
+    let e = r.call(&me, "files.view", at(&first)).await.unwrap_err();
+    assert_eq!(why(e), (ErrorCode::Failed, Some("changed".into())));
+    let view = r.call(&me, "files.view", at(&next)).await.unwrap()["placement"].clone();
+    // It is the pane's: closed with it, never by itself.
+    let close = json!({"project": r.p.0, "placement": view});
+    assert!(r.call(&me, "view.close", close).await.is_err());
+    r.call(&me, "files.close", at(&next)).await.unwrap();
+    assert!(r.s.plugins.views.infos().is_empty());
+    // What core shows itself has none.
+    let card = r.open(&me, "a.bin").await.unwrap();
+    assert_eq!(r.call(&me, "files.view", at(&card)).await.unwrap_err().code, ErrorCode::Refused);
 }
 
 #[tokio::test]
@@ -162,7 +275,7 @@ async fn an_agent_opens_and_does_nothing_else() {
     }
     // Its own file included.
     let id = json!({"file": file.id.0, "generation": file.generation, "place": "tab"});
-    for method in ["files.read", "files.keep", "files.place", "files.close"] {
+    for method in ["files.read", "files.view", "files.keep", "files.place", "files.close"] {
         let e = r.call(&agent, method, id.clone()).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Refused, "{method}");
     }

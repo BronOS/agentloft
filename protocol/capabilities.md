@@ -58,6 +58,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
 | `files.open` | `file.open` | Show a project's file in its windows. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
+| `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |

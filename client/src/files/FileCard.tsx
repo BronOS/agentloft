@@ -15,12 +15,12 @@ function Plain({ icon, title, children }: { icon: IconName; title: string; child
   )
 }
 
-/** A file that is not text, and that nothing here opens. */
-export function FileCard({ name, size }: { name: string; size: number }): ReactNode {
+/** A file that is not text, and that nothing here opens. `cannot`: the plugin that would, and cannot now. */
+export function FileCard({ name, size, cannot }: { name: string; size: number; cannot: string | null }): ReactNode {
   const end = ending(name)
   return (
     <Plain icon="file" title={name}>
-      {sizeWords(size)}. This is not text, and nothing here opens {end ? `${end} files` : 'files like it'} yet.
+      {sizeWords(size)}. This is not text, and {cannot === null ? `nothing here opens ${end ? `${end} files` : 'files like it'} yet` : `${cannot} can’t show it now`}.
     </Plain>
   )
 }

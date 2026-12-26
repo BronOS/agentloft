@@ -14,6 +14,7 @@ use crate::plugins::fence::{Refusal, RelPath, Root};
 use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
+pub mod openers;
 mod text;
 
 /// The largest text that is edited.
@@ -45,6 +46,15 @@ pub fn find(root: &Root, folder: &Path, typed: &str) -> Result<String, Refusal> 
     regular(&File::from(opened.fd))?;
     let names: Option<Vec<&str>> = real.names().iter().map(|n| n.to_str()).collect();
     Ok(names.ok_or(Refusal::BadPath)?.join("/"))
+}
+
+/// Whether the file at a pane's `path` looks like text, told from its start alone; one that cannot be read is not.
+pub fn is_text(root: &Root, path: &str) -> bool {
+    let mut start = Vec::new();
+    let read = open(root, path).is_ok_and(|f| f.take(text::SNIFFED as u64).read_to_end(&mut start).is_ok());
+    let mut scan = text::Scan::new();
+    scan.feed(&start);
+    read && !scan.is_binary()
 }
 
 /// Refuses all but a regular file (a folder, a pipe, a device).

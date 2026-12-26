@@ -3,7 +3,7 @@
 // so moving the view moves only the place. Core's header names the plugin on every view: a page cannot pass for core.
 
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
-import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
+import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
@@ -12,6 +12,8 @@ import { palette, resolvedScheme } from '../look.ts'
 import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
+import type { Files } from '../files/names.ts'
+import { viewsOfFiles } from '../files/views.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
@@ -174,11 +176,13 @@ export function focusPage(placement: PlacementId): void {
   )
 }
 
-/** The views the window's own layer draws: the tab row's, and for the owner the panels' and the bar's slots. A guest
- * sees plugin views only as tabs in the main area; overlays have their own layer, in their dialog. */
-export function windowPlacements(layout: Layout, guest: boolean): PlacementId[] {
+/** The views the window's own layer draws: the tab row's, and for the owner the panels', the bar's slots and those that
+ * show an open file. A guest sees plugin views only as tabs in the main area; overlays have their own layer, in their
+ * dialog. */
+export function windowPlacements(layout: Layout, guest: boolean, files: Files, views: ReadonlyMap<number, ViewInfo>): PlacementId[] {
   if (guest) return layout.main.flatMap(viewsOf)
-  return [...layout.main.flatMap(viewsOf), ...[...layout.left, ...layout.right, ...layout.bottom].flatMap(viewsOf), ...layout.slots]
+  const all = [...layout.main, ...layout.left, ...layout.right, ...layout.bottom]
+  return [...all.flatMap(viewsOf), ...layout.slots, ...viewsOfFiles(all.flatMap(filesOf), files, views)]
 }
 
 /** Where a view's page reads and posts its blobs: beside its ticket's path (`/v/<ticket>/blob`). */
@@ -235,6 +239,12 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const notice = win?.notice ?? toast
   const v = model.views[placement]
   const host = hostKind(v, placement, layout)
+  // What the file's pane gives the page, for the very file the view was opened for.
+  const given = useSyncExternalStore(
+    (l) => hosts.subscribe(l),
+    () => (v?.file ? hosts.file(v.file.file) : null),
+  )
+  const file = given !== null && given.generation === v?.file?.generation ? given : null
   const { termFont, termSize } = useOwn()
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
   const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
@@ -330,7 +340,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       </div>
     )
   // A leaf can come before its view's info (a guest's layout grows first, the view a moment later): it waits for it.
-  if (!v)
+  // So does a file's view for its file, which the pane looks at first.
+  if (!v || (v.file && !file))
     return (
       <div className="vbody" data-view-state="loading">
         <output className="vload">Opening the view…</output>
@@ -347,6 +358,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
+      {...(file ? { file } : {})}
       {...(onEscape ? { onEscape } : {})}
       onChord={(c) => void forwardedChord(c)}
       // Only a settings view sizes to its page; anywhere else the place decides.
@@ -398,12 +410,14 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
 /** A layer of view frames: the window's (main area, panels, slots), or the overlay dialog's own. */
 export function ViewLayer({ placements, under = UNDER_ANY_DIALOG, className, onEscape, handle }: { placements: readonly PlacementId[]; under?: string; className?: string; onEscape?: (p: PlacementId) => void; handle?: (p: PlacementId, h: FrameHandle | null) => void }): ReactNode {
   const hosts = useContext(HostsContext)
+  const { model } = useApp()
   const [sizes, setSizes] = useState<Readonly<Record<number, { width: number; height: number }>>>({})
   const [shown, setShown] = useState<ReadonlySet<number>>(new Set())
   return (
     <FrameLayer
       hosts={hosts}
       placements={placements}
+      fileOf={(p) => model.views[p]?.file?.file}
       under={under}
       {...(className ? { className } : {})}
       onSize={(p, width, height) => setSizes((s) => ({ ...s, [p]: { width, height } }))}

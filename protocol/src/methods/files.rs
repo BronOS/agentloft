@@ -9,10 +9,10 @@ use super::{Empty, ProjectId, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
-use crate::plugin::{FileId, PluginId};
+use crate::plugin::{FileId, PlacementId, PluginId};
 
 /// Where a file opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum FilePlace {
     Tab,
@@ -73,7 +73,7 @@ pub struct FilesOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub line: Option<u32>,
-    /// For a file not open yet; absent, a tab. The person's alone: an agent that sends it is refused.
+    /// For a file not open yet; absent, what its opener says, else a tab. The person's alone: an agent that sends it is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub place: Option<FilePlace>,
@@ -204,6 +204,33 @@ impl Method for FilesRead {
     type Params = FilesReadParams;
     type Result = FilesReadResult;
     fn target(params: &FilesReadParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesViewParams {
+    pub file: FileId,
+    /// As in `files.read`: the view is this generation's, and goes with it.
+    pub generation: u32,
+}
+
+/// The view that shows the file: attached as any other (`view.attach`).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesViewResult {
+    pub placement: PlacementId,
+}
+
+pub struct FilesView;
+
+impl Method for FilesView {
+    const NAME: &'static str = "files.view";
+    const DOC: &'static str = "The view of the plugin that opens a file, in its pane; refused while that plugin cannot \
+                               show it.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesViewParams;
+    type Result = FilesViewResult;
+    fn target(params: &FilesViewParams) -> Target {
         Target::File(params.file)
     }
 }

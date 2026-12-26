@@ -5811,13 +5811,14 @@
     "ViewHost": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\" | \"file\"",
       "union": [
         "\"zone\"",
         "\"slot\"",
         "\"tab\"",
         "\"overlay\"",
-        "\"settings\""
+        "\"settings\"",
+        "\"file\""
       ],
       "open": true
     },
@@ -6457,6 +6458,86 @@
         }
       }
     },
+    "OpenFile": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bytes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Uint8Array>"
+            }
+          ]
+        },
+        "line": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number | undefined"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "onLine": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (line: number) => void",
+                  "type": "(line: number) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "readOnly": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "text": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string>"
+            }
+          ]
+        }
+      }
+    },
     "PageBlobs": {
       "kind": "interface",
       "typeParams": "",
@@ -6801,6 +6882,12 @@
             }
           ]
         },
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OpenFile | undefined"
+        },
         "from": {
           "kind": "property",
           "optional": false,
@@ -7070,13 +7157,14 @@
     "ViewHost": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\" | \"file\"",
       "union": [
         "\"zone\"",
         "\"slot\"",
         "\"tab\"",
         "\"overlay\"",
-        "\"settings\""
+        "\"settings\"",
+        "\"file\""
       ],
       "open": true
     },

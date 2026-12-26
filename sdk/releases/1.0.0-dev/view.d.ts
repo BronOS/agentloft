@@ -27,7 +27,7 @@ export interface BlobRef {
  * Where a view is shown.
  * @open
  */
-export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings';
+export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file';
 
 /**
  * Closed within a major: a new code would be a breaking change.
@@ -143,6 +143,27 @@ export interface SendToAgentOptions {
     readonly to?: number;
 }
 /**
+ * The one file a view with the host `file` was opened for. The window reads it for the page, so the plugin needs no
+ * right to files. When the pane goes on to another file, the page is closed and a new one opens for that file.
+ */
+export interface OpenFile {
+    /** Its name with the ending, without its folder. */
+    readonly name: string;
+    /** The line it was opened at, from 1; `undefined` when none was given. */
+    readonly line: number | undefined;
+    /** It cannot be changed here: the opener has no `write`, or the file itself is read-only. */
+    readonly readOnly: boolean;
+    /**
+     * The file as text, read anew each time: without a byte order mark, and only the first 16 MiB. Rejects with
+     * `notText` as the reason when it is not text, and `notFound` when it is gone (10 s by default, 60 s at most).
+     */
+    text(options?: CallOptions): Promise<string>;
+    /** The file's bytes, read anew each time. Rejects with `tooBig` as the reason past 64 MiB. */
+    bytes(options?: CallOptions): Promise<Uint8Array>;
+    /** The person, or an agent, opened the same file at another line (`file.line` is already the new one). */
+    onLine(handler: (line: number) => void): Registration;
+}
+/**
  * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts
  * made before it are queued (256 messages or 4 MiB, then refused).
  */
@@ -156,6 +177,8 @@ export interface View {
     readonly from: PageFrom;
     readonly theme: ViewTheme;
     readonly backend: BackendState;
+    /** The file this view was opened for: `undefined` unless the host is `file`. Read it after `await view.ready`. */
+    readonly file: OpenFile | undefined;
     /**
      * Sends a message to the backend's `onMessage`; resolves once the daemon has delivered it, and rejects with the
      * daemon's refusal (the page gone, the backend down, a limit) or at its deadline (10 s by default, 60 s at most).

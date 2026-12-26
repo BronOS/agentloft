@@ -1070,7 +1070,8 @@ macro_rules! owner_only {
 
 owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged, AgentsChanged, AgentsOutcome);
 
-/// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine).
+/// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine), and no
+/// file's pane.
 /// Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_view(view: &ViewInfo) -> ViewInfo {
     let ViewInfo {
@@ -1091,6 +1092,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         opener: _,
         keys,
         send_to: _,
+        file: _,
     } = view;
     ViewInfo {
         placement: *placement,
@@ -1110,6 +1112,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         opener: None,
         keys: keys.clone(),
         send_to: None,
+        file: None,
     }
 }
 

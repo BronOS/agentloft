@@ -1006,7 +1006,7 @@ path: string,
  */
 line?: number, 
 /**
- * For a file not open yet; absent, a tab. The person's alone: an agent that sends it is refused.
+ * For a file not open yet; absent, what its opener says, else a tab. The person's alone: an agent that sends it is refused.
  */
 place?: FilePlace, 
 /**
@@ -1027,6 +1027,12 @@ generation: number,
  * Absent: only what the file is, no bytes.
  */
 form?: FileForm, };
+
+export type FilesViewParams = { file: FileId, 
+/**
+ * As in `files.read`: the view is this generation's, and goes with it.
+ */
+generation: number, };
 
 export type LineEnds = "lf" | "crlf" | "mixed";
 
@@ -1078,6 +1084,8 @@ readOnly?: FileReadOnly,
  * their request is empty or breaks off.
  */
 bytes?: FileBytes, };
+
+export type FilesViewResult = { placement: PlacementId, };
 
 export type FilesKeepParams = { file: FileId, 
 /**
@@ -1406,9 +1414,13 @@ export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, 
 /**
  * The agent this plugin starts and claims: it is an agent adapter (app scope only).
  */
-agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
+agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, 
+/**
+ * The kinds of file its views show, each in a pane of its own.
+ */
+openers?: Array<OpenerDecl>, };
 
-export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings";
+export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings" | "file";
 
 export type ViewDecl = { id: string, 
 /**
@@ -1776,6 +1788,29 @@ collects: Array<string>, };
 
 export type OverlayTypeDecl = { name: string, schema: Array<Field>, };
 
+export type OpenerDecl = { id: string, 
+/**
+ * What the file's bar calls it.
+ */
+title: string, 
+/**
+ * One of the plugin's views, with the host `file`.
+ */
+view: string, 
+/**
+ * Endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. `*` is every text file, for a general
+ * editor: it never comes before an opener that names the file's kind.
+ */
+files: Array<string>, 
+/**
+ * Where a file opens when the person names no place; absent, a tab. A file an agent opens is always a tab.
+ */
+place?: FilePlace, 
+/**
+ * It also changes the files opened with it.
+ */
+write: boolean, };
+
 export type GuestAccess = "read" | "write";
 
 export type FromPrincipal = { "kind": "owner" } | { "kind": "guest", access: GuestAccess, } | { "kind": "agent", terminal: TerminalId, } | { "kind": "localShell" } | { "kind": "plugin", plugin: PluginId, };
@@ -1960,7 +1995,17 @@ keys?: Array<string>,
 /**
  * Where its notes go by default: the owner's only (a guest's view never carries it).
  */
-sendTo?: SendTo, };
+sendTo?: SendTo, 
+/**
+ * The pane it shows the file of, when its place is `file`: the owner's only, as such a view is.
+ */
+file?: ViewFile, };
+
+export type ViewFile = { file: FileId, generation: number, 
+/**
+ * Its opener may change the file.
+ */
+write: boolean, };
 
 export type SendTo = { 
 /**
@@ -2898,6 +2943,8 @@ export type Methods = {
   "files.open": { params: FilesOpenParams; result: FileResult };
   /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
   "files.read": { params: FilesReadParams; result: FilesReadResult };
+  /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
+  "files.view": { params: FilesViewParams; result: FilesViewResult };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */

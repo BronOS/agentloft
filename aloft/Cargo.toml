@@ -16,4 +16,5 @@ tokio-tungstenite = "0.30.0"
 
 [dev-dependencies]
 agentloft-daemon = { version = "0.2.0", path = "../daemon" }
+tempfile = "3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "test-util"] }

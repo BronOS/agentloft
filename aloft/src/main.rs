@@ -7,6 +7,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft overlay [...] --agent <id> [--model <m>] [--effort <e>]
        aloft overlay close <terminal>
        aloft browser open [<url|file>] [--tab|--panel|--overlay] [--new] | reload | url | close
+       aloft file open <path>[:<line>]
        aloft room [status] | join <invite> | leave | read | send <name|all> <text...> | doc ls|get|put|append ...
        aloft remote [status] | set ... | reset | test   (reaching agentloft from elsewhere)
        aloft link [--yes]                               (let another browser or app in)
@@ -31,6 +32,11 @@ async fn main() {
         Some("browser") => {
             let (socket, token) = daemon();
             let code = aloft::browser::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
+            std::process::exit(code);
+        }
+        Some("file") => {
+            let (socket, token) = daemon();
+            let code = aloft::file::run(&args[1..], &socket, &token, &mut |line| println!("{line}")).await;
             std::process::exit(code);
         }
         Some("room") => {

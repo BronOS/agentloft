@@ -109,6 +109,8 @@ export type RoomSentTo = { name: string, sent: RoomSent, };
 
 export type RoomSendResult = { to: Array<RoomSentTo>, };
 
+export type FilePlace = "tab" | "overlay";
+
 export type AgentId = string;
 
 export type Choice = { id: string, label: string, };
@@ -293,9 +295,13 @@ export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, 
 /**
  * The agent this plugin starts and claims: it is an agent adapter (app scope only).
  */
-agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
+agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, 
+/**
+ * The kinds of file its views show, each in a pane of its own.
+ */
+openers?: Array<OpenerDecl>, };
 
-export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings";
+export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings" | "file";
 
 export type ViewDecl = { id: string, 
 /**
@@ -662,6 +668,29 @@ uses: { [key in string]: string },
 collects: Array<string>, };
 
 export type OverlayTypeDecl = { name: string, schema: Array<Field>, };
+
+export type OpenerDecl = { id: string, 
+/**
+ * What the file's bar calls it.
+ */
+title: string, 
+/**
+ * One of the plugin's views, with the host `file`.
+ */
+view: string, 
+/**
+ * Endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. `*` is every text file, for a general
+ * editor: it never comes before an opener that names the file's kind.
+ */
+files: Array<string>, 
+/**
+ * Where a file opens when the person names no place; absent, a tab. A file an agent opens is always a tab.
+ */
+place?: FilePlace, 
+/**
+ * It also changes the files opened with it.
+ */
+write: boolean, };
 
 export type GuestAccess = "read" | "write";
 

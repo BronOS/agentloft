@@ -13,11 +13,12 @@ use crate::handlers::overlay::SIZES;
 
 use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
-    CallPayload, Effect, ErrorCode, HandleOutcome, HostChangedData, HostState, HostStatus, HostViewsOpenParams,
-    HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId, PluginScope, ProjectId,
-    ProtocolRight, SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult,
-    ViewChanged, ViewChangedData, ViewDirtyParams, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewPostParams,
-    ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
+    CallPayload, Effect, ErrorCode, FileInfo, FileOpener, HandleOutcome, HostChangedData, HostState, HostStatus,
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, OpenerDecl, PlacementId, PlacementInfo,
+    PluginId, PluginScope, ProjectId, ProtocolRight, SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose,
+    ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewFile, ViewHost, ViewInfo,
+    ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone,
+    reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -29,7 +30,7 @@ use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginR
 use crate::plugins::record::PluginRecord;
 use crate::plugins::tickets::Tickets;
 use crate::ports::{
-    Clock, Fanout, Model, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements, broadcast,
+    Clock, Fanout, InFile, Model, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements, broadcast,
 };
 use crate::router::{ConnectionId, HandlerError};
 
@@ -164,6 +165,12 @@ fn backend_of(status: Option<&HostStatus>) -> agentloft_protocol::Backend {
         Some(s) if s.state == HostState::Starting && s.restarts > 0 => agentloft_protocol::Backend::Restarting,
         _ => agentloft_protocol::Backend::Up,
     }
+}
+
+/// The opener that put a view in a file's pane, while the plugin still has it with that view.
+fn opener_of<'a>(record: &'a PluginRecord, r: &PlacementRecord) -> Option<&'a OpenerDecl> {
+    let at = r.file.as_ref()?;
+    record.manifest.contributes.openers.iter().find(|o| o.id == at.opener && o.view == r.view)
 }
 
 /// The backend a placement's view talks to: the app host, or its project's.
@@ -484,10 +491,13 @@ impl Live {
         self.inner.lock().expect("views lock")
     }
 
-    /// Where a placement is now, as a host; a settings placement is on its settings page.
+    /// Where a placement is now, as a host; a settings placement is on its settings page, a file's in the file's pane.
     fn host_of(&self, r: &PlacementRecord) -> Option<ViewHost> {
         match self.model.resolve(&Target::View(r.id))? {
             Resolved::View { .. } if r.settings => Some(ViewHost::Settings),
+            Resolved::View { .. } if r.file.is_some() => {
+                self.records.plugin(&r.plugin).and_then(|p| opener_of(&p, r).map(|_| ViewHost::File))
+            }
             Resolved::View { place, .. } => host_at(place),
             _ => None,
         }
@@ -532,6 +542,11 @@ impl Live {
             // Offered only while the plugin may send: a manifest that dropped `agents.send` (a linked folder's, taken
             // with no approval) keeps the view, not its default. Each backend change tells the windows again.
             send_to: r.send_to.clone().filter(|_| record.rights.protocol.contains(&ProtocolRight::AgentsSend)),
+            file: r.file.as_ref().map(|at| ViewFile {
+                file: at.file,
+                generation: at.generation,
+                write: opener_of(&record, r).is_some_and(|o| o.write),
+            }),
         })
     }
 
@@ -727,6 +742,29 @@ impl Views for Live {
         self.standing_settings(plugin, project)
     }
 
+    fn file_view(&self, file: &FileInfo) -> Result<PlacementId, WireError> {
+        let FileOpener::Plugin { plugin, opener } = &file.opener else {
+            return Err(refused("agentloft shows this file itself"));
+        };
+        let record = self.records.plugin(plugin).filter(|r| r.on.contains(&file.project));
+        let record = record.ok_or_else(|| refused("the plugin that opens this file is off here"))?;
+        let decl = record.manifest.contributes.openers.iter().find(|o| &o.id == opener);
+        let decl = decl.ok_or_else(|| refused("the plugin no longer opens this file"))?;
+        let at = InFile { file: file.id, generation: file.generation, opener: opener.clone() };
+        let changed = |_| refused("this pane shows another file now").because(reason::CHANGED);
+        let (id, new) = self.placements.file_placement(plugin, &decl.view, at).map_err(changed)?;
+        if new {
+            self.changed(id);
+        }
+        Ok(id)
+    }
+
+    fn files_changed(&self) {
+        for r in self.placements.take_stale_files() {
+            self.gone(&r, "person", false);
+        }
+    }
+
     fn holder(&self, ticket: &str) -> Option<(crate::access::Identity, PluginId)> {
         self.tickets.holder(ticket)
     }
@@ -798,6 +836,7 @@ impl Views for Live {
                 Spot::Overlay { size: p.size, by: by.plugin.clone() }
             }
             ViewHost::Settings => return Err(bad("a settings view is on the plugin's settings page")),
+            ViewHost::File => return Err(bad("a file's view opens with its file")),
         };
         let title = p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?;
         if let Some(typed) = &p.overlay {

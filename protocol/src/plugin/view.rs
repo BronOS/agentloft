@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{CallFrom, FileRoot, InstanceId, OverlayData, PlacementId, PluginId, SubId, SubResult, ViewHost};
+use super::{CallFrom, FileId, FileRoot, InstanceId, OverlayData, PlacementId, PluginId, SubId, SubResult, ViewHost};
 use crate::capability::Target;
 use crate::methods::{CoreIcon, Empty, Launch, ProjectId, Shortcut, TerminalId};
 
@@ -106,6 +106,19 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send_to: Option<SendTo>,
+    /// The pane it shows the file of, when its place is `file`: the owner's only, as such a view is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<ViewFile>,
+}
+
+/// Which file a view shows. It is bound to the pane's generation: once the pane shows another file, the view is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewFile {
+    pub file: FileId,
+    pub generation: u32,
+    /// Its opener may change the file.
+    pub write: bool,
 }
 
 // ---- owner side: the view channel ------------------------------------------------------------------------------

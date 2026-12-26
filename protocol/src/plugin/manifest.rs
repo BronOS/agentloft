@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::PluginId;
-use crate::methods::{CoreIcon, Zone};
+use crate::methods::{CoreIcon, FilePlace, Zone};
 
 /// A plugin's whole declaration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -202,6 +202,32 @@ pub struct Contributes {
     pub services: Option<ServicesDecl>,
     #[serde(default)]
     pub overlay_types: Vec<OverlayTypeDecl>,
+    /// The kinds of file its views show, each in a pane of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<OpenerDecl>>")]
+    pub openers: Vec<OpenerDecl>,
+}
+
+/// Opens files in one of the plugin's views. The view gets the one file its pane shows, and needs no right to the
+/// project's files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct OpenerDecl {
+    pub id: String,
+    /// What the file's bar calls it.
+    pub title: String,
+    /// One of the plugin's views, with the host `file`.
+    pub view: String,
+    /// Endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. `*` is every text file, for a general
+    /// editor: it never comes before an opener that names the file's kind.
+    pub files: Vec<String>,
+    /// Where a file opens when the person names no place; absent, a tab. A file an agent opens is always a tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<FilePlace>,
+    /// It also changes the files opened with it.
+    #[serde(default)]
+    pub write: bool,
 }
 
 /// Where a view may be shown.
@@ -220,6 +246,8 @@ pub enum ViewHost {
     Overlay,
     /// Under the plugin's settings rows, on its settings page.
     Settings,
+    /// In a file's pane, below core's bar: the view of an opener.
+    File,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]

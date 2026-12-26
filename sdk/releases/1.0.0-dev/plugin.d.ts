@@ -27,7 +27,7 @@ export interface BlobRef {
  * Where a view is shown.
  * @open
  */
-export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings';
+export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file';
 
 /** An id is opaque: compare it, store it, pass it back; never parse or build one. */
 export type ProjectId = string & {
@@ -527,7 +527,7 @@ export type ViewFocus = 'take' | 'mark' | 'none';
 export interface ViewOpenOptions extends ProjectOptions {
     /** The view's id in the manifest. */
     readonly view: string;
-    /** One of the hosts the manifest lists for it. */
+    /** One of the hosts the manifest lists for it; never `file`, whose views core opens with the file. */
     readonly host: ViewHost;
     /** The same key in the same project answers the open view instead of a second one. */
     readonly key?: string;

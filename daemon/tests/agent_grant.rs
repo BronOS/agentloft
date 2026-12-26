@@ -170,7 +170,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "browser.folders" => json!({"project": a}),
         "browser.allowFolder" | "browser.forgetFolder" => json!({"project": a, "folder": "/srv/x"}),
         "files.open" => json!({"project": w.b, "path": "a"}),
-        "files.read" | "files.keep" | "files.close" => json!({"file": w.file, "generation": 1}),
+        "files.read" | "files.view" | "files.keep" | "files.close" => json!({"file": w.file, "generation": 1}),
         "files.place" => json!({"file": w.file, "generation": 1, "place": "tab"}),
         "project.add" => json!({"folder": "/"}),
         "folders.list" => json!({"path": "/"}),

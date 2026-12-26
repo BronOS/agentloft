@@ -59,7 +59,7 @@ export function typingIn(side: Zone, on: readonly string[]): boolean {
 /** Whether `at` is in the frame of one of these things. */
 function inFrameOf(at: Element, on: readonly string[]): boolean {
   const frame = at.closest<HTMLElement>('.vframe')?.dataset
-  return frame !== undefined && (on.includes(`w${frame.page}`) || on.includes(`v${frame.placement}`))
+  return frame !== undefined && (on.includes(`w${frame.page}`) || on.includes(`v${frame.placement}`) || on.includes(`f${frame.file}`))
 }
 
 /** Whether `at` is in a panel: anywhere in it, or in a view or page it shows. */

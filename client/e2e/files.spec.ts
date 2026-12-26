@@ -3,14 +3,17 @@
 // that is not text, a split, a panel, and what a guest sees. The person's opens go over the sdk: the tree comes later.
 
 import AxeBuilder from '@axe-core/playwright'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { Client } from '@agentloft/sdk/client.ts'
-import type { FilesOpenParams, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { FilesOpenParams, PluginInfo, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { catTo, ctrlKeysEverywhere, freshProject, open, rightPanel, tabRow, topTab } from './goals/layout-helpers.ts'
+import { BIN } from './goals/helpers.ts'
+import { copyPlugin, linkAndApprove, RUNTIME, shown } from './goals/plugin-helpers.ts'
 import { joinAsGuest, signIn } from './pages.ts'
 
 let daemon: Daemon
@@ -326,6 +329,134 @@ test('a guest sees that a file is open, and nothing of it', async ({ context }) 
   expect(await guest.content()).not.toContain('retry')
 })
 
+/** The page over a file's pane, wherever the pane is. */
+const pageOf = (page: Page, file: number) => page.locator(`.vframe[data-file="${file}"]:not([hidden]) iframe`).contentFrame()
+
+/** `test.runtime`, on in a project: linked once for them all. */
+let runtime: PluginInfo | null = null
+async function probeIn(p: { id: ProjectId; owner: Client }): Promise<PluginInfo> {
+  if (runtime) await p.owner.call('plugin.enable', { plugin: RUNTIME, project: p.id, on: true })
+  return (runtime ??= await linkAndApprove(daemon, copyPlugin(daemon, 'test.runtime'), [p.id]))
+}
+
+test('a plugin’s page shows the file: its name, line, text and bytes, and the next file gets a page of its own', async ({ page }) => {
+  const p = await project()
+  writeFileSync(join(p.folder, 'src/plan.probe'), 'été\n')
+  writeFileSync(join(p.folder, 'Probefile'), Buffer.from([0, 159, 146, 150]))
+  const approved = await probeIn(p)
+  expect(JSON.stringify(approved.permissions)).toContain('Reads the files you open with it')
+  const f = await p.file('src/plan.probe', { line: 3 })
+  await at(page, p.id, f.id)
+  const seen = pageOf(page, f.id)
+  await expect(shown(seen, 'Loads')).toHaveText('1')
+  await expect(shown(seen, 'Host')).toHaveText('file')
+  await expect(shown(seen, 'Name')).toHaveText('plan.probe')
+  await expect(shown(seen, 'Line')).toHaveText('3')
+  await expect(shown(seen, 'Read only')).toHaveText('true')
+  await expect(shown(seen, 'Text')).toHaveText('été', { useInnerText: true })
+  await expect(shown(seen, 'Bytes')).toHaveText('6')
+  await expect(shown(seen, 'Backend heard')).toHaveText('plan.probe')
+  await expect(pane(page).locator('.where')).toHaveText('src/plan.probe')
+  await expect(pane(page).locator('.by')).toHaveText('Test runtime')
+  await expect(pane(page).locator('pre')).toHaveCount(0)
+  // The page has no way to where the file is.
+  expect(await page.locator(`.vframe[data-file="${f.id}"] iframe`).getAttribute('src')).not.toContain('plan')
+
+  // The same file at another line: the page stays, and hears it.
+  // A click first: a page takes the keys only from the person.
+  await shown(seen, 'Search').click()
+  await page.keyboard.type('kept')
+  await expect(shown(seen, 'Search')).toHaveValue('kept')
+  await p.file('src/plan.probe', { line: 9 })
+  await expect(shown(seen, 'Line')).toHaveText('9')
+  await expect(shown(seen, 'Search')).toHaveValue('kept')
+  // What it reads is what the file holds now.
+  writeFileSync(join(p.folder, 'src/plan.probe'), 'later\n')
+  await seen.getByRole('button', { name: 'Read again' }).click()
+  await expect(shown(seen, 'Text')).toHaveText('later')
+
+  // The preview goes on to another file of its kind, then to one that core shows, and back.
+  expect((await p.file('Probefile')).id).toBe(f.id)
+  await expect(shown(seen, 'Name')).toHaveText('Probefile')
+  await expect(shown(seen, 'Line')).toHaveText('none')
+  await expect(shown(seen, 'Text')).toHaveText('refused failed notText')
+  await expect(shown(seen, 'Bytes')).toHaveText('4')
+  await expect(shown(seen, 'Search')).toHaveValue('')
+  await p.file('README.md')
+  await expect(pane(page).locator('pre')).toContainText('# harbor')
+  await expect(page.locator('.vframe[data-file]')).toHaveCount(0)
+  await p.file('src/plan.probe')
+  await expect(shown(seen, 'Name')).toHaveText('plan.probe')
+
+  // Off in this project, core shows the text and says why; on again, the page is back.
+  await p.owner.call('plugin.enable', { plugin: RUNTIME, project: p.id, on: false })
+  await expect(pane(page).locator('pre')).toHaveText('later\n', { useInnerText: false })
+  await expect(pane(page).getByText('Test runtime can’t show it now')).toBeVisible()
+  await p.owner.call('plugin.enable', { plugin: RUNTIME, project: p.id, on: true })
+  await expect(shown(seen, 'Text')).toHaveText('later')
+})
+
+test('a plugin’s page has the keys of its file: it hears Esc first over the work, and moves with the pane', async ({ page }) => {
+  const p = await project()
+  writeFileSync(join(p.folder, 'plan.probe'), 'one\n')
+  await probeIn(p)
+  const f = await p.file('plan.probe', { keep: true })
+  await at(page, p.id, f.id)
+  const seen = pageOf(page, f.id)
+  await expect(shown(seen, 'Loads')).toHaveText('1')
+  // From the terminal to the file by its tab: the page gets the keys.
+  await topTab(page, 'lead').click()
+  await typingIn(page)
+  await topTab(page, 'plan.probe').click()
+  await expect(page.locator(`.vframe[data-file="${f.id}"] iframe`)).toBeFocused()
+
+  await toOverlay(page, 'plan.probe')
+  const over = overlay(page).locator(`.vframe[data-file="${f.id}"] iframe`)
+  await expect(shown(over.contentFrame(), 'Loads')).toHaveText('1')
+  await shown(over.contentFrame(), 'Search').fill('abc')
+  await page.keyboard.press('Escape')
+  await expect(shown(over.contentFrame(), 'Search')).toHaveValue('')
+  await expect(overlay(page)).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(overlay(page)).toHaveCount(0)
+  await expect(topTab(page, 'plan.probe')).toHaveCount(0)
+})
+
+test('an opener without any right to files opens the one it is given, for an agent too', async ({ page }) => {
+  const p = await project()
+  const dir = join(daemon.home, 'plugins', 'small')
+  mkdirSync(join(dir, 'view'), { recursive: true })
+  const manifest = {
+    api: 2, id: 'test.small', name: 'Small', version: '1.0.0', sdk: '^1.0', scope: 'project', main: 'main.ts', description: 'Shows style sheets.',
+    contributes: { views: [{ id: 'css', page: 'view/index.html', title: 'Styles', hosts: ['file'] }], openers: [{ id: 'css', title: 'Styles', view: 'css', files: ['.css'] }] },
+  }
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest))
+  writeFileSync(join(dir, 'main.ts'), "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n")
+  writeFileSync(join(dir, 'view/index.html'), '<!doctype html><html lang="en"><title>Styles</title><script type="module" src="page.js"></script><body><pre></pre></body></html>')
+  writeFileSync(join(dir, 'view/page.js'), "import { view } from '/sdk/1/view.js'\nawait view.ready\ndocument.querySelector('pre').textContent = await view.file.text()\n")
+  const small = await linkAndApprove(daemon, dir, [p.id])
+  expect(small.permissions).toHaveLength(1)
+  // An agent opens it by `aloft`: a tab marked new, in the background.
+  await at(page, p.id)
+  await typingIn(page)
+  const agent = await agentIn(p)
+  const { file } = await agent.client.call('files.open', { project: p.id, path: 'src/app.css' })
+  agent.end()
+  expect(file.opener).toEqual({ kind: 'plugin', plugin: 'test.small', opener: 'css' })
+  await topTab(page, 'app.css').click()
+  await expect(pageOf(page, file.id).locator('pre')).toContainText('--accent')
+  await expect(page.locator(`.vframe[data-file="${file.id}"] iframe`)).toBeFocused()
+})
+
+test('aloft file open shows a file in the window, at its line', async ({ page }) => {
+  const p = await project()
+  await at(page, p.id)
+  const said = execFileSync(join(BIN, 'aloft'), ['file', 'open', 'retry.ts:4'], { cwd: join(p.folder, 'src/webhooks'), env: { PATH: daemon.path, HOME: daemon.home, AGENTLOFT_DATA_DIR: daemon.dataDir }, encoding: 'utf8' })
+  expect(JSON.parse(said)).toMatchObject({ path: 'src/webhooks/retry.ts', line: 4 })
+  await topTab(page, 'retry.ts').click()
+  await expect(pane(page).locator('.at')).toHaveAttribute('data-line', '4')
+})
+
 for (const scheme of ['light', 'dark'] as const)
   test(`axe finds nothing: ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
@@ -365,5 +496,16 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(page.getByText('This file is gone')).toBeVisible()
     expect(await axe(), 'gone').toEqual([])
     await shot('gone')
+    await probeIn(p)
+    writeFileSync(join(p.folder, 'src/plan.probe'), 'one line\nand another\n')
+    const probed = await p.file('src/plan.probe', { keep: true })
+    await topTab(page, 'plan.probe').click()
+    await expect(shown(pageOf(page, probed.id), 'Loads')).toHaveText('1')
+    expect(await axe(), 'a plugin’s page').toEqual([])
+    await shot('page')
+    await p.owner.call('plugin.enable', { plugin: RUNTIME, project: p.id, on: false })
+    await expect(pane(page).getByText('Test runtime can’t show it now')).toBeVisible()
+    expect(await axe(), 'without its plugin').toEqual([])
+    await shot('without')
     expect(card.preview).toBe(false)
   })

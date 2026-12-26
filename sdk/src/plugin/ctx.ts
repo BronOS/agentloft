@@ -299,7 +299,7 @@ export type ViewFocus = 'take' | 'mark' | 'none'
 export interface ViewOpenOptions extends ProjectOptions {
   /** The view's id in the manifest. */
   readonly view: string
-  /** One of the hosts the manifest lists for it. */
+  /** One of the hosts the manifest lists for it; never `file`, whose views core opens with the file. */
   readonly host: ViewHost
   /** The same key in the same project answers the open view instead of a second one. */
   readonly key?: string

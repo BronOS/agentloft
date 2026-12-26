@@ -7,6 +7,7 @@ import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import type { PageFile } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -41,6 +42,9 @@ export type ViewState = 'loading' | 'ready' | 'restarting' | 'stopped' | 'left' 
 /** How long core waits for a page to answer Esc before it closes the overlay. */
 export const ESC_WAIT_MS = 200
 
+/** The most reads of its file one page may have under way: each may hold the whole file. */
+export const MAX_READS = 4
+
 export interface ViewFrameProps {
   pluginName: string
   title: string
@@ -50,6 +54,8 @@ export interface ViewFrameProps {
   /** The app's keys and the ones the plugin declared, for the page to forward what it does not use. */
   keys: { app: Shortcut[]; declared: Shortcut[] }
   blob: string
+  /** The file it shows, in a file's pane. */
+  file?: PageFile
   attach: () => Promise<Attached>
   /** The page did not use Esc: an overlay closes. */
   onEscape?: () => void
@@ -139,6 +145,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
 
   // The channel: from the frame's first load to its second.
   const channel = useRef<Channel | null>(null)
+  /** The line of its file the page knows. */
+  const toldLine = useRef<number | undefined>(undefined)
   const escWaiters = useRef<((handled: boolean) => void)[]>([])
   useEffect(() => {
     const el = frame.current
@@ -152,12 +160,15 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     document.addEventListener('focusin', onFocusIn, true)
     /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
     const asks = new Map<number, AbortController>()
+    /** The page's reads of its file under way, by their ids. */
+    const reads = new Map<number, AbortController>()
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
       ...(props.current.activation ? { activation: props.current.activation } : {}),
       init: () => {
         const q = props.current
+        toldLine.current = q.file?.line
         const { kind, ...place } = q.host
         return {
           host: kind,
@@ -168,6 +179,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           keys: q.keys,
           backend: q.backend === 'up' ? 'up' : 'down',
           blob: q.blob,
+          ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },
       onMessage: (m, gesture) => {
@@ -206,7 +218,22 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
             asks.delete(m.id)
+            reads.get(m.id)?.abort()
+            reads.delete(m.id)
             return
+          case 'read': {
+            const refuse = (error: { code: string; reason?: string; message: string }) => ch.send({ t: 'read', id: m.id, error })
+            if (!q.file) return refuse({ code: 'unavailable', message: 'this view has no file' })
+            if (reads.size >= MAX_READS || reads.has(m.id)) return refuse({ code: 'limited', reason: 'busy', message: `at most ${MAX_READS} reads at once` })
+            const ac = new AbortController()
+            reads.set(m.id, ac)
+            void q.file.read(m.form, ac.signal).then((a) => {
+              if (ac.signal.aborted) return
+              reads.delete(m.id)
+              ch.send({ t: 'read', id: m.id, ...a }, 'bytes' in a ? [a.bytes] : [])
+            })
+            return
+          }
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
@@ -242,6 +269,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     channel.current = ch
     return () => {
       document.removeEventListener('focusin', onFocusIn, true)
+      for (const ac of reads.values()) ac.abort()
       ch.close()
       channel.current = null
     }
@@ -291,6 +319,17 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
   }, [ready, down])
+
+  const line = p.file?.line
+  useEffect(() => {
+    if (!ready || line === undefined || line === toldLine.current) return
+    toldLine.current = line
+    channel.current?.send({ t: 'file', line })
+  }, [ready, line])
+  // Drawn: the frame is in sight once the page has its first state.
+  useEffect(() => {
+    if (ready) props.current.file?.drawn()
+  }, [ready])
 
   const state: ViewState = left ? 'left' : p.backend !== 'up' ? p.backend : ready ? 'ready' : 'loading'
 

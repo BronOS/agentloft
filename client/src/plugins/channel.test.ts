@@ -171,6 +171,11 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
   })
 
+  it('reads a page’s ask for its file, and nothing about which file', () => {
+    expect(readPage({ t: 'read', id: 4, form: 'bytes', path: '../.env', file: 9 })).toEqual({ t: 'read', id: 4, form: 'bytes' })
+    for (const bad of [{ t: 'read', id: 4 }, { t: 'read', id: 4, form: 'facts' }, { t: 'read', id: -1, form: 'text' }, { t: 'read', form: 'text' }]) expect(readPage(bad)).toBeNull()
+  })
+
   it('drops what it does not know', () => {
     expect(readPage({ t: 'press', action: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })

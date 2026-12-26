@@ -2,7 +2,7 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
 import type { Call } from '../main/actions.ts'
-import { PAUSES, readFile } from './bytes.ts'
+import { PAUSES, readFile, type FileAsk } from './bytes.ts'
 
 const FILE = { id: 3, generation: 7 }
 const refused = (reason: string) => new ProtocolError('failed', 'no', undefined, undefined, reason)
@@ -12,7 +12,7 @@ const nth = <T>(list: T[], n: number) => list[Math.min(n, list.length - 1)]!
 const broken = () => new Response(new ReadableStream({ start: (c) => c.error(new Error('cut')) }))
 
 /** Reads the file against answers given in turn (the last one repeats): `files.read`'s, then each token's. */
-async function read(answers: (FilesReadResult | Error)[], served: (() => Response | Promise<Response>)[] = [], ended = new AbortController()) {
+async function read(answers: (FilesReadResult | Error)[], served: (() => Response | Promise<Response>)[] = [], ended = new AbortController(), ask?: FileAsk) {
   const calls: unknown[] = []
   const got: string[] = []
   const pauses: number[] = []
@@ -25,7 +25,7 @@ async function read(answers: (FilesReadResult | Error)[], served: (() => Respons
     got.push(String(url))
     return nth(served, got.length - 1)()
   }
-  const result = await readFile(FILE, { call, fetch: fetch as typeof globalThis.fetch, pause: async (ms) => void pauses.push(ms) }, ended.signal)
+  const result = await readFile(FILE, { call, fetch: fetch as typeof globalThis.fetch, pause: async (ms) => void pauses.push(ms) }, ended.signal, ask)
   return { result, calls, got, pauses }
 }
 
@@ -59,6 +59,15 @@ describe('reading a file', () => {
     expect(r.result).toEqual({ kind: 'other', is })
     expect(r.calls[1]).toEqual({ file: 3, generation: 7 })
     expect(r.got).toEqual([])
+  })
+
+  it('bytes come as they are, and what it is without any', async () => {
+    const raw = new Uint8Array([0xef, 0xbb, 0xbf, 0, 255])
+    const b = await read([text(1, 5)], [() => new Response(raw)], undefined, 'bytes')
+    expect(b.calls).toEqual([{ file: 3, generation: 7, form: 'bytes' }])
+    expect(b.result.kind === 'bytes' && new Uint8Array(b.result.bytes)).toEqual(raw)
+    const facts = await read([{ size: 9, revision: 'r' }], [], undefined, 'facts')
+    expect([facts.result, facts.calls, facts.got]).toEqual([{ kind: 'facts', is: { size: 9, revision: 'r' } }, [{ file: 3, generation: 7 }], []])
   })
 
   it('a file that is gone, a pane that shows another file, and any other refusal', async () => {

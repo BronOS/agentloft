@@ -15,6 +15,7 @@ import type {
   BackendState,
   BlobPutOptions,
   Chord,
+  OpenFile,
   PageFrom,
   RequestOptions,
   SendToAgentOptions,
@@ -96,6 +97,8 @@ interface Init {
   readonly keys: Keys
   readonly backend: BackendState
   readonly blob: string
+  /** The file of a view with the host `file`. */
+  readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean }
 }
 
 interface Keys {
@@ -112,9 +115,11 @@ type Outgoing =
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
+  /** Asks the window for the view's file; answered by a `read` with the same id. */
+  | { t: 'read'; id: number; form: 'text' | 'bytes' }
   /**
-   * An act past its deadline: the window drops it (closes a Send to agent popover still open), so it never goes
-   * through after.
+   * An act past its deadline, or a read nobody waits for: the window drops it (closes a Send to agent popover still
+   * open), so it never goes through after.
    */
   | { t: 'cancel'; id: number }
 
@@ -194,6 +199,7 @@ export function createView(env: Env): View {
   let theme: ViewTheme | undefined
   let keys: Keys = { app: [], declared: [] }
   let backend: BackendState = 'up'
+  let line: number | undefined
   let wentDown = false
   let nextId = 1
   let sentHeight = 0
@@ -203,6 +209,7 @@ export function createView(env: Env): View {
   // Effects and posts, both answered by `done` with their id (one counter for every id the page gives).
   const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
   const posts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
+  const reads = new Map<number, { resolve: (v: string | Uint8Array) => void; reject: (e: AgentloftError) => void }>()
   const messages = new Listeners<[Json]>()
   const resizes = new Listeners<[ViewSize]>()
   const themes = new Listeners<[ViewTheme]>()
@@ -210,6 +217,7 @@ export function createView(env: Env): View {
   const reconnects = new Listeners<[]>()
   const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
   const escapes = new Listeners<[]>()
+  const lines = new Listeners<[number]>()
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
 
@@ -259,6 +267,7 @@ export function createView(env: Env): View {
         theme = i.theme
         keys = i.keys
         backend = i.backend
+        line = i.file?.line
         if (env.root !== null) apply(env.root, i.theme)
         for (const q of queue.drain()) send(q)
         if (i.host === 'settings') env.watchContentHeight(reportHeight)
@@ -320,6 +329,20 @@ export function createView(env: Env): View {
       }
       case 'esc': {
         send({ t: 'esc', handled: escape() })
+        return
+      }
+      case 'file': {
+        if (typeof m['line'] !== 'number') return
+        line = m['line']
+        lines.emit(line)
+        return
+      }
+      case 'read': {
+        const pending = typeof m['id'] === 'number' ? reads.get(m['id']) : undefined
+        if (pending === undefined) return
+        if (typeof m['text'] === 'string') pending.resolve(m['text'])
+        else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m['bytes']))
+        else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
         return
       }
       case 'done': {
@@ -433,9 +456,22 @@ export function createView(env: Env): View {
     if (init !== null && backend === 'down') {
       return Promise.reject(new AgentloftError('unavailable', 'the plugin is not running; try again when it is back', { reason: 'backendDown' }))
     }
+    return pend(table, what, ms, options?.signal, (id) => wrap(JSON.parse(text) as Json, id), bytes)
+  }
+
+  /** Sends one message and waits for its answer in `table`, its deadline or its signal. */
+  function pend<T>(
+    table: Map<number, { resolve: (v: T) => void; reject: (e: AgentloftError) => void }>,
+    what: string,
+    ms: number,
+    signal: AbortSignal | undefined,
+    message: (id: number) => Outgoing,
+    bytes: number,
+    /** Told when the page stops waiting. */
+    dropped: (id: number) => void = () => {},
+  ): Promise<T> {
     const id = nextId++
     return new Promise<T>((resolve, reject) => {
-      const signal = options?.signal
       const end = () => {
         table.delete(id)
         clearTimeout(timer)
@@ -443,10 +479,12 @@ export function createView(env: Env): View {
       }
       const abort = () => {
         end()
+        dropped(id)
         reject(new AgentloftError('cancelled', `${what} was aborted`))
       }
       const timer = setTimeout(() => {
         end()
+        dropped(id)
         reject(new AgentloftError('timeout', `${what} had no answer in ${ms} ms`))
       }, ms)
       if (signal?.aborted) return abort()
@@ -461,11 +499,37 @@ export function createView(env: Env): View {
           reject(e)
         },
       })
-      out(wrap(JSON.parse(text) as Json, id), bytes).catch((e: unknown) => {
+      out(message(id), bytes).catch((e: unknown) => {
         end()
         reject(e)
       })
     })
+  }
+
+  /** The window reads the file: the backend's state has no say in it. */
+  const read = <T extends string | Uint8Array>(form: 'text' | 'bytes', options: RequestOptions | undefined): Promise<T> => {
+    let ms: number
+    try {
+      ms = deadline(options)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+    const drop = (id: number) => void out({ t: 'cancel', id }, 0).catch(() => {})
+    return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: 'read', id, form }), 0, drop) as Promise<T>
+  }
+  const file: OpenFile = {
+    get name() {
+      return init!.file!.name
+    },
+    get line() {
+      return line
+    },
+    get readOnly() {
+      return init!.file!.readOnly
+    },
+    text: (options) => read<string>('text', options),
+    bytes: (options) => read<Uint8Array>('bytes', options),
+    onLine: (h) => lines.add(h),
   }
 
   const view: View = {
@@ -487,6 +551,9 @@ export function createView(env: Env): View {
     },
     get backend() {
       return backend
+    },
+    get file() {
+      return need(init ?? undefined, 'file').file === undefined ? undefined : file
     },
     post(message, options) {
       return waitFor(posts, 'view.post', message, options, (data, id) => ({ t: 'msg', data, post: id })).then(() => {})

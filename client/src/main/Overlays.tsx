@@ -33,8 +33,10 @@ import { act, EMPTY, fileOfId, hide, onLayout, overlayId, placementOf, pressEntr
 import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
 import { pageName, type Pages } from '../browser/names.ts'
 import { roomName, type Rooms } from '../rooms/names.ts'
-import { FilePane, focusFile } from '../files/FilePane.tsx'
+import { FilePane } from '../files/FilePane.tsx'
+import { focusFile } from '../files/keys.ts'
 import { fileName, type Files } from '../files/names.ts'
+import { viewsOfFiles } from '../files/views.ts'
 import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
@@ -397,7 +399,14 @@ export function Overlays(): ReactNode {
   const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null || topRoom !== null || topFile !== null)
   /** The pages of the views in the stack, for Esc from core's own chrome. */
   const handles = useRef(new Map<number, FrameHandle>())
-  const overlayViews = useMemo(() => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : [])), [layout.overlays])
+  const overlayViews = useMemo(
+    () => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : 'file' in o ? viewsOfFiles([o.file], files, views) : [])),
+    [layout.overlays, files, views],
+  )
+  const closeFile = (file: number) => {
+    if (stack.top !== null) state.closing.add(stack.top)
+    w.actions.closeFile(file)
+  }
 
   const overlayPages = useMemo(() => layout.overlays.flatMap(pagesOf), [layout.overlays])
 
@@ -449,11 +458,12 @@ export function Overlays(): ReactNode {
           w.actions.hideRoom(topRoom)
           return
         }
-        // The same over a file: no program of it hears Esc.
+        // The same over a file, after its plugin's page, if one shows it: core's own text has no use for Esc.
         if (e.key === 'Escape' && topFile !== null && (e.target as Element).closest('dialog, [popover]') === e.currentTarget) {
           e.preventDefault()
-          if (stack.top !== null) state.closing.add(stack.top)
-          w.actions.closeFile(topFile)
+          const page = handles.current.get(viewsOfFiles([topFile], files, views)[0] ?? -1)
+          if (!page) closeFile(topFile)
+          else void page.escape().then((used) => !used && closeFile(topFile))
           return
         }
         if (e.target !== e.currentTarget) return
@@ -599,7 +609,11 @@ export function Overlays(): ReactNode {
         under={UNDER_CORE_DIALOGS}
         className="ovl-layer"
         // An Esc the page did not use, with the keys in the page: the view closes, as on core's chrome.
-        onEscape={(p) => w.actions.closeView(p)}
+        onEscape={(p) => {
+          const file = views.get(p)?.file?.file
+          if (file === undefined) w.actions.closeView(p)
+          else closeFile(file)
+        }}
         handle={(p, h) => {
           if (h) handles.current.set(p, h)
           else handles.current.delete(p)

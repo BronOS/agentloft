@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agentloft_protocol::{
-    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostReadyResult, HostStatus,
+    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, FileInfo, HoldId, HostReadyResult, HostStatus,
     HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId,
     ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
     WireError, reason,
@@ -539,6 +539,13 @@ pub trait Views: Send + Sync {
     fn settings_view(&self, _plugin: &PluginId, _project: Option<&ProjectId>) -> Option<PlacementId> {
         None
     }
+    /// The view of a file's opener in its pane, placed there once for the pane's generation; refused while the plugin
+    /// cannot show it (off, gone, or without that opener), and for core's own card.
+    fn file_view(&self, _file: &FileInfo) -> Result<PlacementId, WireError> {
+        Err(not_built())
+    }
+    /// A file's pane closed or shows another file: the views of what it showed close.
+    fn files_changed(&self) {}
     /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
     /// caller's check, at each request.
     fn holder(&self, _ticket: &str) -> Option<(crate::access::Identity, PluginId)> {

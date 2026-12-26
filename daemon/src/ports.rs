@@ -697,10 +697,28 @@ pub struct PlacementRecord {
     pub badge: Option<String>,
     /// A plugin's standing settings placement (S77): memory only, no row and no leaf, owner-only.
     pub settings: bool,
+    /// The file's pane it is in: memory only as well, owner-only, and nobody's once that pane shows another file.
+    pub file: Option<InFile>,
     /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
     pub overlay: Option<agentloft_protocol::OverlayData>,
     /// Where the view's notes go by default, as its backend set it (checked then); the owner's only.
     pub send_to: Option<agentloft_protocol::SendTo>,
+}
+
+impl PlacementRecord {
+    /// Whether it has a row in the store and a leaf of its own in the layout.
+    pub fn kept(&self) -> bool {
+        !self.settings && self.file.is_none()
+    }
+}
+
+/// A file's pane at one generation, and the plugin's opener that shows it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InFile {
+    pub file: FileId,
+    pub generation: u32,
+    /// The opener's id in the manifest.
+    pub opener: String,
 }
 
 /// A new placement in a project's layout.
@@ -755,6 +773,11 @@ pub trait Placements: Send + Sync {
         project: Option<&ProjectId>,
         view: &str,
     ) -> Result<PlacementId, DomainError>;
+    /// The placement of a file's view in its pane, minted once for each generation, and whether it is new. Refused when
+    /// the pane is no longer at that generation.
+    fn file_placement(&self, plugin: &PluginId, view: &str, at: InFile) -> Result<(PlacementId, bool), DomainError>;
+    /// Takes away the placements of files whose pane is closed or shows another file by now.
+    fn take_stale_files(&self) -> Vec<PlacementRecord>;
     /// The plugin is gone: its settings placements go.
     fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
     fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError>;

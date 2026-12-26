@@ -28,4 +28,4 @@ export interface BlobRef {
  * Where a view is shown.
  * @open
  */
-export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings'
+export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file'
