@@ -41,10 +41,10 @@ describe('a plugin view’s tab', () => {
   const v = { placement: 6, plugin: 'dev.x.review', pluginName: 'Reviewer', view: 'review', place: 'tab', title: 'Review', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
   const views = new Map([[6, v]])
   it('is named by its title, else its plugin, and is one tab', () => {
-    expect(itemName({ kind: 'view', placement: 6 }, new Map(), views, new Map(), new Map())).toBe('Review')
-    expect(itemName({ kind: 'view', placement: 6 }, new Map(), new Map([[6, { ...v, title: '' }]]), new Map(), new Map())).toBe('Reviewer')
-    expect(itemName({ kind: 'view', placement: 9 }, new Map(), views, new Map(), new Map())).toBe('View 9')
-    expect(rowItem({ kind: 'view', placement: 6 }, { tabs: new Map(), views, pages: new Map(), rooms: new Map(), view: { selected: null, shown: {}, focused: null } })).toEqual({ key: 'v6', kind: 'view', text: 'Review', count: 1, needs: [] })
+    expect(itemName({ kind: 'view', placement: 6 }, new Map(), views, new Map(), new Map(), new Map())).toBe('Review')
+    expect(itemName({ kind: 'view', placement: 6 }, new Map(), new Map([[6, { ...v, title: '' }]]), new Map(), new Map(), new Map())).toBe('Reviewer')
+    expect(itemName({ kind: 'view', placement: 9 }, new Map(), views, new Map(), new Map(), new Map())).toBe('View 9')
+    expect(rowItem({ kind: 'view', placement: 6 }, { tabs: new Map(), views, pages: new Map(), rooms: new Map(), files: new Map(), view: { selected: null, shown: {}, focused: null } })).toEqual({ key: 'v6', kind: 'view', text: 'Review', count: 1, needs: [] })
   })
 
   it('a terminal closed beside a view in a split gives way to the view', () => {
@@ -78,5 +78,15 @@ describe('a tab’s status', () => {
     expect(needsYou(tab(1, 'zsh'))).toBe(false)
     expect(needsYou(tab(1, 'webhooks', { kind: 'agent', agent: agent({ status: 'needsYou' }) }))).toBe(true)
     expect(needsYou(tab(1, 'webhooks', { kind: 'agent', agent: agent({ status: 'waiting' }) }))).toBe(false)
+  })
+})
+
+describe('an open file’s tab', () => {
+  it('is named by its file; the next tab takes its place', () => {
+    const files = new Map([[5, { id: 5, project: 'p1', path: 'src/a.ts', opener: { kind: 'card' as const }, preview: false, generation: 1 }]])
+    expect(itemName({ kind: 'file', file: 5 }, new Map(), new Map(), new Map(), new Map(), files)).toBe('a.ts')
+    const l = layoutOf(pane(1), { kind: 'file', file: 5 }, { kind: 'file', file: 6 })
+    expect(successorOf(l, { file: 5 }, {})).toEqual({ file: 6 })
+    expect(successorOf(l, { file: 6 }, {})).toEqual({ file: 5 })
   })
 })

@@ -14,6 +14,9 @@ at compile time, so a client always matches its daemon.
 - `src/browser/` is the Browser: `PageFrame.tsx` is a page and its controls, `WebFrame.tsx` a browser's frame for it
   (inside the daemon's `/page-frame`), `WebView.tsx` the desktop app's `<webview>`, `PageHost.tsx` the places a page is
   drawn over. Pages and plugin views are drawn by the same layer (`plugins/FrameLayer.tsx`), each kind its own.
+- `src/files/` is a project's open file: `FilePane.tsx` the pane, `FileBar.tsx` core's bar over it, `bytes.ts` the reading
+  (a token once, asked for anew when the file changed on the way), `PlainText.tsx` the text until a plugin's view shows
+  it, `news.ts` the "new" mark on tabs an agent opened out of sight.
 - `src/main/` is the main window. A panel shows up to three things at once, each from its icon on the panel's strip (ADR
   0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's
   storage beside the sizes, `sizes.ts`; which panel holds what, and in which order, is the daemon's layout),

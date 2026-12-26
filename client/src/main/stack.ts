@@ -22,6 +22,9 @@ export const pageOfId = (id: OverlayId): number | null => (id > PAGES && id < RO
 /** The room of a room's overlay id; null for any other. */
 export const roomOfId = (id: OverlayId): number | null => (id > ROOMS && id < FILES ? id - ROOMS : null)
 
+/** The file of a file's overlay id; null for any other. */
+export const fileOfId = (id: OverlayId): number | null => (id > FILES ? id - FILES : null)
+
 /** The placement of a view's overlay id; null for any other. */
 export const placementOf = (id: OverlayId): number | null => (id < 0 ? -id : null)
 

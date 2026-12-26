@@ -22,6 +22,8 @@ import { tabId, useViewState } from './TabRow.tsx'
 import { isLone, itemName, label, viewName } from './tabs.ts'
 import { focusWebPage, PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
+import { FilePane, fileWithKeys, focusFile } from '../files/FilePane.tsx'
+import { fileName } from '../files/names.ts'
 import { roomName } from '../rooms/names.ts'
 import { focusRoom, RoomHeader, RoomPane, roomWithKeys } from '../rooms/RoomPane.tsx'
 import { IsoChip } from '../agents/IsoMark.tsx'
@@ -60,6 +62,13 @@ export function goToRoom(w: Pick<Win, 'project'>, room: number): void {
   focusRoom(room)
 }
 
+/** Shows an open file of the tab row as a person's pick, with the keys in it. */
+export function goToFile(w: Pick<Win, 'project' | 'guest'>, file: number): void {
+  if (!w.project) return
+  navigate(w.guest ? { page: 'guest', file } : { page: 'main', project: w.project.id, file })
+  focusFile(file)
+}
+
 /** The page of the Browser that holds the keys now: in it, or in its controls. */
 function pageWithKeys(): number | null {
   const p = document.activeElement?.closest<HTMLElement>('.vframe[data-page]')?.dataset.page
@@ -91,6 +100,8 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     if (p !== null && topOfPage(w.layout, p)) return { page: p }
     const r = roomWithKeys()
     if (r !== null && topOfRoom(w.layout, r)) return { room: r }
+    const f = fileWithKeys()
+    if (f !== null && topOfFile(w.layout, f)) return { file: f }
     return focused()
   }
   const move = (side: Side) => () => {
@@ -106,7 +117,7 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     else if ('view' in next) goToView(w, next.view)
     else if ('page' in next) goToPage(w, next.page)
     else if ('room' in next) goToRoom(w, next.room)
-    else w.view.showFile(next.file)
+    else goToFile(w, next.file)
   }
   if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
   return {
@@ -128,7 +139,7 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
@@ -166,6 +177,8 @@ export function Centre() {
         ? pageName(pages.get(drawn.page), drawn.page)
       : drawn?.kind === 'room'
         ? roomName(rooms.get(drawn.room))
+      : drawn?.kind === 'file'
+        ? fileName(files.get(drawn.file))
       : focusedTab && top && panes(top).includes(focusedTab.terminal)
         ? label(focusedTab)
         : 'Terminal'
@@ -214,7 +227,9 @@ export function Centre() {
             <PageHost page={drawn.page} />
           ) : drawn.kind === 'room' ? (
             <RoomPane key={drawn.room} room={drawn.room} />
-          ) : drawn.kind === 'file' ? null : (
+          ) : drawn.kind === 'file' ? (
+            <FilePane key={drawn.file} file={drawn.file} />
+          ) : (
             <SplitView
               split={drawn}
               sizes={sizes}
@@ -264,9 +279,9 @@ function SplitView(p: {
     for (const [k, c] of split.children.entries()) if (k !== i && k !== i + 1) sizes.set(`${split.id}/${key(c)}`, parts[k]!)
     bump()
   }
-  const { tabs, views, pages, rooms } = useWin()
+  const { tabs, views, pages, rooms, files } = useWin()
   const name = (i: Item) =>
-    i.kind === 'split' ? 'the split' : i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : itemName(i, tabs, views, pages, rooms)
+    i.kind === 'split' ? 'the split' : i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : itemName(i, tabs, views, pages, rooms, files)
   return (
     <div className="split" data-axis={split.axis}>
       {split.children.map((c, i) => (
@@ -292,7 +307,9 @@ function SplitView(p: {
                 <RoomHeader room={c.room} />
                 <RoomPane room={c.room} titled={false} />
               </div>
-            ) : c.kind === 'file' ? null : (
+            ) : c.kind === 'file' ? (
+              <FilePane key={c.file} file={c.file} held="cell" />
+            ) : (
               <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
             )}
           </div>

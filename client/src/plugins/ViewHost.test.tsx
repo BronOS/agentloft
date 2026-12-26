@@ -67,6 +67,8 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
     views: new Map(opts.views.map((v) => [v.placement, v])),
     pages: new Map(),
     rooms: new Map(),
+    files: new Map(),
+    news: new Set(),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {} },
     guest: opts.guest ?? false,
     panels: NO_PANEL_STATE,

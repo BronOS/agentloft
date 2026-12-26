@@ -1,0 +1,83 @@
+// A file's content on its way to a pane (ADR 0058): `files.read` says what the file is and gives a token, `GET /d/<token>`
+// the bytes, once. The answer breaks off, or is empty, when the file changed on the way or the token came too late: then
+// it is asked for anew, a few times and no more.
+
+import { ProtocolError } from '@agentloft/sdk/client.ts'
+import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
+import type { Call } from '../main/actions.ts'
+
+/** What became of reading a file. */
+export type FileRead =
+  | { kind: 'text'; text: string; is: FilesReadResult }
+  /** Not text: only what it is. */
+  | { kind: 'other'; is: FilesReadResult }
+  | { kind: 'gone' }
+  /** It changed each time it was read. */
+  | { kind: 'restless' }
+  /** The pane shows another file by now, or nobody waits for this one any more. */
+  | { kind: 'stale' }
+  | { kind: 'failed'; error: unknown }
+
+/** The waits before each new try, in ms: with the first one, four tries. */
+export const PAUSES = [150, 400, 1000] as const
+/** The longest one wait the daemon asks for is followed. */
+const LONGEST_MS = 3000
+
+export interface ReadDeps {
+  call: Call
+  fetch?: typeof globalThis.fetch
+  pause?: (ms: number) => Promise<void>
+}
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+const reasonOf = (e: unknown) => (e instanceof ProtocolError ? e.reason : undefined)
+
+/** The bytes a token stands for; null when they did not come whole. The token goes nowhere else: not into an error. */
+async function take(get: typeof globalThis.fetch, bytes: { token: string; length: number }, signal: AbortSignal): Promise<ArrayBuffer | null> {
+  try {
+    const answer = await get(`/d/${bytes.token}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal })
+    if (answer.status !== 200) return null
+    const got = await answer.arrayBuffer()
+    return got.byteLength === bytes.length ? got : null
+  } catch {
+    return null
+  }
+}
+
+/** Reads the file a pane shows now, as text when it is text. */
+export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: ReadDeps, signal: AbortSignal): Promise<FileRead> {
+  const get = d.fetch ?? ((...a: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...a))
+  const pause = d.pause ?? sleep
+  const at = { file: file.id, generation: file.generation }
+  for (let n = 0; ; n++) {
+    let wait: number | undefined = PAUSES[n]
+    try {
+      const is = await d.call('files.read', { ...at, form: 'text' })
+      if (signal.aborted) return { kind: 'stale' }
+      const got = is.bytes ? await take(get, is.bytes, signal) : null
+      // Text in another encoding is most often this one, and it has a letter for every byte. The mark at a text's start is
+      // no part of what is shown.
+      if (got) return { kind: 'text', text: new TextDecoder(is.text?.utf8 === false ? 'windows-1252' : 'utf-8').decode(got), is }
+    } catch (error) {
+      if (signal.aborted) return { kind: 'stale' }
+      const why = reasonOf(error)
+      if (why === 'changed') return { kind: 'stale' }
+      if (why === 'notFound' || why === 'notDir') return { kind: 'gone' }
+      if (why === 'notText') {
+        try {
+          return { kind: 'other', is: await d.call('files.read', at) }
+        } catch (e) {
+          // Gone or changed between the two: the next try says which.
+          if (wait === undefined) return { kind: 'failed', error: e }
+        }
+      } else if (error instanceof ProtocolError && error.code === 'limited') {
+        if (wait === undefined) return { kind: 'failed', error }
+        wait = Math.min(LONGEST_MS, Math.max(wait, error.retryMs ?? 0))
+      } else if (why !== 'stale') return { kind: 'failed', error }
+    }
+    if (signal.aborted) return { kind: 'stale' }
+    if (wait === undefined) return { kind: 'restless' }
+    await pause(wait)
+    if (signal.aborted) return { kind: 'stale' }
+  }
+}

@@ -5,6 +5,7 @@ import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
+  FilePlace,
   Item,
   Launch,
   Layout,
@@ -56,6 +57,12 @@ export interface Actions {
   openPage(side?: Zone): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
+  /** Moves an open file to a tab of its own or an overlay; it is kept then. */
+  placeFile(file: number, place: FilePlace): Promise<void>
+  /** Keeps the preview: the next file looked at does not take its place. */
+  keepFile(file: number): void
+  /** Closes a file's pane; the file itself stays. */
+  closeFile(file: number): void
   /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
   showRoom(room: number, place?: PagePlace): Promise<void>
   /** Hides a room's pane; the room goes on, and a notice says where to find it. */
@@ -100,6 +107,8 @@ export interface ActionDeps {
   openedPage(page: number): void
   /** A room shown or moved here: shown where it is, with the keys. */
   openedRoom(room: number): void
+  /** The same for a file. */
+  openedFile(file: number): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
@@ -248,6 +257,9 @@ export function downNotice(status: Status, guest: boolean): { title: string; tex
  * end then reads as closed here. A close that asks and is cancelled never gets here. */
 export const closesSent = new Set<number>()
 
+/** Open files this page sent a close for: the tab that takes the place of one gets the keys. */
+export const filesClosing = new Set<number>()
+
 export function createActions(d: ActionDeps): Actions {
   const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
   const layout = () => {
@@ -268,6 +280,12 @@ export function createActions(d: ActionDeps): Actions {
     return t !== undefined && mayRunUnseen(t) && askValue(p, d.model().settings) === 'whenRunning'
   }
   const looking = new Set<number>()
+
+  /** An open file as this window draws it now: what is meant for it is refused once its pane shows another. */
+  const pane = (file: number) => {
+    const f = d.model().files[file]
+    return f ? { file, generation: f.generation } : null
+  }
 
   /** A shell for the empty bottom panel is on its way. */
   let starting = false
@@ -401,6 +419,23 @@ export function createActions(d: ActionDeps): Actions {
     },
     closePage(page) {
       d.call('browser.close', { page }).catch(fail('The page was not closed.'))
+    },
+    async placeFile(file, place) {
+      const at = pane(file)
+      if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
+    },
+    keepFile(file) {
+      const at = pane(file)
+      if (at) d.call('files.keep', at).catch(fail('The tab was not kept.'))
+    },
+    closeFile(file) {
+      const at = pane(file)
+      if (!at) return
+      filesClosing.add(file)
+      d.call('files.close', at).catch((e: unknown) => {
+        filesClosing.delete(file)
+        fail('The file was not closed.')(e)
+      })
     },
     async showRoom(room, place) {
       await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))

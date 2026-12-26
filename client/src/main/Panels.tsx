@@ -14,6 +14,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { PageHost } from '../browser/PageHost.tsx'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { FilePane } from '../files/FilePane.tsx'
 import { where } from '../keys.ts'
 import { onFramePress } from '../plugins/frameFocus.ts'
 import { ViewHeader, ViewPlace } from '../plugins/ViewHost.tsx'
@@ -445,6 +446,8 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
           </>
         ) : typeof leaf === 'object' && 'page' in leaf ? (
           <PageHost page={leaf.page} />
+        ) : typeof leaf === 'object' && 'file' in leaf ? (
+          <FilePane key={leaf.file} file={leaf.file} />
         ) : null}
       </div>
     </div>

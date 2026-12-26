@@ -1,5 +1,5 @@
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
-import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView } from '@agentloft/sdk/view.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
@@ -41,7 +41,7 @@ const group = (id: string, ...ts: number[]) => ({ kind: 'group' as const, id, me
 const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })
 
 /** A window over a layout that a test changes, with a real view; nothing it does reaches a daemon. */
-function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; actions?: Partial<Actions> } = {}) {
+function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; files?: FileInfo[]; news?: string[]; actions?: Partial<Actions> } = {}) {
   let layout = start
   const listeners = new Set<() => void>()
   const view = createView({ layout: () => layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: o.start ?? null, moved: () => {} })
@@ -51,6 +51,8 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
     views: new Map((o.views ?? []).map((v) => [v.placement, v])),
     pages: new Map(), rooms: new Map(),
+    files: new Map((o.files ?? []).map((f) => [f.id, f])),
+    news: new Set(o.news),
     view,
     guest: o.guest ?? false,
     panels: NO_PANEL_STATE,
@@ -210,5 +212,33 @@ describe('the project dropdown', () => {
     cleanup()
     await openDropdown(null)
     expect(screen.getByRole('menuitemradio', { name: /tidepool/ }).textContent).not.toMatch(/window/i)
+  })
+})
+
+const file = (id: number, over: Partial<FileInfo> = {}): FileInfo => ({ id, project: 'p1', path: `src/${'abc'[id - 1]}.ts`, opener: { kind: 'card' }, preview: false, generation: 1, ...over })
+const fileAt = (id: number) => ({ kind: 'file' as const, file: id })
+
+describe('a file’s tab', () => {
+  it('a preview says so, and a double click keeps it; a kept one does nothing', () => {
+    const kept: number[] = []
+    const w = window(layoutOf(fileAt(1), fileAt(2)), [], { files: [file(1, { preview: true }), file(2)], actions: { keepFile: (f) => void kept.push(f) } })
+    renderInApp(w.wrap(<TabRow />), { projects })
+    const preview = screen.getByRole('tab', { name: 'a.ts' })
+    expect(preview.classList.contains('preview')).toBe(true)
+    expect(preview.title).toContain('src/a.ts')
+    expect(preview.getAttribute('aria-description')).toContain('preview')
+    fireEvent.doubleClick(screen.getByRole('tab', { name: 'b.ts' }))
+    fireEvent.doubleClick(preview)
+    expect(kept).toEqual([1])
+  })
+
+  it('one an agent opened is marked, in a group too, and says who opened it', () => {
+    const agent = tab(4, 'lead')
+    const w = window(layoutOf(pane(4), fileAt(1), { kind: 'group', id: 'g', members: [fileAt(2), fileAt(3)] }), [agent], { start: 4, files: [file(1, { openedBy: 4 }), file(2), file(3)], news: ['f1', 'f3'] })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs: [agent] })
+    expect(screen.getByRole('tab', { name: /a\.ts/ }).textContent).toContain('new')
+    expect(screen.getByRole('tab', { name: /a\.ts/ }).title).toContain('Opened by lead')
+    expect(screen.getByRole('tab', { name: /b\.ts/ }).textContent).toContain('new')
+    expect(screen.getByRole('tab', { name: /lead/ }).getAttribute('aria-selected')).toBe('true')
   })
 })

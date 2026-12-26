@@ -8,8 +8,11 @@ import type { CommandHandlers } from '@agentloft/sdk/commands.ts'
 import type { Leaf, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
-import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom } from '@agentloft/sdk/layout.ts'
+import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom, filesOf, topOfFile } from '@agentloft/sdk/layout.ts'
 import { focusRoom } from '../rooms/RoomPane.tsx'
+import { focusFile } from '../files/FilePane.tsx'
+import { fileName } from '../files/names.ts'
+import { cameSince, drawnIn, nextNews, NO_NEWS, placesOf, type Places } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
@@ -27,7 +30,7 @@ import { useAgents } from './agents.ts'
 import { firstReady } from '../agents/menuAgents.ts'
 import { readiness } from '../agents/readiness.ts'
 import type { SendKind } from '../agents/SendPanel.tsx'
-import { createActions, openOwn, projectWindow, type ActionDeps, type Actions } from './actions.ts'
+import { createActions, filesClosing, openOwn, projectWindow, type ActionDeps, type Actions } from './actions.ts'
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
@@ -42,6 +45,7 @@ import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from '.
 import { listsOf, sideOf } from './shown.ts'
 import { loadRestore, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
+import { useViewState } from './TabRow.tsx'
 import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
@@ -77,12 +81,12 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number; room?: number } }) {
+export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number; room?: number; file?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   const agents = useAgents()
   // A guest sees the one project shared with it, whether or not the host has it open.
-  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view, route.web) : selection(model, route)
+  const { project, tab } = guest ? guestSelection(model, route.terminal, route.view, route.web, route.file) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
   const [fresh, setFresh] = useState<number | null>(null)
@@ -111,6 +115,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   /** Shows a page's tab of the Browser. */
   const goPage = (p: string, web: number) => navigate(guest ? { page: 'guest', web } : { page: 'main', project: p, web })
 
+  /** Shows an open file's tab. */
+  const goFile = (p: string, file: number) => navigate(guest ? { page: 'guest', file } : { page: 'main', project: p, file })
+
   /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
@@ -127,7 +134,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     } else if ('view' in leaf) goView(projectId, leaf.view)
     else if ('page' in leaf) goPage(projectId, leaf.page)
     else if ('room' in leaf) navigate({ page: 'main', project: projectId, room: leaf.room })
-    else viewNow.current?.showFile(leaf.file)
+    else {
+      goFile(projectId, leaf.file)
+      focusFile(leaf.file)
+    }
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -197,11 +207,25 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     waitingRoom.current = null
     if (topOfRoom(l, room) || side) focusRoom(room)
   }
+  /** As `waitingPage`, for an open file. */
+  const waitingFile = useRef<number | null>(null)
+  const filePlaced = (l: Layout) => {
+    const file = waitingFile.current
+    const p = now.current.project
+    if (file === null || !p) return
+    const side = [...l.left, ...l.bottom, ...l.right].some((d) => filesOf(d).includes(file))
+    if (topOfFile(l, file)) now.current.pick(p.id, { file })
+    else if (side) panelStore.current?.show(`f${file}`)
+    else if (!l.overlays.some((o) => filesOf(o).includes(file))) return
+    waitingFile.current = null
+    if (side) focusFile(file)
+  }
   // Every drawing: cheap, and a no-op once the terminal or the page is placed.
   useEffect(() => {
     placedNow(layout)
     pagePlaced(layout)
     roomPlaced(layout)
+    filePlaced(layout)
   })
 
   // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, and so
@@ -252,6 +276,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     openedRoom: (room) => {
       waitingRoom.current = room
       roomPlaced(seen.current.now)
+    },
+    openedFile: (file) => {
+      waitingFile.current = file
+      filePlaced(seen.current.now)
     },
     closed: (terminal, next) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
@@ -334,12 +362,33 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const routeView = tab ? undefined : route.view
   const routePage = tab ? undefined : route.web
   const routeRoom = tab ? undefined : route.room
+  const routeFile = tab ? undefined : route.file
   useEffect(() => {
     if (tab) viewed.view.show(tab.terminal)
     else if (routePage !== undefined) viewed.view.showPage(routePage)
     else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
+    else if (routeFile !== undefined) viewed.view.showFile(routeFile)
     else if (routeView !== undefined) viewed.view.showView(routeView)
-  }, [viewed, tab, routeView, routePage, routeRoom])
+  }, [viewed, tab, routeView, routePage, routeRoom, routeFile])
+
+  // The file on show left the tab row (closed here or elsewhere, moved out of it): the next tab takes its place, as a
+  // terminal's does, with the keys only when this window's person closed it.
+  const fileBefore = useRef({ project: projectId, file: route.file, layout })
+  useEffect(() => {
+    const was = fileBefore.current
+    fileBefore.current = { project: projectId, file: route.file, layout }
+    if (!projectId || was.project !== projectId || was.file === undefined || was.file !== route.file) return
+    if (!topOfFile(was.layout, was.file) || topOfFile(layout, was.file)) return
+    const here = filesClosing.delete(was.file)
+    const next = successorOf(was.layout, { file: was.file }, viewed.view.shown)
+    if (next === null) return go(projectId)
+    if (here) return now.current.pick(projectId, next)
+    if (typeof next === 'number') go(projectId, next)
+    else if ('view' in next) goView(projectId, next.view)
+    else if ('page' in next) goPage(projectId, next.page)
+    else if ('file' in next) goFile(projectId, next.file)
+    else navigate({ page: 'main', project: projectId, room: next.room })
+  })
 
 
   const handlers = useRef<CommandHandlers>(NONE)
@@ -370,9 +419,11 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     return () => removeEventListener('keydown', onKey, { capture: true })
   })
 
+  const openFile = tab || route.file === undefined ? undefined : model.files[route.file]
+  const shownName = tab?.title ?? (openFile ? fileName(openFile) : undefined)
   useEffect(() => {
-    document.title = project ? `${tab ? `${tab.title} — ` : ''}${project.name}${guest ? ' (guest)' : ''} — agentloft` : 'agentloft'
-  }, [project, tab, guest])
+    document.title = project ? `${shownName ? `${shownName} — ` : ''}${project.name}${guest ? ' (guest)' : ''} — agentloft` : 'agentloft'
+  }, [project, shownName, guest])
 
   const byId = useMemo(() => new Map(tabs.map((t) => [t.terminal, t])), [tabs])
   // What the panels show: this window's own, over the layout as it is now.
@@ -409,6 +460,24 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   )
   const pages = useMemo(() => new Map(Object.values(model.pages).flatMap((p) => (p.project === projectId ? [[p.id, p] as const] : []))), [model.pages, projectId])
   const rooms = useMemo(() => new Map(Object.values(model.rooms).flatMap((r) => (r.project === projectId ? [[r.id, r] as const] : []))), [model.rooms, projectId])
+  const files = useMemo(() => new Map(Object.values(model.files).flatMap((f) => (f.project === projectId ? [[f.id, f] as const] : []))), [model.files, projectId])
+  // What an agent opened out of sight is marked, in the tab row and in the panels; what is on show stays, with the keys.
+  const { selected, shown, focused } = useViewState(viewed.view)
+  const [marks, setMarks] = useState({ project: projectId, keys: NO_NEWS })
+  if (marks.project !== projectId) setMarks({ project: projectId, keys: NO_NEWS })
+  const places = useRef<{ project: string | null; at: Places }>({ project: null, at: new Map() })
+  useEffect(() => {
+    const was = places.current
+    const at = placesOf(files)
+    places.current = { project: projectId, at }
+    if (guest) return
+    const came = was.project === projectId ? cameSince(was.at, at) : []
+    for (const id of came) panelStore.current?.quiet(`f${id}`, { open: false, typing: typingIn })
+    setMarks((m) => {
+      const keys = nextNews(m.keys, came, files, layout, drawnIn(layout, { selected, shown, focused }))
+      return keys === m.keys ? m : { ...m, keys }
+    })
+  }, [files, guest, layout, projectId, selected, shown, focused])
   const win: Win = {
     project,
     layout,
@@ -416,6 +485,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     views,
     pages,
     rooms,
+    files,
+    news: marks.keys,
     view: viewed.view,
     guest,
     panels,

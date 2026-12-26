@@ -4,8 +4,8 @@
 // nothing else: no drop makes a split or a group. A guest only looks: no ✕, no menus, no renaming, no dragging.
 
 import { RoomSign, RoomSigns } from '../rooms/RoomSign.tsx'
-import { keyOf, panes } from '@agentloft/sdk/layout.ts'
-import type { TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
+import { keyOf, leafKey, panes } from '@agentloft/sdk/layout.ts'
+import type { FileInfo, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { useApp, useHere, useWin } from '../context.ts'
@@ -18,7 +18,7 @@ import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
 import { askGroup, itemOf, LeafMark, TabMenu } from './TabMenu.tsx'
 import { commandLine } from './argv.ts'
-import { focusedPane, isLone, leafOf, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
+import { focusedPane, isLone, leafOf, leaves, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
 import { IsoShield } from '../agents/IsoMark.tsx'
 import { openedByWords, TabMarks } from './TabMarks.tsx'
 
@@ -37,13 +37,16 @@ export const tabId = (key: string) => `tab-${key}`
 /** A drag of a tab: from where, and where it would land now (null: nowhere, the drop would do nothing). */
 type Drag = { key: string; pointer: number; x0: number; moving: boolean; spot: number | null }
 
+/** What the italics of a preview's name say. */
+const PREVIEW = 'A preview: the next file you look at takes its place. Double-click it to keep it.'
+
 /** How far the pointer goes before a press becomes a drag. */
 const SLOP = 4
 
 export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo) => boolean; onOverflow?: (over: boolean) => void }) {
   const { model } = useApp()
   const w = useWin()
-  const { project, layout, tabs, views, pages, rooms, guest, actions, view } = w
+  const { news, project, layout, tabs, views, pages, rooms, files, guest, actions, view } = w
   const here = useHere()
   const sel = useViewState(view)
   const [pending] = useState<Pending>(() => createPending())
@@ -167,16 +170,13 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
     if (!next || !project) return
     // The arrows show the tab and keep the keys in the row, to go on along it; Enter or a click gives them.
     const leaf = focusedPane(next, sel)
-    if (typeof leaf === 'object' && 'file' in leaf) view.showFile(leaf.file)
-    else {
-      const at = typeof leaf === 'number' ? { terminal: leaf } : 'view' in leaf ? { view: leaf.view } : 'page' in leaf ? { web: leaf.page } : { room: leaf.room }
-      navigate(guest ? { page: 'guest', ...at } : { page: 'main', project: project.id, ...at })
-    }
+    const at = typeof leaf === 'number' ? { terminal: leaf } : 'view' in leaf ? { view: leaf.view } : 'page' in leaf ? { web: leaf.page } : 'room' in leaf ? { room: leaf.room } : { file: leaf.file }
+    navigate(guest ? { page: 'guest', ...at } : { page: 'main', project: project.id, ...at })
     document.getElementById(tabId(keyOf(next)))?.focus()
   }
 
   const close = (top: Top) =>
-    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : top.kind === 'room' ? actions.closeRoom(top.room) : top.kind === 'file' ? undefined : askGroup({ kind: 'close', node: top.id })
+    top.kind === 'pane' ? actions.close([top.terminal]) : top.kind === 'view' ? actions.closeView(top.placement) : top.kind === 'page' ? actions.closePage(top.page) : top.kind === 'room' ? actions.closeRoom(top.room) : top.kind === 'file' ? actions.closeFile(top.file) : askGroup({ kind: 'close', node: top.id })
   const menuTop = menu ? (byKey.get(menu.key) ?? null) : null
 
   return (
@@ -193,10 +193,12 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
         }}
       >
         {order.map((top, i) => {
-          const r = rowItem(top, { tabs, views, pages, rooms, view: sel }, needs)
+          const r = rowItem(top, { tabs, views, pages, rooms, files, view: sel }, needs)
           const key = r.key
           const selected = sel.selected === key
           const lone = top.kind === 'pane' ? tabs.get(top.terminal) : undefined
+          const file = top.kind === 'file' ? files.get(top.file) : undefined
+          const isNew = leaves(top).some((l) => news.has(leafKey(l)))
           const marker =
             drag?.moving && drag.spot !== null ? (drag.spot === i ? ' drop-before' : drag.spot === order.length && i === order.length - 1 ? ' drop-after' : '') : ''
           return (
@@ -220,15 +222,15 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
               ) : (
                 <button
                   type="button"
-                  className={`tab${lone && lone.terminal === here.fresh ? ' fresh' : ''}`}
+                  className={`tab${lone && lone.terminal === here.fresh ? ' fresh' : ''}${file?.preview ? ' preview' : ''}`}
                   role="tab"
                   id={tabId(key)}
                   aria-selected={selected}
                   aria-controls="centre-panel"
                   tabIndex={selected ? 0 : -1}
                   data-terminal={lone?.terminal}
-                  title={tooltip(top, r, lone, guest, views, tabs)}
-                  {...(r.kind !== 'split' && r.kind !== 'group' ? {} : { 'aria-description': description(top, r) })}
+                  title={tooltip(top, r, lone, guest, views, tabs, file)}
+                  {...(r.kind === 'split' || r.kind === 'group' ? { 'aria-description': description(top, r) } : file?.preview ? { 'aria-description': PREVIEW } : {})}
                   onClick={() => {
                     if (dragged.current) {
                       dragged.current = false
@@ -236,7 +238,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     }
                     select(top)
                   }}
-                  onDoubleClick={lone && !guest ? () => setEditing(lone.terminal) : undefined}
+                  onDoubleClick={guest ? undefined : lone ? () => setEditing(lone.terminal) : file?.preview ? () => actions.keepFile(file.id) : undefined}
                   onContextMenu={
                     guest
                       ? undefined
@@ -279,6 +281,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                     {r.text}
                     {r.also ?? ''}
                   </span>
+                  {isNew ? <span className="al-badge">new</span> : null}
                   {lone ? <IsoShield tab={lone} /> : null}
                   {lone ? <RoomSign terminal={lone.terminal} /> : <RoomSigns terminals={panes(top)} />}
                   {top.kind === 'view' && views.get(top.placement)?.badge ? (
@@ -340,12 +343,15 @@ function description(top: Top, r: RowItem): string {
   return `${what} “${r.text}”, ${many}.${needs}`
 }
 
-function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views, tabs: ReadonlyMap<number, TabInfo>): string {
+function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views, tabs: ReadonlyMap<number, TabInfo>, file?: FileInfo): string {
   const more = guest ? '' : ' Right-click for more.'
   if (top.kind === 'view') return `${r.text}, a view from ${views.get(top.placement)?.pluginName ?? 'a plugin'}.${more}`
   if (top.kind === 'page') return `${r.text}, a page.${more}`
   if (top.kind === 'room') return `${r.text}, a room.${more}`
-  if (top.kind === 'file') return `${r.text}, a file.${more}`
+  if (top.kind === 'file') {
+    const by = file?.openedBy == null ? undefined : tabs.get(file.openedBy)?.title
+    return `${file?.path ?? r.text}, a file.${by ? ` Opened by ${by}.` : ''}${file?.preview ? ` ${PREVIEW}` : ''}${more}`
+  }
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
   const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`
