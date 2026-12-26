@@ -318,6 +318,17 @@ for (const scheme of ['light', 'dark'] as const)
       await page.keyboard.press('Escape')
       await expect(dialog).toBeHidden()
       await expect(openWith(page)).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(dialog.getByRole('radio', { name: /^Pictures/ })).toBeFocused()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toBeHidden()
+      await expect(openWith(page)).toBeFocused()
+      // Opened with what shows it already, the file has them.
+      await page.keyboard.press('Enter')
+      await dialog.getByRole('button', { name: 'Open', exact: true }).click()
+      await expect(dialog).toBeHidden()
+      await expect(page.locator(`.vframe[data-file="${f.id}"] iframe`)).toBeFocused()
+      await openWith(page).focus()
 
       // This once: the next one is a picture as before.
       await page.keyboard.press('Enter')

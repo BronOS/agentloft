@@ -60,12 +60,21 @@ for it.
 editor: it is offered for every text file and never takes a type. The view has the host `file` (new beside `tab`,
 `overlay` and the others).
 
-**One ordered list** in the store, `file_rules (seq, type, opener, place, by)`:
-- For a file, the most specific type with a usable rule counts (`.d.ts` before `.ts`), then its latest rule.
+**One ordered list** in the store, `file_rules (seq, type, opener, place, by)`; `by` is an install, an update or
+the person:
+- For a file, the most specific type with a usable rule counts (`.d.ts` before `.ts`), then its latest rule. This is so
+  among installs and the person's choices; what came in with an update counts after all of them.
 - An install adds its types on top. The approval lists them, "Opens .sh files, instead of nvim", with a tick that can be
-  taken off: then nothing is added, and the plugin is only offered under Open with….
-- **An update never takes a type.** One it newly declares goes under everything there: it wins only a type nobody had.
-- The person's choice for a type goes on top. There is one per type; a new one replaces it.
+  taken off: then nothing is added, and the plugin is only offered under Open with…. `aloft plugin` asks the same as a
+  question of its own, or takes `--no-file-types`. The line names who has the files in each project, and a choice of the
+  person's also when its plugin is off now.
+- **An update never takes a file from anybody.** A type it newly declares counts only for a file that no other usable
+  rule names, by a type of any length: `.d.ts` from an update does not open `a.d.ts` while somebody has `.ts`, by an
+  install or by the person's choice. Of two types from updates the earlier one keeps the file. They do go before the
+  general `"*"`. Installing the plugin anew, or the person's choice, makes the type count like any other. The plugin's
+  page names the types updates brought.
+- The person's choice for a type goes on top. There is one per type; a new one replaces it. Open with… offers it for a
+  type whose every file the chosen opener shows: one that names only `.d.ts` is never the choice for `.ts`.
 - A rule counts only while its opener is usable: installed, on in this project, not failed or revoked (one
   stopped because nobody used it counts). Uninstalling deletes a plugin's
   rules; the person's own choice of it stays, passed over, until its data is deleted too. In both cases the next one

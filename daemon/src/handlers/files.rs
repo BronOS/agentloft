@@ -121,23 +121,20 @@ async fn offered(s: Arc<State>, p: FilesOpenersParams) -> Result<FilesOpenersRes
         opener: o.as_opener(),
         title: o.opener.title.clone(),
         plugin: openers::foreign(&o.as_opener()).then(|| name(o).unwrap_or_else(|| o.plugin.0.clone())),
+        kind: rules::choice_kind(&list, &offers, o, &file.path, text),
     });
-    Ok(FilesOpenersResult {
-        openers: openers.collect(),
-        now: rules::pick(&list, &offers, &file.path, text).0,
-        kind: rules::choice_kind(&list, &offers, &file.path, text),
-    })
+    Ok(FilesOpenersResult { openers: openers.collect(), now: rules::pick(&list, &offers, &file.path, text).0 })
 }
 
 async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FileResult, HandlerError> {
     let file = pane(&s, p.file, p.generation)?;
     let text = is_text(&s, &file).await?;
     let offers = openers::offers(&s.plugins, &file.project);
-    if !rules::candidates(&offers, &file.path, text).iter().any(|o| o.as_opener() == p.opener) {
-        return Err(HandlerError::bad_params("that does not open this file here now"));
-    }
+    let candidates = rules::candidates(&offers, &file.path, text);
+    let picked = candidates.into_iter().find(|o| o.as_opener() == p.opener);
+    let picked = picked.ok_or_else(|| HandlerError::bad_params("that does not open this file here now"))?;
     let always = if p.always {
-        let kind = rules::choice_kind(&s.file_panes.rules()?, &offers, &file.path, text);
+        let kind = rules::choice_kind(&s.file_panes.rules()?, &offers, picked, &file.path, text);
         Some(kind.ok_or_else(|| HandlerError::bad_params("this file is of no kind to choose for"))?)
     } else {
         None

@@ -319,6 +319,11 @@ pub struct OfferedOpener {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin: Option<String>,
+    /// What a choice of it from now on is for: an ending (`.svg`) of the file, or its whole name, whose every file it
+    /// shows. Absent when there is none to choose for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -327,11 +332,6 @@ pub struct FilesOpenersResult {
     pub openers: Vec<OfferedOpener>,
     /// What opens it when nobody chooses: `card` when nothing here does.
     pub now: FileOpener,
-    /// What a choice from now on is for: an ending (`.svg`), or the whole name of a file without one. Absent when there
-    /// is none to choose for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub kind: Option<String>,
 }
 
 pub struct FilesOpeners;

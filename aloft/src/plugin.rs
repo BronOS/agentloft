@@ -1,8 +1,8 @@
 //! `aloft plugin ...`: plugins from the command line, over the same methods the settings screens use.
 //!
 //! ```text
-//! aloft plugin link <dir> [--project <folder>] [--yes] [--downgrade] [--old-data keep|delete]
-//! aloft plugin install <https-url> <tag> [--project <folder>] [--yes] [--downgrade] [--old-data keep|delete]
+//! aloft plugin link <dir> [--project <folder>] [--yes] [--downgrade] [--old-data keep|delete] [--no-file-types]
+//! aloft plugin install <https-url> <tag> [the same options]
 //! aloft plugin list | status <id> | log <id> [--lines <n>] | restart <id>
 //! aloft plugin enable|disable <id> [--project <folder>]
 //! aloft plugin uninstall <id> [--delete-data]
@@ -10,7 +10,9 @@
 //!
 //! `link` and `install` stage first and print what the plugin may do, in the daemon's words; then, on a terminal, ask
 //! before approving (`--yes` answers for a script; the daemon still decides who may link). A downgrade and a plugin's
-//! old data from another source are never passed silently: each needs its own flag or answer. The plugin is turned on
+//! old data from another source are never passed silently: each needs its own flag or answer. The kinds of file a new
+//! plugin would open from now on are a question of their own: a no, or `--no-file-types`, installs it without them, and
+//! `--yes` alone takes them. The plugin is turned on
 //! in the open project holding `--project` or the current folder, if one does. Without `--project`, `enable` and
 //! `disable` act on every project that exists now.
 
@@ -30,10 +32,14 @@ const APPROVE_WAIT: Duration = Duration::from_secs(30 + 5);
 
 pub const USAGE: &str =
     "usage: aloft plugin link <dir> [--project <folder>] [--yes] [--downgrade] [--old-data keep|delete]
+                         [--no-file-types]
        aloft plugin install <https-url> <tag> [same options]
        aloft plugin list | status <id> | log <id> [--lines <n>] | restart <id>
        aloft plugin enable|disable <id> [--project <folder>]
-       aloft plugin uninstall <id> [--delete-data]";
+       aloft plugin uninstall <id> [--delete-data]
+
+  --yes            approve without asking, the kinds of file it opens included
+  --no-file-types  files open as before; the plugin is only offered under \"Open with...\"";
 
 /// What to do with a plugin's data from an earlier install of another source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +55,8 @@ pub struct Answers {
     pub yes: bool,
     pub downgrade: bool,
     pub old_data: Option<OldData>,
+    /// It takes over no kind of file.
+    pub no_file_types: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +88,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             }
             "--yes" if !answers.yes => answers.yes = true,
             "--downgrade" if !answers.downgrade => answers.downgrade = true,
+            "--no-file-types" if !answers.no_file_types => answers.no_file_types = true,
             "--old-data" if answers.old_data.is_none() => {
                 answers.old_data = Some(match it.next().copied() {
                     Some("keep") => OldData::Keep,
@@ -98,7 +107,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         }
     }
     let install_flags = answers != Answers::default();
-    let only_project = answers.yes || answers.downgrade || answers.old_data.is_some();
+    let only_project = answers.yes || answers.downgrade || answers.old_data.is_some() || answers.no_file_types;
     let cmd = match (*verb, positional.as_slice()) {
         ("link", [dir]) => Cmd::Link { dir: PathBuf::from(dir), answers },
         ("install", [url, tag]) => Cmd::Install { url: url.clone(), tag: tag.clone(), answers },
@@ -250,6 +259,16 @@ pub fn approval(
                 .ok_or("it has data from another source: add --old-data keep or --old-data delete")?,
         };
         params["oldData"] = json!(if keep { "keep" } else { "delete" });
+    }
+    if staged["takes"].as_array().is_some_and(|t| !t.is_empty()) {
+        let take = !answers.no_file_types
+            && (answers.yes
+                || ask
+                    .ask("Open these files with it from now on? With a no it is still installed.")
+                    .ok_or("approve on a terminal, or add --yes")?);
+        if !take {
+            params["openTypes"] = json!(false);
+        }
     }
     let yes = answers.yes || ask.ask("Approve?").ok_or("approve on a terminal, or add --yes")?;
     if !yes {
@@ -439,6 +458,7 @@ mod tests {
             &["link", "a", "b"],
             &["list", "--yes"],
             &["enable", "a", "--yes"],
+            &["enable", "a", "--no-file-types"],
             &["log", "a", "--lines", "0"],
             &["log", "a", "--lines", "1001"],
             &["status", "a", "--delete-data"],
@@ -497,11 +517,11 @@ mod tests {
         let err =
             approval(&staged, &Answers { yes: true, ..Answers::default() }, None, &mut Script(vec![None], vec![]));
         assert!(err.unwrap_err().contains("--downgrade"));
-        let flags = Answers { yes: true, downgrade: true, old_data: None, project: None };
+        let flags = Answers { yes: true, downgrade: true, old_data: None, ..Answers::default() };
         let err = approval(&staged, &flags, None, &mut Script(vec![None], vec![]));
         assert!(err.unwrap_err().contains("--old-data"));
         // Flags answer everything: nothing is asked.
-        let all = Answers { yes: true, downgrade: true, old_data: Some(OldData::Delete), project: None };
+        let all = Answers { yes: true, downgrade: true, old_data: Some(OldData::Delete), ..Answers::default() };
         let mut script = Script(vec![], vec![]);
         let params = approval(&staged, &all, Some("p1"), &mut script).unwrap();
         assert_eq!(params, json!({"stage": "s", "enableIn": "p1", "downgrade": true, "oldData": "delete"}));
@@ -510,6 +530,29 @@ mod tests {
         assert!(approval(&staged, &Answers::default(), None, &mut script).is_err());
         assert_eq!(script.1.len(), 3);
         assert!(script.1[0].contains("older than 2.0.0") && script.1[1].contains("https://other/r"));
+    }
+
+    /// The kinds of file are a question of their own: a no, or the flag, still installs.
+    #[test]
+    fn a_plugin_is_installed_without_the_files_it_would_open() {
+        let staged = json!({"stage": "s", "downgrade": false, "takes": ["Opens .sh files, instead of Shell"]});
+        let took = |answers: &Answers, said: &[bool]| {
+            let mut script = Script(said.iter().copied().map(Some).collect(), vec![]);
+            let params = approval(&staged, answers, None, &mut script).unwrap();
+            assert!(script.0.is_empty(), "asked all: {:?}", script.1);
+            params.get("openTypes") != Some(&json!(false))
+        };
+        assert!(took(&Answers::default(), &[true, true]));
+        assert!(!took(&Answers::default(), &[false, true]));
+        assert!(took(&Answers { yes: true, ..Answers::default() }, &[]));
+        let Ok(Cmd::Link { answers, .. }) = parse(&args(&["link", "d", "--no-file-types"])) else { panic!("parses") };
+        assert!(!took(&answers, &[true]));
+        assert!(!took(&Answers { yes: true, ..answers }, &[]));
+        assert!(USAGE.contains("--no-file-types  files open as before"));
+        // An update takes none: nothing to ask, and nothing to say no to.
+        let update = json!({"stage": "s", "downgrade": false});
+        let flag = Answers { yes: true, no_file_types: true, ..Answers::default() };
+        assert_eq!(approval(&update, &flag, None, &mut Script(vec![], vec![])), Ok(json!({"stage": "s"})));
     }
 
     /// Being shown to guests is said on its own line, after what it asks.

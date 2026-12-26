@@ -120,6 +120,7 @@ pub struct Staged {
     #[ts(optional)]
     pub old_data: Option<OldData>,
     /// The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+    /// What is taken from somebody comes first; a line is under 300 characters.
     /// Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -239,6 +240,11 @@ pub struct PluginInfo {
     pub guest_aware: bool,
     pub hosts: Vec<ViewHost>,
     pub permissions: Vec<Permission>,
+    /// The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
+    /// with it only where no other plugin and no choice of the person's names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_types: Option<Vec<String>>,
     pub grants: Vec<GrantInfo>,
     /// Its standing settings view, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

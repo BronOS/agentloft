@@ -45,6 +45,7 @@ fn rig_with_openers() -> Rig {
                 true,
                 json!([{"id": "raw", "title": "L", "view": "v", "files": [".raw"], "write": true}]),
             ),
+            ("types", true, json!([{"id": "dts", "title": "T", "view": "v", "files": [".d.ts"]}])),
             ("off", false, json!([{"id": "csv", "title": "O", "view": "v", "files": [".csv"]}])),
         ] {
             let on: &[&str] = if on { &[&project] } else { &[] };
@@ -62,7 +63,7 @@ fn rig_with_openers() -> Rig {
             d.set_plugin(Arc::new(r.clone()));
             registry.add(r);
         }
-        assert_eq!(registry.on_in(&ProjectId(project)).len(), 4);
+        assert_eq!(registry.on_in(&ProjectId(project)).len(), 5);
         let views = crate::plugins::views::live::Live::new(
             d.clone(),
             d.clone(),
@@ -208,11 +209,10 @@ async fn a_file_is_opened_with_another_opener() {
         said,
         json!({
             "openers": [
-                {"opener": plugin("pics", "pic"), "title": "P", "plugin": "pics"},
-                {"opener": plugin("edit", "code"), "title": "E", "plugin": "edit"},
+                {"opener": plugin("pics", "pic"), "title": "P", "plugin": "pics", "kind": ".PNG"},
+                {"opener": plugin("edit", "code"), "title": "E", "plugin": "edit", "kind": ".PNG"},
             ],
             "now": plugin("pics", "pic"),
-            "kind": ".PNG",
         })
     );
     let with = |f: &FileInfo, opener: FileOpener, place: &str, always: bool| json!({"file": f.id.0, "generation": f.generation, "opener": opener, "place": place, "always": always});
@@ -238,6 +238,33 @@ async fn a_file_is_opened_with_another_opener() {
     assert_eq!(r.open(&me, "b.PNG").await.unwrap().opener, plugin("edit", "code"), "from now on");
     // The choice cannot open what is no text: the rule under it does.
     assert_eq!(r.open(&me, "picture.png").await.unwrap().opener, plugin("pics", "pic"));
+}
+
+/// A choice is for a kind whose files the chosen opener shows: one of `.d.ts` files alone never becomes the one of `.ts`.
+#[tokio::test]
+async fn a_choice_from_now_on_is_for_what_its_opener_shows() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    std::fs::write(r.base.join("project/a.d.ts"), "text").unwrap();
+    std::fs::write(r.base.join("project/b.ts"), "text").unwrap();
+    let edit = plugin("edit", "code");
+    let ts = r.open(&me, "b.ts").await.unwrap();
+    let always = |f: &FileInfo, with: &FileOpener| json!({"file": f.id.0, "generation": f.generation, "opener": with, "place": "overlay", "always": true});
+    r.call(&me, "files.openWith", always(&ts, &edit)).await.unwrap();
+    // As one offered only, its install took nothing.
+    let none = |tx: &rusqlite::Transaction<'_>| {
+        crate::domain::files::change_rules(tx, |rules| rules.install(&PluginId("types".into()), &[], false))
+    };
+    r.d.plugin_store().write(none).unwrap();
+    let dts = r.open(&me, "a.d.ts").await.unwrap();
+    assert_eq!(dts.opener, edit);
+    let said = r.call(&me, "files.openers", json!({"file": dts.id.0, "generation": dts.generation})).await.unwrap();
+    let kinds: Vec<_> = said["openers"].as_array().unwrap().iter().map(|o| (&o["title"], &o["kind"])).collect();
+    assert_eq!(kinds, [(&json!("T"), &json!(".d.ts")), (&json!("E"), &json!(".ts"))]);
+    r.call(&me, "files.openWith", always(&dts, &plugin("types", "dts"))).await.unwrap();
+    let rules = r.d.plugin_store().read(crate::domain::files::load_rules).unwrap().0;
+    let chosen = rules.iter().filter(|r| r.by == rules::By::Person).map(|r| (r.kind.as_str(), r.opener.clone()));
+    assert_eq!(chosen.collect::<Vec<_>>(), [(".ts", edit), (".d.ts", plugin("types", "dts"))]);
 }
 
 #[tokio::test]

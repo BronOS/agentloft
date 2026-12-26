@@ -211,6 +211,18 @@ export function PluginPage({
         </div>
         <div className="al-set-card perm-card">
           <PermList perms={p.permissions} compact />
+          {p.updateTypes?.length ? (
+            <p className="al-help">
+              An update added {p.updateTypes.length === 1 ? 'a file type' : 'file types'}:{' '}
+              {p.updateTypes.map((kind, i) => (
+                <Fragment key={kind}>
+                  {i ? ', ' : ''}
+                  <code>{kind}</code>
+                </Fragment>
+              ))}
+              . Such files open with {p.name} only if no other plugin and no choice of yours is for them. To change that, use “Open with…” on one.
+            </p>
+          ) : null}
           {grants.length ? (
             <p className="al-help">
               Also, from its settings:{' '}

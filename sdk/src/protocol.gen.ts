@@ -1145,7 +1145,12 @@ export type OfferedOpener = { opener: FileOpener, title: string,
 /**
  * The plugin it is of; absent for agentloft's own.
  */
-plugin?: string, };
+plugin?: string, 
+/**
+ * What a choice of it from now on is for: an ending (`.svg`) of the file, or its whole name, whose every file it
+ * shows. Absent when there is none to choose for.
+ */
+kind?: string, };
 
 export type FilesOpenersResult = { 
 /**
@@ -1155,12 +1160,7 @@ openers: Array<OfferedOpener>,
 /**
  * What opens it when nobody chooses: `card` when nothing here does.
  */
-now: FileOpener, 
-/**
- * What a choice from now on is for: an ending (`.svg`), or the whole name of a file without one. Absent when there
- * is none to choose for.
- */
-kind?: string, };
+now: FileOpener, };
 
 export type FilesOpenWithParams = { file: FileId, 
 /**
@@ -2371,6 +2371,7 @@ guestAware: boolean,
 oldData?: OldData, 
 /**
  * The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+ * What is taken from somebody comes first; a line is under 300 characters.
  * Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
  */
 takes?: Array<string>, };
@@ -2422,7 +2423,12 @@ newProjects?: boolean,
 /**
  * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
  */
-guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, grants: Array<GrantInfo>, 
+guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, 
+/**
+ * The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
+ * with it only where no other plugin and no choice of the person's names it.
+ */
+updateTypes?: Array<string>, grants: Array<GrantInfo>, 
 /**
  * Its standing settings view, when it has one.
  */

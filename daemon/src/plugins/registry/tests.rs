@@ -280,12 +280,17 @@ fn opening(m: Value) -> tempfile::TempDir {
     dir
 }
 
-/// Each rule as "kind plugin", the latest last; `!` for the person's.
+/// Each rule as "kind plugin", the latest last; `!` for the person's, `+` for what an update brought.
 fn rules_of(p: &Plugins) -> Vec<String> {
     let rules = p.store.read(crate::domain::files::load_rules).unwrap().0;
     let words = rules.into_iter().map(|r| {
         let agentloft_protocol::FileOpener::Plugin { plugin, .. } = r.opener else { return r.kind };
-        format!("{} {}{}", r.kind, plugin.0, if r.by == crate::files::rules::By::Person { "!" } else { "" })
+        let by = match r.by {
+            crate::files::rules::By::Person => "!",
+            crate::files::rules::By::Update => "+",
+            crate::files::rules::By::Plugin => "",
+        };
+        format!("{} {}{by}", r.kind, plugin.0)
     });
     words.collect()
 }
@@ -317,21 +322,48 @@ fn installs_updates_and_uninstalls_keep_the_rules_of_who_opens_what() {
     if let Some((_, hash)) = w.plugins.pending(&id("dev.c.d")) {
         w.plugins.approve_pending(&id("dev.c.d"), &hash).unwrap();
     }
-    let now = [".md dev.c.d", ".sh dev.a.b", ".md dev.a.b", ".sh dev.c.d", ".txt dev.a.b!"];
+    let now = [".md dev.c.d+", ".sh dev.a.b", ".md dev.a.b", ".sh dev.c.d", ".txt dev.a.b!"];
     assert_eq!(rules_of(&w.plugins), now);
     assert_eq!(rules_of(&w.reopen()), now, "a restart changes nothing");
+    let brought = |of: &str| w.plugins.brought(&id(of), &w.plugins.record(&id(of)).unwrap().manifest);
+    assert_eq!((brought("dev.c.d"), brought("dev.a.b")), (vec![".md".to_string()], vec![]));
 
     // Uninstalled, only the person's choice for it is left, until its data goes too.
     w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
-    assert_eq!(rules_of(&w.plugins), [".md dev.c.d", ".sh dev.c.d", ".txt dev.a.b!"]);
+    assert_eq!(rules_of(&w.plugins), [".md dev.c.d+", ".sh dev.c.d", ".txt dev.a.b!"]);
     link(&w, a.path(), Some(p1));
     assert_eq!(
         rules_of(&w.plugins),
-        [".md dev.c.d", ".sh dev.c.d", ".txt dev.a.b!", ".sh dev.a.b", ".md dev.a.b"],
+        [".md dev.c.d+", ".sh dev.c.d", ".txt dev.a.b!", ".sh dev.a.b", ".md dev.a.b"],
         "a new install is the latest again"
     );
     w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
-    assert_eq!(rules_of(&w.plugins), [".md dev.c.d", ".sh dev.c.d"]);
+    assert_eq!(rules_of(&w.plugins), [".md dev.c.d+", ".sh dev.c.d"]);
+    // Installed anew, what an update brought is its own like the rest.
+    w.plugins.uninstall(&id("dev.c.d"), false).unwrap();
+    link(&w, c.path(), None);
+    assert_eq!(rules_of(&w.plugins), [".sh dev.c.d", ".md dev.c.d"]);
+}
+
+/// The approval names who has the files in each project, and a choice of the person's whose plugin is off.
+#[test]
+fn an_install_names_the_holder_in_each_project() {
+    let w = World::new();
+    let titled = |id: &str, title: &str, files: &[&str]| {
+        let mut m = manifest(id, opens(files));
+        m["contributes"]["openers"][0]["title"] = json!(title);
+        opening(m)
+    };
+    let (a, b) = (titled("dev.a.b", "A", &[".sh"]), titled("dev.b.c", "B", &[".sh", ".md"]));
+    link(&w, a.path(), Some(w.project("p1")));
+    link(&w, b.path(), Some(w.project("p2")));
+    choose(&w.plugins, ".md", "dev.b.c");
+    let new = titled("dev.n.n", "N", &[".sh", ".md"]);
+    let (m, _) = read_manifest(new.path(), false).unwrap();
+    let takes = || w.plugins.takes(&m).unwrap();
+    assert_eq!(takes(), ["Opens .md files, instead of B, your choice", "Opens .sh files, instead of A, or B"]);
+    w.plugins.enable(&id("dev.b.c"), None, false).unwrap();
+    assert_eq!(takes(), ["Opens .md files, instead of B, your choice", "Opens .sh files, instead of A"]);
 }
 
 /// A plugin's log ends with its uninstall when its data is kept, and goes with its data when that is deleted.

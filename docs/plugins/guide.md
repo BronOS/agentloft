@@ -185,7 +185,8 @@ it opens:
 
 - **`files`** are endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. The closest one wins
   (`.d.ts` before `.ts`); of two plugins that name the same kind, the one installed last, unless the person chose. The
-  approval says which kinds you take from whom, and they may say no. A kind an update adds goes under everything there.
+  approval says which kinds you take from whom, and they may say no. A kind an update adds opens only files
+  nobody else names (your new `.d.ts` takes nothing from who has `.ts`), until the person chooses it.
   `"*"` is every text file: it is offered in "Open with…" and opens what nobody else does. `place` is
   `tab` (the default) or `overlay`. `"write": true` is for an editor.
 - **No right to files is needed.** The approval says "Reads the files you open with it", or "Reads and changes the

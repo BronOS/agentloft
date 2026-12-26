@@ -144,6 +144,10 @@ test('Install: the files it takes over, in the daemon’s words, or that it take
   assert.equal(widenWords({ ...what, openTypes: false }, null, { staged: staged() }), null, 'a no to nothing')
   const many = widenWords(what, null, { staged: staged({ takes: Array.from({ length: 14 }, (_, i) => `Opens .t${i} files`) }) })!.detail
   assert.match(many, /…and 2 more, listed in agentloft’s window\./)
+  // The end of a line says from whom: a long one is shown whole, or counted, never cut.
+  const long = `Opens ${'.x'.repeat(150)} files, instead of Editor, your choice`
+  const whole = widenWords(what, null, { staged: staged({ takes: [long, `Opens ${'y'.repeat(500)} files, instead of nvim`] }) })!.detail
+  assert.ok(whole.includes(`• ${long}\n…and 1 more, listed in agentloft’s window.\n`), whole)
 })
 
 test('SettingsGrant: the daemon’s own words for what the setting allows', () => {

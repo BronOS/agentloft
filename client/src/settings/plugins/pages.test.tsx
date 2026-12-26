@@ -378,6 +378,16 @@ describe('a plugin’s page', () => {
     expect(screen.getByRole('region', { name: 'Log' }).textContent).toContain('ready in 21 ms')
   })
 
+  it('says which file types an update added, and that they take nothing over', async () => {
+    render(<PluginPage p={plugin({ updateTypes: ['.d.ts', 'package.json'] })} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(document.getElementById('permissions')!.textContent).toContain('An update added file types: .d.ts, package.json. Such files open with Reviewer only if no other plugin and no choice of yours is for them.')
+    cleanup()
+    render(<PluginPage p={plugin()} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(screen.queryByText(/An update added/)).toBeNull()
+  })
+
   it('Uninstall… asks, then goes back to the list', async () => {
     const f = fakeApi()
     render(<PluginPage p={plugin()} env={envOf(f.api)} />)

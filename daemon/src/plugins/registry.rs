@@ -601,9 +601,21 @@ impl Plugins {
             return Ok(Vec::new());
         }
         let rules = self.store.read(load_rules).map_err(failed)?;
-        let on = self.records.plugins().into_iter().filter(|r| !r.on.is_empty());
-        let offers: Vec<Offer> = on.flat_map(|r| Offer::all(&r)).collect();
-        Ok(rules::takes(&rules, &offers, &m.contributes.openers))
+        let mut records = self.records.plugins();
+        records.sort_by(|a, b| a.id.cmp(&b.id));
+        let on_in = |p: &ProjectId| records.iter().filter(|r| r.on.contains(p)).flat_map(|r| Offer::all(r)).collect();
+        let projects: Vec<Vec<Offer>> = self.live_projects()?.iter().map(on_in).collect();
+        let all: Vec<Offer> = records.iter().flat_map(|r| Offer::all(r)).collect();
+        Ok(rules::takes(&rules, &projects, &all, &m.contributes.openers))
+    }
+
+    /// The kinds of file updates brought to an installed plugin: they open with it only where nobody else names them.
+    pub fn brought(&self, id: &PluginId, m: &Manifest) -> Vec<String> {
+        let openers = &m.contributes.openers;
+        if openers.is_empty() {
+            return Vec::new();
+        }
+        self.store.read(load_rules).map(|rules| rules.brought(id, openers)).unwrap_or_default()
     }
 
     fn installed_row(&self, id: &PluginId) -> Result<PluginRow, WireError> {

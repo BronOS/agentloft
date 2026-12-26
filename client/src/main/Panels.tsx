@@ -447,7 +447,7 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
         ) : typeof leaf === 'object' && 'page' in leaf ? (
           <PageHost page={leaf.page} />
         ) : typeof leaf === 'object' && 'file' in leaf ? (
-          <FilePane key={leaf.file} file={leaf.file} />
+          <FilePane key={leaf.file} file={leaf.file} held="panel" />
         ) : null}
       </div>
     </div>

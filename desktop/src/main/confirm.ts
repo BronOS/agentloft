@@ -27,6 +27,10 @@ export interface PluginSeen {
 /** The most permissions one install dialog lists; the rest are counted (the window's own dialog lists each). */
 export const MAX_PERMISSIONS = 12
 
+/** The most characters of a line about the files a plugin takes over: the daemon's are under 300. What it takes, and from
+ * whom, stands at its end, so a longer line is counted and not cut. */
+const MAX_TAKES = 400
+
 /** A permission's words on one line, its code parts in quotes. */
 export function permissionLine(p: Permission): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
@@ -63,12 +67,13 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browser
       : ''
     // The kinds of file it takes over from what opens them today, unless the person said no.
     const takes = st.takes ?? []
-    const over = takes.length - MAX_PERMISSIONS
+    const shown = takes.map((t) => clean(t, '?', Infinity)).filter((t) => t.length <= MAX_TAKES).slice(0, MAX_PERMISSIONS)
+    const over = takes.length - shown.length
     const opens = !takes.length
       ? ''
       : what.openTypes === false
         ? 'Files open as before: it is only offered under “Open with…”.\n'
-        : `From now on it:\n${takes.slice(0, MAX_PERMISSIONS).map((t) => `• ${clean(t, '?', 300)}`).join('\n')}\n${over > 0 ? `…and ${over} more, listed in agentloft’s window.\n` : ''}`
+        : `From now on it:\n${shown.map((t) => `• ${t}`).join('\n')}\n${over > 0 ? `…and ${over} more, listed in agentloft’s window.\n` : ''}`
     const on = what.enableIn !== undefined ? `It is turned on in ${clean(seen.project!)}.\n` : ''
     return {
       message: `Allow agentloft to ${verb}?`,

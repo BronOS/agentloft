@@ -81,7 +81,11 @@ pub fn load_rules(c: &Connection) -> rusqlite::Result<Rules> {
         let (opener, place, by): (String, Option<String>, String) = (r.get(1)?, r.get(2)?, r.get(3)?);
         let Ok(opener) = serde_json::from_str(&opener) else { return Ok(None) };
         let place = place.map(|p| if p == "overlay" { FilePlace::Overlay } else { FilePlace::Tab });
-        let by = if by == "person" { By::Person } else { By::Plugin };
+        let by = match by.as_str() {
+            "person" => By::Person,
+            "update" => By::Update,
+            _ => By::Plugin,
+        };
         Ok(Some(Rule { kind: r.get(0)?, opener, place, by }))
     })?;
     Ok(Rules(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect()))
@@ -100,7 +104,11 @@ pub fn change_rules(c: &Connection, change: impl FnOnce(&mut Rules)) -> rusqlite
     for (seq, r) in (1i64..).zip(&rules.0) {
         let opener = serde_json::to_string(&r.opener).expect("an opener is plain data");
         let place = r.place.map(|p| if p == FilePlace::Overlay { "overlay" } else { "tab" });
-        let by = if r.by == By::Person { "person" } else { "plugin" };
+        let by = match r.by {
+            By::Person => "person",
+            By::Update => "update",
+            By::Plugin => "plugin",
+        };
         add.execute(params![seq, r.kind, opener, place, by])?;
     }
     Ok(())

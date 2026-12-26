@@ -1016,6 +1016,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         hosts,
         permissions: crate::plugins::words::permissions(manifest),
+        update_types: Some(m.brought(&row.id, manifest)).filter(|kinds| !kinds.is_empty()),
         grants,
         settings_view: match manifest.scope {
             PluginScope::App => s.plugins.views.settings_view(&row.id, None),

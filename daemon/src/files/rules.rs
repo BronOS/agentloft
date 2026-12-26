@@ -1,7 +1,8 @@
 //! Who opens which kind of file (ADR 0055): one ordered list for every project, where the latest rule that can be used
 //! wins. A plugin that is installed puts its kinds on top, the person's choice goes above, and an update never takes a
-//! kind from anybody. A rule whose opener cannot be used here and now (its plugin is off in the project, crashed or gone)
-//! is passed over, so the one below it is in force again with nothing to restore.
+//! file from anybody: a kind it brings counts only for a file that nobody else names. A rule whose opener cannot be used
+//! here and now (its plugin is off in the project, crashed or gone) is passed over, so the one below it is in force again
+//! with nothing to restore.
 //!
 //! Plain code over the list and the openers there are: the store keeps the list (`domain::files`), the registry changes it
 //! with a plugin's row, and [`pick`] is the one place that chooses.
@@ -17,8 +18,10 @@ pub const ANY: &str = "*";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
-    /// Set when the plugin was installed, or by an update that brought a new kind.
+    /// Set when the plugin was installed.
     Plugin,
+    /// Brought by an update of the plugin: it counts after every install and choice, however close its kind is.
+    Update,
     Person,
 }
 
@@ -48,9 +51,15 @@ fn of(rule: &Rule, id: &PluginId) -> bool {
     matches!(&rule.opener, FileOpener::Plugin { plugin, .. } if plugin == id)
 }
 
-fn set_by_plugin(plugin: &PluginId, kind: String, opener: &str) -> Rule {
+/// A kind as the manifest writes it: Dockerfile.
+fn spelled(openers: &[OpenerDecl], kind: &str) -> String {
+    let mut all = openers.iter().flat_map(|o| &o.files);
+    all.find(|f| f.to_lowercase() == kind).cloned().unwrap_or_else(|| kind.to_string())
+}
+
+fn set_by_plugin(plugin: &PluginId, kind: String, opener: &str, by: By) -> Rule {
     let opener = FileOpener::Plugin { plugin: plugin.clone(), opener: opener.into() };
-    Rule { kind, opener, place: None, by: By::Plugin }
+    Rule { kind, opener, place: None, by }
 }
 
 impl Rules {
@@ -59,16 +68,18 @@ impl Rules {
     pub fn install(&mut self, plugin: &PluginId, openers: &[OpenerDecl], take: bool) {
         self.0.retain(|r| !of(r, plugin) || (take && r.by == By::Person));
         if take {
-            self.0.extend(named(openers).into_iter().map(|(kind, opener)| set_by_plugin(plugin, kind, opener)));
+            let new = named(openers).into_iter();
+            self.0.extend(new.map(|(kind, opener)| set_by_plugin(plugin, kind, opener, By::Plugin)));
         }
     }
 
     /// The plugin's openers changed from `was` to `now`. What it had stays where it is in the list, a kind it no longer
-    /// names goes, and one it newly names goes under everything: it opens only what nobody had.
+    /// names goes, and one it newly names goes under everything: it opens only what nobody had, until the plugin is
+    /// installed anew or the person chooses it.
     pub fn update(&mut self, plugin: &PluginId, was: &[OpenerDecl], now: &[OpenerDecl]) {
         let (was, now) = (named(was), named(now));
         self.0.retain_mut(|r| {
-            if r.by != By::Plugin || !of(r, plugin) {
+            if r.by == By::Person || !of(r, plugin) {
                 return true;
             }
             let Some((_, opener)) = now.iter().find(|(kind, _)| *kind == r.kind) else { return false };
@@ -76,8 +87,16 @@ impl Rules {
             true
         });
         // One it named before without a rule is one the person did not give it.
-        let new = now.into_iter().filter(|(kind, _)| !was.iter().any(|(had, _)| had == kind));
-        self.0.splice(0..0, new.map(|(kind, opener)| set_by_plugin(plugin, kind, opener)));
+        let mut new: Vec<_> = now.into_iter().filter(|(kind, _)| !was.iter().any(|(had, _)| had == kind)).collect();
+        // Of the kinds of one file the longer is the closer: it goes above.
+        new.sort_by_key(|(kind, _)| kind.len());
+        self.0.splice(0..0, new.into_iter().map(|(kind, opener)| set_by_plugin(plugin, kind, opener, By::Update)));
+    }
+
+    /// The kinds updates brought to the plugin with these `openers`, as its manifest spells them.
+    pub fn brought(&self, plugin: &PluginId, openers: &[OpenerDecl]) -> Vec<String> {
+        let brought = self.0.iter().rev().filter(|r| r.by == By::Update && of(r, plugin));
+        brought.map(|r| spelled(openers, &r.kind)).collect()
     }
 
     /// The plugin was uninstalled: its own rules go. What the person chose for it stays, passed over, as long as its data
@@ -119,28 +138,35 @@ fn is(offer: &Offer, opener: &FileOpener) -> bool {
     matches!(opener, FileOpener::Plugin { plugin, opener } if *plugin == offer.plugin && *opener == offer.opener.id)
 }
 
-/// The rule in force for the file at `path`, with its opener: of the closest kind that has one that can be used, the
-/// latest. A rule for every file counts last.
+/// The rule in force for the file at `path`, with its opener: of the closest kind an install or a choice names that can be
+/// used, the latest. Then what updates brought, the first of them first: none takes a file from another. A rule for every
+/// file counts last.
 pub fn in_force<'a>(rules: &'a Rules, offers: &'a [Offer], path: &str, text: bool) -> Option<(&'a Rule, &'a Offer)> {
     let name = name_of(path).to_lowercase();
-    kinds_of(&name).into_iter().filter(|kind| *kind != ANY).chain([ANY]).find_map(|kind| {
-        rules.0.iter().rev().filter(|r| r.kind == kind).find_map(|r| {
+    let kinds: Vec<&str> = kinds_of(&name).into_iter().filter(|kind| *kind != ANY).collect();
+    let latest = |counts: &dyn Fn(&Rule) -> bool| {
+        rules.0.iter().rev().filter(|r| counts(r)).find_map(|r| {
             let offer = offers.iter().find(|o| is(o, &r.opener) && shows(o, &name, text))?;
             Some((r, offer))
         })
-    })
+    };
+    let given = kinds.iter().find_map(|kind| latest(&|r| r.by != By::Update && r.kind == *kind));
+    let brought = || latest(&|r| r.by == By::Update && kinds.contains(&r.kind.as_str()));
+    given.or_else(brought).or_else(|| latest(&|r| r.kind == ANY))
+}
+
+/// The opener for every text file when no rule says: agentloft's own first.
+fn general(offers: &[Offer]) -> Option<&Offer> {
+    let mut any = offers.iter().filter(|o| o.opener.files.iter().any(|kind| kind == ANY));
+    any.clone().find(|o| o.plugin.0.starts_with("agentloft.")).or_else(|| any.next())
 }
 
 /// What opens the file at `path`, and where when nobody says: the rule in force, else an opener for every text file,
 /// agentloft's own first, else core itself.
 pub fn pick(rules: &Rules, offers: &[Offer], path: &str, text: bool) -> (FileOpener, FilePlace) {
-    let general = || {
-        let mut any = offers.iter().filter(|o| text && o.opener.files.iter().any(|kind| kind == ANY));
-        any.clone().find(|o| o.plugin.0.starts_with("agentloft.")).or_else(|| any.next())
-    };
     let (offer, place) = match in_force(rules, offers, path, text) {
         Some((rule, offer)) => (offer, rule.place),
-        None => match general() {
+        None => match general(offers).filter(|_| text) {
             Some(offer) => (offer, None),
             None => return (FileOpener::Card, FilePlace::Tab),
         },
@@ -156,54 +182,122 @@ pub fn candidates<'a>(offers: &'a [Offer], path: &str, text: bool) -> Vec<&'a Of
     all
 }
 
-/// The kind the person's choice for the file at `path` is about, as its name spells it: the one whose rule is in force, so
-/// the choice comes above it, else the file's last ending, or its whole name when it has none.
-pub fn choice_kind(rules: &Rules, offers: &[Offer], path: &str, text: bool) -> Option<String> {
+/// The kind the person's choice of `with` for the file at `path` is about, as its name spells it. The kind whose rule is
+/// in force, so the choice comes above it, else the file's last ending, or its whole name when it has none. When `with`
+/// does not show every file of that kind, the next closer one it does: a choice never names files it cannot open.
+pub fn choice_kind(rules: &Rules, offers: &[Offer], with: &Offer, path: &str, text: bool) -> Option<String> {
     let name = name_of(path);
-    if let Some((rule, _)) = in_force(rules, offers, path, text).filter(|(rule, _)| rule.kind != ANY) {
-        // Its letters in lower case may be of another length.
-        let as_spelled = kinds_of(name).into_iter().find(|kind| kind.to_lowercase() == rule.kind);
-        return Some(as_spelled.map_or_else(|| rule.kind.clone(), str::to_string));
-    }
-    let last = kinds_of(name).pop().filter(|kind| *kind != ".").unwrap_or(name);
-    (last != ANY).then(|| last.to_string())
+    // The farthest first. An ending is a kind of its own, with the endings in it: `.d.ts` files are `.ts` files.
+    let kinds: Vec<&str> = kinds_of(name).into_iter().rev().filter(|kind| *kind != "." && *kind != ANY).collect();
+    let now = in_force(rules, offers, path, text).map(|(rule, _)| rule.kind.as_str());
+    let from = kinds.iter().position(|kind| now == Some(kind.to_lowercase().as_str())).unwrap_or(0);
+    kinds[from..].iter().find(|kind| shows(with, &kind.to_lowercase(), true)).map(|kind| kind.to_string())
 }
 
-/// How many kinds one line of [`takes`] names: a dialog's line is not cut.
+/// How many kinds one line of [`takes`] names, in how many characters, and how many openers that had them: a line is
+/// under 300 characters, so that no dialog cuts it.
 const A_LINE: usize = 8;
+const A_LINE_CHARS: usize = 80;
+const HOLDERS: usize = 2;
 
-/// What installing a plugin with these openers takes over, a line for each opener that had them: "Opens .sh files,
-/// instead of Shell". Those that take something come first. `offers`: the openers that are on in some project.
-pub fn takes(rules: &Rules, offers: &[Offer], openers: &[OpenerDecl]) -> Vec<String> {
-    let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
-    // As the manifest writes it: Dockerfile.
-    let spelled = |kind: &str| {
-        let mut all = openers.iter().flat_map(|o| &o.files);
-        all.find(|f| f.to_lowercase() == kind).cloned().unwrap_or_else(|| kind.to_string())
-    };
-    for (kind, _) in named(openers) {
-        // Any file of that kind: whether one is text only its bytes say.
-        let file = if kind.starts_with('.') { format!("x{kind}") } else { kind.clone() };
-        let had = in_force(rules, offers, &file, true).filter(|(rule, _)| rule.kind != ANY).map(|(rule, offer)| {
-            let yours = if rule.by == By::Person { ", your choice" } else { "" };
-            format!("{}{yours}", offer.opener.title)
-        });
-        match groups.iter_mut().find(|(of, _)| *of == had) {
-            Some((_, kinds)) => kinds.push(spelled(&kind)),
-            None => groups.push((had, vec![spelled(&kind)])),
+/// Who opens the files of a kind before an install takes it.
+#[derive(Default, PartialEq, Eq)]
+struct Had {
+    choice: Option<String>,
+    named: Vec<String>,
+    /// The openers for every text file, where nobody names the kind.
+    general: Vec<String>,
+}
+
+impl Had {
+    fn add(list: &mut Vec<String>, title: &str) {
+        if !list.iter().any(|had| had == title) {
+            list.push(title.to_string());
         }
     }
-    groups.sort_by_key(|(had, _)| had.is_none());
-    let line = |had: &Option<String>, kinds: &[String]| {
-        let instead = had.as_ref().map(|had| format!(", instead of {had}")).unwrap_or_default();
-        let kinds = match kinds {
-            [one] => one.clone(),
-            [some @ .., last] => format!("{} and {last}", some.join(", ")),
-            [] => String::new(),
-        };
-        format!("Opens {kinds} files{instead}")
-    };
-    groups.iter().flat_map(|(had, kinds)| kinds.chunks(A_LINE).map(move |some| line(had, some))).collect()
+
+    fn rank(&self) -> u8 {
+        match self {
+            Had { choice: Some(_), .. } => 0,
+            Had { named, .. } if !named.is_empty() => 1,
+            Had { general, .. } if !general.is_empty() => 2,
+            _ => 3,
+        }
+    }
+
+    fn words(&self) -> String {
+        let mut all: Vec<String> = self.choice.iter().map(|had| format!("{had}, your choice")).collect();
+        all.extend(self.named.iter().filter(|had| self.choice.as_ref() != Some(had)).cloned());
+        if all.len() > HOLDERS {
+            let more = all.split_off(HOLDERS).len();
+            all.push(if more == 1 { "1 other".into() } else { format!("{more} others") });
+        }
+        all.extend(self.general.first().map(|had| format!("{had} where they are text")));
+        if all.is_empty() { String::new() } else { format!(", instead of {}", all.join(", or ")) }
+    }
+}
+
+/// `kinds` in lines that are short enough to be read whole.
+fn in_lines(kinds: Vec<String>) -> Vec<Vec<String>> {
+    let mut lines: Vec<Vec<String>> = Vec::new();
+    for kind in kinds {
+        let long = |line: &[String]| line.iter().chain([&kind]).map(|k| k.chars().count() + 2).sum::<usize>();
+        match lines.last_mut().filter(|line| line.len() < A_LINE && long(line) <= A_LINE_CHARS) {
+            Some(line) => line.push(kind),
+            None => lines.push(vec![kind]),
+        }
+    }
+    lines
+}
+
+/// What installing a plugin with these openers takes over, a line for each opener that had them: "Opens .sh files,
+/// instead of Shell". The person's choices come first, then what else is taken, and short kinds before long ones: what
+/// matters is never at the end of a long list. `projects`: the openers on in each project, since the holder may be another
+/// in each. `all`: those of every plugin, on or off: a choice of one that is off is taken over too.
+pub fn takes(rules: &Rules, projects: &[Vec<Offer>], all: &[Offer], openers: &[OpenerDecl]) -> Vec<String> {
+    let mut groups: Vec<(Had, Vec<String>)> = Vec::new();
+    let named = named(openers);
+    for (kind, _) in &named {
+        let mut had = Had::default();
+        // Any file of that kind: whether one is text only its bytes say.
+        let chosen = in_force(rules, all, kind, true).filter(|(r, _)| r.by == By::Person && r.kind != ANY);
+        had.choice = chosen.map(|(_, offer)| offer.opener.title.clone());
+        // What an update brought gives way to an install, also with a closer kind.
+        let closer = rules.0.iter().filter(|r| {
+            let within = kind.starts_with('.') && r.kind.ends_with(kind.as_str()) && r.kind != *kind;
+            r.by == By::Update && within && !named.iter().any(|(k, _)| *k == r.kind)
+        });
+        let closer: Vec<&str> = closer.map(|r| r.kind.as_str()).collect();
+        for offers in projects {
+            match in_force(rules, offers, kind, true) {
+                Some((rule, offer)) if rule.kind != ANY => Had::add(&mut had.named, &offer.opener.title),
+                Some((_, offer)) => Had::add(&mut had.general, &offer.opener.title),
+                None => general(offers).into_iter().for_each(|o| Had::add(&mut had.general, &o.opener.title)),
+            }
+            let brought = closer.iter().filter_map(|kind| in_force(rules, offers, kind, true));
+            brought.filter(|(r, _)| r.by == By::Update).for_each(|(_, o)| Had::add(&mut had.named, &o.opener.title));
+        }
+        // Projects have no order.
+        had.named.sort();
+        had.general.sort();
+        match groups.iter_mut().find(|(of, _)| *of == had) {
+            Some((_, kinds)) => kinds.push(spelled(openers, kind)),
+            None => groups.push((had, vec![spelled(openers, kind)])),
+        }
+    }
+    groups.sort_by_key(|(had, _)| had.rank());
+    let mut lines = Vec::new();
+    for (had, mut kinds) in groups {
+        kinds.sort_by_key(|kind| kind.chars().count());
+        for some in in_lines(kinds) {
+            let kinds = match some.as_slice() {
+                [some @ .., last] if !some.is_empty() => format!("{} and {last}", some.join(", ")),
+                one => one.concat(),
+            };
+            lines.push(format!("Opens {kinds} files{}", had.words()));
+        }
+    }
+    lines
 }
 
 #[cfg(test)]

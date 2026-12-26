@@ -502,10 +502,17 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(page.getByRole('button', { name: 'Add and turn on' })).toHaveCount(0)
     await expect.poll(() => opener(sh)).toBe(`test.${second}`)
 
-    // Its update names what First has: First keeps it.
-    shower(second, 'Second', [sh, md], '1.1.0')
+    // Its update names what First has, and a closer type of the same files: First keeps them all.
+    shower(second, 'Second', [sh, md, `.x${md}`], '1.1.0')
     await linkAndApprove(daemon, join(daemon.home, 'plugins', second), [p.id])
     expect(await opener(md)).toBe(`test.${first}`)
+    expect(await opener(`.x${md}`)).toBe(`test.${first}`)
+    // Its page says so.
+    await page.goto(`${daemon.url}/settings/plugin/test.${second}`)
+    const added = page.getByText(/An update added file types/)
+    await expect(added).toContainText(`.x${md}`)
+    await added.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: test.info().outputPath('added.png') })
 
     // Without the tick it is only offered.
     await p.owner.call('plugin.enable', { plugin: `test.${second}`, project: p.id, on: false })

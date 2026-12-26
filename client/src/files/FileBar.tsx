@@ -7,8 +7,9 @@ import { useWin } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
 import { parts, sizeWords } from './names.ts'
 
-/** How the pane is held. `over`: an overlay, whose header the bar is; `cell`: a pane of a split, with no tab of its own. */
-export type Held = 'tab' | 'cell' | 'over'
+/** How the pane is held. `over`: an overlay, whose header the bar is; `cell`: a pane of a split, with no tab of its own;
+ * `panel`: a side panel, which has a head of its own. */
+export type Held = 'tab' | 'cell' | 'panel' | 'over'
 
 /** `state`: how what the person typed is kept, `aloud`: said by a screen reader, which else would talk over their
  * typing; `by`: the plugin its opener names, if one does; `cannot`: that plugin cannot show it now, so core does. */
@@ -47,7 +48,7 @@ export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, e
           Move to a tab
         </button>
       ) : null}
-      {held === 'tab' ? null : (
+      {held === 'tab' || held === 'panel' ? null : (
         <button
           type="button"
           className="al-ghost al-icon al-small fx"
