@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { own } from '../own.ts'
 import { Appearance } from './pages.tsx'
-import { PAGES } from './Settings.tsx'
+import { finds as matches, PAGES } from './Settings.tsx'
 
 afterEach(cleanup)
 
@@ -71,5 +71,10 @@ describe('the search', () => {
     const labels = [...document.querySelectorAll('label[for]')].map((l) => l.textContent?.trim() ?? '').filter((l) => l && l !== 'Size')
     expect(labels).toContain('Close button')
     expect(labels.filter((l) => !finds.includes(l))).toEqual([])
+  })
+
+  it('finds "Ask before closing a tab" by the words a person types', () => {
+    for (const q of ['close', 'close tab', 'tab closing', 'ask before', 'Closing A']) expect(matches('Ask before closing a tab', q), q).toBe(true)
+    for (const q of ['close font', 'quit']) expect(matches('Ask before closing a tab', q), q).toBe(false)
   })
 })

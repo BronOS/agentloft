@@ -29,7 +29,7 @@ import { focus } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import type { PanelStore } from './panelStore.ts'
 import { itemOfKey, leafOfKey, sideOf } from './shown.ts'
-import { askValue, asksBeforeClose, isLone } from './tabs.ts'
+import { askValue, mayRunUnseen, asksBeforeClose, isLone } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -261,6 +261,14 @@ export function createActions(d: ActionDeps): Actions {
     return t !== undefined && asksBeforeClose(t, p, d.model().settings)
   }
 
+  /** Whether a shell's close waits for the daemon to say if something runs in it. */
+  const shellAsks = (terminal: number) => {
+    const p = d.project()
+    const t = p ? d.model().tabs[p.id]?.find((x) => x.terminal === terminal) : undefined
+    return t !== undefined && mayRunUnseen(t) && askValue(p, d.model().settings) === 'whenRunning'
+  }
+  const looking = new Set<number>()
+
   /** A shell for the empty bottom panel is on its way. */
   let starting = false
 
@@ -350,6 +358,22 @@ export function createActions(d: ActionDeps): Actions {
       if (terminals.length === 0) return
       if (!o.asked && (terminals.length > 1 ? askValue(d.project(), d.model().settings) !== 'never' : asks(terminals[0]!))) {
         return d.ask({ kind: 'close', terminals })
+      }
+      const one = terminals[0]!
+      if (!o.asked && terminals.length === 1 && shellAsks(one)) {
+        // One answer at a time: a second click while it is on its way changes nothing.
+        if (looking.has(one)) return
+        looking.add(one)
+        void d
+          .call('terminal.foreground', { terminal: one })
+          // No answer: better one question too many than a job lost.
+          .then((f) => f.running, () => true)
+          .then((running) => {
+            looking.delete(one)
+            if (running) d.ask({ kind: 'close', terminals })
+            else closeOne(one)
+          })
+        return
       }
       for (const t of terminals) closeOne(t)
     },

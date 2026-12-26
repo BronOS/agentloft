@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use agentloft_protocol::{
     Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, Side, TerminalAttach, TerminalClose, TerminalDetach,
-    TerminalFit, TerminalFitResult, TerminalId, TerminalInput, TerminalOpen, TerminalOpenEntry,
-    TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
+    TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId, TerminalInput,
+    TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart,
+    TerminalViewport, WireError, Zone,
 };
 
 use crate::access::Identity;
@@ -173,6 +174,11 @@ pub fn register(r: &mut Router<State>) {
     r.add::<TerminalClose>(|state: &State, _, p| {
         state.close(p.terminal)?;
         Ok(Empty {})
+    });
+    r.add::<TerminalForeground>(|state: &State, _, p| {
+        // A tab whose program ended runs nothing.
+        let front = state.terminal(p.terminal).and_then(|live| live.terminal.foreground());
+        Ok(TerminalForegroundResult { running: front.is_some(), program: front.and_then(|f| f.program) })
     });
     // An agent's tab starts again through its adapter (its session resumed, or a new one when `fresh`).
     r.add_either::<TerminalRestart>(OPEN_WAIT, |state: &State, caller, p| {

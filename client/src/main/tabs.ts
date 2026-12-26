@@ -36,6 +36,10 @@ export function runningSomething(t: TabInfo): boolean {
   return t.kind === 'command'
 }
 
+/** Whether only the daemon can say if closing this tab stops something: a plain shell looks the same at its prompt and
+ * while it runs a long job (`terminal.foreground`). */
+export const mayRunUnseen = (t: TabInfo): boolean => t.kind === 'shell' && !t.agent && t.state.kind === 'running'
+
 /** When closing one tab asks first here: the project's own value, else the setting (by default, when it is running
  * something). */
 export function askValue(project: ProjectInfo | null, settings: Settings | null): AskBeforeClose {

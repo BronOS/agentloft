@@ -144,7 +144,7 @@ describe('Ask before closing a tab', () => {
       ['always', 'Always'],
     ])
     expect(ask().value).toBe('whenRunning')
-    expect(screen.getByText('An agent at work or asking you something, or a command still running, asks first; an idle shell or an agent idle at its prompt closes at once.')).toBeTruthy()
+    expect(screen.getByText('An agent at work or asking you something, a command still running, or a shell with something running in it, asks first; an idle shell or an agent idle at its prompt closes at once.')).toBeTruthy()
     await act(async () => fireEvent.change(ask(), { target: { value: 'always' } }))
     expect(calls).toContainEqual({ method: 'settings.set', params: { key: 'askBeforeClose', value: 'always' } })
   })

@@ -80,6 +80,18 @@ pub trait PtyProcess: Send {
     fn tty_name(&self) -> Option<PathBuf> {
         None
     }
+    /// The process group in front on the pty, when it is not the program's own: what a shell runs now. A job in the
+    /// background is not in front.
+    fn foreground(&self) -> Option<Foreground> {
+        None
+    }
+}
+
+/// What runs in front in a terminal, besides its own program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreground {
+    /// The name of the group's leader, when it still runs and the system tells it.
+    pub program: Option<String>,
 }
 
 /// Kills a program's processes; callable from any thread, any number of times. `leader_gone`: the program itself
@@ -230,7 +242,7 @@ pub struct Terminal {
     /// Fair (`parking_lot`): the output thread, letting go of it between slices, hands it to a waiting attach or
     /// resize instead of taking it straight back.
     state: parking_lot::Mutex<State>,
-    /// For resizes only: the kill and the wait are apart from it, so neither blocks the other.
+    /// For resizes and what is in front only: the kill and the wait are apart from it, so neither blocks the other.
     process: Mutex<Box<dyn PtyProcess>>,
     kill: Killer,
     /// The second half of a close's kill, while it runs: the exit is reported after it.
@@ -302,6 +314,14 @@ impl Terminal {
     /// The path of the program's controlling terminal.
     pub fn tty_name(&self) -> Option<PathBuf> {
         self.tty.clone()
+    }
+
+    /// What the program started and put in front, now; `None` for a shell at its prompt, or a program that ended.
+    pub fn foreground(&self) -> Option<Foreground> {
+        if self.exit.borrow().is_some() {
+            return None;
+        }
+        self.process.lock().unwrap_or_else(|e| e.into_inner()).foreground()
     }
 
     /// Whether the program has bracketed paste on now.

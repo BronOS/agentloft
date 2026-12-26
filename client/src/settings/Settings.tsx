@@ -117,6 +117,16 @@ export const DAEMON_PAGES: SettingsPage[] = [
 
 export const PAGES: SettingsPage[] = [...CLIENT_PAGES, ...DAEMON_PAGES]
 
+/** Whether a search finds a setting: every word of it is in the name, in any order. An "e" at a word's end may be
+ * missing there, so "close tab" finds "closing a tab". */
+export const finds = (name: string, query: string): boolean => {
+  const n = name.toLowerCase()
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((w) => n.includes(w.length > 3 ? w.replace(/e$/, '') : w))
+}
+
 export function Settings({ section, sub }: { section: string | undefined; sub?: string | undefined }) {
   const { model } = useApp()
   // A plugin's own page sits under "Plugin settings", not in the list of pages.
@@ -133,7 +143,7 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return []
-    return PAGES.flatMap((p) => [p.label, ...p.finds].filter((f) => f.toLowerCase().includes(q)).map((f) => ({ page: p, what: f })))
+    return PAGES.flatMap((p) => [p.label, ...p.finds].filter((f) => finds(f, q)).map((f) => ({ page: p, what: f })))
   }, [query])
 
   useEffect(() => {

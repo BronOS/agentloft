@@ -51,6 +51,37 @@ async fn a_program_reads_input_and_its_exit_status_is_kept() {
     assert_eq!(*status, Some(Some(3)));
 }
 
+/// An interactive shell is idle at its prompt, busy while it runs a program (named), and idle again after it; a job in
+/// the background is not in front.
+#[tokio::test]
+async fn a_shell_says_what_runs_in_front() {
+    let mut shell = spec("");
+    shell.argv = Some(vec!["/bin/sh".into(), "-i".into()]);
+    shell.env.push(("PS1".into(), "ready> ".into()));
+    let terminal = Terminal::spawn(&PortablePtyBackend, Box::new(AlacrittyGrid::new(80, 24)), shell).expect("spawn");
+    let until = async |want: Option<&str>| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let front = terminal.foreground();
+            if front.as_ref().map(|f| f.program.as_deref()) == want.map(Some) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never {want:?}: {front:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    read_until(&terminal, "ready> ").await;
+    until(None).await;
+    terminal.write(b"sleep 300\r").expect("write");
+    until(Some("sleep")).await;
+    terminal.write(b"\x03").expect("write");
+    until(None).await;
+    terminal.write(b"sleep 300 & echo back-$((40+2))\r").expect("write");
+    read_until(&terminal, "back-42").await;
+    until(None).await;
+    terminal.close();
+}
+
 #[tokio::test]
 async fn close_ends_the_whole_process_group() {
     let terminal = Terminal::spawn(
