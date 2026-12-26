@@ -1,7 +1,7 @@
 # Brief: files
 
-Agreed with Oleg on 2026-12-25, in conversation. Not a design: what and why, never how. The mock-up comes next, then the
-design with its ADRs.
+Agreed with Oleg on 2026-12-25, in conversation. Not a design: what and why, never how. The mock-up
+(`docs/ux/screens/files.html`) was approved the same day.
 
 ## Problem
 

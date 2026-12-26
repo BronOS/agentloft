@@ -26,7 +26,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   it replaces `panel-tabs.html`, where B was picked), `panels-room.html` (the same panels making room for the agent, over
   it or pinned beside it, and on a phone, ADR 0054; built so), `reach.html` (reaching agentloft from other computers:
   daemons, network settings, clients, links; it replaces `access.html`'s pairing by code),
-  `files.html` (the tree, the default editor and what opens which file; `docs/design/020-files/`, not approved yet).
+  `files.html` (the tree, the default editor and what opens which file; approved 2026-12-25, `docs/design/020-files/`).
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip. Step 3.3
   adds `manifests.js` (the mock plugins' manifests and the permission words generated from them) and `view.html` (a
   mock plugin page, one variant per `?v=`, loaded in every view frame).

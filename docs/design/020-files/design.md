@@ -1,0 +1,253 @@
+# Design: files
+
+Draft, not approved: on hold since 2026-12-25 while Oleg decides where agentloft goes next. Reviewed once against the
+code, with the findings worked in. Follows `brief.md` and the mock-up he approved on 2026-12-25
+(`docs/ux/screens/files.html`). The decisions that change earlier ones become ADRs once it is approved (last section).
+
+## What was probed
+
+On the Mac, 2026-12-25, in Playwright's Chromium and WebKit: a page in a plugin's frame (`sandbox="allow-scripts"`) can
+hand a picked or dropped `File` to the window over its port, and the window can upload it; the bytes were the same (3
+MB). The drop was made by script: a real drag from Finder is checked in the build, first thing.
+
+What the code has already: plugins' fenced files with a revision and a folder watch (`daemon/src/plugins/files.rs`,
+`watch.rs`), a kind of pane whose content changes in place under one id (the Browser's page), `terminal.foreground`,
+services a plugin collects from others. What it has not: anything that reads git's ignore rules, a terminal's current
+folder, links in terminals, a drop of files anywhere, `/d` and `/u` (ADR 0014), a mark for "new" on a tab.
+
+## 1. The parts
+
+| Part | Where | Does |
+|---|---|---|
+| Opening, who opens what, the bar over a file | core | everything asks it |
+| A file's bytes: read, save, conflict | core | for every view alike |
+| Upload and download | core | the tree, the bar, terminals |
+| The tree | `bundled/agentloft.files` | only the public API |
+| The editor and the picture view | `bundled/agentloft.editor` | only the public API, a very small backend |
+| The editor as a building block | the SDK, `editor.js` | the bundled editor and any plugin |
+
+## 2. A file is a kind of pane
+
+The layout gains a pane kind `file`: `{ id, path, opener, line, preview, openedBy }`, in a tab or an overlay, and moved
+with the layout's own moves (a split, a panel). As with a page, the id stays while its content changes, so the preview
+tab is one pane whose path changes; no part of the layout is swapped.
+
+- **Core draws the bar**: path, saved or not, the opener, find, Download, Open with…, Move to a tab. The opener's view
+  is below it. So every opener looks the same, and none has to build the conflict.
+- **One preview per project**, shared by its windows. A click in the tree changes it; a double click, the first edit, a
+  move, or being opened by an agent or a terminal's path keeps a tab. A preview with a conflict is kept too.
+- **The daemon refuses to replace a preview that any window has edits in**, and keeps it. Each change of a pane's file
+  gives it a new generation number; a view, a read or a save that carries an old one is refused, so nothing meant for
+  one file lands in the next.
+- **The same file opens once.** Asking again raises its tab, at the new line if one was given.
+- Files come back after a restart. A renamed or moved file takes its pane along when agentloft did it. A file that is
+  gone says so in its pane, and offers to save it again if its text was changed.
+- At most 32 files open per project; past that it says so.
+
+**A command is an ordinary terminal**, not a file pane: `nvim src/a.sh` in a tab or an overlay, titled by the file,
+closing when it ends. In the mock-up it had the same bar on top; here its tab's menu has Open with…, since a terminal
+has no bar today and every line of height counts there. A second open of the file raises the terminal that already runs
+for it.
+
+## 3. Who opens a file
+
+**A plugin declares** (manifest, `contributes.openers`):
+
+```json
+{ "id": "pdf", "title": "PDF viewer", "view": "viewer", "files": [".pdf"], "place": "tab", "write": false }
+```
+
+`files` holds endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), compared without case. `"*"` is for a general
+editor: it is offered for every text file and never takes a type. The view has the host `file` (new beside `tab`,
+`overlay` and the others).
+
+**One ordered list** in the store, `file_rules (seq, type, opener, place, by)`:
+- For a file, the most specific type with a usable rule counts (`.d.ts` before `.ts`), then its latest rule.
+- An install adds its types on top. The approval lists them, "Opens .sh files, instead of nvim", with a tick that can be
+  taken off: then nothing is added, and the plugin is only offered under Open with….
+- **An update never takes a type.** One it newly declares goes under everything there: it wins only a type nobody had.
+- The person's choice for a type goes on top. There is one per type; a new one replaces it.
+- A rule counts only while its opener is usable: installed, on in this project, not failed or revoked (one
+  stopped because nobody used it counts). Uninstalling deletes a plugin's
+  rules. In both cases the next one below is in force, with nothing to restore.
+- No rule: the global default, its opener and its place.
+
+This is a pure function of the list and what is on, tested as a property against a plain model.
+
+**What opens when it is not text and nobody claims it:** core's own card with name and size, and the system's app or
+Download.
+
+**The person's commands** are kept as argv, split when typed, `{file}` a word of its own, never a shell. The path is
+absolute, so a file named `-x` is no option. They run in the project folder.
+
+**The system's app** runs on the person's computer, so it is offered only in the desktop app on the daemon's own
+machine. The app's main process does it, after asking the daemon for the real path. It refuses what opening would run
+(an app, a `.command`, an executable file) and offers Reveal in Finder instead.
+
+## 4. Who may open
+
+`files.open { project, path, line?, opener?, place?, keep? }`:
+
+| Who | May |
+|---|---|
+| The person, `aloft` in their shell | all of it |
+| An agent in its project | path and line: by the rules, but never the system's app. In the background, tab marked new |
+| A plugin with the right `files.open` | path and line, one file for one click; with the two limits below |
+| An isolated agent, a guest or their agents | no; a guest sees that a file is open, never its name or content |
+
+- **A plugin gains nothing by it.** Its call never lands in a view of its own, unless its file right covers that path
+  anyway: else a click in its page would hand it `.env`. And it never starts the person's command or the system's app,
+  unless it may open terminals: else it could write a file and have it run. The next opener below is taken.
+- `aloft file open <path>[:line]`, and a short core skill that tells agents to use it when the person should see a file.
+- **A path in a terminal**: over the text, the window asks the daemon which candidates exist (`terminal.paths`). A
+  relative one is looked for in the folder of the program in front, read from the system as `terminal.foreground` does,
+  then in the project folder. Only what is there gets a line under it. A click opens it at its line; in a program that
+  takes the mouse itself, Cmd+click (Ctrl+click on Linux). A folder is not a link yet.
+- **Outside the project** it is the Browser's rule and the same list of folders (ADR 0043): asked once, only the person
+  says yes, the same folders refused. The Browser's list becomes core's, `folders.*`. What was allowed
+  before was allowed for showing, and stays so: changing a file there asks once more, in its own words.
+
+## 5. A file's bytes: one way in, one way out
+
+**A view gets its one file, from core, with no permission.** Not its folder, nor the project: a PDF viewer needs no
+right at all, and its approval says "Reads the files you open with it", or "Reads and changes" with `write`. In the
+page:
+
+```ts
+view.file.name; view.file.line; view.file.readOnly
+await view.file.text()                    // or .bytes()
+view.file.onChange((text) => …)           // it changed on disk, or the person took the version there
+view.file.edited(text)                    // the person typed; core keeps it and saves it
+```
+
+**The window saves, not the page, and typed text outlives both.** A page is thrown away at any lost connection, and when
+more than six are hidden. So the page hands its text over right after each edit (100 ms), and the window keeps it with
+the revision it was read at, per file. A page that comes back gets it again. The window saves 1 s after the last edit,
+on leaving and on Cmd+S. What is not saved yet, or waits in a conflict, is also kept as a draft in the window's own
+storage (IndexedDB), since a browser does not let a closing window wait: the next window that opens the file offers it.
+In the app, main first gives each window up to 2 s to save, at close, quit and restart.
+
+**The daemon writes** only when the file still has that revision. A temporary file beside it, then a rename; the mode is
+kept, a link is followed to its file. v1's rules stay: line ends and the byte order mark as they were; read-only for
+text that is not UTF-8, for a file with several hard links and one that may not be written.
+
+**A change on disk** comes by watching the folder of each open file. Nothing typed since: the view gets the new text.
+The same text: nothing. Both changed: a conflict. The bar shows it, Compare shows the two versions with the lines that
+differ, and nothing is saved until the person chooses. Keep mine writes over the version that was shown, not over a
+newer one. v1 also merged edits in different places by itself; that is left for later, since it changes text without
+asking.
+
+**Limits:** edited up to 5 MB, shown as text up to 16 MB (the end is cut and the bar says so), 64 MB for any other view.
+
+**Files that run something** (`.git`, `.claude`, `.vscode` and the rest of the plugins' deny list) are read-only in a
+view that is not bundled: a page could write what the person did not type. The bar offers the editor.
+
+## 6. The editor
+
+**`/sdk/1/editor.js`** is CodeMirror 6 with our colours, keys, search and go to line:
+
+```ts
+const editor = createEditor(element, { file: view.file, extensions: [] })
+```
+
+- It loads and saves through `view.file`. A plugin that wants the look of Obsidian adds CodeMirror extensions, which can
+  draw a line's marks only while the cursor is on it. For those, `editor.js` also gives out CodeMirror's own modules.
+- So **CodeMirror 6 becomes part of the plugin API**: it is what makes such a view possible, and an own wrapper would
+  hold every author back. The SDK's major 1 stays on CodeMirror 6; its parts are frozen by CodeMirror's promise, not by
+  our additions test, which covers only `createEditor`.
+- Languages are files of their own, loaded when a file needs one: JS and TS, JSON, HTML, CSS, Markdown, Python, Rust,
+  Go, PHP, SQL, YAML, TOML, shell, Dockerfile. v1 loaded all at each open (1 MB).
+
+**The bundled editor plugin** is then two small pages: the editor (`"*"`) and pictures. Its backend does nothing yet: a
+plugin must have one, and languages will need it.
+
+**For later, nothing here in the way:** a language or Git plugin provides a service and the editor plugin collects it
+(services exist, between backends: ADR 0024). Errors, go to definition and changed lines come over it, and no core part
+changes.
+
+## 7. The tree
+
+A project plugin with a backend, in the left panel. It uses `ctx.files`, which gains what it needs:
+- `list` says for each entry whether git ignores it. The daemon reads the ignore files itself (the `ignore` crate); it
+  never runs `git`, whose settings in a project's folder can start programs. A file that is ignored but tracked is
+  dimmed too.
+- `search(words, limit)` over the project: 200 results, `.git` never, ignored folders only when they are shown.
+- `makeFolder`, and `trash`, which core confirms with the person. On a Linux server the trash is the desktop standard's
+  folder, which works without a desktop.
+- `open` and `openWith` (section 4), `reveal`, and transfers (section 8).
+
+It lists a folder when it is opened, 1,000 entries at first with "Show more", and watches the folders that are open, 128
+at most; past that a folder is read again when it is opened. Only the rows in sight are drawn. It remembers per project
+which folders are open.
+
+**On from the start:** today a bundled plugin waits for an approval and is off in a project added later. These two come
+approved with agentloft itself, on in every project, and can be turned off like any other. Nothing else does.
+
+## 8. Upload and download
+
+ADR 0014's routes, with v1's rules (`docs/v1-invariants.md`, section 6) carried over. They also carry the bytes of
+section 5, so there is one way for file bytes.
+
+- **A token** is made over the signed-in socket: random, for one path and one direction, dead with its connection, in no
+  log. One for reading works once, within 60 s; one for an upload lives while its pieces come, 60 s apart at most.
+- **Download** streams. A folder is a `.zip`: 2 GB and 20,000 files at most, without `.git`; links are left out. In the
+  desktop app both kinds of session refuse every download today; each gets one exception, for such an address after a
+  recent click, to the system's save dialog, with v1's limits on size, rate and names for a daemon elsewhere.
+- **Upload** goes in pieces to a temporary file beside its target and is put in place at the end, never over a file
+  unless the person said Replace. 2 GB a file, 100 files at once, 1 GB of disk kept free. What was left by a crash is
+  removed at the next start. A cancel leaves nothing. Names are checked; `.git` is refused.
+- The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
+  tells the page how far it is. It needs the plugin's right to write in the project.
+- **When:** elsewhere, and in any web browser. In the desktop app on the daemon's own computer a drop is a copy, and
+  Reveal in Finder (Show in file manager) is there instead.
+
+**A drop on a terminal** types the paths, quoted, without Enter. In the desktop app here: the file's own path, at once.
+Elsewhere the files go up first, to a private folder of the daemon's in the system's temporary folder, kept seven days:
+not in the project, where git would see them. The paths are typed if the person is still at that terminal and has typed
+nothing since, and, for an agent, only while it waits for input: typed into a busy one they could answer its question.
+Otherwise a button "Paste the path" waits. The daemon checks and types in one step. Not for guests.
+
+## 9. Tests
+
+- Properties against a model: who opens a file (install, update, choice, uninstall, off in a project, in any order); a
+  save (an outside write between any two steps is never lost silently).
+- Typed text survives: a lost connection, a restarted daemon, seven hidden files, a closed window, a rename while
+  typing, and two windows where one types and the other clicks the next file.
+- The fence's property test covers `files.open`, `view.file`, uploads and `terminal.paths`; a view reaches no file but
+  its own, even after its pane moved on to another.
+- The grant matrix and `every_widening_method_needs_an_approval_from_a_window` take the new methods in. No token in any
+  log (`no_secret_anywhere`).
+- An update never takes a type, end to end; a test plugin in `plugins/` declares openers, with and without `write`.
+- Transfers: v1's refusals; a cut connection at each step leaves no file and no temporary one.
+- End to end in Chromium and WebKit: the mock-up's walk as a goal (31), and a second one (32) with a daemon elsewhere.
+- On the Mac by hand: a drag from Finder to the tree and to a terminal, the system's app, Reveal, the Trash, saving a
+  download in the app. On Linux: Show in file manager.
+
+## 10. Order of work
+
+Each part can be tried when it is done.
+
+1. The file pane, `files.open`, the byte routes with their tokens, `aloft file open`, core's card for what is not text.
+2. Openers in the manifest, `editor.js`, the editor plugin, saving, drafts, conflicts.
+3. The rules, the approval's line, Open with…, Settings › Files, commands, the system's app.
+4. The tree, and the two plugins on from the start.
+5. Paths in terminals, the folders outside the project, the skill for agents.
+6. Upload and download, the tree's drops, drops on terminals.
+7. The plugin guide, the goals end to end, then Oleg's try-out.
+
+After it the Markdown plugin, the first one built on this. If `view.file` or `editor.js` is wrong anywhere, it shows
+there, so **the plugin API stays unfrozen until then**.
+
+## Not now
+
+Merging by itself; pasting a picture from the clipboard elsewhere; folders and web addresses as links in terminals;
+several chosen files in the tree; a picture's or a PDF's download in parts; sharing a file with a guest.
+
+## ADRs this needs
+
+1. Core opens files: the file pane, openers, the latest wins (0055; adds to 0025 and 0030).
+2. A view gets its one file from core, and the window saves (0056; adds to 0028).
+3. CodeMirror 6 is the SDK's editor (0057; adds to 0025, 0029).
+4. Transfers as built, and files dropped on a terminal (0058; completes 0014).
+5. Two bundled plugins come approved and on (0059; changes 0030).
+6. Allowed folders are core's, not the Browser's (0060; changes 0043).
