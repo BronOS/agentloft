@@ -107,7 +107,7 @@ impl World {
     }
     fn save_as(&self, path: &str, base: Option<&str>, text: &str, foreign: bool) -> Result<Saved, Refused> {
         let root = self.root();
-        save(&self.temps, &Save { root: &root, path, base, text, foreign })
+        save(&self.temps, &Save { root: &root, path, base, text, mode: None, foreign })
     }
     /// Saves over what is there now.
     fn save(&self, path: &str, text: &str) -> Result<Saved, Refused> {
@@ -115,7 +115,7 @@ impl World {
     }
     fn stepped(&self, base: Option<&str>, text: &str, step: &mut dyn FnMut(Step)) -> Result<Saved, Refused> {
         let root = self.root();
-        save_by(&self.temps, &Save { root: &root, path: PATH, base, text, foreign: false }, step)
+        save_by(&self.temps, &Save { root: &root, path: PATH, base, text, mode: None, foreign: false }, step)
     }
     /// Nothing of a save is left: no temporary file, no record, and nothing outside the project was touched.
     fn is_clean(&self) {
@@ -125,6 +125,22 @@ impl World {
             assert!(left.is_empty(), "{left:?} in {}", dir.display());
         }
         assert_eq!(fs::read_to_string(self.outside.join("a.md")).unwrap(), "SECRET");
+    }
+    /// [`World::is_clean`], but for the text a save says it kept, which is there.
+    fn is_clean_but_for(&self, done: &Result<Saved, Refused>) {
+        let Err(Refused::Kept(name)) = done else { return self.is_clean() };
+        let src = self.project.join("src");
+        let left: Vec<_> = names(&src).into_iter().filter(|n| n.starts_with(".al-")).collect();
+        assert_eq!(left, [name.as_str()]);
+        // Away for the look at the rest.
+        fs::rename(src.join(name), src.join("kept")).unwrap();
+        self.is_clean();
+        fs::rename(src.join("kept"), src.join(name)).unwrap();
+    }
+    /// What is under every name in the file's folder.
+    fn all(&self) -> Vec<At> {
+        let src = self.project.join("src");
+        names(&src).into_iter().map(|n| at(&src.join(n))).collect()
     }
     fn sweep(&self) {
         sweep(&*self.fence, &self.temps, self.temps.temps_left());
@@ -142,6 +158,8 @@ enum Act {
     /// A new file over it, as an agent does.
     Replace(&'static str),
     Delete,
+    /// To another name beside it.
+    Move,
     Mode(u32),
     /// A link out of the project in its place.
     LinkOut,
@@ -163,6 +181,10 @@ impl Act {
                 fs::rename(beside, file).unwrap();
             }
             Act::Delete => drop(fs::remove_file(file)),
+            Act::Move => {
+                let free = (0..).map(|n| file.with_file_name(format!("moved-{n}"))).find(|p| at(p) == At::Nothing);
+                let _ = fs::rename(file, free.unwrap());
+            }
             Act::Mode(mode) if !linked && file.exists() => {
                 fs::set_permissions(file, fs::Permissions::from_mode(*mode)).unwrap();
             }
@@ -202,10 +224,18 @@ fn acts() -> impl Strategy<Value = Vec<(usize, Act)>> {
         Just(Act::Replace(THEIRS)),
         Just(Act::Replace(OLD)),
         Just(Act::Delete),
+        Just(Act::Move),
         Just(Act::Mode(0o600)),
         Just(Act::LinkOut),
     ];
     prop::collection::vec((0..STEPS.len(), act), 0..4)
+}
+
+impl At {
+    /// Whether it is what `other` is, but for the mode.
+    fn alike(&self, other: &At) -> bool {
+        matches!((self, other), (At::File(a, _), At::File(b, _)) if a == b) || self == other
+    }
 }
 
 /// The acts of others at the steps they are for, and what they left at the name, the last of them.
@@ -215,9 +245,15 @@ struct Others<'a> {
     /// What the last one before the exchange, and the last of all, left.
     before: Option<At>,
     last: Option<At>,
+    /// What one of them left and none of them has written over or deleted since, as they saw it.
+    stay: Vec<At>,
 }
 
 impl Others<'_> {
+    fn new(file: &Path, acts: Vec<(usize, Act)>) -> Others<'_> {
+        Others { file, acts, before: None, last: None, stay: Vec::new() }
+    }
+
     fn at(&mut self, step: Step) {
         let now = STEPS.iter().position(|s| *s == step).unwrap();
         let (due, rest) = std::mem::take(&mut self.acts).into_iter().partition(|(at, _)| *at == now);
@@ -226,7 +262,12 @@ impl Others<'_> {
             let was = at(self.file);
             act.run(self.file);
             // Nothing done (a deleted file deleted again) is nobody's text.
-            if at(self.file) != was || !matches!(act, Act::Delete | Act::Mode(_)) {
+            if at(self.file) != was || !matches!(act, Act::Delete | Act::Move | Act::Mode(_)) {
+                if !matches!(act, Act::Move) {
+                    // What was at the name went by this act, or on into what it left.
+                    self.stay.retain(|a| !a.alike(&was));
+                    self.stay.extend(Some(at(self.file)).filter(|a| *a != At::Nothing));
+                }
                 self.last = Some(at(self.file));
                 if now < STEPS.iter().position(|s| *s == Step::Swapped).unwrap() {
                     self.before = self.last.clone();
@@ -240,33 +281,43 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 400, ..ProptestConfig::default() })]
 
     /// Whatever others do between any two steps of a save, their last word stays: the save is refused when they came
-    /// before the exchange, and what they write after it goes over the saved text. Nothing else is left anywhere.
+    /// before the exchange, and what they write after it goes over the saved text. Each text they did not write over
+    /// themselves is somewhere, and one that is not in a file of theirs is named. Nothing else is left anywhere.
     #[test]
-    fn nobody_s_write_is_lost(acts in acts()) {
+    fn nobody_s_write_is_lost(acts in acts(), plain in any::<bool>()) {
         let w = World::new(OLD);
         let file = w.file();
         let base = w.revision(PATH);
         let old = at(&file);
-        let mut others = Others { file: &file, acts, before: None, last: None };
+        let mut others = Others::new(&file, acts);
+        plain_disk::set(plain);
         let done = w.stepped(Some(&base), NEW, &mut |step| others.at(step));
+        plain_disk::set(false);
         let now = at(&file);
         match &done {
             Ok(saved) => {
                 // Within one tick of a coarse clock the very same file, written again, cannot be told from the old one.
                 prop_assert!(others.before.is_none() || others.before.as_ref() == Some(&old), "{:?}", others.before);
+                let after = others.last.as_ref().filter(|_| others.last != others.before);
+                others.stay.retain(|a| !a.alike(&old) || after == Some(a));
                 let ours = At::File(NEW.into(), 0o644);
-                prop_assert_eq!(&now, others.last.as_ref().filter(|_| others.last != others.before).unwrap_or(&ours));
+                prop_assert_eq!(&now, after.unwrap_or(&ours));
                 if now == ours && others.last.is_none() {
                     prop_assert_eq!(&w.revision(PATH), &saved.revision);
                 }
             }
             Err(why) => {
-                prop_assert_eq!(*why, Refused::Changed);
+                prop_assert!(matches!(why, Refused::Changed | Refused::Kept(_)), "{:?}", why);
                 prop_assert!(others.before.is_some(), "refused, though nobody wrote before the exchange");
                 prop_assert_eq!(Some(&now), others.last.as_ref());
             }
         }
-        w.is_clean();
+        let all = w.all();
+        for text in &others.stay {
+            prop_assert!(all.iter().any(|a| a.alike(text)), "{:?} is lost, left is {:?}", text, all);
+        }
+        prop_assert!(!plain || !matches!(done, Err(Refused::Kept(_))), "a plain rename puts nothing back");
+        w.is_clean_but_for(&done);
     }
 
     /// The daemon ends at any step, whatever others did until then: the name holds the old text, the new one or theirs,
@@ -277,7 +328,7 @@ proptest! {
         let file = w.file();
         let base = w.revision(PATH);
         let old = at(&file);
-        let mut others = Others { file: &file, acts, before: None, last: None };
+        let mut others = Others::new(&file, acts);
         let ended = catch_unwind(AssertUnwindSafe(|| {
             w.stepped(Some(&base), NEW, &mut |step| {
                 others.at(step);
@@ -301,9 +352,13 @@ proptest! {
         let left: Vec<_> = names(&w.project.join("src")).into_iter().filter(|n| n.starts_with(".al-")).collect();
         prop_assert!(left.len() <= 1);
         for name in left {
-            let kept = at(&w.project.join("src").join(name));
-            prop_assert!(ended.is_err() && others.last.is_some(), "only somebody else's stays");
-            prop_assert!(kept != old && kept != At::File(NEW.into(), 0o644), "{:?}", kept);
+            let kept = at(&w.project.join("src").join(&name));
+            prop_assert!(others.last.is_some(), "only somebody else's stays");
+            if ended.is_err() {
+                prop_assert!(kept != old && kept != At::File(NEW.into(), 0o644), "{:?}", kept);
+            } else {
+                prop_assert!(matches!(&ended, Ok(Err(Refused::Kept(said))) if *said == name), "{:?}", ended);
+            }
         }
         if ended.is_err() && !later && others.before.is_some() && STEPS[end] == Step::Swapped {
             // Theirs came out in the exchange, and is found under one name or the other.
@@ -367,6 +422,64 @@ fn a_write_through_an_open_file_is_seen_until_the_last_compare() {
         assert_eq!(fs::read_to_string(w.file()).unwrap(), format!("{OLD}more\n"), "{step:?}");
         w.is_clean();
     }
+}
+
+/// Two acts of others in one save: the first comes out of the exchange, the second falls on the refused text before that
+/// goes away again. Both stay, whatever the second one is.
+#[test]
+fn two_writes_in_one_save_both_stay() {
+    let moved = |f: &Path| fs::rename(f, f.with_file_name("moved")).unwrap();
+    let append = |text: &'static str| move |f: &Path| Act::Append(text).run(f);
+    type Do<'a> = &'a dyn Fn(&Path);
+    let cases: [(&str, Do, Do, &[&str]); 4] = [
+        ("renamed away", &|f| Act::Replace(THEIRS).run(f), &moved, &[THEIRS]),
+        ("two appends", &append("x\n"), &append("y\n"), &["the old text\nx\n", "the new text\ny\n"]),
+        ("a new mode", &|f| Act::Replace(THEIRS).run(f), &|f| Act::Mode(0o600).run(f), &[THEIRS]),
+        ("deleted", &|f| Act::Replace(THEIRS).run(f), &|f| Act::Delete.run(f), &[THEIRS]),
+    ];
+    let mut lost = Vec::new();
+    for (case, first, second, stay) in cases {
+        for at_step in [Step::Swapped, Step::Back] {
+            let w = World::new(OLD);
+            let (base, file) = (w.revision(PATH), w.file());
+            let mut then = Some(second);
+            let done = w.stepped(Some(&base), NEW, &mut |step| match step {
+                Step::Checked => first(&file),
+                step if step == at_step => then.take().into_iter().for_each(|act| act(&file)),
+                _ => {}
+            });
+            assert!(matches!(done, Err(Refused::Kept(_))), "{case}: {done:?}");
+            w.is_clean_but_for(&done);
+            let src = w.project.join("src");
+            let there: Vec<String> = names(&src).iter().map(|n| fs::read_to_string(src.join(n)).unwrap()).collect();
+            let gone = stay.iter().filter(|text| !there.iter().any(|t| t == *text));
+            lost.extend(gone.map(|text| format!("{case} at {at_step:?}: {text:?}, left is {there:?}")));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// An agent that puts a new version over the file all the time: a save hears that it changed, never that it is elsewhere or
+/// may not be written.
+#[test]
+fn a_file_replaced_while_it_is_opened_has_changed() {
+    let w = World::new(OLD);
+    let (base, stop) = (w.revision(PATH), std::sync::atomic::AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                Act::Replace(THEIRS).run(&w.file());
+            }
+        });
+        let heard: Vec<_> = (0..3000).map(|_| w.save_as(PATH, Some(&base), NEW, true)).collect();
+        let looked: Vec<_> = (0..3000).filter_map(|_| look(&w.root(), PATH, None, false).err()).collect();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Its first ones may still come before the first new version.
+        let other: Vec<_> = heard.iter().filter(|h| !matches!(h, Ok(_) | Err(Refused::Changed))).collect();
+        assert!(other.is_empty(), "{} of 3000, such as {:?}", other.len(), other[0]);
+        assert!(looked.iter().all(|why| *why == Refusal::Stale), "{looked:?}");
+    });
+    w.is_clean();
 }
 
 #[test]
@@ -568,7 +681,7 @@ fn what_cannot_be_edited_is_not_saved() {
         &w.root(),
         &w.root().open_at(&RelPath::parse("src").unwrap(), DIR).unwrap(),
         b"x",
-        None,
+        Like::New,
         &mut |_| {},
     )
     .err();
@@ -612,7 +725,7 @@ fn a_file_that_is_gone_is_made_again_and_never_over_another() {
     assert_eq!(w.save_as(PATH, None, NEW, false), Err(Refused::Changed));
     fs::remove_file(w.file()).unwrap();
     let saved = w.save_as(PATH, None, NEW, false).unwrap();
-    assert_eq!((at(&w.file()), saved.revision), (At::File(NEW.into(), 0o644), w.revision(PATH)));
+    assert_eq!((fs::read_to_string(w.file()).unwrap(), saved.revision), (NEW.into(), w.revision(PATH)));
     // One made in the last moment stays.
     for step in [Step::Found, Step::Recorded, Step::Ready, Step::Checked] {
         fs::remove_file(w.file()).unwrap();
@@ -629,6 +742,83 @@ fn a_file_that_is_gone_is_made_again_and_never_over_another() {
     assert_eq!(w.save_as("way/new", None, NEW, false), Err(Refused::Other(Refusal::Outside)));
     assert!(!w.outside.join("new").exists());
     w.is_clean();
+}
+
+/// A disk with nothing more than a plain rename takes saves and files made again all the same, and what others wrote until
+/// the last compare stays.
+#[test]
+fn a_disk_with_a_plain_rename_takes_saves_too() {
+    plain_disk::set(true);
+    let w = World::new(OLD);
+    assert_eq!(w.save(PATH, NEW).unwrap().revision, w.revision(PATH));
+    fs::remove_file(w.file()).unwrap();
+    assert_eq!(w.save_as(PATH, None, OLD, false).unwrap().revision, w.revision(PATH));
+    assert_eq!(fs::read_to_string(w.file()).unwrap(), OLD);
+    for base in [true, false] {
+        let base = base.then(|| w.revision(PATH));
+        if base.is_none() {
+            fs::remove_file(w.file()).unwrap();
+        }
+        let done = w.stepped(base.as_deref(), NEW, &mut |step| {
+            if step == Step::Checked {
+                Act::Replace(THEIRS).run(&w.file());
+            }
+        });
+        assert_eq!((done, fs::read_to_string(w.file()).unwrap()), (Err(Refused::Changed), THEIRS.into()));
+    }
+    w.is_clean();
+    // The folder moved away in the last moment.
+    let (base, moved) = (w.revision(PATH), w.project.join("moved"));
+    let done = w.stepped(Some(&base), NEW, &mut |step| {
+        if step == Step::Checked {
+            fs::rename(w.project.join("src"), &moved).unwrap();
+        }
+    });
+    plain_disk::set(false);
+    assert_eq!((done, names(&moved)), (Err(Refused::Changed), vec!["a.md".to_string()]));
+    assert_eq!(fs::read_to_string(moved.join("a.md")).unwrap(), THEIRS);
+    assert!(w.temps.temps_left().is_empty());
+}
+
+/// Nobody may read a file made again who might not read the one that is gone; of one nobody knows, the umask decides, as
+/// for any new file.
+#[test]
+fn a_file_made_again_is_as_private_as_it_was() {
+    let w = World::new(OLD);
+    let made = |mode| {
+        fs::remove_file(w.file()).unwrap();
+        let root = w.root();
+        save(&w.temps, &Save { root: &root, path: PATH, base: None, text: NEW, mode, foreign: false }).unwrap();
+        fs::metadata(w.file()).unwrap().mode() & 0o777
+    };
+    assert_eq!([0o600, 0o640, 0o755].map(|mode| made(Some(mode))), [0o600, 0o640, 0o755]);
+    fs::write(w.project.join("any"), "").unwrap();
+    assert_eq!(made(None), fs::metadata(w.project.join("any")).unwrap().mode() & 0o777);
+    w.is_clean();
+}
+
+/// What the folder hands down to new files is not given to a file that did not have it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_save_adds_nothing_to_an_access_list() {
+    let w = World::new(OLD);
+    let run = |program: &str, args: &[&str], on: &Path| {
+        let done = std::process::Command::new(program).args(args).arg(on).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+        String::from_utf8(done.stdout).unwrap()
+    };
+    let list = || run("/bin/ls", &["-le"], &w.file()).lines().skip(1).map(str::to_string).collect::<Vec<_>>();
+    fs::set_permissions(w.file(), fs::Permissions::from_mode(0o600)).unwrap();
+    run("/bin/chmod", &["+a", "everyone allow read,file_inherit"], &w.project.join("src"));
+    assert_eq!(list(), Vec::<String>::new());
+    w.save(PATH, NEW).unwrap();
+    assert_eq!(list(), Vec::<String>::new(), "none before, none after");
+    run("/bin/chmod", &["+a", "everyone allow execute"], &w.file());
+    let before = list();
+    assert_eq!(before.len(), 1);
+    w.save(PATH, OLD).unwrap();
+    assert_eq!(list(), before);
+    assert_eq!(fs::metadata(w.file()).unwrap().mode() & 0o777, 0o600);
 }
 
 /// Two saves of one version, at once: one is done, the other told.
@@ -658,7 +848,7 @@ fn nothing_is_saved_in_the_data_folder() {
     fs::write(base.join("data/local-token"), "TOKEN").unwrap();
     let root = crate::files::root(&*w.fence, base).unwrap();
     for (path, base) in [("data/local-token", Some("x")), ("data/new", None)] {
-        let what = Save { root: &root, path, base, text: NEW, foreign: false };
+        let what = Save { root: &root, path, base, text: NEW, mode: None, foreign: false };
         assert_eq!(save(&w.temps, &what), Err(Refused::Other(Refusal::Outside)), "{path}");
     }
     assert_eq!(names(&base.join("data")), ["local-token"]);

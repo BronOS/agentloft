@@ -126,15 +126,23 @@ on leaving and on Cmd+S. What is not saved yet, or waits in a conflict, is also 
 storage (IndexedDB), since a browser does not let a closing window wait: the next window that opens the file offers it.
 In the app, main first gives each window up to 2 s to save, at close, quit and restart.
 
-**The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes into
-a temporary file beside it, and the two change places in one step of the system; what came out is compared once more, and
-goes back if somebody had written to it in that moment. Two windows are left: a program that holds the old file open and
-writes to it later, and a disk that cannot exchange two files (FAT, some network folders), where a compare and a rename
-come one after the other. The temporary file's name is kept in the store until it is gone, so the next start removes what
-a crash left. The mode, access list and extended attributes are kept, a link is followed to its file. v1's rules stay: line
-ends and the byte order mark as they were; read-only for text that is not UTF-8, for a file with several hard links and
-one that may not be written, also because it belongs to another user. A file that is gone is made again only by a save
-that says so.
+**The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes
+into a temporary file beside it, and the two change places in one step of the system; what came out is compared once
+more, and goes back if somebody had written to it in that moment. For that moment the refused text is under the name. If
+somebody writes to it there or takes it away, there are two texts of others: the later one has the name, the other stays
+beside it as `.al-<hex>.tmp`, and the answer says so (`kept`, a conflict that names it). If the disk itself fails just
+then, the refused text can stay under the name, and the answer is `kept` too.
+
+What a save can still lose: what a program writes later to a file it holds open and the save took away; and, on a disk
+that cannot exchange two files (FAT, exFAT, HFS+, some network folders), a write between a compare and the rename after
+it. The temporary file's name is kept in the store until it is gone, so the next start removes what a crash left, unless
+somebody else's text is in it: that file stays, and only the daemon's log names it.
+
+The mode, access list and extended attributes are kept as they are, a link is followed to its file. v1's rules stay:
+line ends and the byte order mark as they were; read-only for text that is not UTF-8, for a file with several hard links
+and one that may not be written, also because it belongs to another user. A file that is gone is made again only by a
+save that says so, with the mode it last had if a window had read it since the daemon started; else, and for its access
+list, as any new file in that folder.
 
 **A change on disk** comes by watching the folder of each open file a window has read, and is told at most twice a second;
 a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.

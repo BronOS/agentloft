@@ -810,3 +810,20 @@ async fn invite_failures_answer_the_same_bytes() {
         assert_eq!(answer.bytes, unknown_answer.bytes, "{what}");
     }
 }
+
+/// The window tells a conflict by its status; the name of a text that was kept is in the words.
+#[tokio::test]
+async fn a_save_that_kept_another_s_text_names_it() {
+    use crate::files::save::Refused;
+    use crate::transfers::write::refused;
+    let name = ".al-0123456789abcdef.tmp";
+    for (why, word) in [(Refused::Changed, "stale"), (Refused::Kept(name.into()), "kept")] {
+        let told = matches!(why, Refused::Kept(_));
+        let answer = transfer::not_saved(refused(why));
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(answer.into_body(), 4096).await.unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(said["error"]["reason"], word);
+        assert_eq!(said["error"]["message"].as_str().unwrap().contains(name), told, "{said}");
+    }
+}

@@ -403,11 +403,17 @@ async fn a_window_saves_the_version_it_read() {
     // Gone: only a save that says so makes it again.
     let now = r.read(&me, &file, None).await.unwrap().revision;
     assert_eq!(why(r.save(&me, &file, None).await.unwrap_err()), stale);
+    // A mode no umask gives.
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o640);
+    std::fs::set_permissions(r.base.join("project/a.md"), private).unwrap();
+    r.read(&me, &file, None).await.unwrap();
     std::fs::remove_file(r.base.join("project/a.md")).unwrap();
     assert_eq!(why(r.save(&me, &file, Some(&now)).await.unwrap_err()), stale);
     let again = r.save(&me, &file, None).await.unwrap();
     r.put(&again.token, "# d\n").unwrap().unwrap();
     assert_eq!(r.on_disk("a.md"), "# d\n");
+    let again = std::fs::metadata(r.base.join("project/a.md")).unwrap().permissions();
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&again) & 0o777, 0o640, "as private as it was");
 }
 
 /// What opens a file saves it only when its manifest says `write`, and one that is not agentloft's own never saves what can

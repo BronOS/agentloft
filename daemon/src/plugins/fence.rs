@@ -196,7 +196,7 @@ impl Refusal {
             Refusal::NotDir => (C::Failed, "not a folder"),
             Refusal::Exists => (C::Failed, "the name exists"),
             Refusal::Loop => (C::Failed, "too many links"),
-            Refusal::Stale => (C::Failed, "the file changed since that revision"),
+            Refusal::Stale => (C::Failed, "the file changed meanwhile"),
             Refusal::NotEmpty => (C::Failed, "the folder is not empty"),
             Refusal::Platform => (C::Unavailable, "this system lacks what the fence needs"),
             Refusal::Failed => (C::Failed, "the file operation failed"),
@@ -231,7 +231,7 @@ pub enum Refusal {
     Exists,
     /// More than [`MAX_LINKS`] links, or a link that leads to itself.
     Loop,
-    /// The write's `ifRevision` is not the file's revision now.
+    /// The write's `ifRevision` is not the file's revision now, or another file took the name while it was opened.
     Stale,
     /// A folder to remove still holds something.
     NotEmpty,
@@ -643,7 +643,8 @@ impl Root {
 
     /// Refuses what `opened` holds when the data folder is on its way up to the root, compared by identity on the tree
     /// as it is now (a renamed ancestor changes nothing). A file's own folder is opened again by its real names and
-    /// must still hold that very file, or the answer is refused (it moved meanwhile: fail closed).
+    /// must still hold that very file, or the answer is refused as [`Refusal::Stale`] (it was moved or replaced
+    /// meanwhile, which says nothing of where it is: fail closed).
     fn refuse_held(&self, opened: &Opened) -> Result<(), Refusal> {
         if self.never_held.is_empty() {
             return Ok(());
@@ -657,7 +658,7 @@ impl Root {
         let folder = self.open_beneath(&parent, HOLD)?;
         match id_at(folder.fd.as_fd(), leaf)? {
             Some((now, _)) if now == id => walk_up(folder.fd.as_fd(), &self.never_held.ids, Some(self.root_id)),
-            _ => Err(Refusal::Outside),
+            _ => Err(Refusal::Stale),
         }
     }
 

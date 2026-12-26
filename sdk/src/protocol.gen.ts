@@ -1094,7 +1094,8 @@ generation: number,
 /**
  * The `revision` the new text is based on: the one of `files.read`, of the last save's answer, or, when the person
  * chose their own text in a conflict, of the version they were shown. Any other file there is refused (`stale`).
- * Absent: there is no such file any more, and it is made again; one that is there after all is `stale` too.
+ * Absent: there is no such file any more, and it is made again, with the mode it last had where that is known; one
+ * that is there after all is `stale` too.
  */
 revision?: string, };
 

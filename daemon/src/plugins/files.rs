@@ -11,7 +11,7 @@
 //! changes it. The check before the rename leaves a window against a writer outside the daemon (an editor, an agent);
 //! the daemon's own writes to one path take a lock, so two plugin writes never interleave there.
 
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
@@ -192,7 +192,7 @@ fn entry_stat(root: &Root, dir: &Opened, leaf: &OsStr, rel: &RelPath) -> Result<
     }
     match root.open_at(rel, STAT_FLAGS) {
         Ok(target) => Ok(Some(stat_of(&fstat(target.fd.as_fd())?, true))),
-        Err(Refusal::Outside | Refusal::NotFound | Refusal::Loop | Refusal::NotDir) => {
+        Err(Refusal::Outside | Refusal::NotFound | Refusal::Loop | Refusal::NotDir | Refusal::Stale) => {
             Ok(Some(Stat { kind: Kind::Link, ..stat_of(&st, true) }))
         }
         Err(other) => Err(other),
@@ -462,7 +462,34 @@ pub(crate) fn rename_at(
     to: &OsStr,
     exclusive: bool,
 ) -> Result<(), Refusal> {
-    let (a, b) = (c_name(from)?, c_name(to)?);
+    renamed(from_dir, &c_name(from)?, to_dir, &c_name(to)?, exclusive).map_err(io_refusal)
+}
+
+/// [`rename_at`] to a new name in the same folder, on any disk. One that cannot promise never to replace a file (FAT,
+/// exFAT) is asked whether the name is free, and then renames plainly: a file made between the two, a few microseconds
+/// apart, is lost.
+pub(crate) fn rename_new(dir: BorrowedFd, from: &OsStr, to: &OsStr) -> Result<(), Refusal> {
+    let done = renamed(dir, &c_name(from)?, dir, &c_name(to)?, true);
+    match done {
+        Err(e) if no_such_rename(&e) => match lstat_at(dir, to)? {
+            Some(_) => Err(Refusal::Exists),
+            None => rename_at(dir, from, dir, to, false),
+        },
+        done => done.map_err(io_refusal),
+    }
+}
+
+/// Whether a rename that is more than a plain one (exclusive, or an exchange) failed because the disk has no such.
+pub(crate) fn no_such_rename(e: &io::Error) -> bool {
+    e.raw_os_error()
+        .is_some_and(|n| n == libc::ENOTSUP || n == libc::EOPNOTSUPP || n == libc::EINVAL || n == libc::ENOSYS)
+}
+
+fn renamed(from_dir: BorrowedFd, a: &CStr, to_dir: BorrowedFd, b: &CStr, exclusive: bool) -> io::Result<()> {
+    #[cfg(test)]
+    if exclusive && crate::files::save::plain_disk::here() {
+        return Err(io::Error::from_raw_os_error(libc::ENOTSUP));
+    }
     #[cfg(target_os = "linux")]
     // SAFETY: valid descriptors and C strings.
     let r = unsafe {
@@ -475,10 +502,7 @@ pub(crate) fn rename_at(
         let flags = if exclusive { libc::RENAME_EXCL } else { 0 };
         libc::renameatx_np(from_dir.as_raw_fd(), a.as_ptr(), to_dir.as_raw_fd(), b.as_ptr(), flags)
     };
-    if r != 0 {
-        return Err(io_refusal(io::Error::last_os_error()));
-    }
-    Ok(())
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// The daemon's own writes to one path, one at a time: a striped lock keyed by the root and the resolved name.

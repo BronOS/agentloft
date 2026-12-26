@@ -53,9 +53,9 @@ pub(super) const SAVES_AT_ONCE: usize = 8;
 
 /// The answer to a save that was not done. The window needs the word to tell a conflict from a full disk, and the caller
 /// holds a good token, so it learns nothing it may not know.
-fn not_saved(error: WireError) -> Response {
+pub(super) fn not_saved(error: WireError) -> Response {
     let status = match (error.code, error.reason.as_deref()) {
-        (_, Some("stale")) => StatusCode::CONFLICT,
+        (_, Some("stale" | "kept")) => StatusCode::CONFLICT,
         (_, Some("tooBig")) => StatusCode::PAYLOAD_TOO_LARGE,
         (_, Some("noSpace")) => StatusCode::INSUFFICIENT_STORAGE,
         (ErrorCode::Limited, _) => StatusCode::TOO_MANY_REQUESTS,

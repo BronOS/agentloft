@@ -84,6 +84,7 @@ pub struct Mark {
     /// How many names it has.
     names: u64,
     owner: u32,
+    mode: u32,
 }
 
 impl Mark {
@@ -94,8 +95,8 @@ impl Mark {
     fn told(st: &libc::stat) -> Mark {
         // The widths differ between systems.
         #[allow(clippy::unnecessary_cast)]
-        let (id, names) = ((st.st_dev as u64, st.st_ino as u64), st.st_nlink as u64);
-        Mark { size: st.st_size as u64, revision: revision(st), id, names, owner: st.st_uid }
+        let (id, names, mode) = ((st.st_dev as u64, st.st_ino as u64), st.st_nlink as u64, st.st_mode as u32 & 0o777);
+        Mark { size: st.st_size as u64, revision: revision(st), id, names, owner: st.st_uid, mode }
     }
 
     /// Whether what was read since this mark can still be this file's: nothing changed, or it is the same file and
@@ -179,7 +180,11 @@ fn look_while(
 ) -> Result<Look, Refusal> {
     let mut before = None;
     for _ in 0..TRIES {
-        let mut file = open(root, path)?;
+        let mut file = match open(root, path) {
+            // Replaced while it was opened: the new one is there now.
+            Err(Refusal::Stale) => continue,
+            file => file?,
+        };
         let mark = Mark::of(&file)?;
         meanwhile();
         let got = read_marked(&mut file, mark.size, form, before.as_ref())?;

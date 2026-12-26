@@ -79,10 +79,13 @@ impl Rig {
         file
     }
     fn read(&self, file: &FileInfo) {
-        self.w.read(file, &self.project, self.mark(&file.path).as_deref());
+        self.w.read(file, &self.project, self.mark(&file.path).as_ref());
     }
-    fn mark(&self, path: &str) -> Option<String> {
-        Some(Mark::of(&File::open(self.project.join(path)).ok()?).unwrap().revision)
+    fn mark(&self, path: &str) -> Option<Mark> {
+        Some(Mark::of(&File::open(self.project.join(path)).ok()?).unwrap())
+    }
+    fn revision(&self, path: &str) -> Option<String> {
+        self.mark(path).map(|m| m.revision)
     }
     /// The watch of every file is armed, and nothing was told meanwhile.
     async fn settled(&mut self) {
@@ -163,7 +166,7 @@ async fn a_change_before_the_watch_is_armed_is_told() {
         let file = r.open(1, path);
         r.panes.0.lock().unwrap().insert(file.id, FileInfo { generation: 9, ..file.clone() });
         r.w.sweep();
-        r.w.read(&FileInfo { generation: 9, ..file }, &r.project, mark.as_deref());
+        r.w.read(&FileInfo { generation: 9, ..file }, &r.project, mark.as_ref());
         assert_eq!(r.next().await, (1, None), "{i}");
         r.told(Duration::from_millis(100)).await;
     }
@@ -220,7 +223,24 @@ async fn a_flood_of_writes_is_told_twice_a_second() {
     assert!(told.iter().all(|t| *t == (1, None)));
     // Told after the last one: what the windows were told of is what is there.
     let known = r.w.0.files()[&FileId(1)].told.clone();
-    assert_eq!(known, r.mark("src/a.md"));
+    assert_eq!(known, r.revision("src/a.md"));
+}
+
+/// The mode a file had is known once it is gone, also one it was given after it was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mode_of_a_file_outlives_it() {
+    let mut r = rig();
+    let (file, at) = (r.open(1, "src/a.md"), r.project.join("src/a.md"));
+    let was = fs::metadata(&at).unwrap().permissions();
+    r.settled().await;
+    assert_eq!(r.w.mode(&file), Some(std::os::unix::fs::PermissionsExt::mode(&was) & 0o777));
+    fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    assert_eq!(r.next().await, (1, None));
+    fs::remove_file(&at).unwrap();
+    r.quiet().await;
+    r.read(&file);
+    assert_eq!(r.w.mode(&file), Some(0o600));
+    assert_eq!(r.w.mode(&FileInfo { generation: 9, ..file }), None, "of this pane's file only");
 }
 
 /// A save is told once, with its number; what somebody writes right after it is told as theirs.
@@ -240,13 +260,13 @@ async fn a_save_is_told_apart_from_another_s_write() {
         put("saved");
         // The watch reports it before the save has told of itself.
         std::thread::sleep(Duration::from_millis(400));
-        saving.saved(7, r.mark("src/a.md"));
+        saving.saved(7, r.revision("src/a.md"));
     }
     assert_eq!(r.told(Duration::from_millis(1200)).await, [(1, Some(7))]);
     {
         let saving = r.w.saving(&file);
         put("saved again");
-        let mark = r.mark("src/a.md");
+        let mark = r.revision("src/a.md");
         fs::write(&at, "and somebody wrote").unwrap();
         saving.saved(8, mark);
     }
@@ -260,7 +280,7 @@ async fn a_save_is_told_apart_from_another_s_write() {
     assert_eq!(r.told(Duration::from_millis(1200)).await, [(1, Some(9)), (1, None)]);
     {
         // Nothing was written, or the save was refused.
-        r.w.saving(&file).saved(10, r.mark("src/a.md"));
+        r.w.saving(&file).saved(10, r.revision("src/a.md"));
         drop(r.w.saving(&file));
     }
     r.settled().await;

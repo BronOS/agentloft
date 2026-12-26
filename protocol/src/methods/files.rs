@@ -221,7 +221,8 @@ pub struct FilesSaveParams {
     pub generation: u32,
     /// The `revision` the new text is based on: the one of `files.read`, of the last save's answer, or, when the person
     /// chose their own text in a conflict, of the version they were shown. Any other file there is refused (`stale`).
-    /// Absent: there is no such file any more, and it is made again; one that is there after all is `stale` too.
+    /// Absent: there is no such file any more, and it is made again, with the mode it last had where that is known; one
+    /// that is there after all is `stale` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub revision: Option<String>,
@@ -254,11 +255,13 @@ impl Method for FilesSave {
     }
 }
 
-/// The answer to `PUT /u/<token>`: the text is on the disk. Otherwise the body is `{ error: WireError }`, and the file is
-/// as it was: `stale` (409: it is not the version the text is based on), a `FileReadOnly` word (403), `tooBig` (413),
-/// `limited` (429), `noSpace` (507). A body that is cut (400), without its length (411) or too slow (408) has no answer
-/// but the status. A token that is used, late, unknown or of a pane that shows another file by now is
-/// an empty 204.
+/// The answer to `PUT /u/<token>`: the text is on the disk. Otherwise the body is `{ error: WireError }`, and the text was
+/// not saved: `stale` (409: the file is not the version the text is based on), a `FileReadOnly` word (403), `tooBig`
+/// (413), `limited` (429), `noSpace` (507). `kept` (409) is a `stale` where others wrote twice while the save was under
+/// way: the message names the file beside this one that has the text not in it, for the person to know. Then, or when the
+/// disk failed, the text that was refused can be in the file, so it is read again as after any `stale`. A body that is cut
+/// (400), without its length (411) or too slow (408) has no answer but the status. A token that is used, late, unknown or
+/// of a pane that shows another file by now is an empty 204.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSaved {

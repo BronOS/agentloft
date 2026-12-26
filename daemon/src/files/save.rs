@@ -3,17 +3,22 @@
 //! The text goes into a temporary file beside the target and reaches the disk there. Then the two files change places
 //! in one step of the system (`RENAME_EXCHANGE`, `RENAME_SWAP` on a Mac), and only then is what came out compared, byte
 //! for byte, with the version the text was based on. Anything else goes back in the same way, and the save is refused:
-//! so a write by an agent in the moment between the last compare and the replace is noticed, not lost. What is left:
-//! - **A program that holds the old file open** and writes to it after that compare writes to a file that has no name any
-//!   more. No save that replaces a file can see that.
-//! - **A disk that cannot exchange two files** (FAT, some network folders) gets a compare and then a plain rename: a write
-//!   between the two, a few microseconds apart, is lost.
-//! - **While a refused text goes back**, the name shows it for a moment. Of two writes by others in that moment the later
-//!   one stays, as if it had gone over the earlier one.
+//! so a write by an agent in the moment between the last compare and the replace is noticed, not lost. While a refused
+//! text goes back, the name shows it for a moment. When somebody writes to it there, or takes it away, there are two
+//! texts of others and one name: the later one has the name, and the other stays beside it under the temporary name,
+//! which the answer tells ([`Refused::Kept`]). Nothing but the refused text itself is deleted then.
+//!
+//! What can still be lost:
+//! - **By a program that holds a file open** which a save takes away (the old one, or a refused text) and writes to it
+//!   after the last compare: that file has no name any more. No save that replaces a file can see that.
+//! - **On a disk that cannot exchange two files** (FAT, exFAT, HFS+, some network folders) by a write between a compare
+//!   and the plain rename after it, a few microseconds apart.
+//! - **A mode** given to the old text in the last moment before a crash.
 //!
 //! The exchange also means the name is never empty and never half a file: a crash or a full disk at any moment leaves
 //! the old text or the new one. The temporary file is recorded in the store before it is made, and [`sweep`] removes at
-//! the next start what a crash left. All of it is blocking: off the async workers.
+//! the next start what a crash left, but for a text of somebody else: that one stays under the temporary name, and only
+//! the daemon's log says so. All of it is blocking: off the async workers.
 
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::File;
@@ -27,7 +32,9 @@ use sha2::{Digest as _, Sha256};
 
 use super::{EDIT_MAX, Mark, full_revision, hex, read_only, regular, text};
 use crate::plugins::fence::{Opened, Refusal, RelPath, Root, may_write, openat};
-use crate::plugins::files::{fstat, lock, lstat_at, own_temp, rename_at, temp_name, unlink_at};
+use crate::plugins::files::{
+    fstat, lock, lstat_at, no_such_rename, own_temp, rename_at, rename_new, temp_name, unlink_at,
+};
 use crate::plugins::ports::Fence;
 use crate::ports::{DomainError, SaveTemp, SaveTemps};
 
@@ -37,10 +44,13 @@ const BOM: &str = "\u{feff}";
 const TURNS: usize = 16;
 
 /// Why nothing was saved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// The file is not the version the text is based on.
     Changed,
+    /// As `Changed`, and more than one text of others came in between: the one that is not in the file is beside it, under
+    /// this name.
+    Kept(String),
     ReadOnly(FileReadOnly),
     /// The text is above [`EDIT_MAX`].
     TooBig,
@@ -83,6 +93,8 @@ pub struct Save<'a> {
     /// The revision the text is based on; `None`: there is no file, and it is made.
     pub base: Option<&'a str>,
     pub text: &'a str,
+    /// Of a file that is made again: the mode it last had, where that is known.
+    pub mode: Option<u32>,
     /// What opens it is a plugin that is not agentloft's own.
     pub foreign: bool,
 }
@@ -148,10 +160,12 @@ impl There {
     /// Opens and reads the file at `path`, links in the project followed. One that changes meanwhile is
     /// [`Refused::Changed`].
     fn open(root: &Root, path: &str) -> Result<There, Refused> {
-        let opened = match root.open_at(&RelPath::parse(path)?, libc::O_RDONLY | libc::O_NONBLOCK) {
-            Err(Refusal::NotFound | Refusal::NotDir) => return Err(Refused::Changed),
-            other => other?,
+        // `Stale`: another file took its name while it was opened.
+        let changed = |why| match why {
+            Refusal::NotFound | Refusal::NotDir | Refusal::Stale => Refused::Changed,
+            why => why.into(),
         };
+        let opened = root.open_at(&RelPath::parse(path)?, libc::O_RDONLY | libc::O_NONBLOCK).map_err(changed)?;
         let (file, real) = (File::from(opened.fd), opened.real);
         regular(&file)?;
         let st = fstat(file.as_fd())?;
@@ -164,7 +178,7 @@ impl There {
             }
         }
         let (folder, leaf) = real.split_leaf().ok_or(Refusal::NotFile)?;
-        let (dir, leaf) = (root.open_at(&folder, DIR)?, leaf.to_os_string());
+        let (dir, leaf) = (root.open_at(&folder, DIR).map_err(changed)?, leaf.to_os_string());
         let thing = Thing::of(&st, Some(Sha256::digest(&bytes).into()));
         // Opened by its name twice, once the file and once its folder: they must still be the same two.
         match lstat_at(dir.fd.as_fd(), &leaf)? {
@@ -260,7 +274,8 @@ fn replace(temps: &dyn SaveTemps, save: &Save, base: &str, step: &mut dyn FnMut(
         return Err(Refused::Changed);
     }
     if let Some(why) = read_only(save.root, save.path, &there.mark, is.as_ref(), save.foreign) {
-        return Err(Refused::ReadOnly(why));
+        // Some of it is asked by the file's name, which may be gone by now or another file's.
+        return Err(if there.still(save.root, save.path) { Refused::ReadOnly(why) } else { Refused::Changed });
     }
     // Asked again of the file that is open here: the path may have led elsewhere a moment ago.
     if save.foreign && !may_write(&there.real, &[]) {
@@ -275,7 +290,7 @@ fn replace(temps: &dyn SaveTemps, save: &Save, base: &str, step: &mut dyn FnMut(
         return Ok(Saved { revision, size: there.mark.size, mark: Some(there.mark.revision) });
     }
     step(Step::Found);
-    let temp = Temp::make(temps, save.root, &there.dir, new.as_bytes(), Some(&there), step)?;
+    let temp = Temp::make(temps, save.root, &there.dir, new.as_bytes(), Like::File(&there), step)?;
     let known: Vec<String> = [Some(temp.digest), old].iter().flatten().map(|d| hex(d)).collect();
     if let Err(e) = temps.temp_ready(temp.id, &known) {
         temp.remove();
@@ -294,7 +309,7 @@ fn replace(temps: &dyn SaveTemps, save: &Save, base: &str, step: &mut dyn FnMut(
         // Compared once more, as close to the rename as this disk allows.
         Ok(false) => {
             let now = Thing::at(there.dir.fd.as_fd(), &there.leaf);
-            if now.ok().flatten().as_ref() != Some(&there.thing) {
+            if now.ok().flatten().as_ref() != Some(&there.thing) || !in_place(save.root, &there.dir) {
                 temp.remove();
                 return Err(Refused::Changed);
             }
@@ -320,32 +335,32 @@ fn replace(temps: &dyn SaveTemps, save: &Save, base: &str, step: &mut dyn FnMut(
     saved
 }
 
-/// The text goes away again, and what others put at `leaf` stays there. Why the save is refused; the temporary name is
-/// kept when what is under it could be the only copy of somebody's text.
+/// The text goes away again, and what others put at `leaf` stays there. Why the save is refused. Only the refused text is
+/// deleted, and only as it was written: anything else that ends up under the temporary name can be the only copy of
+/// somebody's text.
 fn put_back(temp: Temp, leaf: &OsStr, step: &mut dyn FnMut(Step)) -> Refused {
+    let ours = Some(temp.thing());
     // What was last put at the name. When it comes out as it went in, nobody wrote after what has just gone back.
-    let mut put = Some(temp.thing());
+    let mut put = ours.clone();
     for _ in 0..TURNS {
         let theirs = Thing::at(temp.dir, &temp.name).ok().flatten();
         step(Step::Back);
-        match exchange(temp.dir, &temp.name, leaf) {
-            // The name was deleted meanwhile, after what is under the temporary one was written.
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {
-                temp.remove();
-                return Refused::Changed;
-            }
-            Ok(true) => {}
-            _ => break,
+        // It also fails when the name is gone. Deleted or renamed cannot be told apart, and renamed it was with the
+        // refused text in it: what is here would be nowhere else.
+        if !matches!(exchange(temp.dir, &temp.name, leaf), Ok(true)) {
+            break;
         }
         let out = Thing::at(temp.dir, &temp.name).ok().flatten();
         if out.is_some() && out == put {
+            if out != ours {
+                break;
+            }
             temp.remove();
             return Refused::Changed;
         }
         put = theirs;
     }
-    eprintln!("files.save: a text somebody wrote during a save is kept beside its file, as {}", temp.name.display());
-    Refused::Other(Refusal::Failed)
+    temp.keep()
 }
 
 /// Makes the file anew where it was, never over one that is there.
@@ -363,7 +378,8 @@ fn create(temps: &dyn SaveTemps, save: &Save, step: &mut dyn FnMut(Step)) -> Res
         return Err(Refused::Changed);
     }
     step(Step::Found);
-    let temp = Temp::make(temps, save.root, &dir, save.text.as_bytes(), None, step)?;
+    let like = save.mode.map_or(Like::New, Like::Gone);
+    let temp = Temp::make(temps, save.root, &dir, save.text.as_bytes(), like, step)?;
     if let Err(e) = temps.temp_ready(temp.id, &[hex(&temp.digest)]) {
         temp.remove();
         return Err(e.into());
@@ -380,12 +396,16 @@ fn create(temps: &dyn SaveTemps, save: &Save, step: &mut dyn FnMut(Step)) -> Res
     if !in_place(save.root, &dir) {
         // The folder was moved away in that moment, perhaps out of the project: the new file does not stay in it, unless
         // somebody has written to it there.
-        let ours = Thing::at(temp.dir, &leaf) == Ok(Some(temp.thing()));
-        if ours && rename_at(temp.dir, &leaf, temp.dir, &temp.name, true).is_ok() {
-            temp.remove();
-        } else {
+        let ours = Ok(Some(temp.thing()));
+        if Thing::at(temp.dir, &leaf) != ours || rename_new(temp.dir, &leaf, &temp.name).is_err() {
             temps.temp_done(temp.id);
+            return Err(Refused::Changed);
         }
+        // Compared once more under a name nobody writes to.
+        if Thing::at(temp.dir, &temp.name) != ours {
+            return Err(temp.keep());
+        }
+        temp.remove();
         return Err(Refused::Changed);
     }
     temp.finish()
@@ -403,6 +423,16 @@ fn as_it_was(is: &FileText, text: &str) -> String {
     if is.bom { format!("{BOM}{text}") } else { text }
 }
 
+/// What the new file is like, but for its text.
+enum Like<'a> {
+    /// The file it replaces: its owner, mode, access list and attributes.
+    File(&'a There),
+    /// One that is gone, of which only the mode is known.
+    Gone(u32),
+    /// Any new file there: what the daemon's umask leaves it.
+    New,
+}
+
 /// The new text beside its target, recorded in the store.
 struct Temp<'a> {
     temps: &'a dyn SaveTemps,
@@ -416,14 +446,13 @@ struct Temp<'a> {
 }
 
 impl<'a> Temp<'a> {
-    /// Records, makes and fills it, all on the disk when it answers. `like`: the file whose owner, mode and attributes
-    /// it gets.
+    /// Records, makes and fills it, all on the disk when it answers.
     fn make(
         temps: &'a dyn SaveTemps,
         root: &Root,
         dir: &'a Opened,
         new: &[u8],
-        like: Option<&There>,
+        like: Like,
         step: &mut dyn FnMut(Step),
     ) -> Result<Temp<'a>, Refused> {
         let folder: Option<Vec<&str>> = dir.real.names().iter().map(|n| n.to_str()).collect();
@@ -438,7 +467,8 @@ impl<'a> Temp<'a> {
         step(Step::Recorded);
         let (name, dir) = (OsString::from(name), dir.fd.as_fd());
         let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        let made = openat(dir, &name, flags, 0o600).map_err(Refused::from).and_then(|fd| {
+        let mode = if matches!(like, Like::New) { 0o666 } else { 0o600 };
+        let made = openat(dir, &name, flags, mode).map_err(Refused::from).and_then(|fd| {
             let file = File::from(fd);
             fill(&file, new, like, step)?;
             let st = fstat(file.as_fd())?;
@@ -462,7 +492,11 @@ impl<'a> Temp<'a> {
 
     /// Renames it to `leaf`: over what is there, or `new`, only when nothing is. It is removed when that fails.
     fn rename(&self, leaf: &OsStr, new: bool) -> Result<(), Refused> {
-        rename_at(self.dir, &self.name, self.dir, leaf, new).map_err(|e| {
+        let done = match new {
+            true => rename_new(self.dir, &self.name, leaf),
+            false => rename_at(self.dir, &self.name, self.dir, leaf, false),
+        };
+        done.map_err(|e| {
             forget(self.temps, self.id, self.dir, &self.name);
             if e == Refusal::Exists { Refused::Changed } else { e.into() }
         })
@@ -495,6 +529,19 @@ impl<'a> Temp<'a> {
     fn remove(self) {
         forget(self.temps, self.id, self.dir, &self.name);
     }
+
+    /// Leaves what is under the temporary name there: a text of somebody else. Without its record, so no later start takes
+    /// it for a save's own.
+    fn keep(self) -> Refused {
+        self.temps.temp_done(self.id);
+        if matches!(lstat_at(self.dir, &self.name), Ok(None)) {
+            // Somebody took it already.
+            return Refused::Changed;
+        }
+        let name = self.name.to_string_lossy().into_owned();
+        eprintln!("files.save: a text somebody wrote during a save is kept beside its file, as {name}");
+        Refused::Kept(name)
+    }
 }
 
 /// Deletes a temporary file, then its record. The record stays while the file does.
@@ -504,28 +551,34 @@ fn forget(temps: &dyn SaveTemps, id: i64, dir: BorrowedFd, name: &OsStr) {
     }
 }
 
-fn fill(file: &File, new: &[u8], like: Option<&There>, step: &mut dyn FnMut(Step)) -> Result<(), Refused> {
+fn fill(file: &File, new: &[u8], like: Like, step: &mut dyn FnMut(Step)) -> Result<(), Refused> {
+    // All of it before the text: nobody reads that here who may not read it there.
+    match like {
+        Like::File(old) => {
+            keep_owner(file, &old.st)?;
+            // `st_mode` is 32 bits on Linux and 16 on macOS. Never set-id: a write takes it off a file as well.
+            #[allow(clippy::unnecessary_cast)]
+            set_mode(file, old.st.st_mode as u32)?;
+            attributes::copy(&old.file, file)?;
+        }
+        Like::Gone(mode) => set_mode(file, mode)?,
+        Like::New => {}
+    }
     let (first, rest) = new.split_at(new.len() / 2);
     let mut to = file;
     to.write_all(first)?;
     step(Step::Half);
     to.write_all(rest)?;
-    let mut mode = 0o644;
-    if let Some(like) = like {
-        keep_owner(file, &like.st)?;
-        attributes::copy(&like.file, file)?;
-        // `st_mode` is 32 bits on Linux and 16 on macOS. Never set-id: a write takes it off a file as well.
-        #[allow(clippy::unnecessary_cast)]
-        {
-            mode = like.st.st_mode as u32 & 0o777;
-        }
-    }
-    // SAFETY: a valid descriptor.
-    if unsafe { libc::fchmod(file.as_raw_fd(), mode as libc::mode_t) } != 0 {
-        return Err(io::Error::last_os_error().into());
-    }
     file.sync_all()?;
     Ok(())
+}
+
+fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+    // SAFETY: a valid descriptor.
+    match unsafe { libc::fchmod(file.as_raw_fd(), (mode & 0o777) as libc::mode_t) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// Gives `file` the owner and the group of `st`. A group this user is not in cannot be kept: then the save goes on only
@@ -548,6 +601,10 @@ fn keep_owner(file: &File, st: &libc::stat) -> Result<(), Refused> {
 
 /// Swaps two names of one folder in one step; false where the disk cannot.
 fn exchange(dir: BorrowedFd, a: &OsStr, b: &OsStr) -> io::Result<bool> {
+    #[cfg(test)]
+    if plain_disk::here() {
+        return Ok(false);
+    }
     let c = |name: &OsStr| CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL));
     let (a, b, dir) = (c(a)?, c(b)?, dir.as_raw_fd());
     #[cfg(target_os = "linux")]
@@ -560,22 +617,73 @@ fn exchange(dir: BorrowedFd, a: &OsStr, b: &OsStr) -> io::Result<bool> {
         return Ok(true);
     }
     let e = io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(n) if n == libc::ENOTSUP || n == libc::EOPNOTSUPP || n == libc::EINVAL || n == libc::ENOSYS => Ok(false),
-        _ => Err(e),
-    }
+    if no_such_rename(&e) { Ok(false) } else { Err(e) }
 }
 
-/// A file's access list and extended attributes (a Mac's tags, a Linux system's `user.*`). One that cannot be kept stops
-/// the save: nothing of the file is lost in silence.
+/// A file's access list and extended attributes (a Mac's tags, a Linux system's `user.*`), exactly: what the new file got
+/// from its folder and the old one has not is taken off. One that cannot be kept stops the save: nothing of the file is
+/// lost in silence.
 #[cfg(target_os = "macos")]
 mod attributes {
+    use std::ffi::{c_int, c_void};
+
     use super::*;
 
+    /// `ACL_TYPE_EXTENDED`, the only kind a Mac has.
+    const EXTENDED: c_int = 0x100;
+
+    // Of the system's library; the `libc` crate has none of them.
+    unsafe extern "C" {
+        fn acl_init(count: c_int) -> *mut c_void;
+        fn acl_get_fd_np(fd: c_int, kind: c_int) -> *mut c_void;
+        fn acl_set_fd_np(fd: c_int, acl: *mut c_void, kind: c_int) -> c_int;
+        fn acl_free(acl: *mut c_void) -> c_int;
+    }
+
+    struct List(*mut c_void);
+
+    impl Drop for List {
+        fn drop(&mut self) {
+            // SAFETY: made by the calls below, and freed once.
+            unsafe { acl_free(self.0) };
+        }
+    }
+
+    /// The file's access list, when it has one.
+    fn list(file: &File) -> io::Result<Option<List>> {
+        // SAFETY: a valid descriptor; the list is owned by the answer.
+        let list = unsafe { acl_get_fd_np(file.as_raw_fd(), EXTENDED) };
+        if !list.is_null() {
+            return Ok(Some(List(list)));
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTSUP) => Ok(None),
+            _ => Err(e),
+        }
+    }
+
     pub(super) fn copy(from: &File, to: &File) -> io::Result<()> {
-        let what = libc::COPYFILE_ACL | libc::COPYFILE_XATTR;
         // SAFETY: valid descriptors, and no state.
-        match unsafe { libc::fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), what) } {
+        if unsafe { libc::fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_XATTR) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // Not by `fcopyfile`, which leaves on the new file what its folder handed down.
+        let list = match (list(from)?, list(to)?) {
+            (None, None) => return Ok(()),
+            (Some(old), _) => old,
+            (None, Some(_)) => {
+                // SAFETY: takes a number; an empty list, owned here.
+                let none = unsafe { acl_init(0) };
+                if none.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                List(none)
+            }
+        };
+        // SAFETY: a valid descriptor and list.
+        match unsafe { acl_set_fd_np(to.as_raw_fd(), list.0, EXTENDED) } {
             0 => Ok(()),
             _ => Err(io::Error::last_os_error()),
         }
@@ -585,14 +693,23 @@ mod attributes {
 #[cfg(target_os = "linux")]
 mod attributes {
     use std::ffi::CStr;
+    use std::os::fd::RawFd;
 
     use super::*;
 
     /// The system's own bound for a list of names and for a value.
     const MOST: usize = 64 * 1024;
+    /// The two kinds of access list. A folder can hand one down, so they are asked for whether the old file has one or not.
+    const LISTS: [&CStr; 2] = [c"system.posix_acl_access", c"system.nfs4_acl"];
 
     pub(super) fn copy(from: &File, to: &File) -> io::Result<()> {
         let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+        for list in LISTS {
+            let old = get(from, list)?;
+            if old != get(to, list)? {
+                set(to, list, old.as_deref())?;
+            }
+        }
         let mut names = vec![0u8; MOST];
         // SAFETY: a valid descriptor, and a buffer of the size given.
         let n = unsafe { libc::flistxattr(from, names.as_mut_ptr().cast(), names.len()) };
@@ -600,25 +717,45 @@ mod attributes {
             let e = io::Error::last_os_error();
             return if e.raw_os_error() == Some(libc::ENOTSUP) { Ok(()) } else { Err(e) };
         }
-        let mut value = vec![0u8; MOST];
         for name in names[..n as usize].split_inclusive(|b| *b == 0) {
             let Ok(name) = CStr::from_bytes_with_nul(name) else { continue };
-            // The rest (`security.*`, `trusted.*`) is the system's, which gives the new file its own.
-            let kept = name.to_bytes().starts_with(b"user.") || name.to_bytes() == b"system.posix_acl_access";
-            if !kept {
-                continue;
-            }
-            // SAFETY: a valid descriptor, a C string, and a buffer of the size given.
-            let n = unsafe { libc::fgetxattr(from, name.as_ptr(), value.as_mut_ptr().cast(), value.len()) };
-            if n < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: as above; the value is `n` bytes long.
-            if unsafe { libc::fsetxattr(to, name.as_ptr(), value.as_ptr().cast(), n as usize, 0) } != 0 {
-                return Err(io::Error::last_os_error());
+            // The rest (`security.*`, `trusted.*`, more of `system.*`) is the system's, which gives the new file its own.
+            if name.to_bytes().starts_with(b"user.") {
+                set(to, name, get(from, name)?.as_deref())?;
             }
         }
         Ok(())
+    }
+
+    /// An attribute's value; `None` when the file has none, or the disk no such attributes.
+    fn get(file: RawFd, name: &CStr) -> io::Result<Option<Vec<u8>>> {
+        let mut value = vec![0u8; MOST];
+        // SAFETY: a valid descriptor, a C string, and a buffer of the size given.
+        let n = unsafe { libc::fgetxattr(file, name.as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            return if matches!(e.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) { Ok(None) } else { Err(e) };
+        }
+        value.truncate(n as usize);
+        Ok(Some(value))
+    }
+
+    /// Gives an attribute this value, or takes it off.
+    fn set(file: RawFd, name: &CStr, value: Option<&[u8]>) -> io::Result<()> {
+        let done = match value {
+            // SAFETY: a valid descriptor, a C string, and a value of the length given.
+            Some(v) => unsafe { libc::fsetxattr(file, name.as_ptr(), v.as_ptr().cast(), v.len(), 0) },
+            // SAFETY: a valid descriptor and C string.
+            None => unsafe { libc::fremovexattr(file, name.as_ptr()) },
+        };
+        match done {
+            0 => Ok(()),
+            _ => match io::Error::last_os_error() {
+                // Gone already.
+                e if value.is_none() && e.raw_os_error() == Some(libc::ENODATA) => Ok(()),
+                e => Err(e),
+            },
+        }
     }
 }
 
@@ -651,6 +788,24 @@ pub fn sweep(fence: &dyn Fence, temps: &dyn SaveTemps, left: Vec<(i64, SaveTemp)
             eprintln!("files.save: a text written while agentloft was stopped in a save is kept as {}", temp.name);
             temps.temp_done(id);
         }
+    }
+}
+
+/// For the tests: a disk that can do no more than a plain rename, as FAT, for the thread that asks for it.
+#[cfg(test)]
+pub(crate) mod plain_disk {
+    use std::cell::Cell;
+
+    thread_local! {
+        static HERE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn here() -> bool {
+        HERE.get()
+    }
+
+    pub(crate) fn set(on: bool) {
+        HERE.set(on);
     }
 }
 

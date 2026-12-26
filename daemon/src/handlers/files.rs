@@ -117,7 +117,7 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
         Ok::<_, WireError>(files::look(&root, &path, p.form, foreign))
     })
     .await?;
-    let mark = look.as_ref().map(|l| l.mark.revision.as_str());
+    let mark = look.as_ref().map(|l| &l.mark);
     if matches!(mark, Ok(_) | Err(Refusal::NotFound)) {
         // One that is gone may come back.
         s.transfers.watching.read(&file, &folder, mark.ok());

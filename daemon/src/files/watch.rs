@@ -52,6 +52,8 @@ struct Followed {
     generation: u32,
     /// The mark last told of; `None`: no such file.
     told: Option<String>,
+    /// Who may read and write it, as it was last seen: what a file that is gone gets when it is made again.
+    mode: Option<u32>,
     /// A window read another version than the last one told of: the next look tells of the file whatever it finds.
     behind: bool,
     /// Its saves under way, and all there were.
@@ -122,7 +124,7 @@ impl Drop for Ear {
 
 /// What a look found: the file's mark, and whether every folder it needs is watched.
 struct Glance {
-    mark: Option<String>,
+    mark: Option<Mark>,
     watched: bool,
 }
 
@@ -195,7 +197,7 @@ impl Inner {
                 need = vec![rel.clone(), at.real];
                 continue;
             }
-            let mark = Mark::of(&File::from(at.fd)).ok().map(|m| m.revision);
+            let mark = Mark::of(&File::from(at.fd)).ok();
             return Glance { mark, watched };
         }
         nothing
@@ -203,12 +205,14 @@ impl Inner {
 
     /// Takes in what a look found that began after `saves` saves. True when it was told of; `None`: it says nothing,
     /// because a save came in between.
-    fn found(&self, file: &FileInfo, saves: u64, mark: Option<String>) -> Option<bool> {
+    fn found(&self, file: &FileInfo, saves: u64, mark: Option<Mark>) -> Option<bool> {
         let mut files = self.files();
         let known = files.get_mut(&file.id).filter(|f| f.generation == file.generation)?;
         if known.saving > 0 || known.saves != saves {
             return None;
         }
+        known.mode = mark.as_ref().map(|m| m.mode).or(known.mode);
+        let mark = mark.map(|m| m.revision);
         let news = std::mem::take(&mut known.behind) || known.told != mark;
         known.told = mark;
         // Under the lock, so a save cannot be told of first and then this older state.
@@ -258,21 +262,27 @@ impl Watching {
 
     /// A window has read `file`, in the project at `folder`, with this mark, or found no such file. From here on it hears
     /// of every other one, also of one that came before the folder was watched. On the daemon's runtime.
-    pub fn read(&self, file: &FileInfo, folder: &Path, mark: Option<&str>) {
+    pub fn read(&self, file: &FileInfo, folder: &Path, mark: Option<&Mark>) {
         let mut files = self.0.files();
+        let (told, mode) = (mark.map(|m| m.revision.clone()), mark.map(|m| m.mode));
         if let Some(known) = files.get_mut(&file.id)
             && known.generation == file.generation
             && !known.task.is_finished()
         {
-            known.behind |= known.told.as_deref() != mark;
+            known.behind |= known.told != told;
+            known.mode = mode.or(known.mode);
             known.wake.notify_one();
             return;
         }
         let wake = Arc::new(Notify::new());
         let task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), folder.to_path_buf(), wake.clone()));
-        let told = mark.map(str::to_string);
-        let new = Followed { generation: file.generation, told, behind: false, saving: 0, saves: 0, wake, task };
+        let new = Followed { generation: file.generation, told, mode, behind: false, saving: 0, saves: 0, wake, task };
         files.insert(file.id, new);
+    }
+
+    /// The mode `file` had when it was last seen, if it is followed.
+    pub fn mode(&self, file: &FileInfo) -> Option<u32> {
+        self.0.files().get(&file.id).filter(|f| f.generation == file.generation)?.mode
     }
 
     /// A save of `file` begins. Until its end nothing is told of the file.

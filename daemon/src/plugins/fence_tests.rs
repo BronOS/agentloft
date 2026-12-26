@@ -553,6 +553,28 @@ fn every_refusal_reaches_the_plugin_as_a_code_and_its_word() {
     assert_eq!(Refusal::TooBig.reason(), agentloft_protocol::reason::TOO_BIG);
 }
 
+/// A file whose name another one took while it was opened is not handed out, and that is no word about where it is.
+#[test]
+fn a_file_replaced_while_it_is_opened_is_stale() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    for dir in ["data", "root"] {
+        std::fs::create_dir(base.join(dir)).unwrap();
+    }
+    let file = base.join("root/f");
+    for replaced in [true, false] {
+        std::fs::write(&file, "one").unwrap();
+        let root = Root::open(&base.join("root"), false, vec![]).unwrap().never(vec![base.join("data")]).unwrap();
+        let opened = root.open_beneath(&rel("f"), READ).unwrap();
+        assert_eq!(root.refuse_held(&opened), Ok(()));
+        std::fs::remove_file(&file).unwrap();
+        if replaced {
+            std::fs::write(&file, "two").unwrap();
+        }
+        assert_eq!(root.refuse_held(&opened), Err(Refusal::Stale));
+    }
+}
+
 /// The kernel answers EAGAIN to a lookup that climbs with `..` while any rename happens anywhere on the system; a
 /// busy machine (an editor saving, a build) must not turn that into a refusal the walk would not give.
 #[cfg(target_os = "linux")]

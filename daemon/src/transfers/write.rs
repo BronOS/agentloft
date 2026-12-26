@@ -36,10 +36,15 @@ impl Writing {
             Err(Refusal::Stale) => return Err(refused(Refused::Changed)),
             Err(why) => return Err(refused(Refused::Other(why))),
         };
-        if look.as_ref().map(files::Look::revision) != self.base {
+        let revision = |look: Option<files::Look>| look.map(|l| l.revision());
+        let why = look.as_ref().and_then(|l| l.read_only);
+        if revision(look) != self.base {
             return Err(refused(Refused::Changed));
         }
-        look.and_then(|l| l.read_only).map_or(Ok(()), |why| Err(read_only(why)))
+        let Some(why) = why else { return Ok(()) };
+        // Some of it is asked by the file's name, which may be gone by now or another file's.
+        let again = files::look(&root, &self.file.path, None, self.foreign).ok();
+        Err(if revision(again) == self.base { read_only(why) } else { refused(Refused::Changed) })
     }
 
     /// Writes `text` over the version it is based on. Blocking.
@@ -52,7 +57,14 @@ impl Writing {
     ) -> Result<FileSaved, WireError> {
         let root = files::root(fence, &self.folder)?;
         let under_way = watching.saving(&self.file);
-        let what = Save { root: &root, path: &self.file.path, base: self.base.as_deref(), text, foreign: self.foreign };
+        let what = Save {
+            root: &root,
+            path: &self.file.path,
+            base: self.base.as_deref(),
+            text,
+            mode: watching.mode(&self.file),
+            foreign: self.foreign,
+        };
         let saved = save(temps, &what).map_err(refused)?;
         under_way.saved(self.save, saved.mark);
         Ok(FileSaved { revision: saved.revision, size: u32::try_from(saved.size).expect("within 5 MB") })
@@ -64,6 +76,10 @@ pub fn refused(why: Refused) -> WireError {
     let failed = |message: &str| WireError::new(ErrorCode::Failed, message);
     match why {
         Refused::Changed => failed("the file changed on disk").because(Refusal::Stale.reason()),
+        Refused::Kept(name) => {
+            failed(&format!("the file changed on disk, and another text written meanwhile is beside it, as {name}"))
+                .because("kept")
+        }
         Refused::ReadOnly(why) => read_only(why),
         Refused::TooBig => WireError::new(ErrorCode::Refused, format!("a text is saved up to {} MB", EDIT_MAX >> 20))
             .because(Refusal::TooBig.reason()),
