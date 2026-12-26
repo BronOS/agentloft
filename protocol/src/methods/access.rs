@@ -270,8 +270,8 @@ pub enum Approve {
     /// compared whole with the `access.invite` call (`tabs` as a set). The guest's name is not part of it.
     Invite { project: ProjectId, scope: ScopeKind, tabs: Vec<TerminalId>, expires: InviteExpiry },
     /// Installing or updating a staged plugin: the stage and the manifest the dialog worded, the fate of data kept
-    /// from another source and the project it is turned on in, each as the dialog said it; compared whole with the
-    /// `plugin.approve` call's own `oldData` and `enableIn`.
+    /// from another source, the project it is turned on in and whether it takes over kinds of file, each as the dialog
+    /// said it; compared whole with the `plugin.approve` call's own `oldData`, `enableIn` and `openTypes`.
     #[serde(rename_all = "camelCase")]
     Install {
         stage: crate::plugin::StageId,
@@ -282,6 +282,10 @@ pub enum Approve {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         enable_in: Option<ProjectId>,
+        /// `false`: it takes over no kind of file. Absent, the dialog said which ones it does.
+        #[serde(default = "crate::plugin::yes")]
+        #[ts(optional, as = "Option<bool>")]
+        open_types: bool,
     },
     /// Saving a setting that grants (a folder, a program, a host): compared whole with the `plugin.settings.grant` call.
     SettingsGrant {

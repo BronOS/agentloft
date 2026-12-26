@@ -5,7 +5,7 @@ import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
-  FilePlace,
+  FileOpener, FilePlace,
   Item,
   Launch,
   Layout,
@@ -60,6 +60,8 @@ export interface Actions {
   closePage(page: number): void
   /** Moves an open file to a tab of its own or an overlay; it is kept then. */
   placeFile(file: number, place: FilePlace): Promise<void>
+  /** Shows an open file with another opener; it is kept then. Whoever asked says why it could not. */
+  openFileWith(at: { file: number; generation: number }, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
   /** Keeps the preview: the next file looked at does not take its place. */
   keepFile(file: number): void
   /** Closes a file's pane; the file itself stays. */
@@ -424,6 +426,10 @@ export function createActions(d: ActionDeps): Actions {
     async placeFile(file, place) {
       const at = pane(file)
       if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
+    },
+    async openFileWith(at, how) {
+      await d.call('files.openWith', { ...at, ...how })
+      d.openedFile(at.file)
     },
     keepFile(file) {
       const at = pane(file)

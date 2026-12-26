@@ -11,8 +11,9 @@ use agentloft_protocol::{
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
+use crate::files::rules::{By, Rule, Rules};
 use crate::layout::{self, Place};
-use crate::ports::{DomainError, FileChange, FilePanes, LayoutError, NewFile, SaveTemp, SaveTemps};
+use crate::ports::{DomainError, FilePanes, LayoutError, NewFile, OpenWith, SaveTemp, SaveTemps};
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
@@ -72,6 +73,39 @@ pub(super) fn save(c: &Connection, f: &FileInfo) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Who opens which kind of file, as stored. A row this daemon cannot read is no rule, and goes with
+/// the next change.
+pub fn load_rules(c: &Connection) -> rusqlite::Result<Rules> {
+    let mut stmt = c.prepare("SELECT kind, opener, place, set_by FROM file_rules ORDER BY seq")?;
+    let rows = stmt.query_map([], |r| {
+        let (opener, place, by): (String, Option<String>, String) = (r.get(1)?, r.get(2)?, r.get(3)?);
+        let Ok(opener) = serde_json::from_str(&opener) else { return Ok(None) };
+        let place = place.map(|p| if p == "overlay" { FilePlace::Overlay } else { FilePlace::Tab });
+        let by = if by == "person" { By::Person } else { By::Plugin };
+        Ok(Some(Rule { kind: r.get(0)?, opener, place, by }))
+    })?;
+    Ok(Rules(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect()))
+}
+
+/// Changes the rules in the transaction of what changes them, a plugin's row above all, so the two never part.
+pub fn change_rules(c: &Connection, change: impl FnOnce(&mut Rules)) -> rusqlite::Result<()> {
+    let was = load_rules(c)?;
+    let mut rules = was.clone();
+    change(&mut rules);
+    if rules == was {
+        return Ok(());
+    }
+    c.execute("DELETE FROM file_rules", [])?;
+    let mut add = c.prepare("INSERT INTO file_rules (seq, kind, opener, place, set_by) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    for (seq, r) in (1i64..).zip(&rules.0) {
+        let opener = serde_json::to_string(&r.opener).expect("an opener is plain data");
+        let place = r.place.map(|p| if p == FilePlace::Overlay { "overlay" } else { "tab" });
+        let by = if r.by == By::Person { "person" } else { "plugin" };
+        add.execute(params![seq, r.kind, opener, place, by])?;
+    }
+    Ok(())
+}
+
 /// `l` with the file put at `place`: a new leaf, or one moved from where it is.
 fn put(l: &Layout, file: FileId, place: FilePlace, opener: Opener) -> Result<Layout, LayoutError> {
     let shows = Docked::File { file };
@@ -104,6 +138,9 @@ impl Mem {
     }
 }
 
+/// What else a change of a pane writes, in its transaction.
+type Also<'a> = dyn Fn(&Connection) -> rusqlite::Result<()> + 'a;
+
 impl SqlDomains {
     pub(super) fn send_file(&self, file: &FileInfo) {
         self.send::<FilePaneChanged>(&FilePaneData { file: file.clone() });
@@ -111,16 +148,22 @@ impl SqlDomains {
 
     /// Writes a file and its project's layout, updates memory, then emits what changed. The caller holds the emit mutex.
     fn commit_file(&self, file: &FileInfo, after: Layout) -> Result<(), DomainError> {
+        self.commit_file_and(file, after, None)
+    }
+
+    /// [`Self::commit_file`], with what else goes into the same transaction.
+    fn commit_file_and(&self, file: &FileInfo, after: Layout, also: Option<&Also<'_>>) -> Result<(), DomainError> {
         let (known, new_layout) = {
             let m = self.read();
             (m.files.get(&file.id).cloned(), m.layout_now(&file.project) != after)
         };
         let new_file = known.as_ref() != Some(file);
-        if !new_file && !new_layout {
+        if !new_file && !new_layout && also.is_none() {
             return Ok(());
         }
         let next = u64::from(file.id.0) + 1;
         self.store.transact(|tx| {
+            also.map_or(Ok(()), |also| also(tx))?;
             if new_file {
                 save(tx, file)?;
             }
@@ -239,7 +282,7 @@ impl FilePanes for SqlDomains {
         Ok(self.commit_file(&FileInfo { preview: false, ..file }, after)?)
     }
 
-    fn change_file(&self, id: FileId, generation: u32, change: FileChange) -> Result<FileInfo, DomainError> {
+    fn keep_file(&self, id: FileId, generation: u32) -> Result<FileInfo, DomainError> {
         let _emit = self.emitting();
         let (mut file, layout) = {
             let m = self.read();
@@ -248,16 +291,40 @@ impl FilePanes for SqlDomains {
             let layout = m.layout_now(&file.project);
             (file, layout)
         };
-        match change {
-            FileChange::Keep => file.preview = false,
-            FileChange::OpenWith(opener) if opener == file.opener => {}
-            FileChange::OpenWith(opener) => {
-                file.opener = opener;
-                file.generation = file.generation.wrapping_add(1);
-            }
-        }
+        file.preview = false;
         self.commit_file(&file, layout)?;
         Ok(file)
+    }
+
+    fn open_with(&self, id: FileId, generation: u32, with: OpenWith) -> Result<FileInfo, LayoutError> {
+        let _emit = self.emitting();
+        let (mut file, before) = {
+            let m = self.read();
+            let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            still(&file, generation)?;
+            let before = m.layout_now(&file.project);
+            (file, before)
+        };
+        let over = layout::place_of(&before, id) == Some(Place::Overlay);
+        let after = match with.place {
+            FilePlace::Tab if !over => before,
+            FilePlace::Overlay if over => raised(&before, id)?,
+            place => put(&before, id, place, with.by)?,
+        };
+        file.preview = false;
+        if file.opener != with.opener {
+            file.opener = with.opener.clone();
+            file.generation = file.generation.wrapping_add(1);
+        }
+        let choose = with.always.as_ref().map(|kind| {
+            |tx: &Connection| change_rules(tx, |rules| rules.choose(kind, with.opener.clone(), with.place))
+        });
+        self.commit_file_and(&file, after, choose.as_ref().map(|f| f as _))?;
+        Ok(file)
+    }
+
+    fn rules(&self) -> Result<Rules, DomainError> {
+        Ok(self.store.read(load_rules)?)
     }
 
     fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {

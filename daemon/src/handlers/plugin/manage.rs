@@ -195,6 +195,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                     package: None,
                     enable_in: None,
                     delete_old_data: false,
+                    open_types: true,
                 })),
             };
             stage(&m, &call.identity, &manifest, hash, source, approving).map_err(HandlerError)
@@ -305,6 +306,7 @@ fn stage(
 ) -> Result<Staged, WireError> {
     let judgment = m.judgment(manifest, &source)?;
     let (downgrade, old_data) = (judgment.downgrade, judgment.old_data.clone());
+    let takes = Some(m.takes(manifest)?).filter(|lines| !lines.is_empty());
     let installed = m.row(&manifest.id).filter(|r| r.state != RowState::Removed);
     let before = installed.as_ref().and_then(|r| r.manifest.as_ref().map(|(old, _)| (r, old.clone())));
     let (permissions, kept, installed) = match before {
@@ -334,6 +336,7 @@ fn stage(
         downgrade,
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         old_data: old_data.map(|source| OldData { source }),
+        takes,
     };
     let mut stages = m.stages.lock().expect("stages");
     let id = stages
@@ -447,6 +450,7 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
         package: Some(fetched),
         enable_in: None,
         delete_old_data: false,
+        open_types: true,
     };
     stage(&m, owner, &manifest, hash, source, Approving::Install(Box::new(install))).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -487,6 +491,7 @@ async fn approve(
         manifest_hash: staged.manifest_hash.clone(),
         old_data: p.old_data,
         enable_in: p.enable_in.clone(),
+        open_types: p.open_types,
     };
     super::settings::approved_as::<PluginApprove>(
         links,
@@ -534,6 +539,7 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
+            install.open_types = p.open_types;
             // Off the async workers, as all the registry's file work under its lock is (the package kept, old data
             // deleted).
             let (mm, judged) = (m.clone(), st.judged.clone());

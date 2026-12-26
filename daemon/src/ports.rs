@@ -49,6 +49,7 @@ use agentloft_protocol::{
 pub use agentloft_protocol::{Launch, TabState};
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::files::rules::Rules;
 use crate::outbox::Outbox;
 use crate::rooms::book::{Do, Member};
 
@@ -863,12 +864,14 @@ pub struct NewFile {
     pub by: Opener,
 }
 
-/// What changes a file's pane.
-pub enum FileChange {
-    /// It is no longer the preview.
-    Keep,
-    /// Another opener shows the same file.
-    OpenWith(FileOpener),
+/// How the person wants an open file shown.
+pub struct OpenWith {
+    pub opener: FileOpener,
+    /// `Tab` leaves a file that is not in an overlay where it is.
+    pub place: FilePlace,
+    /// The kind of file that opens so from now on.
+    pub always: Option<String>,
+    pub by: Opener,
 }
 
 /// The open files' panes (ADR 0055). Each change commits, updates memory, then emits, under the emit mutex. The defaults
@@ -879,15 +882,24 @@ pub trait FilePanes: Send + Sync {
     fn open_file(&self, _: NewFile) -> Result<FileInfo, LayoutError> {
         Err(DomainError::NotFound.into())
     }
-    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top. Refused as `change_file`.
+    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top. Refused as `keep_file`.
     fn place_file(&self, _: FileId, _generation: u32, _place: FilePlace, _by: Opener) -> Result<(), LayoutError> {
         Err(DomainError::NotFound.into())
     }
-    /// Refused when the pane is no longer at `generation`: it shows another file now.
-    fn change_file(&self, _: FileId, _generation: u32, _: FileChange) -> Result<FileInfo, DomainError> {
+    /// It is no longer the preview. Refused when the pane is no longer at `generation`: it shows another file now.
+    fn keep_file(&self, _: FileId, _generation: u32) -> Result<FileInfo, DomainError> {
         Err(DomainError::NotFound)
     }
-    /// Refused as `change_file`.
+    /// Shows the same file with another opener, under a new generation, and keeps it: all of it or nothing. Refused as
+    /// `keep_file`.
+    fn open_with(&self, _: FileId, _generation: u32, _: OpenWith) -> Result<FileInfo, LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// Who opens which kind of file, in every project.
+    fn rules(&self) -> Result<Rules, DomainError> {
+        Ok(Rules::default())
+    }
+    /// Refused as `keep_file`.
     fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }

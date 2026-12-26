@@ -19,7 +19,8 @@ fn with_action(r: &Rig) -> tempfile::TempDir {
     );
     let (m, hash) = read_manifest(pkg.path(), false).unwrap();
     let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-    let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+    let install =
+        Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false, open_types: true };
     r.plugins.install(install).unwrap();
     r.plugins.enable(&PluginId(id.into()), None, true).unwrap();
     pkg

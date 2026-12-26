@@ -4,7 +4,7 @@
 
 import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import type { FileAnswer, PageFile } from '../plugins/pageFile.ts'
@@ -23,6 +23,8 @@ import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
+
+const OpenWith = lazy(() => import('./OpenWith.tsx'))
 
 /** The file as it was last read for this generation of the pane; null until then. It is read again on a new connection and
  * when somebody else changed it, and what is on show stays meanwhile. */
@@ -215,6 +217,8 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   const state = stateWords(doc, live)
   const barIs = none ? is : paged?.generation === generation ? paged.is : null
   const compare = useCompare(f, doc, docs)
+  // The generation "Open with…" was asked for: a preview that goes on to another file takes the question away.
+  const [asking, setAsking] = useState<number | null>(null)
   return (
     // Keys that come into the file, by any way, are no terminal's.
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the save key, wherever in the file's pane the keys are
@@ -228,7 +232,12 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onOpenWith={() => setAsking(generation)} onClose={onClose} />
+      {asking === generation ? (
+        <Suspense fallback={null}>
+          <OpenWith f={f} held={held} onClose={() => setAsking(null)} />
+        </Suspense>
+      ) : null}
       {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
       {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} /> : null}
       {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}

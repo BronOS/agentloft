@@ -68,7 +68,8 @@ editor: it is offered for every text file and never takes a type. The view has t
 - The person's choice for a type goes on top. There is one per type; a new one replaces it.
 - A rule counts only while its opener is usable: installed, on in this project, not failed or revoked (one
   stopped because nobody used it counts). Uninstalling deletes a plugin's
-  rules. In both cases the next one below is in force, with nothing to restore.
+  rules; the person's own choice of it stays, passed over, until its data is deleted too. In both cases the next one
+  below is in force, with nothing to restore.
 - No rule: the global default, its opener and its place.
 
 This is a pure function of the list and what is on, tested as a property against a plain model.

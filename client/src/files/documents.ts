@@ -381,6 +381,14 @@ export class Documents {
     })()
   }
 
+  /** Before another opener shows the file: what its page holds is taken over, and saved where it can be. What cannot be
+   * stays here and is offered over the next one, as over this one. */
+  async passing(f: Pick<FileInfo, 'project' | 'path'>): Promise<void> {
+    await this.#handOver(keyOf(f))
+    const doc = this.#docs.get(keyOf(f))
+    if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
+  }
+
   /** Before the window goes: everything typed is taken over, saved where it can be, and else kept as a draft. */
   async leaving(): Promise<void> {
     await Promise.all([...this.#links.keys()].map((k) => this.#handOver(k)))

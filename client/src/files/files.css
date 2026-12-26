@@ -10,6 +10,10 @@
 .fbar :is(.saved, .said, .by) { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
 .fbar .said { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fbar button { flex: none; }
+/* A phone's width: the name and the buttons; "Open with…" says what shows it. */
+@container (max-width: 480px) {
+  .fbar .by { display: none; }
+}
 /* Close button: Left puts the ✕ first (drawn only: in the page it stays last). */
 :root[data-close='left'] .fbar .fx { order: -1; margin-left: -6px; }
 
@@ -58,3 +62,14 @@ dialog.ovl > .file { min-height: 0; border-radius: inherit; background: none; }
 dialog.ovl > .file > .fbar { border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; background: var(--al-bg-menu); }
 dialog.ovl > .file > .fbody { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
 dialog.ovl[data-pct='100'] > .file > * { border-radius: 0; }
+
+/* "Open with…". */
+.openwith { display: grid; gap: 14px; justify-items: start; }
+.openwith > :is(p, .al-notice) { margin: 0; justify-self: stretch; }
+.openwith .opts { justify-self: stretch; min-width: 0; margin: 0; padding: 0; display: grid; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.openwith label { cursor: pointer; }
+.openwith .opts label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+.openwith .opts label:not(:first-of-type) { border-top: 1px solid var(--al-border); }
+.openwith .opts span { min-width: 0; overflow-wrap: anywhere; }
+.openwith .opts small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.openwith .always { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }

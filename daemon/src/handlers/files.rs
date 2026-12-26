@@ -8,9 +8,9 @@ use agentloft_protocol::*;
 use super::browser::layout_refused;
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
-use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, openers};
+use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, openers, rules};
 use crate::plugins::fence::Refusal;
-use crate::ports::{FileChange, NewFile, ProjectRecord};
+use crate::ports::{NewFile, OpenWith, ProjectRecord};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
 use crate::transfers::read::Reading;
@@ -85,7 +85,7 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
         Ok((path, text))
     })
     .await?;
-    let (with, place) = openers::pick(&openers::offers(&s.plugins, &p.project), &path, text);
+    let (with, place) = rules::pick(&s.file_panes.rules()?, &openers::offers(&s.plugins, &p.project), &path, text);
     // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
     // something else, and the window where they have not brings it up.
     let place = if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(place) };
@@ -102,6 +102,48 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     // The preview shows another file: the view of the one before goes.
+    panes_changed(&s);
+    Ok(FileResult { file })
+}
+
+/// Whether the pane's file is text, as far as its start tells; one that is gone is not.
+async fn is_text(s: &State, file: &FileInfo) -> Result<bool, HandlerError> {
+    let (fence, folder, path) = (s.transfers.fence.clone(), project(s, &file.project)?.folder, file.path.clone());
+    on_disk(move || Ok(files::root(&*fence, &folder).is_ok_and(|root| files::is_text(&root, &path)))).await
+}
+
+async fn offered(s: Arc<State>, p: FilesOpenersParams) -> Result<FilesOpenersResult, HandlerError> {
+    let file = pane(&s, p.file, p.generation)?;
+    let text = is_text(&s, &file).await?;
+    let (list, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &file.project));
+    let name = |o: &openers::Offer| s.plugins.registry.record(&o.plugin).map(|r| r.manifest.name.clone());
+    let openers = rules::candidates(&offers, &file.path, text).into_iter().map(|o| OfferedOpener {
+        opener: o.as_opener(),
+        title: o.opener.title.clone(),
+        plugin: openers::foreign(&o.as_opener()).then(|| name(o).unwrap_or_else(|| o.plugin.0.clone())),
+    });
+    Ok(FilesOpenersResult {
+        openers: openers.collect(),
+        now: rules::pick(&list, &offers, &file.path, text).0,
+        kind: rules::choice_kind(&list, &offers, &file.path, text),
+    })
+}
+
+async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FileResult, HandlerError> {
+    let file = pane(&s, p.file, p.generation)?;
+    let text = is_text(&s, &file).await?;
+    let offers = openers::offers(&s.plugins, &file.project);
+    if !rules::candidates(&offers, &file.path, text).iter().any(|o| o.as_opener() == p.opener) {
+        return Err(HandlerError::bad_params("that does not open this file here now"));
+    }
+    let always = if p.always {
+        let kind = rules::choice_kind(&s.file_panes.rules()?, &offers, &file.path, text);
+        Some(kind.ok_or_else(|| HandlerError::bad_params("this file is of no kind to choose for"))?)
+    } else {
+        None
+    };
+    let with = OpenWith { opener: p.opener, place: p.place, always, by: opener(&call.identity, call.connection) };
+    let file = s.file_panes.open_with(p.file, p.generation, with).map_err(layout_refused)?;
     panes_changed(&s);
     Ok(FileResult { file })
 }
@@ -189,7 +231,7 @@ async fn save(s: Arc<State>, call: Call, p: FilesSaveParams) -> Result<FilesSave
     on_disk(move || check.may_begin(&*fence)).await?;
     let save = writing.save;
     if writing.file.preview {
-        s.file_panes.change_file(p.file, p.generation, FileChange::Keep)?;
+        s.file_panes.keep_file(p.file, p.generation)?;
     }
     let token = s.transfers.expect(call.connection, &call.outbox, writing)?;
     Ok(FilesSaveResult { token, max: EDIT_MAX as u32, save })
@@ -199,13 +241,15 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
     r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
     r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
+    r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, _, p| Box::pin(offered(s.clone(), p)));
+    r.add_later::<FilesOpenWith>(Limit::DEFAULT, |s, call, p| Box::pin(open_with(s.clone(), call, p)));
     r.add::<FilesView>(|s: &State, _, p| {
         let file = pane(s, p.file, p.generation)?;
         Ok(FilesViewResult { placement: s.plugins.views.file_view(&file)? })
     });
     r.add::<FilesKeep>(|s: &State, _, p| {
         pane(s, p.file, p.generation)?;
-        Ok(FileResult { file: s.file_panes.change_file(p.file, p.generation, FileChange::Keep)? })
+        Ok(FileResult { file: s.file_panes.keep_file(p.file, p.generation)? })
     });
     r.add::<FilesPlace>(|s: &State, caller, p| {
         pane(s, p.file, p.generation)?;

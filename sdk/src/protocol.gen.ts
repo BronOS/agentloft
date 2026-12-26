@@ -550,7 +550,11 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, 
+/**
+ * `false`: it takes over no kind of file. Absent, the dialog said which ones it does.
+ */
+openTypes?: boolean, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -1130,6 +1134,51 @@ revision: string,
 size: number, };
 
 export type FilesViewResult = { placement: PlacementId, };
+
+export type FilesOpenersParams = { file: FileId, 
+/**
+ * As in `files.read`: the answer is about the file the pane shows then.
+ */
+generation: number, };
+
+export type OfferedOpener = { opener: FileOpener, title: string, 
+/**
+ * The plugin it is of; absent for agentloft's own.
+ */
+plugin?: string, };
+
+export type FilesOpenersResult = { 
+/**
+ * Those that name its kind first, then those for every text file.
+ */
+openers: Array<OfferedOpener>, 
+/**
+ * What opens it when nobody chooses: `card` when nothing here does.
+ */
+now: FileOpener, 
+/**
+ * What a choice from now on is for: an ending (`.svg`), or the whole name of a file without one. Absent when there
+ * is none to choose for.
+ */
+kind?: string, };
+
+export type FilesOpenWithParams = { file: FileId, 
+/**
+ * As in `files.keep`: a choice made for one preview never changes the next.
+ */
+generation: number, 
+/**
+ * One that `files.openers` offers.
+ */
+opener: FileOpener, 
+/**
+ * `tab` leaves a file that is in a tab, a split or a panel where it is.
+ */
+place: FilePlace, 
+/**
+ * From now on every file of its kind opens so, in every project where the opener is on.
+ */
+always?: boolean, };
 
 export type FilesKeepParams = { file: FileId, 
 /**
@@ -2319,7 +2368,12 @@ guestAware: boolean,
 /**
  * Data kept from an earlier install from another source: approving needs `oldData`.
  */
-oldData?: OldData, };
+oldData?: OldData, 
+/**
+ * The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+ * Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
+ */
+takes?: Array<string>, };
 
 export type PluginState = "ok" | "needsApproval" | "revoked";
 
@@ -2446,6 +2500,10 @@ downgrade?: boolean,
  * Required when the stage found data from another source.
  */
 oldData?: OldDataChoice, 
+/**
+ * `false`: the files in the stage's `takes` open as before, and the plugin is only offered under "Open with...".
+ */
+openTypes?: boolean, 
 /**
  * From a desktop window: the system dialog's approval for exactly this install.
  */
@@ -3007,6 +3065,10 @@ export type Methods = {
   "files.save": { params: FilesSaveParams; result: FilesSaveResult };
   /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
   "files.view": { params: FilesViewParams; result: FilesViewResult };
+  /** What an open file can be opened with now, for "Open with...". Requires `file.use`. */
+  "files.openers": { params: FilesOpenersParams; result: FilesOpenersResult };
+  /** Show an open file with another opener, and keep it: this once, or every file of its kind from now on. Requires `file.use`. */
+  "files.openWith": { params: FilesOpenWithParams; result: FileResult };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */

@@ -602,6 +602,7 @@ mod tests {
             "agent_detect",
             "agents",
             "devices",
+            "file_rules",
             "files",
             "guest_tabs",
             "guests",

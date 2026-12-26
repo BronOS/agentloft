@@ -60,6 +60,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
 | `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |
 | `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
+| `files.openers` | `file.use` | What an open file can be opened with now, for "Open with...". |
+| `files.openWith` | `file.use` | Show an open file with another opener, and keep it: this once, or every file of its kind from now on. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |

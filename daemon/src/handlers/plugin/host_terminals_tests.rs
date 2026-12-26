@@ -104,7 +104,15 @@ mod listing {
         );
         let (m, hash) = read_manifest(pkg.path(), false).unwrap();
         let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        let install = Install {
+            manifest: m,
+            hash,
+            source,
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+            open_types: true,
+        };
         r.plugins.install(install).unwrap();
         r.plugins.enable(&PluginId(id), None, true).unwrap();
         pkg
@@ -266,7 +274,15 @@ mod listing {
         );
         let (m, hash) = read_manifest(pkg.path(), false).unwrap();
         let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        let install = Install {
+            manifest: m,
+            hash,
+            source,
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+            open_types: true,
+        };
         r.plugins.install(install).unwrap();
         r.plugins.enable(&PluginId("dev.t.cwd".into()), None, true).unwrap();
         let folder = r.state.model.project(&r.p1).unwrap().folder;

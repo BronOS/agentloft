@@ -1,5 +1,5 @@
 //! Files opened in a project's windows (ADRs 0055, 0056): which file a path names, what the daemon says of it, how it
-//! is saved ([`save`]) and how a change on the disk is noticed ([`watch`]).
+//! is saved ([`save`]), what opens it ([`rules`]) and how a change on the disk is noticed ([`watch`]).
 //! Every lookup goes through the fence, so nothing outside the project's folder is opened. Blocking: off the async
 //! workers.
 
@@ -16,6 +16,7 @@ use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
 pub mod openers;
+pub mod rules;
 pub mod save;
 mod text;
 pub mod watch;

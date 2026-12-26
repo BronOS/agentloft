@@ -60,3 +60,8 @@ pub(crate) fn project_target(project: &Option<crate::methods::ProjectId>) -> cra
         None => crate::capability::Target::None,
     }
 }
+
+/// The default of a choice that is on unless the person said no.
+pub(crate) fn yes() -> bool {
+    true
+}

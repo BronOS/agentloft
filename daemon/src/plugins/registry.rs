@@ -26,7 +26,10 @@ use super::secret_store::KeyFile;
 use super::settings::{GrantKind, Settings};
 use super::storage::Storage;
 use crate::access::{Identity, Rights};
+use crate::domain::files::{change_rules, load_rules};
 use crate::domain::plugins::{self as rows, Pick, PluginRow, RowState};
+use crate::files::openers::Offer;
+use crate::files::rules::{self, Rules};
 use crate::ports::{Clock, Model};
 use crate::store::Store;
 
@@ -107,6 +110,8 @@ pub struct Install {
     pub enable_in: Option<ProjectId>,
     /// Data kept from an earlier install from another source: delete it first.
     pub delete_old_data: bool,
+    /// Of a new install: its kinds of file open with it from now on. An update takes none, whatever this says.
+    pub open_types: bool,
 }
 
 /// A stage's judgment of what it would install: compared again when it is approved.
@@ -351,11 +356,11 @@ impl Plugins {
                         && row.manifest.as_ref().is_none_or(|(_, hash)| *hash != b.hash) =>
                 {
                     let _edit = self.edits.lock().expect("edits");
+                    let was = row.manifest.replace((b.manifest.clone(), b.hash.clone()));
                     row.version = b.manifest.version.clone();
-                    row.manifest = Some((b.manifest.clone(), b.hash.clone()));
                     row.state = RowState::Ok;
                     row.approved_at = Some(self.clock.now().0);
-                    self.put(row)
+                    self.put_update(row, was.as_ref().map(|(m, _)| &**m))
                 }
                 Some(_) => Ok(()),
             };
@@ -486,6 +491,7 @@ impl Plugins {
             package: None,
             enable_in: None,
             delete_old_data: false,
+            open_types: true,
         })
     }
 
@@ -564,11 +570,40 @@ impl Plugins {
 
     /// Writes `row` to the store, then memory.
     fn put(&self, row: PluginRow) -> Result<(), WireError> {
-        self.store.write(|tx| rows::save(tx, &row)).map_err(failed)?;
+        self.put_and(row, |_| {})
+    }
+
+    /// [`Self::put`] with what the change means for who opens which kind of file.
+    fn put_and(&self, row: PluginRow, change: impl FnOnce(&mut Rules)) -> Result<(), WireError> {
+        self.store
+            .write(|tx| {
+                rows::save(tx, &row)?;
+                change_rules(tx, change)
+            })
+            .map_err(failed)?;
         let id = row.id.clone();
         self.rows.lock().expect("rows").insert(id.clone(), row);
         self.publish(&id);
         Ok(())
+    }
+
+    /// `row` with another manifest than `was` in force: an update of the plugin, which takes no kind of file from anybody.
+    fn put_update(&self, row: PluginRow, was: Option<&Manifest>) -> Result<(), WireError> {
+        let (id, now) = (row.id.clone(), row.manifest.clone());
+        let was = was.map(|m| m.contributes.openers.clone()).unwrap_or_default();
+        let now = now.map(|(m, _)| m.contributes.openers.clone()).unwrap_or_default();
+        self.put_and(row, |rules| rules.update(&id, &was, &now))
+    }
+
+    /// What a new install of `m` takes over, in words; none for an update.
+    pub fn takes(&self, m: &Manifest) -> Result<Vec<String>, WireError> {
+        if self.row(&m.id).is_some_and(|r| r.state != RowState::Removed) {
+            return Ok(Vec::new());
+        }
+        let rules = self.store.read(load_rules).map_err(failed)?;
+        let on = self.records.plugins().into_iter().filter(|r| !r.on.is_empty());
+        let offers: Vec<Offer> = on.flat_map(|r| Offer::all(&r)).collect();
+        Ok(rules::takes(&rules, &offers, &m.contributes.openers))
     }
 
     fn installed_row(&self, id: &PluginId) -> Result<PluginRow, WireError> {
@@ -684,7 +719,13 @@ impl Plugins {
             off_for_new: before.as_ref().is_some_and(|r| r.state != RowState::Removed && r.off_for_new),
         };
         self.pending.lock().expect("pending").remove(&id);
-        self.put(row.clone())?;
+        match before.filter(|r| r.state != RowState::Removed) {
+            Some(was) => self.put_update(row.clone(), was.manifest.as_ref().map(|(m, _)| &**m))?,
+            None => self.put_and(row.clone(), |rules| {
+                let openers = row.manifest.as_ref().map(|(m, _)| m.contributes.openers.as_slice());
+                rules.install(&id, openers.unwrap_or_default(), i.open_types);
+            })?,
+        }
         self.drop_stages(&id);
         Ok(row)
     }
@@ -711,11 +752,11 @@ impl Plugins {
             return Err(agent_clash(taken));
         }
         row.version = manifest.version.clone();
-        row.manifest = Some((manifest, h));
+        let was = row.manifest.replace((manifest, h));
         row.state = RowState::Ok;
         row.approved_at = Some(self.clock.now().0);
         self.pending.lock().expect("pending").remove(id);
-        self.put(row.clone())?;
+        self.put_update(row.clone(), was.as_ref().map(|(m, _)| &**m))?;
         self.drop_stages(id);
         Ok(row)
     }
@@ -884,11 +925,13 @@ impl Plugins {
             // The data first: when it cannot go (the secret store cannot be written), the plugin stays installed and
             // the uninstall can be tried again, and no later install of the id finds what this one left.
             self.drop_data_files(id)?;
-            self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
-            self.rows.lock().expect("rows").remove(id);
-            self.storage.forget(&id.0);
+            self.delete_row(id)?;
         } else {
-            self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
+            let gone = |tx: &rusqlite::Transaction<'_>| {
+                rows::remove_keeping_data(tx, id)?;
+                change_rules(tx, |rules| rules.uninstall(id, false))
+            };
+            self.store.write(gone).map_err(failed)?;
             // Its log is kept with its data, and says how it ended (a log only: none is made for this).
             let log = self.dirs.logs.join(format!("{}.log", id.0));
             if log.exists()
@@ -920,7 +963,16 @@ impl Plugins {
     /// data first, the row after, so a failure keeps the row and its choice.
     fn delete_data(&self, id: &PluginId) -> Result<(), WireError> {
         self.drop_data_files(id)?;
-        self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
+        self.delete_row(id)
+    }
+
+    /// Its row goes with everything the store has of it, what the person chose to open with it included.
+    fn delete_row(&self, id: &PluginId) -> Result<(), WireError> {
+        let gone = |tx: &rusqlite::Transaction<'_>| {
+            rows::delete(tx, id)?;
+            change_rules(tx, |rules| rules.uninstall(id, true))
+        };
+        self.store.write(gone).map_err(failed)?;
         self.rows.lock().expect("rows").remove(id);
         self.storage.forget(&id.0);
         Ok(())
@@ -1218,7 +1270,7 @@ impl Registry for Plugins {
             row.manifest = Some((Arc::new(manifest), hash));
             row.state = RowState::Ok;
             self.pending.lock().expect("pending").remove(id);
-            self.put(row)?;
+            self.put_update(row, Some(&current))?;
             return Ok(Reloaded::Current);
         }
         self.pending.lock().expect("pending").insert(id.clone(), (Arc::new(manifest), hash));

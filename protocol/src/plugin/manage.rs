@@ -119,6 +119,11 @@ pub struct Staged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub old_data: Option<OldData>,
+    /// The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+    /// Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takes: Option<Vec<String>>,
 }
 
 /// A plugin's stored state.
@@ -471,6 +476,10 @@ pub struct PluginApproveParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub old_data: Option<OldDataChoice>,
+    /// `false`: the files in the stage's `takes` open as before, and the plugin is only offered under "Open with...".
+    #[serde(default = "super::yes")]
+    #[ts(optional, as = "Option<bool>")]
+    pub open_types: bool,
     /// From a desktop window: the system dialog's approval for exactly this install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

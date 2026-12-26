@@ -43,6 +43,7 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browser
     // gets nothing asked (the daemon would refuse it too).
     if ((st.oldData === undefined) !== (what.oldData === undefined)) return null
     if (what.enableIn !== undefined && !seen.project) return null
+    if (what.openTypes === false && !st.takes?.length) return null
     const where = (s: Staged['source']) =>
       s.kind === 'linked' || s.kind === 'bundled'
         ? `the folder ${clean(s.path, '?', 160)}`
@@ -60,10 +61,18 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browser
         ? `It keeps the data and sign-ins ${name} left when installed from ${where(st.oldData.source)}: this code can read them.\n`
         : `It deletes the data ${name} left when installed from ${where(st.oldData.source)}.\n`
       : ''
+    // The kinds of file it takes over from what opens them today, unless the person said no.
+    const takes = st.takes ?? []
+    const over = takes.length - MAX_PERMISSIONS
+    const opens = !takes.length
+      ? ''
+      : what.openTypes === false
+        ? 'Files open as before: it is only offered under “Open with…”.\n'
+        : `From now on it:\n${takes.slice(0, MAX_PERMISSIONS).map((t) => `• ${clean(t, '?', 300)}`).join('\n')}\n${over > 0 ? `…and ${over} more, listed in agentloft’s window.\n` : ''}`
     const on = what.enableIn !== undefined ? `It is turned on in ${clean(seen.project!)}.\n` : ''
     return {
       message: `Allow agentloft to ${verb}?`,
-      detail: `From ${from}.\n${may}${old}${on}Allow it only if you just chose to install it.`,
+      detail: `From ${from}.\n${may}${opens}${old}${on}Allow it only if you just chose to install it.`,
     }
   }
   if (!seen.name) return null

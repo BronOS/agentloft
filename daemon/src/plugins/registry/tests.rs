@@ -104,6 +104,7 @@ fn link(w: &World, dir: &Path, enable_in: Option<ProjectId>) -> PluginRow {
             package: None,
             enable_in,
             delete_old_data: false,
+            open_types: true,
         })
         .unwrap()
 }
@@ -267,6 +268,72 @@ fn uninstall_keeps_data_unless_asked() {
     assert!(dir.path().join("plugin.json").exists(), "a linked folder is never deleted");
 }
 
+fn opens(files: &[&str]) -> Value {
+    let views = json!([{ "id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V" }]);
+    json!({ "contributes": { "views": views, "openers": [{ "id": "o", "title": "O", "view": "v", "files": files }] } })
+}
+
+fn opening(m: Value) -> tempfile::TempDir {
+    let dir = folder(&m);
+    std::fs::create_dir(dir.path().join("v")).unwrap();
+    std::fs::write(dir.path().join("v/index.html"), "").unwrap();
+    dir
+}
+
+/// Each rule as "kind plugin", the latest last; `!` for the person's.
+fn rules_of(p: &Plugins) -> Vec<String> {
+    let rules = p.store.read(crate::domain::files::load_rules).unwrap().0;
+    let words = rules.into_iter().map(|r| {
+        let agentloft_protocol::FileOpener::Plugin { plugin, .. } = r.opener else { return r.kind };
+        format!("{} {}{}", r.kind, plugin.0, if r.by == crate::files::rules::By::Person { "!" } else { "" })
+    });
+    words.collect()
+}
+
+fn choose(p: &Plugins, kind: &str, plugin: &str) {
+    let opener = agentloft_protocol::FileOpener::Plugin { plugin: id(plugin), opener: "o".into() };
+    let choose = |r: &mut Rules| r.choose(kind, opener, agentloft_protocol::FilePlace::Tab);
+    p.store.write(|tx| change_rules(tx, choose)).unwrap();
+}
+
+/// The rules change with the plugin's row, in the same transaction, and are there after a restart.
+#[test]
+fn installs_updates_and_uninstalls_keep_the_rules_of_who_opens_what() {
+    let w = World::new();
+    let p1 = w.project("p1");
+    let a = opening(manifest("dev.a.b", opens(&[".sh", ".md"])));
+    link(&w, a.path(), Some(p1.clone()));
+    let c = opening(manifest("dev.c.d", opens(&[".sh"])));
+    let (m, _) = read_manifest(c.path(), false).unwrap();
+    assert_eq!(w.plugins.takes(&m).unwrap(), ["Opens .sh files, instead of O"]);
+    link(&w, c.path(), Some(p1.clone()));
+    assert!(w.plugins.takes(&m).unwrap().is_empty(), "it is installed: an update takes nothing");
+    choose(&w.plugins, ".txt", "dev.a.b");
+    assert_eq!(rules_of(&w.plugins), [".sh dev.a.b", ".md dev.a.b", ".sh dev.c.d", ".txt dev.a.b!"]);
+
+    // An update: what is new goes under everything, what is gone goes.
+    write(c.path(), &manifest("dev.c.d", opens(&[".sh", ".md"])));
+    w.plugins.reload_linked(&id("dev.c.d")).unwrap();
+    if let Some((_, hash)) = w.plugins.pending(&id("dev.c.d")) {
+        w.plugins.approve_pending(&id("dev.c.d"), &hash).unwrap();
+    }
+    let now = [".md dev.c.d", ".sh dev.a.b", ".md dev.a.b", ".sh dev.c.d", ".txt dev.a.b!"];
+    assert_eq!(rules_of(&w.plugins), now);
+    assert_eq!(rules_of(&w.reopen()), now, "a restart changes nothing");
+
+    // Uninstalled, only the person's choice for it is left, until its data goes too.
+    w.plugins.uninstall(&id("dev.a.b"), false).unwrap();
+    assert_eq!(rules_of(&w.plugins), [".md dev.c.d", ".sh dev.c.d", ".txt dev.a.b!"]);
+    link(&w, a.path(), Some(p1));
+    assert_eq!(
+        rules_of(&w.plugins),
+        [".md dev.c.d", ".sh dev.c.d", ".txt dev.a.b!", ".sh dev.a.b", ".md dev.a.b"],
+        "a new install is the latest again"
+    );
+    w.plugins.uninstall(&id("dev.a.b"), true).unwrap();
+    assert_eq!(rules_of(&w.plugins), [".md dev.c.d", ".sh dev.c.d"]);
+}
+
 /// A plugin's log ends with its uninstall when its data is kept, and goes with its data when that is deleted.
 #[test]
 fn an_uninstall_ends_or_removes_the_plugins_log() {
@@ -390,6 +457,7 @@ fn a_revoked_commit_is_refused_at_stage_and_install() {
         package: None,
         enable_in: None,
         delete_old_data: false,
+        open_types: true,
     };
     assert!(w.plugins.install(install("c0ffee")).is_err(), "not at approval either");
     assert!(w.plugins.row(&id("dev.a.b")).is_none());
@@ -637,11 +705,13 @@ fn a_second_adapter_with_that_id_is_refused() {
         package: None,
         enable_in: Some(p1.clone()),
         delete_old_data: false,
+        open_types: true,
     };
     let e = w.plugins.install(on_at_once).unwrap_err();
     assert!(e.message.contains("claude") && e.message.contains("dev.a.one"), "{}", e.message);
     // Installed off it may be; turned on it is refused, in a project or everywhere.
-    let off = Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false };
+    let off =
+        Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false, open_types: true };
     w.plugins.install(off).unwrap();
     let e = w.plugins.enable(&id("dev.b.two"), Some(&p1), true).unwrap_err();
     assert!(e.message.contains("dev.a.one"), "{}", e.message);
@@ -701,6 +771,7 @@ fn a_bundled_plugin_reads_as_bundled_and_is_never_uninstalled() {
         package: None,
         enable_in: Some(w.project("p1")),
         delete_old_data: false,
+        open_types: true,
     };
     p.install(i).unwrap();
     assert_eq!(p.reload_linked(&id("agentloft.claude")).unwrap(), Reloaded::Current, "read as a bundled one");
@@ -718,7 +789,8 @@ fn a_bundled_folder_that_is_also_linked_starts() {
     let p = w.reopen_with_roots(&[root.path()]);
     let (manifest, hash) = read_manifest(&dir, true).unwrap();
     let source = PluginSource::Linked { path: dir.to_str().unwrap().into() };
-    let i = Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false };
+    let i =
+        Install { manifest, hash, source, package: None, enable_in: None, delete_old_data: false, open_types: true };
     p.install(i).unwrap();
     assert_eq!(p.reload_linked(&id("agentloft.claude")).unwrap(), Reloaded::Current);
 }

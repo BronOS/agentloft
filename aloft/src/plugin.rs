@@ -179,6 +179,10 @@ pub fn staged_lines(staged: &Value) -> Vec<String> {
         out.push("Already allowed:".into());
         out.extend(kept.iter().flat_map(permission_lines));
     }
+    if let Some(takes) = staged["takes"].as_array().filter(|t| !t.is_empty()) {
+        out.push("From now on it:".into());
+        out.extend(takes.iter().map(|t| inert(format!("  - {}", t.as_str().unwrap_or_default()).as_bytes())));
+    }
     if staged["guestAware"] == Value::Bool(true) {
         out.push(GUESTS_LINE.into());
     }
@@ -459,6 +463,7 @@ mod tests {
                  "more": "A program it runs can do anything you can.", "new": true},
                 {"key": "net:h", "tone": "net", "text": ["Connect to ", {"code": "api.example.com"}]}
             ],
+            "takes": ["Opens .sh files, instead of Shell"],
             "downgrade": false
         });
         assert_eq!(
@@ -469,6 +474,8 @@ mod tests {
                 "  ! Run `git` as you, outside the sandbox (new)",
                 "      A program it runs can do anything you can.",
                 "  - Connect to `api.example.com`",
+                "From now on it:",
+                "  - Opens .sh files, instead of Shell",
             ]
         );
     }

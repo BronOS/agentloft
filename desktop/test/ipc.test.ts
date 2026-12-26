@@ -71,7 +71,7 @@ test('arguments must have the exact shape', () => {
   const vis = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' }
   const argv = { ...grant, key: 'args', value: ['--stdio', '--log=info'] }
   // An install names what the page chose too: old data kept or deleted, the project it turns on in.
-  const chosen = [{ ...install, oldData: 'keep' }, { ...install, oldData: 'delete', enableIn: 'p1' }, { ...install, enableIn: 'p1' }]
+  const chosen = [{ ...install, oldData: 'keep' }, { ...install, oldData: 'delete', enableIn: 'p1' }, { ...install, enableIn: 'p1' }, { ...install, enableIn: 'p1', openTypes: false }]
   for (const ok of [install, ...chosen, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
   for (const [why, bad] of [
     ['a short hash', { ...install, manifestHash: 'f'.repeat(63) }],
@@ -79,6 +79,7 @@ test('arguments must have the exact shape', () => {
     ['a stage with a slash', { ...install, stage: '../s' }],
     ['install with a plugin', { ...install, plugin: 'dev.example.reviewer' }],
     ['old data neither kept nor deleted', { ...install, oldData: 'maybe' }],
+    ['a yes to the files it opens, which goes without saying', { ...install, openTypes: true }],
     ['a bad project to turn on in', { ...install, enableIn: 'p 1' }],
     ['a plugin id without a dot', { ...vis, plugin: 'reviewer' }],
     ['an upper-case plugin id', { ...vis, plugin: 'Dev.Example' }],

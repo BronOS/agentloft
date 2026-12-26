@@ -100,6 +100,7 @@ export function ApproveDialog({
   const [where, setWhere] = useState<'here' | 'all'>(agent ? 'all' : 'here')
   const [older, setOlder] = useState(false)
   const [oldData, setOldData] = useState<'keep' | 'delete' | null>(null)
+  const [opens, setOpens] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Every question the stage raised needs its answer before the button does anything.
@@ -117,6 +118,7 @@ export function ApproveDialog({
       const chose = {
         ...(staged.oldData && oldData ? { oldData } : {}),
         ...(!update && project ? { enableIn: project.id } : {}),
+        ...(staged.takes?.length && !opens ? { openTypes: false } : {}),
       }
       const approval = confirm ? await confirm({ kind: 'install', stage: staged.stage, manifestHash: staged.manifestHash, ...chose }) : undefined
       if (approval === null) return
@@ -217,6 +219,20 @@ export function ApproveDialog({
         <div className="al-field">
           <span className="al-label">{update ? 'New in this version' : 'It asks to'}</span>
           <PermList perms={fresh} />
+        </div>
+      ) : null}
+      {/* The daemon's lines, one tick for them all: "Opens .sh files, instead of Shell". */}
+      {staged.takes?.length ? (
+        <div className="al-field takes">
+          <label className="check">
+            <input type="checkbox" checked={opens} onChange={(e) => setOpens(e.target.checked)} />
+            <span>
+              {staged.takes.map((line) => (
+                <span key={line}>{line} </span>
+              ))}
+            </span>
+          </label>
+          <span className="al-help">Without the tick they open as before, and it is only offered under “Open with…”.</span>
         </div>
       ) : null}
       {/* Not something it asks for: a choice the owner makes per project, said apart. */}

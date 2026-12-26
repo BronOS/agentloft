@@ -304,6 +304,79 @@ impl Method for FilesView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesOpenersParams {
+    pub file: FileId,
+    /// As in `files.read`: the answer is about the file the pane shows then.
+    pub generation: u32,
+}
+
+/// One of the openers a file can be opened with now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OfferedOpener {
+    pub opener: FileOpener,
+    pub title: String,
+    /// The plugin it is of; absent for agentloft's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesOpenersResult {
+    /// Those that name its kind first, then those for every text file.
+    pub openers: Vec<OfferedOpener>,
+    /// What opens it when nobody chooses: `card` when nothing here does.
+    pub now: FileOpener,
+    /// What a choice from now on is for: an ending (`.svg`), or the whole name of a file without one. Absent when there
+    /// is none to choose for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+}
+
+pub struct FilesOpeners;
+
+impl Method for FilesOpeners {
+    const NAME: &'static str = "files.openers";
+    const DOC: &'static str = "What an open file can be opened with now, for \"Open with...\".";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesOpenersParams;
+    type Result = FilesOpenersResult;
+    fn target(params: &FilesOpenersParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesOpenWithParams {
+    pub file: FileId,
+    /// As in `files.keep`: a choice made for one preview never changes the next.
+    pub generation: u32,
+    /// One that `files.openers` offers.
+    pub opener: FileOpener,
+    /// `tab` leaves a file that is in a tab, a split or a panel where it is.
+    pub place: FilePlace,
+    /// From now on every file of its kind opens so, in every project where the opener is on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub always: bool,
+}
+
+pub struct FilesOpenWith;
+
+impl Method for FilesOpenWith {
+    const NAME: &'static str = "files.openWith";
+    const DOC: &'static str = "Show an open file with another opener, and keep it: this once, or every file of its kind \
+                               from now on.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesOpenWithParams;
+    type Result = FileResult;
+    fn target(params: &FilesOpenWithParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FilesKeepParams {
     pub file: FileId,
     /// As in `files.read`: a click on one preview never keeps the next.

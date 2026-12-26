@@ -85,6 +85,29 @@ describe('approving a staged plugin', () => {
     }
   })
 
+  it('says which files open with it, and a tick taken off goes to the system’s dialog and the install alike', async () => {
+    vi.useFakeTimers()
+    try {
+      const asked: unknown[] = []
+      const s = staged({ takes: ['Opens .sh files, instead of Shell', 'Opens .x files'] })
+      const o = open(s, async (w) => (asked.push(w), 'ap-3'))
+      const tick = screen.getByRole('checkbox', { name: 'Opens .sh files, instead of Shell Opens .x files' }) as HTMLInputElement
+      expect(tick.checked).toBe(true)
+      fireEvent.click(tick)
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
+      expect(asked).toEqual([{ kind: 'install', stage: 'st1', manifestHash: 'h1', enableIn: 'p1', openTypes: false }])
+      expect(o.calls).toEqual([['approve', { stage: 'st1', enableIn: 'p1', openTypes: false, approval: 'ap-3' }]])
+      cleanup()
+      const p = open(s)
+      arm()
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install and turn on' })))
+      expect(p.calls).toEqual([['approve', { stage: 'st1', enableIn: 'p1' }]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a system confirmation that failed says so in the dialog, and installs nothing', async () => {
     vi.useFakeTimers()
     try {

@@ -13,7 +13,7 @@ import type { FilesOpenParams, PluginInfo, ProjectId } from '@agentloft/sdk/prot
 import { startDaemon, type Daemon } from './fixture.ts'
 import { catTo, ctrlKeysEverywhere, freshProject, open, rightPanel, tabRow, topTab } from './goals/layout-helpers.ts'
 import { BIN } from './goals/helpers.ts'
-import { copyPlugin, linkAndApprove, RUNTIME, shown } from './goals/plugin-helpers.ts'
+import { copyPlugin, linkAndApprove, RUNTIME, shown, signInTrusted } from './goals/plugin-helpers.ts'
 import { joinAsGuest, signIn } from './pages.ts'
 
 let daemon: Daemon
@@ -295,7 +295,7 @@ test('what is not text is core’s card, and one that may not be read says why',
   const f = await p.file('harbor.sqlite', { keep: true })
   await at(page, p.id, f.id)
   await expect(pane(page)).toContainText('38 KB. This is not text, and nothing here opens .sqlite files yet.')
-  await expect(pane(page).getByRole('button')).toHaveCount(0)
+  await expect(body(page, 'harbor.sqlite').getByRole('button')).toHaveCount(0)
   await p.file('src/app.css', { keep: true })
   chmodSync(join(p.folder, 'src/app.css'), 0o000)
   await topTab(page, 'app.css').click()
@@ -449,6 +449,82 @@ test('an opener without any right to files opens the one it is given, for an age
   await expect(pageOf(page, file.id).locator('pre')).toContainText('--accent')
   await expect(page.locator(`.vframe[data-file="${file.id}"] iframe`)).toBeFocused()
 })
+
+/** A plugin that shows files of these kinds, as a folder to link. */
+function shower(id: string, title: string, files: string[], version = '1.0.0') {
+  const dir = join(daemon.home, 'plugins', id)
+  mkdirSync(join(dir, 'view'), { recursive: true })
+  const manifest = {
+    api: 2, id: `test.${id}`, name: title, version, sdk: '^1.0', scope: 'project', main: 'main.ts', description: 'Shows files.',
+    contributes: { views: [{ id: 'v', page: 'view/index.html', title, hosts: ['file'] }], openers: [{ id: 'o', title, view: 'v', files }] },
+  }
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest))
+  writeFileSync(join(dir, 'main.ts'), "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n")
+  writeFileSync(join(dir, 'view/index.html'), `<!doctype html><html lang="en"><title>${title}</title><body>${title}</body></html>`)
+  return dir
+}
+
+for (const scheme of ['light', 'dark'] as const)
+  test(`the latest plugin opens a type; its update takes none, a tick taken off neither, and gone it gives it back: ${scheme}`, async ({ context, page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    const p = await project()
+    // Types of this run's own: the rules are the daemon's.
+    const [sh, md] = [`.sh${n}`, `.md${n}`]
+    const [first, second, third] = ['first', 'second', 'third'].map((id) => `${id}${n}`) as [string, string, string]
+    const opener = async (ending: string) => {
+      writeFileSync(join(p.folder, `a${ending}`), 'x')
+      const f = await p.file(`a${ending}`)
+      await p.owner.call('files.close', { file: f.id, generation: f.generation })
+      return f.opener.kind === 'plugin' ? f.opener.plugin : f.opener.kind
+    }
+    await linkAndApprove(daemon, shower(first, 'First', [sh, md]), [p.id])
+    expect(await opener(sh)).toBe(`test.${first}`)
+
+    // In Settings, as a person adds it: the line names what is taken from whom.
+    const add = async (dir: string) => {
+      // Settings is about the project it was opened from.
+      await page.goto(`${daemon.url}/p/${p.id}`)
+      await expect(row(page).first()).toBeVisible()
+      await page.keyboard.press('Control+Comma')
+      await page.getByRole('complementary', { name: 'Settings' }).getByRole('link', { name: 'Plugins', exact: true }).click()
+      await page.getByRole('button', { name: /^Add/ }).click()
+      await page.getByRole('menuitem', { name: /From a folder/ }).click()
+      await page.getByRole('textbox', { name: 'Folder on this computer' }).fill(dir)
+      await page.getByRole('button', { name: 'Read the folder' }).click()
+      return page.getByRole('checkbox', { name: `Opens ${sh} files, instead of First` })
+    }
+    // Only this machine's own window links a folder.
+    await signInTrusted(context, page, daemon)
+    const tick = await add(shower(second, 'Second', [sh]))
+    await expect(tick).toBeChecked()
+    await page.screenshot({ path: test.info().outputPath('approve.png') })
+    await page.getByRole('button', { name: 'Add and turn on' }).click()
+    await expect(page.getByRole('button', { name: 'Add and turn on' })).toHaveCount(0)
+    await expect.poll(() => opener(sh)).toBe(`test.${second}`)
+
+    // Its update names what First has: First keeps it.
+    shower(second, 'Second', [sh, md], '1.1.0')
+    await linkAndApprove(daemon, join(daemon.home, 'plugins', second), [p.id])
+    expect(await opener(md)).toBe(`test.${first}`)
+
+    // Without the tick it is only offered.
+    await p.owner.call('plugin.enable', { plugin: `test.${second}`, project: p.id, on: false })
+    expect(await opener(sh), 'off here: passed over').toBe(`test.${first}`)
+    const no = await add(shower(third, 'Third', [sh]))
+    await no.uncheck()
+    await page.getByRole('button', { name: 'Add and turn on' }).click()
+    await expect(page.getByRole('button', { name: 'Add and turn on' })).toHaveCount(0)
+    expect(await opener(sh)).toBe(`test.${first}`)
+    const f = await p.file(`a${sh}`)
+    const { openers } = await p.owner.call('files.openers', { file: f.id, generation: f.generation })
+    expect(openers.map((o) => o.title).toSorted()).toEqual(['First', 'Third'])
+    await p.owner.call('files.close', { file: f.id, generation: f.generation })
+
+    await p.owner.call('plugin.enable', { plugin: `test.${second}`, project: p.id, on: true })
+    expect(await opener(sh)).toBe(`test.${second}`)
+    await (await daemon.trusted()).call('plugin.uninstall', { plugin: `test.${second}`, deleteData: false })
+    expect(await opener(sh)).toBe(`test.${first}`)
+  })
 
 test('a linked plugin whose opener gets another view, then goes, leaves no dead page over the file', async ({ page }) => {
   const p = await project()

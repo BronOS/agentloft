@@ -54,6 +54,11 @@ fn rig_with_openers() -> Rig {
                 "views": [{"id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V"}], "openers": openers,
             });
             r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+            let taken = |tx: &rusqlite::Transaction<'_>| {
+                let openers = &r.manifest.contributes.openers;
+                crate::domain::files::change_rules(tx, |rules| rules.install(&r.id, openers, true))
+            };
+            d.plugin_store().write(taken).unwrap();
             d.set_plugin(Arc::new(r.clone()));
             registry.add(r);
         }
@@ -189,6 +194,52 @@ async fn a_file_opens_with_the_plugin_that_names_its_kind() {
     assert_eq!((file.opener, overlays()), (plugin("pics", "pic"), 0));
 }
 
+/// "Open with...": what can show the file, this once or from now on, in the same pane.
+#[tokio::test]
+async fn a_file_is_opened_with_another_opener() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    std::fs::write(r.base.join("project/b.PNG"), "text").unwrap();
+    let file = r.open(&me, "b.PNG").await.unwrap();
+    assert_eq!(file.opener, plugin("pics", "pic"));
+    let at = |f: &FileInfo| json!({"file": f.id.0, "generation": f.generation});
+    let said = r.call(&me, "files.openers", at(&file)).await.unwrap();
+    assert_eq!(
+        said,
+        json!({
+            "openers": [
+                {"opener": plugin("pics", "pic"), "title": "P", "plugin": "pics"},
+                {"opener": plugin("edit", "code"), "title": "E", "plugin": "edit"},
+            ],
+            "now": plugin("pics", "pic"),
+            "kind": ".PNG",
+        })
+    );
+    let with = |f: &FileInfo, opener: FileOpener, place: &str, always: bool| json!({"file": f.id.0, "generation": f.generation, "opener": opener, "place": place, "always": always});
+    // Only what is offered for this file, here and now.
+    for no in [plugin("down", "txt"), plugin("off", "csv"), plugin("agentloft.look", "raw"), FileOpener::Card] {
+        let e = r.call(&me, "files.openWith", with(&file, no.clone(), "tab", true)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BadParams, "{no:?}");
+    }
+    let once = r.call(&me, "files.openWith", with(&file, plugin("edit", "code"), "tab", false)).await.unwrap();
+    let once: FileInfo = serde_json::from_value(once["file"].clone()).unwrap();
+    assert_eq!((once.id, &once.opener, once.preview), (file.id, &plugin("edit", "code"), false));
+    assert!(once.generation > file.generation);
+    let late = r.call(&me, "files.openWith", with(&file, plugin("pics", "pic"), "tab", true)).await.unwrap_err();
+    assert_eq!(why(late), (ErrorCode::Failed, Some("changed".into())));
+    r.call(&me, "files.close", at(&once)).await.unwrap();
+    let file = r.open(&me, "b.PNG").await.unwrap();
+    assert_eq!(file.opener, plugin("pics", "pic"), "it was this once");
+
+    let always = r.call(&me, "files.openWith", with(&file, plugin("edit", "code"), "tab", true)).await.unwrap();
+    let always: FileInfo = serde_json::from_value(always["file"].clone()).unwrap();
+    assert_eq!(r.call(&me, "files.openers", at(&always)).await.unwrap()["now"], json!(plugin("edit", "code")));
+    r.call(&me, "files.close", at(&always)).await.unwrap();
+    assert_eq!(r.open(&me, "b.PNG").await.unwrap().opener, plugin("edit", "code"), "from now on");
+    // The choice cannot open what is no text: the rule under it does.
+    assert_eq!(r.open(&me, "picture.png").await.unwrap().opener, plugin("pics", "pic"));
+}
+
 #[tokio::test]
 async fn a_files_view_is_the_windows_for_one_generation() {
     let r = rig_with_openers();
@@ -279,10 +330,13 @@ async fn an_agent_opens_and_does_nothing_else() {
         assert_eq!(r.call(&agent, "files.open", more).await.unwrap_err().code, ErrorCode::BadParams, "{key}");
     }
     // Its own file included.
-    let id = json!({"file": file.id.0, "generation": file.generation, "place": "tab"});
+    let card = json!({"kind": "card"});
+    let id = json!({"file": file.id.0, "generation": file.generation, "place": "tab", "opener": card});
     let save = json!({"file": file.id.0, "generation": file.generation, "revision": "x"});
     assert_eq!(r.call(&agent, "files.save", save).await.unwrap_err().code, ErrorCode::Refused);
-    for method in ["files.read", "files.view", "files.keep", "files.place", "files.close"] {
+    for method in
+        ["files.read", "files.view", "files.openers", "files.openWith", "files.keep", "files.place", "files.close"]
+    {
         let e = r.call(&agent, method, id.clone()).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Refused, "{method}");
     }

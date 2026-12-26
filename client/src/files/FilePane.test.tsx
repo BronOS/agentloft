@@ -51,8 +51,8 @@ describe('a file’s pane', () => {
     expect(r.container.querySelector('.gut')!.textContent).toBe('1\n2\n3')
     expect(r.container.querySelector<HTMLElement>('.at')!.dataset.line).toBe('2')
     expect(r.container.querySelector('.where')!.textContent).toBe('src/webhooks/retry.ts')
-    // Its tab closes it; the bar has no button that does nothing yet.
-    expect(screen.queryAllByRole('button')).toEqual([])
+    // Its tab closes it.
+    expect(screen.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Open with…'])
   })
 
   it('is drawn at once when the window has fetched what draws it: nothing stands in for it', async () => {

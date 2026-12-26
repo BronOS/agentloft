@@ -113,15 +113,17 @@ export function approveOf(v: unknown): Approve | null {
     return was && settings ? { kind: 'network', was, settings } : null
   }
   if (v.kind === 'install') {
-    // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in): the daemon
+    // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in, no to the files it would open): the daemon
     // compares the whole of it with the install that follows.
-    const keys = ['kind', 'stage', 'manifestHash', ...('oldData' in v ? ['oldData'] : []), ...('enableIn' in v ? ['enableIn'] : [])]
+    const keys = ['kind', 'stage', 'manifestHash', ...('oldData' in v ? ['oldData'] : []), ...('enableIn' in v ? ['enableIn'] : []), ...('openTypes' in v ? ['openTypes'] : [])]
     if (!exactKeys(v, keys)) return null
-    const { stage, manifestHash, oldData, enableIn } = v
+    const { stage, manifestHash, oldData, enableIn, openTypes } = v
     if (typeof stage !== 'string' || !STAGE.test(stage) || typeof manifestHash !== 'string' || !SHA256.test(manifestHash)) return null
     if (oldData !== undefined && oldData !== 'keep' && oldData !== 'delete') return null
     if (enableIn !== undefined && !projectId(enableIn)) return null
-    return { kind: 'install', stage, manifestHash, ...(oldData === undefined ? {} : { oldData }), ...(enableIn === undefined ? {} : { enableIn }) }
+    // Named only to say no: without it the dialog says what the plugin takes over.
+    if ('openTypes' in v && openTypes !== false) return null
+    return { kind: 'install', stage, manifestHash, ...(oldData === undefined ? {} : { oldData }), ...(enableIn === undefined ? {} : { enableIn }), ...(openTypes === false ? { openTypes } : {}) }
   }
   const plugin = typeof v.plugin === 'string' && PLUGIN.test(v.plugin) ? v.plugin : null
   if (v.kind === 'visibility' && exactKeys(v, ['kind', 'plugin', 'project']) && plugin && projectId(v.project))

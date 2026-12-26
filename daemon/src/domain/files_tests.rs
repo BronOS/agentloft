@@ -92,11 +92,11 @@ fn a_preview_changes_in_place() {
     assert_eq!(w.d.files_of(&w.p).iter().filter(|f| f.preview).count(), 1);
 
     // What was meant for the file before is refused, and changes nothing.
-    for change in [FileChange::Keep, FileChange::OpenWith(FileOpener::Card)] {
-        let late = w.d.change_file(first.id, first.generation, change);
-        assert!(matches!(late, Err(DomainError::Invalid(_))), "{late:?}");
-        assert_eq!(w.file(first.id), second);
-    }
+    let late = w.d.keep_file(first.id, first.generation);
+    assert!(matches!(late, Err(DomainError::Invalid(_))), "{late:?}");
+    let late = w.d.open_with(first.id, first.generation, with(FileOpener::Card, FilePlace::Tab, Some(".rs")));
+    assert!(matches!(late, Err(LayoutError::Domain(DomainError::Invalid(_)))), "{late:?}");
+    assert_eq!((w.file(first.id), w.d.rules().unwrap()), (second.clone(), Rules::default()));
     for place in [FilePlace::Tab, FilePlace::Overlay] {
         let late = w.d.place_file(first.id, first.generation, place, Opener::Shell);
         assert!(matches!(late, Err(LayoutError::Domain(DomainError::Invalid(_)))), "{late:?}");
@@ -104,16 +104,48 @@ fn a_preview_changes_in_place() {
     assert!(matches!(w.d.close_file(first.id, first.generation), Err(DomainError::Invalid(_))));
     assert_eq!((w.file(first.id), w.rev()), (second.clone(), rev));
     // Kept: its generation stays, since it shows the same, and the next look gets a pane of its own.
-    let kept = w.d.change_file(second.id, second.generation, FileChange::Keep).unwrap();
+    let kept = w.d.keep_file(second.id, second.generation).unwrap();
     assert_eq!(kept, FileInfo { preview: false, ..second.clone() });
     let third = w.look("c.rs");
     assert_ne!(third.id, second.id);
     assert_eq!(w.file(second.id), kept);
+}
 
-    // Another opener is another generation; the same one is not.
-    let with = w.d.change_file(kept.id, kept.generation, FileChange::OpenWith(FileOpener::Card)).unwrap();
-    assert_eq!((with.opener.clone(), with.generation), (FileOpener::Card, kept.generation + 1));
-    assert_eq!(w.d.change_file(kept.id, with.generation, FileChange::OpenWith(FileOpener::Card)).unwrap(), with);
+fn with(opener: FileOpener, place: FilePlace, always: Option<&str>) -> OpenWith {
+    OpenWith { opener, place, always: always.map(str::to_string), by: Opener::Shell }
+}
+
+/// Another opener is another generation in the same place, kept from then on; the same one is not. A choice from now on
+/// is in the store with it.
+#[test]
+fn another_opener_shows_the_same_file() {
+    let w = world();
+    let look = w.look("a.rs");
+    let layout = w.layout();
+    let other = w.d.open_with(look.id, look.generation, with(pdf(), FilePlace::Tab, None)).unwrap();
+    assert_eq!(other, FileInfo { opener: pdf(), generation: look.generation + 1, preview: false, ..look });
+    assert_eq!((w.layout(), w.d.rules().unwrap()), (layout, Rules::default()));
+    let same = w.d.open_with(other.id, other.generation, with(pdf(), FilePlace::Tab, Some(".RS"))).unwrap();
+    assert_eq!(same, other);
+    let over = w.d.open_with(other.id, other.generation, with(FileOpener::Card, FilePlace::Overlay, None)).unwrap();
+    assert_eq!((over.generation, w.layout().overlays.len()), (other.generation + 1, 1));
+    let back = w.d.open_with(over.id, over.generation, with(FileOpener::Card, FilePlace::Tab, None)).unwrap();
+    assert_eq!((back, w.layout().overlays.len()), (over, 0));
+    let w = w.restart();
+    let rule = Rule { kind: ".rs".into(), opener: pdf(), place: Some(FilePlace::Tab), by: By::Person };
+    assert_eq!(w.d.rules().unwrap().0, [rule]);
+}
+
+/// A side panel is a place like a tab: "in a tab" takes no file out of it.
+#[test]
+fn another_opener_leaves_a_file_in_its_panel() {
+    let w = world();
+    let file = w.keep("a.rs");
+    let to = MoveTo::Dock { zone: agentloft_protocol::Zone::Right, before: None };
+    w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::File { file: file.id }, to }).unwrap();
+    let layout = w.layout();
+    w.d.open_with(file.id, file.generation, with(pdf(), FilePlace::Tab, None)).unwrap();
+    assert_eq!(w.layout(), layout);
 }
 
 /// Each project has a preview of its own.
@@ -321,7 +353,7 @@ fn a_failed_commit_changes_nothing() {
     assert!(w.d.open_file(w.ask("b.rs")).is_err());
     assert!(w.d.open_file(NewFile { preview: true, ..w.ask("b.rs") }).is_err());
     assert!(w.d.place_file(look.id, look.generation, FilePlace::Overlay, Opener::Shell).is_err());
-    assert!(w.d.change_file(look.id, look.generation, FileChange::Keep).is_err());
+    assert!(w.d.keep_file(look.id, look.generation).is_err());
     assert!(w.d.close_file(look.id, look.generation).is_err());
     let to = MoveTo::Dock { zone: agentloft_protocol::Zone::Right, before: None };
     assert!(w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::File { file: look.id }, to }).is_err());

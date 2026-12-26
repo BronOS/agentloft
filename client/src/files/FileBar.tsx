@@ -12,7 +12,7 @@ export type Held = 'tab' | 'cell' | 'over'
 
 /** `state`: how what the person typed is kept, `aloud`: said by a screen reader, which else would talk over their
  * typing; `by`: the plugin its opener names, if one does; `cannot`: that plugin cannot show it now, so core does. */
-export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onClose }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onClose?: (() => void) | undefined }): ReactNode {
+export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onOpenWith, onClose }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onOpenWith: () => void; onClose?: (() => void) | undefined }): ReactNode {
   const { actions } = useWin()
   const { dir, name } = parts(f.path)
   const said = [
@@ -39,6 +39,9 @@ export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, e
       <span className="sp" />
       {extra}
       {by && !cannot ? <span className="by">{by}</span> : null}
+      <button type="button" className="al-ghost al-small" aria-haspopup="dialog" onClick={onOpenWith}>
+        Open with…
+      </button>
       {held === 'over' ? (
         <button type="button" className="al-ghost al-small" onClick={() => void actions.placeFile(f.id, 'tab')}>
           Move to a tab

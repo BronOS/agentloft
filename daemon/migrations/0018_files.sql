@@ -15,4 +15,16 @@ CREATE TABLE files (
 ) STRICT;
 -- A project has one preview.
 CREATE UNIQUE INDEX files_one_preview ON files (project) WHERE preview = 1;
+-- What opens which kind of file, for every project: a later row (a higher seq) wins over an earlier one.
+-- kind is an ending (.svg) or a file's whole name, in lower case; * is every file no other row is for. opener is the
+-- wire's FileOpener (JSON). place is empty where the opener says it itself.
+CREATE TABLE file_rules (
+    seq INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind <> ''),
+    opener TEXT NOT NULL,
+    place TEXT CHECK (place IN ('tab', 'overlay')),
+    set_by TEXT NOT NULL CHECK (set_by IN ('plugin', 'person'))
+) STRICT;
+-- The person has one choice for a kind.
+CREATE UNIQUE INDEX file_rules_one_choice ON file_rules (kind) WHERE set_by = 'person';
 INSERT INTO meta (key, value) VALUES ('next_file_id', '1');

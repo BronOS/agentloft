@@ -133,6 +133,19 @@ test('Install: data kept from another source and the project it turns on in, as 
   assert.equal(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged() }), null, 'an unknown project')
 })
 
+test('Install: the files it takes over, in the daemon’s words, or that it takes none', () => {
+  const what = { kind: 'install', stage: 's1', manifestHash: HASH } as const
+  const takes = staged({ takes: ['Opens .sh files, instead of nvim', 'Opens .x\nfiles'] })
+  assert.match(widenWords(what, null, { staged: takes })!.detail, /\nFrom now on it:\n• Opens \.sh files, instead of nvim\n• Opens \.x files\nAllow it/)
+  const no = widenWords({ ...what, openTypes: false }, null, { staged: takes })!.detail
+  assert.match(no, /\nFiles open as before: it is only offered under “Open with…”\.\n/)
+  assert.doesNotMatch(no, /nvim/)
+  assert.doesNotMatch(widenWords(what, null, { staged: staged() })!.detail, /From now on|Open with/)
+  assert.equal(widenWords({ ...what, openTypes: false }, null, { staged: staged() }), null, 'a no to nothing')
+  const many = widenWords(what, null, { staged: staged({ takes: Array.from({ length: 14 }, (_, i) => `Opens .t${i} files`) }) })!.detail
+  assert.match(many, /…and 2 more, listed in agentloft’s window\./)
+})
+
 test('SettingsGrant: the daemon’s own words for what the setting allows', () => {
   const what = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: 'gopls' } as const
   const permission = { key: 'run', tone: 'run', text: ['Run ', { code: 'gopls' }, ' as you, outside the sandbox'] } as never
