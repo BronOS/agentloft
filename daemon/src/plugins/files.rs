@@ -16,10 +16,15 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
-use super::fence::{Opened, Refusal, RelPath, Root, openat};
+use super::fence::{Opened, Refusal, RelPath, Root, fold, openat};
+use super::ignored::Level;
 use crate::ports::Time;
 
 /// At most this many entries in one page of a listing.
@@ -65,6 +70,41 @@ pub struct Stat {
 pub struct Entry {
     pub name: String,
     pub stat: Stat,
+    /// Git ignores it; false too when that was not asked.
+    pub ignored: bool,
+}
+
+/// Ends work on many files once nobody waits for it, or its time is over. Asked between two names.
+#[derive(Clone)]
+pub struct Stop {
+    given_up: Arc<AtomicBool>,
+    until: Instant,
+}
+
+impl Stop {
+    pub fn at(until: Instant) -> Stop {
+        Stop { given_up: Arc::default(), until }
+    }
+
+    pub fn now(&self) -> bool {
+        self.given_up.load(Ordering::Relaxed) || Instant::now() >= self.until
+    }
+
+    /// The same work, with less time.
+    pub fn sooner(&self, until: Instant) -> Stop {
+        Stop { given_up: self.given_up.clone(), until: self.until.min(until) }
+    }
+
+    /// Held by whoever waits: dropped, the work ends.
+    pub fn with_me(&self) -> impl Drop + Send + 'static {
+        struct GivenUp(Arc<AtomicBool>);
+        impl Drop for GivenUp {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        GivenUp(self.given_up.clone())
+    }
 }
 
 /// A page of a listing: entries sorted by the bytes of their names, `next` the name to pass as `after` for the next
@@ -126,7 +166,7 @@ pub(crate) fn lstat_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<libc::sta
     Ok(Some(st))
 }
 
-fn kind_of(st: &libc::stat) -> Kind {
+pub(crate) fn kind_of(st: &libc::stat) -> Kind {
     match st.st_mode & libc::S_IFMT {
         libc::S_IFREG => Kind::File,
         libc::S_IFDIR => Kind::Dir,
@@ -200,18 +240,29 @@ fn entry_stat(root: &Root, dir: &Opened, leaf: &OsStr, rel: &RelPath) -> Result<
 }
 
 /// One page of a folder's entries after `after` (by the bytes of the names), at most `limit` (above
-/// [`LIST_PAGE`]: refused).
-pub fn list(root: &Root, rel: &RelPath, after: Option<&str>, limit: usize) -> Result<Listing, Refusal> {
+/// [`LIST_PAGE`]: refused). `ignored`: say of each whether git ignores it.
+pub fn list(
+    root: &Root,
+    rel: &RelPath,
+    after: Option<&str>,
+    limit: usize,
+    ignored: bool,
+    stop: &Stop,
+) -> Result<Listing, Refusal> {
     if limit > LIST_PAGE {
         return Err(Refusal::TooBig);
     }
     let dir = root.open_at(rel, DIR_FLAGS)?;
-    let mut names = read_names(dir.fd.as_fd())?;
-    names.sort();
+    let rules = if ignored { Some(Level::of(root, &dir.real)?) } else { None };
+    let mut names = read_names(dir.fd.as_fd(), usize::MAX, stop)?.names;
+    names.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     let mut skipped = 0;
     let mut entries = Vec::new();
     let mut next = None;
-    for name in names {
+    for (name, _) in names {
+        if stop.now() {
+            return Err(Refusal::Stopped);
+        }
         let Some(text) = name.to_str() else {
             skipped += 1;
             continue;
@@ -224,13 +275,27 @@ pub fn list(root: &Root, rel: &RelPath, after: Option<&str>, limit: usize) -> Re
             break;
         }
         let Some(stat) = entry_stat(root, &dir, &name, &rel.join(&name))? else { continue };
-        entries.push(Entry { name: text.to_string(), stat });
+        let ignored = rules.as_ref().is_some_and(|r| r.ignores(&name, stat.kind == Kind::Dir && !stat.link));
+        entries.push(Entry { name: text.to_string(), stat, ignored });
     }
     Ok(Listing { entries, next, skipped })
 }
 
-/// The names in an opened folder, without `.` and `..`.
-fn read_names(dir: BorrowedFd) -> Result<Vec<OsString>, Refusal> {
+/// Names in a folder, in the disk's order, each with what it is where the folder itself says so.
+#[derive(Default)]
+pub(crate) struct Names {
+    pub names: Vec<(OsString, Option<Kind>)>,
+    /// There are more than were asked for.
+    pub more: bool,
+}
+
+/// What `name` in an opened folder is; `None`: there is none.
+pub(crate) fn kind_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<Kind>, Refusal> {
+    Ok(lstat_at(dir, name)?.as_ref().map(kind_of))
+}
+
+/// The names in an opened folder, at most `most`, without `.` and `..`.
+pub(crate) fn read_names(dir: BorrowedFd, most: usize, stop: &Stop) -> Result<Names, Refusal> {
     // A duplicate, because `closedir` closes the descriptor it was given.
     // SAFETY: a valid descriptor; the duplicate is handed to `fdopendir`, which owns it from then on.
     let dup = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
@@ -247,23 +312,42 @@ fn read_names(dir: BorrowedFd) -> Result<Vec<OsString>, Refusal> {
     }
     // SAFETY: `stream` is valid; reading starts from the folder's beginning.
     unsafe { libc::rewinddir(stream) };
-    let mut names = Vec::new();
+    let mut all = Names::default();
+    let mut stopped = false;
     loop {
         // SAFETY: `stream` is valid until `closedir` below.
         let entry = unsafe { libc::readdir(stream) };
         if entry.is_null() {
             break;
         }
+        stopped = stop.now();
+        if stopped {
+            break;
+        }
         // SAFETY: `d_name` is a NUL-terminated name inside the entry `readdir` returned.
         let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
         let bytes = name.to_bytes();
-        if bytes != b"." && bytes != b".." {
-            names.push(OsStr::from_bytes(bytes).to_os_string());
+        if bytes == b"." || bytes == b".." {
+            continue;
         }
+        if all.names.len() == most {
+            all.more = true;
+            break;
+        }
+        // SAFETY: the entry `readdir` returned.
+        let kind = match unsafe { (*entry).d_type } {
+            libc::DT_REG => Some(Kind::File),
+            libc::DT_DIR => Some(Kind::Dir),
+            libc::DT_LNK => Some(Kind::Link),
+            // Some disks do not say.
+            libc::DT_UNKNOWN => None,
+            _ => Some(Kind::Other),
+        };
+        all.names.push((OsStr::from_bytes(bytes).to_os_string(), kind));
     }
     // SAFETY: closes the stream and `dup` with it.
     unsafe { libc::closedir(stream) };
-    Ok(names)
+    if stopped { Err(Refusal::Stopped) } else { Ok(all) }
 }
 
 /// Writes `src` (at most `max` bytes, else refused and nothing changed) to `rel`, making missing folders, as
@@ -431,17 +515,82 @@ pub fn remove(root: &Root, rel: &RelPath) -> Result<(), Refusal> {
     unlink_at(dir.fd.as_fd(), &leaf, kind_of(&st) == Kind::Dir)
 }
 
-/// Renames `from` to `to` beneath the same root; never over an existing name.
-pub fn rename(root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> {
+/// Makes a folder, with every missing one above it; never one that is there.
+pub fn make_folder(root: &Root, rel: &RelPath) -> Result<(), Refusal> {
+    if !root.writable() {
+        return Err(Refusal::ReadOnly);
+    }
+    let (parent, leaf) = rel.split_leaf().ok_or(Refusal::Exists)?;
+    let dir = ensure_dir(root, &parent, false)?;
+    root.check_write(&dir.real.join(leaf))?;
+    let c = c_name(leaf)?;
+    // SAFETY: a valid descriptor and C string.
+    if unsafe { libc::mkdirat(dir.fd.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
+        return Err(io_refusal(io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// A file or a folder that is about to move: whole paths with no link in them, as the disk spells them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moving {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// Renames `from` to `to` beneath the same root; never over an existing name. `may` is asked just before, of what moves; a
+/// link moves alone, and nothing that is open is under its name. Answers where it went.
+pub fn rename(
+    root: &Root,
+    from: &RelPath,
+    to: &RelPath,
+    may: impl FnOnce(&Moving) -> Result<(), Refusal>,
+) -> Result<Option<Moving>, Refusal> {
     if !root.writable() {
         return Err(Refusal::ReadOnly);
     }
     let (from_dir, from_leaf) = root.parent(from)?;
     let (to_dir, to_leaf) = root.parent(to)?;
-    root.check_write(&from_dir.real.join(&from_leaf))?;
-    root.check_write(&to_dir.real.join(&to_leaf))?;
-    lstat_at(from_dir.fd.as_fd(), &from_leaf)?.ok_or(Refusal::NotFound)?;
-    rename_at(from_dir.fd.as_fd(), &from_leaf, to_dir.fd.as_fd(), &to_leaf, true)
+    let (real_from, real_to) = (from_dir.real.join(&from_leaf), to_dir.real.join(&to_leaf));
+    root.check_write(&real_from)?;
+    root.check_write(&real_to)?;
+    // A save of the file is over, or has not begun.
+    let _guards = lock_both(root, &real_from, &real_to);
+    let st = lstat_at(from_dir.fd.as_fd(), &from_leaf)?.ok_or(Refusal::NotFound)?;
+    let whole = |real: &RelPath| real.names().iter().fold(root.real().to_path_buf(), |p, n| p.join(n));
+    let mut moving = match kind_of(&st) {
+        Kind::File | Kind::Dir => {
+            let spelled = root.open_at(&real_from, STAT_FLAGS).map(|at| root.spelled(&at));
+            Some(Moving { from: whole(spelled.as_ref().unwrap_or(&real_from)), to: whole(&real_to) })
+        }
+        _ => None,
+    };
+    if let Some(moving) = &moving {
+        may(moving)?;
+    }
+    // On a disk that takes both cases for one, the new name is there already: it is the file itself.
+    let itself = same_name(&from_dir, &from_leaf, &to_dir, &to_leaf, &st)?;
+    rename_at(from_dir.fd.as_fd(), &from_leaf, to_dir.fd.as_fd(), &to_leaf, !itself)?;
+    if let Some(moving) = &mut moving
+        && let Ok(at) = root.open_at(&real_to, STAT_FLAGS)
+    {
+        moving.to = whole(&root.spelled(&at));
+    }
+    Ok(moving)
+}
+
+/// Whether both names are one entry of one folder, only spelled in another case.
+fn same_name(from: &Opened, a: &OsStr, to: &Opened, b: &OsStr, st: &libc::stat) -> Result<bool, Refusal> {
+    if a == b || fold(a) != fold(b) || from.real != to.real {
+        return Ok(false);
+    }
+    let one = |st: &libc::stat| (st.st_dev, st.st_ino);
+    if lstat_at(to.fd.as_fd(), b)?.as_ref().map(one) != Some(one(st)) {
+        return Ok(false);
+    }
+    // Two hard links of one file have two entries: a plain rename would do nothing there, and say it had.
+    let all = read_names(to.fd.as_fd(), usize::MAX, &Stop::at(Instant::now() + std::time::Duration::from_secs(5)))?;
+    Ok(!all.names.iter().any(|(name, _)| name == b))
 }
 
 pub(crate) fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal> {
@@ -505,16 +654,29 @@ fn renamed(from_dir: BorrowedFd, a: &CStr, to_dir: BorrowedFd, b: &CStr, exclusi
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// One path's lock; its place, so that two are always taken in one order.
+type Stripe = parking_lot::MutexGuard<'static, ()>;
+static STRIPES: [parking_lot::Mutex<()>; 64] = [const { parking_lot::Mutex::new(()) }; 64];
+
 /// The daemon's own writes to one path, one at a time: a striped lock keyed by the root and the resolved name.
-pub(crate) fn lock(root: &Root, real: &RelPath) -> parking_lot::MutexGuard<'static, ()> {
-    static STRIPES: [parking_lot::Mutex<()>; 64] = [const { parking_lot::Mutex::new(()) }; 64];
+pub(crate) fn lock(root: &Root, real: &RelPath) -> Stripe {
+    STRIPES[stripe(root, real)].lock()
+}
+
+/// [`lock`] for two paths.
+fn lock_both(root: &Root, a: &RelPath, b: &RelPath) -> (Stripe, Option<Stripe>) {
+    let (a, b) = (stripe(root, a), stripe(root, b));
+    (STRIPES[a.min(b)].lock(), (a != b).then(|| STRIPES[a.max(b)].lock()))
+}
+
+fn stripe(root: &Root, real: &RelPath) -> usize {
     let mut h = Sha256::new();
     h.update(root.real().as_os_str().as_bytes());
     for n in real.names() {
         h.update(b"/");
         h.update(n.as_bytes());
     }
-    STRIPES[h.finalize()[0] as usize % STRIPES.len()].lock()
+    h.finalize()[0] as usize % STRIPES.len()
 }
 
 impl From<Kind> for agentloft_protocol::FileKind {
@@ -546,6 +708,7 @@ impl From<Listing> for agentloft_protocol::HostFilesListResult {
                 size: e.stat.size,
                 mtime: e.stat.mtime,
                 link: (e.stat.link && e.stat.kind != Kind::Link).then_some(true),
+                ignored: e.ignored.then_some(true),
             })
             .collect();
         agentloft_protocol::HostFilesListResult { entries, next: l.next, skipped: (l.skipped > 0).then_some(l.skipped) }

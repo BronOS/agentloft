@@ -16,6 +16,7 @@ pub const SINCE: &[(&str, &str)] = &[
     ("capabilities.protocol[]=agents.open", "1.0"),
     ("capabilities.protocol[]=agents.read", "1.0"),
     ("capabilities.protocol[]=agents.send", "1.0"),
+    ("capabilities.protocol[]=files.open", "1.0"),
     ("capabilities.protocol[]=files.outside", "1.0"),
     ("capabilities.protocol[]=links.open", "1.0"),
     ("capabilities.protocol[]=notify", "1.0"),

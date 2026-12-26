@@ -149,8 +149,8 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
               }
               return pageAnswer(await readFile({ id, generation }, { call: (method, params) => session.call(method, params) }, signal, form))
             },
-            // The path of this very generation: what a page types never lands in the pane's next file.
-            open: (page) => docs.open({ project, path }, !readOnly, page),
+            // This very generation: what a page types never lands in the pane's next file.
+            open: (page) => docs.open({ id, generation, project, path }, !readOnly, page),
             drawn: () => contentDrawn(id),
           }
         : null,
@@ -202,8 +202,8 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   // An earlier window may have left a text for a file that is gone.
   const gone = read?.kind === 'gone' && write === true
   useEffect(() => {
-    if (gone) void docs.gone({ project, path })
-  }, [docs, gone, project, path])
+    if (gone) void docs.gone({ id, generation, project, path })
+  }, [docs, gone, id, generation, project, path])
 
   // Trouble goes before the page: there is nothing for it to show, unless it has what the person typed.
   const trouble = read !== null && is === null && !(kept && !none)

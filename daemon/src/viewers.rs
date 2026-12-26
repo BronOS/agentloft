@@ -1103,6 +1103,11 @@ pub(crate) mod testing {
             self.caller.connection
         }
 
+        /// Signed in as a window of the desktop app here.
+        pub fn by_ticket(self) -> Conn {
+            Conn { caller: self.caller.by_ticket(), ..self }
+        }
+
         /// Offers it every event the fake fan-out sends, as the server does for a connection after `hello`.
         pub fn join(self, fanout: &crate::ports::fake::RecordingFanout) -> Conn {
             fanout.add(self.caller.identity.clone(), self.caller.outbox.clone());

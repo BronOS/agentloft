@@ -825,6 +825,11 @@
           "const": "terminals.read"
         },
         {
+          "description": "Have the person's click open a file of the project, by the person's rules.",
+          "type": "string",
+          "const": "files.open"
+        },
+        {
           "description": "See the agents and their status.",
           "type": "string",
           "const": "agents.read"

@@ -16,6 +16,7 @@ use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
 pub mod command;
+pub mod moved;
 pub mod openers;
 pub mod rules;
 pub mod save;
@@ -39,6 +40,13 @@ pub fn root(fence: &dyn Fence, folder: &Path) -> Result<Root, WireError> {
 /// The path a pane keeps for the file `typed` names: beneath the root, links followed, as the disk spells it, so one
 /// file has one path. `typed` is relative to `folder`, or absolute in it.
 pub fn find(root: &Root, folder: &Path, typed: &str) -> Result<String, Refusal> {
+    let (path, file) = named(root, folder, typed)?;
+    regular(&file)?;
+    Ok(path)
+}
+
+/// [`find`], for a folder too, and what was opened there. The project's own folder is no path in it.
+pub fn named(root: &Root, folder: &Path, typed: &str) -> Result<(String, File), Refusal> {
     let rel = match Path::new(typed) {
         path if path.is_absolute() => {
             let rest = path.strip_prefix(folder).or_else(|_| path.strip_prefix(root.real()));
@@ -48,9 +56,11 @@ pub fn find(root: &Root, folder: &Path, typed: &str) -> Result<String, Refusal> 
     };
     let opened = root.open_at(&rel, libc::O_RDONLY | libc::O_NONBLOCK)?;
     let real = root.spelled(&opened);
-    regular(&File::from(opened.fd))?;
+    if real.is_root() {
+        return Err(Refusal::NotFile);
+    }
     let names: Option<Vec<&str>> = real.names().iter().map(|n| n.to_str()).collect();
-    Ok(names.ok_or(Refusal::BadPath)?.join("/"))
+    Ok((names.ok_or(Refusal::BadPath)?.join("/"), File::from(opened.fd)))
 }
 
 /// Whether the file at a pane's `path` looks like text, told from its start alone; one that cannot be read is not.

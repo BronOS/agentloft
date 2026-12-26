@@ -67,6 +67,10 @@ pub(crate) fn state(d: &Arc<SqlDomains>) -> State {
 
 /// As [`state`], with some ports replaced.
 pub(crate) fn state_with(d: &Arc<SqlDomains>, change: impl FnOnce(&mut Ports)) -> State {
+    state_on(d, Spawner::none(), change)
+}
+
+pub(crate) fn state_on(d: &Arc<SqlDomains>, spawner: Spawner, change: impl FnOnce(&mut Ports)) -> State {
     let not_built = Arc::new(NotBuilt);
     let mut ports = Ports {
         model: d.clone(),
@@ -87,7 +91,7 @@ pub(crate) fn state_with(d: &Arc<SqlDomains>, change: impl FnOnce(&mut Ports)) -
         plugins: crate::plugins::Hub::fake(),
     };
     change(&mut ports);
-    State::new(Spawner::none(), ports)
+    State::new(spawner, ports)
 }
 
 fn folder(root: &tempfile::TempDir, name: &str) -> std::path::PathBuf {

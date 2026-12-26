@@ -100,6 +100,10 @@ pub struct FilesOpenParams {
     #[serde(default)]
     #[ts(optional, as = "Option<bool>")]
     pub pane: bool,
+    /// The plugin the person clicked in ([`crate::Effect::OpenFile`]): what it may not have, it does not get this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<PluginId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -598,6 +602,10 @@ pub struct FilesLocateParams {
     pub project: ProjectId,
     /// As in `files.open`.
     pub path: String,
+    /// To show where it is: a folder will do.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub folder: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

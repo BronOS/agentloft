@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
-import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
+import { whatGoes } from '../files/Trash.tsx'
+import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
 
 afterEach(() => {
   act(() => endCloseQuestion(7, 3))
@@ -205,5 +206,49 @@ describe('the question before closing a plugin view, under Always', () => {
     const r = askingView()
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Cancel' })))
     expect(r.closes).toEqual([])
+  })
+})
+
+const trashDialog = () => screen.queryByRole('dialog', { name: 'Move notes.md to the Trash?' })
+const goes = (kind: 'dir' | 'file' | 'link', files = 0, more = false) => whatGoes({ kind, files, more })
+
+describe('the question about the Trash', () => {
+  const ASK = { ask: 5, plugin: 'dev.x.tree', path: 'src/deep/no\u202Etes.md', kind: 'file', files: 0, more: false } as const
+  const trash = (over = {}) => {
+    const said: boolean[] = []
+    act(() => askDialog({ kind: 'trash', ask: { ...ASK, ...over }, answer: (yes) => void said.push(yes) }))
+    return said
+  }
+
+  it('names the file, its folder and who asks, and Cancel has the keys', { timeout: 2000 }, () => {
+    asked()
+    const said = trash()
+    expect(trashDialog()?.textContent).toContain('It is in src/deep/')
+    expect(trashDialog()?.textContent).toContain('dev.x.tree asked for this.')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Trash' }))
+    expect(said[0]).toBe(true)
+    expect(trashDialog()).toBeNull()
+  })
+
+  it('another dialog in its place is a no, and so is its end', { timeout: 2000 }, () => {
+    asked()
+    const said = trash()
+    act(() => askDialog({ kind: 'closeView', placement: 7, ask: 3 }))
+    expect(said).toEqual([false])
+    const again = trash()
+    act(() => endTrashQuestion(4))
+    expect(trashDialog()).toBeTruthy()
+    act(() => endTrashQuestion(5))
+    expect([trashDialog(), again[0]]).toEqual([null, false])
+  })
+
+  it('says what goes', () => {
+    expect(goes('file')).toBe('You can put it back from the Trash.')
+    expect(goes('dir', 1)).toBe('The folder and the file in it go. You can put them back from the Trash.')
+    expect(goes('dir', 1200)).toBe('The folder and its 1,200 files go. You can put them back from the Trash.')
+    expect(goes('dir', 0)).toBe('The folder has no files in it. You can put it back from the Trash.')
+    expect(goes('dir', 9000, true)).toContain('more than 9,000 files')
+    expect(goes('link')).toBe('Only the link goes, not what it leads to. You can put it back from the Trash.')
   })
 })

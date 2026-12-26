@@ -60,6 +60,7 @@ describe('the page module', () => {
     const owner = harness()
     await ready(owner)
     assert.deepEqual(owner.view.params, { file: 'a.txt' })
+    assert.equal(owner.view.reveal, undefined, 'a browser shows nothing in a file manager')
     owner.close()
     const guest = harness()
     const { params: _, ...init } = INIT

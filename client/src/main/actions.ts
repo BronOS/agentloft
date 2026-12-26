@@ -25,6 +25,8 @@ import type {
 import { panes, topOfFile } from '@agentloft/sdk/layout.ts'
 import { why, type Ask } from '../context.ts'
 import { held } from '../files/held.ts'
+import { parts } from '../files/names.ts'
+import { openInSystem } from '../files/system.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
@@ -64,6 +66,9 @@ export interface Actions {
   placeFile(file: number, place: FilePlace): Promise<void>
   /** Opens a file, a pane's or by its path, with another opener: its pane is kept then, and a command's terminal takes
    * the pane's place. Whoever asked says why it could not. */
+  /** Opens a file of a project with what the person chose for it. `by`: a plugin whose page the person clicked in, which
+   * gains nothing by it. */
+  openFile(at: Methods['files.open']['params']): Promise<void>
   openFileWith(at: FileAt, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
   /** Keeps the preview: the next file looked at does not take its place. */
   keepFile(file: number): void
@@ -431,6 +436,15 @@ export function createActions(d: ActionDeps): Actions {
     async placeFile(file, place) {
       const at = pane(file)
       if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
+    },
+    async openFile(at) {
+      const it = await d.call('files.open', at)
+      if (it.kind === 'terminal') return d.openedCommand(it.terminal)
+      // The daemon answers it only to the app's own window here.
+      if (it.kind === 'system') return openInSystem?.(at.project, it.path)
+      if (d.project()?.id === at.project) return d.openedFile(it.file.id)
+      const { name } = parts(it.file.path)
+      d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === at.project)?.name ?? 'its project'}`)
     },
     async openFileWith(at, how) {
       const it = await d.call('files.openWith', { ...at, ...how })

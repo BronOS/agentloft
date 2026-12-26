@@ -753,11 +753,11 @@ const byHand = (e: IpcMainInvokeEvent, active: boolean): void => {
 
 /** Where a file of this computer's own daemon is, for the person's click in one of its windows. The daemon says it, and
  * only to the app: a page names a project and a path in it, never a place on the disk. */
-async function located(e: IpcMainInvokeEvent, project: ProjectId, path: string, active: boolean) {
+async function located(e: IpcMainInvokeEvent, project: ProjectId, path: string, active: boolean, folder = false) {
   if (remoteOf(e)) throw new Error('that is another computer’s file')
   byHand(e, active)
   if (!main) throw new Error('agentloft is not connected')
-  return main.client.call('files.locate', { project, path })
+  return main.client.call('files.locate', { project, path, ...(folder ? { folder } : {}) })
 }
 
 const handlers: Handlers = {
@@ -829,7 +829,7 @@ const handlers: Handlers = {
     await openInSystem(electron.shell, await located(e, project, path, active), mac)
   },
   reveal: async (e, ...[project, path, active]: [ProjectId, string, boolean]) => {
-    await reveal(electron.shell, await located(e, project, path, active))
+    await reveal(electron.shell, await located(e, project, path, active, true))
   },
   windows: async (e) => windowList(e.sender.id),
   // The system's folder picker, for adding a plugin or opening a project: only on a click or a key, one at a time per

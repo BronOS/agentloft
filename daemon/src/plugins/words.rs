@@ -125,6 +125,9 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
         ProtocolRight::FilesOutside => {
             ("file", vec![t("Read files outside the project that you open from it, read-only")])
         }
+        ProtocolRight::FilesOpen => {
+            ("file", vec![t("Open files of the project when you click, in what you chose for them")])
+        }
         ProtocolRight::LinksOpen => ("external", vec![t("Open links in your browser when you click")]),
         ProtocolRight::TransfersOffer => ("file", vec![t("Offer files for you to download")]),
         ProtocolRight::Notify => ("bell", vec![t("Show notifications")]),

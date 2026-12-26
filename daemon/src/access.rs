@@ -593,8 +593,8 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             | R::Room { .. }
             | R::File { .. } => false,
         },
-        // Opening a file: any owner, or an unbound agent in its own project (never where: the handler). A guest never,
-        // and no plugin yet.
+        // Opening a file: any owner, or an unbound agent in its own project (never where: the handler). A guest never, and
+        // no plugin: it has the person's window do it (`HostFilesOpen`).
         Capability::FileOpen => match (who, target) {
             (Grant::Agent { project: home, isolated, origin, .. }, R::Project(p)) => {
                 home == p && agent_unbound(*isolated, origin)
@@ -613,11 +613,11 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                 | R::File { .. },
             ) => false,
         },
-        // An open file's bytes and its pane, and what a project's file opens with: an owner's. Never an agent's, its own
-        // file's included: it has the disk, and never starts what the person's click would.
+        // An open file's bytes and its pane, what a project's file opens with, and what goes to the Trash: an owner's. Never
+        // an agent's, its own file's included: it has the disk, and never starts what the person's click would.
         Capability::FileUse => match target {
-            R::File { .. } | R::Project(_) => owner(who),
-            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
+            R::File { .. } | R::Project(_) | R::None => owner(who),
+            R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Rooms, their messages and documents: any owner. An agent reads its own room by its own methods; a guest
         // learns nothing about any.
@@ -751,6 +751,9 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         Capability::FilesRead => plugin_may(who, target, |p| p.rights.files_read),
         Capability::FilesWrite => plugin_may(who, target, |p| p.rights.files_write && not_for_a_guest(p)),
         Capability::FilesOutside => plugin_may(who, target, has(ProtocolRight::FilesOutside)),
+        Capability::HostFilesOpen => {
+            plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::FilesOpen) && not_for_a_guest(p))
+        }
         Capability::NetPublic => plugin_may(who, target, |p| p.rights.net_public),
         Capability::OAuthSignIn => plugin_may(who, target, |p| p.rights.oauth && not_for_a_guest(p)),
         Capability::Notify => plugin_may(who, target, has(ProtocolRight::Notify)),
@@ -1316,6 +1319,19 @@ impl Visible for ViewAskClose {
 
 /// Opening a link, copying, focusing and revealing are done for an owner's client; a notice is the owner's.
 impl Visible for ClientEffect {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+/// A question about the Trash goes to the one window that is asked, an owner's.
+impl Visible for agentloft_protocol::TrashAsk {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for agentloft_protocol::TrashAskEnded {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         owner(who).then(|| data.clone())
     }

@@ -129,6 +129,7 @@ impl Caller {
 
     /// The same caller, marked as signed in by a window ticket.
     pub fn by_ticket(self) -> Caller {
+        self.outbox.signed_in_by_ticket();
         Caller { ticket: true, ..self }
     }
 
@@ -650,6 +651,7 @@ mod tests {
             "files.types" => json!({}),
             "files.setType" => json!({"kind": ".sh"}),
             "files.locate" => json!({"project": "p1", "path": "a"}),
+            "trash.answer" => json!({"ask": 1, "trash": true}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
@@ -1150,6 +1152,7 @@ mod tests {
                 agentloft_protocol::ProtocolRight::TerminalsOpen,
                 agentloft_protocol::ProtocolRight::TerminalsRead,
                 agentloft_protocol::ProtocolRight::LinksOpen,
+                agentloft_protocol::ProtocolRight::FilesOpen,
                 agentloft_protocol::ProtocolRight::TransfersOffer,
             ]
             .into(),
@@ -1396,6 +1399,11 @@ mod tests {
             ("host.files.write", json!({"root": root, "path": "x", "bytes": ""})),
             ("host.files.remove", json!({"root": root, "path": "x"})),
             ("host.files.rename", json!({"root": root, "from": "x", "to": "y"})),
+            ("host.files.makeFolder", json!({"root": root, "path": "x"})),
+            ("host.files.trash", json!({"root": root, "path": "x", "client": 1})),
+            ("host.files.open", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.openWith", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.reveal", json!({"project": "p1", "path": "x", "client": 1})),
             (
                 "host.oauth.authorize",
                 agentloft_protocol::plugin::examples::example_params("host.oauth.authorize").unwrap(),

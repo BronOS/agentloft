@@ -8,6 +8,9 @@ import type { LineEnds } from '@agentloft/sdk/protocol.gen.ts'
 export interface Draft {
   project: string
   path: string
+  /** The pane it was typed in: agentloft may have given its file another name since. */
+  file?: number
+  generation?: number
   text: string
   /** What it was typed over. */
   revision: string
@@ -24,8 +27,12 @@ export interface Drafts {
   put(d: Draft): Promise<boolean>
   /** This window's draft of a file goes. */
   remove(project: string, path: string): Promise<void>
-  /** Takes over the newest draft of a file that no window has any more. */
-  claim(project: string, path: string): Promise<Draft | null>
+  /** Takes over the newest draft of a file that no window has any more: one under its name, or, with its pane, one typed
+   * there under the name the file had then. `elsewhere`: its file has another name now, so it is not this one's. */
+  claim(f: { project: string; path: string; id?: number; generation?: number }, elsewhere?: (d: Draft) => boolean): Promise<Draft | null>
+  /** The file of a pane was `was` and is `path` now: what any window typed there goes along, and this window's text of it,
+   * whichever pane that was typed in. */
+  follow(f: { project: string; was: string; path: string; file: number; generation: number }): Promise<void>
   /** Gives a claimed draft back, for the next window that opens the file. */
   leave(d: Draft): Promise<void>
 }
@@ -154,29 +161,46 @@ export function openDrafts(o: DraftDeps = {}): Drafts {
         rows.put({ ...d, window: anId() } satisfies Row)
         await ended
       }).catch(() => {}),
-    claim: (project, path) =>
+    follow: ({ project, was, path, file, generation }) =>
       queued(async () => {
-        const range = IDBKeyRange.bound([project, path], [project, path, []])
+        const { tx, rows } = await store('readwrite')
+        const ended = done(tx)
+        const all = (await result(rows.getAll(IDBKeyRange.bound([project], [project, []])))) as Row[]
+        const there = new Set(all.filter((r) => r.path === path).map((r) => r.window))
+        for (const r of all) {
+          const its = (r.file === file && r.generation === generation) || (r.window === me && r.path === was)
+          if (!its || r.path === path) continue
+          // Its own window was faster.
+          if (!there.has(r.window)) rows.put({ ...r, path, file, generation } satisfies Row)
+          rows.delete([project, r.path, r.window])
+        }
+        await ended
+      }).catch(() => {}),
+    claim: ({ project, path, id, generation }, elsewhere = () => false) =>
+      queued(async () => {
+        const range = IDBKeyRange.bound([project], [project, []])
         const all = (await result((await store('readonly')).rows.getAll(range))) as Row[]
-        const others = all.filter((r) => r.window !== me)
+        const its = (r: Row) => (r.path === path && !elsewhere(r)) || (id !== undefined && r.file === id && r.generation === generation)
+        const others = all.filter((r) => r.window !== me && its(r))
         if (!others.length) return null
         const here = await alive(others.map((r) => r.window))
         const { tx, rows } = await store('readwrite')
         const ended = done(tx)
         let got: Row | null = null
         for (const r of others.filter((x) => !here.has(x.window)).toSorted((a, b) => b.time - a.time)) {
-          const key = [project, path, r.window]
+          const key = [project, r.path, r.window]
           // Another new window may have taken it meanwhile.
           got = ((await result(rows.get(key))) as Row | undefined) ?? null
           if (!got) continue
           rows.delete(key)
-          rows.put({ ...got, window: me } satisfies Row)
+          const pane = id === undefined || generation === undefined ? {} : { file: id, generation }
+          rows.put({ ...got, path, ...pane, window: me } satisfies Row)
           break
         }
         await ended
         if (!got) return null
         const { window: _, ...draft } = got
-        return draft
+        return { ...draft, path }
       }).catch(() => null),
   }
 }

@@ -93,6 +93,8 @@ struct Inner {
     limits: Limits,
     /// Its connection came from elsewhere, not from this computer.
     elsewhere: AtomicBool,
+    /// Signed in by a ticket of the desktop app on this computer.
+    by_ticket: AtomicBool,
     queue: Mutex<Queue>,
     /// Wakes the writer when a frame or a close is queued.
     wake: Notify,
@@ -143,6 +145,7 @@ impl Outbox {
                 lookup,
                 limits,
                 elsewhere: AtomicBool::new(false),
+                by_ticket: AtomicBool::new(false),
                 queue: Mutex::new(Queue::default()),
                 wake: Notify::new(),
                 level: watch::Sender::new(Level::default()),
@@ -159,6 +162,15 @@ impl Outbox {
 
     pub fn is_elsewhere(&self) -> bool {
         self.inner.elsewhere.load(Relaxed)
+    }
+
+    /// Marks its connection as a window of the desktop app here (`router::Caller::is_by_ticket`).
+    pub fn signed_in_by_ticket(&self) {
+        self.inner.by_ticket.store(true, Relaxed);
+    }
+
+    pub fn is_by_ticket(&self) -> bool {
+        self.inner.by_ticket.load(Relaxed)
     }
 
     pub fn limits(&self) -> Limits {

@@ -717,7 +717,7 @@ describe('before a window goes', () => {
     for (const [app, asks] of [['browser', true], ['app', true], ['an app too old to ask', false]] as const) {
       vi.resetModules()
       const bridge = app === 'browser' ? null : app === 'app' ? { onLeaving: () => nothing } : {}
-      vi.doMock('@agentloft/sdk/bridge.ts', () => ({ appWindow: bridge }))
+      vi.doMock('@agentloft/sdk/bridge.ts', () => ({ bridge: undefined, appWindow: bridge }))
       const heard = new Map<string, (e: Event) => void>()
       vi.stubGlobal('addEventListener', (type: string, l: (e: Event) => void) => void heard.set(type, l))
       const w = world()
@@ -737,6 +737,78 @@ describe('before a window goes', () => {
       vi.unstubAllGlobals()
       vi.doUnmock('@agentloft/sdk/bridge.ts')
     }
+  })
+})
+
+describe('a rename through agentloft', () => {
+  const B = { project: 'p1', path: 'src/new.md' }
+
+  it('takes the typed text along, and its page types on in the same file', async () => {
+    const w = world()
+    const p = await w.page()
+    p.type('mine')
+    w.rename('a.md', 'src/new.md')
+    expect(w.view()).toBeNull()
+    expect(w.docs.view(B)).toMatchObject({ text: 'mine', unsaved: true, conflict: null })
+    p.type('mine and more')
+    await run(SAVE_AFTER * 2)
+    expect(w.on('src/new.md')).toBe('mine and more')
+    expect(w.on('a.md')).toBeUndefined()
+    expect(w.docs.view(B)).toMatchObject({ unsaved: false, conflict: null })
+    expect([w.kept.size, p.shown.length]).toEqual([0, 1])
+    expect(toasts).toEqual([])
+  })
+
+  it('in the middle of a save asks nothing, and writes the text once more under the new name', async () => {
+    const w = world()
+    const p = await w.page()
+    let go = nothing
+    w.s.next.push(() => new Promise((r) => (go = r)))
+    p.type('mine')
+    p.edits.save(true, true)
+    await run()
+    w.rename('a.md', 'src/new.md')
+    go()
+    await run(SAVE_AFTER)
+    expect(w.on('src/new.md')).toBe('mine')
+    expect(w.on('a.md')).toBeUndefined()
+    expect(w.docs.view(B)).toMatchObject({ unsaved: false, conflict: null })
+  })
+
+  it('finds what a window that is gone typed under the old name', async () => {
+    const w = world()
+    const p = await w.page()
+    w.s.next.push('full')
+    p.type('mine')
+    await run()
+    w.crash()
+    w.another()
+    w.rename('a.md', 'src/new.md')
+    const next = await w.page('src/new.md')
+    expect(next.text()).toBe('mine')
+    expect(w.docs.view(B)?.conflict?.draft).toBeTruthy()
+  })
+
+  it('a conflict goes along, and so does the choice', async () => {
+    const { w, disk } = await conflict()
+    w.rename('a.md', 'src/new.md')
+    await run()
+    await Promise.all([w.docs.keepMine(B, w.docs.view(B)!.conflict!.disk), run(SAVE_AFTER)])
+    expect(version(disk)).toBe('theirs')
+    expect(w.on('src/new.md')).toBe('mine')
+  })
+
+  it('a text typed in a file that is gone goes nowhere else', async () => {
+    const w = world()
+    const p = await w.page()
+    p.type('mine')
+    w.gone()
+    w.told('a.md')
+    await run(SAVE_AFTER * 2)
+    expect(w.view()).toMatchObject({ text: 'mine', unsaved: true, conflict: { disk: 'gone' } })
+    expect(w.kept.get('a.md')?.text).toBe('mine')
+    await Promise.all([w.docs.keepMine(w.A, 'gone'), run(SAVE_AFTER)])
+    expect(w.on()).toBe('mine')
   })
 })
 

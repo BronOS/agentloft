@@ -11,7 +11,7 @@ it.each([
 ])('%s: a draft is not kept, and says so', async (_, storage) => {
   const d = openDrafts({ storage, channel: () => null })
   expect(await d.put(D)).toBe(false)
-  expect(await d.claim('p1', 'a.md')).toBe(null)
+  expect(await d.claim({ project: 'p1', path: 'a.md' })).toBe(null)
   await d.remove('p1', 'a.md')
   await d.leave(D)
 })

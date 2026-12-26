@@ -89,6 +89,8 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
         const token = `w${tokens.size}`
         const save = ++saves
         tokens.set(token, async () => {
+          // Its pane shows the file under another name by now: the token is dead.
+          if (files[p.file as number]?.path !== path && !disk.has(path)) return error('stale')
           const text = bodies.get(token)!
           const how = s.next.shift()
           const one = { text, path, revision: p.revision }
@@ -101,6 +103,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
           if (how === 'lost before') throw new TypeError('cut off')
           if (how === 'full') return error('noSpace')
           const is = disk.get(path)
+          if (!is && files[p.file as number]?.path !== path) return error('stale')
           if (!is && !folder) return error('notFound')
           if (revisionOf(path) !== p.revision) return error('stale')
           if (how === 'kept') {
@@ -165,12 +168,24 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
         return !o.full && (kept.set(d.path, d), true)
       },
       remove: async (_, path) => void (me === now && kept.delete(path)),
-      claim: async (_, path) => {
+      claim: async (f, elsewhere = () => false) => {
         await o.claims?.()
-        const d = left.get(path) ?? null
-        left.delete(path)
-        if (d) kept.set(path, d)
-        return d
+        const its = (x: Draft) => (x.path === f.path && !elsewhere(x)) || (f.id !== undefined && x.file === f.id && x.generation === f.generation)
+        const d = [...left.values()].toSorted((x, y) => y.time - x.time).find(its)
+        if (!d) return null
+        left.delete(d.path)
+        const got = { ...d, path: f.path, ...(f.id === undefined || f.generation === undefined ? {} : { file: f.id, generation: f.generation }) }
+        kept.set(f.path, got)
+        return got
+      },
+      follow: async (f) => {
+        for (const rows of [kept, left])
+          for (const [path, x] of rows) {
+            const its = (x.file === f.file && x.generation === f.generation) || (rows === kept && path === f.was)
+            if (!its || path === f.path) continue
+            if (!rows.has(f.path)) rows.set(f.path, { ...x, path: f.path, file: f.file, generation: f.generation })
+            rows.delete(path)
+          }
       },
       leave: async (d) => void left.set(d.path, d),
     }
@@ -239,6 +254,14 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
     on: (path = 'a.md') => disk.get(path)?.text,
     theirs: (path = 'a.md') => disk.get(path)?.theirs === true,
     gone: (path = 'a.md') => void disk.delete(path),
+    /** Renamed by agentloft: the disk, the pane and what is told of it, in the daemon's order. */
+    rename: (from: string, to: string) => {
+      const is = disk.get(from)!
+      disk.delete(from)
+      disk.set(to, { ...is, rev: ++rev })
+      setFiles(Object.fromEntries(Object.entries(files).map(([id, f]) => [id, f.path === from ? { ...f, path: to } : f])))
+      told(to)
+    },
     view: () => win.docs.view(A),
     most: () => most,
     connect,

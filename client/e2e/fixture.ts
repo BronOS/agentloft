@@ -222,6 +222,8 @@ export type PluginKnobs = {
   trustedMs?: number
   launchMs?: number
   sendsPerMinute?: number
+  /** The data folder with this daemon's Trash (absolute); absent, it has none, and never the person's own. */
+  trash?: string
 }
 
 /** `fakes`: folders of a test's own fake programs, put first on the daemon's PATH (before the shims). */

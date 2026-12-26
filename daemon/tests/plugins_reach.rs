@@ -19,6 +19,12 @@ fn reach_calls(project: &str) -> Vec<(&'static str, Value)> {
         ("host.files.stat", path.clone()),
         ("host.files.remove", path.clone()),
         ("host.files.rename", json!({"root": root, "from": "planted.txt", "to": "moved.txt"})),
+        ("host.files.search", json!({"root": root, "words": "planted"})),
+        ("host.files.makeFolder", json!({"root": root, "path": "made"})),
+        ("host.files.trash", json!({"root": root, "path": "planted.txt", "client": 1})),
+        ("host.files.open", json!({"project": project, "path": "planted.txt", "client": 1})),
+        ("host.files.openWith", json!({"project": project, "path": "planted.txt", "client": 1})),
+        ("host.files.reveal", json!({"project": project, "path": "planted.txt", "client": 1})),
         ("host.files.readOutside", json!({"path": "/etc/hostname"})),
         ("host.files.watch", json!({"root": root, "path": ""})),
         ("host.net.fetchPublic", json!({"url": "https://example.com/"})),
@@ -126,6 +132,42 @@ async fn a_backend_reaches_its_project_and_nothing_beside_it() {
     assert!(beside.join("secret.txt").exists());
     assert_eq!(std::fs::read(work.join(".git/config")).unwrap(), b"[core]");
     assert!(work.join("inside.txt").exists() && work.join("out").is_symlink());
+}
+
+/// What git ignores is read from its files; `git` itself never runs, since a project's own `.git/config` can name programs
+/// for it to start.
+#[tokio::test]
+async fn no_git_runs_for_what_git_ignores() {
+    let folder = Folder::new("reach-git");
+    let work = folder.0.join("work");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(work.join("out")).unwrap();
+    // The first `git` on the daemon's PATH, and what a real one would start here.
+    let ran = folder.0.join("git-ran");
+    let git = shims(&folder.0).join("git");
+    std::fs::write(&git, format!("#!/bin/sh\necho \"$*\" >> '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(work.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(work.join(".git/config"), format!("[core]\n\tfsmonitor = {}\n", git.display())).unwrap();
+    std::fs::write(work.join(".gitignore"), "out/\n").unwrap();
+    std::fs::write(work.join("a.txt"), "a").unwrap();
+    std::fs::write(work.join("out/a.txt"), "a").unwrap();
+    let d = plugins::start(&folder.0, json!({}));
+    let project = with_reach_plugin(&d, &work, json!({"files": [{"root": "$project", "access": "write"}]})).await;
+
+    let list = plugins::reach(&d, &project, "files.list", json!(["", {"ignored": true}])).await;
+    let entries = list["result"]["entries"].as_array().or(list["result"].as_array());
+    let entries = entries.unwrap_or_else(|| panic!("{list}"));
+    let out = entries.iter().find(|e| e["name"] == "out").unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(out["ignored"], true, "{list}");
+    let found = plugins::reach(&d, &project, "files.search", json!(["a.txt"])).await;
+    let files = found["result"]["files"].as_array().unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(files.iter().map(|f| &f["path"]).collect::<Vec<_>>(), ["a.txt"], "{found}");
+    let made = plugins::reach(&d, &project, "files.makeFolder", json!(["new"])).await;
+    assert!(made.get("result").is_some() && work.join("new").is_dir(), "{made}");
+    // The daemon asks the `git` it installs plugins with for its version as it starts, outside of any project.
+    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
+    assert!(ran.lines().all(|args| args == "--version"), "git ran: {ran}");
 }
 
 /// `fetchPublic` refuses this machine's own addresses; a test daemon's `netAllow` knob lets one local server stand in

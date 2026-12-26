@@ -60,12 +60,13 @@ async function runs(path: string, is: Stats): Promise<boolean> {
   }
 }
 
-/** The file the daemon named, as it is now: a plain file by its own name, with no link anywhere on the way. */
-async function there(path: string): Promise<Stats> {
+/** The file the daemon named, as it is now: a plain file by its own name, with no link anywhere on the way; or a `folder`,
+ * where one is only shown. */
+async function there(path: string, folder = false): Promise<Stats> {
   if (!isAbsolute(path) || path.includes('\0')) throw new Error('that is no path')
   const is = await lstat(path).catch(() => null)
   if (!is) throw new Error('there is no such file')
-  if (!is.isFile() || (await realpath(path).catch(() => null)) !== path) throw new Error('that is not a file, or it is a link')
+  if (!(is.isFile() || (folder && is.isDirectory())) || (await realpath(path).catch(() => null)) !== path) throw new Error('that is not a file, or it is a link')
   return is
 }
 
@@ -79,8 +80,8 @@ export async function openInSystem(shell: SystemShell, at: FilesLocateResult, ma
   if (failed) throw new Error(`The system did not open ${name}: ${failed}`)
 }
 
-/** Shows the file in its folder. Nothing is opened, so any file will do. */
+/** Shows the file or the folder in the one it is in. Nothing is opened, so any will do. */
 export async function reveal(shell: SystemShell, at: FilesLocateResult): Promise<void> {
-  await there(at.path)
+  await there(at.path, true)
   shell.showItemInFolder(at.path)
 }

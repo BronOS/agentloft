@@ -13,6 +13,9 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower-service = "0.3"
 if-addrs = "0.13"
+icu_normalizer = "2"
+# Git's ignore rules, read by the daemon itself: it never runs git (docs/design/020-files, section 7).
+ignore = "0.4"
 qrcode = { version = "0.14", default-features = false }
 socket2 = "0.6"
 base64 = "0.22"
@@ -38,6 +41,11 @@ chacha20poly1305 = "0.11.0"
 notify = "9"
 toml_edit = "0.25"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The system's own way into the Trash.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [dev-dependencies]
 proptest = "1"

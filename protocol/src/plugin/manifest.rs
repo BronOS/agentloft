@@ -145,6 +145,9 @@ pub enum ProtocolRight {
     TerminalsRead,
     #[serde(rename = "files.outside")]
     FilesOutside,
+    /// Have the person's click open a file of the project, by the person's rules.
+    #[serde(rename = "files.open")]
+    FilesOpen,
     #[serde(rename = "links.open")]
     LinksOpen,
     #[serde(rename = "transfers.offer")]
@@ -168,6 +171,7 @@ impl ProtocolRight {
             ProtocolRight::TerminalsOpen => "terminals.open",
             ProtocolRight::TerminalsRead => "terminals.read",
             ProtocolRight::FilesOutside => "files.outside",
+            ProtocolRight::FilesOpen => "files.open",
             ProtocolRight::LinksOpen => "links.open",
             ProtocolRight::TransfersOffer => "transfers.offer",
             ProtocolRight::AgentsRead => "agents.read",

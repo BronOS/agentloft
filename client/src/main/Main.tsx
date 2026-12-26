@@ -36,11 +36,12 @@ import { createActions, filesClosing, openOwn, projectWindow, type ActionDeps, t
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
-import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type Reveal } from '../plugins/notices.tsx'
+import { reveal as revealFile } from '../files/system.ts'
+import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
-import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
+import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
@@ -580,6 +581,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         if (keys) focusPage(at)
       },
     }
+    const onFile: FileEffects = async (fx, by) => {
+      const { project: at, path } = fx
+      if (fx.kind === 'openFileWith') return askDialog({ kind: 'openWith', file: { project: at, path } })
+      if (fx.kind === 'revealFile') return revealFile?.(at, path)
+      const { line, place, keep } = fx
+      await pluginWin.current.actions.openFile({ project: at, path, keep, by, ...(line === undefined ? {} : { line }), ...(place === undefined ? {} : { place }) })
+    }
     let off = () => {}
     const watch = (c: typeof session.client) => {
       off()
@@ -588,15 +596,29 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       const a = c.on('notice.show', (d) => {
         if (noticeHere(d, pluginWin.current.project?.id ?? null)) notices.show(names().get(d.plugin) ?? d.plugin, d.text, d.level)
       })
-      const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal))
+      const b = c.on('client.effect', (d) => void runEffect(d, names(), notices, reveal, onFile))
       // A view this window marked not saved is being closed: the person answers here.
       const q = c.on('view.askClose', (d) => askDialog({ kind: 'closeView', placement: d.placement, ask: d.ask }))
       const e = c.on('view.askEnded', (d) => endCloseQuestion(d.placement, d.ask))
+      const t = c.on('trash.ask', (d) => {
+        // Once: the dialog that goes says no as well.
+        let said = false
+        const answer = (yes: boolean) => {
+          if (said) return
+          said = true
+          // Refused: nobody waits for it any more, and nothing went.
+          c.call('trash.answer', { ask: d.ask, trash: yes }).catch(() => yes && notice('That question had already ended, so nothing was moved to the Trash.', { error: true }))
+        }
+        askDialog({ kind: 'trash', ask: d, answer })
+      })
+      const g = c.on('trash.askEnded', (d) => endTrashQuestion(d.ask))
       off = () => {
         a()
         b()
         q()
         e()
+        t()
+        g()
       }
     }
     watch(session.client)

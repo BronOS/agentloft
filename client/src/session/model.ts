@@ -155,6 +155,8 @@ export function apply(m: Model, c: Change): Model {
     case 'view.message':
     case 'view.askClose':
     case 'view.askEnded':
+    case 'trash.ask':
+    case 'trash.askEnded':
     case 'client.effect':
     case 'notice.show':
     case 'plugin.call':

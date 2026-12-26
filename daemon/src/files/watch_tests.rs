@@ -325,3 +325,25 @@ async fn a_link_s_target_and_a_folder_that_comes_back_are_followed() {
     assert_eq!(r.next().await, (2, None));
     assert!(start.elapsed() < AWAY);
 }
+
+/// Renamed or moved by agentloft, a file is followed under its new name, and no more under the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_moves_is_followed_where_it_went() {
+    let mut r = rig();
+    let file = r.open(1, "src/a.md");
+    r.settled().await;
+    let saving = r.w.saving(&file);
+    fs::rename(r.project.join("src/a.md"), r.project.join("other/new.md")).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let moved = FileInfo { path: "other/new.md".into(), ..file };
+    r.panes.0.lock().unwrap().insert(moved.id, moved.clone());
+    r.w.moved(&moved, &r.project);
+    drop(saving);
+    assert_eq!(r.next().await, (1, None), "its revision is another one");
+    r.quiet().await;
+    assert_eq!((r.w.followed(), r.w.folders()), (1, 1));
+    fs::write(r.project.join("src/a.md"), "somebody else's").unwrap();
+    r.settled().await;
+    fs::write(r.project.join("other/new.md"), "changed").unwrap();
+    assert_eq!(r.next().await, (1, None));
+}

@@ -1,7 +1,8 @@
 // What the window keeps of the texts its files' pages show and change (ADR 0056). A page is thrown away at any lost
 // connection and when more than six are hidden, so the typed text is the window's from the moment it is handed over. It
 // is kept per file, by its project and path, and never by its pane: a pane goes on to other files, and a text typed into
-// one must not land in the next.
+// one must not land in the next. When agentloft renames a file or moves it, its pane says so, and all that is kept of it
+// goes along.
 //
 // One text goes to the disk at a time, over the version the last one made. The disk is never written on a guess: when an
 // answer is missing, or says that the file is another, the file is read and what is there decides. A text of somebody
@@ -75,7 +76,12 @@ export function whole(text: string, was: FilesReadResult['text']): string {
   return was?.bom ? `\ufeff${lines}` : lines
 }
 
+/** A file by its path, and by its pane where there is one: the pane knows a new name first. */
+type Where = Pick<FileInfo, 'project' | 'path'> & Partial<Pick<FileInfo, 'id' | 'generation'>>
+
 interface Link {
+  /** The file its page is for (`keyOf`). */
+  key: string
   /** Later pages have higher ones. */
   n: number
   page: PageSide
@@ -87,7 +93,7 @@ interface Link {
 
 interface Doc extends Typed {
   readonly project: ProjectId
-  readonly path: string
+  path: string
   /** The number of the text the pages show: a new one each time it is replaced by another than theirs. */
   at: number
   failed: string | null
@@ -103,8 +109,12 @@ interface Doc extends Typed {
   waiting: number
   /** An earlier window's text, as long as nobody typed on in it. */
   offered: Draft | null
-  /** What the draft has; null while there is none. */
+  /** What the draft has, and under which name; null while there is none. */
   stored: Kept | null
+  /** The names its draft may be under. */
+  readonly names: Set<string>
+  /** Its pane, as last seen: the draft names it. */
+  pane: { file: number; generation: number } | null
   /** The storage did not take the last one. */
   full: boolean
   /** The draft is being written, or taken away. */
@@ -118,7 +128,7 @@ interface Doc extends Typed {
  * dropped or the pane moved on, and the window hears of that. */
 type Next = 'go' | 'stop' | 'wait'
 
-type Kept = Pick<Draft, 'text' | 'revision'>
+type Kept = Pick<Draft, 'path' | 'text' | 'revision'>
 
 export interface DocumentsDeps {
   drafts?: Drafts
@@ -135,6 +145,8 @@ export class Documents {
   readonly #listeners = new Set<() => void>()
   /** The numbers of this window's own saves on this connection. */
   readonly #mine = new Set<number>()
+  /** The panes of the model seen last, by their ids. */
+  #where = new Map<number, Pick<FileInfo, 'project' | 'path' | 'generation'>>()
   /** Texts read before their pages asked, by the file. */
   readonly #early = new Map<string, { file: number; generation: number; got: Promise<FileRead>; end(): void }>()
   #at = 0
@@ -156,7 +168,7 @@ export class Documents {
             for (const x of this.#early.values()) if (x.file === e.file) x.end()
             if (e.save !== undefined && this.#mine.has(e.save)) return
             const f = session.getView().model?.files[e.file]
-            const doc = f?.generation === e.generation ? this.#docs.get(keyOf(f)) : undefined
+            const doc = f?.generation === e.generation ? this.#docs.get(this.#key(f)) : undefined
             if (doc) void this.#look(doc)
           })
         : nothing
@@ -178,8 +190,8 @@ export class Documents {
   }
 
   /** What there is to say of a file's text; null when the window keeps none. */
-  view(f: Pick<FileInfo, 'project' | 'path'>): DocView | null {
-    const doc = this.#docs.get(keyOf(f))
+  view(f: Where): DocView | null {
+    const doc = this.#docs.get(this.#key(f))
     if (!doc) return null
     return (doc.view ??= {
       text: doc.text,
@@ -200,22 +212,25 @@ export class Documents {
   /** Saves now. `asked`: by the person's key, not because they left. In a conflict only their choice saves; a draft over
    * the version it was typed over is none to them, so their key is enough, unless the window cannot tell that it was
    * theirs (`sure`). */
-  save(f: Pick<FileInfo, 'project' | 'path'>, asked = true, sure = asked): void {
-    const doc = this.#docs.get(keyOf(f))
+  save(f: Where, asked = true, sure = asked): void {
+    this.#saveOf(this.#docs.get(this.#key(f)), asked, sure)
+  }
+
+  #saveOf(doc: Doc | undefined, asked = true, sure = asked): void {
     if (!doc) return
     if (asked) {
       doc.asked = true
       this.#changed(doc)
     }
     const c = doc.conflict
-    if (sure && c?.draft && c.disk !== 'gone' && c.disk.revision === doc.base.revision) void this.keepMine(f, c.disk)
+    if (sure && c?.draft && c.disk !== 'gone' && c.disk.revision === doc.base.revision) void this.keepMine(doc, c.disk)
     else void this.#saveNow(doc)
   }
 
   /** The person's text goes over `shown`, the version they were shown, and over no later one; 'gone' makes the file
    * again. Whether it is on the disk. */
-  async keepMine(f: Pick<FileInfo, 'project' | 'path'>, shown: Version | 'gone'): Promise<boolean> {
-    const doc = this.#docs.get(keyOf(f))
+  async keepMine(f: Where, shown: Version | 'gone'): Promise<boolean> {
+    const doc = this.#docs.get(this.#key(f))
     if (!doc?.conflict) return false
     keep(doc, shown)
     doc.offered = null
@@ -228,8 +243,8 @@ export class Documents {
   }
 
   /** The person gives their text up for the one on disk. */
-  take(f: Pick<FileInfo, 'project' | 'path'>): void {
-    const doc = this.#docs.get(keyOf(f))
+  take(f: Where): void {
+    const doc = this.#docs.get(this.#key(f))
     const disk = doc?.conflict?.disk
     if (!doc || !disk || disk === 'gone') return
     doc.failed = null
@@ -240,8 +255,8 @@ export class Documents {
   }
 
   /** The person closes the pane without saving, or goes back to it. */
-  answer(f: Pick<FileInfo, 'project' | 'path'>, close: boolean): void {
-    const doc = this.#docs.get(keyOf(f))
+  answer(f: Where, close: boolean): void {
+    const doc = this.#docs.get(this.#key(f))
     if (!doc) return
     doc.asking = false
     if (!close) return this.#changed(doc)
@@ -251,11 +266,11 @@ export class Documents {
   }
 
   /** The file is not there: whether an earlier window left a text for it, which the pane then offers. */
-  async gone(f: Pick<FileInfo, 'project' | 'path'>): Promise<void> {
-    if (this.#docs.has(keyOf(f))) return
-    const d = await this.#drafts.claim(f.project, f.path)
+  async gone(f: Where): Promise<void> {
+    if (this.#docs.has(this.#key(f))) return
+    const d = await this.#claim(f)
     if (!d) return
-    if (this.#docs.has(keyOf(f))) return this.#drafts.leave(d)
+    if (this.#docs.has(this.#key(f))) return this.#drafts.leave(d)
     const is: FilesReadResult = { size: 0, revision: d.revision, text: { utf8: true, lineEnds: d.lineEnds, bom: d.bom } }
     const doc = this.#made(f, { revision: d.revision, text: null, is })
     this.#offer(doc, d, 'gone')
@@ -264,25 +279,25 @@ export class Documents {
   // ---- for the page ------------------------------------------------------------------------------------------------
 
   /** A page of this file's opener, for as long as it lives. */
-  open(f: Pick<FileInfo, 'project' | 'path'>, writes: boolean, page: PageSide): PageEdits {
-    const key = keyOf(f)
-    const link: Link = { n: ++this.#pages, page, writes, ended: false, shut: 0 }
+  open(f: Where, writes: boolean, page: PageSide): PageEdits {
+    const key = this.#key(f)
+    const link: Link = { key, n: ++this.#pages, page, writes, ended: false, shut: 0 }
     const links = this.#links.get(key) ?? new Set()
     this.#links.set(key, links.add(link))
     return {
       edited: (text, at) => {
-        const doc = this.#docs.get(key)
+        const doc = this.#docs.get(link.key)
         // It has been given no such text: nothing it could have typed over.
         if (doc && writes && at <= doc.at) this.#edited(doc, link, text, at)
       },
-      save: (asked, sure) => writes && this.save(f, asked, sure),
+      save: (asked, sure) => writes && this.#saveOf(this.#docs.get(link.key), asked, sure),
       end: () => {
         link.ended = true
         setTimeout(() => {
-          links.delete(link)
-          if (links.size) return
-          if (this.#links.get(key) === links) this.#links.delete(key)
-          const doc = this.#docs.get(key)
+          const all = this.#links.get(link.key)
+          if (!all?.delete(link) || all.size) return
+          this.#links.delete(link.key)
+          const doc = this.#docs.get(link.key)
           if (doc) this.#letGo(doc)
         }, LINGER)
       },
@@ -291,7 +306,7 @@ export class Documents {
 
   /** Reads a file's text for the page that will ask for it, while that page loads. A change on disk meanwhile undoes it. */
   ahead(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>): void {
-    const key = keyOf(f)
+    const key = this.#key(f)
     // There is a page already, or a text of the person's: nothing will ask.
     if (this.#links.has(key) || this.#docs.has(key) || this.#early.get(key)?.generation === f.generation) return
     this.#early.get(key)?.end()
@@ -304,7 +319,7 @@ export class Documents {
       end: () => {
         clearTimeout(timer)
         stop.abort()
-        if (this.#early.get(key) === mine) this.#early.delete(key)
+        for (const [k, e] of this.#early) if (e === mine) this.#early.delete(k)
       },
     }
     const timer = setTimeout(mine.end, AHEAD)
@@ -313,10 +328,10 @@ export class Documents {
 
   /** The text read ahead, once; else read now. */
   async #first(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, signal: AbortSignal): Promise<FileRead> {
-    const early = this.#early.get(keyOf(f))
+    const early = this.#early.get(this.#key(f))
     if (early?.generation === f.generation) {
       const got = await early.got
-      const good = this.#early.get(keyOf(f)) === early && got.kind === 'text'
+      const good = this.#early.get(this.#key(f)) === early && got.kind === 'text'
       early.end()
       if (good) return got
     }
@@ -327,29 +342,29 @@ export class Documents {
    * is made of. */
   async text(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, writes: boolean, signal: AbortSignal, read: (is: FilesReadResult) => void): Promise<FileAnswer | FileRead> {
     const kept = () => {
-      const doc = this.#docs.get(keyOf(f))
+      const doc = this.#docs.get(this.#key(f))
       if (!doc || !unsaved(doc)) return null
       read(doc.base.is)
       return { text: doc.text, at: doc.at }
     }
     const had = kept()
     if (had) return had
-    const base = this.#docs.get(keyOf(f))?.base
+    const base = this.#docs.get(this.#key(f))?.base
     const got = await this.#first(f, signal)
     if (signal.aborted) return got.kind === 'text' ? { kind: 'stale' } : got
     // Typed meanwhile by a page that is on its way out.
     const now = kept()
     if (now || got.kind !== 'text') return now ?? got
     // Saved or read meanwhile: what was read here may be the older one.
-    if (this.#docs.get(keyOf(f))?.base !== base) return this.text(f, writes, signal, read)
+    if (this.#docs.get(this.#key(f))?.base !== base) return this.text(f, writes, signal, read)
     const v: Version = { revision: got.is.revision, text: got.text, is: got.is }
-    const doc = this.#docs.get(keyOf(f)) ?? this.#made(f, v)
+    const doc = this.#docs.get(this.#key(f)) ?? this.#made(f, v)
     this.#replace(doc, () => take(doc, v))
     if (writes && !got.is.readOnly) {
-      const claimed = this.#drafts.claim(f.project, f.path).then(async (d) => {
+      const claimed = this.#claim(f).then(async (d) => {
         // Typed in meanwhile, or let go: the next one that opens the file offers it.
-        if (d && (unsaved(doc) || this.#docs.get(keyOf(f)) !== doc)) await this.#drafts.leave(d)
-        else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(f.project, f.path)
+        if (d && (unsaved(doc) || this.#docs.get(this.#key(f)) !== doc)) await this.#drafts.leave(d)
+        else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(doc.project, doc.path)
         else if (d) this.#offer(doc, d, doc.base)
       })
       // A browser's storage may take seconds: the text does not wait for it.
@@ -365,10 +380,10 @@ export class Documents {
    * not, the pane asks the person. */
   closing(pane: { file: number; generation: number }): Promise<boolean> | null {
     const f = this.#session.getView().model?.files[pane.file]
-    if (!f || f.generation !== pane.generation || !this.#docs.has(keyOf(f))) return null
+    if (!f || f.generation !== pane.generation || !this.#docs.has(this.#key(f))) return null
     return (async () => {
-      await this.#handOver(keyOf(f))
-      const doc = this.#docs.get(keyOf(f))
+      await this.#handOver(this.#key(f))
+      const doc = this.#docs.get(this.#key(f))
       if (!doc) return true
       if (unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
       if (!unsaved(doc)) {
@@ -383,9 +398,9 @@ export class Documents {
 
   /** Before another opener shows the file: what its page holds is taken over, and saved where it can be. What cannot be
    * stays here and is offered over the next one, as over this one. */
-  async passing(f: Pick<FileInfo, 'project' | 'path'>): Promise<void> {
-    await this.#handOver(keyOf(f))
-    const doc = this.#docs.get(keyOf(f))
+  async passing(f: Where): Promise<void> {
+    await this.#handOver(this.#key(f))
+    const doc = this.#docs.get(this.#key(f))
     if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
   }
 
@@ -434,6 +449,8 @@ export class Documents {
       waiting: 0,
       offered: null,
       stored: null,
+      names: new Set(),
+      pane: null,
       full: false,
       drafting: null,
       told: false,
@@ -441,6 +458,67 @@ export class Documents {
     }
     this.#docs.set(keyOf(f), doc)
     return doc
+  }
+
+  /** What a window that is gone left for a file, under the name it has now or had then. */
+  #claim(f: Where): Promise<Draft | null> {
+    const at = this.#named(f)
+    return this.#drafts.claim(at, (d) => {
+      const now = d.file === undefined ? undefined : this.#where.get(d.file)
+      return now !== undefined && now.generation === d.generation && now.path !== at.path
+    })
+  }
+
+  /** The file under the name it has now. */
+  #named(f: Where): Where {
+    const now = f.id === undefined ? undefined : this.#where.get(f.id)
+    return now && now.generation === f.generation ? { ...f, path: now.path } : f
+  }
+
+  #key(f: Where): string {
+    return keyOf(this.#named(f))
+  }
+
+  /** The panes as they are now. One that shows the same file under another name takes along what is kept of it. */
+  #follow(model: { files: Record<number, FileInfo> }): void {
+    const files = Object.values(model.files)
+    const moved = files.flatMap((f) => {
+      const was = this.#where.get(f.id)
+      return was && was.generation === f.generation && was.project === f.project && was.path !== f.path ? [{ from: keyOf(was), was: was.path, f }] : []
+    })
+    this.#where = new Map(files.map((f) => [f.id, { project: f.project, path: f.path, generation: f.generation }]))
+    // All are taken out first: two may have changed names.
+    const taken = moved.map(({ from, was, f }) => {
+      const it = { was, f, doc: this.#docs.get(from), links: this.#links.get(from) }
+      this.#early.get(from)?.end()
+      this.#docs.delete(from)
+      this.#links.delete(from)
+      return it
+    })
+    for (const { was, f, doc, links } of taken) {
+      const to = keyOf(f)
+      // What a window that is gone left goes along too: the pane may be closed before anybody opens the file.
+      void this.#drafts.follow({ project: f.project, was, path: f.path, file: f.id, generation: f.generation })
+      this.#early.get(to)?.end()
+      if (links) {
+        for (const l of links) l.key = to
+        this.#links.set(to, new Set([...(this.#links.get(to) ?? []), ...links]))
+      }
+      if (!doc) continue
+      const there = this.#docs.get(to)
+      if (there) this.#aside(there)
+      doc.path = f.path
+      if (doc.names.size) doc.names.add(f.path)
+      this.#docs.set(to, doc)
+      this.#changed(doc)
+    }
+  }
+
+  /** A text of a file that had the name before, and has no pane: the next window that opens the file offers it. */
+  #aside(doc: Doc): void {
+    clearTimeout(doc.timer)
+    const { revision, is } = doc.base
+    if (unsaved(doc)) void this.#drafts.leave({ project: doc.project, path: doc.path, text: doc.text, revision, lineEnds: is.text?.lineEnds ?? 'lf', bom: is.text?.bom ?? false, time: Date.now() })
   }
 
   /** Something of it has changed: the panes say so, and its draft follows. */
@@ -505,7 +583,8 @@ export class Documents {
     offered(doc, d, disk)
     doc.at = ++this.#at
     doc.offered = d
-    doc.stored = { text: d.text, revision: d.revision }
+    doc.names.add(doc.path)
+    doc.stored = { path: doc.path, text: d.text, revision: d.revision }
     this.#push(doc)
     this.#changed(doc)
   }
@@ -557,21 +636,35 @@ export class Documents {
       await Promise.resolve()
       let tried: Kept | null = null
       for (;;) {
-        const { text, base } = doc
+        const { path, text, base } = doc
+        /** Those under the names the file had go once one is there under its own, or none is needed. */
+        const older = async () => {
+          for (const was of doc.names) {
+            if (was === path) continue
+            doc.names.delete(was)
+            // oxlint-disable-next-line no-await-in-loop -- the storage does one thing at a time
+            if (!this.#docs.has(keyOf({ project: doc.project, path: was }))) await this.#drafts.remove(doc.project, was)
+          }
+        }
         if (!unsaved(doc)) {
           if (!doc.stored && !doc.full && !tried) break
           tried = doc.stored = null
           doc.full = false
-          await this.#drafts.remove(doc.project, doc.path)
+          await this.#drafts.remove(doc.project, path)
+          await older()
           continue
         }
         const { revision } = base
-        const is = (k: Kept | null) => k?.text === text && k.revision === revision
+        const is = (k: Kept | null) => k?.path === path && k.text === text && k.revision === revision
         if (is(doc.stored) || is(tried)) break
-        tried = { text, revision }
+        tried = { path, text, revision }
+        doc.names.add(path)
         const of = base.is.text
-        const kept = await this.#drafts.put({ project: doc.project, path: doc.path, text, revision, lineEnds: of?.lineEnds ?? 'lf', bom: of?.bom ?? false, time: Date.now() })
+        const f = this.#pane(doc)
+        if (f) doc.pane = { file: f.id, generation: f.generation }
+        const kept = await this.#drafts.put({ project: doc.project, path, ...doc.pane, text, revision, lineEnds: of?.lineEnds ?? 'lf', bom: of?.bom ?? false, time: Date.now() })
         if (kept) doc.stored = tried
+        if (kept) await older()
         if (doc.full === !kept) continue
         doc.full = !kept
         this.#changed(doc)
@@ -630,6 +723,7 @@ export class Documents {
   #panes(one?: Doc): void {
     const model = this.#session.getView().model
     if (!model || (!one && this.#model === model)) return
+    if (this.#model !== model) this.#follow(model)
     this.#model = model
     for (const doc of one ? [one] : this.#docs.values()) {
       if (!unsaved(doc) || this.#pane(doc)) continue

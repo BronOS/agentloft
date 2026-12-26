@@ -16,6 +16,7 @@ use crate::ports::{Fanout, FilePanes, SaveTemps};
 use crate::router::ConnectionId;
 
 pub mod read;
+pub mod replaced;
 pub mod tokens;
 pub mod write;
 
@@ -31,6 +32,7 @@ pub struct Transfers {
     reads: Tokens<Reading>,
     writes: Tokens<Writing>,
     saves: AtomicU32,
+    pub replaced: replaced::Replaced,
 }
 
 impl Transfers {
@@ -42,7 +44,16 @@ impl Transfers {
     ) -> Transfers {
         let watching = Watching::new(fence.clone(), panes.clone(), fanout);
         let saves = AtomicU32::new(1);
-        Transfers { fence, panes, temps, watching, reads: Tokens::default(), writes: Tokens::default(), saves }
+        Transfers {
+            fence,
+            panes,
+            temps,
+            watching,
+            reads: Tokens::default(),
+            writes: Tokens::default(),
+            saves,
+            replaced: Default::default(),
+        }
     }
 
     /// A token for `reading`, for the caller on `connection`.
@@ -60,16 +71,17 @@ impl Transfers {
         self.saves.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Whether the holder may still use the file, and the pane still shows it: one that moved on takes its tokens with it.
-    fn stands(&self, outbox: &Outbox, file: FileId, generation: u32) -> bool {
-        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation);
+    /// Whether the holder may still use the file, and the pane still shows it, under this name: one that moved on takes its
+    /// tokens with it.
+    fn stands(&self, outbox: &Outbox, file: FileId, generation: u32, path: &str) -> bool {
+        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation && f.path == path);
         shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
     }
 
     /// Spends a token for reading brought from `place`.
     pub fn take(&self, token: &str, place: Place) -> Option<Held<Reading>> {
         let held = self.reads.take(token, place, Instant::now())?;
-        self.stands(&held.outbox, held.of.file, held.of.generation).then_some(held)
+        self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path).then_some(held)
     }
 
     /// Spends a token for writing brought from `place`.
@@ -79,14 +91,22 @@ impl Transfers {
     }
 
     fn still(&self, held: &Held<Writing>) -> bool {
-        let FileInfo { id, generation, .. } = held.of.file;
-        self.stands(&held.outbox, id, generation)
+        let FileInfo { id, generation, path, .. } = &held.of.file;
+        self.stands(&held.outbox, *id, *generation, path)
     }
 
     /// Saves the text that came for a token. `None`: it took so long that the token is good for nothing any more.
     /// Blocking.
     pub fn write(&self, held: &Held<Writing>, text: &str) -> Option<Result<FileSaved, WireError>> {
-        self.still(held).then(|| held.of.write(&*self.fence, &*self.temps, &self.watching, text))
+        self.still(held).then(|| {
+            let path = held.of.folder.join(&held.of.file.path);
+            let before = replaced::id_at(&path);
+            let done = held.of.write(&*self.fence, &*self.temps, &self.watching, text);
+            if let (Ok(_), Some(before), Some(after)) = (&done, before, replaced::id_at(&path)) {
+                self.replaced.saved(before, after);
+            }
+            done
+        })
     }
 
     /// Removes what the saves of an earlier run left. Called once, before the first save; it works on its own.

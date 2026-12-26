@@ -20,7 +20,9 @@ at compile time, so a client always matches its daemon.
   `system.ts` the system's app and Reveal, in the desktop app on this computer alone. What a person types is the window's, not the page's:
   `documents.ts` keeps it per file and saves it (`saving.ts`), by the rules of `typed.ts` (what is known of a text and of
   its file, and when there is a conflict; `documents.property.test.ts` tries them in random orders, `FILES_RUNS` and
-  `FILES_SEED` say how many and from which), `drafts.ts` keeps what is not saved in IndexedDB, `Unsaved.tsx` and `Compare.tsx` show the choice. All of it is a chunk of its own; `held.ts` is its door for
+  `FILES_SEED` say how many and from which), `drafts.ts` keeps what is not saved in IndexedDB, also when the file gets
+  another name, `Unsaved.tsx` and `Compare.tsx` show the choice. `Trash.tsx` is the question before a plugin's
+  `ctx.files.trash`. All of it is a chunk of its own; `held.ts` is its door for
   the main one.
 - `src/main/` is the main window. A panel shows up to three things at once, each from its icon on the panel's strip (ADR
   0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's

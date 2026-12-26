@@ -96,6 +96,10 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.files.read" | "host.files.list" | "host.files.stat" | "host.files.watch" | "host.files.remove" => {
             json!({"root": root, "path": "x"})
         }
+        "host.files.search" => json!({"root": root, "words": "x"}),
+        "host.files.makeFolder" => json!({"root": root, "path": "x"}),
+        "host.files.trash" => json!({"root": root, "path": "x", "client": 1}),
+        "host.files.open" | "host.files.openWith" | "host.files.reveal" => json!({"path": "x", "client": 1}),
         "host.files.write" => json!({"root": root, "path": "x", "bytes": ""}),
         "host.files.rename" => json!({"root": root, "from": "x", "to": "y"}),
         "host.files.readOutside" => json!({"path": "/x"}),

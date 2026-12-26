@@ -38,6 +38,8 @@ export interface Init extends Omit<HostSize, 'kind'> {
   blob: string
   /** The file it was opened for, in a file's pane: its name alone, never where it is. */
   file?: { name: string; line?: number; readOnly: boolean }
+  /** What showing a file in the system's file manager is called; absent where this window cannot. */
+  reveal?: string
 }
 
 /** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */

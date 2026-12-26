@@ -166,3 +166,8 @@ body { margin: 0; overflow: hidden; }
 .al-menu.al-context[popover] { position-area: none; }
 /* A tab's title being renamed in place: the input takes the label's room. */
 .title-edit { flex: 1; min-width: 80px; height: 22px; padding: 0 6px; font: inherit; color: var(--al-fg); }
+
+/* The question before the Trash. */
+.trash { display: grid; gap: 8px; }
+.trash p { margin: 0; }
+.trash .at { font: 12px var(--al-font-mono); overflow-wrap: anywhere; }

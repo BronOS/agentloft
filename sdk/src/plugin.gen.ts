@@ -289,7 +289,7 @@ also?: Array<string>, };
 
 export type Access = "read" | "write";
 
-export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
+export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "files.open" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
 
 export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, 
 /**
@@ -1124,7 +1124,11 @@ ifRevision?: string | null,
  */
 private?: boolean, };
 
-export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, };
+export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, 
+/**
+ * Say of each entry whether git ignores it.
+ */
+ignored?: boolean, };
 
 export type FileKind = "file" | "dir" | "link" | "other";
 
@@ -1136,7 +1140,11 @@ mtime: string,
 /**
  * It is a link that stays inside the grant (`kind` is its target's).
  */
-link?: boolean, };
+link?: boolean, 
+/**
+ * Git's ignore files leave it out, when that was asked for.
+ */
+ignored?: boolean, };
 
 export type HostFilesListResult = { entries: Array<FileEntry>, next?: string, 
 /**
@@ -1155,6 +1163,68 @@ export type HostFilesStatResult = {
 stat: FileStat | null, };
 
 export type HostFilesRenameParams = { root: FileRoot, from: string, to: string, };
+
+export type HostFilesSearchParams = { root: FileRoot, 
+/**
+ * Split at white space; a file is found when its path has every word, in any case.
+ */
+words: string, 
+/**
+ * At most 200, which it is without one.
+ */
+limit?: number, 
+/**
+ * Look in what git ignores too.
+ */
+ignored?: boolean, };
+
+export type FoundFile = { path: string, 
+/**
+ * `link`: any link; none is followed.
+ */
+kind: FileKind, ignored?: boolean, };
+
+export type HostFilesSearchResult = { 
+/**
+ * The best ones first: a name that has the words before a folder that has them, then the shorter path.
+ */
+files: Array<FoundFile>, 
+/**
+ * There are more than these, or not everything was looked at.
+ */
+more: boolean, };
+
+export type HostFilesTrashParams = { root: FileRoot, path: string, 
+/**
+ * The window of the owner's click behind the call: it asks the person.
+ */
+client: number, };
+
+export type HostFilesTrashResult = { 
+/**
+ * False: the person said no.
+ */
+trashed: boolean, };
+
+export type HostFilesShowParams = { project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
+
+export type HostFilesOpenParams = { 
+/**
+ * From 1.
+ */
+line?: number, place?: FilePlace, 
+/**
+ * It stays when the next file is looked at.
+ */
+keep?: boolean, project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
 
 export type HostFilesReadOutsideParams = { 
 /**
@@ -1337,6 +1407,18 @@ export type HostMethods = {
   "host.files.remove": { params: HostFilesPathParams; result: Empty };
   /** Rename within one granted folder; never overwrites. */
   "host.files.rename": { params: HostFilesRenameParams; result: Empty };
+  /** Find files under a granted folder by the words in their paths; `.git` never. */
+  "host.files.search": { params: HostFilesSearchParams; result: HostFilesSearchResult };
+  /** Make a folder (its parents too); never one that is there. */
+  "host.files.makeFolder": { params: HostFilesPathParams; result: Empty };
+  /** Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. */
+  "host.files.trash": { params: HostFilesTrashParams; result: HostFilesTrashResult };
+  /** Open a file by the person's rules, in one window: one file for one click there. */
+  "host.files.open": { params: HostFilesOpenParams; result: Empty };
+  /** Ask the person what opens a file, in one window, after a click there. */
+  "host.files.openWith": { params: HostFilesShowParams; result: Empty };
+  /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. */
+  "host.files.reveal": { params: HostFilesShowParams; result: Empty };
   /** Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). */
   "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
   /** GET a public address through the daemon (16 MiB, 30 s). */

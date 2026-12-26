@@ -664,6 +664,33 @@ export interface ListOptions extends FileOptions {
   readonly after?: string
   /** At most 1,000. */
   readonly limit?: number
+  /** Say of each entry whether git ignores it (`FileEntry.ignored`). */
+  readonly ignored?: boolean
+}
+
+export interface SearchOptions extends FileOptions {
+  /** At most 200, which it is without one. */
+  readonly limit?: number
+  /** Look in what git ignores too. `.git` is never looked in. */
+  readonly ignored?: boolean
+}
+
+export interface TrashOptions extends FileOptions, ClientOptions {}
+
+export interface ShowFileOptions extends ProjectOptions, ClientOptions {}
+
+/**
+ * Where a file opens, if not where its opener or the person's choice says.
+ * @open
+ */
+export type OpenPlace = 'tab' | 'overlay'
+
+export interface OpenFileOptions extends ShowFileOptions {
+  /** From 1. */
+  readonly line?: number
+  readonly place?: OpenPlace
+  /** Its tab stays when the next file is looked at, as after a double click. */
+  readonly keep?: boolean
 }
 
 export interface FileRead {
@@ -689,6 +716,23 @@ export interface FileEntry {
   readonly mtime: string
   /** A link that stays inside the folder. */
   readonly link?: boolean
+  /** Git leaves it out; only in a list asked for it. A file git tracks all the same counts too. */
+  readonly ignored?: boolean
+}
+
+export interface FoundFile {
+  /** Relative to the folder searched. */
+  readonly path: string
+  /** `link`: links are named and not followed. */
+  readonly kind: FileKind
+  readonly ignored?: boolean
+}
+
+export interface FilesFound {
+  /** The best ones first: the words in the name before the words in a folder's, then the shorter path. */
+  readonly files: readonly FoundFile[]
+  /** There are more than these, or the time was up before everything was looked at. */
+  readonly more: boolean
 }
 
 export interface FileStat {
@@ -742,7 +786,40 @@ export interface Files {
   /** One folder's entries, then each change. At most 128 folders watched. */
   watch(path: string, handler: (event: FileEvent) => void, options?: FileOptions): Promise<Registration>
   remove(path: string, options?: FileOptions): Promise<void>
+  /**
+   * Also moves. Never over a file, and refused (`tabOpen`) when a tab has a file of the new name open. The tabs of what
+   * moves go along, with what is typed in them.
+   */
   rename(from: string, to: string, options?: FileOptions): Promise<void>
+  /** Makes a folder, and those above it that are missing. Refused (`exists`) when something has the name. */
+  makeFolder(path: string, options?: FileOptions): Promise<void>
+  /**
+   * Files whose path has every word, in any case; words are split at white space. Give it a `signal` and abort it when the
+   * person types on: the search ends there. At most 2 at once.
+   */
+  search(words: string, options?: SearchOptions): Promise<FilesFound>
+  /**
+   * Moves a file or a folder to the Trash. Only for a click of the person's: agentloft asks them first, in its own dialog,
+   * and the answer is `false` when they said no. It waits for them for up to 5 min, longer than a page's `request` does:
+   * have the page post a message, and learn from the watch that the file is gone. Refused with `noTrash` where the disk has
+   * none; nothing is ever deleted instead.
+   */
+  trash(path: string, options?: TrashOptions): Promise<boolean>
+  /**
+   * Opens a file of the project in the window of the person's click, with what they chose for it: one file for one click,
+   * and without a click the window asks them. It resolves when the window has been told; what came of it is the person's.
+   * Your own view gets a file only when your right to the project's files covers it, and a command of the person's or the
+   * system's app starts only with the right `terminals.open`; else the next opener takes it. Needs `files.open`, as do
+   * `openWith` and `reveal`.
+   */
+  open(path: string, options?: OpenFileOptions): Promise<void>
+  /** Shows agentloft's "Open with…" for a file of the project. */
+  openWith(path: string, options?: ShowFileOptions): Promise<void>
+  /**
+   * Shows a file or a folder of the project in the system's file manager. Refused (`noClient`) where the window is not the
+   * desktop app on the daemon's own computer: a page knows by `view.reveal`.
+   */
+  reveal(path: string, options?: ShowFileOptions): Promise<void>
   /** Reads a file outside the grants under core's one rule for that, read-only, 16 MiB. Needs `files.outside`. */
   readOutside(path: string, options?: ReadOutsideOptions): Promise<FileRead>
 }

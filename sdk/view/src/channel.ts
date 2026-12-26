@@ -104,6 +104,8 @@ interface Init {
   readonly blob: string
   /** The file of a view with the host `file`. */
   readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean }
+  /** What showing a file in the system's file manager is called; absent where the window cannot. */
+  readonly reveal?: string
 }
 
 interface Keys {
@@ -531,6 +533,9 @@ export function createView(env: Env): View {
     },
     get backend() {
       return backend
+    },
+    get reveal() {
+      return need(init ?? undefined, 'reveal').reveal
     },
     get file() {
       return need(init ?? undefined, 'file').file === undefined ? undefined : side.file

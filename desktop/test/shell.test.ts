@@ -84,12 +84,15 @@ test('nothing but a plain file by its own name: no link, folder, app bundle or p
   symlinkSync(join(w.dir, 'real'), join(w.dir, 'way'))
   execFileSync('mkfifo', [join(w.dir, 'pipe.txt')])
   for (const name of ['Some.app', 'real', 'link.txt', 'app.txt', 'way/b.txt', 'pipe.txt', 'gone.txt']) {
-    for (const go of [() => openInSystem(w.shell, at(join(w.dir, name)), true), () => reveal(w.shell, at(join(w.dir, name)))]) {
-      await assert.rejects(go, /not a file, or it is a link|no such file/, name)
-    }
+    await assert.rejects(openInSystem(w.shell, at(join(w.dir, name)), true), /not a file, or it is a link|no such file/, name)
+    // A folder is shown in the one it is in, and not gone into.
+    if (name === 'Some.app' || name === 'real') continue
+    await assert.rejects(reveal(w.shell, at(join(w.dir, name))), /not a file, or it is a link|no such file/, name)
   }
   await assert.rejects(openInSystem(w.shell, at('a.txt'), true), /that is no path/)
   assert.deepEqual(w.did, [])
+  await reveal(w.shell, at(join(w.dir, 'real')))
+  assert.deepEqual(w.did.splice(0), [`reveal ${join(w.dir, 'real')}`])
   // A second name of the same file is a name like the first.
   linkSync(file, join(w.dir, 'second.txt'))
   await openInSystem(w.shell, at(join(w.dir, 'second.txt')), true)
@@ -103,9 +106,9 @@ test('what the system could not do is said', async (t) => {
 test('main opens only what its own daemon says is there, on a click, in a window on it', () => {
   const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8')
   const located = /async function located\([^]*?\n}\n/.exec(main)?.[0] ?? ''
-  assert.match(located, /if \(remoteOf\(e\)\) throw[^]*byHand\(e, active\)[^]*main\.client\.call\('files\.locate', \{ project, path \}\)/)
+  assert.match(located, /if \(remoteOf\(e\)\) throw[^]*byHand\(e, active\)[^]*main\.client\.call\('files\.locate', \{ project, path, \.\.\.\(folder \? \{ folder \} : \{\}\) \}\)/)
   for (const verb of ['openInSystem', 'reveal']) {
-    assert.match(main, new RegExp(`${verb}\\(electron\\.shell, await located\\(e, project, path, active\\)`))
+    assert.match(main, new RegExp(`${verb}\\(electron\\.shell, await located\\(e, project, path, active${verb === 'reveal' ? ', true' : ''}\\)`))
   }
   assert.equal(main.match(/\.openPath|showItemInFolder/g), null, 'nowhere else')
   const far = readFileSync(new URL('../src/preload/remote.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/preload/shared.ts', import.meta.url), 'utf8')

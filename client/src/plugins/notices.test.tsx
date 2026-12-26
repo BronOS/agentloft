@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EffectDeps } from './effects.ts'
-import { NOTICE_MS, noticeHere, PluginNoticeList, PluginNotices, runEffect, type Reveal } from './notices.tsx'
+import { NOTICE_MS, noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from './notices.tsx'
 
 afterEach(() => {
   cleanup()
@@ -11,6 +11,8 @@ beforeEach(() => void vi.useFakeTimers())
 
 const NAMES = new Map([['dev.x.review', 'Reviewer']])
 
+const NO_FILES = async () => {}
+
 function deps() {
   const done: string[] = []
   const d: EffectDeps = {
@@ -19,6 +21,8 @@ function deps() {
   }
   return { d, done }
 }
+
+const fail: FileEffects = () => Promise.reject(new Error('there is no such file'))
 
 describe('a plugin’s notices', () => {
   it('one for a project shows only in that project’s windows; one for none, in every window', { timeout: 2000 }, () => {
@@ -66,7 +70,7 @@ describe('a backend’s effects in this client', () => {
   it('right after the person’s press, a link opens at once', async () => {
     const { d, done } = deps()
     const n = new PluginNotices()
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/pr/1' }, click: true }, NAMES, n, NO_REVEAL, d)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/pr/1' }, click: true }, NAMES, n, NO_REVEAL, NO_FILES, d)
     expect(done).toEqual(['open https://example.com/pr/1'])
     expect(n.get()).toEqual([])
   })
@@ -76,7 +80,7 @@ describe('a backend’s effects in this client', () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
     let ran: Promise<void> = Promise.resolve()
-    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/pr/1' }, click: false }, NAMES, n, NO_REVEAL, d)))
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/pr/1' }, click: false }, NAMES, n, NO_REVEAL, NO_FILES, d)))
     expect(screen.getByText(/Reviewer wants to open/).textContent).toBe('Reviewer wants to open example.com')
     expect(done).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
@@ -90,7 +94,7 @@ describe('a backend’s effects in this client', () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
     let ran: Promise<void> = Promise.resolve()
-    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'copy', text: 'abc123' }, click: false }, NAMES, n, NO_REVEAL, d)))
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'copy', text: 'abc123' }, click: false }, NAMES, n, NO_REVEAL, NO_FILES, d)))
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     await act(async () => ran)
     expect(done).toEqual(['copy abc123'])
@@ -99,8 +103,8 @@ describe('a backend’s effects in this client', () => {
   it('only web and mail links: anything else is never asked about', async () => {
     const { d, done } = deps()
     const n = new PluginNotices()
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'file:///etc/passwd' }, click: true }, NAMES, n, NO_REVEAL, d)
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'javascript:alert(1)' }, click: false }, NAMES, n, NO_REVEAL, d)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'file:///etc/passwd' }, click: true }, NAMES, n, NO_REVEAL, NO_FILES, d)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'open', url: 'javascript:alert(1)' }, click: false }, NAMES, n, NO_REVEAL, NO_FILES, d)
     expect(done).toEqual([])
     expect(n.get()).toEqual([])
   })
@@ -116,9 +120,38 @@ describe('a backend’s effects in this client', () => {
   it('reveal shows a terminal or a view of this window; focus also gives the view the keys', async () => {
     const shown: string[] = []
     const reveal: Reveal = { name: (t) => ('terminal' in t ? 'server' : 'Review'), show: (t, keys) => void shown.push(`${JSON.stringify(t)} ${keys}`) }
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { terminal: 7 } }, click: true }, NAMES, new PluginNotices(), reveal)
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'focus', placement: 6 }, click: true }, NAMES, new PluginNotices(), reveal)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { terminal: 7 } }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'focus', placement: 6 }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
     expect(shown).toEqual(['{"terminal":7} false', '{"placement":6} true'])
+  })
+
+  it('a file opens at once after a click, and only once the person says so without one', async () => {
+    const did: string[] = []
+    const files: FileEffects = async (fx, by) => void did.push(`${by} ${fx.kind} ${fx.path}`)
+    const n = new PluginNotices()
+    render(<PluginNoticeList notices={n} />)
+    const open = { kind: 'openFile', project: 'p1', path: 'src/a\u202E.md', keep: false } as const
+    await runEffect({ plugin: 'dev.x.review', effect: { ...open, path: 'a.md' }, click: true }, NAMES, n, NO_REVEAL, files)
+    expect(did.splice(0)).toEqual(['dev.x.review openFile a.md'])
+    let ran: Promise<void> = Promise.resolve()
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: open, click: false }, NAMES, n, NO_REVEAL, files)))
+    expect(screen.getByText('Reviewer wants to open a file')).toBeTruthy()
+    expect(screen.getByText('src/a.md')).toBeTruthy()
+    expect(did).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    await act(async () => ran)
+    expect(did).toHaveLength(1)
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { ...open, kind: 'openFileWith' }, click: false }, NAMES, n, NO_REVEAL, files)))
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    await act(async () => ran)
+    expect(did).toHaveLength(1)
+  })
+
+  it('says why a file did not open, since the plugin does not hear', async () => {
+    const n = new PluginNotices()
+    render(<PluginNoticeList notices={n} />)
+    await act(async () => runEffect({ plugin: 'dev.x.review', effect: { kind: 'openFile', project: 'p1', path: 'a.md', keep: false }, click: true }, NAMES, n, NO_REVEAL, fail))
+    expect(screen.getByText('Reviewer: there is no such file')).toBeTruthy()
   })
 
   it('without a click a reveal asks first; one not this window’s to show is dropped', async () => {
@@ -126,10 +159,10 @@ describe('a backend’s effects in this client', () => {
     const reveal: Reveal = { name: (t) => ('placement' in t && t.placement === 6 ? 'Review' : null), show: (t) => void shown.push(JSON.stringify(t)) }
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
-    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 9 } }, click: false }, NAMES, n, reveal)
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 9 } }, click: false }, NAMES, n, reveal, NO_FILES)
     expect(n.get()).toEqual([])
     let ran: Promise<void> = Promise.resolve()
-    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 6 } }, click: false }, NAMES, n, reveal)))
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 6 } }, click: false }, NAMES, n, reveal, NO_FILES)))
     expect(screen.getByText('Reviewer wants to show Review')).toBeTruthy()
     expect(shown).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Show' }))

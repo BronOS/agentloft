@@ -48,7 +48,10 @@ let given: HTMLElement | null = null
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
   given = frame
-  frame.focus()
+  // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
+  // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
+  if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
+  if (frame.ownerDocument.activeElement !== frame) frame.focus()
 }
 
 export interface GuardOptions {

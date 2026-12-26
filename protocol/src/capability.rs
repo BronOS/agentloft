@@ -89,6 +89,9 @@ pub enum Capability {
     FilesWrite,
     /// A plugin's backend reading a file outside its folders, under core's outside-file rule.
     FilesOutside,
+    /// A plugin's backend having a file of a project opened, or shown in the file manager, by the owner's click; never for
+    /// a guest's cause.
+    HostFilesOpen,
     /// A plugin's backend fetching any public address through the daemon.
     NetPublic,
     /// A plugin's backend signing the person in at a provider; never for a guest's cause.
@@ -122,7 +125,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 53] = [
+    pub const ALL: [Capability; 54] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -162,6 +165,7 @@ impl Capability {
         Capability::FilesRead,
         Capability::FilesWrite,
         Capability::FilesOutside,
+        Capability::HostFilesOpen,
         Capability::NetPublic,
         Capability::OAuthSignIn,
         Capability::Notify,
@@ -220,6 +224,7 @@ impl Capability {
             Capability::FilesRead => "files.read",
             Capability::FilesWrite => "files.write",
             Capability::FilesOutside => "files.outside",
+            Capability::HostFilesOpen => "host.files.open",
             Capability::NetPublic => "net.public",
             Capability::OAuthSignIn => "oauth.signIn",
             Capability::Notify => "notify",

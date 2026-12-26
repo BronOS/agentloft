@@ -443,6 +443,41 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.links.open')[0]!.params, { url: 'https://example.com/', client: 7 })
   })
 
+  it('files: the calls for a click name its window, and trash waits for a person', T, async () => {
+    const { rpc, ctx } = setup()
+    await rejectsWith(ctx.files.open('a.md'), 'badParams') // no window outside a click
+    await rejectsWith(ctx.files.trash('a.md'), 'badParams')
+    rpc.answer('host.files.trash', { trashed: false })
+    ctx.actions.on('go', async () => {
+      await ctx.files.open('src/a.md', { line: 3, keep: true, place: 'overlay' })
+      await ctx.files.openWith('src/a.md')
+      await ctx.files.reveal('src')
+      assert.equal(await ctx.files.trash('src', { timeoutMs: 5 * 60_000 }), false)
+    })
+    await rpc.invoke('action', { action: 'go', target: { project: 'p1' } }, OWNER).reply
+    const here = { client: 7, project: 'p1' }
+    assert.deepEqual(rpc.of('host.files.open')[0]!.params, { ...here, path: 'src/a.md', line: 3, keep: true, place: 'overlay' })
+    assert.deepEqual(rpc.of('host.files.openWith')[0]!.params, { ...here, path: 'src/a.md' })
+    assert.deepEqual(rpc.of('host.files.reveal')[0]!.params, { ...here, path: 'src' })
+    const root = { kind: 'project', project: 'p1' }
+    assert.deepEqual(rpc.of('host.files.trash')[0]!.params, { root, path: 'src', client: 7 })
+    assert.equal(rpc.of('host.files.trash')[0]!.timeoutMs, 300_000)
+  })
+
+  it('files: search, a new folder, and what git ignores', T, async () => {
+    const { rpc, ctx } = setup()
+    const root = { kind: 'project', project: 'p1' }
+    const found = { files: [{ path: 'src/a.md', kind: 'file' }], more: true }
+    rpc.answer('host.files.search', found)
+    assert.deepEqual(await ctx.files.search('a src', { ignored: true, limit: 20 }), found)
+    assert.deepEqual(rpc.of('host.files.search')[0]!.params, { root, words: 'a src', limit: 20, ignored: true })
+    await ctx.files.makeFolder('new')
+    assert.deepEqual(rpc.of('host.files.makeFolder')[0]!.params, { root, path: 'new' })
+    rpc.answer('host.files.list', { entries: [] })
+    await ctx.files.list('', { ignored: true })
+    assert.equal(rpc.of('host.files.list')[0]!.params['ignored'], true)
+  })
+
   it('a piped stdin is a stream the host opens and names in the spawn', T, async () => {
     const { rpc, ctx } = setup()
     rpc.answer('host.processes.spawn', (p: Record<string, unknown>) => ({ child: 4, stdout: 1, stderr: 2, sub: rpc.sub(), got: p['stdin'] }))

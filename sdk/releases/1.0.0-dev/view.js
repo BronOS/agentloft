@@ -615,6 +615,9 @@ function createView(env) {
     get backend() {
       return backend;
     },
+    get reveal() {
+      return need(init ?? void 0, "reveal").reveal;
+    },
     get file() {
       return need(init ?? void 0, "file").file === void 0 ? void 0 : side.file;
     },

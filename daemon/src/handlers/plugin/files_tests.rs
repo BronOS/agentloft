@@ -16,7 +16,9 @@ use super::*;
 use crate::access::Rights;
 use crate::outbox::{Limits, Outbox};
 use crate::plugins::fake::{NotBuilt, RecordingHosts};
-use crate::plugins::ports::{ByteSink, ByteSource, Granted, HoldGuard, HoldKind, Hosts, Registry, Streams, Subs};
+use crate::plugins::ports::{
+    ByteSink, ByteSource, Effects as _, Granted, HoldGuard, HoldKind, Hosts, Registry, Streams, Subs,
+};
 use crate::router::{Answer, Ask, Caller, ConnectionId};
 
 #[test]
@@ -408,6 +410,246 @@ async fn a_setting_without_a_grant_is_no_root() {
     let other_project =
         r.call("host.files.read", json!({"root": {"kind": "project", "project": "p2"}, "path": "x"})).await;
     assert_eq!(code(other_project).0, ErrorCode::Refused, "a project it is not on in");
+}
+
+/// A window of the owner's, reached by the effects and the question about the Trash, and a call it caused.
+struct Window {
+    r: Rig,
+    /// Where its Trash is.
+    bin: tempfile::TempDir,
+    outbox: Outbox,
+    effects: Arc<crate::plugins::effects::Limiter>,
+    clock: Arc<crate::ports::fake::FixedClock>,
+}
+
+const CAUSE: Option<u32> = Some(41);
+
+fn window(also: &[ProtocolRight]) -> Window {
+    use crate::plugins::{effects::Limiter, trash};
+    let fanout = Arc::new(crate::ports::fake::RecordingFanout::default());
+    let clock = Arc::new(crate::ports::fake::FixedClock(Mutex::new(crate::ports::Time(1_000_000))));
+    let effects = Arc::new(Limiter::new(fanout.clone(), clock.clone()));
+    let mut rights = rights();
+    rights.protocol.insert(ProtocolRight::FilesOpen);
+    rights.protocol.extend(also.iter().copied());
+    let bin = tempfile::tempdir().unwrap();
+    let home = bin.path().canonicalize().unwrap();
+    let (f, e) = (fanout.clone(), effects.clone());
+    let r = rig_full(Default::default(), rights, move |hub| {
+        hub.effects = e;
+        hub.trash = trash::Trash::new(trash::Bin::Desktop(home), f);
+    });
+    let who = crate::state::owner();
+    let outbox = Outbox::new(who.clone(), r.state.clone(), Limits::default());
+    fanout.add_connection(ConnectionId(1), who, outbox.clone());
+    let owner = CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(1),
+        project: Some(ProjectId("p1".into())),
+        chain: vec![],
+        guest: None,
+    };
+    r.hosts.inner.pend(r.key(), CallId(41), owner);
+    Window { r, bin, outbox, effects, clock }
+}
+
+impl Window {
+    fn click(&self) {
+        self.effects.gesture(ConnectionId(1), &PluginId("a".into()));
+    }
+
+    /// What it was sent about `topic`, oldest first.
+    fn heard(&self, topic: &str) -> Vec<Value> {
+        let all = self.outbox.queued_text().into_iter().map(|t| serde_json::from_str::<Value>(&t).unwrap());
+        all.filter(|m| m["topic"] == topic).map(|m| m["data"].clone()).collect()
+    }
+
+    fn trash<'a>(&'a self, path: &str) -> impl Future<Output = Result<Value, WireError>> + 'a {
+        let params = json!({"root": project(), "path": path, "client": 1});
+        async move { self.r.call_for("host.files.trash", params, CAUSE).await }
+    }
+
+    /// Waits for the `n`th question and answers it.
+    async fn answer(&self, n: usize, yes: bool) -> Value {
+        for _ in 0..500 {
+            if let Some(asked) = self.heard("trash.ask").get(n - 1).cloned() {
+                let ask = u32::try_from(asked["ask"].as_u64().unwrap()).unwrap();
+                self.r.state.plugins.trash.asks.answer(ConnectionId(1), ask, yes).unwrap();
+                return asked;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no question {n}");
+    }
+}
+
+/// The person's click, then their yes to core's question, and only then does it go.
+#[tokio::test]
+async fn a_file_goes_to_the_trash_after_the_persons_yes() {
+    let w = window(&[]);
+    let there = w.r.path("project/a.md");
+    std::fs::write(&there, "x").unwrap();
+    let refused = code(w.trash("a.md").await);
+    assert_eq!(refused, (ErrorCode::Refused, Some("noGesture".into())), "nobody clicked");
+    assert!(w.heard("trash.ask").is_empty());
+
+    w.click();
+    let (got, asked) = tokio::join!(w.trash("a.md"), async {
+        let asked = w.answer(1, false).await;
+        assert!(there.exists());
+        asked
+    });
+    assert_eq!(got.unwrap(), json!({"trashed": false}));
+    assert_eq!((&asked["plugin"], &asked["path"], &asked["kind"]), (&json!("a"), &json!("a.md"), &json!("file")));
+    assert!(there.exists());
+    assert_eq!(code(w.trash("a.md").await).1, Some("noGesture".into()), "one click, one question");
+
+    w.click();
+    let (got, _) = tokio::join!(w.trash("a.md"), w.answer(2, true));
+    assert_eq!(got.unwrap(), json!({"trashed": true}));
+    assert!(!there.exists());
+    assert_eq!(std::fs::read(w.bin.path().join("Trash/files/a.md")).unwrap(), b"x");
+    // The deny list, and nothing at all, without a question.
+    std::fs::create_dir(w.r.path("project/.git")).unwrap();
+    for (path, why) in [(".git", "denied"), ("none", "notFound"), ("../notes", "badPath")] {
+        w.click();
+        assert_eq!(code(w.trash(path).await).1.as_deref(), Some(why), "{path}");
+    }
+    assert_eq!(w.heard("trash.ask").len(), 2);
+}
+
+/// A click on the tree takes the keys from the editor, which saves then: that crosses the question, and the file goes with
+/// the text just saved.
+#[tokio::test]
+async fn what_the_person_saved_while_they_were_asked_goes_too() {
+    use crate::transfers::replaced::id_at;
+    let w = window(&[]);
+    let there = w.r.path("project/a.md");
+    std::fs::write(&there, "x").unwrap();
+    w.click();
+    let (got, ()) = tokio::join!(w.trash("a.md"), async {
+        while w.heard("trash.ask").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let before = id_at(&there).unwrap();
+        std::fs::write(w.r.path("project/new"), "typed").unwrap();
+        std::fs::rename(w.r.path("project/new"), &there).unwrap();
+        w.r.state.transfers.replaced.saved(before, id_at(&there).unwrap());
+        w.answer(1, true).await;
+    });
+    assert_eq!(got.unwrap(), json!({"trashed": true}));
+    assert_eq!(std::fs::read(w.bin.path().join("Trash/files/a.md")).unwrap(), b"typed");
+}
+
+/// While the question is open the grant may go, another thing may take the name, and the caller may give up.
+#[tokio::test]
+async fn what_changed_while_the_person_was_asked_stays() {
+    let w = window(&[]);
+    let there = w.r.path("project/a.md");
+    std::fs::write(&there, "x").unwrap();
+    w.click();
+    let (got, ()) = tokio::join!(w.trash("a.md"), async {
+        while w.heard("trash.ask").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        std::fs::rename(&there, w.r.path("project/kept")).unwrap();
+        std::fs::write(&there, "another").unwrap();
+        w.answer(1, true).await;
+    });
+    assert_eq!(code(got).1.as_deref(), Some("stale"));
+    w.click();
+    let (got, ()) = tokio::join!(w.trash("a.md"), async {
+        while w.heard("trash.ask").len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        w.r.folders.project.lock().unwrap().clear();
+        w.answer(2, true).await;
+    });
+    assert!(got.is_err());
+    assert_eq!(std::fs::read(&there).unwrap(), b"another");
+
+    let w = window(&[]);
+    std::fs::write(w.r.path("project/a.md"), "x").unwrap();
+    w.click();
+    let asked = async {
+        while w.heard("trash.ask").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! { _ = w.trash("a.md") => panic!("answered"), () = asked => {} }
+    assert_eq!(w.heard("trash.askEnded").len(), 1, "the dialog goes with the call");
+    assert!(w.r.state.plugins.trash.asks.answer(ConnectionId(1), 1, true).is_err());
+}
+
+/// The window is told what to open, one file for one click, and only a window of the owner's own act.
+#[tokio::test]
+async fn a_click_opens_one_file() {
+    let w = window(&[]);
+    let open = |params: Value, cause| w.r.call_for("host.files.open", params, cause);
+    w.click();
+    for path in ["src/a.md", "src/b.md"] {
+        open(json!({"path": path, "client": 1, "line": 3, "keep": true}), CAUSE).await.unwrap();
+    }
+    let effects = w.heard("client.effect");
+    assert_eq!(
+        effects.iter().map(|e| (&e["effect"], &e["click"])).collect::<Vec<_>>(),
+        [
+            (&json!({"kind": "openFile", "project": "p1", "path": "src/a.md", "line": 3, "keep": true}), &json!(true)),
+            (&json!({"kind": "openFile", "project": "p1", "path": "src/b.md", "line": 3, "keep": true}), &json!(false)),
+        ],
+        "the second one asks"
+    );
+    for path in ["../b.md", "/etc/passwd", "a\u{0}"] {
+        assert_eq!(
+            open(json!({"path": path, "client": 1}), CAUSE).await.unwrap_err().code,
+            ErrorCode::BadParams,
+            "{path}"
+        );
+    }
+    assert!(open(json!({"path": "a", "client": 1}), None).await.is_err(), "nobody's act");
+    assert!(open(json!({"path": "a", "client": 2}), CAUSE).await.is_err(), "another window");
+    let elsewhere = open(json!({"path": "a", "client": 1, "project": "p2"}), CAUSE).await;
+    assert_eq!(elsewhere.unwrap_err().code, ErrorCode::Refused, "a project it is not on in");
+    // Revealed only in the desktop app's window here.
+    let reveal = || w.r.call_for("host.files.reveal", json!({"path": "src", "client": 1}), CAUSE);
+    w.click();
+    assert_eq!(code(reveal().await).1.as_deref(), Some("noClient"));
+    w.outbox.signed_in_by_ticket();
+    w.click();
+    reveal().await.unwrap();
+    assert_eq!(w.heard("client.effect")[2]["effect"], json!({"kind": "revealFile", "project": "p1", "path": "src"}));
+    // Three that ask in ten seconds.
+    for n in 0..5 {
+        let got = open(json!({"path": "a", "client": 1}), CAUSE).await;
+        assert_eq!(got.is_ok(), n < 2, "{n}");
+    }
+    w.clock.0.lock().unwrap().0 += 60_000;
+    let with = w.r.call_for("host.files.openWith", json!({"path": "a", "client": 1}), CAUSE).await;
+    assert!(with.is_ok());
+}
+
+#[tokio::test]
+async fn the_tree_s_verbs_go_through_the_grant() {
+    let r = rig();
+    let call = |method: &'static str, params: Value| {
+        let mut params = params;
+        params["root"] = project();
+        let r = &r;
+        async move { r.call(method, params).await }
+    };
+    call("host.files.makeFolder", json!({"path": "src/deep"})).await.unwrap();
+    assert!(r.path("project/src/deep").is_dir());
+    std::fs::write(r.path("project/src/deep/tree.ts"), "").unwrap();
+    std::fs::write(r.path("project/src/x.log"), "").unwrap();
+    std::fs::write(r.path("project/.gitignore"), "*.log\n").unwrap();
+    let found = call("host.files.search", json!({"words": "src tree"})).await.unwrap();
+    assert_eq!(found, json!({"files": [{"path": "src/deep/tree.ts", "kind": "file"}], "more": false}));
+    let listed = call("host.files.list", json!({"path": "src", "ignored": true})).await.unwrap();
+    let ignored: Vec<_> = listed["entries"].as_array().unwrap().iter().map(|e| (&e["name"], &e["ignored"])).collect();
+    assert_eq!(ignored, [(&json!("deep"), &Value::Null), (&json!("x.log"), &json!(true))]);
+    let notes = json!({"kind": "setting", "key": "notes"});
+    let read_only = r.call("host.files.makeFolder", json!({"root": notes, "path": "x"})).await;
+    assert_eq!(code(read_only).1.as_deref(), Some("readOnly"));
 }
 
 #[tokio::test]

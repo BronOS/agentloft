@@ -13,6 +13,7 @@ use crate::files::openers::Offer;
 use crate::files::rules::{By, May, With};
 use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
 use crate::plugins::fence::Refusal;
+use crate::plugins::ports::Granted;
 use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::{Open, State};
@@ -90,9 +91,37 @@ async fn find(s: &State, project: &ProjectRecord, typed: String) -> Result<Found
 }
 
 /// What may open a file for this caller: the person's commands for the person and for an agent, which only names the file;
-/// the system's app only in a window of the desktop app here, which signs in by a ticket. No plugin comes this way.
+/// the system's app only in a window of the desktop app here, which signs in by a ticket.
 fn may<'a>(call: &Call, offers: &'a [Offer]) -> May<'a> {
     May { offers, command: true, system: call.is_by_ticket() }
+}
+
+/// What a click in a plugin's page may do with a file, so that the plugin gains nothing by it (design 020, section 4).
+struct ByPlugin {
+    /// Its own views, when its file right covers what they would get.
+    own: Option<Granted>,
+    /// It may open terminals: else it could write a file and have the person's command, or the system's app, run it.
+    starts: bool,
+}
+
+impl ByPlugin {
+    fn of(s: &State, project: &ProjectId, plugin: &PluginId) -> Result<ByPlugin, HandlerError> {
+        let refused = || HandlerError(WireError::new(ErrorCode::Refused, "this plugin opens no files here"));
+        let registry = &s.plugins.registry;
+        let record = registry.record(plugin).filter(|r| r.on.contains(project)).ok_or_else(refused)?;
+        let rights = &record.rights.protocol;
+        if !rights.contains(&ProtocolRight::FilesOpen) {
+            return Err(refused());
+        }
+        let own = registry.project_root(plugin, project);
+        Ok(ByPlugin { own, starts: rights.contains(&ProtocolRight::TerminalsOpen) })
+    }
+
+    /// Whether this offer may be taken: another plugin's, or its own over a file it may read itself, and change if the view
+    /// does.
+    fn takes(&self, plugin: &PluginId, offer: &Offer) -> bool {
+        offer.plugin != *plugin || self.own.as_ref().is_some_and(|own| own.write || !offer.opener.write)
+    }
 }
 
 /// The terminal it is opened from, and whether the person typed it there.
@@ -135,7 +164,7 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
     };
     let tabs = s.model.terminal_records();
     if let Some(id) = runs_for(&tabs, project, &new.launch, new.file.as_ref().expect("set above"))
-        && bring_up(s, call, project, id, run.from)?
+        && bring_up(s, call, project, id, run.from, true)?
     {
         return Ok(id);
     }
@@ -162,8 +191,18 @@ fn has_ended(s: &State, id: TerminalId) -> bool {
 }
 
 /// Shows the terminal that has the file, started again if its command had ended; false when its tab is on its way out.
-/// Opened from a terminal it stays where it is, as a pane does.
-fn bring_up(s: &State, call: &Call, project: &ProjectId, id: TerminalId, from: From) -> Result<bool, HandlerError> {
+/// Opened from a terminal it stays where it is, as a pane does. Without `start` one that has ended is left alone: false.
+fn bring_up(
+    s: &State,
+    call: &Call,
+    project: &ProjectId,
+    id: TerminalId,
+    from: From,
+    start: bool,
+) -> Result<bool, HandlerError> {
+    if !start && has_ended(s, id) {
+        return Ok(false);
+    }
     if !s.is_leaving(id)
         && has_ended(s, id)
         && let Err(e) = s.restart(id, s.appearance(call.connection))
@@ -190,13 +229,19 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
         Identity::Agent { terminal } => Some(terminal),
         _ => None,
     };
-    if agent.is_some() && (p.place.is_some() || p.keep || p.pane) {
+    if agent.is_some() && (p.place.is_some() || p.keep || p.pane || p.by.is_some()) {
         return Err(HandlerError::bad_params("an agent names a path and a line; where it opens is the person's"));
     }
+    let by = p.by.as_ref().map(|plugin| Ok::<_, HandlerError>((plugin, ByPlugin::of(&s, &p.project, plugin)?)));
+    let by = by.transpose()?;
+    let starts = by.as_ref().is_none_or(|(_, by)| by.starts);
     // Asked while `aloft` waits for the answer: it is in front until then.
     let from: From = agent.map(|t| (t, typed(&s, t)));
     let file = find(&s, &project(&s, &p.project)?, p.path).await?;
-    let (rules, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &p.project));
+    let (rules, mut offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &p.project));
+    if let Some((plugin, by)) = &by {
+        offers.retain(|offer| by.takes(plugin, offer));
+    }
     // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
     // something else, and the window where they have not brings it up.
     let place = |own: FilePlace| if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(own) };
@@ -206,11 +251,12 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
             |t: &TerminalRecord| t.project == p.project && t.file.as_ref().is_some_and(|f| f.path == file.path);
         let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(&s, t.id));
         if let Some(t) = running
-            && bring_up(&s, &call, &p.project, t.id, from)?
+            && bring_up(&s, &call, &p.project, t.id, from, starts)?
         {
             return Ok(FilesOpened::Terminal { terminal: t.id, path: file.path });
         }
-        match rules::pick(&rules, may(&call, &offers), &file.path, file.text) {
+        let may = if starts { may(&call, &offers) } else { May::plugins(&offers) };
+        match rules::pick(&rules, may, &file.path, file.text) {
             (FileOpener::Command { argv }, own) => {
                 let it = Run { project: &p.project, file: &file, argv: &argv, place: place(own), from };
                 return Ok(FilesOpened::Terminal { terminal: run(&s, &call, it)?, path: file.path });
@@ -363,8 +409,14 @@ async fn locate(s: Arc<State>, call: Call, p: FilesLocateParams) -> Result<Files
     let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
     on_disk(move || {
         let root = files::root(&*fence, &folder)?;
-        let path = files::find(&root, &folder, &p.path).map_err(refused)?;
-        let own_app = files::has_own_app(&files::open(&root, &path).map_err(refused)?);
+        let (path, own_app) = if p.folder {
+            // Only shown where it is: nothing opens it.
+            (files::named(&root, &folder, &p.path).map_err(refused)?.0, false)
+        } else {
+            let path = files::find(&root, &folder, &p.path).map_err(refused)?;
+            let own_app = files::has_own_app(&files::open(&root, &path).map_err(refused)?);
+            (path, own_app)
+        };
         Ok(FilesLocateResult { path: files::whole(&root, &path).map_err(refused)?, own_app })
     })
     .await

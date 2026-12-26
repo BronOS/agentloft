@@ -62,6 +62,7 @@ fn all_rights() -> Rights {
             ProtocolRight::TerminalsOpen,
             ProtocolRight::TerminalsRead,
             ProtocolRight::FilesOutside,
+            ProtocolRight::FilesOpen,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
             ProtocolRight::AgentsRead,
@@ -180,12 +181,13 @@ fn every_target() -> Vec<Resolved> {
 }
 
 /// The capabilities only a plugin's backend holds.
-const PLUGIN_ONLY: [Capability; 17] = [
+const PLUGIN_ONLY: [Capability; 18] = [
     Capability::PluginSelf,
     Capability::ProcessSpawn,
     Capability::FilesRead,
     Capability::FilesWrite,
     Capability::FilesOutside,
+    Capability::HostFilesOpen,
     Capability::NetPublic,
     Capability::OAuthSignIn,
     Capability::Notify,
@@ -204,9 +206,10 @@ const PLUGIN_ONLY: [Capability; 17] = [
 const AGENT_ONLY: [Capability; 2] = [Capability::AgentHook, Capability::RoomUse];
 
 /// The capabilities a plugin acting for a guest loses.
-const NOT_FOR_A_GUEST: [Capability; 10] = [
+const NOT_FOR_A_GUEST: [Capability; 11] = [
     Capability::ProcessSpawn,
     Capability::FilesWrite,
+    Capability::HostFilesOpen,
     Capability::OAuthSignIn,
     Capability::TransfersOffer,
     Capability::LinksOpen,
@@ -263,7 +266,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room, On::File]
         }
         Capability::BrowserOpen | Capability::BrowserFolders | Capability::FileOpen => vec![On::Project],
-        Capability::FileUse => vec![On::Project, On::File],
+        Capability::FileUse => vec![On::Nothing, On::Project, On::File],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::RoomRead => vec![On::Project, On::Room],
         Capability::RoomManage => vec![On::Room],
@@ -297,6 +300,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::FilesRead
         | Capability::FilesWrite
         | Capability::FilesOutside
+        | Capability::HostFilesOpen
         | Capability::NetPublic
         | Capability::OAuthSignIn
         | Capability::Notify
@@ -393,6 +397,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::HostTerminalsRead => right(ProtocolRight::TerminalsRead) && reach,
                 Capability::Notify => right(ProtocolRight::Notify) && reach,
                 Capability::FilesOutside => right(ProtocolRight::FilesOutside) && reach,
+                Capability::HostFilesOpen => right(ProtocolRight::FilesOpen) && reach,
                 Capability::LinksOpen => right(ProtocolRight::LinksOpen) && reach,
                 Capability::TransfersOffer => right(ProtocolRight::TransfersOffer) && reach,
                 Capability::ProcessSpawn => g.rights.run && reach,
@@ -449,6 +454,7 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::TerminalsOpen,
             ProtocolRight::TerminalsRead,
             ProtocolRight::FilesOutside,
+            ProtocolRight::FilesOpen,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
             ProtocolRight::AgentsRead,
@@ -456,7 +462,7 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::AgentsSend,
             ProtocolRight::Rooms,
         ],
-        0..=10,
+        0..=11,
     );
     (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
         protocol: protocol.into_iter().collect(),

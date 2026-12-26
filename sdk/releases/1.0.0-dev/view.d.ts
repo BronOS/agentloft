@@ -200,6 +200,11 @@ export interface View {
     /** The file this view was opened for: `undefined` unless the host is `file`. Read it after `await view.ready`. */
     readonly file: OpenFile | undefined;
     /**
+     * What this window calls `ctx.files.reveal` ("Reveal in Finder", "Show in file manager"), for your button or menu;
+     * `undefined` where it cannot be done: in a web browser, and on another computer than the daemon's.
+     */
+    readonly reveal: string | undefined;
+    /**
      * Sends a message to the backend's `onMessage`; resolves once the daemon has delivered it, and rejects with the
      * daemon's refusal (the page gone, the backend down, a limit) or at its deadline (10 s by default, 60 s at most).
      * At most 1 MiB; a top-level key starting with `$` is refused.

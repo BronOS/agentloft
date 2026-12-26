@@ -1266,6 +1266,7 @@ impl Connections for State {
         drop(_frames);
         // Its views' instances end, and their holds on the backends.
         self.plugins.views.disconnected(connection);
+        self.plugins.trash.asks.disconnected(connection);
         self.transfers.disconnected(connection);
     }
 

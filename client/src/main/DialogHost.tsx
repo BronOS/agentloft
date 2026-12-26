@@ -7,6 +7,7 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
+import { TrashQuestion } from '../files/Trash.tsx'
 import { CloseRoom } from '../rooms/CloseRoom.tsx'
 import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -24,7 +25,9 @@ const OpenWith = lazy(() => import('../files/OpenWith.tsx'))
 let current: Ask | null = null
 const listeners = new Set<() => void>()
 const set = (a: Ask | null) => {
+  const was = current
   current = a
+  if (was?.kind === 'trash') was.answer(false)
   for (const l of listeners) l()
 }
 
@@ -39,6 +42,11 @@ const done = () => set(null)
  * it goes from here if this window shows that one. */
 export function endCloseQuestion(placement: number, ask: number): void {
   if (current?.kind === 'closeView' && current.placement === placement && current.ask === ask) done()
+}
+
+/** The same for a question about the Trash: the call that asked is over. */
+export function endTrashQuestion(ask: number): void {
+  if (current?.kind === 'trash' && current.ask.ask === ask) done()
 }
 
 const subscribe = (l: () => void) => {
@@ -69,7 +77,9 @@ export function DialogHost() {
   // A preview that went on to another file takes the question away.
   const pane = opening && 'id' in opening ? files.get(opening.id) : undefined
   const ran = opening && 'terminal' in opening ? tabs.get(opening.terminal) : undefined
-  const openWith = opening && 'id' in opening ? (pane?.generation === opening.generation ? pane : null) : ran?.file ? { project: ran.project, path: ran.file.path } : null
+  const trash = asked?.kind === 'trash' ? asked : null
+  const trashBy = model.plugins?.find((p) => p.id === trash?.ask.plugin)
+  const openWith = opening && 'path' in opening ? opening : opening && 'id' in opening ? (pane?.generation === opening.generation ? pane : null) : ran?.file ? { project: ran.project, path: ran.file.path } : null
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
@@ -147,6 +157,14 @@ export function DialogHost() {
               <OpenWith key={JSON.stringify(opening)} f={openWith} held={pane ? heldIn(layout, pane.id) : 'tab'} onClose={done} />
             </Suspense>
           ) : null}
+          <TrashQuestion
+            ask={trash?.ask ?? null}
+            by={trashBy?.source.kind === 'bundled' ? null : (trashBy?.name ?? trash?.ask.plugin ?? null)}
+            onAnswer={(yes) => {
+              trash?.answer(yes)
+              if (trash) endTrashQuestion(trash.ask.ask)
+            }}
+          />
           <CloseRoom
             room={closingRoom && !closingRoom.ended ? closingRoom : null}
             onCancel={done}

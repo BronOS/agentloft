@@ -199,6 +199,9 @@ impl Refusal {
             Refusal::Stale => (C::Failed, "the file changed meanwhile"),
             Refusal::NotEmpty => (C::Failed, "the folder is not empty"),
             Refusal::Platform => (C::Unavailable, "this system lacks what the fence needs"),
+            Refusal::Stopped => (C::Timeout, "it took too long"),
+            Refusal::NoTrash => (C::Unavailable, "there is no Trash for this disk"),
+            Refusal::TabOpen => (C::Failed, "a tab is open for a file of the new name: close it first"),
             Refusal::Failed => (C::Failed, "the file operation failed"),
         };
         agentloft_protocol::WireError::new(code, message).because(self.reason())
@@ -239,6 +242,12 @@ pub enum Refusal {
     TooBig,
     /// This system cannot open beneath a folder without following links (an old kernel, a seccomp filter).
     Platform,
+    /// The work was given up, or took too long.
+    Stopped,
+    /// Nothing here takes a file that is thrown away.
+    NoTrash,
+    /// A tab has a file of that name open.
+    TabOpen,
     /// Anything else the system refused (permissions, a full disk).
     Failed,
 }
@@ -259,6 +268,9 @@ impl Refusal {
             Refusal::NotEmpty => "notEmpty",
             Refusal::TooBig => "tooBig",
             Refusal::Platform => "platform",
+            Refusal::Stopped => "stopped",
+            Refusal::NoTrash => "noTrash",
+            Refusal::TabOpen => "tabOpen",
             Refusal::Failed => "failed",
         }
     }

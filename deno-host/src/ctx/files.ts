@@ -9,15 +9,20 @@ import type {
   FileRead,
   FileRoot,
   Files,
+  FilesFound,
   FileStat,
   FileWritten,
   ListOptions,
+  OpenFileOptions,
   ReadOptions,
   ReadOutsideOptions,
+  SearchOptions,
+  ShowFileOptions,
+  TrashOptions,
   WriteOptions,
 } from "../../../sdk/src/plugin/ctx.ts";
 import type { ProjectId, Revision } from "../../../sdk/src/plugin/from.ts";
-import { bad, bytesOf, type Host, logError, sendBytes, signal, utf8 } from "./host.ts";
+import { bad, bytesOf, type Host, logError, MAX_AUTHORIZE, sendBytes, signal, utf8 } from "./host.ts";
 
 export const MAX_READ = 64 * 1024 * 1024;
 export const MAX_OUTSIDE = 16 * 1024 * 1024;
@@ -59,6 +64,13 @@ function cap(max: number | undefined, limit: number): number {
   return m;
 }
 
+/** The window of the person's act: the one named, or the cause's. */
+function windowOf(host: Host, options: ShowFileOptions | undefined): number {
+  const client = options?.client ?? host.rpc.current()?.client;
+  if (client === undefined) throw bad("no window to do it in: pass client, or call it from the handler of a click");
+  return client;
+}
+
 type ReadAnswer = { revision: Revision; size: number; bytes?: string; stream?: number };
 
 export function files(host: Host): Files {
@@ -72,6 +84,11 @@ export function files(host: Host): Files {
       after = page.next;
     }
   }
+
+  const show = (p: string, options?: ShowFileOptions) => {
+    const project = host.project(options?.project);
+    return { path: path(p), client: windowOf(host, options), ...(project === undefined ? {} : { project }) };
+  };
 
   return {
     async read(p: string, options?: ReadOptions): Promise<FileRead> {
@@ -101,6 +118,7 @@ export function files(host: Host): Files {
         path: path(p),
         after: options?.after,
         limit: options?.limit,
+        ignored: options?.ignored,
       }, options);
       return {
         entries: r.entries,
@@ -201,6 +219,39 @@ export function files(host: Host): Files {
         from: path(from),
         to: path(to),
       }, options);
+    },
+    async makeFolder(p: string, options?: FileOptions): Promise<void> {
+      await host.call(
+        "host.files.makeFolder",
+        { root: wireRoot(host, options?.root, options?.project), path: path(p) },
+        options,
+      );
+    },
+    async search(words: string, options?: SearchOptions): Promise<FilesFound> {
+      if (typeof words !== "string") throw bad("the words are a string");
+      const r = await host.call<FilesFound>("host.files.search", {
+        root: wireRoot(host, options?.root, options?.project),
+        words,
+        limit: options?.limit,
+        ignored: options?.ignored,
+      }, options);
+      return { files: r.files, more: r.more };
+    },
+    async trash(p: string, options?: TrashOptions): Promise<boolean> {
+      const root = wireRoot(host, options?.root, options?.project);
+      const params = { root, path: path(p), client: windowOf(host, options) };
+      const r = await host.call<{ trashed: boolean }>("host.files.trash", params, options, MAX_AUTHORIZE);
+      return r.trashed;
+    },
+    async open(p: string, options?: OpenFileOptions): Promise<void> {
+      const { line, place, keep } = options ?? {};
+      await host.call("host.files.open", { ...show(p, options), line, place, keep }, options);
+    },
+    async openWith(p: string, options?: ShowFileOptions): Promise<void> {
+      await host.call("host.files.openWith", show(p, options), options);
+    },
+    async reveal(p: string, options?: ShowFileOptions): Promise<void> {
+      await host.call("host.files.reveal", show(p, options), options);
     },
     async readOutside(p: string, options?: ReadOutsideOptions): Promise<FileRead> {
       const max = cap(options?.maxBytes, MAX_OUTSIDE);

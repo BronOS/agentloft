@@ -412,6 +412,10 @@ pub trait Effects: Send + Sync {
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
     /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
     fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
+    /// Uses up one gesture of the person's there, for what is done once for each: false when there is none left.
+    fn take_click(&self, _connection: ConnectionId, _plugin: &PluginId) -> bool {
+        false
+    }
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.

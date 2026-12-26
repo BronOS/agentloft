@@ -97,7 +97,13 @@ fn rig_with(change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state:
     std::os::unix::fs::symlink("../elsewhere/secret", base.join("project/out")).unwrap();
     let d = Arc::new(SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
     let p = d.add(base.join("project")).unwrap().id;
-    let s = Arc::new(crate::domain::tests::state_with(&d, |ports| {
+    // Programs that only stay.
+    let spawner = crate::state::Spawner {
+        backend: Some(Arc::new(crate::terminal::fake::FakeBackend::new(Default::default()))),
+        grid: Arc::new(|c, r| Box::new(crate::terminal::fake::ReplayGrid::new(c, r))),
+        env: Arc::new(Vec::new),
+    };
+    let s = Arc::new(crate::domain::tests::state_on(&d, spawner, |ports| {
         ports.plugins.fence = crate::plugins::fence::port(base.join("data"));
         change(&d, &p, ports);
     }));
@@ -114,6 +120,10 @@ impl Rig {
     async fn open(&self, c: &Conn, path: &str) -> Result<FileInfo, WireError> {
         let got = self.call(c, "files.open", json!({"project": self.p.0, "path": path})).await?;
         Ok(serde_json::from_value(got["file"].clone()).unwrap())
+    }
+    async fn kept(&self, c: &Conn, path: &str) -> FileInfo {
+        let params = json!({"project": self.p.0, "path": path, "keep": true});
+        serde_json::from_value(self.call(c, "files.open", params).await.unwrap()["file"].clone()).unwrap()
     }
     async fn read(&self, c: &Conn, file: &FileInfo, form: Option<&str>) -> Result<FilesReadResult, WireError> {
         let mut params = json!({"file": file.id.0, "generation": file.generation});
@@ -571,4 +581,179 @@ async fn only_a_file_that_was_read_is_followed() {
     assert_eq!(watching.followed(), 1, "it may come back");
     r.call(&me, "files.close", json!({"file": next.id.0, "generation": next.generation})).await.unwrap();
     assert_eq!(watching.followed(), 0);
+}
+
+/// Two plugins that open files at a click, with these rights and this reach into the project's folder: `edit`, which has
+/// an opener of its own for any text, and `look`, whose view only reads.
+fn rig_with_clickers(rights: &[ProtocolRight], reach: Option<bool>) -> Rig {
+    use crate::plugins::host_fake::ManyRecords;
+    use crate::plugins::ports::PluginRecords as _;
+    use crate::ports::Model as _;
+    rig_with(|d, p, ports| {
+        let registry = Arc::new(ManyRecords::new("/none".into()));
+        let path = d.project(p).unwrap().folder;
+        *registry.roots.lock().unwrap() = reach.map(|write| Granted { path, write, also: vec![] });
+        for (id, write) in [("edit", true), ("look", false)] {
+            let rights = crate::access::Rights { protocol: rights.iter().copied().collect(), ..Default::default() };
+            let mut r = crate::plugins::record::test_record(id, PluginScope::App, &[&p.0], rights);
+            let mut m = serde_json::to_value(&*r.manifest).unwrap();
+            m["contributes"] = json!({
+                "views": [{"id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V"}],
+                "openers": [{"id": "any", "title": "A", "view": "v", "files": ["*"], "write": write}],
+            });
+            r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+            let taken = |tx: &rusqlite::Transaction<'_>| {
+                let openers = &r.manifest.contributes.openers;
+                crate::domain::files::change_rules(tx, |rules| rules.install(&r.id, openers, true))
+            };
+            d.plugin_store().write(taken).unwrap();
+            d.set_plugin(Arc::new(r.clone()));
+            registry.add(r);
+        }
+        ports.plugins.registry = registry;
+    })
+}
+
+impl Rig {
+    /// Opens `path` for a click in `by`'s page, and closes the pane again.
+    async fn clicked(&self, me: &Conn, by: &str, path: &str) -> Result<Value, WireError> {
+        let opened = self.call(me, "files.open", json!({"project": self.p.0, "path": path, "by": by})).await?;
+        if opened["kind"] == "file" {
+            let file = &opened["file"];
+            let close = json!({"file": file["id"], "generation": file["generation"]});
+            self.call(me, "files.close", close).await.unwrap();
+            return Ok(file["opener"].clone());
+        }
+        Ok(opened)
+    }
+}
+
+/// One click gives a plugin's own page a file only as far as the plugin's file right goes: with more, a plugin that may
+/// not read the project would read any file the person clicks, and more than that one.
+#[tokio::test]
+async fn a_click_in_a_plugin_never_gives_its_own_view_more_than_its_right() {
+    let own = |id: &str| json!({"kind": "plugin", "plugin": id, "opener": "any"});
+    for (reach, edit_by, look_by) in
+        [(None, "look", "edit"), (Some(false), "look", "edit"), (Some(true), "edit", "edit")]
+    {
+        let r = rig_with_clickers(&[ProtocolRight::FilesOpen], reach);
+        let me = r.owner();
+        assert_eq!(r.clicked(&me, "edit", "a.txt").await.unwrap(), own(edit_by), "{reach:?}");
+        assert_eq!(r.clicked(&me, "look", "a.txt").await.unwrap(), own(look_by), "{reach:?}");
+        // The person's choice stands, but not for that plugin's own click.
+        let choice = json!({"opener": own("edit"), "place": "tab"});
+        r.call(&me, "files.setType", json!({"kind": ".txt", "choice": choice})).await.unwrap();
+        assert_eq!(r.clicked(&me, "edit", "a.txt").await.unwrap(), own(edit_by), "{reach:?}");
+        assert_eq!(r.open(&me, "a.txt").await.unwrap().opener, plugin("edit", "any"));
+    }
+}
+
+/// A plugin that may not open terminals could write a file whose click runs it: nothing starts, the next opener takes it.
+#[tokio::test]
+async fn a_click_in_a_plugin_starts_no_command_without_terminals_open() {
+    let command = json!({"opener": {"kind": "command", "argv": ["sh", "{file}"]}, "place": "tab"});
+    let system = json!({"opener": {"kind": "system"}, "place": "tab"});
+    let r = rig_with_clickers(&[ProtocolRight::FilesOpen], None);
+    let me = r.owner().by_ticket();
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    r.call(&me, "files.setType", json!({"kind": ".bin", "choice": system})).await.unwrap();
+    assert_eq!(r.clicked(&me, "edit", "a.txt").await.unwrap()["plugin"], "look");
+    assert_eq!(r.clicked(&me, "edit", "a.bin").await.unwrap()["kind"], "card");
+    // What the person runs already is only shown.
+    let mine = r.call(&me, "files.open", json!({"project": r.p.0, "path": "a.txt"})).await.unwrap();
+    assert_eq!(mine["kind"], "terminal");
+    assert_eq!(r.clicked(&me, "edit", "a.txt").await.unwrap()["terminal"], mine["terminal"]);
+
+    let r = rig_with_clickers(&[ProtocolRight::FilesOpen, ProtocolRight::TerminalsOpen], None);
+    let me = r.owner().by_ticket();
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    r.call(&me, "files.setType", json!({"kind": ".bin", "choice": system})).await.unwrap();
+    assert_eq!(r.clicked(&me, "edit", "a.txt").await.unwrap()["kind"], "terminal");
+    assert_eq!(r.clicked(&me, "edit", "a.bin").await.unwrap()["kind"], "system");
+}
+
+#[tokio::test]
+async fn only_a_plugin_that_may_open_files_is_named() {
+    let r = rig_with_clickers(&[], Some(true));
+    let me = r.owner();
+    for by in ["edit", "none"] {
+        assert_eq!(r.clicked(&me, by, "a.txt").await.unwrap_err().code, ErrorCode::Refused, "{by}");
+    }
+    let agent = r.agent(2);
+    assert_eq!(r.clicked(&agent, "edit", "a.txt").await.unwrap_err().code, ErrorCode::BadParams);
+}
+
+impl Rig {
+    fn rename(&self, from: &str, to: &str) -> Result<(), Refusal> {
+        use crate::plugins::fence::{RelPath, Root};
+        let root = Root::open(&self.base.join("project"), true, vec![]).unwrap();
+        let (from, to) = (RelPath::parse(from).unwrap(), RelPath::parse(to).unwrap());
+        crate::files::moved::rename(&self.s, &root, &from, &to)
+    }
+
+    fn now(&self, file: &FileInfo) -> FileInfo {
+        self.d.file(file.id).unwrap()
+    }
+}
+
+/// The pane keeps its id and its generation, so what is typed there stays; only the tokens under the old name die.
+#[tokio::test]
+async fn an_open_file_follows_a_rename_and_a_move() {
+    let r = rig();
+    let me = r.owner();
+    std::fs::create_dir_all(r.base.join("project/src/deep")).unwrap();
+    std::fs::write(r.base.join("project/src/deep/x.md"), "x").unwrap();
+    let (a, x) = (r.kept(&me, "a.md").await, r.kept(&me, "src/deep/x.md").await);
+    r.read(&me, &a, None).await.unwrap();
+    let held = r.token(&me, &a).await;
+    r.rename("a.md", "b2.md").unwrap();
+    assert_eq!(r.now(&a), FileInfo { path: "b2.md".into(), ..a.clone() });
+    assert!(r.s.transfers.take(&held, Place::Here).is_none());
+    assert_eq!(r.s.transfers.watching.followed(), 1);
+    assert_eq!(r.read(&me, &a, None).await.unwrap().size, 5.0);
+    std::fs::create_dir(r.base.join("project/lib")).unwrap();
+    r.rename("src", "lib/src").unwrap();
+    assert_eq!(r.now(&x).path, "lib/src/deep/x.md");
+    r.rename("lib/src/deep/x.md", "x.md").unwrap();
+    assert_eq!((r.now(&x).path.as_str(), r.now(&x).generation), ("x.md", x.generation));
+    // Only what is beneath: a name that starts alike stays.
+    std::fs::create_dir(r.base.join("project/x")).unwrap();
+    r.rename("x", "y").unwrap();
+    assert_eq!(r.now(&x).path, "x.md");
+    // It is opened by its new name in the same pane.
+    assert_eq!(r.open(&me, "x.md").await.unwrap().id, x.id);
+}
+
+/// A tab with a file that is gone may have the only copy of its text: nothing is put under its name.
+#[tokio::test]
+async fn a_rename_onto_the_name_of_an_open_file_is_refused() {
+    let r = rig();
+    let me = r.owner();
+    let (a, b) = (r.kept(&me, "a.md").await, r.kept(&me, "b.md").await);
+    std::fs::remove_file(r.base.join("project/b.md")).unwrap();
+    assert_eq!(r.rename("a.md", "b.md"), Err(Refusal::TabOpen));
+    assert!(r.base.join("project/a.md").exists());
+    r.call(&me, "files.close", json!({"file": b.id.0, "generation": b.generation})).await.unwrap();
+    r.rename("a.md", "b.md").unwrap();
+    assert_eq!(r.now(&a).path, "b.md");
+}
+
+/// A folder is shown where it is; everything else asks for a file.
+#[tokio::test]
+async fn a_folder_is_located_only_to_be_shown() {
+    let r = rig();
+    let me = Conn::new(&r.s, Identity::LocalShell, 1);
+    std::fs::create_dir(r.base.join("project/sub")).unwrap();
+    std::os::unix::fs::symlink("../elsewhere", r.base.join("project/away")).unwrap();
+    let locate = |path: &'static str, folder: bool| {
+        let params = json!({"project": r.p.0, "path": path, "folder": folder});
+        let (r, me) = (&r, &me);
+        async move { r.call(me, "files.locate", params).await }
+    };
+    assert_eq!(locate("sub", true).await.unwrap()["path"], json!(r.base.join("project/sub")));
+    assert_eq!(locate("a.md", true).await.unwrap()["path"], json!(r.base.join("project/a.md")));
+    locate("sub", false).await.unwrap_err();
+    for out in ["away", "out", ".", "none"] {
+        locate(out, true).await.unwrap_err();
+    }
 }

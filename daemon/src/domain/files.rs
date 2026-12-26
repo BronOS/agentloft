@@ -371,6 +371,32 @@ impl FilePanes for SqlDomains {
         Ok(())
     }
 
+    fn move_files(&self, moves: &[(FileId, u32, String)]) -> Result<Vec<FileInfo>, DomainError> {
+        let _emit = self.emitting();
+        let moved: Vec<FileInfo> = {
+            let m = self.read();
+            let to = |id: &FileId| moves.iter().find(|(moving, ..)| moving == id).map(|(.., path)| path);
+            let stays = |f: &&FileInfo| to(&f.id).is_none();
+            let taken =
+                |f: &FileInfo| m.files.values().filter(stays).any(|o| o.project == f.project && o.path == f.path);
+            let still = moves.iter().filter_map(|(id, generation, path)| {
+                let file = m.files.get(id).filter(|f| f.generation == *generation && f.path != *path)?;
+                Some(FileInfo { path: path.clone(), ..file.clone() })
+            });
+            still.filter(|f| !taken(f)).collect()
+        };
+        self.store.transact(|tx| Ok::<_, DomainError>(moved.iter().try_for_each(|f| save(tx, f))?))?;
+        self.write().files.extend(moved.iter().map(|f| (f.id, f.clone())));
+        for file in &moved {
+            self.send_file(file);
+        }
+        Ok(moved)
+    }
+
+    fn every_file(&self) -> Vec<FileInfo> {
+        self.read().files.values().cloned().collect()
+    }
+
     fn file(&self, id: FileId) -> Option<FileInfo> {
         self.read().files.get(&id).cloned()
     }

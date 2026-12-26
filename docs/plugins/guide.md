@@ -112,6 +112,39 @@ switch (from.principal.kind) {
 **No rule rests on the SDK.** The SDK checks what it can early (a `$` key, a cap, a bad option) for a clear error,
 but the daemon checks every call again: a host that skips the SDK and writes its own frames gets the same refusals.
 
+### The project's files
+
+`ctx.files` reads, writes, lists and watches in the folders your manifest's `capabilities.files` names; nothing resolves
+outside them, links included. For a tree of the project's files there is more:
+
+```ts
+const rows = await ctx.files.list('src', { ignored: true }) // each entry says whether git ignores it
+const { files, more } = await ctx.files.search('retry web', { signal }) // 200 at most, the best first
+await ctx.files.makeFolder('src/new')
+// These three need "files.open" in capabilities.protocol:
+await ctx.files.open('src/retry.ts', { line: 12 })
+await ctx.files.openWith('src/retry.ts')
+await ctx.files.reveal('src')
+```
+
+- **`ignored`** follows the ignore files inside your folder. agentloft reads them itself and never runs `git`, so a file
+  that git tracks all the same counts as ignored too, and the person's global ignore file is not read.
+- **`search`** looks for files whose path has every word. At most 2 run at once: give each a `signal`, and abort it when
+  the person types on. `more` says that there are others, or that the time (5 s) was up.
+- **`open` needs the person's click**, and one click opens one file; without one the window asks them, 3 times in 10 s
+  at most. The file opens with what the person chose for it. Two limits hold: your own view gets a file only when your
+  right to files covers the project (with `write` for an opener that writes), and a command of the person's or the
+  system's app starts only when you also have `terminals.open`. Where a limit stops one, the next opener takes the file.
+  You are told that the window was asked, not what came of it.
+- **`reveal`** works in the desktop app on the daemon's own computer. Your page's `view.reveal` is what to call it there
+  ("Reveal in Finder"), and `undefined` where it cannot be done: show no button then.
+- **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
+  you get `false` when they say no. That can take minutes: `post` the message from the page rather than `request` it.
+  It is refused with `noTrash` where the disk has no Trash. Nothing is ever deleted instead (`remove` deletes, without a
+  question and without a way back: do not use it for the person's files).
+- **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
+  not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
+
 ## Pages
 
 ```ts

@@ -1043,7 +1043,11 @@ keep?: boolean,
 /**
  * In a pane, whatever command or app has such files: the window has text of the person's for it. A window's alone.
  */
-pane?: boolean, };
+pane?: boolean, 
+/**
+ * The plugin the person clicked in ([`crate::Effect::OpenFile`]): what it may not have, it does not get this way.
+ */
+by?: PluginId, };
 
 export type FileResult = { file: FileInfo, };
 
@@ -1264,7 +1268,11 @@ export type FilesLocateParams = { project: ProjectId,
 /**
  * As in `files.open`.
  */
-path: string, };
+path: string, 
+/**
+ * To show where it is: a folder will do.
+ */
+folder?: boolean, };
 
 export type FilesLocateResult = { 
 /**
@@ -1607,7 +1615,7 @@ also?: Array<string>, };
 
 export type Access = "read" | "write";
 
-export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
+export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "files.open" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
 
 export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, 
 /**
@@ -2266,7 +2274,29 @@ re?: number, error?: AgentloftError, };
 
 export type ViewAskCloseData = { placement: PlacementId, ask: number, };
 
-export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, };
+export type TrashAskData = { ask: number, plugin: PluginId, 
+/**
+ * In the folder it was granted, as the disk spells it.
+ */
+path: string, 
+/**
+ * `link`: the link goes, not what it leads to.
+ */
+kind: FileKind, 
+/**
+ * How many files a folder has in it.
+ */
+files: number, 
+/**
+ * They were not all counted: there are more.
+ */
+more: boolean, };
+
+export type TrashAskEndedData = { ask: number, };
+
+export type TrashAnswerParams = { ask: number, trash: boolean, };
+
+export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, };
 
 export type RevealTarget = { "terminal": TerminalId } | { "placement": PlacementId };
 
@@ -2942,7 +2972,11 @@ ifRevision?: string | null,
  */
 private?: boolean, };
 
-export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, };
+export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, 
+/**
+ * Say of each entry whether git ignores it.
+ */
+ignored?: boolean, };
 
 export type FileKind = "file" | "dir" | "link" | "other";
 
@@ -2954,7 +2988,11 @@ mtime: string,
 /**
  * It is a link that stays inside the grant (`kind` is its target's).
  */
-link?: boolean, };
+link?: boolean, 
+/**
+ * Git's ignore files leave it out, when that was asked for.
+ */
+ignored?: boolean, };
 
 export type HostFilesListResult = { entries: Array<FileEntry>, next?: string, 
 /**
@@ -2973,6 +3011,68 @@ export type HostFilesStatResult = {
 stat: FileStat | null, };
 
 export type HostFilesRenameParams = { root: FileRoot, from: string, to: string, };
+
+export type HostFilesSearchParams = { root: FileRoot, 
+/**
+ * Split at white space; a file is found when its path has every word, in any case.
+ */
+words: string, 
+/**
+ * At most 200, which it is without one.
+ */
+limit?: number, 
+/**
+ * Look in what git ignores too.
+ */
+ignored?: boolean, };
+
+export type FoundFile = { path: string, 
+/**
+ * `link`: any link; none is followed.
+ */
+kind: FileKind, ignored?: boolean, };
+
+export type HostFilesSearchResult = { 
+/**
+ * The best ones first: a name that has the words before a folder that has them, then the shorter path.
+ */
+files: Array<FoundFile>, 
+/**
+ * There are more than these, or not everything was looked at.
+ */
+more: boolean, };
+
+export type HostFilesTrashParams = { root: FileRoot, path: string, 
+/**
+ * The window of the owner's click behind the call: it asks the person.
+ */
+client: number, };
+
+export type HostFilesTrashResult = { 
+/**
+ * False: the person said no.
+ */
+trashed: boolean, };
+
+export type HostFilesShowParams = { project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
+
+export type HostFilesOpenParams = { 
+/**
+ * From 1.
+ */
+line?: number, place?: FilePlace, 
+/**
+ * It stays when the next file is looked at.
+ */
+keep?: boolean, project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
 
 export type HostFilesReadOutsideParams = { 
 /**
@@ -3299,6 +3399,8 @@ export type Methods = {
   "view.act": { params: ViewActParams; result: Empty };
   /** The person's answer to closing a view with unsaved changes. Requires `view.use`. */
   "view.answerClose": { params: ViewAnswerCloseParams; result: Empty };
+  /** The person's answer to `trash.ask`, from the client that was asked. Requires `file.use`. */
+  "trash.answer": { params: TrashAnswerParams; result: Empty };
   /** Close a view's placement (a person's ✕). Requires `layout.edit`. */
   "view.close": { params: ViewCloseParams; result: Empty };
   /** Press a plugin's action on a target; accepted only for a button the daemon shows this client. Requires `action.use`. */
@@ -3455,6 +3557,18 @@ export type Methods = {
   "host.files.remove": { params: HostFilesPathParams; result: Empty };
   /** Rename within one granted folder; never overwrites. Requires `files.write`. */
   "host.files.rename": { params: HostFilesRenameParams; result: Empty };
+  /** Find files under a granted folder by the words in their paths; `.git` never. Requires `files.read`. */
+  "host.files.search": { params: HostFilesSearchParams; result: HostFilesSearchResult };
+  /** Make a folder (its parents too); never one that is there. Requires `files.write`. */
+  "host.files.makeFolder": { params: HostFilesPathParams; result: Empty };
+  /** Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. Requires `files.write`. */
+  "host.files.trash": { params: HostFilesTrashParams; result: HostFilesTrashResult };
+  /** Open a file by the person's rules, in one window: one file for one click there. Requires `host.files.open`. */
+  "host.files.open": { params: HostFilesOpenParams; result: Empty };
+  /** Ask the person what opens a file, in one window, after a click there. Requires `host.files.open`. */
+  "host.files.openWith": { params: HostFilesShowParams; result: Empty };
+  /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. Requires `host.files.open`. */
+  "host.files.reveal": { params: HostFilesShowParams; result: Empty };
   /** Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). Requires `files.outside`. */
   "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
   /** GET a public address through the daemon (16 MiB, 30 s). Requires `net.public`. */
@@ -3520,6 +3634,10 @@ export type Events = {
   "view.askClose": ViewAskCloseData;
   /** A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. Requires `view.use`. */
   "view.askEnded": ViewAskCloseData;
+  /** A plugin wants a file or a folder in the Trash: ask the person in this client. Requires `connected`. */
+  "trash.ask": TrashAskData;
+  /** A question this client was asked about the Trash has ended without its answer: its dialog goes away. Requires `connected`. */
+  "trash.askEnded": TrashAskEndedData;
   /** Do something in this client for a plugin (a link, the clipboard, focus). Requires `connected`. */
   "client.effect": ClientEffectData;
   /** A plugin's notice, in this client. Requires `connected`. */

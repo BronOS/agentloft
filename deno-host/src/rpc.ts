@@ -53,7 +53,10 @@ export const UNANSWERED = new Set(["view.disconnect", "view.shown", "view.hidden
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60_000;
 /** The methods whose longest wait is another (the daemon's own limits match): `oauth.authorize` waits for a person. */
-const MAX_TIMEOUT_OF: Record<string, number> = { "host.oauth.authorize": 5 * 60_000 };
+const MAX_TIMEOUT_OF: Record<string, number> = {
+  "host.oauth.authorize": 5 * 60_000,
+  "host.files.trash": 5 * 60_000,
+};
 /** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal). Under a
  * live call they carry its cause like any other; once that call was aborted or ended they go out as the plugin's own,
  * not refused, so clean-up never leaks (ADR 0024). */

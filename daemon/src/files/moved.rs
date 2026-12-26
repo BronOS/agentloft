@@ -1,0 +1,70 @@
+//! A rename or a move through agentloft takes the open files along (design 020, section 2): their panes keep their id and
+//! their generation, so what is typed there, and a page that shows the file, stay with it. For anybody else's rename the
+//! file is gone, and its pane says so.
+
+use std::path::{Path, PathBuf};
+
+use agentloft_protocol::{FileId, FileInfo};
+
+use crate::plugins::fence::{Refusal, RelPath, Root};
+use crate::plugins::files::{self, Moving};
+use crate::state::State;
+
+/// An open file, and where its project's folder really is.
+struct Open {
+    file: FileInfo,
+    folder: PathBuf,
+}
+
+/// Every open file, of every project: one folder can be in two of them.
+fn open(s: &State) -> Vec<Open> {
+    let mut all: Vec<Open> = Vec::new();
+    for file in s.file_panes.every_file() {
+        let known = all.iter().find(|o| o.file.project == file.project).map(|o| o.folder.clone());
+        let folder = known.or_else(|| s.model.project(&file.project)?.folder.canonicalize().ok());
+        all.extend(folder.map(|folder| Open { file, folder }));
+    }
+    all
+}
+
+impl Open {
+    /// Its path once `moving` is done; `None`: it stays, or leaves its project's folder.
+    fn after(&self, moving: &Moving) -> Option<String> {
+        let beneath = self.folder.join(&self.file.path).strip_prefix(&moving.from).ok()?.to_path_buf();
+        let to = if beneath.as_os_str().is_empty() { moving.to.clone() } else { moving.to.join(beneath) };
+        to.strip_prefix(&self.folder).ok().filter(|p| *p != Path::new(""))?.to_str().map(str::to_string)
+    }
+}
+
+/// [`files::rename`], with the panes of what moves. Refused when a tab has a file of the new name open: that one is gone
+/// from the disk, and may have text nobody saved. Blocking, on the daemon's runtime.
+pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> {
+    let mut held = Vec::new();
+    let moved = files::rename(root, from, to, |moving| {
+        let open = open(s);
+        let goes: Vec<(&Open, String)> = open.iter().filter_map(|o| Some((o, o.after(moving)?))).collect();
+        let taken = |project, path: &str| {
+            let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
+            open.iter().filter(stays).any(|o| &o.file.project == project && o.file.path == path)
+        };
+        if goes.iter().any(|(o, path)| taken(&o.file.project, path)) {
+            return Err(Refusal::TabOpen);
+        }
+        // Nothing is told of them until their panes know the new names.
+        held.extend(goes.iter().map(|(o, _)| s.transfers.watching.saving(&o.file)));
+        Ok(())
+    })?;
+    if let Some(moving) = moved {
+        let now: Vec<(FileId, u32, String)> =
+            open(s).iter().filter_map(|o| Some((o.file.id, o.file.generation, o.after(&moving)?))).collect();
+        // The disk has it already. A pane that cannot follow says that its file is gone.
+        if let Ok(files) = s.file_panes.move_files(&now) {
+            for file in &files {
+                if let Some(project) = s.model.project(&file.project) {
+                    s.transfers.watching.moved(file, &project.folder);
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
@@ -199,6 +200,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           keys: q.keys,
           backend: q.backend === 'up' ? 'up' : 'down',
           blob: q.blob,
+          ...(reveal ? { reveal: REVEAL } : {}),
           ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },

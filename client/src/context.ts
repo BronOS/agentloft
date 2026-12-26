@@ -1,7 +1,7 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, FileInfo, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, FileInfo, ProjectInfo, TabInfo, TrashAskData, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
@@ -79,12 +79,15 @@ export type Ask =
   | { kind: 'closeRoom'; room: number }
   /** "End this room…": its pane stays. */
   | { kind: 'endRoom'; room: number }
-  /** "Open with…": an open file, by its pane and the generation asked about, or the one a command's terminal has. */
-  | { kind: 'openWith'; file: { id: number; generation: number } | { terminal: number } }
+  /** "Open with…": an open file, by its pane and the generation asked about, or the one a command's terminal has, or
+   * one of a project by its path. */
+  | { kind: 'openWith'; file: { id: number; generation: number } | { terminal: number } | { project: string; path: string } }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
   | { kind: 'closeView'; placement: number; ask: number }
+  /** A plugin wants something in the Trash. `answer` counts once, and "no" when another dialog takes the place. */
+  | { kind: 'trash'; ask: TrashAskData; answer: (yes: boolean) => void }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {

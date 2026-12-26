@@ -21,7 +21,7 @@
   },
   "files": {
     "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
-    "api.json": "ea4bb6dc777b2ab1bda00958ba7703e156c1ca8468863057bc62af101d91d539",
+    "api.json": "8dd6e239f434887fdd25e16a0ef25b14399b1f514e031bdb0c4d00d196a1aabd",
     "editor.d.ts": "82fb93ee16c704ca120f9e8dcf98d8edd162dae6b54ea72caf4dc7bc2c5f46a9",
     "editor.js": "748ff8b3f117b5c81dccc2697eb953489dba48845f69985a556ea45049307f9b",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
@@ -58,10 +58,10 @@
     "editor/types/view.d.ts": "18d28a481715f94f6f0fc544f659c8befd3badce8704c91c977dd6745876a40f",
     "editor/yaml-5OBVB6C3.js": "9f1e24f94f0d14664e1b68cd23add2dc02d9f7491a24b0e4d016af72cfb0ab80",
     "frame-links.js": "0ed51ec23eec6ed23205856a1148cb6956732de46eadc67a7bdeef5e0b2fef33",
-    "manifest.schema.json": "84c910d58f8ddc1b76f54271afa481d5d6f4497497a8ae0107c7bbedd01d5cae",
-    "plugin.d.ts": "6f739883406e2d1dcbac574003385b667b9bad6feae7030a58f06326deab15db",
-    "since.json": "a4556404ecb328c8609dcd6f9ce832f5aab432207cdfc42a55301042f9d88bf0",
-    "view.d.ts": "c08bf9158b2ce37a17a2cc2c0fd7438f6890557c540a565ddff423bc019bfe68",
-    "view.js": "fd65f33c080f60d46cd4799a959f73da35cd9ded11cb6184fbdbe0ab80d944bf"
+    "manifest.schema.json": "947cf99e4d8f8fc6ca60076e8c98749a969df0af74dfac9c8627536d1f0bda42",
+    "plugin.d.ts": "8bc0326c75e155bbd9f4506f63a1fc82fea036bb6c7e29b91c5ff84012057a71",
+    "since.json": "a18b3c0249c7faa27052813307d2e25893af611c38b02b21eab6d3e1a4126f5e",
+    "view.d.ts": "62ceb6d826a54d86586a00a7fcab5e8d7282b0c4f527026e349df894baae26a1",
+    "view.js": "cb57b8972684b7ee40da303962c400c6c47411f1be271f530bb576952add98fa"
   }
 }

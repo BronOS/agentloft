@@ -4,7 +4,9 @@
 //! - a link is `http` or `https`, with a host and no `user:pass@`; clipboard text is at most 1 MiB;
 //! - links and the clipboard together: 3 per 10 s per plugin, a refusal counting none;
 //! - a gesture in that connection within 2 s makes it act at once (`click`); without one the client shows a
-//!   one-click notice instead, so a plugin never acts in a person's browser on its own.
+//!   one-click notice instead, so a plugin never acts in a person's browser on its own;
+//! - a file opened or shown uses its gesture up: one file for one click. Without one it counts as a link does, and the
+//!   notice asks. Finder and the file manager are only in the desktop app's windows on this computer.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -42,6 +44,8 @@ pub struct Limiter {
 struct Inner {
     /// The last gesture in each connection, by the plugin whose page or button it was in.
     gestures: HashMap<(ConnectionId, PluginId), Time>,
+    /// The same gestures, each until a file has used it up.
+    clicks: HashMap<(ConnectionId, PluginId), VecDeque<Time>>,
     /// When each plugin's recent links and clipboard writes went out.
     sent: HashMap<PluginId, VecDeque<Time>>,
 }
@@ -72,7 +76,25 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         Effect::Copy { text } if text.len() > MAX_COPY => {
             Err(refused("clipboard text is at most 1 MiB", reason::TOO_BIG))
         }
-        other @ (Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. }) => Ok(other),
+        other @ (Effect::Copy { .. }
+        | Effect::Focus { .. }
+        | Effect::Reveal { .. }
+        | Effect::OpenFile { .. }
+        | Effect::OpenFileWith { .. }
+        | Effect::RevealFile { .. }) => Ok(other),
+    }
+}
+
+/// Whether it takes a gesture of its own.
+fn once(effect: &Effect) -> bool {
+    matches!(effect, Effect::OpenFile { .. } | Effect::OpenFileWith { .. } | Effect::RevealFile { .. })
+}
+
+impl Inner {
+    fn take_click(&mut self, key: &(ConnectionId, PluginId), now: Time) -> bool {
+        let Some(clicks) = self.clicks.get_mut(key) else { return false };
+        clicks.retain(|t| (0..=GESTURE_MS).contains(&(now.0 - t.0)));
+        clicks.pop_front().is_some()
     }
 }
 
@@ -119,22 +141,29 @@ impl Effects for Limiter {
     ) -> Result<(), WireError> {
         let effect = check(effect)?;
         let now = self.clock.now();
-        let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. });
-        let click = {
+        let key = (connection, by.clone());
+        let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
+            let recent = |t: &Time| (0..=GESTURE_MS).contains(&(now.0 - t.0));
+            let click = match once(&effect) {
+                true => inner.take_click(&key, now),
+                false => inner.gestures.get(&key).is_some_and(recent),
+            };
+            let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. }) || (once(&effect) && !click);
             if capped && let Err(wait) = self.take(&mut inner, by, now) {
-                let mut e = WireError::new(ErrorCode::Limited, "3 links or clipboard writes in 10 s");
+                let mut e =
+                    WireError::new(ErrorCode::Limited, "3 links, clipboard writes or files without a click in 10 s");
                 e.retry_ms = Some(wait);
                 return Err(e);
             }
-            let key = (connection, by.clone());
-            inner.gestures.get(&key).is_some_and(|t| (0..=GESTURE_MS).contains(&(now.0 - t.0)))
+            (click, capped)
         };
+        let here = matches!(effect, Effect::RevealFile { .. });
         let data = ClientEffectData { placement, plugin: by.clone(), effect, click };
         // Delivered outside the lock: the outbox takes its own.
         let mut sent = false;
         self.fanout.to(connection, &mut |who, outbox| {
-            if matches!(who, Identity::Owner { .. }) {
+            if matches!(who, Identity::Owner { .. }) && (!here || outbox.is_by_ticket()) {
                 sent = outbox.send_event::<ClientEffect>(&data);
             }
         });
@@ -144,7 +173,12 @@ impl Effects for Limiter {
         if capped {
             self.give_back(by, now);
         }
-        Err(refused("no owner's client connection to do it in", reason::NO_CLIENT))
+        let why = if here {
+            "only the desktop app on this computer can show it"
+        } else {
+            "no owner's client connection to do it in"
+        };
+        Err(refused(why, reason::NO_CLIENT))
     }
 
     fn gesture(&self, connection: ConnectionId, plugin: &PluginId) {
@@ -152,6 +186,13 @@ impl Effects for Limiter {
         let mut inner = self.inner.lock().expect("effects lock");
         inner.gestures.retain(|_, t| now.0 - t.0 <= GESTURE_MS);
         inner.gestures.insert((connection, plugin.clone()), now);
+        inner.clicks.retain(|_, all| all.back().is_some_and(|t| now.0 - t.0 <= GESTURE_MS));
+        inner.clicks.entry((connection, plugin.clone())).or_default().push_back(now);
+    }
+
+    fn take_click(&self, connection: ConnectionId, plugin: &PluginId) -> bool {
+        let now = self.clock.now();
+        self.inner.lock().expect("effects lock").take_click(&(connection, plugin.clone()), now)
     }
 }
 

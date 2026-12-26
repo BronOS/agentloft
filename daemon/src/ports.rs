@@ -929,8 +929,16 @@ pub trait FilePanes: Send + Sync {
     fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }
+    /// The files have other names on the disk: each of these panes, if it is still at its generation, gets the new path
+    /// and nothing else, all in one step. One whose new path is open in another pane stays as it is. Answers those moved.
+    fn move_files(&self, _: &[(FileId, u32, String)]) -> Result<Vec<FileInfo>, DomainError> {
+        Err(DomainError::NotFound)
+    }
     fn file(&self, _: FileId) -> Option<FileInfo> {
         None
+    }
+    fn every_file(&self) -> Vec<FileInfo> {
+        Vec::new()
     }
     fn files_of(&self, _: &ProjectId) -> Vec<FileInfo> {
         Vec::new()

@@ -328,3 +328,9 @@ impl Hosts for RecordingHosts {
         Ok(())
     }
 }
+
+/// Nobody is connected.
+impl crate::ports::Fanout for NotBuilt {
+    fn each(&self, _: &mut dyn FnMut(&crate::outbox::Outbox)) {}
+    fn of(&self, _: &crate::access::Identity, _: &mut dyn FnMut(&crate::outbox::Outbox)) {}
+}

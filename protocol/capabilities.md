@@ -126,6 +126,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `view.dirty` | `view.use` | The page has unsaved changes in this client (core asks before closing it). |
 | `view.act` | `view.use` | A page asks for a link or the clipboard; needs a gesture within 2 s, else the one-click notice. |
 | `view.answerClose` | `view.use` | The person's answer to closing a view with unsaved changes. |
+| `trash.answer` | `file.use` | The person's answer to `trash.ask`, from the client that was asked. |
 | `view.close` | `layout.edit` | Close a view's placement (a person's ✕). |
 | `action.press` | `action.use` | Press a plugin's action on a target; accepted only for a button the daemon shows this client. |
 | `command.run` | `command.run` | Run a plugin's command (`aloft <name>`); answered when it ends (30 s). |
@@ -204,6 +205,12 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.files.watch` | `files.read` | Watch one folder (not its subfolders); the first signal is `ready`. |
 | `host.files.remove` | `files.write` | Remove a file or an empty folder. |
 | `host.files.rename` | `files.write` | Rename within one granted folder; never overwrites. |
+| `host.files.search` | `files.read` | Find files under a granted folder by the words in their paths; `.git` never. |
+| `host.files.makeFolder` | `files.write` | Make a folder (its parents too); never one that is there. |
+| `host.files.trash` | `files.write` | Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. |
+| `host.files.open` | `host.files.open` | Open a file by the person's rules, in one window: one file for one click there. |
+| `host.files.openWith` | `host.files.open` | Ask the person what opens a file, in one window, after a click there. |
+| `host.files.reveal` | `host.files.open` | Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. |
 | `host.files.readOutside` | `files.outside` | Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). |
 | `host.net.fetchPublic` | `net.public` | GET a public address through the daemon (16 MiB, 30 s). |
 | `host.oauth.authorize` | `oauth.signIn` | Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. |
@@ -242,6 +249,8 @@ A connection receives an event only if its principal holds the capability on the
 | `view.message` | `view.use` | A backend's message to one instance of its view. |
 | `view.askClose` | `view.use` | Ask this client whether to close a view it marks changed. |
 | `view.askEnded` | `view.use` | A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. |
+| `trash.ask` | `connected` | A plugin wants a file or a folder in the Trash: ask the person in this client. |
+| `trash.askEnded` | `connected` | A question this client was asked about the Trash has ended without its answer: its dialog goes away. |
 | `client.effect` | `connected` | Do something in this client for a plugin (a link, the clipboard, focus). |
 | `notice.show` | `connected` | A plugin's notice, in this client. |
 | `plugin.changed` | `plugin.read` | A plugin was installed or changed. |

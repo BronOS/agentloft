@@ -280,6 +280,16 @@ impl Watching {
         files.insert(file.id, new);
     }
 
+    /// agentloft renamed the file or moved it; `file` has the new path, in the project at `folder`. It is followed there from
+    /// now on, and the windows hear of it: its revision is another one. On the daemon's runtime.
+    pub fn moved(&self, file: &FileInfo, folder: &Path) {
+        let mut files = self.0.files();
+        let Some(known) = files.get_mut(&file.id).filter(|f| f.generation == file.generation) else { return };
+        known.behind = true;
+        known.task.abort();
+        known.task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), folder.into(), known.wake.clone()));
+    }
+
     /// The mode `file` had when it was last seen, if it is followed.
     pub fn mode(&self, file: &FileInfo) -> Option<u32> {
         self.0.files().get(&file.id).filter(|f| f.generation == file.generation)?.mode
