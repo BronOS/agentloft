@@ -28,6 +28,8 @@ plugin. Core picks who opens it.
 - It follows changes on disk. What git ignores is dimmed, and can be hidden; `.git` is never shown. A filter by path.
 - New file and New folder are buttons on top, and make it in the chosen folder. On a right click: Open, Open with…, New
   file, New folder, Rename, Move to Trash, Copy path, Reveal in Finder.
+- Reveal in Finder is Show in file manager on Linux: it opens the system's own one (Files, Dolphin, Thunar) with the file
+  chosen, or at least its folder.
 - One click shows the file in the one preview tab, which the next click replaces. A double click, or the first edit,
   keeps the tab.
 

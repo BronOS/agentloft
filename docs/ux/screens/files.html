@@ -198,7 +198,7 @@ const OPENERS = {
   pdf: { name: 'PDF viewer', by: 'plugin', exts: ['.pdf'], ic: 'file', on: true },
   shell: { name: 'Shell', by: 'plugin', exts: ['.sh', '.bash', '.zsh'], ic: 'term', on: false },
   markdown: { name: 'Markdown', by: 'plugin', exts: ['.md'], ic: 'note', on: false },
-  system: { name: 'System app', by: 'what macOS opens it with', all: true, ic: 'external', get on() { return !st.far } },
+  system: { name: 'System app', get by() { return `what ${st.os === 'mac' ? 'macOS' : 'Linux'} opens it with` }, all: true, ic: 'external', get on() { return !st.far } },
 }
 const DEF = { opener: 'editor', where: 'tab' }
 /** For each type, oldest first: the last one whose opener is there wins. */
@@ -219,14 +219,14 @@ function choose(ext, opener, where) {
 }
 
 // ── The window ──
-const st = { open: new Set(['src', 'src/webhooks', 'docs']), sel: 'src/webhooks/retry.ts', filter: '', ignored: true, files: true, tabs: [{ id: 'agent' }], cur: 'agent', edit: null, fresh: new Set(), far: true, move: null }
+const st = { open: new Set(['src', 'src/webhooks', 'docs']), sel: 'src/webhooks/retry.ts', filter: '', ignored: true, files: true, tabs: [{ id: 'agent' }], cur: 'agent', edit: null, fresh: new Set(), far: true, os: 'mac', move: null }
 const tabOf = (id) => st.tabs.find((t) => t.id === id)
 let over = null
 
 function openFile(path, o = {}) {
   const r = ruleFor(extOf(path)), opener = o.opener ?? r.opener, where = o.where ?? r.where
   if (st.files && FILES[path]) st.sel = path
-  if (opener === 'system') { toast(`${base(path)} opened in its macOS app`); return drawTree() }
+  if (opener === 'system') { toast(`${base(path)} opened in its system app`); return drawTree() }
   if (where === 'overlay') { showOver(path, opener, o.line); return drawTree() }
   let t = st.tabs.find((x) => x.path === path)
   if (t) { t.opener = opener; if (o.keep) t.preview = false }
@@ -341,7 +341,7 @@ function bodyOf(v) {
   if (o.startsWith('cmd:')) return h('pre', { class: 'term al-term', tabindex: '0' }, h('span', { class: 'dim' }, `$ ${o.slice(4).replace('{file}', v.path)}\n\n`), f.text ?? '', h('span', { class: 'dim' }, `~\n~\n~\n"${v.path}" ${(f.text ?? '').split('\n').length - 1}L`))
   if (o === 'pdf') return h('div', { class: 'pdf' }, h('div', {}, h('h1', {}, 'Contract'), h('p', {}, 'Between Harbor Ltd and the one who reads this page. A plugin draws it: the whole view is its own.'), h('p', {}, 'Page 1 of 4')))
   if (o === 'picture') return h('div', { class: 'pic' }, h('div', { role: 'img', 'aria-label': 'logo.png', html: '<svg width="220" height="220" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#24405e"/><path d="M50 20v56M30 58c4 12 12 18 20 18s16-6 20-18M38 34h24" stroke="#f3d9a4" stroke-width="7" fill="none" stroke-linecap="round"/></svg>' }))
-  if (f.text === undefined) return h('div', { class: 'plain' }, icon('file'), h('b', {}, base(v.path)), h('span', {}, `${f.size}. This is not text, and nothing here opens ${extOf(v.path)} files yet.`), h('div', {}, st.far ? h('button', { type: 'button', class: 'al-primary', onclick: () => download(v.path) }, 'Download') : h('button', { type: 'button', class: 'al-primary', onclick: () => toast(`${base(v.path)} opened in its macOS app`) }, 'Open in its macOS app'), h('button', { type: 'button', onclick: () => openWith(v.path) }, 'Open with…')))
+  if (f.text === undefined) return h('div', { class: 'plain' }, icon('file'), h('b', {}, base(v.path)), h('span', {}, `${f.size}. This is not text, and nothing here opens ${extOf(v.path)} files yet.`), h('div', {}, st.far ? h('button', { type: 'button', class: 'al-primary', onclick: () => download(v.path) }, 'Download') : h('button', { type: 'button', class: 'al-primary', onclick: () => toast(`${base(v.path)} opened in its system app`) }, 'Open in its system app'), h('button', { type: 'button', onclick: () => openWith(v.path) }, 'Open with…')))
   if (v.compare && f.theirs) return compare(v)
   return o === 'markdown' ? markdown(v) : editor(v)
 }
@@ -514,7 +514,7 @@ function menuItems(path) {
       r.opener === 'system' ? null : mi({ onclick: () => openFile(path, { where: other, keep: true }) }, icon(other === 'tab' ? 'window' : 'stack'), other === 'tab' ? 'Open in a tab' : 'Open in an overlay'),
       mi({ onclick: () => openWith(path) }, icon('list'), 'Open with…'), h('hr')] : null,
     mi({ onclick: () => make(dir, false) }, icon('fileplus'), 'New file'), mi({ onclick: () => make(dir, true) }, icon('folderplus'), 'New folder'), st.far ? upItems(dir) : null,
-    path ? [h('hr'), mi({ onclick: () => { st.edit = { kind: 'rename', path }; drawTree() } }, icon('pen'), 'Rename', h('span', { class: 'al-key' }, 'F2')), mi({ onclick: () => toast('Path copied') }, icon('link'), 'Copy path'), st.far ? mi({ onclick: () => download(path) }, icon('download'), file ? 'Download' : 'Download as a .zip') : mi({ onclick: () => toast('Shown in Finder') }, icon('external'), 'Reveal in Finder'),
+    path ? [h('hr'), mi({ onclick: () => { st.edit = { kind: 'rename', path }; drawTree() } }, icon('pen'), 'Rename', h('span', { class: 'al-key' }, 'F2')), mi({ onclick: () => toast('Path copied') }, icon('link'), 'Copy path'), st.far ? mi({ onclick: () => download(path) }, icon('download'), file ? 'Download' : 'Download as a .zip') : mi({ onclick: () => toast(st.os === 'mac' ? 'Shown in Finder' : 'Shown in the file manager') }, icon('external'), st.os === 'mac' ? 'Reveal in Finder' : 'Show in file manager'),
       h('hr'), mi({ class: 'al-mi al-danger', onclick: () => trash(path) }, icon('trash'), 'Move to Trash')] : null,
   ]
 }
@@ -664,7 +664,7 @@ function edited(both) {
 function agentAdds() { const p = 'src/webhooks/once.ts'; if (FILES[p]) return toast('once.ts is there already'); FILES[p] = { text: 'export const once = new Set<string>()\n' }; st.open.add('src').add('src/webhooks'); st.fresh.add(p); st.files = true; draw(); setTimeout(() => { st.fresh.delete(p); drawTree() }, 6000) }
 function review() {
   const b = (label, f) => h('button', { type: 'button', class: 'rv-try', onclick: f }, label)
-  const el = reviewStrip({ page: 'Files', extra: h('span', { class: 'rv-links' }, b(st.far ? 'On a server ⇄' : 'On this computer ⇄', () => { st.far = !st.far; review(); drawAll() }), b('Agent adds a file', agentAdds), b('Agent edits this file', () => edited(false)), b('You both edit it', () => edited(true)), b(OPENERS.shell.on ? 'Uninstall Shell' : 'Install Shell', () => install('shell')), b(OPENERS.markdown.on ? 'Uninstall Markdown' : 'Install Markdown', () => install('markdown'))) })
+  const el = reviewStrip({ page: 'Files', extra: h('span', { class: 'rv-links' }, b(st.far ? 'On a server ⇄' : st.os === 'mac' ? 'On this Mac ⇄' : 'On this Linux ⇄', () => { if (st.far) { st.far = false; st.os = 'mac' } else if (st.os === 'mac') st.os = 'linux'; else { st.far = true; st.os = 'mac' } review(); drawAll() }), b('Agent adds a file', agentAdds), b('Agent edits this file', () => edited(false)), b('You both edit it', () => edited(true)), b(OPENERS.shell.on ? 'Uninstall Shell' : 'Install Shell', () => install('shell')), b(OPENERS.markdown.on ? 'Uninstall Markdown' : 'Install Markdown', () => install('markdown'))) })
   el.id = 'review'; $('review').replaceWith(el)
 }
 review(); draw()
