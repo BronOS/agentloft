@@ -3,6 +3,7 @@
 
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import { mainError } from './errors.ts'
+import { untilHeard } from './tell.ts'
 
 /** Whether some frame inside the page, at any depth, shares the page's origin. Such a frame reaches this bridge as
  * `parent.agentloft` or `top.agentloft`, and main sees the call come from the top frame, so the bridge answers
@@ -69,7 +70,11 @@ export const appWindow = {
   onLeaving: (save: () => Promise<void>) => {
     const saved = () => void call('textSaved').catch(() => {})
     const off = listen<void>('agentloft:leaving')(() => void save().then(saved, saved))
-    void call('savesText').catch(() => {})
-    return off
+    // Main answers nothing while it has no daemon: it hears it once it has one again.
+    const stop = untilHeard(() => call('savesText'))
+    return () => {
+      stop()
+      off()
+    }
   },
 }

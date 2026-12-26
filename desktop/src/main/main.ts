@@ -20,7 +20,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, folderDialog, linkTarget, serve, type FirstRunHandlers, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
-import { leaving } from './leaving.ts'
+import { holding, leaving, LOSE_TEXT, portMover } from './leaving.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
 import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
@@ -154,6 +154,13 @@ function open(kind: WindowKind): BrowserWindow {
       if (!w.isDestroyed()) w.close()
     })
   })
+  w.webContents.on('will-prevent-unload', (e) =>
+    holding(e, () => dialog.showMessageBoxSync(w, LOSE_TEXT), () => {
+      // The next close asks the page to save again, and a Quit that this stopped is over.
+      saved = false
+      quitting = false
+    }),
+  )
   w.on('moved', changed)
   w.on('resized', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
@@ -327,15 +334,15 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   c.on('access.changed', announce)
   // The port was changed while it runs: this connection lives on, the windows move. The page that asked for the change
   // gets its answer first.
-  c.on('network.changed', (n) => {
-    if (main?.client !== c || n.settings.port === main.port) return
-    // Another port is another origin, where the pages' drafts are not: they save while they are still at the old one.
-    void texts.all().then(() => {
-      if (main?.client !== c || n.settings.port === main.port) return
-      main.port = n.settings.port
+  const toPort = portMover(
+    () => (main?.client === c ? main.port : null),
+    () => texts.all(),
+    (port) => {
+      main!.port = port
       setTimeout(() => moveWindows(), 300)
-    })
-  })
+    },
+  )
+  c.on('network.changed', (n) => toPort(n.settings.port))
   c.on('browser.changed', ({ page }) => void (model.pages = [...model.pages.filter((p) => p.id !== page.id), page]))
   c.on('browser.closed', ({ page }) => void (model.pages = model.pages.filter((p) => p.id !== page)))
   c.on('settings.changed', (s) => {
@@ -425,11 +432,12 @@ function stopped(): void {
   // The daemon is gone, so the pages can only keep drafts, and the bridge takes no answer from them any more: a moment
   // is all they need.
   void Promise.all([saveWindows(true), within(texts.all(), 500)]).finally(() => {
-    for (const r of wins.values()) if (visible(r)) r.window.close()
-      else if (!r.window.isDestroyed()) r.window.destroy()
-    if (!mac) {
+    for (const r of wins.values()) if (!visible(r) && !r.window.isDestroyed()) r.window.destroy()
+    // Not `app.exit`: a page with the only copy of a text still has its say.
+    if (mac) for (const r of wins.values()) r.window.close()
+    else {
       quitting = true
-      app.exit(0)
+      app.quit()
     }
   })
 }
@@ -1010,7 +1018,7 @@ if (!app.requestSingleInstanceLock()) {
 
   // Closing windows stops nothing. On Linux closing the last one ends the app, never with "stop".
   app.on('window-all-closed', () => {
-    if (mac || stopping) return
+    if (mac || (stopping && quitting)) return
     quitting = true
     void pendingSave().finally(() => app.quit())
   })

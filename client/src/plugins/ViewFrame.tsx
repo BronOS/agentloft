@@ -234,7 +234,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             edits?.edited(m.text, m.at)
             return
           case 'save':
-            edits?.save(m.asked)
+            // Asked by the person only if they just acted here: a page does not accept a draft for them.
+            edits?.save(m.asked && gesture)
             return
           case 'flushed':
             flushes.get(m.id)?.()

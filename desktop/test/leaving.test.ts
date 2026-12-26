@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { leaving } from '../src/main/leaving.ts'
+import { holding, leaving, LOSE_TEXT, portMover } from '../src/main/leaving.ts'
+import { untilHeard } from '../src/preload/tell.ts'
 
 const page = (id: number) => {
   const sent: string[] = []
@@ -43,4 +44,45 @@ test('a page that never answers holds it no longer than the deadline; one that i
   slow.gone(1)
   await asked
   assert.equal(slow.ask(1), null)
+})
+
+test('a page with the only copy of a text keeps its window unless the person says to lose it', () => {
+  for (const [answer, goes] of [[LOSE_TEXT.cancelId, false], [1, true]] as const) {
+    const did: string[] = []
+    holding({ preventDefault: () => void did.push('goes') }, () => answer, () => void did.push('stays'))
+    assert.deepEqual(did, [goes ? 'goes' : 'stays'])
+  }
+})
+
+test('a port changed again while the pages save: the windows go to the one heard last', async () => {
+  let at: number | null = 1
+  const moved: number[] = []
+  const saves: (() => void)[] = []
+  const to = portMover(() => at, () => new Promise<void>((r) => void saves.push(r)), (p) => void (moved.push(p), (at = p)))
+  to(2)
+  to(1)
+  saves.splice(0).forEach((r) => r())
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(moved, [], 'back before anything moved')
+  to(2)
+  to(3)
+  saves.splice(0).forEach((r) => r())
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(moved, [3])
+  to(4)
+  at = null
+  saves.splice(0).forEach((r) => r())
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(moved, [3], 'the connection is gone')
+})
+
+test('what main refused while it had no daemon is said again until it hears it', async () => {
+  let asks = 0
+  untilHeard(() => (++asks < 3 ? Promise.reject(new Error('refused')) : Promise.resolve()), 1)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(asks, 3)
+  let again = 0
+  untilHeard(() => (again++, Promise.reject(new Error('refused'))), 1)()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(again, 1)
 })

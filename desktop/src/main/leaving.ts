@@ -47,3 +47,35 @@ export function leaving(ms = SAVE_MS) {
     all: async () => void (await Promise.all([...keeps.keys()].map(ask))),
   }
 }
+
+/** The system dialog for a page that has the only copy of a text (`beforeunload`): the window is closing, or goes
+ * elsewhere. The first button keeps it. */
+export const LOSE_TEXT = {
+  type: 'warning' as const,
+  message: 'Lose the text that is not saved?',
+  detail: 'Something you typed in a file is not saved, and there is no other copy of it.',
+  buttons: ['Go back', 'Lose it'],
+  defaultId: 0,
+  cancelId: 0,
+}
+
+/** Electron's `will-prevent-unload`: the page stays unless the person says to lose the text. `stays`: whatever was
+ * ending, a window or the app, does not go on. */
+export function holding(event: { preventDefault(): void }, ask: () => number, stays: () => void): void {
+  if (ask() === 1) event.preventDefault()
+  else stays()
+}
+
+/** A changed port is another origin, where the pages' drafts are not: they save at the old one first. Changed again
+ * meanwhile, the windows go to the port heard last. `at`: the port they are on; null once there is nothing to move. */
+export function portMover(at: () => number | null, save: () => Promise<void>, move: (port: number) => void): (port: number) => void {
+  let last = 0
+  return (port) => {
+    last = port
+    if (port === at()) return
+    void save().then(() => {
+      const now = at()
+      if (now !== null && now !== last) move(last)
+    })
+  }
+}

@@ -206,6 +206,7 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
     if (drawn !== null) contentDrawn(id)
   }, [drawn, id])
 
+  const state = stateWords(doc, live)
   const barIs = none ? is : paged?.generation === generation ? paged.is : null
   const compare = useCompare(f, doc, docs)
   return (
@@ -221,7 +222,7 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={stateWords(doc, live)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
       {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
       {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} /> : null}
       {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
@@ -266,7 +267,7 @@ function useCompare(f: FileInfo, doc: DocView | null, docs: Documents): { shown:
   }
   return {
     open: () => setOn(about),
-    shown: show ? <Compare mine={doc.text} disk={disk} keep={(v) => end(() => keep(v))()} take={doc.conflict ? end(() => docs.take(f)) : null} close={end()} /> : null,
+    shown: show ? <Compare file={f.id} mine={doc.text} disk={disk} keep={(v) => end(() => keep(v))()} take={doc.conflict ? end(() => docs.take(f)) : null} close={end()} /> : null,
   }
 }
 

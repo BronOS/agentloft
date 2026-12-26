@@ -143,6 +143,34 @@ describe('a file its opener’s page shows', () => {
     expect(screen.queryByText('Not saved')).toBeNull()
   })
 
+  it('the keys follow to the two texts, and stay with the file when the conflict ends by itself', async () => {
+    const r = await typedIn()
+    await r.type('mine')
+    await r.reconnect('others')
+    const compare = screen.getByRole('button', { name: 'Compare' })
+    compare.focus()
+    fireEvent.click(compare)
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Your text and the text on disk' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await settle()
+    // It goes on by itself: the disk says what was typed.
+    screen.getByRole('button', { name: 'Keep mine' }).focus()
+    await r.reconnect('mine')
+    await settle()
+    expect(screen.queryByText('This file changed on disk while you were typing')).toBeNull()
+    expect(document.activeElement).toBe(r.container.querySelector('.fbody'))
+  })
+
+  it('a screen reader hears what needs the person, and not each pause in their typing', async () => {
+    const r = await typedIn()
+    const live = () => r.container.querySelector('output.saved')!.getAttribute('aria-live')
+    await r.type('mine')
+    expect([screen.getByText('Editing…'), live()]).toEqual([expect.anything(), 'off'])
+    await r.reconnect('others')
+    expect([screen.getByText('Not saved'), live()]).toEqual([expect.anything(), 'polite'])
+  })
+
   it('what is typed for a file that is gone stays on show, with the way to save it again', async () => {
     const r = await typedIn()
     await r.type('mine')

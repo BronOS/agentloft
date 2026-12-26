@@ -436,8 +436,15 @@ describe('a view frame', () => {
       open: () => ({ edited: (text, at) => void heard.push(`${name} ${text} ${at}`), save: (asked) => void heard.push(`${name} save ${asked}`), end: () => void heard.push(`${name} end`) }),
       drawn: () => {},
     })
-    const v = await mount({ file: opened('a.md') })
+    const person = { isActive: false, hasBeenActive: true }
+    const v = await mount({ file: opened('a.md'), activation: { userActivation: person } as unknown as Pick<Navigator, 'userActivation'> })
     const port = await handshake(v.iframe()!)
+    // The page says the person asked, and they did nothing: it saves, and accepts no draft for them.
+    port.postMessage({ t: 'save', asked: true })
+    await vi.waitFor(() => expect(heard).toEqual(['a.md save false']))
+    heard.length = 0
+    person.isActive = true
+    v.iframe()!.focus()
     port.postMessage({ t: 'edited', text: 'mine', at: 7 })
     port.postMessage({ t: 'save', asked: true })
     // Not a text, no number, no word on who asked: nothing of it counts.

@@ -32,6 +32,8 @@ const CLOSING = 5000
 export const LINGER = 1000
 /** The tries of one save: the pane moved on, the daemon was busy, an answer was lost. */
 const TRIES = 4
+/** How long what a page still sends counts for nothing, once the person closed its pane. */
+const SHUT = 5000
 
 /** The file as it was on disk once. `text` is null for one that is not text. */
 export interface Version {
@@ -47,6 +49,8 @@ export interface Conflict {
   other: string | null
   /** The person's text comes from an earlier window, from this time (ms since the epoch). */
   draft: number | null
+  /** It was typed over a text that was gone by then: the disk may say anything, only a choice ends this. */
+  unseen?: boolean
 }
 
 /** A file's text as its pane says it. A new object for each change. */
@@ -65,6 +69,8 @@ export interface DocView {
   /** The person closes the pane, and the text is not saved. */
   asking: boolean
   said: 'saved' | 'changed' | null
+  /** The person asked to save, and typed nothing since. */
+  asked: boolean
 }
 
 const nothing = () => {}
@@ -85,6 +91,8 @@ interface Link {
   page: PageSide
   writes: boolean
   ended: boolean
+  /** When the person closed the pane, with everything in it saved or given up. */
+  shut: number
 }
 
 interface Doc {
@@ -100,6 +108,7 @@ interface Doc {
   asking: boolean
   /** The page that typed last. */
   by: Link | null
+  asked: boolean
   /** Texts that were sent and never answered: found on the disk, they are the person's own. */
   sent: string[]
   /** The file is gone, and the person wants it back. */
@@ -110,6 +119,10 @@ interface Doc {
   /** Jobs on the disk, one after another. */
   jobs: Promise<unknown>
   draft: 'none' | 'kept' | 'failed'
+  /** The text the draft has. */
+  stored: string | null
+  /** The person has heard that no pane can be opened for it. */
+  told: boolean
   /** The draft that is written next; null while none waits. */
   drafting: Promise<void> | null
   view: DocView | null
@@ -181,6 +194,7 @@ export class Documents {
       loose: unsaved(doc) && doc.draft === 'failed',
       asking: doc.asking,
       said: doc.said,
+      asked: doc.asked,
     })
   }
 
@@ -192,6 +206,10 @@ export class Documents {
   save(f: Pick<FileInfo, 'project' | 'path'>, asked = true): void {
     const doc = this.#docs.get(keyOf(f))
     if (!doc) return
+    if (asked) {
+      doc.asked = true
+      this.#changed(doc)
+    }
     const c = doc.conflict
     if (asked && c?.draft && c.disk !== 'gone' && c.disk.revision === doc.base.revision) void this.keepMine(f, c.disk)
     else void this.#saveNow(doc)
@@ -234,6 +252,9 @@ export class Documents {
     if (!doc) return
     doc.asking = false
     if (!close) return this.#changed(doc)
+    this.#shut(doc)
+    doc.anew = false
+    doc.sent = []
     clearTimeout(doc.timer)
     const disk = doc.conflict?.disk
     doc.conflict = null
@@ -259,7 +280,7 @@ export class Documents {
   /** A page of this file's opener, for as long as it lives. */
   open(f: Pick<FileInfo, 'project' | 'path'>, writes: boolean, page: PageSide): PageEdits {
     const key = keyOf(f)
-    const link: Link = { n: ++this.#pages, page, writes, ended: false }
+    const link: Link = { n: ++this.#pages, page, writes, ended: false, shut: 0 }
     const links = this.#links.get(key) ?? new Set()
     this.#links.set(key, links.add(link))
     return {
@@ -287,7 +308,7 @@ export class Documents {
   async text(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, writes: boolean, signal: AbortSignal, read: (is: FilesReadResult) => void): Promise<FileAnswer | FileRead> {
     const kept = () => {
       const doc = this.#docs.get(keyOf(f))
-      if (!doc || !(doc.conflict || doc.saving || unsaved(doc))) return null
+      if (!doc || !(doc.conflict || doc.saving || doc.sent.length || unsaved(doc))) return null
       read(doc.base.is)
       return { text: doc.text, at: doc.at }
     }
@@ -328,7 +349,10 @@ export class Documents {
       if (!doc) return true
       const open = () => doc.conflict !== null || unsaved(doc)
       if (open() && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
-      if (!open()) return true
+      if (!open()) {
+        this.#shut(doc)
+        return true
+      }
       doc.asking = true
       this.#changed(doc)
       return false
@@ -340,15 +364,21 @@ export class Documents {
     await Promise.all([...this.#links.keys()].map((k) => this.#handOver(k)))
     await Promise.all(
       [...this.#docs.values()].map(async (doc) => {
-        await this.#saveNow(doc)
-        await doc.drafting
+        // A draft that could not be written is tried once more: there may be room by now.
+        const draft = async () => {
+          await doc.drafting
+          if (doc.draft !== 'failed') return
+          this.#keepDraft(doc)
+          await doc.drafting
+        }
+        await Promise.all([this.#saveNow(doc), draft()])
       }),
     )
   }
 
   /** Whether closing the window now would lose something typed. */
   loose(): boolean {
-    return [...this.#docs.values()].some((d) => unsaved(d) && d.draft !== 'kept')
+    return [...this.#docs.values()].some((d) => unsaved(d) && (d.draft !== 'kept' || d.stored !== d.text))
   }
 
   // ---- inside ------------------------------------------------------------------------------------------------------
@@ -364,6 +394,7 @@ export class Documents {
       failed: null,
       said: null,
       asking: false,
+      asked: false,
       by: null,
       sent: [],
       anew: false,
@@ -371,6 +402,8 @@ export class Documents {
       timer: undefined,
       jobs: Promise.resolve(),
       draft: 'none',
+      stored: null,
+      told: false,
       drafting: null,
       view: null,
     }
@@ -387,13 +420,33 @@ export class Documents {
 
   /** One that no page shows, with nothing of the person's in it, is read anew when it is opened again. */
   #letGo(doc: Doc): void {
-    if (unsaved(doc) || doc.conflict || doc.saving || this.#links.has(keyOf(doc)) || this.#docs.get(keyOf(doc)) !== doc) return
+    if (unsaved(doc) || doc.conflict || doc.saving || doc.sent.length || this.#links.has(keyOf(doc)) || this.#docs.get(keyOf(doc)) !== doc) return
     clearTimeout(doc.timer)
     this.#docs.delete(keyOf(doc))
   }
 
   #linksOf(doc: Doc): Link[] {
     return [...(this.#links.get(keyOf(doc)) ?? [])].filter((l) => !l.ended)
+  }
+
+  #shut(doc: Doc): void {
+    for (const l of this.#links.get(keyOf(doc)) ?? []) l.shut = Date.now()
+  }
+
+  /** The person just closed the pane this page was in. */
+  #closed(link: Link | null): boolean {
+    return link !== null && link.shut > 0 && Date.now() - link.shut < SHUT
+  }
+
+  /** What a page sent once the person had closed its pane: the file does not open again for it. */
+  #forget(doc: Doc): void {
+    clearTimeout(doc.timer)
+    doc.conflict = null
+    doc.failed = null
+    doc.sent = []
+    doc.anew = false
+    this.#replace(doc, doc.base)
+    void this.#undraft(doc)
   }
 
   /** The pages show the text the document has now. */
@@ -421,6 +474,7 @@ export class Documents {
     doc.at = ++this.#at
     doc.conflict = { disk, other: null, draft: d.time }
     doc.draft = 'kept'
+    doc.stored = d.text
     this.#push(doc)
     this.#changed(doc)
   }
@@ -428,15 +482,17 @@ export class Documents {
   #edited(doc: Doc, link: Link, text: string, at: number): void {
     // A page on its way out, and the one that took its place was typed in since: the later text stands.
     if (link.ended && doc.by !== null && doc.by.n > link.n) return
+    if (this.#closed(link) && (link.ended || !this.#pane(doc))) return
     const older = at !== doc.at
     const first = !unsaved(doc)
     doc.by = link
     doc.text = text
     doc.said = null
+    doc.asked = false
     if (older) {
       // Typed over a text the page did not have any more by the time it was handed over: what took its place is on the
       // disk, and the person has not seen it.
-      if (!doc.conflict && unsaved(doc)) doc.conflict = { disk: doc.base, other: null, draft: null }
+      if (!doc.conflict && unsaved(doc)) doc.conflict = { disk: doc.base, other: null, draft: null, unseen: true }
       doc.at = ++this.#at
       this.#push(doc)
     } else this.#push(doc, link)
@@ -466,7 +522,7 @@ export class Documents {
     doc.drafting ??= (async () => {
       // The text as it is when its turn comes.
       await Promise.resolve()
-      let had = null as { text: string; base: Version } | null
+      let had = null as { text: string; revision: string } | null
       for (;;) {
         const { text, base } = doc
         if ((!unsaved(doc) && !doc.conflict) || this.#docs.get(keyOf(doc)) !== doc) {
@@ -476,12 +532,15 @@ export class Documents {
           await this.#undraft(doc)
           continue
         }
-        if (had?.text === text && had.base === base) break
-        had = { text, base }
+        // Typed over a text the person never saw: no version, so the next window never calls the file unchanged.
+        const revision = doc.conflict?.unseen ? '' : base.revision
+        if (had?.text === text && had.revision === revision) break
+        had = { text, revision }
         const of = base.is.text
-        const kept = await this.#drafts.put({ project: doc.project, path: doc.path, text, revision: base.revision, lineEnds: of?.lineEnds ?? 'lf', bom: of?.bom ?? false, time: Date.now() })
+        const kept = await this.#drafts.put({ project: doc.project, path: doc.path, text, revision, lineEnds: of?.lineEnds ?? 'lf', bom: of?.bom ?? false, time: Date.now() })
         const was = doc.draft
         doc.draft = kept ? 'kept' : 'failed'
+        if (kept) doc.stored = text
         if (was !== doc.draft) this.#changed(doc)
       }
       doc.drafting = null
@@ -491,6 +550,7 @@ export class Documents {
   async #undraft(doc: Doc): Promise<void> {
     if (doc.draft === 'none' && !doc.drafting) return
     doc.draft = 'none'
+    doc.stored = null
     await this.#drafts.remove(doc.project, doc.path)
   }
 
@@ -500,6 +560,8 @@ export class Documents {
     doc.failed = null
     doc.asking = false
     doc.sent = []
+    doc.anew = false
+    doc.told = false
     doc.said = 'saved'
     clearTimeout(doc.timer)
     this.#changed(doc)
@@ -543,7 +605,8 @@ export class Documents {
     if (!model || (!one && this.#model === model)) return
     this.#model = model
     for (const doc of one ? [one] : this.#docs.values()) {
-      if ((unsaved(doc) || doc.conflict) && !doc.saving && this.#session.client && !this.#pane(doc)) void this.#job(doc, async () => void ((unsaved(doc) || doc.conflict) && (await this.#home(doc))))
+      if (unsaved(doc) && this.#closed(doc.by) && !this.#pane(doc)) this.#forget(doc)
+      else if ((unsaved(doc) || doc.conflict) && !doc.saving && this.#session.client && !this.#pane(doc)) void this.#job(doc, async () => void ((unsaved(doc) || doc.conflict) && (await this.#home(doc))))
     }
   }
 
@@ -551,18 +614,29 @@ export class Documents {
   async #home(doc: Doc): Promise<{ file: number; generation: number } | null> {
     const f = this.#pane(doc)
     if (f) return { file: f.id, generation: f.generation }
+    const { name } = parts(doc.path)
+    // Said once: each change of the model asks again.
+    const tell = (words: string) => {
+      if (!doc.told) toast(words, { error: true, ms: 15_000 })
+      doc.told = true
+    }
     // Its project is gone, and there is no window to show it in.
-    if (!this.#session.getView().model?.projects.some((p) => p.id === doc.project)) return null
+    if (!this.#session.getView().model?.projects.some((p) => p.id === doc.project)) {
+      tell(`The project of ${name} was removed: the text you typed in it is not saved.`)
+      return null
+    }
     try {
       const { file } = await this.#session.call('files.open', { project: doc.project, path: doc.path, keep: true })
       // The model hears of it before or after the answer.
       for (let n = 0; n < 100 && !this.#pane(doc); n++) await new Promise((r) => setTimeout(r, 20))
-      toast(`${parts(doc.path).name} was closed or replaced while you typed in it. It is open again, with your text.`, { ms: 8000 })
+      doc.told = false
+      toast(`${name} was closed or replaced while you typed in it. It is open again, with your text.`, { ms: 8000 })
       held.show?.(doc.project, file.id)
       return { file: file.id, generation: file.generation }
     } catch (e) {
       if (!this.#session.client) return null
       doc.failed = refusalWords(e)
+      tell(`Your text in ${name} is not saved. ${doc.failed} This window keeps it: once ${name} opens again, it is there.`)
       this.#changed(doc)
       return null
     }
@@ -586,9 +660,10 @@ export class Documents {
     switch (got.kind) {
       case 'gone':
         // One the person never changed has nothing to keep: its pane says that it is gone.
+        if (!mine) doc.sent = []
         if (!mine || doc.anew) return
         doc.failed = null
-        doc.conflict = { disk: 'gone', other: other ?? doc.conflict?.other ?? null, draft: doc.conflict?.draft ?? null }
+        doc.conflict = { disk: 'gone', other: other ?? doc.conflict?.other ?? null, draft: doc.conflict?.draft ?? null, unseen: doc.conflict?.unseen ?? false }
         return this.#changed(doc)
       case 'text':
       case 'other':
@@ -606,7 +681,14 @@ export class Documents {
 
   #found(doc: Doc, v: Version, other: string | null): void {
     const c = doc.conflict
+    // An earlier text of the person's own, written though its answer was lost: what they have now goes over it.
+    if (!c && other === null && !same(v.text, doc.text) && doc.sent.some((t) => same(v.text, t))) {
+      doc.base = v
+      doc.anew = false
+      return this.#changed(doc)
+    }
     if (!unsaved(doc) && !c && other === null) {
+      doc.sent = []
       if (v.text === null) return
       const another = !same(v.text, doc.text)
       this.#replace(doc, v)
@@ -620,7 +702,7 @@ export class Documents {
       return this.#settled(doc)
     }
     const nobodys = same(v.text, doc.base.text) || doc.sent.some((t) => same(v.text, t))
-    if (second === null && !c?.draft && nobodys) {
+    if (second === null && !c?.draft && !c?.unseen && nobodys) {
       doc.base = v
       doc.conflict = null
       doc.anew = false
@@ -628,7 +710,7 @@ export class Documents {
     }
     doc.anew = false
     doc.failed = null
-    doc.conflict = { disk: v, other: second, draft: c?.draft ?? null }
+    doc.conflict = { disk: v, other: second, draft: c?.draft ?? null, unseen: c?.unseen ?? false }
     this.#changed(doc)
     this.#keepDraft(doc)
   }
@@ -678,8 +760,9 @@ export class Documents {
           return this.#changed(doc)
         case 'stale':
         case 'lost':
-          doc.sent.push(text)
-          if (r.kind === 'stale') doc.anew = false
+          // A refused text was not written: the same one on the disk is somebody else's.
+          if (r.kind === 'lost') doc.sent.push(text)
+          else doc.anew = false
           await this.#settle(doc, r.kind === 'stale' ? r.other : null)
           break
         case 'busy':
@@ -698,7 +781,8 @@ export class Documents {
 }
 
 const keyOf = (f: Pick<FileInfo, 'project' | 'path'>) => `${f.project}\n${f.path}`
-const unsaved = (doc: Doc) => !same(doc.text, doc.base.text)
+/** `anew`: a file that is gone and wanted back is not on the disk, whatever its text. */
+const unsaved = (doc: Doc) => doc.anew || !same(doc.text, doc.base.text)
 
 const all = new WeakMap<Session, Documents>()
 
@@ -711,10 +795,10 @@ export function documentsOf(session: Session): Documents {
   held.closing = (pane) => docs.closing(pane)
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && void docs.leaving())
   addEventListener('pagehide', () => void docs.leaving())
-  // The app waits for the page before a window goes. A browser does not: it asks the person, only when a close would
-  // lose a text.
-  if (appWindow) appWindow.onLeaving?.(() => docs.leaving())
-  else {
+  // The app waits for the page before a window goes. Then, there as in a browser, the person is asked only when a close
+  // would lose a text. An app too old to ask (it has no `onLeaving`) would only keep its window open without a word.
+  appWindow?.onLeaving?.(() => docs.leaving())
+  if (!appWindow || appWindow.onLeaving) {
     addEventListener('beforeunload', (e) => {
       if (docs.loose()) e.preventDefault()
     })

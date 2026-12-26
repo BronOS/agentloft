@@ -2,7 +2,7 @@
 // and the question before a pane closes. Nothing here decides for them (docs/ux/screens/files.html).
 
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Dialog } from '../ui/dialog.tsx'
 import { Notice, type NoticeAction } from '../ui/kit.tsx'
 import type { Documents, DocView } from './documents.ts'
@@ -21,17 +21,37 @@ export function stateWords(doc: DocView | null, live: boolean): string {
 const LOOSE = 'This browser keeps no copy of it: copy your text before you close or reload the window.'
 const when = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-const say = (tone: 'warn' | 'error', title: string, text: readonly (string | null)[], actions: NoticeAction[]) => (
-  <div className="note">
-    <Notice tone={tone} title={title} actions={actions}>
-      {text.filter((t) => t !== null).join(' ')}
-    </Notice>
-  </div>
-)
+/** A part of a file's pane that may go while it has the keys, as a notice whose trouble ends by itself: they stay with
+ * the file, unless something else took them. */
+export function useKeysStay(file: number) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const box = ref.current
+    return () => {
+      if (box?.contains(document.activeElement)) queueMicrotask(() => document.activeElement === document.body && focusFile(file))
+    }
+  }, [file])
+  return ref
+}
+
+function Note({ file, children }: { file: number; children: ReactNode }): ReactNode {
+  return (
+    <div className="note" ref={useKeysStay(file)}>
+      {children}
+    </div>
+  )
+}
 
 export function FileNotice({ f, doc, docs, live, compare, close }: { f: FileInfo; doc: DocView; docs: Documents; live: boolean; compare: () => void; close: () => void }): ReactNode {
   const c = doc.conflict
   const loose = doc.loose ? LOOSE : null
+  const say = (tone: 'warn' | 'error', title: string, text: readonly (string | null)[], actions: NoticeAction[]) => (
+    <Note file={f.id}>
+      <Notice tone={tone} title={title} actions={actions}>
+        {text.filter((t) => t !== null).join(' ')}
+      </Notice>
+    </Note>
+  )
   // The button goes with the notice: the keys go to the file.
   const then = (act: () => unknown) => () => {
     act()

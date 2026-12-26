@@ -1,10 +1,11 @@
 // The two texts of a conflict side by side, the lines that differ marked, and the person's choice over each. What is on
 // disk stays the version it opened with: Keep mine goes over the text the person has read, and over no newer one.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Version } from './documents.ts'
 import { differing } from './lines.ts'
 import { shownText } from './shownText.ts'
+import { useKeysStay } from './Unsaved.tsx'
 
 const BLOCK = 200
 /** One line's height in pixels, as files.css has it. */
@@ -49,14 +50,18 @@ function Side({ title, lines, marked, children }: { title: string; lines: readon
   )
 }
 
-export function Compare({ mine, disk, keep, take, close }: { mine: string; disk: Version; keep: (shown: Version) => void; take: (() => void) | null; close: () => void }): ReactNode {
+export function Compare({ file, mine, disk, keep, take, close }: { file: number; mine: string; disk: Version; keep: (shown: Version) => void; take: (() => void) | null; close: () => void }): ReactNode {
   const [shown, setShown] = useState(disk)
   const a = useMemo(() => shownText(mine).lines, [mine])
   const b = useMemo(() => shownText(shown.text ?? '').lines, [shown])
   const [inA, inB] = useMemo(() => differing(a, b), [a, b])
   const newer = disk.revision !== shown.revision
+  const box = useKeysStay(file)
+  // The keys come here with the two texts, and a screen reader says what is shown.
+  useLayoutEffect(() => box.current?.focus({ preventScroll: true }), [box])
   return (
-    <div className="two">
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two texts and their buttons, not a form's fieldset
+    <div className="two" ref={box} tabIndex={-1} role="group" aria-label="Your text and the text on disk">
       <Side title="Yours, not saved" lines={a} marked={inA}>
         <button type="button" className="al-small al-ghost" onClick={close}>
           Back

@@ -10,8 +10,9 @@ import { parts, sizeWords } from './names.ts'
 /** How the pane is held. `over`: an overlay, whose header the bar is; `cell`: a pane of a split, with no tab of its own. */
 export type Held = 'tab' | 'cell' | 'over'
 
-/** `state`: how what the person typed is kept; `by`: the plugin its opener names, if one does; `cannot`: that plugin cannot show it now, so core does. */
-export function FileBar({ f, state, is, cut, by, cannot, held, titleId, extra, onClose }: { f: FileInfo; state: string; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onClose?: (() => void) | undefined }): ReactNode {
+/** `state`: how what the person typed is kept, `aloud`: said by a screen reader, which else would talk over their
+ * typing; `by`: the plugin its opener names, if one does; `cannot`: that plugin cannot show it now, so core does. */
+export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onClose }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onClose?: (() => void) | undefined }): ReactNode {
   const { actions } = useWin()
   const { dir, name } = parts(f.path)
   const said = [
@@ -27,7 +28,9 @@ export function FileBar({ f, state, is, cut, by, cannot, held, titleId, extra, o
         {dir ? <span className="dir">{dir}</span> : null}
         <b>{name}</b>
       </span>
-      <output className="saved">{state}</output>
+      <output className="saved" aria-live={aloud ? 'polite' : 'off'}>
+        {state}
+      </output>
       {said ? (
         <span className="said" title={said}>
           {said}
