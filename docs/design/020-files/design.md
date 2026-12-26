@@ -1,8 +1,7 @@
 # Design: files
 
-Draft, for Oleg to approve. Reviewed once against the
-code, with the findings worked in. Follows `brief.md` and the mock-up he approved on 2026-12-25
-(`docs/ux/screens/files.html`). The decisions that change earlier ones become ADRs once it is approved (last section).
+Approved by Oleg on 2026-12-25, with the mock-up (`docs/ux/screens/files.html`). Follows `brief.md`. Reviewed once
+against the code, with the findings worked in. The decisions that change earlier ones are ADRs 0055 to 0060.
 
 ## What was probed
 
