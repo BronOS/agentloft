@@ -1,6 +1,6 @@
 # Design: files
 
-Draft, not approved: on hold since 2026-12-25 while Oleg decides where agentloft goes next. Reviewed once against the
+Draft, for Oleg to approve. Reviewed once against the
 code, with the findings worked in. Follows `brief.md` and the mock-up he approved on 2026-12-25
 (`docs/ux/screens/files.html`). The decisions that change earlier ones become ADRs once it is approved (last section).
 
