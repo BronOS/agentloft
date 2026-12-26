@@ -263,7 +263,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room, On::File]
         }
         Capability::BrowserOpen | Capability::BrowserFolders | Capability::FileOpen => vec![On::Project],
-        Capability::FileUse => vec![On::File],
+        Capability::FileUse => vec![On::Project, On::File],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::RoomRead => vec![On::Project, On::Room],
         Capability::RoomManage => vec![On::Room],
@@ -696,6 +696,7 @@ fn tab(id: u32, project: &str) -> TabInfo {
             by: agentloft_protocol::FrameBy::Shell,
         }),
         agent: None,
+        file: None,
         guest_title: format!("tab {id}"),
     }
 }
@@ -711,6 +712,7 @@ fn a_guest_never_sees_a_program_s_title() {
     use crate::ports::{Launch, TerminalRecord, tab_info};
     let record = |title: Option<&str>| TerminalRecord {
         cwd: None,
+        file: None,
         id: TerminalId(1),
         project: p("p1"),
         launch: Launch::Shell,
@@ -1636,5 +1638,6 @@ fn a_file_is_opened_by_an_owner_or_an_unbound_agent_of_the_project() {
     assert!(!allows(&guest("p1", Scope::All), open, &here));
     for who in [agent(1, "p1"), guest("p1", Scope::All)] {
         assert!(!allows(&who, Capability::FileUse, &file(1, "p1")), "{who:?}");
+        assert!(!allows(&who, Capability::FileUse, &here), "{who:?}");
     }
 }

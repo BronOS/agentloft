@@ -2,6 +2,7 @@
 
 use agentloft_protocol::{FileOpener, HostState, OpenerDecl, PluginId, ProjectId};
 
+use super::rules::With;
 use crate::plugins::hub::Hub;
 use crate::plugins::record::PluginRecord;
 
@@ -38,6 +39,32 @@ pub fn offers(plugins: &Hub, project: &ProjectId) -> Vec<Offer> {
         .filter_map(|id| plugins.registry.record(&id))
         .flat_map(|r| Offer::all(&r))
         .collect()
+}
+
+/// The openers usable in at least one project, in the order they have in one.
+pub fn anywhere(plugins: &Hub, projects: &[ProjectId]) -> Vec<Offer> {
+    let mut all: Vec<Offer> = Vec::new();
+    for offer in projects.iter().flat_map(|p| offers(plugins, p)) {
+        if !all.iter().any(|o| o.plugin == offer.plugin && o.opener.id == offer.opener.id) {
+            all.push(offer);
+        }
+    }
+    all.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+    all
+}
+
+/// The name of an opener, also of one that cannot be used now.
+pub fn title(plugins: &Hub, opener: &FileOpener) -> String {
+    match opener {
+        FileOpener::Card => "agentloft".into(),
+        FileOpener::System => With::System.title(),
+        FileOpener::Command { argv } => With::Command(argv).title(),
+        FileOpener::Plugin { plugin, opener } => {
+            let record = plugins.registry.record(plugin);
+            let decl = record.as_ref().and_then(|r| r.manifest.contributes.openers.iter().find(|o| &o.id == opener));
+            decl.map_or_else(|| plugin.0.clone(), |o| o.title.clone())
+        }
+    }
 }
 
 /// Whether a file opened with `with` is changed by it: its plugin's manifest says `write`. Asked of the manifest alone: what

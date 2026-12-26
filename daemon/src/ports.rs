@@ -40,10 +40,11 @@ use std::path::{Path, PathBuf};
 use agentloft_protocol::{
     AgentId, AskBeforeClose, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem,
     LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
-    ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
+    ProjectInfo, SettingChange, Settings, StateSnapshot, TabFile, TabInfo, TabKind, Target, TerminalId, ViewHost,
+    WireError,
 };
 use agentloft_protocol::{
-    FileId, FileInfo, FileOpener, FilePlace, PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty,
+    FileChoice, FileId, FileInfo, FileOpener, FilePlace, PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty,
 };
 
 pub use agentloft_protocol::{Launch, TabState};
@@ -199,6 +200,8 @@ pub struct TerminalRecord {
     pub frame: Option<Frame>,
     /// The folder it runs in, when its opener named one inside a grant; none: its project's folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// The file it runs the person's command for. Its path is stored; the rest only tells the windows that are open.
+    pub file: Option<TabFile>,
 }
 
 /// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
@@ -259,13 +262,17 @@ impl AgentRow {
     }
 }
 
-/// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
+/// A tab's title: the person's, else its opener's (the frame's), else its file's name, else the program's (`program`),
+/// else what it runs.
 pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
         return t.clone();
     }
     if let Some(t) = record.frame.as_ref().and_then(|f| f.title.as_ref()).filter(|t| !t.is_empty()) {
         return t.clone();
+    }
+    if let Some(file) = &record.file {
+        return file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
     }
     if let Some(t) = program.filter(|t| !t.is_empty()) {
         return t.clone();
@@ -309,6 +316,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         state,
         frame: record.frame.clone(),
         agent: record.agent.as_ref().map(crate::agents::unclaimed),
+        file: record.file.clone(),
         guest_title,
     }
 }
@@ -335,6 +343,8 @@ pub struct NewTerminal {
     pub agent: Option<AgentId>,
     /// A folder inside a grant, already through the fence; none: the project's folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// The file its command runs for: a terminal that runs the same command for it already is answered instead.
+    pub file: Option<TabFile>,
 }
 
 impl NewTerminal {
@@ -350,6 +360,7 @@ impl NewTerminal {
             entry: None,
             agent: None,
             cwd: None,
+            file: None,
         }
     }
 
@@ -358,6 +369,14 @@ impl NewTerminal {
         let title = self.frame_title.clone().filter(|t| !t.trim().is_empty())?;
         Some(Frame { title: Some(title), buttons: Vec::new(), by: frame_by(&self.by) })
     }
+}
+
+/// The terminal of `project` that has this very command for `file` already.
+pub fn runs_for(all: &[TerminalRecord], project: &ProjectId, launch: &Launch, file: &TabFile) -> Option<TerminalId> {
+    let mine = |t: &&TerminalRecord| {
+        &t.project == project && &t.launch == launch && t.file.as_ref().is_some_and(|f| f.path == file.path)
+    };
+    all.iter().find(mine).map(|t| t.id)
 }
 
 /// Who sets a frame, as the wire names them.
@@ -638,6 +657,9 @@ pub trait Records: Send + Sync {
     /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
     /// own `terminal.changed` follows).
     fn clear_program_title(&self, id: TerminalId);
+    /// The file of a command's terminal was opened again from another terminal; `typed` as [`NewFile::typed`]: what the
+    /// windows mark as new, or bring up. Memory and `terminal.changed`.
+    fn file_opened_again(&self, _id: TerminalId, _from: TerminalId, _typed: bool) {}
     /// The agent claim of a tab; none until claims are stored.
     fn claim(&self, _id: TerminalId) -> Option<crate::agents::AgentClaim> {
         None
@@ -898,6 +920,10 @@ pub trait FilePanes: Send + Sync {
     /// Who opens which kind of file, in every project.
     fn rules(&self) -> Result<Rules, DomainError> {
         Ok(Rules::default())
+    }
+    /// The person's choice for a kind of file from now on; `None` takes it back.
+    fn choose(&self, _kind: &str, _: Option<FileChoice>) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
     }
     /// Refused as `keep_file`.
     fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {

@@ -11,7 +11,7 @@ import type { FilesOpenParams, PluginId, ProjectId } from '@agentloft/sdk/protoc
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
 import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
-import { signIn } from './pages.ts'
+import { paneOf, signIn } from './pages.ts'
 
 let daemon: Daemon
 test.beforeAll(async () => {
@@ -71,7 +71,7 @@ async function project() {
   writeFileSync(join(folder, 'docs/mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><script>fetch("/x")</script><circle cx="32" cy="32" r="30"/></svg>')
   writeFileSync(join(folder, 'docs/broken.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]))
   await open(owner, id, 'lead')
-  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => (await owner.call('files.open', { project: id, path, keep: true, ...over })).file
+  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => paneOf(await owner.call('files.open', { project: id, path, keep: true, ...over }))
   const write = (path: string, data: string | Buffer) => writeFileSync(join(folder, path), data)
   return { id, owner, file, write, remove: (path: string) => rmSync(join(folder, path)), read: (path: string) => readFileSync(join(folder, path), 'utf8') }
 }

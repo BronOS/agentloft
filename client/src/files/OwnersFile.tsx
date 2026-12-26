@@ -294,7 +294,7 @@ function Content({ f, read, shown, atId, cannot, again, close }: { f: FileInfo; 
     case 'text':
       return shown && <PlainText key={f.generation} shown={shown} line={f.line ?? null} atId={atId} />
     case 'other':
-      return <FileCard name={name} size={read.is.size} cannot={cannot} />
+      return <FileCard project={f.project} path={f.path} size={read.is.size} cannot={cannot} />
     case 'gone':
       return (
         <FileTrouble title="This file is gone" actions={[{ label: 'Look again', primary: true, onClick: again }, closing]}>

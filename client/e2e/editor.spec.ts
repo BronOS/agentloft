@@ -10,7 +10,7 @@ import type { FilesOpenParams, PluginInfo, ProjectId } from '@agentloft/sdk/prot
 import { startDaemon, type Daemon } from './fixture.ts'
 import { ctrlKeysEverywhere, freshProject, open, panelButton, topTab } from './goals/layout-helpers.ts'
 import { linkAndApprove } from './goals/plugin-helpers.ts'
-import { signIn } from './pages.ts'
+import { paneOf, signIn } from './pages.ts'
 
 let daemon: Daemon
 let plugged: PluginInfo | null = null
@@ -65,7 +65,7 @@ async function project() {
   await open(owner, id, 'lead')
   if (plugged) await owner.call('plugin.enable', { plugin: plugged.id, project: id, on: true })
   else plugged = await linkAndApprove(daemon, plugin(), [id])
-  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => (await owner.call('files.open', { project: id, path, keep: true, ...over })).file
+  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => paneOf(await owner.call('files.open', { project: id, path, keep: true, ...over }))
   return { id, file, bytes: (path: string) => readFileSync(join(folder, path)), write: (path: string, text: string | Buffer) => writeFileSync(join(folder, path), text) }
 }
 

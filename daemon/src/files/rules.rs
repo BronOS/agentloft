@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use agentloft_protocol::{FileOpener, FilePlace, OpenerDecl, PluginId};
 
+use super::command;
 use super::openers::Offer;
 
 /// What a rule is for when no other is: every file.
@@ -107,9 +108,15 @@ impl Rules {
 
     /// The person's choice for a kind, on top of everything and in place of the one before.
     pub fn choose(&mut self, kind: &str, opener: FileOpener, place: FilePlace) {
+        self.take_back(kind);
+        let kind = kind.to_lowercase();
+        self.0.push(Rule { kind, opener, place: Some(place), by: By::Person });
+    }
+
+    /// The person has no choice for a kind any more: what is below it counts.
+    pub fn take_back(&mut self, kind: &str) {
         let kind = kind.to_lowercase();
         self.0.retain(|r| r.by != By::Person || r.kind != kind);
-        self.0.push(Rule { kind, opener, place: Some(place), by: By::Person });
     }
 }
 
@@ -138,16 +145,86 @@ fn is(offer: &Offer, opener: &FileOpener) -> bool {
     matches!(opener, FileOpener::Plugin { plugin, opener } if *plugin == offer.plugin && *opener == offer.opener.id)
 }
 
+/// What may open a file here and for whoever asks.
+#[derive(Debug, Clone, Copy)]
+pub struct May<'a> {
+    pub offers: &'a [Offer],
+    /// The person's commands: for them and an agent, never for a plugin that may not open terminals.
+    pub command: bool,
+    /// The system's app: only for a window of the desktop app on this computer.
+    pub system: bool,
+}
+
+/// An opener that can be used.
+#[derive(Debug, Clone, Copy)]
+pub enum With<'a> {
+    Offer(&'a Offer),
+    Command(&'a [String]),
+    System,
+}
+
+impl With<'_> {
+    pub fn as_opener(&self) -> FileOpener {
+        match self {
+            With::Offer(offer) => offer.as_opener(),
+            With::Command(argv) => FileOpener::Command { argv: argv.to_vec() },
+            With::System => FileOpener::System,
+        }
+    }
+
+    /// As the person knows it.
+    pub fn title(&self) -> String {
+        match self {
+            With::Offer(offer) => offer.opener.title.clone(),
+            With::Command(argv) => command::program(argv).to_string(),
+            With::System => "System app".into(),
+        }
+    }
+
+    /// Whether it opens a file called `name` (in lower case) by a rule for `kind`. A command opens what the person named it
+    /// for, and by a rule for every file only text: it runs in a terminal.
+    fn shows(&self, kind: &str, name: &str, text: bool) -> bool {
+        match self {
+            With::Offer(offer) => shows(offer, name, text),
+            With::Command(_) => text || kind != ANY,
+            With::System => true,
+        }
+    }
+}
+
+impl<'a> May<'a> {
+    /// The plugins' openers alone.
+    pub fn plugins(offers: &'a [Offer]) -> May<'a> {
+        May { offers, command: false, system: false }
+    }
+
+    /// Everything the person has.
+    pub fn all(offers: &'a [Offer]) -> May<'a> {
+        May { offers, command: true, system: true }
+    }
+
+    pub fn with(&self, opener: &'a FileOpener) -> Option<With<'a>> {
+        match opener {
+            FileOpener::Plugin { .. } => self.offers.iter().find(|o| is(o, opener)).map(With::Offer),
+            FileOpener::Command { argv } => {
+                (self.command && command::check(argv).is_ok()).then_some(With::Command(argv))
+            }
+            FileOpener::System => self.system.then_some(With::System),
+            FileOpener::Card => None,
+        }
+    }
+}
+
 /// The rule in force for the file at `path`, with its opener: of the closest kind an install or a choice names that can be
 /// used, the latest. Then what updates brought, the first of them first: none takes a file from another. A rule for every
 /// file counts last.
-pub fn in_force<'a>(rules: &'a Rules, offers: &'a [Offer], path: &str, text: bool) -> Option<(&'a Rule, &'a Offer)> {
+pub fn in_force<'a>(rules: &'a Rules, may: May<'a>, path: &str, text: bool) -> Option<(&'a Rule, With<'a>)> {
     let name = name_of(path).to_lowercase();
     let kinds: Vec<&str> = kinds_of(&name).into_iter().filter(|kind| *kind != ANY).collect();
     let latest = |counts: &dyn Fn(&Rule) -> bool| {
         rules.0.iter().rev().filter(|r| counts(r)).find_map(|r| {
-            let offer = offers.iter().find(|o| is(o, &r.opener) && shows(o, &name, text))?;
-            Some((r, offer))
+            let with = may.with(&r.opener).filter(|with| with.shows(&r.kind, &name, text))?;
+            Some((r, with))
         })
     };
     let given = kinds.iter().find_map(|kind| latest(&|r| r.by != By::Update && r.kind == *kind));
@@ -163,15 +240,27 @@ fn general(offers: &[Offer]) -> Option<&Offer> {
 
 /// What opens the file at `path`, and where when nobody says: the rule in force, else an opener for every text file,
 /// agentloft's own first, else core itself.
-pub fn pick(rules: &Rules, offers: &[Offer], path: &str, text: bool) -> (FileOpener, FilePlace) {
-    let (offer, place) = match in_force(rules, offers, path, text) {
-        Some((rule, offer)) => (offer, rule.place),
-        None => match general(offers).filter(|_| text) {
-            Some(offer) => (offer, None),
+pub fn pick(rules: &Rules, may: May<'_>, path: &str, text: bool) -> (FileOpener, FilePlace) {
+    let (with, place) = match in_force(rules, may, path, text) {
+        Some((rule, with)) => (with, rule.place),
+        None => match general(may.offers).filter(|_| text) {
+            Some(offer) => (With::Offer(offer), None),
             None => return (FileOpener::Card, FilePlace::Tab),
         },
     };
-    (offer.as_opener(), place.or(offer.opener.place).unwrap_or(FilePlace::Tab))
+    let own = if let With::Offer(offer) = with { offer.opener.place } else { None };
+    (with.as_opener(), place.or(own).unwrap_or(FilePlace::Tab))
+}
+
+/// The commands the person has chosen for some kind of file, the latest first.
+pub fn commands(rules: &Rules) -> Vec<&FileOpener> {
+    let mut all: Vec<&FileOpener> = Vec::new();
+    for rule in rules.0.iter().rev() {
+        if matches!(&rule.opener, FileOpener::Command { .. }) && !all.contains(&&rule.opener) {
+            all.push(&rule.opener);
+        }
+    }
+    all
 }
 
 /// Every opener that shows the file at `path`: those that name its kind, then those for every text file.
@@ -185,13 +274,68 @@ pub fn candidates<'a>(offers: &'a [Offer], path: &str, text: bool) -> Vec<&'a Of
 /// The kind the person's choice of `with` for the file at `path` is about, as its name spells it. The kind whose rule is
 /// in force, so the choice comes above it, else the file's last ending, or its whole name when it has none. When `with`
 /// does not show every file of that kind, the next closer one it does: a choice never names files it cannot open.
-pub fn choice_kind(rules: &Rules, offers: &[Offer], with: &Offer, path: &str, text: bool) -> Option<String> {
+pub fn choice_kind(rules: &Rules, may: May<'_>, with: With<'_>, path: &str, text: bool) -> Option<String> {
     let name = name_of(path);
     // The farthest first. An ending is a kind of its own, with the endings in it: `.d.ts` files are `.ts` files.
     let kinds: Vec<&str> = kinds_of(name).into_iter().rev().filter(|kind| *kind != "." && *kind != ANY).collect();
-    let now = in_force(rules, offers, path, text).map(|(rule, _)| rule.kind.as_str());
+    let now = in_force(rules, may, path, text).map(|(rule, _)| rule.kind.as_str());
     let from = kinds.iter().position(|kind| now == Some(kind.to_lowercase().as_str())).unwrap_or(0);
-    kinds[from..].iter().find(|kind| shows(with, &kind.to_lowercase(), true)).map(|kind| kind.to_string())
+    let fits = |kind: &&&str| with.shows(kind, &kind.to_lowercase(), true);
+    kinds[from..].iter().find(fits).map(|kind| kind.to_string())
+}
+
+/// What the person can choose something for: an ending with its dot, a whole name, or [`ANY`]. Refused with a word for them.
+pub fn check_kind(kind: &str) -> Result<(), &'static str> {
+    let odd = |c: char| c == '/' || c.is_control();
+    if kind.trim() != kind
+        || kind.is_empty()
+        || kind.len() > 255
+        || kind.contains(odd)
+        || kind.trim_matches('.').is_empty()
+    {
+        return Err("name an ending with its dot, or a file's whole name");
+    }
+    if kind != ANY && kind.contains('*') { Err("name one kind of file, without *") } else { Ok(()) }
+}
+
+/// A kind of file with what opens it now, for Settings.
+pub struct Now<'a> {
+    /// As a manifest spells it.
+    pub kind: String,
+    /// `None`: core's card.
+    pub with: Option<With<'a>>,
+    pub place: FilePlace,
+    /// Whose rule for this very kind that is.
+    pub by: Option<By>,
+    /// The person's choice for it, usable or not.
+    pub choice: Option<&'a Rule>,
+    /// What opens it once the rule in force is gone.
+    pub below: Option<FileOpener>,
+}
+
+/// What opens the files of `kind` now, where they are text as well as where not: the one that names the kind.
+pub fn now<'a>(rules: &'a Rules, may: May<'a>, kind: &str) -> Now<'a> {
+    let low = kind.to_lowercase();
+    let found = in_force(rules, may, kind, true);
+    let rule = found.map(|(rule, _)| rule);
+    let rest = Rules(rules.0.iter().filter(|r| rule.is_none_or(|had| *r != had)).cloned().collect());
+    let spell = may.offers.iter().map(|o| spelled(std::slice::from_ref(&o.opener), kind)).find(|s| *s != low);
+    let by = rule.filter(|r| r.kind == low);
+    Now {
+        kind: spell.unwrap_or_else(|| kind.to_string()),
+        with: found.map(|(_, with)| with).or_else(|| general(may.offers).map(With::Offer)),
+        place: pick(rules, may, kind, true).1,
+        by: by.map(|r| r.by),
+        choice: rules.0.iter().find(|r| r.by == By::Person && r.kind == low),
+        below: by.map(|_| pick(&rest, may, kind, true).0).filter(|o| *o != FileOpener::Card),
+    }
+}
+
+/// The kinds that have an opener of their own now, or a choice of the person's, by name.
+pub fn types<'a>(rules: &'a Rules, may: May<'a>) -> Vec<Now<'a>> {
+    let kinds: BTreeSet<&str> = rules.0.iter().map(|r| r.kind.as_str()).filter(|kind| *kind != ANY).collect();
+    let all = kinds.into_iter().map(|kind| now(rules, may, kind));
+    all.filter(|now| now.by.is_some() || now.choice.is_some()).collect()
 }
 
 /// How many kinds one line of [`takes`] names, in how many characters, and how many openers that had them: a line is
@@ -237,6 +381,16 @@ impl Had {
     }
 }
 
+/// An opener in the middle of a sentence.
+fn in_words(with: With<'_>) -> String {
+    match with {
+        With::System => "the system's app".into(),
+        // A program's name is the person's text, and may be long.
+        With::Command(_) => with.title().chars().take(40).collect(),
+        With::Offer(_) => with.title(),
+    }
+}
+
 /// `kinds` in lines that are short enough to be read whole.
 fn in_lines(kinds: Vec<String>) -> Vec<Vec<String>> {
     let mut lines: Vec<Vec<String>> = Vec::new();
@@ -260,8 +414,8 @@ pub fn takes(rules: &Rules, projects: &[Vec<Offer>], all: &[Offer], openers: &[O
     for (kind, _) in &named {
         let mut had = Had::default();
         // Any file of that kind: whether one is text only its bytes say.
-        let chosen = in_force(rules, all, kind, true).filter(|(r, _)| r.by == By::Person && r.kind != ANY);
-        had.choice = chosen.map(|(_, offer)| offer.opener.title.clone());
+        let chosen = in_force(rules, May::all(all), kind, true).filter(|(r, _)| r.by == By::Person && r.kind != ANY);
+        had.choice = chosen.map(|(_, with)| in_words(with));
         // What an update brought gives way to an install, also with a closer kind.
         let closer = rules.0.iter().filter(|r| {
             let within = kind.starts_with('.') && r.kind.ends_with(kind.as_str()) && r.kind != *kind;
@@ -269,13 +423,17 @@ pub fn takes(rules: &Rules, projects: &[Vec<Offer>], all: &[Offer], openers: &[O
         });
         let closer: Vec<&str> = closer.map(|r| r.kind.as_str()).collect();
         for offers in projects {
-            match in_force(rules, offers, kind, true) {
-                Some((rule, offer)) if rule.kind != ANY => Had::add(&mut had.named, &offer.opener.title),
-                Some((_, offer)) => Had::add(&mut had.general, &offer.opener.title),
+            let may = May::all(offers);
+            match in_force(rules, may, kind, true) {
+                // The system's app has them whether they are text or not.
+                Some((rule, with)) if rule.kind != ANY || matches!(with, With::System) => {
+                    Had::add(&mut had.named, &in_words(with))
+                }
+                Some((_, with)) => Had::add(&mut had.general, &in_words(with)),
                 None => general(offers).into_iter().for_each(|o| Had::add(&mut had.general, &o.opener.title)),
             }
-            let brought = closer.iter().filter_map(|kind| in_force(rules, offers, kind, true));
-            brought.filter(|(r, _)| r.by == By::Update).for_each(|(_, o)| Had::add(&mut had.named, &o.opener.title));
+            let brought = closer.iter().filter_map(|kind| in_force(rules, may, kind, true));
+            brought.filter(|(r, _)| r.by == By::Update).for_each(|(_, with)| Had::add(&mut had.named, &with.title()));
         }
         // Projects have no order.
         had.named.sort();

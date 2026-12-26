@@ -198,6 +198,7 @@ pub(super) async fn start_agent(
         size: None,
         colours: Default::default(),
         cwd: None,
+        file: None,
         name: agent_name(p.name)?,
     };
     let (terminal, _) = crate::agents::start::open(s.clone(), who, cause, open).await?;

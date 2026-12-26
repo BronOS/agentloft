@@ -14,7 +14,7 @@ import { startDaemon, type Daemon } from './fixture.ts'
 import { catTo, ctrlKeysEverywhere, freshProject, open, rightPanel, tabRow, topTab } from './goals/layout-helpers.ts'
 import { BIN } from './goals/helpers.ts'
 import { copyPlugin, linkAndApprove, RUNTIME, shown, signInTrusted } from './goals/plugin-helpers.ts'
-import { joinAsGuest, signIn } from './pages.ts'
+import { joinAsGuest, paneOf, signIn } from './pages.ts'
 
 let daemon: Daemon
 test.beforeAll(async () => {
@@ -51,7 +51,7 @@ async function project() {
   writeFileSync(join(folder, 'harbor.sqlite'), Buffer.concat([Buffer.from('SQLite format 3\0'), Buffer.alloc(38 * 1024 - 16)]))
   const typed = join(folder, 'typed')
   const terminal = await open(owner, id, 'lead', { launch: catTo(typed) })
-  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => (await owner.call('files.open', { project: id, path, ...over })).file
+  const file = async (path: string, over: Partial<FilesOpenParams> = {}) => paneOf(await owner.call('files.open', { project: id, path, ...over }))
   return { id, folder, terminal, owner, file, typed: () => readFileSync(typed, 'utf8') }
 }
 
@@ -279,10 +279,17 @@ test('a file that is gone says so, and shows once it is back', async ({ page }) 
   const p = await project()
   const f = await p.file('README.md', { keep: true })
   renameSync(join(p.folder, 'README.md'), join(p.folder, 'away'))
+  let reads = 0
+  page.on('websocket', (ws) => ws.on('framesent', (sent) => void (String(sent.payload).includes('"files.read"') && reads++)))
   await at(page, p.id, f.id)
   await expect(pane(page).getByText('This file is gone')).toBeVisible()
-  renameSync(join(p.folder, 'away'), join(p.folder, 'README.md'))
+  // Asked while it is still away: the daemon follows a file that is gone, so once it is back the notice goes by itself.
+  const before = reads
   await pane(page).getByRole('button', { name: 'Look again' }).click()
+  await expect.poll(() => reads).toBeGreaterThan(before)
+  await expect(pane(page).getByText('This file is gone')).toBeVisible()
+  await expect(body(page, 'README.md')).toBeFocused()
+  renameSync(join(p.folder, 'away'), join(p.folder, 'README.md'))
   await expect(pane(page).locator('pre')).toContainText('# harbor')
   rmSync(join(p.folder, 'README.md'))
   await page.reload()
@@ -442,7 +449,7 @@ test('an opener without any right to files opens the one it is given, for an age
   await at(page, p.id)
   await typingIn(page)
   const agent = await agentIn(p)
-  const { file } = await agent.client.call('files.open', { project: p.id, path: 'src/app.css' })
+  const file = paneOf(await agent.client.call('files.open', { project: p.id, path: 'src/app.css' }))
   agent.end()
   expect(file.opener).toEqual({ kind: 'plugin', plugin: 'test.small', opener: 'css' })
   await topTab(page, 'app.css').click()

@@ -654,7 +654,9 @@ export class Documents {
       return null
     }
     try {
-      const { file } = await this.#session.call('files.open', { project: doc.project, path: doc.path, keep: true })
+      const opened = await this.#session.call('files.open', { project: doc.project, path: doc.path, keep: true, pane: true })
+      if (opened.kind !== 'file') return null
+      const { file } = opened
       // The model hears of it before or after the answer.
       for (let n = 0; n < 100 && !this.#pane(doc); n++) await new Promise((r) => setTimeout(r, 20))
       doc.told = false

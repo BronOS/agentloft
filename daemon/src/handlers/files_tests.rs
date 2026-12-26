@@ -213,6 +213,7 @@ async fn a_file_is_opened_with_another_opener() {
                 {"opener": plugin("edit", "code"), "title": "E", "plugin": "edit", "kind": ".PNG"},
             ],
             "now": plugin("pics", "pic"),
+            "kind": ".PNG",
         })
     );
     let with = |f: &FileInfo, opener: FileOpener, place: &str, always: bool| json!({"file": f.id.0, "generation": f.generation, "opener": opener, "place": place, "always": always});

@@ -16,6 +16,8 @@ quit, and the first run.
   (the bridge's `fullScreen`). The first run, and every window on Linux, keep the system's frame. `confirm.ts` and `quit.ts` are the system dialogs; `menu.ts` the macOS menu (none on Linux);
   `leaving.ts` asks a page to save what is typed in it before its window goes, for 2 s at most, and then the person,
   when the page has the only copy of a text;
+  `shell.ts` opens a project's file with the system's app and shows it in Finder or the file manager, after asking the
+  daemon where it is and refusing what would run (no window elsewhere has these verbs);
   `pages.ts` decides what a page of the Browser (a `<webview>`, ADR 0042) may be and do;
   `first-run.ts` what a launch does when nothing answers; `environment.ts` what reaches a service or a daemon the app
   starts.

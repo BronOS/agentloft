@@ -20,7 +20,8 @@ pub enum FilePlace {
     Overlay,
 }
 
-/// What shows a file in its pane, below core's bar.
+/// What opens a file. A pane has one of the first two; a command runs in a terminal of its own, and the system's app
+/// outside agentloft.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FileOpener {
@@ -28,7 +29,15 @@ pub enum FileOpener {
     Card,
     /// One of a plugin's openers, by its id in the manifest.
     Plugin { plugin: PluginId, opener: String },
+    /// The person's own command: the program and its arguments, one of which is `{file}`, the file's absolute path. Run
+    /// as it is, never by a shell.
+    Command { argv: Vec<String> },
+    /// The app the system opens it with, on the daemon's own computer.
+    System,
 }
+
+/// What stands for the file's path in a command: a word of its own.
+pub const FILE_WORD: &str = "{file}";
 
 /// An open file as the owner's windows see it. A guest gets no path, opener, line or anything else of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -63,7 +72,7 @@ pub struct FileInfo {
     pub generation: u32,
 }
 
-fn is_zero(n: &u32) -> bool {
+pub(super) fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
@@ -87,6 +96,10 @@ pub struct FilesOpenParams {
     #[serde(default)]
     #[ts(optional, as = "Option<bool>")]
     pub keep: bool,
+    /// In a pane, whatever command or app has such files: the window has text of the person's for it. A window's alone.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub pane: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -94,15 +107,33 @@ pub struct FileResult {
     pub file: FileInfo,
 }
 
+/// Where a file came up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FilesOpened {
+    File {
+        file: FileInfo,
+    },
+    /// The person's command runs for it there ([`TabInfo::file`](super::TabInfo::file)), since before or from now on.
+    Terminal {
+        terminal: TerminalId,
+    },
+    /// Nothing opened here: the window asks its app to open it with the system's. Only a window of the desktop app on the
+    /// daemon's own computer gets this. `path` as in [`FileInfo`].
+    System {
+        path: String,
+    },
+}
+
 pub struct FilesOpen;
 
 impl Method for FilesOpen {
     const NAME: &'static str = "files.open";
-    const DOC: &'static str = "Show a project's file in its windows. One already open is brought up, at the new line; an \
-                               agent's call never puts it over another overlay.";
+    const DOC: &'static str = "Show a project's file in its windows, or run the person's command for it. One already open \
+                               is brought up, at the new line; an agent's call never puts it over another overlay.";
     const CAPABILITY: Capability = Capability::FileOpen;
     type Params = FilesOpenParams;
-    type Result = FileResult;
+    type Result = FilesOpened;
     fn target(params: &FilesOpenParams) -> Target {
         Target::Project(params.project.clone())
     }
@@ -303,11 +334,29 @@ impl Method for FilesView {
     }
 }
 
+/// Which file "Open with..." is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum FileAt {
+    /// The one a pane shows, as in `files.read`: a choice made for one preview never changes the next.
+    Pane { file: FileId, generation: u32 },
+    /// One of the project's, open or not. Its pane, if it has one, is the one that changes.
+    Path { project: ProjectId, path: String },
+}
+
+impl FileAt {
+    fn target(&self) -> Target {
+        match self {
+            FileAt::Pane { file, .. } => Target::File(*file),
+            FileAt::Path { project, .. } => Target::Project(project.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FilesOpenersParams {
-    pub file: FileId,
-    /// As in `files.read`: the answer is about the file the pane shows then.
-    pub generation: u32,
+    #[serde(flatten)]
+    pub at: FileAt,
 }
 
 /// One of the openers a file can be opened with now.
@@ -328,31 +377,35 @@ pub struct OfferedOpener {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FilesOpenersResult {
-    /// Those that name its kind first, then those for every text file.
+    /// Those that name its kind first, then those for every text file, the person's commands, and the system's app where
+    /// there is one.
     pub openers: Vec<OfferedOpener>,
     /// What opens it when nobody chooses: `card` when nothing here does.
     pub now: FileOpener,
+    /// As [`OfferedOpener::kind`], for a command that is not in the list yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
 }
 
 pub struct FilesOpeners;
 
 impl Method for FilesOpeners {
     const NAME: &'static str = "files.openers";
-    const DOC: &'static str = "What an open file can be opened with now, for \"Open with...\".";
+    const DOC: &'static str = "What a file can be opened with now, for \"Open with...\".";
     const CAPABILITY: Capability = Capability::FileUse;
     type Params = FilesOpenersParams;
     type Result = FilesOpenersResult;
     fn target(params: &FilesOpenersParams) -> Target {
-        Target::File(params.file)
+        params.at.target()
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FilesOpenWithParams {
-    pub file: FileId,
-    /// As in `files.keep`: a choice made for one preview never changes the next.
-    pub generation: u32,
-    /// One that `files.openers` offers.
+    #[serde(flatten)]
+    pub at: FileAt,
+    /// One that `files.openers` offers, or a command.
     pub opener: FileOpener,
     /// `tab` leaves a file that is in a tab, a split or a panel where it is.
     pub place: FilePlace,
@@ -366,13 +419,13 @@ pub struct FilesOpenWith;
 
 impl Method for FilesOpenWith {
     const NAME: &'static str = "files.openWith";
-    const DOC: &'static str = "Show an open file with another opener, and keep it: this once, or every file of its kind \
-                               from now on.";
+    const DOC: &'static str = "Show a file with another opener, and keep it: this once, or every file of its kind from \
+                               now on. A command takes the place of the file's pane.";
     const CAPABILITY: Capability = Capability::FileUse;
     type Params = FilesOpenWithParams;
-    type Result = FileResult;
+    type Result = FilesOpened;
     fn target(params: &FilesOpenWithParams) -> Target {
-        Target::File(params.file)
+        params.at.target()
     }
 }
 
@@ -434,6 +487,137 @@ impl Method for FilesClose {
     type Result = Empty;
     fn target(params: &FilesCloseParams) -> Target {
         Target::File(params.file)
+    }
+}
+
+// ---- which opener for which file (Settings > Files) ---------------------------------------------------------------
+
+/// One opener, as a person chooses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct NamedOpener {
+    pub opener: FileOpener,
+    pub title: String,
+}
+
+/// Who had a kind of file opened so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FileTypeBy {
+    Person,
+    /// Its plugin's install.
+    Install,
+    /// An update of its plugin: it counts only where nobody else has the file.
+    Update,
+}
+
+/// A kind of file with a rule, and what opens it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileType {
+    /// An ending (`.d.ts`), a file's whole name, or `*`: every file no other rule is for.
+    pub kind: String,
+    /// Absent: nothing opens it now but core's card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub now: Option<NamedOpener>,
+    pub place: FilePlace,
+    /// Whose rule that is; absent when it is the one for every other file, or for every text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<FileTypeBy>,
+    /// The person's choice for the kind, also while it cannot be used and `now` is the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choice: Option<NamedOpener>,
+    /// What opens it once the rule in force is gone, a choice first of all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub below: Option<NamedOpener>,
+    /// What can be chosen for it: what names the kind, then what opens every text file. Commands and the system's app
+    /// open any kind, and are not listed.
+    pub openers: Vec<NamedOpener>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileTypes {
+    /// What opens every file no type is for.
+    pub others: FileType,
+    /// By name.
+    pub types: Vec<FileType>,
+    /// Whether this window can open a file with the system's app.
+    pub system: bool,
+}
+
+pub struct FilesTypes;
+
+impl Method for FilesTypes {
+    const NAME: &'static str = "files.types";
+    const DOC: &'static str = "What opens which kind of file, in every project where the opener is on.";
+    const CAPABILITY: Capability = Capability::SettingsRead;
+    type Params = Empty;
+    type Result = FileTypes;
+    fn target(_: &Empty) -> Target {
+        Target::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesSetTypeParams {
+    /// As in [`FileType`].
+    pub kind: String,
+    /// The person's choice for it from now on, in place of the one before. Absent: they have none any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choice: Option<FileChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileChoice {
+    pub opener: FileOpener,
+    pub place: FilePlace,
+}
+
+pub struct FilesSetType;
+
+impl Method for FilesSetType {
+    const NAME: &'static str = "files.setType";
+    const DOC: &'static str = "Choose what opens a kind of file from now on, or take the choice back.";
+    const CAPABILITY: Capability = Capability::SettingsEdit;
+    type Params = FilesSetTypeParams;
+    type Result = FileTypes;
+    fn target(_: &FilesSetTypeParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- for the desktop app's main process --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesLocateParams {
+    pub project: ProjectId,
+    /// As in `files.open`.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesLocateResult {
+    /// Where the file really is, with no link in it.
+    pub path: String,
+    /// The file itself says which app opens it (macOS keeps that beside its bytes): not the app its kind has.
+    pub own_app: bool,
+}
+
+pub struct FilesLocate;
+
+impl Method for FilesLocate {
+    const NAME: &'static str = "files.locate";
+    const DOC: &'static str = "Where a project's file is on this computer, for the system's app and Reveal in Finder. The \
+                               local socket's alone, without a token: a window never gets it.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesLocateParams;
+    type Result = FilesLocateResult;
+    fn target(params: &FilesLocateParams) -> Target {
+        Target::Project(params.project.clone())
     }
 }
 

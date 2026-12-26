@@ -46,7 +46,9 @@ tab is one pane whose path changes; no part of the layout is swapped.
 **A command is an ordinary terminal**, not a file pane: `nvim src/a.sh` in a tab or an overlay, titled by the file,
 closing when it ends. In the mock-up it had the same bar on top; here its tab's menu has Open with…, since a terminal
 has no bar today and every line of height counts there. A second open of the file raises the terminal that already runs
-for it.
+for it, and starts its command again if that had ended with its tab still there. It counts as any tab does for closing
+by itself (Settings › General). Text typed in a pane is saved before a command takes its place; while it cannot be, the
+pane stays. At most 32 per project.
 
 ## 3. Who opens a file
 
@@ -87,15 +89,22 @@ This is a pure function of the list and what is on, tested as a property against
 Download.
 
 **The person's commands** are kept as argv, split when typed, `{file}` a word of its own, never a shell. The path is
-absolute, so a file named `-x` is no option. They run in the project folder.
+absolute, so a file named `-x` is no option. They run in the project folder. The program is a name or a whole path,
+never one inside the project: what lies there is not the person's choice. Defining one widens nothing (ADR 0023): a
+window can start any command already. It is the person's alone, in Settings › Files or Open with…; no plugin, agent or
+guest reaches either. A command chosen for every other file opens only text.
 
 **The system's app** runs on the person's computer, so it is offered only in the desktop app on the daemon's own
-machine. The app's main process does it, after asking the daemon for the real path. It refuses what opening would run
-(an app, a `.command`, an executable file) and offers Reveal in Finder instead.
+machine: the daemon takes it as an answer only for a window signed in by one of the app's tickets, and elsewhere the
+next rule counts. The app's main process does it on a click, after asking the daemon for the real path (`files.locate`,
+which no window may call), and looks at the file itself. It refuses what opening would run or install, by its ending,
+its execute bit and its first bytes: an app, a `.command`, a script, a `.desktop` file, a disk image, an installer, an
+alias or a link, and a file that names an app of its own to be opened with. Reveal in Finder is there for those.
 
 ## 4. Who may open
 
-`files.open { project, path, line?, opener?, place?, keep? }`:
+`files.open { project, path, line?, place?, keep?, pane? }` (another opener is `files.openWith`; `pane` is the window's way
+to bring back a file it has typed text for, whatever opens its kind now):
 
 | Who | May |
 |---|---|

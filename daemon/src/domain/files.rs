@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use agentloft_protocol::{
-    Docked, FileClosed, FileClosedData, FileId, FileInfo, FileOpener, FilePaneChanged, FilePaneData, FilePlace, Layout,
-    LayoutRefusal, MoveTo, Opener, Overlay, ProjectId, TerminalId,
+    Docked, FileChoice, FileClosed, FileClosedData, FileId, FileInfo, FileOpener, FilePaneChanged, FilePaneData,
+    FilePlace, Layout, LayoutRefusal, MoveTo, Opener, Overlay, ProjectId, TerminalId,
 };
 use rusqlite::{Connection, params};
 
@@ -333,6 +333,15 @@ impl FilePanes for SqlDomains {
 
     fn rules(&self) -> Result<Rules, DomainError> {
         Ok(self.store.read(load_rules)?)
+    }
+
+    fn choose(&self, kind: &str, choice: Option<FileChoice>) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        let change = |rules: &mut Rules| match choice {
+            Some(FileChoice { opener, place }) => rules.choose(kind, opener, place),
+            None => rules.take_back(kind),
+        };
+        Ok(self.store.write(|tx| change_rules(tx, change))?)
     }
 
     fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {

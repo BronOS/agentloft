@@ -36,8 +36,9 @@ export function sizeWords(bytes: number): string {
   return `${short} ${UNITS[unit]}`
 }
 
-/** The name of the plugin whose opener the pane has; null when core shows the file itself. */
+/** The name of the plugin whose opener the pane has; null when core shows the file itself. A pane never has a command or
+ * the system's app: those are no panes. */
 export function openerWords(f: FileInfo, plugins: readonly PluginInfo[] | null): string | null {
   const { opener } = f
-  return opener.kind === 'card' ? null : (plugins?.find((p) => p.id === opener.plugin)?.name ?? opener.plugin)
+  return opener.kind !== 'plugin' ? null : (plugins?.find((p) => p.id === opener.plugin)?.name ?? opener.plugin)
 }

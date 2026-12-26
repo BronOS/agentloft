@@ -1,0 +1,21 @@
+/* Settings › Files, as in the mock-up (docs/ux/screens/files.html). */
+.files-set .ext { font: 600 13px var(--al-font-mono); overflow-wrap: anywhere; }
+/* The button at the end of the card's edge. */
+.files-set .al-set-head > div { flex: 1; }
+.files-set .al-set-text small { line-height: 1.45; }
+.files-set .al-set-control .with { inline-size: 178px; }
+.files-set .al-set-control .where { inline-size: 132px; }
+.files-set .al-set-control .none { inline-size: 24px; }
+.files-set .al-set-control > button { inline-size: 24px; }
+.files-set .empty { margin: 0; padding: 12px 14px; color: var(--al-fg-subtle); }
+@media (max-width: 760px) {
+  .files-set .al-set-row { flex-wrap: wrap; }
+  .files-set .al-set-text { flex: 1 1 100%; }
+  .files-set .al-set-control { flex: 1 1 100%; min-inline-size: 0; }
+  .files-set .al-set-control .with { flex: 1 1 0; min-inline-size: 0; }
+}
+
+.addtype { display: grid; gap: 14px; }
+.addtype input.mono { font-family: var(--al-font-mono); }
+.addtype input[aria-invalid='true'] { border-color: var(--al-status-exited); }
+.addtype select { justify-self: start; }

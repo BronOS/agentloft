@@ -174,6 +174,9 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
             json!({"file": w.file, "generation": 1})
         }
         "files.openWith" => json!({"file": w.file, "generation": 1, "opener": {"kind": "card"}, "place": "tab"}),
+        "files.types" => json!({}),
+        "files.setType" => json!({"kind": ".sh"}),
+        "files.locate" => json!({"project": w.b, "path": "a"}),
         "files.save" => json!({"file": w.file, "generation": 1, "revision": "x"}),
         "files.place" => json!({"file": w.file, "generation": 1, "place": "tab"}),
         "project.add" => json!({"folder": "/"}),

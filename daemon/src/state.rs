@@ -202,6 +202,8 @@ pub struct Open {
     pub cwd: Option<std::path::PathBuf>,
     /// The agent's name its opener (a plugin) gave it: never the person's title. Agents only.
     pub name: Option<String>,
+    /// The file its command runs for: a terminal that runs the same command for it is answered instead.
+    pub file: Option<agentloft_protocol::TabFile>,
 }
 
 /// A connection that hears a frame.
@@ -531,7 +533,7 @@ impl State {
 
     /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
     pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
-        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _ } = open;
+        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _, file } = open;
         if let Launch::Agent { agent, .. } = &launch {
             return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
         }
@@ -547,7 +549,7 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd };
+        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd, file };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
                 Created::New(record) => record,
@@ -704,6 +706,7 @@ impl State {
             entry: None,
             agent: None,
             cwd: None,
+            file: None,
         };
         let record = match self.records.create_terminal(new).map_err(|e| format!("{e:?}"))? {
             Created::New(record) => record,

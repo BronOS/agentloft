@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::files::is_zero;
 use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TabAgent, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
@@ -337,6 +338,22 @@ pub enum TabState {
     FolderMissing,
 }
 
+/// The file a command runs for: the terminal's title, and what opens it again brings this terminal up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TabFile {
+    /// As in `FileInfo`.
+    pub path: String,
+    /// As in `FileInfo`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u32>")]
+    pub agent_opens: u32,
+    /// As in `FileInfo`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed_in: Option<TerminalId>,
+}
+
 /// A tab as a client sees it. A tab is a terminal's place in its project's order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TabInfo {
@@ -358,6 +375,10 @@ pub struct TabInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent: Option<TabAgent>,
+    /// The file it was opened for, when it runs the person's command for one; never for a guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<TabFile>,
     /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
     /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
     #[serde(skip)]

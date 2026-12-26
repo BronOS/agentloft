@@ -20,9 +20,9 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
- * or sign-in (docs/design/017-remote §7). */
+ * or sign-in (docs/design/017-remote §7), and none of its files or apps. */
 export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report']
 export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
 export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
@@ -88,6 +88,11 @@ export function projectId(v: unknown): v is ProjectId {
 /** A terminal's id: a whole number from 1 to 2^32 - 1, as the daemon gives them. */
 export function terminalId(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 0xffff_ffff
+}
+
+/** A file's path as a page names it; which file that is, the daemon says. */
+function filePath(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.includes('\0')
 }
 
 /** What `confirmWiden` may ask for: one of the protocol's approvals, in its exact shape. */
@@ -180,6 +185,10 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'openWindow':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
+    case 'openInSystem':
+    case 'reveal':
+      // The preload adds whether the person's click or key is behind it.
+      return args.length === 3 && projectId(args[0]) && filePath(args[1]) && typeof args[2] === 'boolean' ? [args[0], args[1], args[2]] : null
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':

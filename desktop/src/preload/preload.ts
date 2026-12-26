@@ -10,5 +10,7 @@ contextBridge.exposeInMainWorld('agentloft', {
   confirmWiden: (what: unknown) => call('confirmWiden', what),
   loginItem: () => call('loginItem'),
   setLoginItem: (on: unknown) => call('setLoginItem', on),
+  openInSystem: (project: unknown, path: unknown) => call('openInSystem', project, path, navigator.userActivation.isActive),
+  reveal: (project: unknown, path: unknown) => call('reveal', project, path, navigator.userActivation.isActive),
   chooseFolder: (purpose: unknown) => call('chooseFolder', navigator.userActivation.isActive, purpose),
 })

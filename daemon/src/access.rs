@@ -613,16 +613,11 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
                 | R::File { .. },
             ) => false,
         },
-        // An open file's bytes and its pane: an owner's. Never an agent's, its own file's included: it has the disk.
+        // An open file's bytes and its pane, and what a project's file opens with: an owner's. Never an agent's, its own
+        // file's included: it has the disk, and never starts what the person's click would.
         Capability::FileUse => match target {
-            R::File { .. } => owner(who),
-            R::None
-            | R::Project(_)
-            | R::Terminal { .. }
-            | R::Plugin(_)
-            | R::View { .. }
-            | R::Page { .. }
-            | R::Room { .. } => false,
+            R::File { .. } | R::Project(_) => owner(who),
+            R::None | R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } => false,
         },
         // Rooms, their messages and documents: any owner. An agent reads its own room by its own methods; a guest
         // learns nothing about any.
@@ -896,7 +891,7 @@ pub trait Visible: Event {
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
 /// host path"). Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    let TabInfo { terminal, project, title: _, kind, argv: _, run, state, frame: _, agent, guest_title } = tab;
+    let TabInfo { terminal, project, title: _, kind, argv: _, run, state, frame: _, agent, file: _, guest_title } = tab;
     TabInfo {
         terminal: *terminal,
         project: project.clone(),
@@ -907,6 +902,7 @@ fn guest_tab(tab: &TabInfo) -> TabInfo {
         state: state.clone(),
         frame: None,
         agent: agent.as_ref().map(guest_agent),
+        file: None,
         guest_title: guest_title.clone(),
     }
 }

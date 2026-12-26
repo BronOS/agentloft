@@ -423,7 +423,7 @@ impl Model for MemModel {
 impl Records for MemModel {
     fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, .. } = new;
         let project = &project;
         if let Launch::Command { argv } = &launch
             && argv.first().is_none_or(|p| p.is_empty())
@@ -446,12 +446,16 @@ impl Records for MemModel {
         if let Some(running) = entry.as_ref().and_then(|e| crate::layout::running_entry(&before, e)) {
             return Ok(Created::Running(running));
         }
+        if let Some(running) = file.as_ref().and_then(|f| crate::ports::runs_for(&m.terminals, project, &launch, f)) {
+            return Ok(Created::Running(running));
+        }
         let mut last = m.last_terminal;
         let id = TerminalId(next(&mut last)?);
         let layout = layouts::place(&before, &at, id, entry).map_err(LayoutError::Refused)?;
         m.last_terminal = last;
         m.layouts.entry(project.clone()).or_default().layout = layout;
-        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd };
+        let record =
+            TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd, file };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);

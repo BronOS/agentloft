@@ -1,0 +1,358 @@
+//! The person's own command and the system's app for a file (ADR 0055), against a real daemon: a command is an ordinary
+//! terminal, started with the file's absolute path as one word; who may start it, and who only gets the next opener.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+mod common;
+use common::*;
+
+type Window = Ws<tokio::net::TcpStream>;
+
+struct World {
+    folder: Folder,
+    d: Daemon,
+    owner: Window,
+    project: String,
+}
+
+/// A program that writes the words it was started with to `said`, one a line, and stays; and one that ends with 3.
+async fn started(tag: &str) -> World {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = Folder::new(tag);
+    let project = folder.0.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let said = folder.0.join("said");
+    let show = format!(
+        "#!/bin/sh\nfor w in \"$PWD\" \"$@\"; do printf '%s\\n' \"$w\"; done >> '{}'\nexec sleep 300\n",
+        said.display()
+    );
+    for (name, text) in [("show", show.as_str()), ("fails", "#!/bin/sh\nexit 3\n")] {
+        let at = folder.0.join(name);
+        std::fs::write(&at, text).unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for name in ["a.sh", "b.sh", "notes.txt"] {
+        std::fs::write(project.join(name), "x").unwrap();
+    }
+    let d = Daemon::start(&folder.0);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let added = owner.call("project.add", json!({"folder": project})).await;
+    let project = added["result"]["id"].as_str().unwrap_or_else(|| panic!("{added}")).to_string();
+    World { folder, d, owner, project }
+}
+
+impl World {
+    fn program(&self, name: &str) -> String {
+        self.folder.0.join(name).display().to_string()
+    }
+
+    fn show(&self) -> Value {
+        json!({"kind": "command", "argv": [self.program("show"), "-c", "{file}"]})
+    }
+
+    async fn choose(&mut self, kind: &str, opener: Value, place: &str) {
+        let choice = json!({"kind": kind, "choice": {"opener": opener, "place": place}});
+        let set = self.owner.call("files.setType", choice).await;
+        assert!(set.get("result").is_some(), "{set}");
+    }
+
+    async fn open(&mut self, path: &str) -> Value {
+        let params = json!({"project": self.project, "path": path});
+        let opened = self.owner.call("files.open", params).await;
+        assert!(opened.get("result").is_some(), "{opened}");
+        opened["result"].clone()
+    }
+
+    async fn state(&mut self) -> Value {
+        self.owner.call("state.sync", json!({})).await["result"].clone()
+    }
+
+    async fn tab(&mut self, terminal: &Value) -> Option<Value> {
+        let state = self.state().await;
+        state["tabs"].as_array().unwrap().iter().find(|t| t["terminal"] == *terminal).cloned()
+    }
+
+    async fn main_tabs(&mut self) -> usize {
+        self.state().await["layouts"][0]["layout"]["main"].as_array().unwrap().len()
+    }
+
+    /// What the commands were started with so far, once there are `n` lines.
+    async fn said(&self, n: usize) -> Vec<String> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let text = std::fs::read_to_string(self.folder.0.join("said")).unwrap_or_default();
+            let lines: Vec<String> = text.lines().map(str::to_string).collect();
+            if lines.len() >= n {
+                return lines;
+            }
+            assert!(Instant::now() < deadline, "{lines:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn agent(&mut self) -> Ws<tokio::net::UnixStream> {
+        let token = self.folder.0.join("token");
+        let script = format!("printf %s \"$AGENTLOFT_TOKEN\" > '{}'; exec sleep 300", token.display());
+        let launch = json!({"kind": "command", "argv": ["sh", "-c", script]});
+        let params = json!({"project": self.project, "launch": launch, "cols": 80, "rows": 24});
+        self.owner.call("terminal.open", params).await;
+        let deadline = Instant::now() + WAIT;
+        while std::fs::read_to_string(&token).unwrap_or_default().is_empty() {
+            assert!(Instant::now() < deadline, "the tab's program wrote its token");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut agent = unix(&self.d).await;
+        let welcome = agent.hello(&std::fs::read_to_string(&token).unwrap()).await;
+        assert_eq!(welcome["principal"]["kind"], "agent", "{welcome}");
+        agent
+    }
+
+    /// A window of the desktop app here.
+    async fn app(&self) -> Window {
+        let mut shell = unix(&self.d).await;
+        shell.hello("").await;
+        let ticket = shell.call("access.windowTicket", json!({})).await["result"]["ticket"].clone();
+        let mut window = tcp(&self.d).await;
+        window.hello(ticket.as_str().unwrap()).await;
+        window
+    }
+}
+
+/// Whatever a file is called, the program gets its whole path as one word, in the project's folder; no word is read by
+/// a shell, and none becomes an option.
+#[tokio::test]
+async fn a_command_gets_the_path_as_one_word() {
+    let mut w = started("cmd-names").await;
+    let show = w.show();
+    w.choose(".sh", show, "tab").await;
+    let real = w.folder.0.canonicalize().unwrap().join("project").display().to_string();
+    for (n, name) in ["a b.sh", "it's \"q\".sh", "-rf.sh", "$(touch pwned).sh", "`touch pwned`;&|.sh", "{file}.sh"]
+        .into_iter()
+        .enumerate()
+    {
+        std::fs::write(w.folder.0.join("project").join(name), "x").unwrap();
+        let opened = w.open(name).await;
+        assert_eq!(opened["kind"], "terminal", "{opened}");
+        let said = w.said((n + 1) * 3).await;
+        assert_eq!(said[n * 3..], [real.clone(), "-c".into(), format!("{real}/{name}")], "{name}");
+        let tab = w.tab(&opened["terminal"]).await.unwrap();
+        assert_eq!((&tab["title"], &tab["file"]["path"]), (&json!(name), &json!(name)));
+    }
+    assert!(!w.folder.0.join("project/pwned").exists());
+    // Text the window still has for one of them comes back to a pane.
+    let params = json!({"project": w.project, "path": "a b.sh", "pane": true});
+    assert_eq!(w.owner.call("files.open", params).await["result"]["kind"], "file");
+}
+
+/// The file opens once: again brings its terminal up, wherever that was put, and its command is not started twice.
+#[tokio::test]
+async fn a_second_open_brings_the_terminal_up() {
+    let mut w = started("cmd-again").await;
+    let show = w.show();
+    w.choose(".sh", show, "overlay").await;
+    let (a, b) = (w.open("a.sh").await, w.open("b.sh").await);
+    let stack = async |w: &mut World| -> Vec<Value> {
+        let state = w.state().await;
+        let all = state["layouts"][0]["layout"]["overlays"].as_array().unwrap().clone();
+        all.iter().map(|o| o["shows"]["terminal"].clone()).collect()
+    };
+    let order = stack(&mut w).await;
+    assert_eq!(order.len(), 2, "{order:?}");
+    assert_eq!(w.open("a.sh").await, a);
+    let turned = stack(&mut w).await;
+    assert_eq!(turned, [order[1].clone(), order[0].clone()], "{:?} on top, {b}", a["terminal"]);
+    assert_eq!(w.said(6).await.len(), 6);
+}
+
+/// One that ended badly stays to be read, and opening its file runs it again in the same tab.
+#[tokio::test]
+async fn a_command_that_failed_runs_again() {
+    let mut w = started("cmd-fails").await;
+    let fails = json!({"kind": "command", "argv": [w.program("fails"), "{file}"]});
+    w.choose(".sh", fails, "tab").await;
+    let first = w.open("a.sh").await;
+    for run in 1..3 {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let tab = w.tab(&first["terminal"]).await.expect("it stays");
+            if tab["run"] == run && tab["state"]["kind"] == "exited" {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{tab}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if run == 1 {
+            assert_eq!(w.open("a.sh").await, first);
+        }
+    }
+    // A program that is not there opens nothing, and says so.
+    w.choose(".txt", json!({"kind": "command", "argv": ["no-such-program", "{file}"]}), "tab").await;
+    let tabs = w.main_tabs().await;
+    let params = json!({"project": w.project, "path": "notes.txt"});
+    let failed = w.owner.call("files.open", params).await;
+    assert_eq!(failed["error"]["code"], "failed", "{failed}");
+    assert_eq!(w.main_tabs().await, tabs);
+}
+
+/// "Open with..." a command: it takes the pane's place, this once or from now on. The system's app is another matter.
+#[tokio::test]
+async fn open_with_a_command_takes_the_panes_place() {
+    let mut w = started("cmd-with").await;
+    let file = w.open("a.sh").await["file"].clone();
+    let at = json!({"file": file["id"], "generation": file["generation"]});
+    let with = |opener: Value, always: bool| {
+        let mut p = at.clone();
+        (p["opener"], p["place"], p["always"]) = (opener, json!("tab"), json!(always));
+        p
+    };
+    for bad in [json!(["nvim"]), json!(["sh", "-c", "nvim {file}"]), json!(["./x", "{file}"]), json!([])] {
+        let no = w.owner.call("files.openWith", with(json!({"kind": "command", "argv": bad}), true)).await;
+        assert_eq!(no["error"]["code"], "badParams", "{no}");
+    }
+    let gone = json!({"kind": "command", "argv": ["no-such-program", "{file}"]});
+    assert_eq!(w.owner.call("files.openWith", with(gone, true)).await["error"]["code"], "failed");
+    let types = w.owner.call("files.types", json!({})).await["result"].clone();
+    assert_eq!(types["types"], json!([]), "a command that does not start is nobody's choice");
+    assert_eq!(w.state().await["files"][0], file, "and the pane is as it was");
+
+    let show = w.show();
+    let opened = w.owner.call("files.openWith", with(show.clone(), true)).await["result"].clone();
+    assert_eq!(opened["kind"], "terminal", "{opened}");
+    assert_eq!(w.state().await["files"], json!([]));
+    let types = w.owner.call("files.types", json!({})).await["result"]["types"].clone();
+    assert_eq!(
+        (&types[0]["kind"], &types[0]["now"]["opener"], &types[0]["by"]),
+        (&json!(".sh"), &show, &json!("person"))
+    );
+    // The terminal's own menu has no pane to name: the path does.
+    let by_path = json!({"project": w.project, "path": "a.sh"});
+    let offered = w.owner.call("files.openers", by_path.clone()).await["result"].clone();
+    assert_eq!(offered["openers"], json!([{"opener": show, "title": "show", "kind": ".sh"}]), "{offered}");
+    assert_eq!((&offered["now"], &offered["kind"]), (&show, &json!(".sh")));
+}
+
+/// An agent's open starts the person's command, in the background and marked as new; it chooses nothing, and never gets
+/// the system's app. Nor does `aloft`, or a browser.
+#[tokio::test]
+async fn an_agent_names_a_file_and_no_more() {
+    let mut w = started("cmd-agent").await;
+    let mut agent = w.agent().await;
+    let show = w.show();
+    w.choose(".sh", show.clone(), "overlay").await;
+    let open = |path: &str| json!({"project": w.project, "path": path});
+    let (sh, txt) = (open("a.sh"), open("notes.txt"));
+    let opened = agent.call("files.open", sh.clone()).await["result"].clone();
+    let tab = w.tab(&opened["terminal"]).await.unwrap();
+    assert_eq!((&tab["file"]["agentOpens"], tab["file"].get("typedIn")), (&json!(1), None), "{tab}");
+    let state = w.state().await;
+    assert_eq!(state["layouts"][0]["layout"]["overlays"], json!([]), "never over what the person has in front");
+    agent.call("files.open", sh.clone()).await;
+    assert_eq!(w.tab(&opened["terminal"]).await.unwrap()["file"]["agentOpens"], 2);
+
+    let mut mine = sh.clone();
+    (mine["opener"], mine["place"], mine["always"]) = (show.clone(), json!("tab"), json!(true));
+    for (method, params) in [
+        ("files.openers", sh.clone()),
+        ("files.openWith", mine),
+        ("files.types", json!({})),
+        ("files.setType", json!({"kind": ".txt", "choice": {"opener": show, "place": "tab"}})),
+        ("files.setType", json!({"kind": ".sh"})),
+        ("files.locate", sh.clone()),
+    ] {
+        let no = agent.call(method, params).await;
+        assert_eq!(no["error"]["code"], "refused", "{method}: {no}");
+    }
+
+    // Only a window of the app here can choose the system's app, and gets it.
+    let mut app = w.app().await;
+    let system = json!({"kind": ".txt", "choice": {"opener": {"kind": "system"}, "place": "tab"}});
+    assert_eq!(w.owner.call("files.setType", system.clone()).await["error"]["code"], "badParams");
+    assert!(app.call("files.setType", system).await.get("result").is_some());
+    let mut shell = unix(&w.d).await;
+    shell.hello("").await;
+    assert_eq!(app.call("files.open", txt.clone()).await["result"], json!({"kind": "system", "path": "notes.txt"}));
+    assert_eq!(w.state().await["files"], json!([]), "nothing opened here");
+    for got in [
+        agent.call("files.open", txt.clone()).await,
+        shell.call("files.open", txt.clone()).await,
+        w.owner.call("files.open", txt.clone()).await,
+    ] {
+        assert_eq!(
+            (&got["result"]["kind"], &got["result"]["file"]["opener"]["kind"]),
+            (&json!("file"), &json!("card"))
+        );
+    }
+    let offers = |o: Value| o["result"]["openers"].to_string().contains("system");
+    assert!(offers(app.call("files.openers", txt.clone()).await));
+    assert!(!offers(w.owner.call("files.openers", txt.clone()).await));
+
+    // Where a file is on this computer only the local socket's own connection hears, the app's main process.
+    let real = w.folder.0.canonicalize().unwrap().join("project/notes.txt").display().to_string();
+    let at = shell.call("files.locate", txt.clone()).await["result"].clone();
+    assert_eq!(at, json!({"path": real, "ownApp": false}));
+    for refused in [app.call("files.locate", txt.clone()).await, w.owner.call("files.locate", txt).await] {
+        assert_eq!(refused["error"]["code"], "refused", "{refused}");
+    }
+    let out = json!({"project": w.project, "path": "/etc/hosts"});
+    assert_eq!(shell.call("files.locate", out).await["error"]["reason"], "outside");
+}
+
+/// Its tab comes back stopped after a restart, still the file's: opening the file runs it there.
+#[tokio::test]
+async fn a_commands_tab_stays_the_files_over_a_restart() {
+    let mut w = started("cmd-restart").await;
+    let show = w.show();
+    w.choose(".sh", show, "tab").await;
+    let opened = w.open("a.sh").await;
+    w.said(3).await;
+    w.d.stop();
+    w.d = Daemon::start(&w.folder.0);
+    w.owner = tcp(&w.d).await;
+    w.owner.hello(&w.d.token).await;
+    let tab = w.tab(&opened["terminal"]).await.unwrap();
+    assert_eq!(
+        (&tab["state"]["kind"], &tab["file"], &tab["title"]),
+        (&json!("stopped"), &json!({"path": "a.sh"}), &json!("a.sh"))
+    );
+    assert_eq!(w.open("a.sh").await, opened);
+    assert_eq!(w.said(6).await.len(), 6);
+}
+
+/// The choices of Settings: made, shown with what is below, taken back.
+#[tokio::test]
+async fn a_choice_is_made_and_taken_back() {
+    let mut w = started("cmd-types").await;
+    let show = w.show();
+    for bad in [
+        json!({"kind": "a/b", "choice": null}),
+        json!({"kind": "*.sh"}),
+        json!({"kind": ""}),
+        json!({"kind": ".sh", "choice": {"opener": {"kind": "card"}, "place": "tab"}}),
+        json!({"kind": ".sh", "choice": {"opener": {"kind": "command", "argv": ["sh", "-c", "{file}; x"]}, "place": "tab"}}),
+        json!({"kind": ".sh", "choice": {"opener": {"kind": "plugin", "plugin": "a.b", "opener": "c"}, "place": "tab"}}),
+    ] {
+        assert_eq!(w.owner.call("files.setType", bad.clone()).await["error"]["code"], "badParams", "{bad}");
+    }
+    w.choose(".SH", show.clone(), "overlay").await;
+    w.choose("*", show.clone(), "tab").await;
+    let types = w.owner.call("files.types", json!({})).await["result"].clone();
+    let own = json!({"opener": show, "title": "show"});
+    assert_eq!(
+        types,
+        json!({
+            "others": {"kind": "*", "now": own, "place": "tab", "by": "person", "choice": own, "openers": []},
+            "types": [{
+                "kind": ".sh", "now": own, "place": "overlay", "by": "person", "choice": own, "below": own, "openers": [],
+            }],
+            "system": false,
+        })
+    );
+    assert_eq!(w.open("notes.txt").await["kind"], "terminal", "text by the rule for every file");
+    std::fs::write(w.folder.0.join("project/a.bin"), "\0").unwrap();
+    assert_eq!(w.open("a.bin").await["kind"], "file", "what is not text is for no terminal");
+    let back = w.owner.call("files.setType", json!({"kind": ".sh"})).await["result"].clone();
+    assert_eq!(back["types"], json!([]));
+}

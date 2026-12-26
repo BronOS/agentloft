@@ -647,6 +647,9 @@ mod tests {
                 json!({"file": 1, "generation": 1})
             }
             "files.openWith" => json!({"file": 1, "generation": 1, "opener": {"kind": "card"}, "place": "tab"}),
+            "files.types" => json!({}),
+            "files.setType" => json!({"kind": ".sh"}),
+            "files.locate" => json!({"project": "p1", "path": "a"}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"

@@ -32,6 +32,7 @@ impl World {
             entry: None,
             agent: None,
             cwd: None,
+            file: None,
         };
         match self.d.create_terminal(new).unwrap() {
             crate::ports::Created::New(r) => {

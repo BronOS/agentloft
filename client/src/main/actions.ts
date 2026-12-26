@@ -5,7 +5,9 @@ import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
-  FileOpener, FilePlace,
+  FileAt,
+  FileOpener,
+  FilePlace,
   Item,
   Launch,
   Layout,
@@ -60,8 +62,9 @@ export interface Actions {
   closePage(page: number): void
   /** Moves an open file to a tab of its own or an overlay; it is kept then. */
   placeFile(file: number, place: FilePlace): Promise<void>
-  /** Shows an open file with another opener; it is kept then. Whoever asked says why it could not. */
-  openFileWith(at: { file: number; generation: number }, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
+  /** Opens a file, a pane's or by its path, with another opener: its pane is kept then, and a command's terminal takes
+   * the pane's place. Whoever asked says why it could not. */
+  openFileWith(at: FileAt, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
   /** Keeps the preview: the next file looked at does not take its place. */
   keepFile(file: number): void
   /** Closes a file's pane; the file itself stays. */
@@ -106,6 +109,8 @@ export interface ActionDeps {
   panels(): PanelStore | null
   /** A terminal this window opened (the person's act): the window may switch to it. */
   opened(terminal: number): void
+  /** The terminal of the person's command for a file, new or there already: shown where it is, with the keys. */
+  openedCommand(terminal: number): void
   /** A page opened or moved here: shown where it is, with the keys. */
   openedPage(page: number): void
   /** A room shown or moved here: shown where it is, with the keys. */
@@ -428,8 +433,9 @@ export function createActions(d: ActionDeps): Actions {
       if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
     },
     async openFileWith(at, how) {
-      await d.call('files.openWith', { ...at, ...how })
-      d.openedFile(at.file)
+      const it = await d.call('files.openWith', { ...at, ...how })
+      if (it.kind === 'file') d.openedFile(it.file.id)
+      else if (it.kind === 'terminal') d.openedCommand(it.terminal)
     },
     keepFile(file) {
       const at = pane(file)

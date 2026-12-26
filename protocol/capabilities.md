@@ -56,12 +56,15 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
 | `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
 | `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
-| `files.open` | `file.open` | Show a project's file in its windows. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
+| `files.open` | `file.open` | Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
 | `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |
 | `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
-| `files.openers` | `file.use` | What an open file can be opened with now, for "Open with...". |
-| `files.openWith` | `file.use` | Show an open file with another opener, and keep it: this once, or every file of its kind from now on. |
+| `files.openers` | `file.use` | What a file can be opened with now, for "Open with...". |
+| `files.openWith` | `file.use` | Show a file with another opener, and keep it: this once, or every file of its kind from now on. A command takes the place of the file's pane. |
+| `files.types` | `settings.read` | What opens which kind of file, in every project where the opener is on. |
+| `files.setType` | `settings.edit` | Choose what opens a kind of file from now on, or take the choice back. |
+| `files.locate` | `file.use` | Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |

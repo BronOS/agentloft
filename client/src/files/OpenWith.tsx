@@ -1,8 +1,9 @@
 // "Open with…" (docs/ux/screens/files.html): what can show this file here and now, this once or every file of its kind
 // from now on. The daemon says which openers there are and which one opens such files today; the text the person typed
-// goes along, since the window keeps it per file and not per opener.
+// goes along, since the window keeps it per file and not per opener. A command and the system's app read the file from
+// the disk, so for them the text is saved first.
 
-import type { FileInfo, FileOpener, FilePlace, FilesOpenersResult } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, FileOpener, FilePlace, FilesOpenersResult, OfferedOpener } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
@@ -12,32 +13,42 @@ import { documentsOf } from './documents.ts'
 import type { Held } from './FileBar.tsx'
 import { focusFile } from './keys.ts'
 import { parts } from './names.ts'
+import { fileCommand, kindWords, openerKey, typedCommand } from './openers.ts'
+import { openInSystem } from './system.ts'
 
-const sameOpener = (a: FileOpener, b: FileOpener) => a.kind === b.kind && (a.kind !== 'plugin' || b.kind !== 'plugin' || (a.plugin === b.plugin && a.opener === b.opener))
+/** The file to open: a pane's, or one by its path (a command's tab). */
+export type OpenWithFile = Pick<FileInfo, 'project' | 'path'> & Partial<Pick<FileInfo, 'id' | 'generation' | 'opener'>>
 
-/** The files a choice from now on is for. One that begins with a dot is an ending too: `.env` is also for prod.env. */
-const kindWords = (kind: string) => (kind.startsWith('.') ? `${kind} files` : `files named ${kind}`)
+/** Where an opener comes from, as the line under its name. */
+const from = (o: OfferedOpener): string =>
+  o.opener.kind === 'command' ? `Your command: ${typedCommand(o.opener.argv)}` : o.opener.kind === 'system' ? 'What this computer opens it with' : o.plugin === undefined ? 'Comes with agentloft' : `From the plugin ${o.plugin}`
 
-export default function OpenWith({ f, held, onClose }: { f: FileInfo; held: Held; onClose: () => void }): ReactNode {
+/** The last choice of the list: a command not in it yet. */
+const NEW = -1
+
+export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: Held; onClose: () => void }): ReactNode {
   const { session } = useApp()
   const { actions } = useWin()
   const { name } = parts(f.path)
   const form = useId()
   const [has, setHas] = useState<FilesOpenersResult | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  const [line, setLine] = useState('')
+  const [wrong, setWrong] = useState<string | null>(null)
   const [place, setPlace] = useState<FilePlace>(held === 'over' ? 'overlay' : 'tab')
   const [always, setAlways] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { id, generation } = f
+  const { id, generation, project, path } = f
+  const [at] = useState(() => (id === undefined || generation === undefined ? { project, path } : { file: id, generation }))
   useEffect(() => {
     let ended = false
-    session.call('files.openers', { file: id, generation }).then(
+    session.call('files.openers', at).then(
       (r) => ended || setHas(r),
       (e: unknown) => ended || setError(why(e)),
     )
     return () => void (ended = true)
-  }, [session, id, generation])
+  }, [session, at])
 
   // Closed by the person while "Open" still waits: nothing is opened then.
   const closed = useRef(false)
@@ -56,33 +67,57 @@ export default function OpenWith({ f, held, onClose }: { f: FileInfo; held: Held
 
   // The list comes after the dialog: the keys go to what is chosen in it.
   const list = useRef<HTMLFieldSetElement>(null)
+  const command = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (has) list.current?.querySelector<HTMLElement>('input:checked')?.focus()
   }, [has])
 
   // What shows it now, until the person picks another.
-  const pick = picked ?? Math.max(0, has?.openers.findIndex((o) => sameOpener(o.opener, f.opener)) ?? 0)
-  const chosen = has?.openers[pick]
-  const kind = chosen?.kind
+  const showing = openerKey(f.opener ?? has?.now ?? { kind: 'card' })
+  const openers = has?.openers ?? []
+  const pick = picked ?? (openers.length === 0 ? NEW : Math.max(0, openers.findIndex((o) => openerKey(o.opener) === showing)))
+  const chosen = openers[pick]
+  const kind = pick === NEW ? has?.kind : chosen?.kind
+  const runs = pick === NEW || chosen?.opener.kind === 'command'
+  const system = chosen?.opener.kind === 'system'
+
+  /** What the person chose; null, and said why, when it is no command yet. */
+  const choice = (): { opener: FileOpener; title: string } | null => {
+    if (chosen) return chosen
+    const split = fileCommand(line)
+    if (split.ok) return { opener: { kind: 'command', argv: split.argv }, title: typedCommand(split.argv) }
+    setWrong(split.error)
+    command.current?.focus()
+    return null
+  }
   const open = async () => {
-    if (!chosen || busy) return
+    if (!has || busy) return
+    const what = choice()
+    if (!what) return
     setBusy(true)
     setError(null)
     try {
-      await documentsOf(session).passing(f)
+      const docs = documentsOf(session)
+      await docs.passing(f)
       if (closed.current) return
-      await actions.openFileWith({ file: id, generation }, { opener: chosen.opener, place, always })
-      if (always && kind) toast(`${kindWords(kind).replace(/^f/, 'F')} open with ${chosen.title} from now on`)
+      const doc = docs.view(f)
+      if ((runs || system) && (doc?.unsaved || doc?.conflict)) throw new Error(`What you typed in ${name} is not saved, and ${system ? 'the system’s app' : 'the command'} would not see it. Close this and look at the file first.`)
+      const how = { opener: what.opener, place, always }
+      if (system) {
+        // It becomes the choice for its kind only once it did open.
+        await openInSystem?.(project, path)
+        if (always) await actions.openFileWith(at, how)
+      } else await actions.openFileWith(at, how)
+      if (always && kind) toast(`${kindWords(kind).replace(/^f/, 'F')} open with ${what.title} from now on`)
       if (closed.current) return
       close()
       // Also when the same opener shows it, whose page is there already.
-      focusFile(id)
+      if (id !== undefined && !runs) focusFile(id)
     } catch (e) {
       setError(why(e))
       setBusy(false)
     }
   }
-  const none = has?.openers.length === 0
   return (
     <Dialog
       open
@@ -92,13 +127,11 @@ export default function OpenWith({ f, held, onClose }: { f: FileInfo; held: Held
       foot={
         <>
           <button type="button" onClick={close}>
-            {none ? 'Close' : 'Cancel'}
+            Cancel
           </button>
-          {none ? null : (
-            <button type="submit" form={form} className="al-primary" disabled={!chosen || busy}>
-              Open
-            </button>
-          )}
+          <button type="submit" form={form} className="al-primary" disabled={!has || busy}>
+            Open
+          </button>
         </>
       }
     >
@@ -113,14 +146,13 @@ export default function OpenWith({ f, held, onClose }: { f: FileInfo; held: Held
       >
         {has === null ? (
           error ? null : <output className="al-muted">Looking for what opens it…</output>
-        ) : none ? (
-          <p>No plugin that is on in this project opens this file.</p>
         ) : (
           <>
+            {openers.length === 0 ? <p>No plugin that is on in this project opens this file.</p> : null}
             <fieldset className="opts" ref={list}>
               <legend className="al-sr">Open with</legend>
-              {has.openers.map((o, i) => (
-                <label key={JSON.stringify(o.opener)}>
+              {openers.map((o, i) => (
+                <label key={openerKey(o.opener)}>
                   <input
                     type="radio"
                     name={`${form}o`}
@@ -130,22 +162,51 @@ export default function OpenWith({ f, held, onClose }: { f: FileInfo; held: Held
                   <span>
                     {o.title}
                     <small>
-                      {o.plugin === undefined ? 'Comes with agentloft' : `From the plugin ${o.plugin}`}
-                      {o.kind !== undefined && sameOpener(o.opener, has.now) ? `, opens ${kindWords(o.kind)} now` : ''}
+                      {from(o)}
+                      {o.kind !== undefined && openerKey(o.opener) === openerKey(has.now) ? `, opens ${kindWords(o.kind)} now` : ''}
                     </small>
                   </span>
                 </label>
               ))}
-            </fieldset>
-            <fieldset className="al-seg">
-              <legend className="al-sr">Where</legend>
-              {([['tab', held === 'cell' || held === 'panel' ? 'Here' : 'In a tab'], ['overlay', 'In an overlay']] as const).map(([v, words]) => (
-                <label key={v}>
-                  <input type="radio" name={`${form}w`} checked={place === v} onChange={() => setPlace(v)} />
-                  {words}
+              <div className="own">
+                <label>
+                  <input type="radio" name={`${form}o`} checked={pick === NEW} onChange={() => setPicked(NEW)} />
+                  <span>A command</span>
                 </label>
-              ))}
+                <input
+                  ref={command}
+                  aria-label="Command"
+                  placeholder="nvim {file}"
+                  value={line}
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  aria-invalid={wrong !== null}
+                  aria-describedby={wrong === null ? undefined : `${form}e`}
+                  onChange={(e) => {
+                    setLine(e.target.value)
+                    setPicked(NEW)
+                    setWrong(null)
+                  }}
+                />
+              </div>
             </fieldset>
+            {wrong === null ? null : (
+              <span className="al-error" id={`${form}e`} role="alert">
+                {wrong}
+              </span>
+            )}
+            {system ? null : (
+              <fieldset className="al-seg">
+                <legend className="al-sr">Where</legend>
+                {([['tab', !runs && (held === 'cell' || held === 'panel') ? 'Here' : 'In a tab'], ['overlay', 'In an overlay']] as const).map(([v, words]) => (
+                  <label key={v}>
+                    <input type="radio" name={`${form}w`} checked={place === v} onChange={() => setPlace(v)} />
+                    {words}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             {kind === undefined ? null : (
               <label className="always">
                 <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />

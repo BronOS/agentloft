@@ -184,6 +184,7 @@ pub fn register(r: &mut Router<State>) {
             size: viewport,
             colours: state.appearance(caller.connection).unwrap_or_default(),
             cwd: None,
+            file: None,
             name: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
@@ -268,6 +269,7 @@ mod tests {
                 size: None,
                 colours: Default::default(),
                 cwd: None,
+                file: None,
                 name: None,
             };
             state.open_at(&c.caller, open)

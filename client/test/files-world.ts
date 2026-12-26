@@ -125,7 +125,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
         if (!disk.has(p.path as string)) throw refused('notFound', 'there is no such file')
         const f = pane(9, p.path as string)
         setFiles({ ...files, 9: f })
-        return { file: f }
+        return { kind: 'file', file: f }
       }
     }
     return {}

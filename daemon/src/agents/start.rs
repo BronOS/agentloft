@@ -454,7 +454,7 @@ pub async fn open_as(
     by: Identity,
     open: crate::state::Open,
 ) -> Result<(TerminalId, bool), Refused> {
-    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name } = open;
+    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name, file: _ } = open;
     let crate::ports::Launch::Agent { agent, model, effort } = launch else {
         return Err(Refused::Unavailable("not an agent's launch".into()));
     };
@@ -498,6 +498,7 @@ pub async fn open_as(
         entry,
         agent: Some(row.agent.clone()),
         cwd,
+        file: None,
     };
     let record = match state.records.create_agent_terminal(new.clone(), row.clone()) {
         Ok(crate::ports::Created::New(record)) => record,

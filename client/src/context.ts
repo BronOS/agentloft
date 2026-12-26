@@ -79,6 +79,8 @@ export type Ask =
   | { kind: 'closeRoom'; room: number }
   /** "End this room…": its pane stays. */
   | { kind: 'endRoom'; room: number }
+  /** "Open with…": an open file, by its pane and the generation asked about, or the one a command's terminal has. */
+  | { kind: 'openWith'; file: { id: number; generation: number } | { terminal: number } }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */

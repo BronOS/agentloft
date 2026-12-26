@@ -80,6 +80,7 @@ function win(guests: GuestInfo[]) {
     openedPage: () => {},
     openedRoom: () => {},
     openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},
@@ -94,7 +95,38 @@ function sentence(e: unknown): string {
   return words
 }
 
+const nothing = () => {}
+
 describe('actions', () => {
+  it('a file opened another way is shown where it went; the system’s app shows itself', async () => {
+    const m = model([])
+    const shown: string[] = []
+    const answers: Methods['files.openWith']['result'][] = [
+      { kind: 'file', file: { id: 5, project: 'p1', path: 'a.sh', opener: { kind: 'card' }, preview: false, generation: 1 } },
+      { kind: 'terminal', terminal: 9 },
+      { kind: 'system', path: 'a.sh' },
+    ]
+    const actions = createActions({
+      call: (() => Promise.resolve(answers.shift())) as Call,
+      project: () => m.projects[0]!,
+      model: () => m,
+      shown: () => 1,
+      notice: nothing,
+      ask: nothing,
+      panels: () => null,
+      opened: nothing,
+      openedPage: nothing,
+      openedRoom: nothing,
+      openedFile: (file) => shown.push(`file ${file}`),
+      openedCommand: (terminal) => shown.push(`terminal ${terminal}`),
+      closed: nothing,
+      openProject: nothing,
+      showTab: nothing,
+    })
+    for (let i = 0; i < 3; i++) await actions.openFileWith({ project: 'p1', path: 'a.sh' }, { opener: { kind: 'system' }, place: 'tab', always: false })
+    expect(shown).toEqual(['file 5', 'terminal 9'])
+  })
+
   it('docking tells who loses sight', { timeout: 2000 }, async () => {
     const w = win([
       guest('Sam'),
@@ -208,6 +240,7 @@ async function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?:
     openedPage: () => {},
     openedRoom: () => {},
     openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},
@@ -241,6 +274,7 @@ function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?
     openedPage: () => {},
     openedRoom: () => {},
     openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},

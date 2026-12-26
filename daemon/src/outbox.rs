@@ -600,6 +600,7 @@ mod tests {
             state: TabState::Running,
             frame: None,
             agent: None,
+            file: None,
             guest_title: title.into(),
         };
         let list = |tabs: Vec<TabInfo>| {

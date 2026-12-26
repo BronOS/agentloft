@@ -231,6 +231,20 @@ export type TabKind = "shell" | "command" | "agent";
 
 export type TabState = { "kind": "running" } | { "kind": "exited", code: number | null, closed: boolean, } | { "kind": "stopped" } | { "kind": "resuming" } | { "kind": "folderMissing" };
 
+export type TabFile = { 
+/**
+ * As in `FileInfo`.
+ */
+path: string, 
+/**
+ * As in `FileInfo`.
+ */
+agentOpens?: number, 
+/**
+ * As in `FileInfo`.
+ */
+typedIn?: TerminalId, };
+
 export type TabInfo = { terminal: TerminalId, project: ProjectId, 
 /**
  * A person's title, else the program's latest title, else a default.
@@ -251,7 +265,11 @@ frame?: Frame,
 /**
  * The agent it runs and its status, when it was opened as one (`Launch::Agent`).
  */
-agent?: TabAgent, };
+agent?: TabAgent, 
+/**
+ * The file it was opened for, when it runs the person's command for one; never for a guest.
+ */
+file?: TabFile, };
 
 export type TerminalOpenParams = { project: ProjectId, launch: Launch, 
 /**
@@ -971,7 +989,7 @@ export type RoomDeletedData = { project: ProjectId, room: RoomId, };
 
 export type FilePlace = "tab" | "overlay";
 
-export type FileOpener = { "kind": "card" } | { "kind": "plugin", plugin: PluginId, opener: string, };
+export type FileOpener = { "kind": "card" } | { "kind": "plugin", plugin: PluginId, opener: string, } | { "kind": "command", argv: Array<string>, } | { "kind": "system" };
 
 export type FileInfo = { id: FileId, project: ProjectId, 
 /**
@@ -1021,9 +1039,17 @@ place?: FilePlace,
 /**
  * It stays when the next file is looked at. Without it the file is the project's preview; an agent's always stays.
  */
-keep?: boolean, };
+keep?: boolean, 
+/**
+ * In a pane, whatever command or app has such files: the window has text of the person's for it. A window's alone.
+ */
+pane?: boolean, };
 
 export type FileResult = { file: FileInfo, };
+
+export type FilesOpened = { "kind": "file", file: FileInfo, } | { "kind": "terminal", terminal: TerminalId, } | { "kind": "system", path: string, };
+
+export type FileAt = { file: FileId, generation: number, } | { project: ProjectId, path: string, };
 
 export type FileForm = "text" | "bytes";
 
@@ -1135,11 +1161,7 @@ size: number, };
 
 export type FilesViewResult = { placement: PlacementId, };
 
-export type FilesOpenersParams = { file: FileId, 
-/**
- * As in `files.read`: the answer is about the file the pane shows then.
- */
-generation: number, };
+export type FilesOpenersParams = { file: FileId, generation: number, } | { project: ProjectId, path: string, };
 
 export type OfferedOpener = { opener: FileOpener, title: string, 
 /**
@@ -1154,21 +1176,22 @@ kind?: string, };
 
 export type FilesOpenersResult = { 
 /**
- * Those that name its kind first, then those for every text file.
+ * Those that name its kind first, then those for every text file, the person's commands, and the system's app where
+ * there is one.
  */
 openers: Array<OfferedOpener>, 
 /**
  * What opens it when nobody chooses: `card` when nothing here does.
  */
-now: FileOpener, };
-
-export type FilesOpenWithParams = { file: FileId, 
+now: FileOpener, 
 /**
- * As in `files.keep`: a choice made for one preview never changes the next.
+ * As [`OfferedOpener::kind`], for a command that is not in the list yet.
  */
-generation: number, 
+kind?: string, };
+
+export type FilesOpenWithParams = { 
 /**
- * One that `files.openers` offers.
+ * One that `files.openers` offers, or a command.
  */
 opener: FileOpener, 
 /**
@@ -1178,7 +1201,80 @@ place: FilePlace,
 /**
  * From now on every file of its kind opens so, in every project where the opener is on.
  */
-always?: boolean, };
+always?: boolean, } & ({ file: FileId, generation: number, } | { project: ProjectId, path: string, });
+
+export type NamedOpener = { opener: FileOpener, title: string, };
+
+export type FileTypeBy = "person" | "install" | "update";
+
+export type FileType = { 
+/**
+ * An ending (`.d.ts`), a file's whole name, or `*`: every file no other rule is for.
+ */
+kind: string, 
+/**
+ * Absent: nothing opens it now but core's card.
+ */
+now?: NamedOpener, place: FilePlace, 
+/**
+ * Whose rule that is; absent when it is the one for every other file, or for every text file.
+ */
+by?: FileTypeBy, 
+/**
+ * The person's choice for the kind, also while it cannot be used and `now` is the next one.
+ */
+choice?: NamedOpener, 
+/**
+ * What opens it once the rule in force is gone, a choice first of all.
+ */
+below?: NamedOpener, 
+/**
+ * What can be chosen for it: what names the kind, then what opens every text file. Commands and the system's app
+ * open any kind, and are not listed.
+ */
+openers: Array<NamedOpener>, };
+
+export type FileTypes = { 
+/**
+ * What opens every file no type is for.
+ */
+others: FileType, 
+/**
+ * By name.
+ */
+types: Array<FileType>, 
+/**
+ * Whether this window can open a file with the system's app.
+ */
+system: boolean, };
+
+export type FileChoice = { opener: FileOpener, place: FilePlace, };
+
+export type FilesSetTypeParams = { 
+/**
+ * As in [`FileType`].
+ */
+kind: string, 
+/**
+ * The person's choice for it from now on, in place of the one before. Absent: they have none any more.
+ */
+choice?: FileChoice, };
+
+export type FilesLocateParams = { project: ProjectId, 
+/**
+ * As in `files.open`.
+ */
+path: string, };
+
+export type FilesLocateResult = { 
+/**
+ * Where the file really is, with no link in it.
+ */
+path: string, 
+/**
+ * The file itself says which app opens it (macOS keeps that beside its bytes): not the app its kind has.
+ */
+ownApp: boolean, };
 
 export type FilesKeepParams = { file: FileId, 
 /**
@@ -3063,18 +3159,24 @@ export type Methods = {
   "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
   /** The folders outside a project its pages may show. Requires `browser.folders`. */
   "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
-  /** Show a project's file in its windows. One already open is brought up, at the new line; an agent's call never puts it over another overlay. Requires `file.open`. */
-  "files.open": { params: FilesOpenParams; result: FileResult };
+  /** Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. Requires `file.open`. */
+  "files.open": { params: FilesOpenParams; result: FilesOpened };
   /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
   "files.read": { params: FilesReadParams; result: FilesReadResult };
   /** Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). Requires `file.use`. */
   "files.save": { params: FilesSaveParams; result: FilesSaveResult };
   /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
   "files.view": { params: FilesViewParams; result: FilesViewResult };
-  /** What an open file can be opened with now, for "Open with...". Requires `file.use`. */
+  /** What a file can be opened with now, for "Open with...". Requires `file.use`. */
   "files.openers": { params: FilesOpenersParams; result: FilesOpenersResult };
-  /** Show an open file with another opener, and keep it: this once, or every file of its kind from now on. Requires `file.use`. */
-  "files.openWith": { params: FilesOpenWithParams; result: FileResult };
+  /** Show a file with another opener, and keep it: this once, or every file of its kind from now on. A command takes the place of the file's pane. Requires `file.use`. */
+  "files.openWith": { params: FilesOpenWithParams; result: FilesOpened };
+  /** What opens which kind of file, in every project where the opener is on. Requires `settings.read`. */
+  "files.types": { params: Empty; result: FileTypes };
+  /** Choose what opens a kind of file from now on, or take the choice back. Requires `settings.edit`. */
+  "files.setType": { params: FilesSetTypeParams; result: FileTypes };
+  /** Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. Requires `file.use`. */
+  "files.locate": { params: FilesLocateParams; result: FilesLocateResult };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */

@@ -84,6 +84,11 @@ enum Op {
     ChooseForAll {
         plugin: usize,
     },
+    /// The person's command or the system's app, for a kind or (none) for every file.
+    ChooseOwn {
+        kind: Option<String>,
+        own: Has,
+    },
     Uninstall {
         plugin: usize,
         forget: bool,
@@ -108,6 +113,7 @@ fn op() -> impl Strategy<Value = Op> {
     };
     let named = proptest::sample::select(vec!["any", "own", "also"]);
     let kind = proptest::sample::select(KINDS.to_vec()).prop_map(str::to_lowercase);
+    let own_kind = kind.clone();
     prop_oneof![
         3 => (plugin.clone(), version(), any::<bool>())
             .prop_map(|(plugin, version, take)| Op::Install { plugin, version, take }),
@@ -116,6 +122,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (0..FILES.len(), 0..PROJECTS, plugin.clone(), named)
             .prop_map(|(file, project, plugin, opener)| Op::Always { file, project, plugin, opener }),
         1 => plugin.clone().prop_map(|plugin| Op::ChooseForAll { plugin }),
+        2 => (proptest::option::weighted(0.8, own_kind), proptest::sample::select(vec![Has::Command, Has::System]))
+            .prop_map(|(kind, own)| Op::ChooseOwn { kind, own }),
         2 => (plugin.clone(), any::<bool>()).prop_map(|(plugin, forget)| Op::Uninstall { plugin, forget }),
         2 => (plugin.clone(), 0..PROJECTS, any::<bool>())
             .prop_map(|(plugin, project, on)| Op::Switch { plugin, project, on }),
@@ -131,6 +139,31 @@ enum Who {
     Person,
 }
 
+/// What a claim names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Has {
+    Opener(usize, &'static str),
+    Command,
+    System,
+}
+
+impl Has {
+    fn of(self, plugin: usize) -> bool {
+        matches!(self, Has::Opener(p, _) if p == plugin)
+    }
+
+    fn opener(self) -> FileOpener {
+        match self {
+            Has::Opener(p, o) => opener(p, o),
+            Has::Command => FileOpener::Command { argv: vec!["nvim".into(), "{file}".into()] },
+            Has::System => FileOpener::System,
+        }
+    }
+}
+
+/// Who asks: the person in the app here, in a browser (and an agent), and a plugin that may not open terminals.
+const ASKED: [(bool, bool); 3] = [(true, true), (true, false), (false, false)];
+
 /// The plain model, from the owner's words. "The latest wins": an install and a choice are claims with a time, and of the
 /// closest kind claimed, the latest that can be used has the file. "Only a new install takes over, never an update": what
 /// updates brought stands in a queue of its own, asked only when no claim has the file, and there the first keeps it.
@@ -140,14 +173,15 @@ struct Model {
     on: [[bool; PROJECTS]; 3],
     down: [[bool; PROJECTS]; 3],
     /// The kind (none: every file) and who claims it, to the time and the opener.
-    claims: BTreeMap<(Option<String>, Who), (i64, usize, &'static str)>,
+    claims: BTreeMap<(Option<String>, Who), (i64, Has)>,
     /// What updates brought, the first one first; of one update, the closer kinds first.
     brought: Vec<(String, usize, &'static str)>,
     now: i64,
 }
 
 impl Model {
-    fn opens(&self, project: usize, file: (&str, bool, &[&str])) -> (FileOpener, FilePlace) {
+    /// A command starts, and the system's app opens, only for somebody who may have that done: else the next one counts.
+    fn opens(&self, project: usize, file: (&str, bool, &[&str]), asked: (bool, bool)) -> (FileOpener, FilePlace) {
         let (_, text, kinds) = file;
         let can = |p: usize, opener: &str| {
             let there = self.on[p][project] && !self.down[p][project];
@@ -155,9 +189,15 @@ impl Model {
             if opener == "any" { text } else { kinds.iter().any(|k| version.names(k)) }
         };
         let claimed = |kind: Option<&str>| {
-            let claims = self.claims.iter().filter(|((k, _), (_, p, o))| k.as_deref() == kind && can(*p, o));
-            claims.max_by_key(|(_, (at, ..))| *at).map(|((_, who), (_, p, o))| {
-                (opener(*p, o), if *who == Who::Person { FilePlace::Overlay } else { FilePlace::Tab })
+            let may = |has: Has| match has {
+                Has::Opener(p, o) => can(p, o),
+                // It runs in a terminal: every file that is not text is not for it.
+                Has::Command => asked.0 && (kind.is_some() || text),
+                Has::System => asked.1,
+            };
+            let claims = self.claims.iter().filter(|((k, _), (_, has))| k.as_deref() == kind && may(*has));
+            claims.max_by_key(|(_, (at, _))| *at).map(|((_, who), (_, has))| {
+                (has.opener(), if *who == Who::Person { FilePlace::Overlay } else { FilePlace::Tab })
             })
         };
         if let Some(has) = kinds.iter().find_map(|kind| claimed(Some(kind))) {
@@ -171,17 +211,17 @@ impl Model {
         claimed(None).or_else(general).unwrap_or((FileOpener::Card, FilePlace::Tab))
     }
 
-    fn claim(&mut self, kind: Option<String>, who: Who, plugin: usize, opener: &'static str) {
+    fn claim(&mut self, kind: Option<String>, who: Who, has: Has) {
         self.now += 1;
-        self.claims.insert((kind, who), (self.now, plugin, opener));
+        self.claims.insert((kind, who), (self.now, has));
     }
 
     fn run(&mut self, op: &Op) {
         match op.clone() {
             Op::Install { plugin, version, take } => {
-                self.claims.retain(|(_, who), (_, p, _)| *p != plugin || (take && *who == Who::Person));
+                self.claims.retain(|(_, who), (_, has)| !has.of(plugin) || (take && *who == Who::Person));
                 for kind in version.kinds.iter().filter(|_| take) {
-                    self.claim(Some(kind.to_lowercase()), Who::Plugin(plugin), plugin, version.first());
+                    self.claim(Some(kind.to_lowercase()), Who::Plugin(plugin), Has::Opener(plugin, version.first()));
                 }
                 self.installed[plugin] = Some(version);
                 self.on[plugin] = [true; PROJECTS];
@@ -193,19 +233,20 @@ impl Model {
                 self.brought.retain(|(kind, p, _)| *p != plugin || still(kind));
                 // What it has goes to the opener that names it first now.
                 let mine = self.claims.iter_mut().filter(|((_, who), _)| *who == Who::Plugin(plugin));
-                mine.for_each(|(_, claim)| claim.2 = version.first());
+                mine.for_each(|(_, claim)| claim.1 = Has::Opener(plugin, version.first()));
                 self.brought.iter_mut().filter(|(_, p, _)| *p == plugin).for_each(|b| b.2 = version.first());
                 let new = version.kinds.iter().map(|k| k.to_lowercase()).filter(|k| !was.names(k));
                 let mut new: Vec<_> = new.map(|kind| (kind, plugin, version.first())).collect();
                 new.sort_by_key(|(kind, ..)| std::cmp::Reverse(kind.len()));
                 self.brought.extend(new);
             }
-            Op::Choose { kind, plugin, opener } => self.claim(Some(kind), Who::Person, plugin, opener),
+            Op::Choose { kind, plugin, opener } => self.claim(Some(kind), Who::Person, Has::Opener(plugin, opener)),
             Op::Always { .. } => unreachable!("run as the choice it makes"),
-            Op::ChooseForAll { plugin } => self.claim(None, Who::Person, plugin, "any"),
+            Op::ChooseForAll { plugin } => self.claim(None, Who::Person, Has::Opener(plugin, "any")),
+            Op::ChooseOwn { kind, own } => self.claim(kind, Who::Person, own),
             Op::Uninstall { plugin, forget } => {
                 self.installed[plugin] = None;
-                self.claims.retain(|(_, who), (_, p, _)| *p != plugin || (*who == Who::Person && !forget));
+                self.claims.retain(|(_, who), (_, has)| !has.of(plugin) || (*who == Who::Person && !forget));
                 self.brought.retain(|(_, p, _)| *p != plugin);
             }
             Op::Switch { plugin, project, on } => self.on[plugin][project] = on,
@@ -232,6 +273,7 @@ fn run(rules: &mut Rules, m: &Model, op: &Op) {
         }
         Op::Choose { kind, plugin, opener: o } => rules.choose(kind, opener(*plugin, o), FilePlace::Overlay),
         Op::ChooseForAll { plugin } => rules.choose(ANY, opener(*plugin, "any"), FilePlace::Overlay),
+        Op::ChooseOwn { kind, own } => rules.choose(kind.as_deref().unwrap_or(ANY), own.opener(), FilePlace::Overlay),
         Op::Uninstall { plugin, forget } => rules.uninstall(&id(*plugin), *forget),
         Op::Always { .. } | Op::Switch { .. } | Op::Crash { .. } => {}
     }
@@ -240,7 +282,7 @@ fn run(rules: &mut Rules, m: &Model, op: &Op) {
 /// The type a file opens by, and with what.
 fn holder(m: &Model, rules: &Rules, project: usize, (path, text, _): (&str, bool, &[&str])) -> Option<Rule> {
     let offers = m.offers(project);
-    let (rule, _) = in_force(rules, &offers, path, text)?;
+    let (rule, _) = in_force(rules, May::all(&offers), path, text)?;
     (rule.kind != ANY).then(|| rule.clone())
 }
 
@@ -266,7 +308,7 @@ proptest! {
                 let offers = m.offers(project);
                 let offered = candidates(&offers, path, text).into_iter().find(|c| c.as_opener() == opener(plugin, o));
                 let Some(with) = offered else { continue };
-                let kind = choice_kind(&rules, &offers, with, path, text).unwrap().to_lowercase();
+                let kind = choice_kind(&rules, May::all(&offers), With::Offer(with), path, text).unwrap().to_lowercase();
                 // It is for a kind of this file, and the opener shows every file of that kind.
                 prop_assert!(kinds.contains(&kind.as_str()), "{} for {}", kind, path);
                 let version = m.installed[plugin].as_ref().unwrap();
@@ -281,8 +323,12 @@ proptest! {
             run(&mut rules, &m, &op);
             m.run(&op);
             for ((project, file), had) in every.zip(held) {
-                let got = pick(&rules, &m.offers(project), file.0, file.1);
-                prop_assert_eq!(got, m.opens(project, file), "{} in {} after {:?}", file.0, project, &op);
+                let offers = m.offers(project);
+                for (command, system) in ASKED {
+                    let got = pick(&rules, May { offers: &offers, command, system }, file.0, file.1);
+                    let want = m.opens(project, file, (command, system));
+                    prop_assert_eq!(got, want, "{} in {} after {:?}", file.0, project, &op);
+                }
                 // An update takes no file from anybody, by whatever kind. Only a choice the person made before of what
                 // it can open again may count again.
                 let (Op::Update { plugin, .. }, Some(had)) = (&op, had) else { continue };
@@ -294,7 +340,7 @@ proptest! {
             }
             if let Some((project, file, with)) = always {
                 let (path, text, _) = FILES[file];
-                prop_assert_eq!(pick(&rules, &m.offers(project), path, text), (with, FilePlace::Overlay), "{}", path);
+                prop_assert_eq!(pick(&rules, May::all(&m.offers(project)), path, text), (with, FilePlace::Overlay), "{}", path);
             }
             let choices = rules.0.iter().filter(|r| r.by == By::Person).map(|r| &r.kind);
             prop_assert_eq!(choices.clone().collect::<BTreeSet<_>>().len(), choices.count(), "one choice for a kind");
@@ -312,9 +358,9 @@ fn a_place_is_the_persons_else_the_openers() {
     let (mut rules, id) = (Rules::default(), PluginId("a.pics".into()));
     rules.install(&id, std::slice::from_ref(&pics), true);
     let offers = [offer("a.pics", pics)];
-    assert_eq!(pick(&rules, &offers, "a.png", false), (offers[0].as_opener(), FilePlace::Overlay));
+    assert_eq!(pick(&rules, May::plugins(&offers), "a.png", false), (offers[0].as_opener(), FilePlace::Overlay));
     rules.choose(".PNG", offers[0].as_opener(), FilePlace::Tab);
-    assert_eq!(pick(&rules, &offers, "a.png", false), (offers[0].as_opener(), FilePlace::Tab));
+    assert_eq!(pick(&rules, May::plugins(&offers), "a.png", false), (offers[0].as_opener(), FilePlace::Tab));
 }
 
 /// An SVG is a picture and a text: both are offered, the one that names it first, and an ending comes only once.
@@ -347,7 +393,7 @@ fn an_update_opens_only_what_nobody_names() {
         offer("b.b", new[0].clone()),
         offer("e.e", decl("e", &["*"], None)),
     ];
-    let opens = |rules: &Rules, on: &[Offer], path: &str| match pick(rules, on, path, true).0 {
+    let opens = |rules: &Rules, on: &[Offer], path: &str| match pick(rules, May::plugins(on), path, true).0 {
         FileOpener::Plugin { plugin, .. } => plugin.0,
         other => panic!("{other:?}"),
     };
@@ -366,7 +412,7 @@ fn an_update_opens_only_what_nobody_names() {
     chosen.choose(".ts", offers[2].as_opener(), FilePlace::Tab);
     assert_eq!(opens(&chosen, &offers[1..], "a.d.ts"), "e.e");
     // Lifted by a choice, and by an install.
-    let kind = choice_kind(&rules, &offers, &offers[1], "a.d.ts", true).unwrap();
+    let kind = choice_kind(&rules, May::plugins(&offers), With::Offer(&offers[1]), "a.d.ts", true).unwrap();
     let mut chosen = rules.clone();
     chosen.choose(&kind, offers[1].as_opener(), FilePlace::Tab);
     assert_eq!(opens(&chosen, &offers, "a.d.ts"), "b.b");
@@ -392,13 +438,13 @@ fn an_update_moves_a_kind_to_another_of_its_openers() {
         rules.update(&id, &versions[was], &versions[now]);
         let offers: Vec<Offer> = versions[now].iter().map(|o| offer("a.a", o.clone())).collect();
         assert_eq!(
-            pick(&rules, &offers, "a.md", true).0,
+            pick(&rules, May::plugins(&offers), "a.md", true).0,
             FileOpener::Plugin { plugin: id.clone(), opener: with.into() }
         );
         assert_eq!(rules.0.iter().filter(|r| r.kind == ".md").map(|r| r.by).collect::<Vec<_>>(), [By::Plugin]);
         if now == 2 {
             for (file, with) in [("a.d.ts", 0), ("a.ts", 1)] {
-                assert_eq!(pick(&rules, &offers, file, true).0, offers[with].as_opener(), "{file}");
+                assert_eq!(pick(&rules, May::plugins(&offers), file, true).0, offers[with].as_opener(), "{file}");
             }
         }
     }
@@ -409,7 +455,9 @@ fn a_choice_is_for_the_kind_that_counts() {
     let types = decl("types", &[".d.ts", "package.json"], None);
     let offers = [offer("a.types", types.clone()), offer("a.any", decl("any", &["*"], None))];
     let mut rules = Rules::default();
-    let kind = |rules: &Rules, with: usize, path: &str| choice_kind(rules, &offers, &offers[with], path, true);
+    let kind = |rules: &Rules, with: usize, path: &str| {
+        choice_kind(rules, May::plugins(&offers), With::Offer(&offers[with]), path, true)
+    };
     assert_eq!(kind(&rules, 1, "src/a.D.ts").as_deref(), Some(".ts"), "no rule yet: its ending");
     // One that shows only some .ts files is never the choice for all of them, whoever has them now.
     assert_eq!(kind(&rules, 0, "src/a.D.ts").as_deref(), Some(".D.ts"));
@@ -501,4 +549,79 @@ fn no_kind_is_hidden_behind_long_ones() {
     let few: Vec<String> = (0..10).map(|n| format!(".x{n}")).collect();
     let few: Vec<&str> = few.iter().map(String::as_str).collect();
     assert_eq!(takes(&rules, &[], &[], &[decl("Few", &few, None)]).len(), 2);
+}
+
+/// The person's command and the system's app are named in the approval as what they are.
+#[test]
+fn an_install_names_a_command_and_the_systems_app() {
+    let editor = [offer("agentloft.editor", decl("Editor", &["*"], None))];
+    let new = [decl("New", &[".sh", ".pdf", ".md"], None)];
+    let mut rules = Rules::default();
+    rules.choose(".sh", Has::Command.opener(), FilePlace::Tab);
+    rules.choose(".pdf", Has::System.opener(), FilePlace::Tab);
+    assert_eq!(
+        takes(&rules, &[editor.to_vec()], &editor, &new),
+        [
+            "Opens .sh files, instead of nvim, your choice",
+            "Opens .pdf files, instead of the system's app, your choice",
+            "Opens .md files, instead of Editor where they are text",
+        ]
+    );
+    rules.choose(ANY, Has::System.opener(), FilePlace::Tab);
+    let last = takes(&rules, &[editor.to_vec()], &editor, &new).pop();
+    assert_eq!(last.as_deref(), Some("Opens .md files, instead of the system's app"));
+}
+
+/// Settings: who has each kind, what the person chose, and what counts once that is taken back.
+#[test]
+fn a_kind_says_what_opens_it_and_what_is_below() {
+    let docker = decl("Docker", &["Dockerfile"], Some("overlay"));
+    let offers = [
+        offer("agentloft.editor", decl("Editor", &["*"], None)),
+        offer("a.docker", docker.clone()),
+        offer("a.shell", decl("Shell", &[".sh"], None)),
+    ];
+    let mut rules = Rules::default();
+    rules.install(&PluginId("a.docker".into()), &[docker], true);
+    rules.install(&PluginId("a.off".into()), &[decl("Off", &[".x"], None)], true);
+    rules.install(&PluginId("a.shell".into()), &[decl("Shell", &[".sh"], None)], true);
+    rules.choose(".sh", Has::Command.opener(), FilePlace::Overlay);
+    rules.choose(".y", opener(1, "gone"), FilePlace::Tab);
+    let all = types(&rules, May::all(&offers));
+    let said =
+        |n: &Now| (n.kind.clone(), n.with.map(|w| w.title()), n.place, n.by, n.choice.is_some(), n.below.clone());
+    let (editor, tab, over) = (Some("Editor".to_string()), FilePlace::Tab, FilePlace::Overlay);
+    assert_eq!(
+        all.iter().map(said).collect::<Vec<_>>(),
+        [
+            (".sh".into(), Some("nvim".into()), over, Some(By::Person), true, Some(offers[2].as_opener())),
+            // The choice cannot be used: what is below it opens them, and it is still there to take back.
+            (".y".into(), editor.clone(), tab, None, true, None),
+            ("Dockerfile".into(), Some("Docker".into()), over, Some(By::Plugin), false, Some(offers[0].as_opener())),
+        ]
+    );
+    assert_eq!(said(&now(&rules, May::all(&offers), ANY)), ("*".into(), editor, tab, None, false, None));
+    rules.choose(ANY, Has::System.opener(), FilePlace::Tab);
+    let others = now(&rules, May::all(&offers), ANY);
+    assert_eq!(
+        (others.with.map(|w| w.title()), others.below),
+        (Some("System app".into()), Some(offers[0].as_opener()))
+    );
+    assert_eq!(commands(&rules), [&Has::Command.opener()]);
+    for (kind, ok) in [
+        (".sh", true),
+        ("Makefile", true),
+        (".d.ts", true),
+        (".gitignore", true),
+        (ANY, true),
+        ("", false),
+        (".", false),
+        ("..", false),
+        ("a/b", false),
+        ("*.sh", false),
+        (" .sh", false),
+        ("a\nb", false),
+    ] {
+        assert_eq!(check_kind(kind).is_ok(), ok, "{kind:?}");
+    }
 }

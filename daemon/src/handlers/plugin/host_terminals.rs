@@ -154,6 +154,7 @@ pub fn register(r: &mut Router<State>) {
                     size: None,
                     colours: Default::default(),
                     cwd,
+                    file: None,
                     name: None,
                 };
                 let (t, _) = s.open_at(caller, open)?;

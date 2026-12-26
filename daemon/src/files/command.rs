@@ -1,0 +1,91 @@
+//! The person's own command for a file (ADR 0055): a program and its arguments, one of which is `{file}`. It is kept as
+//! the words it was split into when it was typed and started as they are, never by a shell, so nothing in a file's name
+//! is ever read as anything but its name; the path is absolute, so a name that begins with a dash is no option.
+
+use agentloft_protocol::FILE_WORD;
+
+/// More than anybody types, and nothing a program would refuse.
+const WORDS: usize = 64;
+const BYTES: usize = 4096;
+
+/// Whether this can be a command, or why not, as a person reads it.
+pub fn check(argv: &[String]) -> Result<(), &'static str> {
+    let Some(program) = argv.first().filter(|p| !p.trim().is_empty()) else {
+        return Err("a command needs a program");
+    };
+    if argv.len() > WORDS || argv.iter().map(String::len).sum::<usize>() > BYTES {
+        return Err("that command is too long");
+    }
+    if argv.iter().any(|word| word.contains(|c: char| c.is_control())) {
+        return Err("a command has no control characters");
+    }
+    if program.contains(FILE_WORD) {
+        return Err("a command begins with its program, not with the file");
+    }
+    // It runs in every project's folder, and what is in there is not the person's choice.
+    if program.contains('/') && !program.starts_with('/') {
+        return Err("name the program alone, or by its whole path");
+    }
+    if argv.iter().any(|word| word != FILE_WORD && word.contains(FILE_WORD)) || !argv.iter().any(|w| w == FILE_WORD) {
+        return Err("write {file} where the path goes, as a word of its own");
+    }
+    Ok(())
+}
+
+/// The command for the file at `path`, which is absolute.
+pub fn fill(argv: &[String], path: &str) -> Vec<String> {
+    argv.iter().map(|word| if word == FILE_WORD { path.to_string() } else { word.clone() }).collect()
+}
+
+/// The program's own name.
+pub fn program(argv: &[String]) -> &str {
+    let first = argv.first().map_or("command", String::as_str);
+    first.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_command_names_its_program_and_the_file_as_a_word() {
+        for good in [&["nvim", "{file}"][..], &["/usr/bin/less", "-R", "--", "{file}"], &["diff", "{file}", "{file}"]] {
+            assert_eq!(check(&words(good)), Ok(()), "{good:?}");
+        }
+        for bad in [
+            &[][..],
+            &["", "{file}"],
+            &[" ", "{file}"],
+            &["nvim"],
+            &["{file}"],
+            &["{file}", "{file}"],
+            &["nvim", "--file={file}"],
+            &["sh", "-c", "nvim {file}"],
+            &["nvim", "{file}", "x{file}"],
+            &["./nvim", "{file}"],
+            &["bin/nvim", "{file}"],
+            &["../nvim", "{file}"],
+            &["nvim", "a\0b", "{file}"],
+            &["nvim", "a\nb", "{file}"],
+        ] {
+            assert!(check(&words(bad)).is_err(), "{bad:?}");
+        }
+        assert!(check(&[words(&["a", "{file}"]), vec!["x".into(); WORDS]].concat()).is_err());
+        assert!(check(&["a".into(), "{file}".into(), "x".repeat(BYTES)]).is_err());
+    }
+
+    /// Whatever the file is called, it is one word, and no other word changes.
+    #[test]
+    fn a_name_is_never_read_as_anything_else() {
+        let argv = words(&["nvim", "-c", "set nu", "{file}", "$HOME"]);
+        for name in ["a b.sh", "it's \"q\".sh", "-rf", "$(touch x)", "`x`;y&z|w", "{file}", "*", "\u{e9}.md"] {
+            let path = format!("/p/{name}");
+            assert_eq!(fill(&argv, &path), words(&["nvim", "-c", "set nu", &path, "$HOME"]));
+        }
+        assert_eq!((program(&argv), program(&words(&["/usr/bin/less"]))), ("nvim", "less"));
+    }
+}

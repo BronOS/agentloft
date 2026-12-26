@@ -3,23 +3,45 @@
 import type { ReactNode } from 'react'
 import { Icon, Notice, type NoticeAction } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
-import { ending, sizeWords } from './names.ts'
+import { toast } from '../ui/toast.tsx'
+import { why } from '../context.ts'
+import { ending, parts, sizeWords } from './names.ts'
+import { openInSystem, REVEAL, reveal } from './system.ts'
 
-function Plain({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }): ReactNode {
+function Plain({ icon, title, foot, children }: { icon: IconName; title: string; foot?: ReactNode; children: ReactNode }): ReactNode {
   return (
     <div className="fplain">
       <Icon name={icon} />
       <b>{title}</b>
       <span>{children}</span>
+      {foot ? <div className="acts">{foot}</div> : null}
     </div>
   )
 }
 
+const failed = (e: unknown) => toast(why(e), { error: true })
+
 /** A file that is not text, and that nothing here opens. `cannot`: the plugin that would, and cannot now. */
-export function FileCard({ name, size, cannot }: { name: string; size: number; cannot: string | null }): ReactNode {
+export function FileCard({ project, path, size, cannot }: { project: string; path: string; size: number; cannot: string | null }): ReactNode {
+  const { name } = parts(path)
   const end = ending(name)
   return (
-    <Plain icon="file" title={name}>
+    <Plain
+      icon="file"
+      title={name}
+      foot={
+        openInSystem && reveal ? (
+          <>
+            <button type="button" className="al-primary" onClick={() => void openInSystem!(project, path).catch(failed)}>
+              Open in its system app
+            </button>
+            <button type="button" onClick={() => void reveal!(project, path).catch(failed)}>
+              {REVEAL}
+            </button>
+          </>
+        ) : null
+      }
+    >
       {sizeWords(size)}. This is not text, and {cannot === null ? `nothing here opens ${end ? `${end} files` : 'files like it'} yet` : `${cannot} can’t show it now`}.
     </Plain>
   )

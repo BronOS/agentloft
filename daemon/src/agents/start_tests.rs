@@ -244,6 +244,7 @@ fn open_launch(p: &ProjectId, launch: Launch) -> Open {
         size: Some((80, 24)),
         colours: Default::default(),
         cwd: None,
+        file: None,
         name: None,
     }
 }

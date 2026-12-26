@@ -107,16 +107,26 @@ export function hideOverlays(): void {
  * out of its way, and this answers false: the file is in the tab row or a panel. */
 export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: readonly Overlay[]): boolean {
   const o = overlays.find((x) => 'file' in x && x.file === f.id)
-  if (!o) {
+  return raise(o && overlayId(o), (call) => call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }))
+}
+
+/** The same for the terminal of the person's command for a file, also when they opened it from this window. */
+export function raiseCommand(t: Pick<TabInfo, 'terminal' | 'project' | 'file'>, overlays: readonly Overlay[]): boolean {
+  const o = overlays.find((x) => 'terminal' in x && x.terminal === t.terminal)
+  // A file that is open in a command comes up there, whatever opens its kind now.
+  return raise(o && overlayId(o), (call) => call('files.open', { project: t.project, path: t.file?.path ?? '' }))
+}
+
+function raise(id: OverlayId | undefined, up: (call: Call) => Promise<unknown>): boolean {
+  if (id === undefined) {
     if (state.stack.shown) hideStack(state.shown)
     return false
   }
-  const id = overlayId(o)
   if (state.stack.top === id) showStack()
   else if (state.call) {
     state.mine.add(id)
     // Closed meanwhile, there is nothing to raise.
-    state.call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }).catch(() => state.mine.delete(id))
+    up(state.call).catch(() => state.mine.delete(id))
   }
   return true
 }

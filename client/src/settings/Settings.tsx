@@ -3,7 +3,7 @@
 
 import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
 import { projectColour } from '../main/entries.ts'
 import { selection } from '../main/tabs.ts'
@@ -23,6 +23,8 @@ import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
 import { Whose } from './parts.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
+
+const Files = lazy(() => import('./Files.tsx'))
 
 /** What a page is drawn with: its sub-page, and the project Settings was opened from. */
 type PageArgs = { sub: string | undefined; from: ProjectInfo | null }
@@ -97,6 +99,17 @@ export const DAEMON_PAGES: SettingsPage[] = [
     icon: 'room',
     render: () => <Rooms />,
     finds: ['Pause a room that runs without you', 'Deliveries before it pauses'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    icon: 'file',
+    render: () => (
+      <Suspense fallback={null}>
+        <Files />
+      </Suspense>
+    ),
+    finds: ['File types', 'What opens a file', 'Every other file opens with', 'Open a file type with a command', 'System app for files', 'Default editor'],
   },
   {
     id: 'plugins',

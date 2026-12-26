@@ -84,6 +84,7 @@ pub fn register(r: &mut Router<State>) {
                 size: Some(size),
                 colours: state.appearance(caller.connection).unwrap_or_default(),
                 cwd: None,
+                file: None,
                 name: None,
             };
             Ok(open)
@@ -143,6 +144,7 @@ pub fn register(r: &mut Router<State>) {
                 size: Some(size),
                 colours: state.appearance(caller.connection).unwrap_or_default(),
                 cwd: None,
+                file: None,
                 name: None,
             };
             Ok((open, overlay))

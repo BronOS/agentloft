@@ -6,7 +6,7 @@
 import { filesOf, keyOf, pagesOf, panes, placements, roomsOf } from '@agentloft/sdk/layout.ts'
 import type { Docked, Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, Overlay, PagePlace, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
-import { useApp, useHere, useWin } from '../context.ts'
+import { useApp, useHere, useWin, why } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, Status } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
@@ -17,6 +17,7 @@ import { CloseGroup, RenameNode } from './dialogs.tsx'
 import { PLACES } from '../browser/PageFrame.tsx'
 import type { Pages } from '../browser/names.ts'
 import type { Files } from '../files/names.ts'
+import { REVEAL, reveal } from '../files/system.ts'
 import { seatOf, type Rooms } from '../rooms/names.ts'
 import { isLone, itemName, label, leafItem, leafOf, type Lone, type Views } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
@@ -230,11 +231,13 @@ function GroupItems({ terminal }: { terminal: number }) {
 export function OwnItems({ terminal, top }: { terminal: number; top: Top }): ReactNode {
   const { session } = useApp()
   const w = useWin()
-  const { layout, actions, notice } = w
+  const { layout, tabs, actions, notice } = w
+  const t = tabs.get(terminal)
   const inBlock = top.kind !== 'pane'
   return (
     <>
       <ItsRoom terminal={terminal} />
+      {t?.file ? <FileActs project={t.project} path={t.file.path} ask={{ terminal }} /> : null}
       <MenuItem onSelect={() => w.ask({ kind: 'rename', item: { kind: 'terminal', terminal } })}>
         <Icon name="pen" />
         <span className="al-lbl">Rename…</span>
@@ -448,13 +451,35 @@ export function PageItems({ page }: { page: number }): ReactNode {
   )
 }
 
-/** An open file's own items: keeping the preview, where its pane may go, and Close. */
+/** What can be done with the file a tab has: another opener for it, and its place in the system's own window. */
+function FileActs({ project, path, ask }: { project: string; path: string; ask: { id: number; generation: number } | { terminal: number } }): ReactNode {
+  const w = useWin()
+  return (
+    <>
+      <MenuItem onSelect={() => w.ask({ kind: 'openWith', file: ask })}>
+        <Icon name="list" />
+        <span className="al-lbl">Open with…</span>
+      </MenuItem>
+      {reveal ? (
+        <MenuItem onSelect={() => void reveal!(project, path).catch((e: unknown) => w.notice(why(e), { error: true }))}>
+          <Icon name="external" />
+          <span className="al-lbl">{REVEAL}</span>
+        </MenuItem>
+      ) : null}
+      <hr />
+    </>
+  )
+}
+
+/** An open file's own items: Open with…, keeping the preview, where its pane may go, and Close. */
 export function FileItems({ file }: { file: number }): ReactNode {
   const { layout, files, actions } = useWin()
   const block = layout.main.find((t) => !isLone(t) && filesOf(t).includes(file))
+  const f = files.get(file)
   return (
     <>
-      {files.get(file)?.preview ? (
+      {f ? <FileActs project={f.project} path={f.path} ask={{ id: f.id, generation: f.generation }} /> : null}
+      {f?.preview ? (
         <MenuItem onSelect={() => actions.keepFile(file)}>
           <Icon name="pin" />
           <span className="al-lbl">Keep this tab</span>

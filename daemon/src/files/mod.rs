@@ -15,6 +15,7 @@ use crate::plugins::fence::{Refusal, RelPath, Root, may_write};
 use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
+pub mod command;
 pub mod openers;
 pub mod rules;
 pub mod save;
@@ -67,6 +68,28 @@ fn regular(file: &File) -> Result<(), Refusal> {
         true => Ok(()),
         false => Err(Refusal::NotFile),
     }
+}
+
+/// Where the file at a pane's `path` really is: the project's real folder, and the path in it, which has no link either.
+pub fn whole(root: &Root, path: &str) -> Result<String, Refusal> {
+    let whole = root.real().join(path);
+    whole.to_str().map(str::to_string).ok_or(Refusal::BadPath)
+}
+
+/// Whether the file says itself which app opens it. macOS keeps that beside the bytes, and any program may write it: the
+/// file would then open with another app than the person has for its kind.
+#[cfg(target_os = "macos")]
+pub fn has_own_app(file: &File) -> bool {
+    let name = c"com.apple.LaunchServices.OpenWith";
+    // SAFETY: a valid descriptor and C string; without a buffer it only answers the value's size.
+    let size = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) };
+    // One that cannot be asked counts as one that has it.
+    size >= 0 || !matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENOATTR | libc::ENOTSUP))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn has_own_app(_: &File) -> bool {
+    false
 }
 
 /// Opens the file at a pane's `path`, never waiting for a pipe.

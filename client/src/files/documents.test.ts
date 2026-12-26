@@ -279,7 +279,7 @@ describe('the ways out', () => {
     p.edits.end()
     p.type('mine')
     await run(SAVE_AFTER * 2)
-    expect(w.calls.find((c) => c.method === 'files.open')?.params).toEqual({ project: 'p1', path: 'a.md', keep: true })
+    expect(w.calls.find((c) => c.method === 'files.open')?.params).toEqual({ project: 'p1', path: 'a.md', keep: true, pane: true })
     expect(w.on()).toBe('mine')
     expect(w.on('b.md')).toBe('other')
   })

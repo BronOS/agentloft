@@ -29,6 +29,7 @@ import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
 import { lastPress } from './presses.ts'
+import { openInSystem, reveal } from './shell.ts'
 import { outdated, replace, UPDATE } from './update.ts'
 import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type Unload, type WindowKind } from './windows.ts'
 
@@ -750,6 +751,15 @@ const byHand = (e: IpcMainInvokeEvent, active: boolean): void => {
   if (!personAsked(e.sender.id, active)) throw new Error('that takes a click or a key')
 }
 
+/** Where a file of this computer's own daemon is, for the person's click in one of its windows. The daemon says it, and
+ * only to the app: a page names a project and a path in it, never a place on the disk. */
+async function located(e: IpcMainInvokeEvent, project: ProjectId, path: string, active: boolean) {
+  if (remoteOf(e)) throw new Error('that is another computer’s file')
+  byHand(e, active)
+  if (!main) throw new Error('agentloft is not connected')
+  return main.client.call('files.locate', { project, path })
+}
+
 const handlers: Handlers = {
   daemons: async (e) => daemonRows(e.sender.id),
   openDaemon: async (e, ...[id, active]: [string, boolean]) => {
@@ -814,6 +824,12 @@ const handlers: Handlers = {
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)
     if (target) await electron.shell.openExternal(target)
+  },
+  openInSystem: async (e, ...[project, path, active]: [ProjectId, string, boolean]) => {
+    await openInSystem(electron.shell, await located(e, project, path, active), mac)
+  },
+  reveal: async (e, ...[project, path, active]: [ProjectId, string, boolean]) => {
+    await reveal(electron.shell, await located(e, project, path, active))
   },
   windows: async (e) => windowList(e.sender.id),
   // The system's folder picker, for adding a plugin or opening a project: only on a click or a key, one at a time per

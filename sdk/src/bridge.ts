@@ -119,6 +119,12 @@ export interface Bridge extends AppWindow {
   /** The system's folder picker, titled for what the folder is for: a plugin to add from this computer, or a project
    * to open. The folder chosen, or null. */
   chooseFolder(purpose: 'plugin' | 'project'): Promise<string | null>
+  /** Opens a project's file with the system's app for its kind, `path` as in `files.open`; only during a click or a key
+   * press. Rejects, with words for the person, for one that would run instead of being shown. An app older than the page
+   * has not these two. */
+  openInSystem?(project: ProjectId, path: string): Promise<void>
+  /** Shows it in Finder, or in the file manager. */
+  reveal?(project: ProjectId, path: string): Promise<void>
 }
 
 /** Any window of the app; `null` in a browser. */

@@ -14,7 +14,7 @@ import { held } from '../files/held.ts'
 import { loadOwners } from '../files/FilePane.tsx'
 import { focusFile, typesIn } from '../files/keys.ts'
 import { fileName } from '../files/names.ts'
-import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
+import { cameSince, drawnIn, markable, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
@@ -41,7 +41,7 @@ import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, raiseFile, showFromMark } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -182,6 +182,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       }
     }
   }
+  /** The terminal of the person's command for a file: shown where it is, whatever new tabs do. */
+  const showCommand = (terminal: number) => {
+    const { project: p, tab: from } = now.current
+    if (!p) return
+    waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
+    placedNow(seen.current.now)
+  }
+  const commandNow = useRef(showCommand)
+  useEffect(() => void (commandNow.current = showCommand))
   /** A page this window opened or moved, until the layout holds it: then it is shown there, with the keys. */
   const waitingPage = useRef<number | null>(null)
   const pagePlaced = (l: Layout) => {
@@ -279,6 +288,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       // The layout that places it may come before or after the open's answer.
       waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
       placedNow(seen.current.now)
+    },
+    openedCommand: (terminal) => {
+      setFresh(terminal)
+      const { project: p, model: m } = now.current
+      const t = p && m.tabs[p.id]?.find((x) => x.terminal === terminal)
+      if (!t || !raiseCommand(t, seen.current.now.overlays)) showCommand(terminal)
     },
     openedPage: (page) => {
       waitingPage.current = page
@@ -485,27 +500,34 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     if (guest || !projectId) return
     const news = (seenNews.current ??= newsOf(session))
     const had = news.get(projectId)
-    const mine = { opens: opensOf(files), keys: had?.keys ?? NO_NEWS }
+    const mine = { opens: opensOf(files, byId), keys: had?.keys ?? NO_NEWS }
     news.set(projectId, mine)
     // The first look at a project takes what is there as known.
     const opened = had ? cameSince(had.opens, mine.opens) : []
     // The person typed `aloft file open` in the shell that has the keys here: it is their own act, and comes in front.
-    const typed = opened.flatMap((id) => files.get(id) ?? []).filter((f) => f.typedIn !== undefined && typesIn(f.typedIn))
-    for (const f of typed) {
-      if (raiseFile(f, layout.overlays)) continue
+    const typed = new Set<string>()
+    for (const key of opened) {
+      const id = Number(key.slice(1))
+      const f = key.startsWith('f') ? files.get(id) : undefined
+      const t = key.startsWith('t') ? byId.get(id) : undefined
+      const shell = f?.typedIn ?? t?.file?.typedIn
+      if (shell === undefined || !typesIn(shell)) continue
+      typed.add(key)
+      if (f ? raiseFile(f, layout.overlays) : t && raiseCommand(t, layout.overlays)) continue
       // A panel over the centre would cover it.
       panelStore.current?.putAway()
-      held.show?.(projectId, f.id)
+      if (f) held.show?.(projectId, id)
+      else commandNow.current(id)
     }
-    const came = opened.filter((id) => !typed.some((f) => f.id === id))
-    for (const id of came) panelStore.current?.quiet(`f${id}`, { open: false, typing: typingIn })
+    const came = opened.filter((key) => !typed.has(key))
+    for (const key of came) panelStore.current?.quiet(key, { open: false, typing: typingIn })
     const drawn = drawnIn(layout, { selected, shown, focused })
     setMarks((m) => {
-      const keys = nextNews(m.project === projectId ? m.keys : mine.keys, came, files, layout, drawn)
+      const keys = nextNews(m.project === projectId ? m.keys : mine.keys, came, markable(files, byId), layout, drawn)
       mine.keys = keys
       return m.project === projectId && m.keys === keys ? m : { project: projectId, keys }
     })
-  }, [files, guest, layout, projectId, selected, shown, focused, session])
+  }, [files, byId, guest, layout, projectId, selected, shown, focused, session])
   const win: Win = {
     project,
     layout,

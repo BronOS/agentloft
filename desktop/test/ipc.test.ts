@@ -19,6 +19,15 @@ test('only the top frame of a project window at the daemon origin is answered', 
   assert.ok(!allowed(null, 'project', ORIGIN))
 })
 
+test('a file is named by its project and path, with whether a click is behind it', () => {
+  for (const verb of ['openInSystem', 'reveal']) {
+    for (const path of ['a.pdf', '-rf', `it's "a" file.pdf`, '/p/a.pdf']) assert.deepEqual(argsOf(verb, ['p1', path, true]), ['p1', path, true])
+    for (const bad of [[], ['p1'], ['p1', 'a.pdf'], ['p1', 'a.pdf', 1], ['../x', 'a.pdf', true], ['p1', '', true], ['p1', 'a\0b', true], ['p1', 'a'.repeat(4097), true], ['p1', ['a'], true], ['p1', 'a', true, 'x']]) {
+      assert.equal(argsOf(verb, bad), null, JSON.stringify(bad).slice(0, 60))
+    }
+  }
+})
+
 test('the first-run page is answered only at its scheme, in its own window', () => {
   const fr: Sender = { top: true, url: 'agentloft-app://first-run/index.html', kind: 'firstRun' }
   assert.ok(allowed(fr, 'firstRun', ORIGIN))
@@ -150,7 +159,7 @@ test('the folder picker says what the folder is for, in the system dialog’s ow
 test('a window on another computer gets the smaller bridge, at its own origin only', () => {
   const far = (over: Partial<Sender> = {}): Sender => ({ top: true, url: 'https://example.com/p/p1', kind: 'project', remote: 'https://example.com', ...over })
   for (const v of VERBS) assert.equal(allowed(far(), 'project', ORIGIN, v), REMOTE_VERBS.includes(v), v)
-  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
+  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder', 'openInSystem', 'reveal'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
   assert.ok(!allowed(far(), 'project', ORIGIN), 'no verb named')
   for (const url of ['https://example.com:8443/', 'http://example.com/', 'https://u:p@example.com/', `${ORIGIN}/p/p1`]) assert.ok(!allowed(far({ url }), 'project', ORIGIN, 'windows'), url)
   assert.ok(!allowed(far({ top: false }), 'project', ORIGIN, 'windows'), 'an iframe')

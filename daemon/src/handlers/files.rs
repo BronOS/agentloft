@@ -8,11 +8,14 @@ use agentloft_protocol::*;
 use super::browser::layout_refused;
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
-use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, openers, rules};
+use crate::domain::files::MAX_FILES;
+use crate::files::openers::Offer;
+use crate::files::rules::{By, May, With};
+use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
 use crate::plugins::fence::Refusal;
-use crate::ports::{NewFile, OpenWith, ProjectRecord};
+use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for};
 use crate::router::{Call, HandlerError, Limit, Router};
-use crate::state::State;
+use crate::state::{Open, State};
 use crate::transfers::read::Reading;
 use crate::transfers::write::Writing;
 
@@ -65,84 +68,339 @@ fn typed(s: &State, terminal: TerminalId) -> bool {
         && front().as_deref() == Some("aloft")
 }
 
-async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResult, HandlerError> {
+/// Where a file is, and whether it is text.
+struct Found {
+    /// As a pane keeps it.
+    path: String,
+    /// Absolute, with no link in it: what a program gets. `None`: there is no such file any more.
+    whole: Option<String>,
+    text: bool,
+}
+
+/// Which of the project's files `typed` names, through the fence.
+async fn find(s: &State, project: &ProjectRecord, typed: String) -> Result<Found, HandlerError> {
+    let (fence, folder) = (s.transfers.fence.clone(), project.folder.clone());
+    on_disk(move || {
+        let root = files::root(&*fence, &folder)?;
+        let path = files::find(&root, &folder, &typed).map_err(refused)?;
+        let text = files::is_text(&root, &path);
+        Ok(Found { whole: Some(files::whole(&root, &path).map_err(refused)?), path, text })
+    })
+    .await
+}
+
+/// What may open a file for this caller: the person's commands for the person and for an agent, which only names the file;
+/// the system's app only in a window of the desktop app here, which signs in by a ticket. No plugin comes this way.
+fn may<'a>(call: &Call, offers: &'a [Offer]) -> May<'a> {
+    May { offers, command: true, system: call.is_by_ticket() }
+}
+
+/// The terminal it is opened from, and whether the person typed it there.
+type From = Option<(TerminalId, bool)>;
+
+/// The person's command to run for a file.
+struct Run<'a> {
+    project: &'a ProjectId,
+    file: &'a Found,
+    argv: &'a [String],
+    place: FilePlace,
+    from: From,
+}
+
+/// Runs the command in a terminal, or brings up the one that runs it for this file already.
+fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError> {
+    command::check(run.argv).map_err(HandlerError::bad_params)?;
+    let whole = run.file.whole.as_ref().ok_or_else(|| HandlerError(refused(Refusal::NotFound)))?;
+    let project = run.project;
+    let there = s.model.terminal_records().iter().filter(|t| &t.project == project && t.file.is_some()).count();
+    if there >= MAX_FILES {
+        return Err(LayoutError::Refused(LayoutRefusal::Full { cap: MAX_FILES as u32 }).into());
+    }
+    let new = Open {
+        project: project.clone(),
+        launch: Launch::Command { argv: command::fill(run.argv, whole) },
+        title: None,
+        frame_title: None,
+        at: match run.place {
+            FilePlace::Tab => At::Main(MoveTo::Tab { before: None }),
+            FilePlace::Overlay => At::Overlay { size: None, opener: opener(&call.identity, call.connection) },
+        },
+        entry: None,
+        // The first window that shows it sizes it.
+        size: None,
+        colours: s.appearance(call.connection).unwrap_or_default(),
+        cwd: None,
+        name: None,
+        file: Some(TabFile {
+            path: run.file.path.clone(),
+            agent_opens: u32::from(run.from.is_some()),
+            typed_in: run.from.filter(|(_, typed)| *typed).map(|(t, _)| t),
+        }),
+    };
+    if let Some(id) = runs_for(&s.model.terminal_records(), project, &new.launch, new.file.as_ref().expect("set above"))
+    {
+        bring_up(s, call, project, id, run.from)?;
+        return Ok(id);
+    }
+    let (id, there) = s.open_by(call.identity.clone(), new)?;
+    if let Some((from, typed)) = run.from.filter(|_| there) {
+        s.records.file_opened_again(id, from, typed);
+    }
+    Ok(id)
+}
+
+fn runs(s: &State, id: TerminalId) -> bool {
+    s.terminal(id).is_some_and(|live| live.exited().is_none())
+}
+
+/// Shows the terminal that has the file, started again if its command had ended. Opened from a terminal it stays where it
+/// is, as a pane does.
+fn bring_up(s: &State, call: &Call, project: &ProjectId, id: TerminalId, from: From) -> Result<(), HandlerError> {
+    if !runs(s, id) {
+        s.restart(id, s.appearance(call.connection))?;
+    }
+    match from {
+        Some((from, typed)) => s.records.file_opened_again(id, from, typed),
+        // One in the stack of overlays comes to its top; elsewhere the window shows it.
+        None => drop(s.layouts.change(project, LayoutChange::Raise { terminal: id })),
+    }
+    Ok(())
+}
+
+async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpened, HandlerError> {
     within_rate(&s.agent_rates, &call.identity, "files.open", RATE, s.clock.now())?;
     let agent = match call.identity {
         Identity::Agent { terminal } => Some(terminal),
         _ => None,
     };
-    if agent.is_some() && (p.place.is_some() || p.keep) {
+    if agent.is_some() && (p.place.is_some() || p.keep || p.pane) {
         return Err(HandlerError::bad_params("an agent names a path and a line; where it opens is the person's"));
     }
     // Asked while `aloft` waits for the answer: it is in front until then.
-    let typed = agent.is_some_and(|t| typed(&s, t));
-    let folder = project(&s, &p.project)?.folder;
-    let fence = s.transfers.fence.clone();
-    let (path, text) = on_disk(move || {
-        let root = files::root(&*fence, &folder)?;
-        let path = files::find(&root, &folder, &p.path).map_err(refused)?;
-        let text = files::is_text(&root, &path);
-        Ok((path, text))
-    })
-    .await?;
-    let (with, place) = rules::pick(&s.file_panes.rules()?, &openers::offers(&s.plugins, &p.project), &path, text);
+    let from: From = agent.map(|t| (t, typed(&s, t)));
+    let file = find(&s, &project(&s, &p.project)?, p.path).await?;
+    let (rules, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &p.project));
     // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
     // something else, and the window where they have not brings it up.
-    let place = if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(place) };
+    let place = |own: FilePlace| if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(own) };
+    // One that is open comes up as it is, whatever would open it now.
+    if !p.pane && !s.file_panes.files_of(&p.project).iter().any(|f| f.path == file.path) {
+        let for_it =
+            |t: &TerminalRecord| t.project == p.project && t.file.as_ref().is_some_and(|f| f.path == file.path);
+        let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(&s, t.id));
+        if let Some(t) = running {
+            bring_up(&s, &call, &p.project, t.id, from)?;
+            return Ok(FilesOpened::Terminal { terminal: t.id });
+        }
+        match rules::pick(&rules, may(&call, &offers), &file.path, file.text) {
+            (FileOpener::Command { argv }, own) => {
+                let it = Run { project: &p.project, file: &file, argv: &argv, place: place(own), from };
+                return Ok(FilesOpened::Terminal { terminal: run(&s, &call, it)? });
+            }
+            (FileOpener::System, _) => return Ok(FilesOpened::System { path: file.path }),
+            (FileOpener::Card | FileOpener::Plugin { .. }, _) => {}
+        }
+    }
+    let (with, own) = rules::pick(&rules, May::plugins(&offers), &file.path, file.text);
     let new = NewFile {
         project: p.project,
-        path,
+        path: file.path,
         opener: with,
         line: p.line,
-        place,
+        place: place(own),
         preview: !p.keep,
         opened_by: agent,
-        typed,
+        typed: from.is_some_and(|(_, typed)| typed),
         by: opener(&call.identity, call.connection),
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     // The preview shows another file: the view of the one before goes.
     panes_changed(&s);
-    Ok(FileResult { file })
+    Ok(FilesOpened::File { file })
 }
 
-/// Whether the pane's file is text, as far as its start tells; one that is gone is not.
-async fn is_text(s: &State, file: &FileInfo) -> Result<bool, HandlerError> {
-    let (fence, folder, path) = (s.transfers.fence.clone(), project(s, &file.project)?.folder, file.path.clone());
-    on_disk(move || Ok(files::root(&*fence, &folder).is_ok_and(|root| files::is_text(&root, &path)))).await
+/// The file "Open with..." is about, and its pane if it has one.
+async fn asked(s: &State, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
+    match at {
+        FileAt::Pane { file, generation } => {
+            let file = pane(s, file, generation)?;
+            // One that is gone can still be shown by another opener, which says so.
+            let found = match find(s, &project(s, &file.project)?, file.path.clone()).await {
+                Ok(found) => Found { path: file.path.clone(), ..found },
+                Err(_) => Found { path: file.path.clone(), whole: None, text: false },
+            };
+            Ok((file.project.clone(), found, Some(file)))
+        }
+        FileAt::Path { project: id, path } => {
+            let found = find(s, &project(s, &id)?, path).await?;
+            let pane = s.file_panes.files_of(&id).into_iter().find(|f| f.path == found.path);
+            Ok((id, found, pane))
+        }
+    }
 }
 
-async fn offered(s: Arc<State>, p: FilesOpenersParams) -> Result<FilesOpenersResult, HandlerError> {
-    let file = pane(&s, p.file, p.generation)?;
-    let text = is_text(&s, &file).await?;
-    let (list, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &file.project));
-    let name = |o: &openers::Offer| s.plugins.registry.record(&o.plugin).map(|r| r.manifest.name.clone());
-    let openers = rules::candidates(&offers, &file.path, text).into_iter().map(|o| OfferedOpener {
-        opener: o.as_opener(),
-        title: o.opener.title.clone(),
-        plugin: openers::foreign(&o.as_opener()).then(|| name(o).unwrap_or_else(|| o.plugin.0.clone())),
-        kind: rules::choice_kind(&list, &offers, o, &file.path, text),
+async fn offered(s: Arc<State>, call: Call, p: FilesOpenersParams) -> Result<FilesOpenersResult, HandlerError> {
+    let (project, file, _) = asked(&s, p.at).await?;
+    let (list, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &project));
+    let may = may(&call, &offers);
+    let name = |plugin: &PluginId| s.plugins.registry.record(plugin).map(|r| r.manifest.name.clone());
+    let kind = |with: With<'_>| rules::choice_kind(&list, may, with, &file.path, file.text);
+    let of_plugins = rules::candidates(&offers, &file.path, file.text).into_iter().map(With::Offer);
+    let own = rules::commands(&list).into_iter().chain([&FileOpener::System]).filter_map(|o| may.with(o));
+    let openers = of_plugins.chain(own).map(|with| OfferedOpener {
+        opener: with.as_opener(),
+        title: with.title(),
+        plugin: match with {
+            With::Offer(o) if openers::foreign(&o.as_opener()) => {
+                Some(name(&o.plugin).unwrap_or_else(|| o.plugin.0.clone()))
+            }
+            _ => None,
+        },
+        kind: kind(with),
     });
-    Ok(FilesOpenersResult { openers: openers.collect(), now: rules::pick(&list, &offers, &file.path, text).0 })
+    Ok(FilesOpenersResult {
+        openers: openers.collect(),
+        now: rules::pick(&list, may, &file.path, file.text).0,
+        // Every command is for the same kind.
+        kind: kind(With::Command(&[])),
+    })
 }
 
-async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FileResult, HandlerError> {
-    let file = pane(&s, p.file, p.generation)?;
-    let text = is_text(&s, &file).await?;
-    let offers = openers::offers(&s.plugins, &file.project);
-    let candidates = rules::candidates(&offers, &file.path, text);
-    let picked = candidates.into_iter().find(|o| o.as_opener() == p.opener);
+async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FilesOpened, HandlerError> {
+    let (project, file, pane) = asked(&s, p.at).await?;
+    let offers = openers::offers(&s.plugins, &project);
+    let may = may(&call, &offers);
+    if let FileOpener::Command { argv } = &p.opener {
+        command::check(argv).map_err(HandlerError::bad_params)?;
+    }
+    let shown = |with: &With<'_>| match with {
+        With::Offer(o) => {
+            rules::candidates(&offers, &file.path, file.text).iter().any(|c| c.as_opener() == o.as_opener())
+        }
+        With::Command(_) | With::System => true,
+    };
+    let picked = may.with(&p.opener).filter(shown);
     let picked = picked.ok_or_else(|| HandlerError::bad_params("that does not open this file here now"))?;
     let always = if p.always {
-        let kind = rules::choice_kind(&s.file_panes.rules()?, &offers, picked, &file.path, text);
+        let kind = rules::choice_kind(&s.file_panes.rules()?, may, picked, &file.path, file.text);
         Some(kind.ok_or_else(|| HandlerError::bad_params("this file is of no kind to choose for"))?)
     } else {
         None
     };
-    let with = OpenWith { opener: p.opener, place: p.place, always, by: opener(&call.identity, call.connection) };
-    let file = s.file_panes.open_with(p.file, p.generation, with).map_err(layout_refused)?;
-    panes_changed(&s);
-    Ok(FileResult { file })
+    let choose = || match &always {
+        Some(kind) => s.file_panes.choose(kind, Some(FileChoice { opener: p.opener.clone(), place: p.place })),
+        None => Ok(()),
+    };
+    match picked {
+        With::Offer(_) => {
+            let by = opener(&call.identity, call.connection);
+            let file = match pane {
+                Some(pane) => {
+                    let with = OpenWith { opener: p.opener, place: p.place, always, by };
+                    s.file_panes.open_with(pane.id, pane.generation, with).map_err(layout_refused)?
+                }
+                None => {
+                    let new = NewFile {
+                        project,
+                        path: file.path,
+                        opener: p.opener.clone(),
+                        line: None,
+                        place: p.place,
+                        preview: false,
+                        opened_by: None,
+                        typed: false,
+                        by,
+                    };
+                    let file = s.file_panes.open_file(new).map_err(layout_refused)?;
+                    choose()?;
+                    file
+                }
+            };
+            panes_changed(&s);
+            Ok(FilesOpened::File { file })
+        }
+        With::Command(argv) => {
+            // Started first: a program that is not there leaves the pane as it is, and is nobody's choice.
+            let terminal = run(&s, &call, Run { project: &project, file: &file, argv, place: p.place, from: None })?;
+            choose()?;
+            if let Some(pane) = pane {
+                // Gone or another file's by now: nothing of this one is left to close.
+                let _ = s.file_panes.close_file(pane.id, pane.generation);
+                panes_changed(&s);
+            }
+            Ok(FilesOpened::Terminal { terminal })
+        }
+        With::System => {
+            choose()?;
+            Ok(FilesOpened::System { path: file.path })
+        }
+    }
+}
+
+/// For the desktop app's main process: it opens what this says, never a path from a page.
+async fn locate(s: Arc<State>, call: Call, p: FilesLocateParams) -> Result<FilesLocateResult, HandlerError> {
+    if call.identity != Identity::LocalShell {
+        return Err(HandlerError::refused::<FilesLocate>());
+    }
+    let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
+    on_disk(move || {
+        let root = files::root(&*fence, &folder)?;
+        let path = files::find(&root, &folder, &p.path).map_err(refused)?;
+        let own_app = files::has_own_app(&files::open(&root, &path).map_err(refused)?);
+        Ok(FilesLocateResult { path: files::whole(&root, &path).map_err(refused)?, own_app })
+    })
+    .await
+}
+
+/// The openers usable in some project.
+fn everywhere(s: &State) -> Vec<Offer> {
+    let known = s.model.snapshot(s.live_status().as_ref(), &mut || 0).projects;
+    openers::anywhere(&s.plugins, &known.into_iter().map(|p| p.id).collect::<Vec<_>>())
+}
+
+/// `files.types`: what opens which kind, over every project.
+fn types(s: &State, system: bool) -> Result<FileTypes, HandlerError> {
+    let list = s.file_panes.rules()?;
+    let offers = everywhere(s);
+    let may = May::all(&offers);
+    let named = |opener: FileOpener| NamedOpener { title: openers::title(&s.plugins, &opener), opener };
+    let said = |now: rules::Now<'_>| FileType {
+        now: now.with.map(|with| named(with.as_opener())),
+        place: now.place,
+        by: now.by.map(|by| match by {
+            By::Person => FileTypeBy::Person,
+            By::Plugin => FileTypeBy::Install,
+            By::Update => FileTypeBy::Update,
+        }),
+        choice: now.choice.map(|rule| named(rule.opener.clone())),
+        below: now.below.map(named),
+        openers: rules::candidates(&offers, &now.kind, true).into_iter().map(|o| named(o.as_opener())).collect(),
+        kind: now.kind,
+    };
+    let types = rules::types(&list, may).into_iter().map(said).collect();
+    Ok(FileTypes { others: said(rules::now(&list, may, rules::ANY)), types, system })
+}
+
+fn set_type(s: &State, system: bool, p: FilesSetTypeParams) -> Result<FileTypes, HandlerError> {
+    rules::check_kind(&p.kind).map_err(HandlerError::bad_params)?;
+    if let Some(FileChoice { opener, .. }) = &p.choice {
+        let can = match opener {
+            FileOpener::Command { argv } => {
+                command::check(argv).map_err(HandlerError::bad_params)?;
+                true
+            }
+            FileOpener::System => system,
+            FileOpener::Plugin { .. } => {
+                rules::candidates(&everywhere(s), &p.kind, true).iter().any(|o| o.as_opener() == *opener)
+            }
+            FileOpener::Card => false,
+        };
+        if !can {
+            return Err(HandlerError::bad_params("that does not open such files here"));
+        }
+    }
+    s.file_panes.choose(&p.kind, p.choice)?;
+    types(s, system)
 }
 
 /// How many bytes a view gets in the form it wants, or why none.
@@ -238,8 +496,11 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
     r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
     r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
-    r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, _, p| Box::pin(offered(s.clone(), p)));
+    r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, call, p| Box::pin(offered(s.clone(), call, p)));
     r.add_later::<FilesOpenWith>(Limit::DEFAULT, |s, call, p| Box::pin(open_with(s.clone(), call, p)));
+    r.add_later::<FilesLocate>(Limit::DEFAULT, |s, call, p| Box::pin(locate(s.clone(), call, p)));
+    r.add::<FilesTypes>(|s: &State, caller, _| types(s, caller.is_by_ticket()));
+    r.add::<FilesSetType>(|s: &State, caller, p| set_type(s, caller.is_by_ticket(), p));
     r.add::<FilesView>(|s: &State, _, p| {
         let file = pane(s, p.file, p.generation)?;
         Ok(FilesViewResult { placement: s.plugins.views.file_view(&file)? })
