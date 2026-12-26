@@ -32,6 +32,15 @@ const look = EditorView.theme({
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: tint('status-needs-you', 25), outline: `2px solid ${v('focus')}` },
   '.cm-searchMatch, .cm-searchMatch *': { color: `${v('term-fg')} !important` },
   '.cm-specialChar': { color: v('term-red') },
+  // Not in sight and out of reach of the keys: a click then leaves them with the page, which gives them to the text.
+  '&[data-waiting] > .cm-scroller': { visibility: 'hidden' },
+  '.al-wait': {
+    position: 'absolute', inset: '0', display: 'grid', placeItems: 'center', padding: '20px', color: v('term-dim'),
+    fontFamily: 'var(--al-font-ui, system-ui, sans-serif)', fontSize: '13px', pointerEvents: 'none',
+    // Said only when it takes a while.
+    animation: 'al-wait 0s 200ms both',
+  },
+  '@keyframes al-wait': { from: { visibility: 'hidden' }, to: { visibility: 'visible' } },
   '.cm-placeholder': { color: v('term-dim') },
 
   '.cm-panels': { zIndex: '2', color: v('fg'), backgroundColor: v('bg'), fontFamily: 'var(--al-font-ui, system-ui, sans-serif)', fontSize: '13px' },

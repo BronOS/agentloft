@@ -840,6 +840,7 @@ fn file_info(id: u32, project: &str) -> agentloft_protocol::FileInfo {
         opened_by: Some(TerminalId(1)),
         generation: 7,
         agent_opens: 4,
+        typed_in: Some(TerminalId(1)),
     }
 }
 
@@ -1040,6 +1041,7 @@ proptest! {
                 opened_by: None,
                 generation: 0,
                 agent_opens: 0,
+                typed_in: None,
             })
             .collect();
         prop_assert_eq!(&seen.files, &files);

@@ -3,7 +3,7 @@
 // turned off.
 
 import AxeBuilder from '@axe-core/playwright'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { expect, test, type Page } from '@playwright/test'
@@ -20,6 +20,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => daemon?.stop())
 
+const nothing = () => {}
 const EDITOR = 'agentloft.editor' as PluginId
 
 function chunk(type: string, data: Buffer): Buffer {
@@ -71,7 +72,8 @@ async function project() {
   writeFileSync(join(folder, 'docs/broken.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]))
   await open(owner, id, 'lead')
   const file = async (path: string, over: Partial<FilesOpenParams> = {}) => (await owner.call('files.open', { project: id, path, keep: true, ...over })).file
-  return { id, owner, file, read: (path: string) => readFileSync(join(folder, path), 'utf8') }
+  const write = (path: string, data: string | Buffer) => writeFileSync(join(folder, path), data)
+  return { id, owner, file, write, remove: (path: string) => rmSync(join(folder, path)), read: (path: string) => readFileSync(join(folder, path), 'utf8') }
 }
 
 async function at(page: Page, id: ProjectId, file: number) {
@@ -177,6 +179,89 @@ test('an SVG is drawn and runs nothing; a broken picture says so', async ({ page
   await page.goto(`${daemon.url}/p/${p.id}/f/${b.id}`)
   await expect(frame(page).getByRole('alert')).toContainText('can’t be drawn')
 })
+
+test('a picture follows the disk: written anew, half written, whole again', async ({ page }) => {
+  const p = await project()
+  await at(page, p.id, (await p.file('docs/logo.png')).id)
+  const size = frame(page).locator('#size')
+  await expect(size).toHaveText('220 × 220')
+  p.write('docs/logo.png', png(90, 40))
+  await expect(size).toHaveText('90 × 40')
+  const whole = png(300, 200)
+  p.write('docs/logo.png', whole.subarray(0, 20))
+  await expect(frame(page).getByRole('alert')).toContainText('can’t be drawn')
+  p.write('docs/logo.png', whole)
+  await expect(size).toHaveText('300 × 200')
+  await expect(frame(page).getByRole('alert')).toBeHidden()
+})
+
+test('an SVG without a size of its own is given none, and fills its pane', async ({ page }) => {
+  const p = await project()
+  p.write('docs/free.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>')
+  await at(page, p.id, (await p.file('docs/free.svg')).id)
+  const picture = frame(page).getByRole('img', { name: 'free.svg' })
+  await expect(picture).toBeVisible()
+  await expect(frame(page).locator('#size')).toBeHidden()
+  await expect(frame(page).getByRole('button')).toHaveCount(0)
+  expect((await picture.boundingBox())!.width).toBeGreaterThan(400)
+  await shot(page, 'svg-free')
+})
+
+test('Try again keeps the keys in the picture’s page', async ({ page, browserName }) => {
+  const p = await project()
+  await at(page, p.id, (await p.file('docs/broken.png')).id)
+  const again = frame(page).getByRole('button', { name: 'Try again' })
+  // As the person gets there: a click in the page, then its keys. Safari's Tab passes buttons by, Option+Tab does not.
+  const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+  await frame(page).locator('#stage').click({ position: { x: 20, y: 20 } })
+  await page.keyboard.press(tab)
+  await expect(again).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(frame(page).locator('#stage')).toBeFocused()
+  await expect(again).toBeVisible()
+  await page.keyboard.press(tab)
+  await expect(again).toBeFocused()
+})
+
+test('the find button covers no text, however long the first line is', async ({ page }) => {
+  const p = await project()
+  p.write('docs/long.txt', `${'word '.repeat(200)}END\nsecond\n`)
+  await at(page, p.id, (await p.file('docs/long.txt')).id)
+  await expect(text(page)).toContainText('second')
+  await frame(page).locator('.cm-line').first().click()
+  await page.keyboard.press('End')
+  await expect
+    .poll(async () => {
+      const caret = await frame(page).locator('.cm-cursor-primary').boundingBox()
+      const find = await frame(page).getByRole('button', { name: 'Find and replace' }).boundingBox()
+      return caret!.x + caret!.width <= find!.x
+    })
+    .toBe(true)
+  await shot(page, 'find-long-line')
+})
+
+for (const scheme of ['light', 'dark'] as const)
+  test(`until the text is there it says so, with no line and no caret, and typing goes to the text once it is: ${scheme}`, async ({ page }) => {
+    const p = await project()
+    await page.emulateMedia({ colorScheme: scheme })
+    let go = nothing
+    const held = new Promise<void>((r) => (go = r))
+    await page.route('**/d/*', async (route) => (await held, route.continue()))
+    const f = await p.file('src/webhooks/retry.ts')
+    await at(page, p.id, f.id)
+    await topTab(page, 'retry.ts').click()
+    await expect(frame(page).getByRole('status')).toHaveText('Opening the file…')
+    await expect(frame(page).getByRole('status')).toBeVisible()
+    await expect(frame(page).locator('.cm-content')).toBeHidden()
+    await expect(frame(page).locator('.cm-gutters')).toBeHidden()
+    await shot(page, 'opening')
+    go()
+    await expect(text(page)).toContainText('STEPS')
+    await expect(frame(page).getByText('Opening the file…')).toHaveCount(0)
+    await expect(text(page)).toBeFocused()
+    await page.keyboard.type('// typed')
+    await expect.poll(() => p.read('src/webhooks/retry.ts')).toBe(`// typed${RETRY}`)
+  })
 
 test('turned off, core shows the text itself, read only; its page says where it is on', async ({ page }) => {
   const p = await project()

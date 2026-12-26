@@ -19,6 +19,14 @@ export function typeOf(name) {
   return at >= 0 && Object.hasOwn(TYPES, ending) ? TYPES[ending] : ''
 }
 
+/** Whether an SVG says how large it is, by its root's attributes: both sides, or one of them and the shape. A part of
+ * the room it gets (`100%`) is no size. */
+export function hasOwnSize(attribute) {
+  const length = (name) => /^\s*\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*(?:px|pt|pc|cm|mm|q|in|em|ex|rem|ch)?\s*$/i.test(attribute(name) ?? '')
+  const [width, height] = [length('width'), length('height')]
+  return (width && height) || ((width || height) && attribute('viewBox') !== null)
+}
+
 /** What a page says of a read that failed. */
 export function troubleWords(e) {
   if (e?.reason === 'tooBig') return 'Above 64 MB, too big to show here.'

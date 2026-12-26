@@ -56,6 +56,15 @@ async fn on_disk<R: Send + 'static>(
     Ok(done.map_err(|_| HandlerError::failed("the file could not be read"))??)
 }
 
+/// Whether the person typed this call at the prompt of their own shell: a tab with a shell in it, and `aloft` itself is
+/// what runs in front there. A program they run in the shell, an agent started by hand above all, stays in front of what
+/// it starts, and is no person.
+fn typed(s: &State, terminal: TerminalId) -> bool {
+    let front = || s.terminal(terminal).and_then(|live| live.terminal.foreground()).and_then(|f| f.program);
+    s.tab(terminal).is_some_and(|t| t.kind == TabKind::Shell && t.agent.is_none())
+        && front().as_deref() == Some("aloft")
+}
+
 async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResult, HandlerError> {
     within_rate(&s.agent_rates, &call.identity, "files.open", RATE, s.clock.now())?;
     let agent = match call.identity {
@@ -65,6 +74,8 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
     if agent.is_some() && (p.place.is_some() || p.keep) {
         return Err(HandlerError::bad_params("an agent names a path and a line; where it opens is the person's"));
     }
+    // Asked while `aloft` waits for the answer: it is in front until then.
+    let typed = agent.is_some_and(|t| typed(&s, t));
     let folder = project(&s, &p.project)?.folder;
     let fence = s.transfers.fence.clone();
     let (path, text) = on_disk(move || {
@@ -75,7 +86,8 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
     })
     .await?;
     let (with, place) = openers::pick(&openers::offers(&s.plugins, &p.project), &path, text);
-    // An agent's file never covers what the person has in front, whatever its opener says.
+    // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
+    // something else, and the window where they have not brings it up.
     let place = if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(place) };
     let new = NewFile {
         project: p.project,
@@ -85,6 +97,7 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
         place,
         preview: !p.keep,
         opened_by: agent,
+        typed,
         by: opener(&call.identity, call.connection),
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;

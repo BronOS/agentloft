@@ -33,6 +33,10 @@ const JUST_NOW = 8000
 const HAND_OVER = 300
 /** How long a close waits for the save before it asks the person. */
 const CLOSING = 5000
+/** How long a page waits for a text an earlier window may have left; one found later is offered over the page's. */
+const DRAFT_WAIT = 400
+/** How long a text read ahead of its page is kept for it. */
+const AHEAD = 10_000
 /** What a page sent before it went still arrives for this long. */
 export const LINGER = 1000
 /** The tries of one save: the pane moved on, the daemon was busy, an answer was lost. */
@@ -131,6 +135,8 @@ export class Documents {
   readonly #listeners = new Set<() => void>()
   /** The numbers of this window's own saves on this connection. */
   readonly #mine = new Set<number>()
+  /** Texts read before their pages asked, by the file. */
+  readonly #early = new Map<string, { file: number; generation: number; got: Promise<FileRead>; end(): void }>()
   #at = 0
   #pages = 0
   #model: unknown = null
@@ -143,9 +149,11 @@ export class Documents {
     const live = (c: LiveClient | null) => {
       off()
       this.#mine.clear()
+      for (const e of this.#early.values()) e.end()
       this.#model = null
       off = c
         ? c.on('files.changed', (e) => {
+            for (const x of this.#early.values()) if (x.file === e.file) x.end()
             if (e.save !== undefined && this.#mine.has(e.save)) return
             const f = session.getView().model?.files[e.file]
             const doc = f?.generation === e.generation ? this.#docs.get(keyOf(f)) : undefined
@@ -281,6 +289,40 @@ export class Documents {
     }
   }
 
+  /** Reads a file's text for the page that will ask for it, while that page loads. A change on disk meanwhile undoes it. */
+  ahead(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>): void {
+    const key = keyOf(f)
+    // There is a page already, or a text of the person's: nothing will ask.
+    if (this.#links.has(key) || this.#docs.has(key) || this.#early.get(key)?.generation === f.generation) return
+    this.#early.get(key)?.end()
+    this.#drafts.warm()
+    const stop = new AbortController()
+    const mine = {
+      file: f.id,
+      generation: f.generation,
+      got: this.#read(f, stop.signal),
+      end: () => {
+        clearTimeout(timer)
+        stop.abort()
+        if (this.#early.get(key) === mine) this.#early.delete(key)
+      },
+    }
+    const timer = setTimeout(mine.end, AHEAD)
+    this.#early.set(key, mine)
+  }
+
+  /** The text read ahead, once; else read now. */
+  async #first(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, signal: AbortSignal): Promise<FileRead> {
+    const early = this.#early.get(keyOf(f))
+    if (early?.generation === f.generation) {
+      const got = await early.got
+      const good = this.#early.get(keyOf(f)) === early && got.kind === 'text'
+      early.end()
+      if (good) return got
+    }
+    return this.#read(f, signal)
+  }
+
   /** The file for its page: what the person typed and is not saved, else what is on disk now. `read` hears what the text
    * is made of. */
   async text(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, writes: boolean, signal: AbortSignal, read: (is: FilesReadResult) => void): Promise<FileAnswer | FileRead> {
@@ -293,7 +335,7 @@ export class Documents {
     const had = kept()
     if (had) return had
     const base = this.#docs.get(keyOf(f))?.base
-    const got = await this.#read(f, signal)
+    const got = await this.#first(f, signal)
     if (signal.aborted) return got.kind === 'text' ? { kind: 'stale' } : got
     // Typed meanwhile by a page that is on its way out.
     const now = kept()
@@ -304,11 +346,14 @@ export class Documents {
     const doc = this.#docs.get(keyOf(f)) ?? this.#made(f, v)
     this.#replace(doc, () => take(doc, v))
     if (writes && !got.is.readOnly) {
-      const d = await this.#drafts.claim(f.project, f.path)
-      // Typed in meanwhile, or let go: the next one that opens the file offers it.
-      if (d && (unsaved(doc) || this.#docs.get(keyOf(f)) !== doc)) await this.#drafts.leave(d)
-      else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(f.project, f.path)
-      else if (d) this.#offer(doc, d, doc.base)
+      const claimed = this.#drafts.claim(f.project, f.path).then(async (d) => {
+        // Typed in meanwhile, or let go: the next one that opens the file offers it.
+        if (d && (unsaved(doc) || this.#docs.get(keyOf(f)) !== doc)) await this.#drafts.leave(d)
+        else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(f.project, f.path)
+        else if (d) this.#offer(doc, d, doc.base)
+      })
+      // A browser's storage may take seconds: the text does not wait for it.
+      await within(claimed, DRAFT_WAIT)
     }
     read(got.is)
     return { text: doc.text, at: doc.at }

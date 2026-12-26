@@ -94,6 +94,11 @@ pub struct Launched {
 /// Starts a backend's process.
 pub trait Launch: Send + Sync {
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError>;
+    /// What a launch needs once for all backends and may take seconds: done before the backend's lock is taken, since a
+    /// window's calls wait for that lock.
+    fn prepare(&self) -> Result<(), WireError> {
+        Ok(())
+    }
     /// A line of the daemon's own about `key`'s backend (started, stopped, crashed) for its plugin's log.
     fn note(&self, key: &HostKey, text: &str) {
         let _ = (key, text);
@@ -302,10 +307,11 @@ impl Supervisor {
     /// then [`Supervisor::start_as`].
     async fn start_fresh(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
         if host.lock().state() == HostState::Absent {
-            let (registry, plugin) = (self.registry.clone(), host.key.plugin.clone());
-            let reloaded = tokio::task::spawn_blocking(move || registry.reload_linked(&plugin))
-                .await
-                .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
+            let (registry, plugin, launch) = (self.registry.clone(), host.key.plugin.clone(), self.launch.clone());
+            let reloaded =
+                tokio::task::spawn_blocking(move || registry.reload_linked(&plugin).and_then(|_| launch.prepare()))
+                    .await
+                    .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
             if let Err(e) = reloaded {
                 self.launch.note(&host.key, &format!("did not start: {}", e.message));
                 return Err(e);

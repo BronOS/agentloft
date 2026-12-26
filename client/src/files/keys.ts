@@ -1,7 +1,7 @@
 // The keys and an open file: which one holds them, and giving them to one, whatever shows it. A plugin's page is drawn
 // in the window's frame layer, outside its pane, and says there whose file it shows (`data-file`).
 
-import type { FileId } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { focus } from '../terminal/focus.ts'
 
@@ -41,4 +41,9 @@ export function contentDrawn(file: FileId): void {
   waiting = null
   const at = document.activeElement
   if (at === null || at === document.body || at.matches('dialog.ovl') || fileWithKeys() === file) give(file)
+}
+
+/** Whether the person types in this terminal here: it has the window's keys, and nothing else on the page took them. */
+export function typesIn(terminal: TerminalId): boolean {
+  return focus.terminal === terminal && !!document.activeElement?.closest(`[data-terminal="${terminal}"]`)
 }

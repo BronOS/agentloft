@@ -160,3 +160,32 @@ async fn an_agent_in_a_tab_opens_a_file_of_its_project() {
     assert_eq!(open.len(), 1);
     assert_eq!((&open[0]["openedBy"], &open[0]["line"], &open[0]["preview"]), (&terminal, &json!(2), &json!(false)));
 }
+
+/// Typed at the prompt of the person's own shell, the file names that terminal, so its window can bring it in front. Run
+/// by a program in that shell, as an agent started by hand there would, it does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_person_types_in_a_tab_s_shell_is_theirs() {
+    let (folder, _, mut shell, project) = started().await;
+    let open = json!({"project": project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+    let terminal = aloft::call(&mut shell, "terminal.open", open).await.unwrap()["terminal"].clone();
+    let attach = json!({"terminal": terminal, "cols": 80, "rows": 24});
+    aloft::call(&mut shell, "terminal.attach", attach).await.unwrap();
+    let aloft = env!("CARGO_BIN_EXE_aloft");
+    let script = folder.0.join("run");
+    std::fs::write(&script, format!("{aloft} file open b.md\n:\n")).unwrap();
+    for (typed, path, by) in [
+        (format!("{aloft} file open src/a.rs:2\r"), "src/a.rs", Some(&terminal)),
+        (format!("/bin/sh {}\r", script.display()), "b.md", None),
+    ] {
+        aloft::call(&mut shell, "terminal.input", json!({"terminal": terminal, "data": typed})).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let opened = loop {
+            if let Some(f) = files(&mut shell).await.into_iter().find(|f| f["path"] == path) {
+                break f;
+            }
+            assert!(Instant::now() < deadline, "{path} was not opened");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!((&opened["openedBy"], opened.get("typedIn")), (&terminal, by), "{path}");
+    }
+}

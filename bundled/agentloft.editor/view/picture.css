@@ -1,5 +1,5 @@
 /* A picture on a checked ground, which shows where it is transparent. It is fitted to the pane, never drawn larger than
-   it is; at actual size the pane scrolls. */
+   it is; at actual size the pane scrolls. An SVG that names no size fills the pane. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1.5 var(--al-font-ui); }
 #stage { box-sizing: border-box; height: 100%; display: flex; overflow: auto; padding: 16px;
@@ -8,6 +8,7 @@ body { background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1
 /* Auto margins, not centring by the box: what is larger than the pane can then be scrolled to on every side. */
 #picture, #trouble { margin: auto; flex: none; }
 #picture { max-width: 100%; max-height: 100%; }
+#stage.unsized #picture { width: 100%; height: 100%; object-fit: contain; }
 #stage.actual #picture { max-width: none; max-height: none; }
 #stage.large #picture { cursor: zoom-in; }
 #stage.large.actual #picture { cursor: zoom-out; }

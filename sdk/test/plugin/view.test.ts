@@ -200,6 +200,21 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('a_page_of_bytes_hears_that_the_disk_has_others', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.png', readOnly: true } })
+    let heard = 0
+    const on = h.view.file!.onBytesChange(() => heard++)
+    h.send({ t: 'bytes' })
+    await settle()
+    assert.equal(heard, 1)
+    on.dispose()
+    h.send({ t: 'bytes' })
+    await settle()
+    assert.equal(heard, 1)
+    h.close()
+  })
+
   it('ctrl_or_cmd_and_s_saves_and_the_plugin_never_hears_it', async () => {
     const { h, file } = await editing()
     const heard: unknown[] = []

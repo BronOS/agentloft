@@ -704,6 +704,7 @@ fn file(w: &World, path: &str) -> agentloft_protocol::FileInfo {
         place: agentloft_protocol::FilePlace::Tab,
         preview: true,
         opened_by: None,
+        typed: false,
         by: agentloft_protocol::Opener::Shell,
     };
     w.d.open_file(new).unwrap()
@@ -741,6 +742,25 @@ async fn a_files_view_is_bound_to_its_pane_and_generation() {
     assert_ne!(then, id);
     w.views.files_changed();
     assert_eq!(w.views.file_view(&next).unwrap(), then, "the one of the file shown now stays");
+}
+
+/// Core's bar names who shows a file: as the manifest says, whatever the backend calls its view.
+#[tokio::test]
+async fn a_files_view_is_called_what_the_manifest_says() {
+    let w = world();
+    let id = w.views.file_view(&file(&w, "a.md")).unwrap();
+    let title = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap().title;
+    let before = title();
+    let set = agentloft_protocol::HostViewsSetParams {
+        placement: id,
+        title: Some("Another plugin".into()),
+        badge: None,
+        meta: None,
+        send_to: None,
+    };
+    w.views.set(set).unwrap();
+    assert_eq!(title(), before);
+    assert_ne!(before, "Another plugin");
 }
 
 /// Off in the project, gone, or updated: the file's view closes, and is refused until the plugin opens files again.

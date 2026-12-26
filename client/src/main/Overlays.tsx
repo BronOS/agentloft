@@ -7,7 +7,7 @@ import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
-import type { EntryId, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { EntryId, FileInfo, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
@@ -101,6 +101,24 @@ function hideStack(shown: number | null): void {
 /** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
 export function hideOverlays(): void {
   hideStack(state.shown)
+}
+
+/** A file the person opened from the shell they type in: over the stack when it is an overlay itself. Else the stack goes
+ * out of its way, and this answers false: the file is in the tab row or a panel. */
+export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: readonly Overlay[]): boolean {
+  const o = overlays.find((x) => 'file' in x && x.file === f.id)
+  if (!o) {
+    if (state.stack.shown) hideStack(state.shown)
+    return false
+  }
+  const id = overlayId(o)
+  if (state.stack.top === id) showStack()
+  else if (state.call) {
+    state.mine.add(id)
+    // Closed meanwhile, there is nothing to raise.
+    state.call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }).catch(() => state.mine.delete(id))
+  }
+  return true
 }
 
 /** Shows the top overlay again, with the keys: the overlay key, the mark. */

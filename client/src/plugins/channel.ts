@@ -57,9 +57,11 @@ export type ToPage =
   /** Its file was opened at another line. */
   | { t: 'file'; line: number }
   /** The page's file, as it asked for it. */
-  | ({ t: 'read'; id: number } & FileAnswer)
+  | ({ t: 'read'; id: number } & (Exclude<FileAnswer, { bytes: ArrayBuffer }> | { bytes: ArrayBuffer }))
   /** The page's file has another text now. */
   | { t: 'change'; text: string; at: number }
+  /** The bytes of the page's file are others on disk than it read. */
+  | { t: 'bytes' }
   /** What is typed and not handed over yet comes now; answered `flushed`. */
   | { t: 'flush'; id: number }
 

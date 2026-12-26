@@ -43,6 +43,7 @@ export interface Editor {
 const MAX_TEXT = 16 * 1024 * 1024
 /** The class of the dialog that says so. */
 const TOO_LONG = 'al-too-long'
+const OPENING = 'Opening the file…'
 /** How long Tab moves the keys on after an Esc, in milliseconds. */
 const TAB_AFTER_ESC = 2000
 /** A text the window gave: nobody typed it. */
@@ -140,6 +141,19 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       ],
     }),
   })
+  // Until the text is there, words in its place: an empty document with a caret would be a file with nothing in it.
+  const wait = document.createElement('div')
+  wait.className = 'al-wait'
+  wait.setAttribute('role', 'status')
+  const waiting = (words: string | null) => {
+    wait.textContent = words
+    v.dom.toggleAttribute('data-waiting', words !== null)
+    if (words === null) wait.remove()
+    else v.dom.append(wait)
+  }
+  waiting(OPENING)
+  // Fetched beside the text, when the name alone tells the language.
+  void languageOf(file.name, '')?.load().catch(() => {})
   // Safari gives a pressed button no focus and takes it from the field: with every engine the field keeps it.
   v.dom.addEventListener('mousedown', (e) => {
     if (e.target instanceof Element && e.target.closest('.cm-panels button') !== null) e.preventDefault()
@@ -188,6 +202,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     if (signal.aborted) return
     show(text)
     shown = true
+    waiting(null)
     const first = v.state.doc.line(1).text
     v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
     if (file.line !== undefined) goToLine(file.line)
@@ -200,11 +215,15 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   }
   const failed = (e: unknown) => {
     if (signal.aborted) return
+    waiting('The text could not be read.')
     const { result } = showDialog(v, { label: `The file could not be read: ${e instanceof Error ? e.message : String(e)}`, submitLabel: 'Try again' })
     void result.then((again) => {
       if (signal.aborted) return
       if (again === null) lost(e)
-      else load().catch(failed)
+      else {
+        waiting(OPENING)
+        load().catch(failed)
+      }
     })
   }
 

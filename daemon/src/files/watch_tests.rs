@@ -71,6 +71,7 @@ impl Rig {
             preview: false,
             opened_by: None,
             agent_opens: 0,
+            typed_in: None,
             generation: known.map_or(1, |f| f.generation + 1),
         };
         self.panes.0.lock().unwrap().insert(file.id, file.clone());

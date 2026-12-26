@@ -150,6 +150,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const channel = useRef<Channel | null>(null)
   /** The line of its file the page knows. */
   const toldLine = useRef<number | undefined>(undefined)
+  /** The revision of the bytes the page was given last: null before it asked for any, '' while it has none. */
+  const bytesOf = useRef<string | null>(null)
   const escWaiters = useRef<((handled: boolean) => void)[]>([])
   useEffect(() => {
     const el = frame.current
@@ -261,10 +263,15 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             if (reads.size >= MAX_READS || reads.has(m.id)) return refuse({ code: 'limited', reason: 'busy', message: `at most ${MAX_READS} reads at once` })
             const ac = new AbortController()
             reads.set(m.id, ac)
+            if (m.form === 'bytes') bytesOf.current ??= ''
             void q.file.read(m.form, ac.signal).then((a) => {
               reads.delete(m.id)
               if (ac.signal.aborted) return
-              ch.send({ t: 'read', id: m.id, ...a }, 'bytes' in a ? [a.bytes] : [])
+              if ('bytes' in a) {
+                bytesOf.current = a.revision
+                return ch.send({ t: 'read', id: m.id, bytes: a.bytes }, [a.bytes])
+              }
+              ch.send({ t: 'read', id: m.id, ...a })
             })
             return
           }
@@ -380,6 +387,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     toldLine.current = line
     channel.current?.send({ t: 'file', line })
   }, [ready, line])
+  // Only its pane hears of the disk: a page that shows the file's bytes reads them again.
+  const revision = p.file?.revision
+  useEffect(() => {
+    if (ready && revision !== undefined && bytesOf.current !== null && bytesOf.current !== revision) channel.current?.send({ t: 'bytes' })
+  }, [ready, revision])
   // Drawn: the frame is in sight once the page has its first state.
   useEffect(() => {
     if (ready) props.current.file?.drawn()

@@ -190,7 +190,8 @@ it opens:
   files you open with it" with `write`. An update that adds an opener, or `write` to one, asks the person again.
 - **In the page**, `view.file` (after `await view.ready`) has `name`, `line`, `readOnly`, `onLine`, and `text()` and
   `bytes()`, which read the file anew each time through the window. It never has the file's folder. A read rejects with
-  `failed` and a reason (`notText`, `notFound`, `tooBig`).
+  `failed` and a reason (`notText`, `notFound`, `tooBig`). A page that shows the file from its bytes (a picture, a PDF)
+  reads them again on `onBytesChange()`: they are others on disk now.
 - **Changing it** (an opener with `"write": true`, and `readOnly` is false): read `text()` first, then give
   `view.file.edited(text)` the whole new text on each edit. That is all a page does. The window takes the text over
   (100 ms after an edit, and at once when the keys leave the page or it goes), saves it after a second, on leaving and on

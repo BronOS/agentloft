@@ -9,7 +9,9 @@ const find = document.getElementById('find')
 const follow = cm.EditorView.updateListener.of((u) => {
   find.hidden = search.searchPanelOpen(u.state)
 })
-const editor = createEditor(document.getElementById('text'), { file: view.file, extensions: [follow] })
+// The caret is never put under the button.
+const clear = cm.EditorView.scrollMargins.of(() => ({ right: find.hidden ? 0 : innerWidth - find.getBoundingClientRect().left }))
+const editor = createEditor(document.getElementById('text'), { file: view.file, extensions: [follow, clear] })
 find.addEventListener('click', () => editor.find())
 editor.ready.then(
   () => (find.hidden = search.searchPanelOpen(editor.view.state)),

@@ -11,7 +11,8 @@ import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom, filesOf, topOfFile } from '@agentloft/sdk/layout.ts'
 import { focusRoom } from '../rooms/RoomPane.tsx'
 import { held } from '../files/held.ts'
-import { focusFile } from '../files/keys.ts'
+import { loadOwners } from '../files/FilePane.tsx'
+import { focusFile, typesIn } from '../files/keys.ts'
 import { fileName } from '../files/names.ts'
 import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
@@ -40,7 +41,7 @@ import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, showFromMark } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays, raiseFile, showFromMark } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -221,7 +222,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     waitingFile.current = null
     if (side) focusFile(file)
   }
-  // A file the window opened again for the text typed in it, in the project on show.
+  // A file the window opened again for the text typed in it, or one from the person's shell, in the project on show.
   useEffect(() => {
     held.show = (p, file) => {
       if (now.current.project?.id !== p) return
@@ -471,6 +472,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const pages = useMemo(() => new Map(Object.values(model.pages).flatMap((p) => (p.project === projectId ? [[p.id, p] as const] : []))), [model.pages, projectId])
   const rooms = useMemo(() => new Map(Object.values(model.rooms).flatMap((r) => (r.project === projectId ? [[r.id, r] as const] : []))), [model.rooms, projectId])
   const files = useMemo(() => new Map(Object.values(model.files).flatMap((f) => (f.project === projectId ? [[f.id, f] as const] : []))), [model.files, projectId])
+  // Fetched with the first file, not with its first look.
+  useEffect(() => {
+    if (!guest && files.size) void loadOwners()
+  }, [guest, files])
   // What an agent opened out of sight is marked, in the tab row and in the panels; what is on show stays, with the keys.
   const { selected, shown, focused } = useViewState(viewed.view)
   const [marks, setMarks] = useState(() => ({ project: projectId, keys: (projectId && newsOf(session).get(projectId)?.keys) || NO_NEWS }))
@@ -483,7 +488,16 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     const mine = { opens: opensOf(files), keys: had?.keys ?? NO_NEWS }
     news.set(projectId, mine)
     // The first look at a project takes what is there as known.
-    const came = had ? cameSince(had.opens, mine.opens) : []
+    const opened = had ? cameSince(had.opens, mine.opens) : []
+    // The person typed `aloft file open` in the shell that has the keys here: it is their own act, and comes in front.
+    const typed = opened.flatMap((id) => files.get(id) ?? []).filter((f) => f.typedIn !== undefined && typesIn(f.typedIn))
+    for (const f of typed) {
+      if (raiseFile(f, layout.overlays)) continue
+      // A panel over the centre would cover it.
+      panelStore.current?.putAway()
+      held.show?.(projectId, f.id)
+    }
+    const came = opened.filter((id) => !typed.some((f) => f.id === id))
     for (const id of came) panelStore.current?.quiet(`f${id}`, { open: false, typing: typingIn })
     const drawn = drawnIn(layout, { selected, shown, focused })
     setMarks((m) => {

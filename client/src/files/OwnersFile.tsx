@@ -103,7 +103,7 @@ function pageAnswer(read: FileRead): FileAnswer {
     case 'text':
       return { text: read.text }
     case 'bytes':
-      return { bytes: read.bytes }
+      return { bytes: read.bytes, revision: read.is.revision }
     case 'other':
       return failed('notText', 'the file is not text')
     case 'gone':
@@ -130,6 +130,7 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
   const { id, generation, line, path, project } = f
   const known = (facts !== null || kept) && write !== null
   const readOnly = !write || facts?.readOnly !== undefined
+  const revision = facts?.revision
   const file = useMemo<PageFile | null>(
     () =>
       known
@@ -138,6 +139,7 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
             name: parts(path).name,
             ...(line === undefined ? {} : { line }),
             readOnly,
+            ...(revision === undefined ? {} : { revision }),
             read: async (form, signal) => {
               if (form === 'text') {
                 const got = await docs.text({ id, generation, project, path }, !readOnly, signal, onText)
@@ -150,7 +152,7 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
             drawn: () => contentDrawn(id),
           }
         : null,
-    [known, session, docs, id, generation, project, path, line, readOnly, onText],
+    [known, session, docs, id, generation, project, path, line, readOnly, revision, onText],
   )
   useEffect(() => {
     if (file) hosts.setFile(id, file)
@@ -174,11 +176,16 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   const is = read && 'is' in read ? read.is : null
   // The text its page was given last, for the bar to say when it is not all of it.
   const [paged, setPaged] = useState<{ generation: number; is: FilesReadResult } | null>(null)
-  const { generation } = f
+  const { id, generation, project, path } = f
   const onText = useCallback((x: FilesReadResult) => setPaged({ generation, is: x }), [generation])
   const write = view?.file?.write ?? null
   const placed = usePageFile(f, write, is, kept, docs, onText)
-  // The opener by its view's name, since a plugin may have several; its own when the view is not there.
+  // The page is not there yet, and will ask for the text: read meanwhile, it need not wait for both.
+  const text = is?.text !== undefined
+  useEffect(() => {
+    if (live && write && text) docs.ahead({ id, generation, project, path })
+  }, [live, write, text, docs, id, generation, project, path])
+  // The opener by its name in the manifest, since a plugin may have several; the plugin's own when the view is not there.
   const by = (!none && view ? view.title : null) ?? openerWords(f, model.plugins)
   const lookAgain = () => {
     // The button goes with the notice; the pane keeps the keys.
@@ -192,7 +199,6 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
 
   // An earlier window may have left a text for a file that is gone.
   const gone = read?.kind === 'gone' && write === true
-  const { project, path } = f
   useEffect(() => {
     if (gone) void docs.gone({ project, path })
   }, [docs, gone, project, path])
@@ -201,7 +207,6 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   const trouble = read !== null && is === null && !(kept && !none)
   const page = !none && !trouble && view && placed ? view.placement : null
   const content = trouble || (none && read !== null && read.kind !== 'facts') ? read : null
-  const { id } = f
   const drawn = content === null ? null : generation
   useEffect(() => {
     if (drawn !== null) contentDrawn(id)

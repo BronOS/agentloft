@@ -37,6 +37,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<FileId, FileInfo
             generation: r.get(7)?,
             // Not stored: it only tells the windows that are open.
             agent_opens: 0,
+            typed_in: None,
         };
         Ok((id, file))
     })?
@@ -155,11 +156,12 @@ impl SqlDomains {
 
 impl FilePanes for SqlDomains {
     fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
-        let NewFile { project, path, opener, line, place, preview, opened_by, by } = new;
+        let NewFile { project, path, opener, line, place, preview, opened_by, typed, by } = new;
         // What an agent shows stays, and so does what covers the window.
         let preview = preview && opened_by.is_none() && place == FilePlace::Tab;
         let line = line.filter(|n| *n > 0);
         let agent = u32::from(opened_by.is_some());
+        let typed_in = opened_by.filter(|_| typed);
         let _emit = self.emitting();
         let (file, after) = {
             let m = self.read();
@@ -167,11 +169,11 @@ impl FilePanes for SqlDomains {
             let before = m.layout_now(&project);
             let here = || m.files.values().filter(|f| f.project == project);
             if let Some(open) = here().find(|f| f.path == path) {
-                // An agent never covers what the person has in front.
+                // One from a terminal never covers what the person has in front: whether it comes up is each window's.
                 let after = if opened_by.is_none() { raised(&before, open.id)? } else { before };
                 let agent_opens = open.agent_opens.saturating_add(agent);
                 let line = line.or(open.line);
-                (FileInfo { line, preview: open.preview && preview, agent_opens, ..open.clone() }, after)
+                (FileInfo { line, preview: open.preview && preview, agent_opens, typed_in, ..open.clone() }, after)
             } else if let Some(old) = here().find(|f| f.preview && preview) {
                 let generation = old.generation.wrapping_add(1);
                 (
@@ -185,6 +187,7 @@ impl FilePanes for SqlDomains {
                         opened_by,
                         generation,
                         agent_opens: agent,
+                        typed_in,
                     },
                     before,
                 )
@@ -199,7 +202,18 @@ impl FilePanes for SqlDomains {
                     .ok_or_else(|| DomainError::Store("no file ids left".into()))?;
                 let after = put(&before, id, place, by)?;
                 (
-                    FileInfo { id, project, path, opener, line, preview, opened_by, generation: 1, agent_opens: agent },
+                    FileInfo {
+                        id,
+                        project,
+                        path,
+                        opener,
+                        line,
+                        preview,
+                        opened_by,
+                        generation: 1,
+                        agent_opens: agent,
+                        typed_in,
+                    },
                     after,
                 )
             }

@@ -6512,6 +6512,24 @@
           "readonly": true,
           "type": "string"
         },
+        "onBytesChange": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: () => void",
+                  "type": "() => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
         "onChange": {
           "kind": "method",
           "optional": false,

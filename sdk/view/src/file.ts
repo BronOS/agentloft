@@ -32,6 +32,8 @@ export interface FileSide {
   read(text: string, at: number): void
   /** The window has another text. */
   change(text: string, at: number): void
+  /** The file's bytes on disk are others than the page read. */
+  bytesChanged(): void
   /** The window asks for what is typed and not handed over yet. */
   flush(id: number): void
   /** The keys leave the page, it is hidden, or it goes. */
@@ -58,6 +60,7 @@ export function fileSide(d: FileDeps): FileSide {
   let unsaved = false
   const lines = new Listeners<[number]>()
   const changes = new Listeners<[string]>()
+  const bytes = new Listeners<[]>()
 
   const handOver = () => {
     clearTimeout(timer)
@@ -93,6 +96,7 @@ export function fileSide(d: FileDeps): FileSide {
     bytes: (options) => d.read<Uint8Array>('bytes', options),
     onLine: (h) => lines.add(h),
     onChange: (h) => changes.add(h),
+    onBytesChange: (h) => bytes.add(h),
     edited(text) {
       if (typeof text !== 'string') throw new AgentloftError('badParams', 'file.edited: text must be a string')
       if (d.info().readOnly) throw new AgentloftError('refused', 'this file cannot be changed here', { reason: 'readOnly' })
@@ -130,6 +134,7 @@ export function fileSide(d: FileDeps): FileSide {
       known = text
       changes.emit(text)
     },
+    bytesChanged: () => bytes.emit(),
     flush(id) {
       handOver()
       d.send({ t: 'flushed', id })

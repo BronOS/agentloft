@@ -68,6 +68,8 @@ pub struct FakeLaunch {
     pub notes: Mutex<Vec<String>>,
     /// Set: every launch fails (Deno gone, a broken linked manifest).
     pub fail: std::sync::atomic::AtomicBool,
+    /// Held by a test: what a launch needs first takes that long.
+    pub preparing: Mutex<()>,
 }
 
 struct FakeProcess {
@@ -95,6 +97,11 @@ impl Process for FakeProcess {
 }
 
 impl Launch for FakeLaunch {
+    fn prepare(&self) -> Result<(), WireError> {
+        drop(self.preparing.lock().expect("preparing"));
+        Ok(())
+    }
+
     fn note(&self, _: &HostKey, text: &str) {
         self.notes.lock().expect("notes").push(text.to_string());
     }

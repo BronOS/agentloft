@@ -90,6 +90,7 @@ machine. The app's main process does it, after asking the daemon for the real pa
 | Who | May |
 |---|---|
 | The person, `aloft` in their shell | all of it |
+| The person, `aloft` typed in an agentloft terminal | path and line. In front, with the keys, while that terminal has them; else as an agent's |
 | An agent in its project | path and line: by the rules, but never the system's app. In the background, tab marked new |
 | A plugin with the right `files.open` | path and line, one file for one click; with the two limits below |
 | An isolated agent, a guest or their agents | no; a guest sees that a file is open, never its name or content |
@@ -98,6 +99,18 @@ machine. The app's main process does it, after asking the daemon for the real pa
   anyway: else a click in its page would hand it `.env`. And it never starts the person's command or the system's app,
   unless it may open terminals: else it could write a file and have it run. The next opener below is taken.
 - `aloft file open <path>[:line]`, and a short core skill that tells agents to use it when the person should see a file.
+- **Decision: what the person types in their own shell is their own act.** `aloft file open` typed at the prompt of a
+  shell in agentloft brings the file in front and gives it the keys, over the shell it was typed in. Behind it, the
+  person would have to look for what they just asked for.
+  - **Who typed it, the daemon says**, not `aloft`: the terminal was opened as a shell, no agent is known in it, and the
+    program in front there is `aloft` itself. A program run in the shell (a script, an agent started by hand) stays in
+    front of what it starts, so its files open as an agent's.
+  - **Where it comes up, each window decides**: only the one where that very terminal has the keys at that moment. A person
+    who has gone on to another tab, a dialog or another window finds the file in the background, marked new. The keys
+    are never taken from another terminal than the one the command was typed in.
+  - The same for a shell in a panel or an overlay. An overlay steps aside for the file, and its shell runs on; a file
+    that is itself in an overlay comes over the shell's.
+  - It gives no more rights: the call is still held to an agent's limits, since a program could fake being in front.
 - **A path in a terminal**: over the text, the window asks the daemon which candidates exist (`terminal.paths`). A
   relative one is looked for in the folder of the program in front, read from the system as `terminal.foreground` does,
   then in the project folder. Only what is there gets a line under it. A click opens it at its line; in a program that
@@ -116,6 +129,7 @@ page:
 view.file.name; view.file.line; view.file.readOnly
 await view.file.text()                    // or .bytes()
 view.file.onChange((text) => …)           // it changed on disk, or the person took the version there
+view.file.onBytesChange(() => …)          // for a page of bytes: they are others on disk, read them again
 view.file.edited(text)                    // the person typed; core keeps it and saves it
 ```
 

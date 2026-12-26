@@ -1143,8 +1143,18 @@ impl Visible for PageChanged {
 /// An open file as a guest sees it: that one is open. Every field is named, so a new one reaches a guest only by a
 /// decision made here.
 fn guest_file(file: &FileInfo) -> FileInfo {
-    let FileInfo { id, project, path: _, opener: _, line: _, preview: _, opened_by: _, generation: _, agent_opens: _ } =
-        file;
+    let FileInfo {
+        id,
+        project,
+        path: _,
+        opener: _,
+        line: _,
+        preview: _,
+        opened_by: _,
+        generation: _,
+        agent_opens: _,
+        typed_in: _,
+    } = file;
     FileInfo {
         id: *id,
         project: project.clone(),
@@ -1155,6 +1165,7 @@ fn guest_file(file: &FileInfo) -> FileInfo {
         opened_by: None,
         generation: 0,
         agent_opens: 0,
+        typed_in: None,
     }
 }
 

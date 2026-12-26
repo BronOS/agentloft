@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -121,6 +121,8 @@ test('a file shows its text and lines, at the line it was opened at, and closes 
   await page.getByRole('menuitem', { name: 'Close file' }).click()
   await expect(topTab(page, 'retry.ts')).toHaveCount(0)
   await expect(topTab(page, 'lead')).toHaveAttribute('aria-selected', 'true')
+  // Its terminal is drawn for the first time here, and then has the keys with nothing clicked.
+  await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
   await page.keyboard.type('x')
   await expect.poll(p.typed).toBe('x')
 })
@@ -487,6 +489,85 @@ test('aloft file open shows a file in the window, at its line', async ({ page })
   expect(JSON.parse(said)).toMatchObject({ path: 'src/webhooks/retry.ts', line: 4 })
   await topTab(page, 'retry.ts').click()
   await expect(pane(page).locator('.at')).toHaveAttribute('data-line', '4')
+})
+
+/** A shell the person types in, where `aloft` is this build's. */
+async function shell(p: Awaited<ReturnType<typeof project>>, over: Partial<Parameters<typeof open>[3]> = {}) {
+  return open(p.owner, p.id, 'shell', { launch: { kind: 'shell' }, ...over })
+}
+const OPEN_IT = `'${join(BIN, 'aloft')}' file open src/webhooks/retry.ts:4`
+
+test('typed in the person’s own shell, the file comes in front with the keys', async ({ page }) => {
+  const p = await project()
+  await shell(p)
+  await at(page, p.id)
+  await topTab(page, 'shell').click()
+  await typingIn(page)
+  await page.keyboard.type(OPEN_IT)
+  await page.keyboard.press('Enter')
+  const tab = topTab(page, 'retry.ts')
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(tab.getByText('new', { exact: true })).toHaveCount(0)
+  await expect(pane(page).locator('.at')).toHaveAttribute('data-line', '4')
+  await expect(body(page, 'retry.ts')).toBeFocused()
+  // Open already: again in front, from the shell.
+  await topTab(page, 'shell').click()
+  await typingIn(page)
+  await page.keyboard.type(OPEN_IT.replace(':4', ':9'))
+  await page.keyboard.press('Enter')
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(pane(page).locator('.at')).toHaveAttribute('data-line', '9')
+})
+
+test('the person went on to another terminal: the file they asked for waits, marked new, and takes no key', async ({ page }) => {
+  const p = await project()
+  await shell(p)
+  await at(page, p.id)
+  await topTab(page, 'shell').click()
+  await typingIn(page)
+  await page.keyboard.type(`touch began; sleep 2; ${OPEN_IT}`)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => existsSync(join(p.folder, 'began'))).toBe(true)
+  await topTab(page, 'lead').click()
+  await typingIn(page)
+  const tab = topTab(page, 'retry.ts')
+  await expect(tab.getByText('new', { exact: true })).toBeVisible()
+  await expect(topTab(page, 'lead')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.type('still here')
+  await expect.poll(p.typed).toBe('still here')
+})
+
+test('typed in a shell over the work, the overlay steps aside for the file and its shell runs on', async ({ page }) => {
+  const p = await project()
+  await at(page, p.id)
+  await topTab(page, 'lead').click()
+  await typingIn(page)
+  // The quick terminal: a shell of the person's.
+  await page.keyboard.press('Control+Backquote')
+  const keys = overlay(page).locator('textarea.xterm-helper-textarea')
+  await expect(keys).toBeFocused()
+  await page.keyboard.type(OPEN_IT)
+  await page.keyboard.press('Enter')
+  await expect(topTab(page, 'retry.ts')).toHaveAttribute('aria-selected', 'true')
+  await expect(overlay(page)).toHaveCount(0)
+  await expect(body(page, 'retry.ts')).toBeFocused()
+  const { layouts } = await p.owner.call('state.sync', {})
+  expect(layouts.find((l) => l.project === p.id)!.layout.overlays).toHaveLength(1)
+})
+
+test('typed in a shell in a panel, the file comes in front in the middle', async ({ page }) => {
+  const p = await project()
+  await shell(p)
+  await at(page, p.id)
+  await topTab(page, 'shell').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to the right panel' }).click()
+  const keys = page.locator('textarea.xterm-helper-textarea:focus')
+  await page.locator('.panel .xterm').click()
+  await expect(keys).toHaveCount(1)
+  await page.keyboard.type(OPEN_IT)
+  await page.keyboard.press('Enter')
+  await expect(topTab(page, 'retry.ts')).toHaveAttribute('aria-selected', 'true')
+  await expect(body(page, 'retry.ts')).toBeFocused()
 })
 
 for (const scheme of ['light', 'dark'] as const)

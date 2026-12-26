@@ -378,7 +378,7 @@ describe('a view frame', () => {
       name: 'retry.ts',
       line: 12,
       readOnly: true,
-      read: async (form) => (asked.push(form), form === 'text' ? { text: 'hi' } : { bytes: new Uint8Array([1, 255]).buffer }),
+      read: async (form) => (asked.push(form), form === 'text' ? { text: 'hi' } : { bytes: new Uint8Array([1, 255]).buffer, revision: 'r1' }),
       drawn,
     }
     const v = await mount({ file })
@@ -503,6 +503,31 @@ describe('a view frame', () => {
       clock.mockRestore()
       elsewhere.remove()
     }
+  })
+
+  it('a page that read its file’s bytes is told when the disk has others, once for each', async () => {
+    let revision = 'r1'
+    const file: PageFile = { generation: 1, name: 'a.png', readOnly: true, revision, read: async () => ({ bytes: new ArrayBuffer(1), revision }), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const told: string[] = []
+    port.addEventListener('message', (e: MessageEvent) => void (['bytes', 'read', 'done'].includes(e.data.t) && told.push(e.data.t)))
+    port.start()
+    const disk = async (r: string) => {
+      v.rerender(<ViewFrame {...v.props} file={{ ...file, revision: r }} />)
+      await act(async () => void (await new Promise((done) => setTimeout(done, 10))))
+      return told.splice(0)
+    }
+    expect(await disk('r2')).toEqual([])
+    revision = 'r3'
+    port.postMessage({ t: 'read', id: 1, form: 'bytes' })
+    await vi.waitFor(() => expect(told.splice(0)).toEqual(['read']))
+    // The window hears of the version the page has already.
+    expect(await disk('r3')).toEqual([])
+    expect(await disk('r4')).toEqual(['bytes'])
+    expect(await disk('r4')).toEqual([])
+    expect(await disk('r5')).toEqual(['bytes'])
+    port.close()
   })
 
   it('a_page_is_asked_for_what_is_typed_in_it_and_never_waited_for_once_it_is_gone', async () => {

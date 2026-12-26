@@ -93,6 +93,7 @@ function fileSide(d) {
   let unsaved = false;
   const lines = new Listeners();
   const changes = new Listeners();
+  const bytes = new Listeners();
   const handOver = () => {
     clearTimeout(timer);
     timer = void 0;
@@ -125,6 +126,7 @@ function fileSide(d) {
     bytes: (options) => d.read("bytes", options),
     onLine: (h) => lines.add(h),
     onChange: (h) => changes.add(h),
+    onBytesChange: (h) => bytes.add(h),
     edited(text) {
       if (typeof text !== "string") throw new AgentloftError("badParams", "file.edited: text must be a string");
       if (d.info().readOnly) throw new AgentloftError("refused", "this file cannot be changed here", { reason: "readOnly" });
@@ -159,6 +161,7 @@ function fileSide(d) {
       known = text;
       changes.emit(text);
     },
+    bytesChanged: () => bytes.emit(),
     flush(id) {
       handOver();
       d.send({ t: "flushed", id });
@@ -418,6 +421,9 @@ function createView(env) {
         if (typeof m["line"] === "number") side.line(m["line"]);
         return;
       }
+      case "bytes":
+        side.bytesChanged();
+        return;
       case "change": {
         if (typeof m["text"] === "string" && typeof m["at"] === "number") side.change(m["text"], m["at"]);
         return;

@@ -2,7 +2,7 @@
 // sees that a file is open, and nothing of it.
 
 import type { FileId } from '@agentloft/sdk/protocol.gen.ts'
-import { lazy, Suspense, type ReactNode } from 'react'
+import { createElement, useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { useWin } from '../context.ts'
 import type { Held } from './FileBar.tsx'
 import { FileTrouble, GuestCard } from './FileCard.tsx'
@@ -19,16 +19,39 @@ export interface PaneProps {
   onClose?: () => void
 }
 
-/** A daemon updated meanwhile serves another one. */
-const loadOwners = () =>
-  import('./OwnersFile.tsx').then(
-    (m) => ({ default: m.OwnersFile }),
-    () => ({ default: FileGone as typeof Owners }),
+/** What shows a file, once it is here. Not a Suspense: React holds what follows a fallback back for 300 ms. */
+let owners: typeof Owners | null = null
+let coming: Promise<void> | null = null
+const waiting = new Set<() => void>()
+
+/** Fetches what shows a file, once: as soon as a project has one open, so its pane need not wait. */
+export function loadOwners(): Promise<void> {
+  return (coming ??= import('./OwnersFile.tsx')
+    .then(
+      (m) => m.OwnersFile,
+      // A daemon updated meanwhile serves another one.
+      () => FileGone as typeof Owners,
+    )
+    .then((shows) => {
+      owners = shows
+      for (const l of waiting) l()
+    }))
+}
+
+function useOwners(guest: boolean): typeof Owners | null {
+  useEffect(() => void (guest || loadOwners()), [guest])
+  return useSyncExternalStore(
+    (l) => {
+      waiting.add(l)
+      return () => void waiting.delete(l)
+    },
+    () => owners,
   )
-const OwnersFile = lazy(loadOwners)
+}
 
 export function FilePane({ file, ...rest }: PaneProps): ReactNode {
   const { files, guest } = useWin()
+  const shows = useOwners(guest)
   const f = files.get(file)
   if (guest || !f)
     return (
@@ -36,21 +59,17 @@ export function FilePane({ file, ...rest }: PaneProps): ReactNode {
         <div className="fbody">{guest ? <GuestCard /> : <output className="vload">Opening the file…</output>}</div>
       </div>
     )
-  return (
-    <Suspense
-      fallback={
-        <div className="file" data-file={file}>
-          <div className="fbar" />
-          {/* It has the keys until the content has. */}
-          <div className="fbody" tabIndex={-1}>
-            <output className="vload">Opening the file…</output>
-          </div>
+  if (!shows)
+    return (
+      <div className="file" data-file={file}>
+        <div className="fbar" />
+        {/* It has the keys until the content has. */}
+        <div className="fbody" tabIndex={-1}>
+          <output className="vload">Opening the file…</output>
         </div>
-      }
-    >
-      <OwnersFile f={f} {...rest} />
-    </Suspense>
-  )
+      </div>
+    )
+  return createElement(shows, { f, ...rest })
 }
 
 function FileGone({ f }: Parameters<typeof Owners>[0]): ReactNode {

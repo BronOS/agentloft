@@ -18,6 +18,8 @@ export interface Draft {
 }
 
 export interface Drafts {
+  /** Opens the storage before it is needed: the first time takes a while. */
+  warm(): void
   /** Whether it is kept: not in a browser without storage, or with a full one. */
   put(d: Draft): Promise<boolean>
   /** This window's draft of a file goes. */
@@ -129,6 +131,7 @@ export function openDrafts(o: DraftDeps = {}): Drafts {
   }
 
   return {
+    warm: () => void open().catch(() => {}),
     put: (d) =>
       queued(async () => {
         const { tx, rows } = await store('readwrite')

@@ -24,7 +24,7 @@ export interface Written {
 }
 
 /** The disk, the panes and one window on them. */
-export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefined } = {}) {
+export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefined; claims?: () => Promise<void> } = {}) {
   const disk = new Map<string, { text: string; rev: number; theirs: boolean }>()
   let rev = 0
   const write = (path: string, text: string, theirs = true) => void disk.set(path, { text, rev: ++rev, theirs })
@@ -158,6 +158,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
       getView: () => ({ status: { kind: 'live' }, model, updated: false }),
     } as unknown as Session
     const drafts: Drafts = {
+      warm: nothing,
       put: async (d) => {
         await o.slow?.()
         if (me !== now) return never
@@ -165,6 +166,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
       },
       remove: async (_, path) => void (me === now && kept.delete(path)),
       claim: async (_, path) => {
+        await o.claims?.()
         const d = left.get(path) ?? null
         left.delete(path)
         if (d) kept.set(path, d)

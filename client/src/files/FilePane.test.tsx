@@ -7,11 +7,11 @@ import { renderInApp } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
 import { focus } from '../terminal/focus.ts'
 import type { Held } from './FileBar.tsx'
-import { FilePane } from './FilePane.tsx'
-import { focusFile } from './keys.ts'
+import { FilePane, loadOwners } from './FilePane.tsx'
+import { focusFile, typesIn } from './keys.ts'
 
 // The pane fetches this part when the first file opens.
-beforeAll(async () => void (await import('./OwnersFile.tsx')))
+beforeAll(() => loadOwners())
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -53,6 +53,18 @@ describe('a file’s pane', () => {
     expect(r.container.querySelector('.where')!.textContent).toBe('src/webhooks/retry.ts')
     // Its tab closes it; the bar has no button that does nothing yet.
     expect(screen.queryAllByRole('button')).toEqual([])
+  })
+
+  it('is drawn at once when the window has fetched what draws it: nothing stands in for it', async () => {
+    const win = { files: new Map([[3, FILE]]), guest: false, actions: {} } as unknown as Win
+    const r = renderInApp(
+      <WinContext.Provider value={win}>
+        <FilePane file={3} />
+      </WinContext.Provider>,
+      { live: true, answer: () => textOf('one') },
+    )
+    expect(r.container.querySelector('.where')!.textContent).toBe('src/webhooks/retry.ts')
+    await settle()
   })
 
   it('a preview never shows one file’s text under another’s name', async () => {
@@ -184,4 +196,23 @@ describe('a file’s pane', () => {
     expect(screen.getByText('The host has a file open here')).toBeTruthy()
     expect(r.calls).toEqual([])
   })
+})
+
+it('the person types in a terminal here only while it has the window’s keys', () => {
+  const shell = document.createElement('div')
+  shell.dataset.terminal = '4'
+  const [keys, other] = [document.createElement('textarea'), document.createElement('input')]
+  shell.append(keys)
+  document.body.append(shell, other)
+  focus.take(4)
+  keys.focus()
+  expect([typesIn(4), typesIn(5)]).toEqual([true, false])
+  // A search field, a dialog: the terminal is still the one on show, but not what they type in.
+  other.focus()
+  expect(typesIn(4)).toBe(false)
+  keys.focus()
+  focus.off()
+  expect(typesIn(4)).toBe(false)
+  shell.remove()
+  other.remove()
 })

@@ -40,6 +40,7 @@ impl World {
             place: FilePlace::Tab,
             preview: false,
             opened_by: None,
+            typed: false,
             by: Opener::Shell,
         }
     }
@@ -397,6 +398,19 @@ fn an_agent_s_opens_are_counted() {
     assert_eq!((agent(Some(5)).agent_opens, agent(Some(5)).agent_opens), (1, 2));
     assert_eq!(w.file(mine.id).opened_by, None, "the person opened it first");
     assert_eq!(w.look("a.rs").agent_opens, 2);
+}
+
+/// What the person typed in a terminal's shell names that terminal until the file is opened in another way.
+#[test]
+fn an_open_typed_in_a_shell_names_its_terminal() {
+    let w = world();
+    let typed = |path: &str, by| w.d.open_file(NewFile { opened_by: by, typed: true, ..w.ask(path) }).unwrap().typed_in;
+    assert_eq!(typed("a.rs", Some(TerminalId(3))), Some(TerminalId(3)));
+    assert_eq!(typed("a.rs", Some(TerminalId(4))), Some(TerminalId(4)), "open already");
+    let agent = w.d.open_file(NewFile { opened_by: Some(TerminalId(4)), ..w.ask("a.rs") }).unwrap();
+    assert_eq!(agent.typed_in, None);
+    typed("a.rs", Some(TerminalId(3)));
+    assert_eq!(w.keep("a.rs").typed_in, None);
 }
 
 /// What a save records is there after the daemon ends in the middle of it.

@@ -6,3 +6,6 @@ main { height: 100%; }
 #find { position: fixed; top: 6px; right: 16px; z-index: 3; width: 28px; height: 28px; padding: 0; color: var(--al-fg-muted); background: var(--al-bg); }
 #find svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 @media (pointer: coarse) { #find { width: 36px; height: 36px; } }
+/* The end of a line can be scrolled clear of the button. */
+#text .cm-line { padding-right: 56px; }
+@media (pointer: coarse) { #text .cm-line { padding-right: 64px; } }

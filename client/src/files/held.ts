@@ -6,7 +6,7 @@ import type { FileId, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 export interface Held {
   /** Before a pane closes: whether it may, once what is typed in it is saved. Null: nothing is kept of it. */
   closing: ((pane: { file: FileId; generation: number }) => Promise<boolean> | null) | null
-  /** Shows a file the store opened again, in the main window; null while another screen is on show. */
+  /** Shows a file as the person's own act, wherever the layout has it or puts it next: in the main window; null while another screen is on show. */
   show: ((project: ProjectId, file: FileId) => void) | null
 }
 

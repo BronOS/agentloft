@@ -799,3 +799,42 @@ fn only_a_plugin_on_from_the_start_is_updated_without_asking() {
     let claude = p.row(&id("agentloft.claude")).unwrap();
     assert!(claude.manifest.unwrap().0.capabilities.net.is_empty(), "what was approved stays in force");
 }
+
+/// Off everywhere is off in projects added later until it is on everywhere: on in one project says nothing of them.
+#[test]
+fn one_project_s_switch_leaves_new_projects_as_they_were() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.editor", &manifest("agentloft.editor", json!({})));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let editor = id("agentloft.editor");
+    let new = |name: &str| p.project_added(&w.project(name)).len();
+    p.enable(&editor, None, false).unwrap();
+    p.enable(&editor, Some(&w.project("p1")), true).unwrap();
+    assert!(p.row(&editor).unwrap().off_for_new);
+    assert_eq!(new("p2"), 0, "still off for a new one");
+    p.enable(&editor, None, true).unwrap();
+    p.enable(&editor, Some(&w.project("p2")), false).unwrap();
+    assert!(!p.row(&editor).unwrap().off_for_new);
+    assert_eq!(new("p2"), 1, "on for new ones, though off in one");
+}
+
+/// "Turn off everywhere" that is on its way when a project is added holds for that project.
+#[test]
+fn a_new_project_waits_for_the_edit_on_its_way() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.editor", &manifest("agentloft.editor", json!({})));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let editor = id("agentloft.editor");
+    p.enable(&editor, Some(&w.project("p2")), false).unwrap();
+    std::thread::scope(|s| {
+        let edit = p.edits.lock().unwrap();
+        let added = s.spawn(|| p.project_added(&w.project("p2")));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        p.enable_held(&editor, None, false).unwrap();
+        drop(edit);
+        assert!(added.join().unwrap().is_empty());
+    });
+    assert!(p.row(&editor).unwrap().on.is_empty());
+}

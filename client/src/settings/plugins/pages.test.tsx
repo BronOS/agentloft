@@ -320,6 +320,26 @@ describe('a plugin’s page', () => {
     expect(screen.queryByRole('button', { name: /everywhere/ })).toBeNull()
   })
 
+  it('says where one that comes with agentloft is on as it is, project by project', async () => {
+    const f = fakeApi()
+    const { rerender } = render(<PluginPage p={plugin({ newProjects: true, on: projects.map((x) => x.id) })} env={envOf(f.api)} />)
+    await settle()
+    const said = (over: Parameters<typeof plugin>[0]) => {
+      rerender(<PluginPage p={plugin(over)} env={envOf(f.api)} />)
+      const row = screen.getByText('Every project').closest('.al-set-row')!
+      return [row.querySelector('small')!.textContent, ...[...row.querySelectorAll('button')].map((b) => b.textContent)]
+    }
+    const all = projects.map((x) => x.id)
+    expect(said({ newProjects: true, on: all })).toEqual(['It comes with agentloft and is on in every project, new ones too.', 'Turn off everywhere'])
+    expect(said({ newProjects: true, on: all.slice(1) })).toEqual([
+      `On in ${all.length - 1} of ${all.length} projects. A new project gets it too.`,
+      'Turn off everywhere',
+      'Turn on everywhere',
+    ])
+    expect(said({ newProjects: false, on: all.slice(0, 1) })).toEqual([`On in 1 of ${all.length} projects. A new project does not get it.`, 'Turn off everywhere', 'Turn on everywhere'])
+    expect(said({ newProjects: false, on: [] })).toEqual(['Turned off everywhere: a new project does not get it.', 'Turn on everywhere'])
+  })
+
   it('showing an aware plugin to guests asks the system too, in the desktop app', async () => {
     const f = fakeApi()
     const asked: unknown[] = []

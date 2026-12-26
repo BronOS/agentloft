@@ -6,7 +6,8 @@
 //!
 //! A path is read from the current folder. A file whose own name ends in `:12` opens by that name; only when there is
 //! none is `:12` a line. `open` prints `{"file": n, "path": "…"}`, with the line when one was given; a file already
-//! open is brought up. At a shell the file stays open; an agent's opens beside what the person has in front.
+//! open is brought up. At a shell the file stays open. Typed in a shell of agentloft's it comes in front of that shell
+//! while the person is still there; an agent's opens beside what the person has in front.
 //!
 //! Inside a tab (`AGENTLOFT_TOKEN`) the project is the tab's own, and `--project` is a usage error.
 //!

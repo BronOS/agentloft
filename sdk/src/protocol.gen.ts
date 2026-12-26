@@ -983,14 +983,19 @@ line?: number,
  */
 preview: boolean, 
 /**
- * The agent's terminal that opened it.
+ * The terminal it was opened from, mostly an agent's.
  */
 openedBy?: TerminalId, 
 /**
- * Grows each time an agent opens it, also one the person has open: what a window marks as new. From 0 again after
+ * Grows each time it is opened from a terminal, also one the person has open: what a window marks as new. From 0 again after
  * the daemon restarts.
  */
 agentOpens?: number, 
+/**
+ * The shell the person typed the last of those opens in, themselves: the window where they still type there brings
+ * the file in front; any other marks it as new. Absent when an agent did it.
+ */
+typedIn?: TerminalId, 
 /**
  * Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
  */

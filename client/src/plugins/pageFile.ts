@@ -6,7 +6,7 @@ import type { PageError } from './channel.ts'
 
 export type FileForm = 'text' | 'bytes'
 /** `at` numbers a text: an edit comes back with the number of the text it was typed over. */
-export type FileAnswer = { text: string; at?: number } | { bytes: ArrayBuffer } | { error: PageError }
+export type FileAnswer = { text: string; at?: number } | { bytes: ArrayBuffer; revision: string } | { error: PageError }
 
 /** A page, as the keeper of its file's text reaches it. */
 export interface PageSide {
@@ -31,6 +31,8 @@ export interface PageFile {
   readonly name: string
   readonly line?: number
   readonly readOnly: boolean
+  /** What is on disk now, as far as the window has heard; absent when it has not looked. */
+  readonly revision?: string
   read(form: FileForm, signal: AbortSignal): Promise<FileAnswer>
   /** A page of its opener is there, the only way in for typed text. */
   open?(page: PageSide): PageEdits

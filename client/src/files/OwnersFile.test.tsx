@@ -10,10 +10,10 @@ import { renderInApp } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
 import { Hosts } from '../plugins/frames.ts'
 import { HostsContext } from '../plugins/ViewHost.tsx'
-import { FilePane } from './FilePane.tsx'
+import { FilePane, loadOwners } from './FilePane.tsx'
 import { viewsOfFiles } from './views.ts'
 
-beforeAll(async () => void (await import('./OwnersFile.tsx')))
+beforeAll(() => loadOwners())
 beforeEach(() => vi.stubGlobal('fetch', async () => new Response('hello')))
 afterEach(() => {
   cleanup()
@@ -110,7 +110,7 @@ describe('a file its opener’s page shows', () => {
     expect(r.container.querySelector('pre')).toBeNull()
     expect(screen.getByText('Probe').className).toBe('by')
     const given = r.hosts.file(3)!
-    expect({ ...given, read: null, open: null, drawn: null }).toEqual({ generation: 1, name: 'plan.probe', line: 4, readOnly: true, read: null, open: null, drawn: null })
+    expect({ ...given, read: null, open: null, drawn: null }).toEqual({ generation: 1, name: 'plan.probe', line: 4, readOnly: true, revision: 'r', read: null, open: null, drawn: null })
     const never = new AbortController().signal
     expect(await given.read('text', never)).toEqual({ text: 'hello', at: expect.any(Number) as number })
     expect(new Uint8Array(((await given.read('bytes', never)) as { bytes: ArrayBuffer }).bytes)).toHaveLength(5)

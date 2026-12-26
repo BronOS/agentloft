@@ -829,3 +829,62 @@ it('a file made again has its line ends and its mark', () => {
   expect(whole('a\nb', { utf8: true, lineEnds: 'crlf', bom: true })).toBe('\ufeffa\r\nb')
   expect(whole('a\nb', undefined)).toBe('a\nb')
 })
+
+const reads = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.method === 'files.read').length
+
+describe('a text read ahead of its page', () => {
+  it('is the one the page gets, read once', async () => {
+    const w = world()
+    w.docs.ahead(w.files()[3]!)
+    w.docs.ahead(w.files()[3]!)
+    await run()
+    expect(reads(w)).toBe(1)
+    expect((await w.page()).text()).toBe('one')
+    expect(reads(w)).toBe(1)
+    // The page is there: nothing would ask for another.
+    w.docs.ahead(w.files()[3]!)
+    expect(reads(w)).toBe(1)
+  })
+
+  it('is dropped when the file changes, the connection drops, the pane moves on, or no page comes', async () => {
+    const undo: ((w: ReturnType<typeof world>) => unknown)[] = [
+      (w) => (w.write('a.md', 'two'), w.told('a.md')),
+      (w) => (w.connect(false), w.write('a.md', 'two'), w.connect(true)),
+      (w) => (w.write('a.md', 'two'), w.setFiles({ 3: pane(3, 'a.md', { generation: 2 }) })),
+      async (w) => (w.write('a.md', 'two'), await run(20_000)),
+    ]
+    for (const by of undo) {
+      const w = world()
+      w.docs.ahead(w.files()[3]!)
+      await run()
+      await by(w)
+      expect((await w.page()).text(), String(by)).toBe('two')
+    }
+  })
+})
+
+it('a browser whose storage is slow holds no text back; a draft found late is offered then', async () => {
+  let there = nothing
+  const w = world({ claims: () => new Promise((r) => (there = r)) })
+  w.left.set('a.md', draft())
+  const opened = w.page()
+  await run(500)
+  const p = await opened
+  expect(p.text()).toBe('one')
+  there()
+  await run()
+  expect(p.text()).toBe('typed then')
+  expect(w.view()?.conflict?.draft).toBeTruthy()
+
+  // Typed meanwhile: the draft waits for the next window.
+  const x = world({ claims: () => new Promise((r) => (there = r)) })
+  x.left.set('a.md', draft())
+  const second = x.page()
+  await run(500)
+  const q = await second
+  q.type('mine')
+  there()
+  await run(SAVE_AFTER)
+  expect(x.on()).toBe('mine')
+  expect(x.left.get('a.md')?.text).toBe('typed then')
+})

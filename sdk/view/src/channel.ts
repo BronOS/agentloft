@@ -310,6 +310,9 @@ export function createView(env: Env): View {
         if (typeof m['line'] === 'number') side.line(m['line'])
         return
       }
+      case 'bytes':
+        side.bytesChanged()
+        return
       case 'change': {
         if (typeof m['text'] === 'string' && typeof m['at'] === 'number') side.change(m['text'], m['at'])
         return

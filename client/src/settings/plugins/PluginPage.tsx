@@ -105,6 +105,7 @@ export function PluginPage({
   const here = env.project
   const on = here ? p.on.includes(here.id) : false
   const others = env.projects.filter((x) => x.id !== here?.id)
+  const onIn = env.projects.filter((x) => p.on.includes(x.id)).length
   const enable = (project: ProjectId, v: boolean) => env.api.enable(p.id, project, v).catch(fail)
   const showGuests = async (v: boolean) => {
     if (!here) return
@@ -165,15 +166,13 @@ export function PluginPage({
       {here ? (
         <Group title="Where it runs">
           {p.newProjects === undefined ? null : (
-            <Row
-              label="Every project"
-              help={p.newProjects ? 'It comes with agentloft and is on in every project, new ones too.' : 'Turned off everywhere: a new project does not get it.'}
-            >
-              {p.newProjects ? (
+            <Row label="Every project" help={everyWords(p.newProjects, onIn, env.projects.length)}>
+              {p.newProjects || p.on.length > 0 ? (
                 <button type="button" onClick={() => void env.api.enable(p.id, null, false).catch(fail)}>
                   Turn off everywhere
                 </button>
-              ) : (
+              ) : null}
+              {p.newProjects && onIn === env.projects.length ? null : (
                 <button type="button" onClick={() => void env.api.enable(p.id, null, true).catch(fail)}>
                   Turn on everywhere
                 </button>
@@ -230,6 +229,12 @@ export function PluginPage({
       {node}
     </>
   )
+}
+
+/** Where a plugin that comes with agentloft is on, and whether a project added later gets it. */
+function everyWords(fresh: boolean, on: number, of: number): string {
+  if (fresh) return on === of ? 'It comes with agentloft and is on in every project, new ones too.' : `On in ${on} of ${of} projects. A new project gets it too.`
+  return on === 0 ? 'Turned off everywhere: a new project does not get it.' : `On in ${on} of ${of} projects. A new project does not get it.`
 }
 
 /** The guests row's words. Marked visible but still hidden: guests see a plugin only with the linked plugins it uses

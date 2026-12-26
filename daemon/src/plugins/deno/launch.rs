@@ -126,7 +126,9 @@ impl Pinned {
         };
         let meta = fs::metadata(&path).map_err(|e| unavailable(format!("Deno at {}: {e}", path.display())))?;
         let stamp = (path.clone(), meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH));
-        if self.checked.lock().expect("pin lock").as_ref() == Some(&stamp) {
+        // Held while it is hashed: another backend's start waits for this answer, and does not hash it again.
+        let mut checked = self.checked.lock().expect("pin lock");
+        if checked.as_ref() == Some(&stamp) {
             return Ok(path);
         }
         let want = pinned_sha(pins, &platform()).ok_or_else(|| unavailable("no Deno is pinned for this platform"))?;
@@ -135,7 +137,7 @@ impl Pinned {
             eprintln!("agentloft: Deno at {} is not the pinned build; no plugin host starts", path.display());
             return Err(unavailable("the Deno beside the daemon is not the pinned build: plugins are unavailable"));
         }
-        *self.checked.lock().expect("pin lock") = Some(stamp);
+        *checked = Some(stamp);
         Ok(path)
     }
 }
@@ -368,6 +370,12 @@ impl Launch for DenoLaunch {
             let host = key.project.as_ref().map(|p| p.0.as_str());
             log.lock().expect("log lock").write(self.clock.now(), host, Source::Agentloft, text);
         }
+    }
+
+    /// The hash of the Deno binary (80 MB: seconds in a debug build), and the host library on disk.
+    fn prepare(&self) -> Result<(), WireError> {
+        self.pin.find(self.deno_path.as_deref(), PINS)?;
+        self.runtime().map(|_| ())
     }
 
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError> {

@@ -376,10 +376,15 @@ impl Plugins {
     pub fn project_added(&self, project: &ProjectId) -> Vec<PluginId> {
         let mut on = Vec::new();
         for row in self.installed() {
-            if self.on_in_new_projects(&row) != Some(true) || row.state != RowState::Ok {
+            // Judged and turned on under one lock: a "Turn off everywhere" of that moment is before or after both.
+            let _edit = self.edits.lock().expect("edits");
+            let wanted = self
+                .row(&row.id)
+                .is_some_and(|now| self.on_in_new_projects(&now) == Some(true) && now.state == RowState::Ok);
+            if !wanted {
                 continue;
             }
-            match self.enable(&row.id, Some(project), true) {
+            match self.enable_held(&row.id, Some(project), true) {
                 Ok(changed) if !changed.is_empty() => on.push(row.id),
                 Ok(_) => {}
                 Err(e) => eprintln!("agentloft-daemon: {} in a new project: {}", row.id.0, e.message),
@@ -718,6 +723,11 @@ impl Plugins {
     /// Turns a plugin on or off in a project, or in every live project (`None`). Answers the projects it changed.
     pub fn enable(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
         let _edit = self.edits.lock().expect("edits");
+        self.enable_held(id, project, on)
+    }
+
+    /// [`Plugins::enable`], under the `edits` lock its caller holds.
+    fn enable_held(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
         let mut row = self.installed_row(id)?;
         if row.state == RowState::Revoked && on {
             return Err(refused(format!("its index revoked it: {}", row.revoked_reason.clone().unwrap_or_default())));
@@ -747,8 +757,9 @@ impl Plugins {
                 changed.push(p);
             }
         }
-        // Off everywhere keeps it off in projects added later; on anywhere again, they get it again.
-        let off_for_new = if on { false } else { project.is_none() || row.off_for_new };
+        // Off everywhere keeps it off in projects added later, until it is on everywhere again: one project's switch says
+        // nothing of those.
+        let off_for_new = if project.is_none() { !on } else { row.off_for_new };
         if !changed.is_empty() || off_for_new != row.off_for_new {
             row.off_for_new = off_for_new;
             self.put(row)?;

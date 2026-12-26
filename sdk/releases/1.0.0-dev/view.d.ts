@@ -170,6 +170,11 @@ export interface OpenFile {
      */
     onChange(handler: (text: string) => void): Registration;
     /**
+     * For a page that shows the file from `bytes()`: the file has other bytes on disk than those it was given, or it can be
+     * read again. Read them anew; at most twice a second.
+     */
+    onBytesChange(handler: () => void): Registration;
+    /**
      * The person changed the text: `text` is all of it. The window keeps it and saves it: 1 s after the last edit, when the
      * person leaves the page, and on Ctrl+S or Cmd+S, which never reach your page. Core's bar says how that goes, and asks
      * the person when the file changed on disk meanwhile. Call it on each edit; read `text()` first. The file's line ends

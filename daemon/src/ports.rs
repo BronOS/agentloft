@@ -856,8 +856,10 @@ pub struct NewFile {
     /// Only looked at: it takes the place of the project's preview. Kept all the same when it is an agent's or an
     /// overlay.
     pub preview: bool,
-    /// The agent's terminal that opens it.
+    /// The terminal it is opened from, an agent's or the person's shell.
     pub opened_by: Option<TerminalId>,
+    /// `opened_by` is the person's shell, and they typed it there.
+    pub typed: bool,
     pub by: Opener,
 }
 
