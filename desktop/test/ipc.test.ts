@@ -178,6 +178,9 @@ test('network settings to approve are taken whole: what they replace and what th
 test('quit and the client’s settings carry whether a click is behind them', () => {
   assert.deepEqual(argsOf('quit', [false]), [false])
   assert.equal(argsOf('quit', []), null)
+  assert.deepEqual(argsOf('textSaved', [true]), [true])
+  assert.equal(argsOf('textSaved', []), null)
+  assert.equal(argsOf('textSaved', ['yes']), null)
   assert.deepEqual(argsOf('setClientSettings', [{ theme: 'x' }, true]), [{ theme: 'x' }, true])
   assert.equal(argsOf('setClientSettings', [{ theme: 'x' }]), null)
 })

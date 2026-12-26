@@ -7,3 +7,6 @@ export type Activation = Pick<Navigator, 'userActivation'>
 export function gesture(nav: Activation | undefined = globalThis.navigator): boolean {
   return nav?.userActivation?.isActive ?? false
 }
+
+/** The longest an act activates a window, in ms (5 s in Chromium, WebKit and Firefox). */
+export const ACTIVE_MS = 5000

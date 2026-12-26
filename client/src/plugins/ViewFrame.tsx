@@ -7,6 +7,7 @@ import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { ACTIVE_MS } from './gesture.ts'
 import type { PageEdits, PageFile } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
@@ -156,10 +157,20 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     // One chord each time the focus enters the frame: it counts again only once the focus went elsewhere in this
     // window (a forwarded chord mostly moves it there itself).
     let spent = false
+    /** Since when the page has the keys, as far as this window has seen; null while it has not. */
+    let keys: number | null = null
     const onFocusIn = (e: FocusEvent) => {
       if (e.target !== el) spent = false
+      keys = e.target === el ? Date.now() : null
     }
     document.addEventListener('focusin', onFocusIn, true)
+    /** Whether an act that activates the window now was surely made in the page: the click or key that opened the file, or
+     * that gave the page the keys, activates it too, for a while. */
+    const actedInPage = () => {
+      if (document.activeElement !== el) keys = null
+      else keys ??= Date.now()
+      return keys !== null && Date.now() - keys > ACTIVE_MS
+    }
     /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
     const asks = new Map<number, AbortController>()
     /** The page's reads of its file under way, by their ids. */
@@ -233,10 +244,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'edited':
             edits?.edited(m.text, m.at)
             return
-          case 'save':
-            // Asked by the person only if they just acted here: a page does not accept a draft for them.
-            edits?.save(m.asked && gesture)
+          case 'save': {
+            const inPage = actedInPage()
+            // Asked by the person only if they just acted. Accepting a draft takes an act made in the page itself.
+            const asked = m.asked && gesture
+            edits?.save(asked, asked && inPage)
             return
+          }
           case 'flushed':
             flushes.get(m.id)?.()
             flushes.delete(m.id)
@@ -297,6 +311,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
                 ch.send({ t: 'flush', id: flushId })
               }),
           }) ?? null
+        // Nothing done before the page was there was done in it.
+        keys = null
+        actedInPage()
         setReady(true)
       },
     })

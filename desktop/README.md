@@ -14,7 +14,8 @@ quit, and the first run.
   on its origin. On macOS a project window hides the system's title bar and keeps its window buttons, inset in the
   page's title row (`frameOf`): that row drags the window, and the page leaves the buttons room except in full screen
   (the bridge's `fullScreen`). The first run, and every window on Linux, keep the system's frame. `confirm.ts` and `quit.ts` are the system dialogs; `menu.ts` the macOS menu (none on Linux);
-  `leaving.ts` asks a page to save what is typed in it before its window goes, for 2 s at most;
+  `leaving.ts` asks a page to save what is typed in it before its window goes, for 2 s at most, and then the person,
+  when the page has the only copy of a text;
   `pages.ts` decides what a page of the Browser (a `<webview>`, ADR 0042) may be and do;
   `first-run.ts` what a launch does when nothing answers; `environment.ts` what reaches a service or a daemon the app
   starts.

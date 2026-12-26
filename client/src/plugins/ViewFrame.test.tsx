@@ -4,6 +4,7 @@ import type { Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
 import { LOAD_MS, MAX_READS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
+import { ACTIVE_MS } from './gesture.ts'
 import type { FileAnswer, PageFile, PageSide } from './pageFile.ts'
 
 afterEach(cleanup)
@@ -433,7 +434,7 @@ describe('a view frame', () => {
       name,
       readOnly: false,
       read: async () => ({ text: 'hi', at: 7 }),
-      open: () => ({ edited: (text, at) => void heard.push(`${name} ${text} ${at}`), save: (asked) => void heard.push(`${name} save ${asked}`), end: () => void heard.push(`${name} end`) }),
+      open: () => ({ edited: (text, at) => void heard.push(`${name} ${text} ${at}`), save: (asked, sure) => void heard.push(`${name} save ${asked}${sure ? ' surely' : ''}`), end: () => void heard.push(`${name} end`) }),
       drawn: () => {},
     })
     const person = { isActive: false, hasBeenActive: true }
@@ -461,6 +462,47 @@ describe('a view frame', () => {
     await vi.waitFor(() => expect(heard.at(-1)).toBe('a.md last 7'))
     expect(v.calls).not.toContain('dirty')
     port.close()
+  })
+
+  it('the act that opened a file is none in its page: a draft is accepted only by one made after the page had the keys', async () => {
+    const heard: string[] = []
+    const file: PageFile = {
+      generation: 1,
+      name: 'a.md',
+      readOnly: false,
+      read: async () => ({ text: 'hi', at: 1 }),
+      open: () => ({ edited: () => {}, save: (asked, sure) => void heard.push(`${asked} ${sure}`), end: () => {} }),
+      drawn: () => {},
+    }
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    try {
+      // The Enter that opened the file still activates the window, and gave the page the keys.
+      const v = await mount({ file, activation: { userActivation: { isActive: true, hasBeenActive: true } } as unknown as Pick<Navigator, 'userActivation'> })
+      const port = await handshake(v.iframe()!)
+      const asks = async (says: string) => {
+        port.postMessage({ t: 'save', asked: true })
+        await vi.waitFor(() => expect(heard.splice(0)).toEqual([says]))
+      }
+      v.iframe()!.focus()
+      await asks('true false')
+      now += ACTIVE_MS
+      await asks('true false')
+      now += 1
+      await asks('true true')
+      // The keys went elsewhere, and came back by a click there.
+      elsewhere.focus()
+      v.iframe()!.focus()
+      await asks('true false')
+      now += ACTIVE_MS + 1
+      await asks('true true')
+      port.close()
+    } finally {
+      clock.mockRestore()
+      elsewhere.remove()
+    }
   })
 
   it('a_page_is_asked_for_what_is_typed_in_it_and_never_waited_for_once_it_is_gone', async () => {

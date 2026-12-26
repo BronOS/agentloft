@@ -256,5 +256,23 @@ test('a site in the Browser of a window elsewhere may redirect, though never int
   }
   assert.equal(refused('https://www.site.example/'), false)
   assert.equal(refused('https://example.com/p/p1'), true)
-  assert.ok(on.has('will-prevent-unload'), 'its page does not keep the window open')
+})
+
+test('only a page of this computer’s daemon has a say in whether its window goes', () => {
+  for (const [remote, held] of [['https://example.com', []], [undefined, ['hold']]] as const) {
+    const on: [string, (e: unknown) => void][] = []
+    const did: string[] = []
+    guard(
+      { on: (n: string, f: (e: unknown) => void) => void on.push([n, f]), setWindowOpenHandler: () => {} } as never,
+      { kind: 'project', project: null, port: 7433, ...(remote ? { remote } : {}) },
+      () => false,
+      () => void did.push('hold'),
+    )
+    const all = on.filter(([n]) => n === 'will-prevent-unload')
+    assert.equal(all.length, 1, 'one listener: a second one cannot take back what the first let go')
+    let goes = false
+    all[0]![1]({ preventDefault: () => (goes = true) })
+    assert.deepEqual(did, held)
+    assert.equal(goes, remote !== undefined)
+  }
 })

@@ -19,7 +19,8 @@ export interface PageSide {
 /** What a page does to its file's text, for as long as it lives. */
 export interface PageEdits {
   edited(text: string, at: number): void
-  save(asked: boolean): void
+  /** `asked`: the person just acted in the window; `sure`: they did so in the page itself. */
+  save(asked: boolean, sure: boolean): void
   /** The page goes. What it sent before may still come. */
   end(): void
 }

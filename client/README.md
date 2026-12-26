@@ -17,8 +17,9 @@ at compile time, so a client always matches its daemon.
 - `src/files/` is a project's open file: `FilePane.tsx` the pane, `FileBar.tsx` core's bar over it, `bytes.ts` the reading
   (a token once, asked for anew when the file changed on the way), `PlainText.tsx` the text until a plugin's view shows
   it, `news.ts` the "new" mark on tabs an agent opened out of sight. What a person types is the window's, not the page's:
-  `documents.ts` keeps it per file, saves it (`saving.ts`) and finds conflicts, `drafts.ts` keeps what is not saved in
-  IndexedDB, `Unsaved.tsx` and `Compare.tsx` show the choice. All of it is a chunk of its own; `held.ts` is its door for
+  `documents.ts` keeps it per file and saves it (`saving.ts`), by the rules of `typed.ts` (what is known of a text and of
+  its file, and when there is a conflict; `documents.property.test.ts` tries them in random orders, `FILES_RUNS` and
+  `FILES_SEED` say how many and from which), `drafts.ts` keeps what is not saved in IndexedDB, `Unsaved.tsx` and `Compare.tsx` show the choice. All of it is a chunk of its own; `held.ts` is its door for
   the main one.
 - `src/main/` is the main window. A panel shows up to three things at once, each from its icon on the panel's strip (ADR
   0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's

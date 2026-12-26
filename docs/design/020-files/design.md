@@ -124,7 +124,9 @@ more than six are hidden. So the page hands its text over right after each edit 
 the revision it was read at, per file. A page that comes back gets it again. The window saves 1 s after the last edit,
 on leaving and on Cmd+S. What is not saved yet, or waits in a conflict, is also kept as a draft in the window's own
 storage (IndexedDB), since a browser does not let a closing window wait: the next window that opens the file offers it.
-In the app, main first gives each window up to 2 s to save, at close, quit and restart.
+In the app, main first gives each window up to 2 s to save, at close, quit and restart. A page that then still has the
+only copy of a text (no room for the draft either) says so, and main asks the person before the window goes, also for a
+window on another computer's daemon.
 
 **The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes
 into a temporary file beside it, and the two change places in one step of the system; what came out is compared once

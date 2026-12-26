@@ -1,6 +1,7 @@
 // Before a window goes, its page saves what the person typed in it (docs/design/020-files §5). Only a page that said it
 // keeps such text is asked, so every other window closes at once, and no page holds one for longer than two seconds: what
-// it could not save by then it has kept as a draft in its own storage.
+// it could not save by then it has kept as a draft in its own storage, and where it could not do that either the person is
+// asked before the only copy goes.
 
 import { EVENTS } from './ipc.ts'
 import { within } from './quit.ts'
@@ -17,17 +18,22 @@ export interface Page {
 
 export function leaving(ms = SAVE_MS) {
   const keeps = new Map<number, Page>()
-  const asked = new Map<number, { saved: () => void; done: Promise<void> }>()
+  const asked = new Map<number, { saved: (only: boolean) => void; done: Promise<boolean> }>()
 
-  /** Null for a page with nothing to save; else done once it has saved, or at the deadline. Asked twice, it is asked once. */
-  function ask(id: number): Promise<void> | null {
+  /** Null for a page with nothing to save; else done once it has saved, or at the deadline: whether it says that it has the
+   * only copy of a text. Asked twice, it is asked once. */
+  function ask(id: number): Promise<boolean> | null {
     const under = asked.get(id)
     if (under) return under.done
     const page = keeps.get(id)
     if (!page || page.isDestroyed()) return null
-    let saved!: () => void
-    const answer = new Promise<void>((r) => (saved = r))
-    const done = within(answer, ms).then(() => void asked.delete(id))
+    let saved!: (only: boolean) => void
+    let has = false
+    const answer = new Promise<boolean>((r) => (saved = r)).then((only) => (has = only))
+    const done = within(answer, ms).then(() => {
+      asked.delete(id)
+      return has
+    })
     asked.set(id, { saved, done })
     page.send(EVENTS.leaving)
     return done
@@ -36,20 +42,36 @@ export function leaving(ms = SAVE_MS) {
   return {
     /** The page keeps typed text, or may. */
     keeps: (page: Page) => void keeps.set(page.id, page),
-    /** It has saved, or kept, all it has. */
-    saved: (id: number) => asked.get(id)?.saved(),
+    /** The pages that said so. */
+    pages: () => [...keeps.keys()],
+    /** It has saved, or kept, all it could; `only`: something is nowhere else. */
+    saved: (id: number, only: boolean) => asked.get(id)?.saved(only),
     /** Its document is gone: another page is in the window, or none. */
     gone(id: number) {
       keeps.delete(id)
-      asked.get(id)?.saved()
+      asked.get(id)?.saved(false)
     },
     ask,
     all: async () => void (await Promise.all([...keeps.keys()].map(ask))),
   }
 }
 
-/** The system dialog for a page that has the only copy of a text (`beforeunload`): the window is closing, or goes
- * elsewhere. The first button keeps it. */
+/** Asks these pages to save, then the person about each that has the only copy of a text, one after another. Null: they go
+ * back to one, and none goes; else the pages whose text they give up. */
+export async function mayGo(pages: readonly number[], ask: (id: number) => Promise<boolean> | null, lose: (id: number) => Promise<boolean>): Promise<number[] | null> {
+  const only = await Promise.all(pages.map((id) => ask(id) ?? false))
+  const lost: number[] = []
+  for (const [n, id] of pages.entries()) {
+    if (!only[n]) continue
+    // One question at a time.
+    if (!(await lose(id))) return null
+    lost.push(id)
+  }
+  return lost
+}
+
+/** The system dialog for a page that has the only copy of a text: the window is closing, or goes elsewhere. The first
+ * button keeps it. */
 export const LOSE_TEXT = {
   type: 'warning' as const,
   message: 'Lose the text that is not saved?',
@@ -59,8 +81,8 @@ export const LOSE_TEXT = {
   cancelId: 0,
 }
 
-/** Electron's `will-prevent-unload`: the page stays unless the person says to lose the text. `stays`: whatever was
- * ending, a window or the app, does not go on. */
+/** Electron's `will-prevent-unload`, for what nobody was asked about before (a reload, a page that did not answer): the
+ * page stays unless the person says to lose the text. `stays`: whatever was ending, a window or the app, does not go on. */
 export function holding(event: { preventDefault(): void }, ask: () => number, stays: () => void): void {
   if (ask() === 1) event.preventDefault()
   else stays()

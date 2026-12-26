@@ -143,9 +143,12 @@ export function permitted(permission: string, requestingUrl: string, daemonOrigi
   return daemonOrigin !== null && webOrigin(requestingUrl) === daemonOrigin
 }
 
+/** Electron's `will-prevent-unload`: the page wants to stay, and goes all the same once this is prevented. */
+export type Unload = { preventDefault(): void }
+
 /** Keeps a window's page where it belongs: navigation, redirects and frames elsewhere and new windows are all refused,
- * and so is every webview that is not a page of the Browser (`mayAttach`). */
-export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind, attach: (params: Record<string, string>) => boolean = () => false): void {
+ * and so is every webview that is not a page of the Browser (`mayAttach`). `hold`: this computer's page wants to stay. */
+export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: WindowKind, attach: (params: Record<string, string>) => boolean = () => false, hold: (e: Unload) => void = () => {}): void {
   wc.on('will-navigate', (e, url) => {
     if (!mayShow(url, o)) e.preventDefault()
   })
@@ -155,9 +158,9 @@ export function guard(wc: Pick<WebContents, 'on' | 'setWindowOpenHandler'>, o: W
   }
   wc.on('will-frame-navigate', stay)
   wc.on('will-redirect', stay)
-  // Another computer's page has no say in whether its window closes.
-  if (o.kind === 'project' && o.remote)
-    wc.on('will-prevent-unload', (e) => e.preventDefault())
+  // Another computer's page has no say in whether its window closes, and shows no dialog that holds up the app. When it
+  // keeps typed text, main has asked it, and then the person (`leaving.ts`).
+  wc.on('will-prevent-unload', (e) => (o.kind === 'project' && o.remote ? e.preventDefault() : hold(e)))
   wc.on('will-attach-webview', (e, prefs, params) => {
     if (o.kind !== 'project' || o.remote || !attach(params)) return e.preventDefault()
     lockGuest(prefs)
@@ -291,8 +294,9 @@ export function frameOf(o: WindowKind, platform: NodeJS.Platform): Partial<Brows
 }
 
 /** The one way a window is made. `preload` is the bridge for its kind; `args`, extra switches it reads from its
- * `process.argv`; `attach`, whether the window's page may have this webview; `made`, told before the first load. */
-export function makeWindow(o: WindowKind, preload: string, args: string[] = [], attach?: (page: string, params: Record<string, string>) => boolean, made?: (w: BrowserWindow) => void): BrowserWindow {
+ * `process.argv`; `attach`, whether the window's page may have this webview; `made`, told before the first load; `hold`,
+ * its page wants to stay. */
+export function makeWindow(o: WindowKind, preload: string, args: string[] = [], attach?: (page: string, params: Record<string, string>) => boolean, made?: (w: BrowserWindow) => void, hold?: (e: Unload) => void): BrowserWindow {
   // The first run shows its whole page at once (docs/ux/screens/desktop.html), each of its steps; it is a short form, so
   // it may not be made smaller than that.
   const first = o.kind === 'firstRun'
@@ -313,7 +317,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
       ...(o.kind === 'project' && o.remote ? { partition: partition(o.remote), disableDialogs: true } : {}),
     },
   })
-  guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false)
+  guard(w.webContents, o, (params) => attach?.(w.webContents.getURL(), params) ?? false, hold)
   w.webContents.on('did-attach-webview', (_e, guest) => {
     watchPresses(guest, () => w.getContentBounds(), Date.now, w.webContents)
     passSwitchKey(guest, (what) => {

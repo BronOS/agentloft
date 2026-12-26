@@ -5,7 +5,8 @@
 //
 // One text goes to the disk at a time, over the version the last one made. The disk is never written on a guess: when an
 // answer is missing, or says that the file is another, the file is read and what is there decides. A text of somebody
-// else's under the typed one is a conflict, and nothing is saved until the person chose.
+// else's under the typed one is a conflict, and nothing is saved until the person chose. What each thing that happens
+// means for the text is in typed.ts; here is what it takes to find out, and to tell the pages, the drafts and the person.
 
 import type { FileInfo, FilesReadResult, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { appWindow } from '@agentloft/sdk/bridge.ts'
@@ -18,6 +19,10 @@ import { openDrafts, type Draft, type Drafts } from './drafts.ts'
 import { held } from './held.ts'
 import { parts } from './names.ts'
 import { saveText } from './saving.ts'
+import {
+  found, fresh, giveUp, keep, landed, lost, missing, offered, refused, same, take, typed, unsaved,
+  type Conflict, type Typed, type Version,
+} from './typed.ts'
 import { within } from './within.ts'
 
 /** The wait between the last edit and its save. */
@@ -35,23 +40,7 @@ const TRIES = 4
 /** How long what a page still sends counts for nothing, once the person closed its pane. */
 const SHUT = 5000
 
-/** The file as it was on disk once. `text` is null for one that is not text. */
-export interface Version {
-  revision: string
-  text: string | null
-  is: FilesReadResult
-}
-
-/** Two texts, and the person has to say which: theirs, or what is on disk ('gone': no file). */
-export interface Conflict {
-  disk: Version | 'gone'
-  /** The name of a file beside it that holds a second text of somebody's. */
-  other: string | null
-  /** The person's text comes from an earlier window, from this time (ms since the epoch). */
-  draft: number | null
-  /** It was typed over a text that was gone by then: the disk may say anything, only a choice ends this. */
-  unseen?: boolean
-}
+export type { Conflict, Version }
 
 /** A file's text as its pane says it. A new object for each change. */
 export interface DocView {
@@ -59,7 +48,7 @@ export interface DocView {
   text: string
   /** What it was typed over. */
   base: Version
-  /** Not on the disk yet. */
+  /** Not on the disk yet, or nobody knows. */
   unsaved: boolean
   conflict: Conflict | null
   /** Why the last save did not go through. */
@@ -74,10 +63,7 @@ export interface DocView {
 }
 
 const nothing = () => {}
-
-/** Line ends apart: the daemon keeps the file's own. */
-const plain = (s: string) => (s.includes('\r') ? s.replace(/\r\n?/g, '\n') : s)
-export const same = (a: string | null, b: string | null) => a !== null && b !== null && (a === b || plain(a) === plain(b))
+const plain = (s: string) => s.replace(/\r\n?/g, '\n')
 
 /** A text as a file made anew has it: the daemon has no older one to take the line ends and the mark from. */
 export function whole(text: string, was: FilesReadResult['text']): string {
@@ -95,38 +81,40 @@ interface Link {
   shut: number
 }
 
-interface Doc {
+interface Doc extends Typed {
   readonly project: ProjectId
   readonly path: string
-  base: Version
-  text: string
   /** The number of the text the pages show: a new one each time it is replaced by another than theirs. */
   at: number
-  conflict: Conflict | null
   failed: string | null
   said: DocView['said']
   asking: boolean
   /** The page that typed last. */
   by: Link | null
   asked: boolean
-  /** Texts that were sent and never answered: found on the disk, they are the person's own. */
-  sent: string[]
-  /** The file is gone, and the person wants it back. */
-  anew: boolean
-  /** Its text is on its way to the disk. */
-  saving: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** Jobs on the disk, one after another. */
   jobs: Promise<unknown>
-  draft: 'none' | 'kept' | 'failed'
-  /** The text the draft has. */
-  stored: string | null
+  /** How many of them are not done. */
+  waiting: number
+  /** An earlier window's text, as long as nobody typed on in it. */
+  offered: Draft | null
+  /** What the draft has; null while there is none. */
+  stored: Kept | null
+  /** The storage did not take the last one. */
+  full: boolean
+  /** The draft is being written, or taken away. */
+  drafting: Promise<void> | null
   /** The person has heard that no pane can be opened for it. */
   told: boolean
-  /** The draft that is written next; null while none waits. */
-  drafting: Promise<void> | null
   view: DocView | null
 }
+
+/** How a save goes on: the file is known, so with what is left to save; not for now; or in a moment, for the connection
+ * dropped or the pane moved on, and the window hears of that. */
+type Next = 'go' | 'stop' | 'wait'
+
+type Kept = Pick<Draft, 'text' | 'revision'>
 
 export interface DocumentsDeps {
   drafts?: Drafts
@@ -191,7 +179,7 @@ export class Documents {
       unsaved: unsaved(doc),
       conflict: doc.conflict,
       failed: doc.failed,
-      loose: unsaved(doc) && doc.draft === 'failed',
+      loose: unsaved(doc) && doc.full,
       asking: doc.asking,
       said: doc.said,
       asked: doc.asked,
@@ -202,8 +190,9 @@ export class Documents {
   own = (save: number | undefined): boolean => save !== undefined && this.#mine.has(save)
 
   /** Saves now. `asked`: by the person's key, not because they left. In a conflict only their choice saves; a draft over
-   * the version it was typed over is none to them, so their key is enough. */
-  save(f: Pick<FileInfo, 'project' | 'path'>, asked = true): void {
+   * the version it was typed over is none to them, so their key is enough, unless the window cannot tell that it was
+   * theirs (`sure`). */
+  save(f: Pick<FileInfo, 'project' | 'path'>, asked = true, sure = asked): void {
     const doc = this.#docs.get(keyOf(f))
     if (!doc) return
     if (asked) {
@@ -211,7 +200,7 @@ export class Documents {
       this.#changed(doc)
     }
     const c = doc.conflict
-    if (asked && c?.draft && c.disk !== 'gone' && c.disk.revision === doc.base.revision) void this.keepMine(f, c.disk)
+    if (sure && c?.draft && c.disk !== 'gone' && c.disk.revision === doc.base.revision) void this.keepMine(f, c.disk)
     else void this.#saveNow(doc)
   }
 
@@ -220,16 +209,14 @@ export class Documents {
   async keepMine(f: Pick<FileInfo, 'project' | 'path'>, shown: Version | 'gone'): Promise<boolean> {
     const doc = this.#docs.get(keyOf(f))
     if (!doc?.conflict) return false
-    if (shown === 'gone') doc.anew = true
-    else doc.base = shown
-    doc.conflict = null
+    keep(doc, shown)
+    doc.offered = null
     doc.failed = null
-    doc.sent = []
     this.#changed(doc)
     await this.#saveNow(doc)
-    // The same text is on the disk already.
-    if (!unsaved(doc) && !doc.conflict) this.#settled(doc)
-    return !unsaved(doc) && !doc.conflict
+    // The same text was on the disk already.
+    if (!unsaved(doc)) this.#settled(doc)
+    return !unsaved(doc)
   }
 
   /** The person gives their text up for the one on disk. */
@@ -237,13 +224,11 @@ export class Documents {
     const doc = this.#docs.get(keyOf(f))
     const disk = doc?.conflict?.disk
     if (!doc || !disk || disk === 'gone') return
-    doc.conflict = null
     doc.failed = null
-    doc.sent = []
     doc.said = null
-    // One that is not text any more: the pane shows what it is, and a page reads it anew.
-    this.#replace(doc, { ...disk, text: disk.text ?? '' })
-    void this.#undraft(doc)
+    this.#replace(doc, () => take(doc, disk))
+    // A text sent before may have got there since.
+    if (unsaved(doc)) void this.#saveNow(doc)
   }
 
   /** The person closes the pane without saving, or goes back to it. */
@@ -253,15 +238,8 @@ export class Documents {
     doc.asking = false
     if (!close) return this.#changed(doc)
     this.#shut(doc)
-    doc.anew = false
-    doc.sent = []
-    clearTimeout(doc.timer)
-    const disk = doc.conflict?.disk
-    doc.conflict = null
-    doc.failed = null
     // The page has the file's own text again: should the pane stay after all, nothing in it looks kept that is not.
-    this.#replace(doc, disk && disk !== 'gone' ? disk : doc.base)
-    void this.#undraft(doc)
+    this.#forget(doc)
   }
 
   /** The file is not there: whether an earlier window left a text for it, which the pane then offers. */
@@ -289,7 +267,7 @@ export class Documents {
         // It has been given no such text: nothing it could have typed over.
         if (doc && writes && at <= doc.at) this.#edited(doc, link, text, at)
       },
-      save: (asked) => writes && this.save(f, asked),
+      save: (asked, sure) => writes && this.save(f, asked, sure),
       end: () => {
         link.ended = true
         setTimeout(() => {
@@ -308,7 +286,7 @@ export class Documents {
   async text(f: Pick<FileInfo, 'id' | 'generation' | 'project' | 'path'>, writes: boolean, signal: AbortSignal, read: (is: FilesReadResult) => void): Promise<FileAnswer | FileRead> {
     const kept = () => {
       const doc = this.#docs.get(keyOf(f))
-      if (!doc || !(doc.conflict || doc.saving || doc.sent.length || unsaved(doc))) return null
+      if (!doc || !unsaved(doc)) return null
       read(doc.base.is)
       return { text: doc.text, at: doc.at }
     }
@@ -324,11 +302,11 @@ export class Documents {
     if (this.#docs.get(keyOf(f))?.base !== base) return this.text(f, writes, signal, read)
     const v: Version = { revision: got.is.revision, text: got.text, is: got.is }
     const doc = this.#docs.get(keyOf(f)) ?? this.#made(f, v)
-    this.#replace(doc, v)
+    this.#replace(doc, () => take(doc, v))
     if (writes && !got.is.readOnly) {
       const d = await this.#drafts.claim(f.project, f.path)
       // Typed in meanwhile, or let go: the next one that opens the file offers it.
-      if (d && (unsaved(doc) || doc.conflict || this.#docs.get(keyOf(f)) !== doc)) await this.#drafts.leave(d)
+      if (d && (unsaved(doc) || this.#docs.get(keyOf(f)) !== doc)) await this.#drafts.leave(d)
       else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(f.project, f.path)
       else if (d) this.#offer(doc, d, doc.base)
     }
@@ -347,9 +325,8 @@ export class Documents {
       await this.#handOver(keyOf(f))
       const doc = this.#docs.get(keyOf(f))
       if (!doc) return true
-      const open = () => doc.conflict !== null || unsaved(doc)
-      if (open() && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
-      if (!open()) {
+      if (unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
+      if (!unsaved(doc)) {
         this.#shut(doc)
         return true
       }
@@ -367,7 +344,7 @@ export class Documents {
         // A draft that could not be written is tried once more: there may be room by now.
         const draft = async () => {
           await doc.drafting
-          if (doc.draft !== 'failed') return
+          if (!this.#only(doc)) return
           this.#keepDraft(doc)
           await doc.drafting
         }
@@ -378,49 +355,54 @@ export class Documents {
 
   /** Whether closing the window now would lose something typed. */
   loose(): boolean {
-    return [...this.#docs.values()].some((d) => unsaved(d) && (d.draft !== 'kept' || d.stored !== d.text))
+    return [...this.#docs.values()].some((d) => this.#only(d))
   }
 
   // ---- inside ------------------------------------------------------------------------------------------------------
 
+  /** This window has the only copy of its text, for all it knows. */
+  #only(doc: Doc): boolean {
+    return unsaved(doc) && doc.stored?.text !== doc.text
+  }
+
   #made(f: Pick<FileInfo, 'project' | 'path'>, base: Version): Doc {
     const doc: Doc = {
+      ...fresh(base),
       project: f.project,
       path: f.path,
-      base,
-      text: base.text ?? '',
       at: ++this.#at,
-      conflict: null,
       failed: null,
       said: null,
       asking: false,
       asked: false,
       by: null,
-      sent: [],
-      anew: false,
-      saving: false,
       timer: undefined,
       jobs: Promise.resolve(),
-      draft: 'none',
+      waiting: 0,
+      offered: null,
       stored: null,
-      told: false,
+      full: false,
       drafting: null,
+      told: false,
       view: null,
     }
     this.#docs.set(keyOf(f), doc)
     return doc
   }
 
-  /** Something the panes say has changed. */
+  /** Something of it has changed: the panes say so, and its draft follows. */
   #changed(doc?: Doc): void {
-    if (doc) doc.view = null
-    else for (const d of this.#docs.values()) d.view = null
+    if (doc) {
+      doc.view = null
+      this.#keepDraft(doc)
+    } else for (const d of this.#docs.values()) d.view = null
     for (const l of this.#listeners) l()
   }
 
-  /** One that no page shows, with nothing of the person's in it, is read anew when it is opened again. */
+  /** One that no page shows, with nothing of the person's in it, is read anew when it is opened again. Not while something
+   * is under way for it: that must not reach the pages of the one that takes its place. */
   #letGo(doc: Doc): void {
-    if (unsaved(doc) || doc.conflict || doc.saving || doc.sent.length || this.#links.has(keyOf(doc)) || this.#docs.get(keyOf(doc)) !== doc) return
+    if (unsaved(doc) || doc.waiting || doc.drafting || this.#links.has(keyOf(doc)) || this.#docs.get(keyOf(doc)) !== doc) return
     clearTimeout(doc.timer)
     this.#docs.delete(keyOf(doc))
   }
@@ -438,15 +420,13 @@ export class Documents {
     return link !== null && link.shut > 0 && Date.now() - link.shut < SHUT
   }
 
-  /** What a page sent once the person had closed its pane: the file does not open again for it. */
+  /** Nothing of the person's is kept: they closed the pane without saving, or a page typed once they had closed it. The
+   * file does not open again for it. */
   #forget(doc: Doc): void {
     clearTimeout(doc.timer)
-    doc.conflict = null
     doc.failed = null
-    doc.sent = []
-    doc.anew = false
-    this.#replace(doc, doc.base)
-    void this.#undraft(doc)
+    doc.offered = null
+    this.#replace(doc, () => giveUp(doc))
   }
 
   /** The pages show the text the document has now. */
@@ -454,27 +434,25 @@ export class Documents {
     for (const l of this.#linksOf(doc)) if (l !== but) l.page.change(doc.text, doc.at)
   }
 
-  /** Nothing of the person's is in the way: the document is this version. */
-  #replace(doc: Doc, v: Version): void {
-    const another = !same(v.text, doc.text)
-    doc.base = v
-    doc.text = v.text ?? ''
-    if (another) {
+  /** What the person has becomes another text than their pages'. */
+  #replace<T>(doc: Doc, by: () => T): T {
+    const { text } = doc
+    const what = by()
+    if (!same(text, doc.text)) {
       doc.at = ++this.#at
       doc.by = null
       this.#push(doc)
     }
     this.#changed(doc)
+    return what
   }
 
   /** A text an earlier window left: the person says whether it goes to the disk. */
   #offer(doc: Doc, d: Draft, disk: Conflict['disk']): void {
-    if (disk !== 'gone' && disk.revision !== d.revision) doc.base = { ...disk, revision: d.revision }
-    doc.text = d.text
+    offered(doc, d, disk)
     doc.at = ++this.#at
-    doc.conflict = { disk, other: null, draft: d.time }
-    doc.draft = 'kept'
-    doc.stored = d.text
+    doc.offered = d
+    doc.stored = { text: d.text, revision: d.revision }
     this.#push(doc)
     this.#changed(doc)
   }
@@ -483,26 +461,28 @@ export class Documents {
     // A page on its way out, and the one that took its place was typed in since: the later text stands.
     if (link.ended && doc.by !== null && doc.by.n > link.n) return
     if (this.#closed(link) && (link.ended || !this.#pane(doc))) return
-    const older = at !== doc.at
+    const crossed = at !== doc.at
     const first = !unsaved(doc)
     doc.by = link
-    doc.text = text
     doc.said = null
     doc.asked = false
-    if (older) {
-      // Typed over a text the page did not have any more by the time it was handed over: what took its place is on the
-      // disk, and the person has not seen it.
-      if (!doc.conflict && unsaved(doc)) doc.conflict = { disk: doc.base, other: null, draft: null, unseen: true }
+    typed(doc, text, crossed)
+    if (crossed && doc.offered && doc.conflict) {
+      // It was not typed in the text an earlier window left, which the next window offers again.
+      void this.#drafts.leave(doc.offered)
+      doc.conflict = { ...doc.conflict, draft: null }
+    }
+    doc.offered = null
+    if (crossed) {
       doc.at = ++this.#at
       this.#push(doc)
     } else this.#push(doc, link)
-    this.#changed(doc)
-    if (!unsaved(doc) && !doc.conflict && !doc.saving) {
+    if (!unsaved(doc)) {
       clearTimeout(doc.timer)
       doc.failed = null
-      return void this.#undraft(doc)
+      return this.#changed(doc)
     }
-    this.#keepDraft(doc)
+    this.#changed(doc)
     if (first) {
       // Typing makes a preview a tab that stays. When another window was faster, #panes opens the file again.
       const f = this.#pane(doc)
@@ -522,51 +502,41 @@ export class Documents {
     doc.drafting ??= (async () => {
       // The text as it is when its turn comes.
       await Promise.resolve()
-      let had = null as { text: string; revision: string } | null
+      let tried: Kept | null = null
       for (;;) {
         const { text, base } = doc
-        if ((!unsaved(doc) && !doc.conflict) || this.#docs.get(keyOf(doc)) !== doc) {
-          // Saved while it was written, or the person closed it without: nobody else takes it away then.
-          if (doc.draft === 'none') break
-          had = null
-          await this.#undraft(doc)
+        if (!unsaved(doc)) {
+          if (!doc.stored && !doc.full && !tried) break
+          tried = doc.stored = null
+          doc.full = false
+          await this.#drafts.remove(doc.project, doc.path)
           continue
         }
-        // Typed over a text the person never saw: no version, so the next window never calls the file unchanged.
-        const revision = doc.conflict?.unseen ? '' : base.revision
-        if (had?.text === text && had.revision === revision) break
-        had = { text, revision }
+        const { revision } = base
+        const is = (k: Kept | null) => k?.text === text && k.revision === revision
+        if (is(doc.stored) || is(tried)) break
+        tried = { text, revision }
         const of = base.is.text
         const kept = await this.#drafts.put({ project: doc.project, path: doc.path, text, revision, lineEnds: of?.lineEnds ?? 'lf', bom: of?.bom ?? false, time: Date.now() })
-        const was = doc.draft
-        doc.draft = kept ? 'kept' : 'failed'
-        if (kept) doc.stored = text
-        if (was !== doc.draft) this.#changed(doc)
+        if (kept) doc.stored = tried
+        if (doc.full === !kept) continue
+        doc.full = !kept
+        this.#changed(doc)
       }
       doc.drafting = null
+      this.#letGo(doc)
     })()
-  }
-
-  async #undraft(doc: Doc): Promise<void> {
-    if (doc.draft === 'none' && !doc.drafting) return
-    doc.draft = 'none'
-    doc.stored = null
-    await this.#drafts.remove(doc.project, doc.path)
   }
 
   /** The disk has the person's text. */
   #settled(doc: Doc): void {
-    doc.conflict = null
+    doc.offered = null
     doc.failed = null
     doc.asking = false
-    doc.sent = []
-    doc.anew = false
     doc.told = false
     doc.said = 'saved'
     clearTimeout(doc.timer)
     this.#changed(doc)
-    void this.#undraft(doc)
-    this.#letGo(doc)
   }
 
   /** Each page of a file hands over what is typed in it. */
@@ -575,7 +545,11 @@ export class Documents {
   }
 
   #job(doc: Doc, job: () => Promise<void>): Promise<void> {
-    const p = doc.jobs.then(job)
+    doc.waiting++
+    const p = doc.jobs.then(job).finally(() => {
+      doc.waiting--
+      this.#letGo(doc)
+    })
     // A job's own failures are its result; anything else must not stop the next.
     doc.jobs = p.catch(() => {})
     return p
@@ -605,8 +579,9 @@ export class Documents {
     if (!model || (!one && this.#model === model)) return
     this.#model = model
     for (const doc of one ? [one] : this.#docs.values()) {
-      if (unsaved(doc) && this.#closed(doc.by) && !this.#pane(doc)) this.#forget(doc)
-      else if ((unsaved(doc) || doc.conflict) && !doc.saving && this.#session.client && !this.#pane(doc)) void this.#job(doc, async () => void ((unsaved(doc) || doc.conflict) && (await this.#home(doc))))
+      if (!unsaved(doc) || this.#pane(doc)) continue
+      if (this.#closed(doc.by)) this.#forget(doc)
+      else if (doc.flying === null && this.#session.client) void this.#job(doc, async () => void (unsaved(doc) && (await this.#home(doc))))
     }
   }
 
@@ -648,71 +623,45 @@ export class Documents {
   }
 
   /** Reads the file, and decides by what is there. `other`: the last save found a second text of somebody's. */
-  async #settle(doc: Doc, other: string | null): Promise<void> {
+  async #settle(doc: Doc, other: string | null): Promise<Next> {
     const f = this.#pane(doc)
-    if (!f) return
+    if (!f) return 'wait'
     const { base } = doc
     const got = await this.#read(f, new AbortController().signal)
-    if (this.#docs.get(keyOf(doc)) !== doc) return
+    if (this.#docs.get(keyOf(doc)) !== doc) return 'wait'
     // A page read it meanwhile, or the person chose.
     if (doc.base !== base) return this.#settle(doc, other)
-    const mine = unsaved(doc) || doc.conflict !== null
     switch (got.kind) {
       case 'gone':
         // One the person never changed has nothing to keep: its pane says that it is gone.
-        if (!mine) doc.sent = []
-        if (!mine || doc.anew) return
-        doc.failed = null
-        doc.conflict = { disk: 'gone', other: other ?? doc.conflict?.other ?? null, draft: doc.conflict?.draft ?? null, unseen: doc.conflict?.unseen ?? false }
-        return this.#changed(doc)
+        missing(doc, other)
+        if (doc.conflict) doc.failed = null
+        this.#changed(doc)
+        return 'go'
       case 'text':
       case 'other':
-        return this.#found(doc, { revision: got.is.revision, text: got.kind === 'text' ? got.text : null, is: got.is }, other)
+        this.#found(doc, { revision: got.is.revision, text: got.kind === 'text' ? got.text : null, is: got.is }, other)
+        return 'go'
       case 'restless':
       case 'failed':
-        if (!mine) return
+        if (!unsaved(doc)) return 'stop'
         doc.failed = got.kind === 'failed' ? refusalWords(got.error) : 'Something writes to the file all the time.'
-        return this.#changed(doc)
+        this.#changed(doc)
+        return 'stop'
       default:
-        // The connection dropped, or the pane moved on: both are heard of, and asked again then.
-        return
+        // Both are heard of, and asked again then.
+        return 'wait'
     }
   }
 
   #found(doc: Doc, v: Version, other: string | null): void {
-    const c = doc.conflict
-    // An earlier text of the person's own, written though its answer was lost: what they have now goes over it.
-    if (!c && other === null && !same(v.text, doc.text) && doc.sent.some((t) => same(v.text, t))) {
-      doc.base = v
-      doc.anew = false
-      return this.#changed(doc)
+    const what = this.#replace(doc, () => found(doc, v, other))
+    if (what === 'saved') this.#settled(doc)
+    else if (what === 'changed') this.#say(doc)
+    else if (what === 'ask') {
+      doc.failed = null
+      this.#changed(doc)
     }
-    if (!unsaved(doc) && !c && other === null) {
-      doc.sent = []
-      if (v.text === null) return
-      const another = !same(v.text, doc.text)
-      this.#replace(doc, v)
-      if (another) this.#say(doc)
-      return
-    }
-    const second = other ?? c?.other ?? null
-    // The person is told of a second text, whatever is under the name now.
-    if (second === null && same(v.text, doc.text)) {
-      doc.base = v
-      return this.#settled(doc)
-    }
-    const nobodys = same(v.text, doc.base.text) || doc.sent.some((t) => same(v.text, t))
-    if (second === null && !c?.draft && !c?.unseen && nobodys) {
-      doc.base = v
-      doc.conflict = null
-      doc.anew = false
-      return this.#changed(doc)
-    }
-    doc.anew = false
-    doc.failed = null
-    doc.conflict = { disk: v, other: second, draft: c?.draft ?? null, unseen: c?.unseen ?? false }
-    this.#changed(doc)
-    this.#keepDraft(doc)
   }
 
   /** "Changed on disk just now", for a while. */
@@ -731,58 +680,62 @@ export class Documents {
   async #save(doc: Doc): Promise<void> {
     const pause = this.#d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
     for (let n = 1; ; n++) {
-      if (this.#docs.get(keyOf(doc)) !== doc || doc.conflict || !(unsaved(doc) || doc.anew) || !this.#session.client) return
+      if (this.#docs.get(keyOf(doc)) !== doc || doc.conflict || !unsaved(doc) || !this.#session.client) return
       const pane = await this.#home(doc)
       // The text may have changed while the pane opened, and a choice may have been asked for.
-      if (!pane || doc.conflict) return
-      const { text, base, anew } = doc
-      doc.saving = true
-      const r = await saveText(pane, anew ? null : base.revision, anew ? whole(text, base.is.text) : text, { call: (m, p) => this.#session.call(m, p), ...(this.#d.fetch ? { fetch: this.#d.fetch } : {}) }, (save) => this.#mine.add(save))
-      doc.saving = false
-      switch (r.kind) {
-        case 'saved':
-          doc.base = { revision: r.revision, text, is: { ...base.is, revision: r.revision, size: r.size } }
-          doc.anew = false
-          doc.failed = null
-          doc.sent = []
-          if (!unsaved(doc)) this.#settled(doc)
-          else {
-            // Typed on meanwhile.
-            this.#changed(doc)
-            this.#keepDraft(doc)
-            this.#soon(doc)
-          }
-          return
-        case 'offline':
-          return this.#changed(doc)
-        case 'failed':
-          doc.failed = r.why
-          return this.#changed(doc)
-        case 'stale':
-        case 'lost':
-          // A refused text was not written: the same one on the disk is somebody else's.
-          if (r.kind === 'lost') doc.sent.push(text)
-          else doc.anew = false
-          await this.#settle(doc, r.kind === 'stale' ? r.other : null)
-          break
-        case 'busy':
-          await pause(Math.min(3000, r.retryMs))
-          break
-        case 'moved':
-          // The model hears of it in a moment.
-          await pause(50)
-      }
-      if (n >= TRIES && !doc.conflict && unsaved(doc)) {
+      if (!pane || doc.conflict || !unsaved(doc)) return
+      // What the last answer would have said, the file does.
+      const next = doc.unsure ? await this.#settle(doc, null) : await this.#send(doc, pane, pause)
+      if (next === 'stop') return
+      if (next === 'wait') await pause(50)
+      if (n >= TRIES && this.#session.client && !doc.conflict && unsaved(doc)) {
         doc.failed = 'agentloft did not take the text.'
         return this.#changed(doc)
       }
     }
   }
+
+  /** Sends the text once. */
+  async #send(doc: Doc, pane: { file: number; generation: number }, pause: (ms: number) => Promise<void>): Promise<Next> {
+    const { text, base, anew } = doc
+    doc.flying = text
+    const r = await saveText(pane, anew ? null : base.revision, anew ? whole(text, base.is.text) : text, { call: (m, p) => this.#session.call(m, p), ...(this.#d.fetch ? { fetch: this.#d.fetch } : {}) }, (save) => this.#mine.add(save))
+    if (r.kind === 'saved') {
+      this.#replace(doc, () => landed(doc, { revision: r.revision, text, is: { ...base.is, revision: r.revision, size: r.size } }))
+      doc.failed = null
+      if (!unsaved(doc)) this.#settled(doc)
+      else {
+        // Typed on meanwhile.
+        this.#changed(doc)
+        this.#soon(doc)
+      }
+      return 'stop'
+    }
+    if (r.kind === 'lost') lost(doc, text)
+    else refused(doc)
+    this.#changed(doc)
+    switch (r.kind) {
+      case 'lost':
+        return this.#settle(doc, null)
+      case 'stale':
+        return this.#settle(doc, r.other)
+      case 'offline':
+        return 'stop'
+      case 'failed':
+        doc.failed = r.why
+        this.#changed(doc)
+        return 'stop'
+      case 'busy':
+        await pause(Math.min(3000, r.retryMs))
+        return 'go'
+      case 'moved':
+        // The model hears of it in a moment.
+        return 'wait'
+    }
+  }
 }
 
 const keyOf = (f: Pick<FileInfo, 'project' | 'path'>) => `${f.project}\n${f.path}`
-/** `anew`: a file that is gone and wanted back is not on the disk, whatever its text. */
-const unsaved = (doc: Doc) => doc.anew || !same(doc.text, doc.base.text)
 
 const all = new WeakMap<Session, Documents>()
 
@@ -797,7 +750,10 @@ export function documentsOf(session: Session): Documents {
   addEventListener('pagehide', () => void docs.leaving())
   // The app waits for the page before a window goes. Then, there as in a browser, the person is asked only when a close
   // would lose a text. An app too old to ask (it has no `onLeaving`) would only keep its window open without a word.
-  appWindow?.onLeaving?.(() => docs.leaving())
+  appWindow?.onLeaving?.(async () => {
+    await docs.leaving()
+    return docs.loose()
+  })
   if (!appWindow || appWindow.onLeaving) {
     addEventListener('beforeunload', (e) => {
       if (docs.loose()) e.preventDefault()

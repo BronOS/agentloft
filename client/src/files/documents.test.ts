@@ -1,12 +1,9 @@
 // What a person typed, on every way out: against a small daemon that keeps files as the real one does (a save names the
 // version it goes over, and is refused over another).
 
-import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
-import type { FileInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Session } from '../session/session.ts'
-import { Documents, SAVE_AFTER, whole, type Version } from './documents.ts'
-import type { Draft, Drafts } from './drafts.ts'
+import { draft, nothing, pane, run, world } from '../../test/files-world.ts'
+import { SAVE_AFTER, whole, type Version } from './documents.ts'
 
 const toasts = vi.hoisted(() => [] as string[])
 vi.mock('../ui/toast.tsx', () => ({ toast: (words: string) => void toasts.push(words) }))
@@ -17,181 +14,6 @@ afterEach(() => {
   vi.restoreAllMocks()
   toasts.length = 0
 })
-
-const refused = (reason: string, message = 'no') => new ProtocolError('refused', message, undefined, undefined, reason)
-const nothing = () => {}
-const pane = (id: number, path: string, over: Partial<FileInfo> = {}): FileInfo => ({ id, project: 'p1', path, opener: { kind: 'plugin', plugin: 'dev.x', opener: 'e' }, preview: false, generation: 1, ...over })
-const error = (reason: string, message = 'no') => new Response(JSON.stringify({ error: { code: 'refused', reason, message } }), { status: 409 })
-const run = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
-const draft = (over: Partial<Draft> = {}): Draft => ({ project: 'p1', path: 'a.md', text: 'typed then', revision: 'v1', lineEnds: 'lf', bom: false, time: 5, ...over })
-
-/** The disk, the panes and one window on them. */
-function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefined } = {}) {
-  const disk = new Map<string, { text: string; rev: number }>()
-  let rev = 0
-  const write = (path: string, text: string) => void disk.set(path, { text, rev: ++rev })
-  write('a.md', 'one')
-  write('b.md', 'other')
-  let files: Record<number, FileInfo> = {}
-  files[3] = pane(3, 'a.md')
-  const tokens = new Map<string, () => Response | Promise<Response>>()
-  const events = new Set<(e: { file: number; generation: number; save?: number }) => void>()
-  const modelHeard = new Set<() => void>()
-  const clientHeard = new Set<(c: unknown) => void>()
-  let model: { files: typeof files; projects: { id: string }[] } = { files, projects: [{ id: 'p1' }] }
-  const setFiles = (next: typeof files) => {
-    files = next
-    model = { ...model, files }
-    for (const l of modelHeard) l()
-  }
-  const calls: { method: string; params: Record<string, unknown> }[] = []
-  /** Every text that reached the disk through a save. */
-  const saved: string[] = []
-  let saves = 0
-  let sending = 0
-  let most = 0
-  const s = {
-    /** What happens to the next answers of a PUT, in order. */
-    next: [] as ('lost before' | 'lost after' | 'kept' | 'full' | (() => Promise<void>))[],
-  }
-  const stub = () => ({ connection: 1, on: (_: string, l: (e: { file: number; generation: number }) => void) => (events.add(l), () => void events.delete(l)) })
-  let client: unknown = stub()
-  const told = (path: string, save?: number) => {
-    const f = Object.values(files).find((x) => x.path === path)
-    if (f) for (const l of events) l({ file: f.id, generation: f.generation, ...(save === undefined ? {} : { save }) })
-  }
-  const at = (p: Record<string, unknown>) => {
-    const f = files[p.file as number]
-    if (!f) throw new ProtocolError('badParams', 'no such file')
-    if (f.generation !== p.generation) throw refused('changed')
-    return f
-  }
-  const answer = (method: string, p: Record<string, unknown>): unknown => {
-    switch (method) {
-      case 'files.read': {
-        const is = disk.get(at(p).path)
-        if (!is) throw refused('notFound')
-        const token = `r${tokens.size}`
-        tokens.set(token, () => new Response(is.text))
-        const length = new TextEncoder().encode(is.text).length
-        return { size: length, revision: `v${is.rev}`, text: { utf8: true, lineEnds: 'lf', bom: false }, ...(p.form ? { bytes: { token, length, cut: false } } : {}) }
-      }
-      case 'files.save': {
-        const { path } = at(p)
-        const token = `w${tokens.size}`
-        const save = ++saves
-        tokens.set(token, async () => {
-          const text = bodies.get(token)!
-          const how = s.next.shift()
-          if (typeof how === 'function') await how()
-          if (how === 'lost before') throw new TypeError('cut off')
-          if (how === 'full') return error('noSpace')
-          const is = disk.get(path)
-          if ((is ? `v${is.rev}` : undefined) !== p.revision) return error('stale')
-          if (how === 'kept') {
-            write(path, text)
-            return error('kept', 'somebody wrote at the same moment: the other text is beside it, as .al-kept-a.md')
-          }
-          write(path, text)
-          saved.push(text)
-          told(path, save)
-          if (how === 'lost after') throw new TypeError('cut off')
-          return Response.json({ revision: `v${rev}`, size: text.length })
-        })
-        return { token, max: 5 << 20, save }
-      }
-      case 'files.keep':
-        setFiles({ ...files, [p.file as number]: { ...at(p), preview: false } })
-        return {}
-      case 'files.open': {
-        if (!disk.has(p.path as string)) throw refused('notFound', 'there is no such file')
-        const f = pane(9, p.path as string)
-        setFiles({ ...files, 9: f })
-        return { file: f }
-      }
-    }
-    return {}
-  }
-  const bodies = new Map<string, string>()
-  const session = {
-    get client() {
-      return client
-    },
-    call: async (method: string, params: Record<string, unknown>) => {
-      calls.push({ method, params })
-      await Promise.resolve()
-      if (!client) throw new ConnectionClosed()
-      return answer(method, params)
-    },
-    onClient: (l: (c: unknown) => void) => (clientHeard.add(l), () => void clientHeard.delete(l)),
-    subscribe: (l: () => void) => (modelHeard.add(l), () => void modelHeard.delete(l)),
-    getView: () => ({ status: { kind: 'live' }, model, updated: false }),
-  } as unknown as Session
-  const kept = new Map<string, Draft>()
-  /** What windows that are gone left. */
-  const left = new Map<string, Draft>()
-  const drafts: Drafts = {
-    put: async (d) => {
-      await o.slow?.()
-      return !o.full && (kept.set(d.path, d), true)
-    },
-    remove: async (_, path) => void kept.delete(path),
-    claim: async (_, path) => {
-      const d = left.get(path) ?? null
-      left.delete(path)
-      if (d) kept.set(path, d)
-      return d
-    },
-    leave: async (d) => void left.set(d.path, d),
-  }
-  const fetch = (async (url: string, init?: RequestInit) => {
-    const token = url.slice(3)
-    if (init?.method !== 'PUT') return tokens.get(token)!()
-    bodies.set(token, new TextDecoder().decode(init.body as Uint8Array))
-    most = Math.max(most, ++sending)
-    try {
-      return await tokens.get(token)!()
-    } finally {
-      sending--
-    }
-  }) as typeof globalThis.fetch
-  const docs = new Documents(session, { drafts, fetch, pause: async () => {} })
-  const A = { project: 'p1', path: 'a.md' }
-  /** A page on a file, as ViewFrame gives it. */
-  const page = async (path = 'a.md', writes = true) => {
-    const f = Object.values(files).find((x) => x.path === path)!
-    const shown: { text: string; at: number }[] = []
-    let late: (() => void) | null = null
-    const edits = docs.open(f, writes, { change: (text, n) => void shown.push({ text, at: n }), flush: async () => void (late?.(), (late = null)) })
-    const got = await docs.text(f, writes, new AbortController().signal, nothing)
-    if (!('text' in got) || 'kind' in got) throw new Error(`no text: ${JSON.stringify(got)}`)
-    shown.push({ text: got.text as string, at: got.at! })
-    return {
-      edits,
-      shown,
-      text: () => shown.at(-1)!.text,
-      type: (text: string) => edits.edited(text, shown.at(-1)!.at),
-      /** Typed, and handed over only when the page is asked. */
-      late: (text: string) => void (late = () => edits.edited(text, shown.at(-1)!.at)),
-    }
-  }
-  return {
-    s, docs, session, fetch, A, page, calls, saved, kept, left, write, told, setFiles,
-    noProject: () => {
-      model = { ...model, projects: [] }
-      for (const l of modelHeard) l()
-    },
-    files: () => files,
-    on: (path = 'a.md') => disk.get(path)?.text,
-    gone: (path = 'a.md') => void disk.delete(path),
-    view: () => docs.view(A),
-    most: () => most,
-    connect: (yes: boolean) => {
-      client = yes ? stub() : null
-      for (const l of clientHeard) l(client)
-    },
-  }
-}
 
 const version = (v: Version | 'gone' | undefined) => (v === undefined || v === 'gone' ? v : v.text)
 
@@ -226,7 +48,7 @@ describe('saving', () => {
     expect(w.view()).toMatchObject({ unsaved: false, said: 'saved', conflict: null })
     expect(w.kept.size).toBe(0)
     p.type('one 123')
-    p.edits.save(false)
+    p.edits.save(false, false)
     await run()
     expect(w.on()).toBe('one 123')
   })
@@ -237,11 +59,11 @@ describe('saving', () => {
     let go = nothing
     w.s.next.push(() => new Promise((r) => (go = r)))
     p.type('a')
-    p.edits.save(true)
+    p.edits.save(true, true)
     await run()
     for (const t of ['ab', 'abc']) {
       p.type(t)
-      p.edits.save(true)
+      p.edits.save(true, true)
     }
     await run()
     expect(w.calls.filter((c) => c.method === 'files.save')).toHaveLength(1)
@@ -296,7 +118,7 @@ describe('saving', () => {
     const w = world()
     const p = await w.page('a.md', false)
     p.type('mine')
-    p.edits.save(true)
+    p.edits.save(true, true)
     await run(SAVE_AFTER * 2)
     expect(w.view()).toMatchObject({ text: 'one', unsaved: false })
     expect(w.calls.some((c) => c.method === 'files.save')).toBe(false)
@@ -336,8 +158,8 @@ describe('a file changed on disk', () => {
   it('is a conflict when something was: typing and leaving save nothing over it', async () => {
     const { w, p } = await conflict()
     p.type('mine too')
-    p.edits.save(false)
-    p.edits.save(true)
+    p.edits.save(false, false)
+    p.edits.save(true, true)
     await w.docs.leaving()
     await run(SAVE_AFTER * 2)
     expect(w.on()).toBe('theirs')
@@ -565,12 +387,28 @@ describe('typed over a text that was gone by then', () => {
     next.left.set('a.md', d)
     const p = await next.page()
     expect(next.view()!.base.revision).not.toBe((next.view()!.conflict!.disk as Version).revision)
-    p.edits.save(true)
+    p.edits.save(true, true)
     await run(SAVE_AFTER)
     expect(next.on()).toBe('theirs')
     expect(w.on()).toBe('theirs')
   })
 })
+
+/** `mine` was sent and is on the disk, its answer never came, and the person has undone it since. */
+async function undone(o: Parameters<typeof world>[0] = {}) {
+  const w = world(o)
+  const p = await w.page()
+  w.s.next.push(async () => {
+    w.connect(false)
+    w.write('a.md', 'mine', false)
+    throw new TypeError('cut off')
+  })
+  p.type('mine')
+  await run(SAVE_AFTER)
+  p.type('one')
+  await run()
+  return { w, p }
+}
 
 describe('what was typed and then undone', () => {
   it('is not taken back when the answer to the save before the undo is lost', async () => {
@@ -587,6 +425,65 @@ describe('what was typed and then undone', () => {
     expect(w.on()).toBe('one')
     expect(p.text()).toBe('one')
     expect(w.view()).toMatchObject({ text: 'one', unsaved: false, conflict: null })
+  })
+
+  it('is not saved while an earlier text may be on the disk: closing asks, and the next window offers it', async () => {
+    const { w } = await undone()
+    expect(w.view()).toMatchObject({ text: 'one', unsaved: true })
+    expect(w.kept.get('a.md')?.text).toBe('one')
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run(6000)
+    expect(await may).toBe(false)
+    w.another()
+    w.connect(true)
+    const next = await w.page()
+    expect(next.text()).toBe('one')
+    expect(version(w.view()?.conflict?.disk)).toBe('mine')
+  })
+
+  it('is loose without storage, and goes to the disk once there is a connection', async () => {
+    const { w } = await undone({ full: true })
+    expect(w.docs.loose()).toBe(true)
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(w.on()).toBe('one')
+    expect(w.view()).toMatchObject({ unsaved: false, conflict: null })
+    expect(w.docs.loose()).toBe(false)
+  })
+
+  it('counts as not saved while the text before it is on its way', async () => {
+    const w = world({ full: true })
+    const p = await w.page()
+    let go = nothing
+    w.s.next.push(() => new Promise((r) => (go = r)))
+    p.type('mine')
+    await run(SAVE_AFTER)
+    p.type('one')
+    await run()
+    expect(w.docs.loose()).toBe(true)
+    go()
+    await run(SAVE_AFTER * 2)
+    expect(w.on()).toBe('one')
+    expect(w.docs.loose()).toBe(false)
+  })
+
+  it('has a draft once it is known that the disk has the text before it', async () => {
+    const { w } = await undone()
+    w.s.next.push('full', 'full')
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(w.view()).toMatchObject({ text: 'one', unsaved: true, failed: 'The disk is full.' })
+    expect(w.kept.get('a.md')?.text).toBe('one')
+    expect(w.docs.loose()).toBe(false)
+  })
+
+  it('gives way to what somebody else wrote after it, for nothing of the person’s is left', async () => {
+    const { w, p } = await undone()
+    w.write('a.md', 'theirs')
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(p.text()).toBe('theirs')
+    expect(w.view()).toMatchObject({ unsaved: false, conflict: null })
   })
 })
 
@@ -614,6 +511,68 @@ describe('a file that is gone and wanted back', () => {
     await run()
     expect(w.on()).toBe('one')
     expect(w.view()).toMatchObject({ unsaved: false, said: 'saved' })
+  })
+
+  it('nor when its folder is gone too: it says so, and makes it once the folder is there', async () => {
+    const w = world()
+    const p = await w.page()
+    w.connect(false)
+    p.type('mine')
+    w.gone()
+    w.folder(false)
+    w.connect(true)
+    await run(SAVE_AFTER * 3)
+    p.type('one')
+    await run()
+    const made = w.docs.keepMine(w.A, 'gone')
+    await run()
+    expect(await made).toBe(false)
+    expect(w.view()).toMatchObject({ unsaved: true, failed: 'The folder it was in is gone too.' })
+    expect(w.kept.get('a.md')?.text).toBe('one')
+    // Chosen once, it is not asked again.
+    w.connect(false)
+    w.connect(true)
+    await run()
+    expect(w.view()?.conflict).toBe(null)
+    w.folder(true)
+    w.docs.save(w.A)
+    await run()
+    expect(w.on()).toBe('one')
+    expect(w.view()).toMatchObject({ unsaved: false, said: 'saved' })
+  })
+
+  it('goes over no text that is there again, seen or not', async () => {
+    for (const how of ['seen', 'crossed', 'draft'] as const) {
+      const w = world()
+      if (how === 'seen') {
+        w.write('a.md', 'theirs')
+        const p = await w.page()
+        w.s.next.push('full')
+        p.type('mine')
+      } else if (how === 'crossed') {
+        const p = await w.page()
+        const before = p.shown.at(-1)!.at
+        w.write('a.md', 'theirs')
+        w.told('a.md')
+        await run()
+        p.edits.edited('mine', before)
+      } else {
+        w.write('a.md', 'theirs')
+        w.left.set('a.md', draft({ text: 'mine' }))
+        await w.page()
+      }
+      await run(SAVE_AFTER)
+      w.gone()
+      w.told('a.md')
+      await run()
+      expect(w.view()?.conflict?.disk, how).toBe('gone')
+      w.write('a.md', 'theirs')
+      const kept = w.docs.keepMine(w.A, 'gone')
+      await run()
+      expect(await kept, how).toBe(false)
+      expect(w.on(), how).toBe('theirs')
+      expect(version(w.view()?.conflict?.disk), how).toBe('theirs')
+    }
   })
 })
 
@@ -652,6 +611,49 @@ describe('closing', () => {
     p.type('mine')
     await run(SAVE_AFTER)
     expect(w.on()).toBe('mine')
+  })
+
+  it('without saving, while its text is on its way, opens nothing again once that is written', async () => {
+    const w = world()
+    const p = await w.page()
+    let go = nothing
+    w.s.next.push(() => new Promise((r) => (go = r)))
+    p.type('mine')
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run(6000)
+    expect(await may).toBe(false)
+    w.docs.answer(w.A, true)
+    w.setFiles({})
+    p.edits.end()
+    go()
+    await run(SAVE_AFTER * 3)
+    expect(w.calls.some((c) => c.method === 'files.open')).toBe(false)
+    expect(w.kept.size).toBe(0)
+  })
+
+  it('without saving, and opened again: what lands of the text given up never gets between the new page and its window', async () => {
+    const w = world()
+    const p = await w.page()
+    let go = nothing
+    w.s.next.push(() => new Promise((r) => (go = r)))
+    p.type('mine')
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run(6000)
+    expect(await may).toBe(false)
+    w.docs.answer(w.A, true)
+    p.edits.end()
+    w.setFiles({})
+    await run(SAVE_AFTER * 2)
+    w.setFiles({ 4: pane(4, 'a.md') })
+    const next = await w.page()
+    next.type('later')
+    go()
+    await run()
+    expect(next.text()).toBe('one')
+    next.type('later still')
+    await run(SAVE_AFTER * 3)
+    expect(w.view()?.text).toBe('later still')
+    expect(w.on()).toBe('later still')
   })
 })
 
@@ -745,12 +747,12 @@ describe('a draft an earlier window left', () => {
     const p = await w.page()
     expect(p.text()).toBe('typed then')
     expect(w.view()?.conflict).toMatchObject({ draft: 5 })
-    p.edits.save(false)
+    p.edits.save(false, false)
     await w.docs.leaving()
     await run(SAVE_AFTER * 2)
     expect(w.on()).toBe('one')
     // The save key accepts it: the file is as it was then.
-    p.edits.save(true)
+    p.edits.save(true, true)
     await run()
     expect(w.on()).toBe('typed then')
     expect(w.kept.size).toBe(0)
@@ -761,7 +763,7 @@ describe('a draft an earlier window left', () => {
     w.write('a.md', 'changed since')
     w.left.set('a.md', draft())
     const p = await w.page()
-    p.edits.save(true)
+    p.edits.save(true, true)
     await run(SAVE_AFTER)
     expect(w.on()).toBe('changed since')
     expect(version(w.view()?.conflict?.disk)).toBe('changed since')
@@ -774,6 +776,44 @@ describe('a draft an earlier window left', () => {
     await run()
     expect(w.view()?.conflict).toBe(null)
     expect(w.kept.size + w.left.size).toBe(0)
+  })
+
+  it('is offered again by the next window when what was typed here had crossed it', async () => {
+    const w = world()
+    const p = await w.page()
+    const before = p.shown.at(-1)!.at
+    p.edits.end()
+    w.left.set('a.md', draft())
+    const next = await w.page()
+    expect(next.text()).toBe('typed then')
+    p.edits.edited('mine', before)
+    await run(SAVE_AFTER)
+    expect(w.view()).toMatchObject({ text: 'mine', conflict: { draft: null } })
+    expect(w.left.get('a.md')?.text).toBe('typed then')
+    expect(w.on()).toBe('one')
+  })
+
+  it('is not saved by a look at the disk, which has what it was typed over', async () => {
+    const w = world()
+    w.left.set('a.md', draft())
+    await w.page()
+    w.told('a.md')
+    await run(SAVE_AFTER * 2)
+    w.connect(false)
+    w.connect(true)
+    await run(SAVE_AFTER * 2)
+    expect(w.on()).toBe('one')
+    expect(w.view()?.conflict).toMatchObject({ draft: 5 })
+  })
+
+  it('is not accepted by a save key that may not have been pressed in the page', async () => {
+    const w = world()
+    w.left.set('a.md', draft())
+    const p = await w.page()
+    p.edits.save(true, false)
+    await run(SAVE_AFTER)
+    expect(w.on()).toBe('one')
+    expect(w.view()?.conflict).toMatchObject({ draft: 5 })
   })
 
   it('is offered for a file that is gone', async () => {

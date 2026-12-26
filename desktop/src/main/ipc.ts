@@ -151,7 +151,6 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'clientSettings':
     case 'daemons':
     case 'savesText':
-    case 'textSaved':
     case 'reconnecting':
     case 'reconnect':
     case 'cancelConnect':
@@ -171,6 +170,9 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return args.length === 3 && projectId(args[0]) && typeof args[1] === 'boolean' && (args[2] === null || terminalId(args[2]))
         ? [args[0], args[1], args[2]]
         : null
+    // Whether the page still has the only copy of a text.
+    case 'textSaved':
+    // Whether the person's click or key is behind it.
     case 'quit':
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
     case 'openWindow':

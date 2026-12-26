@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { holding, leaving, LOSE_TEXT, portMover } from '../src/main/leaving.ts'
+import { holding, leaving, LOSE_TEXT, mayGo, portMover } from '../src/main/leaving.ts'
 import { untilHeard } from '../src/preload/tell.ts'
 
 const page = (id: number) => {
@@ -19,13 +19,13 @@ test('only a page that keeps typed text holds its window, until it has saved', a
   assert.deepEqual(p.sent, ['agentloft:leaving'], 'asked once')
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(done, false)
-  l.saved(2)
-  l.saved(1)
+  l.saved(2, true)
+  l.saved(1, false)
   await first
   // Asked anew the next time.
   void l.ask(1)
   assert.equal(p.sent.length, 2)
-  l.saved(1)
+  l.saved(1, false)
 })
 
 test('a page that never answers holds it no longer than the deadline; one that is gone, not at all', async () => {
@@ -35,7 +35,7 @@ test('a page that never answers holds it no longer than the deadline; one that i
   dead.dead = true
   assert.equal(l.ask(3), null)
   const all = l.all()
-  l.saved(2)
+  l.saved(2, false)
   await all
   assert.deepEqual([hung.sent.length, other.sent.length, dead.sent.length], [1, 1, 0])
   const slow = leaving(60_000)
@@ -44,6 +44,34 @@ test('a page that never answers holds it no longer than the deadline; one that i
   slow.gone(1)
   await asked
   assert.equal(slow.ask(1), null)
+})
+
+test('the person is asked of each page that has the only copy of a text, and going back to one keeps them all', async () => {
+  for (const [says, goes, asked] of [
+    [{ 1: true, 3: true }, [1, 3], [1, 3]],
+    [{ 1: false, 3: true }, null, [1]],
+    [{ 1: true, 3: false }, null, [1, 3]],
+  ] as const) {
+    const l = leaving(1000)
+    for (const id of [1, 2, 3]) l.keeps(page(id))
+    const questions: number[] = []
+    // Page 4 keeps no text.
+    const all = mayGo([...l.pages(), 4], l.ask, async (id) => (questions.push(id), says[id as 1 | 3]))
+    l.saved(1, true)
+    l.saved(2, false)
+    l.saved(3, true)
+    assert.deepEqual(await all, goes)
+    assert.deepEqual(questions, asked)
+  }
+})
+
+test('a page that does not answer, or is gone, claims no text: its own question is left to it', async () => {
+  const l = leaving(10)
+  l.keeps(page(1))
+  l.keeps(page(2))
+  const all = mayGo(l.pages(), l.ask, async () => assert.fail('nobody is asked'))
+  l.gone(2)
+  assert.deepEqual(await all, [])
 })
 
 test('a page with the only copy of a text keeps its window unless the person says to lose it', () => {

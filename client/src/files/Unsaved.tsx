@@ -61,7 +61,8 @@ export function FileNotice({ f, doc, docs, live, compare, close }: { f: FileInfo
     if (doc.unsaved && doc.failed) {
       return say('error', 'Your text is not saved', [doc.failed, loose ?? 'It is kept here.'], [
         { label: 'Try again', primary: true, onClick: then(() => docs.save(f)) },
-        { label: 'Compare', onClick: compare },
+        // One made anew goes over nothing.
+        ...(doc.base.text === null ? [] : [{ label: 'Compare', onClick: compare }]),
       ])
     }
     return loose && !live ? say('warn', 'agentloft is not answering, and your text is not saved', [loose], []) : null

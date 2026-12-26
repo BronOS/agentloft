@@ -42,8 +42,9 @@ const WHY: Record<string, string> = {
 /** Why a file cannot be changed, in words; null for a reason this window does not know. */
 export const whyNot = (reason: string | undefined): string | null => (reason !== undefined && Object.hasOwn(WHY, reason) ? WHY[reason]! : null)
 
-/** What a refusal means for the text. `wrote`: the text had been sent. */
-function refusal(e: { code: string; reason?: string | undefined; message: string; retryMs?: number | undefined }, words: string): Saving {
+/** What a refusal means for the text. `anew`: it was to make the file again, so what is not there is its folder. */
+function refusal(e: { code: string; reason?: string | undefined; message: string; retryMs?: number | undefined }, words: string, anew: boolean): Saving {
+  if (anew && (e.reason === 'notFound' || e.reason === 'notDir')) return { kind: 'failed', why: 'The folder it was in is gone too.' }
   switch (e.reason) {
     case 'stale':
     case 'notFound':
@@ -77,7 +78,7 @@ export async function saveText(pane: { file: number; generation: number }, revis
     if (e instanceof ConnectionClosed) return { kind: 'offline' }
     // The daemon has no such pane.
     if (e instanceof ProtocolError && e.code === 'badParams') return { kind: 'moved' }
-    return e instanceof ProtocolError ? refusal(e, refusalWords(e)) : { kind: 'failed', why: refusalWords(e) }
+    return e instanceof ProtocolError ? refusal(e, refusalWords(e), revision === null) : { kind: 'failed', why: refusalWords(e) }
   }
   const put = d.fetch ?? ((...a: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...a))
   try {
@@ -88,7 +89,7 @@ export async function saveText(pane: { file: number; generation: number }, revis
     }
     if (answer.status === 204) return { kind: 'lost' }
     const { error } = (await answer.json()) as { error: WireError }
-    return refusal(error, `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}.`)
+    return refusal(error, `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}.`, revision === null)
   } catch {
     // No answer, or one without a word: the address is in no error.
     return { kind: 'lost' }
