@@ -2,7 +2,8 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveClient, Session } from '../session/session.ts'
-import { focusTerminal, inputPieces, INPUT_MAX, oneKey, openedHere, PATIENCE_MS, TerminalView, viewportHint } from './TerminalView.tsx'
+import { focus as keysAt } from './focus.ts'
+import { focusNow, focusTerminal, inputPieces, INPUT_MAX, oneKey, openedHere, PATIENCE_MS, TerminalView, viewportHint } from './TerminalView.tsx'
 import { fakeClient } from './visible.test.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 
@@ -588,6 +589,27 @@ describe('TerminalView', () => {
     rerender(tab({ terminal: 4, title: 'zsh' }))
     await act(async () => {})
     await frame()
+    expect(keys.focus).toBe(before + 1)
+  })
+
+  it('once a dialog closed, the terminal with the keys has the focus at once; a field that has it keeps it', async () => {
+    focusTerminal(3)
+    view(tab({ terminal: 3 }))
+    await act(async () => {})
+    await frame()
+    const before = keys.focus
+    focusNow()
+    expect(keys.focus).toBe(before + 1)
+    const field = document.body.appendChild(document.createElement('input'))
+    field.focus()
+    focusNow()
+    field.remove()
+    expect(keys.focus).toBe(before + 1)
+    // Nobody has the keys, or a terminal that is not shown.
+    keysAt.off()
+    focusNow()
+    focusTerminal(9)
+    focusNow()
     expect(keys.focus).toBe(before + 1)
   })
 })

@@ -110,6 +110,55 @@ test('the quick terminal: opened, hidden, marked, shown, and Ctrl+D closes it', 
   await expect(tabText(page)).toContainText('tab-42')
 })
 
+// The page's next frame is held back, as on a busy computer: what is typed in it has a terminal all the same.
+test('what is typed at once after the last overlay goes reaches the tab, once and in order', async ({ page }) => {
+  const frames = (held: boolean) =>
+    page.evaluate((hold) => {
+      const w = window as Window & { heldFrames?: { real: typeof requestAnimationFrame; waiting: FrameRequestCallback[] } }
+      if (hold) {
+        w.heldFrames = { real: w.requestAnimationFrame, waiting: [] }
+        w.requestAnimationFrame = (f) => w.heldFrames!.waiting.push(f)
+      } else {
+        const { real, waiting } = w.heldFrames!
+        w.requestAnimationFrame = real
+        for (const f of waiting) real.call(w, f)
+      }
+    }, held)
+  const quick = overlay(page, 'Quick terminal')
+  const goes = { hidden: () => page.keyboard.press(KEY), ended: () => page.keyboard.press('Control+KeyD') }
+  await page.keyboard.press(KEY)
+  await expect(quick).toBeVisible()
+  await type(page, 'echo up-$((6*7))')
+  await expect(textOf(quick)).toContainText('up-42')
+  await page.keyboard.press(KEY)
+  await expect(quick).toBeHidden()
+  for (const how of ['hidden', 'ended'] as const) {
+    // Shown by its mark, which is gone while the overlay shows: the browser has nothing to give the focus back to.
+    await mark(page).click()
+    await expect(quick).toBeVisible()
+    await frames(true)
+    await goes[how]()
+    await expect(quick).toBeHidden()
+    await type(page, `echo ${how}-$((6*7))`)
+    await frames(false)
+    await expect(tabText(page)).toContainText(`${how}-42`)
+  }
+
+  // Closed from elsewhere, the keys are nobody's until a click: not the tab's either.
+  await page.keyboard.press(KEY)
+  await expect(quick).toBeVisible()
+  await expect.poll(async () => (await layoutOf(owner, project)).layout.overlays.length).toBe(1)
+  await frames(true)
+  await owner.call('overlay.close', { terminal: (await layoutOf(owner, project)).layout.overlays[0]!.terminal })
+  await expect(quick).toBeHidden()
+  await type(page, 'echo nobody')
+  await frames(false)
+  await page.getByRole('tabpanel').locator('.xterm').click()
+  await type(page, 'echo after-$((6*7))')
+  await expect(tabText(page)).toContainText('after-42')
+  await expect(tabText(page)).not.toContainText('nobody')
+})
+
 test('two overlays: only the top one shows, and ✕ brings back the one under it', async ({ page }) => {
   await page.keyboard.press(KEY)
   const quick = overlay(page, 'Quick terminal')

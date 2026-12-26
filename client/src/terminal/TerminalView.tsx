@@ -26,6 +26,14 @@ export const viewportHint = { cols: 100, rows: 30 }
  * that shows it takes the browser's focus as soon as it does. */
 export const focusTerminal = (terminal: number): void => focus.take(terminal)
 
+/** What gives each shown terminal's view the browser's focus, if it may have it. */
+const givers = new Map<number, () => void>()
+/** The browser's focus to the terminal with the keys now, not a frame later: for a dialog that just closed, whose opener
+ * may be gone. What is typed in that frame would reach nothing. */
+export const focusNow = (): void => {
+  if (focus.terminal !== null) givers.get(focus.terminal)?.()
+}
+
 /** Keys held for a terminal while it is being attached, at most (UTF-16 units): a paste fits; they go in pieces. */
 const HELD_MAX = 1_048_576
 
@@ -457,18 +465,20 @@ export function TerminalView({
     const c = ctl.current
     // Nothing to give the keys to before the first view is made.
     if (!c || made === 0) return
+    // A field that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
+    const give = () => {
+      const x = c.xterm()
+      const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
+      if (ctl.current === c && x && focus.terminal === terminal && !field) x.focus()
+    }
     // Keys follow `focus`: this pane's view takes the browser's focus when its terminal has them, and gives it up
     // when they move elsewhere or go off.
     const apply = () => {
       const x = c.xterm()
       if (!x) return
       if (active && terminal !== null && focus.terminal === terminal) {
-        // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener. A field
-        // that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
-        requestAnimationFrame(() => {
-          const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
-          if (ctl.current === c && c.xterm() === x && focus.terminal === terminal && !field) x.focus()
-        })
+        // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener.
+        requestAnimationFrame(() => c.xterm() === x && give())
       } else if (host.current?.contains(document.activeElement)) {
         // Not at once: the keys may have moved to the terminal this pane is about to show (a panel's program picked by its
         // key), and a blur now would leave them nowhere until it is drawn.
@@ -479,7 +489,12 @@ export function TerminalView({
       }
     }
     apply()
-    return focus.onChange(apply)
+    if (active && terminal !== null) givers.set(terminal, give)
+    const off = focus.onChange(apply)
+    return () => {
+      off()
+      if (terminal !== null && givers.get(terminal) === give) givers.delete(terminal)
+    }
   }, [terminal, active, made])
 
   useEffect(() => {

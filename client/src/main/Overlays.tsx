@@ -15,6 +15,7 @@ import { useOwn } from '../own.ts'
 import { focus } from '../terminal/focus.ts'
 import {
   dropTypedBefore,
+  focusNow,
   focusTerminal,
   openedHere,
   TerminalView,
@@ -448,7 +449,9 @@ export function Overlays(): ReactNode {
     if (open && !d.open) d.showModal()
     if (!open && d.open) {
       closingHere.current = true
+      // It gives the browser's focus back to what had it when it opened: gone by now (the mark), that is the page itself.
       d.close()
+      focusNow()
     }
     if (!open || stack.top === null) return
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
