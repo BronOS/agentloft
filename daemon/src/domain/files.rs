@@ -79,6 +79,14 @@ fn put(l: &Layout, file: FileId, place: FilePlace, opener: Opener) -> Result<Lay
     .map_err(LayoutError::Refused)
 }
 
+/// Refuses what was meant for the pane at another `generation`: it shows another file now.
+fn still(file: &FileInfo, generation: u32) -> Result<(), DomainError> {
+    match file.generation == generation {
+        true => Ok(()),
+        false => Err(DomainError::Invalid("this pane shows another file now".into())),
+    }
+}
+
 /// `l` with the file on top, when it is an overlay. In a tab or a panel each window shows it itself.
 fn raised(l: &Layout, file: FileId) -> Result<Layout, LayoutError> {
     match layout::place_of(l, file) {
@@ -156,7 +164,8 @@ impl FilePanes for SqlDomains {
             let before = m.layout_now(&project);
             let here = || m.files.values().filter(|f| f.project == project);
             if let Some(open) = here().find(|f| f.path == path) {
-                let after = raised(&before, open.id)?;
+                // An agent never covers what the person has in front.
+                let after = if opened_by.is_none() { raised(&before, open.id)? } else { before };
                 (FileInfo { line: line.or(open.line), preview: open.preview && preview, ..open.clone() }, after)
             } else if let Some(old) = here().find(|f| f.preview && preview) {
                 let generation = old.generation.wrapping_add(1);
@@ -178,11 +187,12 @@ impl FilePanes for SqlDomains {
         Ok(file)
     }
 
-    fn place_file(&self, id: FileId, place: FilePlace, by: Opener) -> Result<(), LayoutError> {
+    fn place_file(&self, id: FileId, generation: u32, place: FilePlace, by: Opener) -> Result<(), LayoutError> {
         let _emit = self.emitting();
         let (file, before) = {
             let m = self.read();
             let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            still(&file, generation)?;
             let before = m.layout_now(&file.project);
             (file, before)
         };
@@ -199,12 +209,10 @@ impl FilePanes for SqlDomains {
         let (mut file, layout) = {
             let m = self.read();
             let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            still(&file, generation)?;
             let layout = m.layout_now(&file.project);
             (file, layout)
         };
-        if file.generation != generation {
-            return Err(DomainError::Invalid("this pane shows another file now".into()));
-        }
         match change {
             FileChange::Keep => file.preview = false,
             FileChange::OpenWith(opener) if opener == file.opener => {}
@@ -217,11 +225,13 @@ impl FilePanes for SqlDomains {
         Ok(file)
     }
 
-    fn close_file(&self, id: FileId) -> Result<(), DomainError> {
+    fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {
         let _emit = self.emitting();
         let (project, before) = {
             let m = self.read();
-            let project = m.files.get(&id).ok_or(DomainError::NotFound)?.project.clone();
+            let file = m.files.get(&id).ok_or(DomainError::NotFound)?;
+            still(file, generation)?;
+            let project = file.project.clone();
             let before = m.layout_now(&project);
             (project, before)
         };

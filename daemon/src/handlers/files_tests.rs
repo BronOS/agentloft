@@ -188,18 +188,22 @@ async fn a_pane_is_kept_placed_and_closed() {
     assert_eq!(why(r.read(&me, &first, Some("text")).await.unwrap_err()), changed);
     let keep = |f: &FileInfo| json!({"file": f.id.0, "generation": f.generation});
     assert_eq!(why(r.call(&me, "files.keep", keep(&first)).await.unwrap_err()), changed);
+    let place = |f: &FileInfo| json!({"file": f.id.0, "generation": f.generation, "place": "overlay"});
+    assert_eq!(why(r.call(&me, "files.place", place(&first)).await.unwrap_err()), changed);
+    assert_eq!(why(r.call(&me, "files.close", keep(&first)).await.unwrap_err()), changed);
+    assert_eq!(r.d.file(next.id).as_ref(), Some(&next));
     let kept = r.call(&me, "files.keep", keep(&next)).await.unwrap();
     assert!(!serde_json::from_value::<FileInfo>(kept["file"].clone()).unwrap().preview);
     let other = r.open(&me, "a.md").await.unwrap();
     assert_ne!(other.id, next.id);
 
-    r.call(&me, "files.place", json!({"file": other.id.0, "place": "overlay"})).await.unwrap();
+    r.call(&me, "files.place", place(&other)).await.unwrap();
     let (_, layout) = crate::ports::Layouts::layout(&*r.d, &r.p).unwrap();
     assert_eq!(layout.overlays.len(), 1);
     assert!(!r.d.file(other.id).unwrap().preview, "moved is kept");
-    r.call(&me, "files.close", json!({"file": other.id.0})).await.unwrap();
+    r.call(&me, "files.close", keep(&other)).await.unwrap();
     assert!(r.d.file(other.id).is_none() && r.base.join("project/a.md").exists());
-    let gone = r.call(&me, "files.close", json!({"file": other.id.0})).await.unwrap_err();
+    let gone = r.call(&me, "files.close", keep(&other)).await.unwrap_err();
     assert_eq!(gone.code, ErrorCode::Refused);
 }
 
@@ -213,7 +217,7 @@ async fn a_token_dies_with_its_pane_and_its_connection() {
     let file = r.open(&me, "b.md").await.unwrap();
     assert!(!take(&before), "the pane shows another file");
     let closed = r.token(&me, &file).await;
-    r.call(&me, "files.close", json!({"file": file.id.0})).await.unwrap();
+    r.call(&me, "files.close", json!({"file": file.id.0, "generation": file.generation})).await.unwrap();
     assert!(!take(&closed));
     let file = r.open(&me, "a.md").await.unwrap();
     let ended = r.token(&me, &file).await;

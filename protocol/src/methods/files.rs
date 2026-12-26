@@ -83,7 +83,8 @@ pub struct FilesOpen;
 
 impl Method for FilesOpen {
     const NAME: &'static str = "files.open";
-    const DOC: &'static str = "Show a project's file in its windows. One already open is brought up, at the new line.";
+    const DOC: &'static str = "Show a project's file in its windows. One already open is brought up, at the new line; an \
+                               agent's call never puts it over another overlay.";
     const CAPABILITY: Capability = Capability::FileOpen;
     type Params = FilesOpenParams;
     type Result = FileResult;
@@ -177,7 +178,8 @@ pub struct FilesReadResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read_only: Option<FileReadOnly>,
-    /// The bytes of this very revision, when a `form` was asked for.
+    /// The bytes of this very revision, when a `form` was asked for. Once the file no longer has them, the answer to
+    /// their request is empty or breaks off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bytes: Option<FileBytes>,
@@ -220,6 +222,8 @@ impl Method for FilesKeep {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FilesPlaceParams {
     pub file: FileId,
+    /// As in `files.keep`: a click meant for one preview never moves the next.
+    pub generation: u32,
     pub place: FilePlace,
 }
 
@@ -237,8 +241,10 @@ impl Method for FilesPlace {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct FileParams {
+pub struct FilesCloseParams {
     pub file: FileId,
+    /// As in `files.keep`: a click meant for one preview never closes the next.
+    pub generation: u32,
 }
 
 pub struct FilesClose;
@@ -247,9 +253,9 @@ impl Method for FilesClose {
     const NAME: &'static str = "files.close";
     const DOC: &'static str = "Close a file's pane. The file itself stays.";
     const CAPABILITY: Capability = Capability::FileUse;
-    type Params = FileParams;
+    type Params = FilesCloseParams;
     type Result = Empty;
-    fn target(params: &FileParams) -> Target {
+    fn target(params: &FilesCloseParams) -> Target {
         Target::File(params.file)
     }
 }

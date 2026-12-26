@@ -7,7 +7,8 @@ use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 
-use agentloft_protocol::{FileReadOnly, FileText, WireError};
+use agentloft_protocol::{FileForm, FileReadOnly, FileText, WireError};
+use sha2::{Digest as _, Sha256};
 
 use crate::plugins::fence::{Refusal, RelPath, Root};
 use crate::plugins::files::{fstat, revision};
@@ -80,10 +81,37 @@ impl Mark {
         Ok(Mark { size: st.st_size as u64, revision: revision(&st), id, names })
     }
 
-    /// Whether what was read since this mark still is this file's: nothing changed, or it only grew. A log an agent
-    /// writes grows all the time, and must open all the same.
+    /// Whether what was read since this mark can still be this file's: nothing changed, or it is the same file and
+    /// bigger. A log an agent writes grows all the time, and must open all the same. A file written anew and longer looks
+    /// just like it here: only the bytes themselves ([`Digest`]) tell the two apart.
     pub fn holds(&self, now: &Mark) -> bool {
         self.revision == now.revision || (self.id == now.id && now.size > self.size)
+    }
+}
+
+/// A hash of a file's bytes, as they go by.
+#[derive(Clone, Default)]
+pub struct Digest {
+    hash: Sha256,
+    /// The last few bytes, not in `hash` yet: the end of a text that is cut may be left out.
+    last: Vec<u8>,
+}
+
+impl Digest {
+    /// The most bytes that can be left out: a character of UTF-8 without its last byte.
+    const HELD: usize = 3;
+
+    pub fn feed(&mut self, chunk: &[u8]) {
+        self.last.extend_from_slice(chunk);
+        let sure = self.last.len().saturating_sub(Self::HELD);
+        self.hash.update(&self.last[..sure]);
+        self.last.drain(..sure);
+    }
+
+    /// Of all bytes fed but the last `left_out`, at most [`Self::HELD`].
+    pub fn without(&self, left_out: usize) -> [u8; 32] {
+        let end = self.last.len().saturating_sub(left_out);
+        self.hash.clone().chain_update(&self.last[..end]).finalize().into()
     }
 }
 
@@ -95,34 +123,75 @@ pub struct Look {
     pub text: Option<FileText>,
     /// How many bytes of the text are shown: all, or as many whole characters as fit [`TEXT_MAX`].
     pub shown: u64,
+    /// Of the bytes a view gets in the form it was looked at for: a text's `shown` ones, else all of them.
+    pub digest: [u8; 32],
     pub read_only: Option<FileReadOnly>,
 }
 
-/// Looks at the file at a pane's `path`. Refused as [`Refusal::Stale`] when it changes each time it is read.
-pub fn look(root: &Root, path: &str) -> Result<Look, Refusal> {
+/// Looks at the file at a pane's `path`, for a view that wants its bytes in `form`. Refused as [`Refusal::Stale`] when it
+/// changes each time it is read.
+pub fn look(root: &Root, path: &str, form: Option<FileForm>) -> Result<Look, Refusal> {
+    look_while(root, path, form, || {})
+}
+
+/// [`look`], with what tests do to the file between its mark and its bytes.
+fn look_while(root: &Root, path: &str, form: Option<FileForm>, mut meanwhile: impl FnMut()) -> Result<Look, Refusal> {
+    let mut before = None;
     for _ in 0..TRIES {
         let mut file = open(root, path)?;
         let mark = Mark::of(&file)?;
-        let (text, shown) = read_text(&mut file, mark.size)?;
-        if mark.holds(&Mark::of(&file)?) {
-            let read_only = read_only(root, path, &mark, text.as_ref())?;
-            return Ok(Look { mark, text, shown, read_only });
+        meanwhile();
+        let got = read_marked(&mut file, mark.size, form, before.as_ref())?;
+        let now = Mark::of(&file)?;
+        // One that grew is believed once the bytes read before the mark are still there after it: then it was added to,
+        // not written anew.
+        if mark.revision == now.revision || (mark.holds(&now) && got.goes_on) {
+            let read_only = read_only(root, path, &mark, got.text.as_ref());
+            return Ok(Look { mark, text: got.text, shown: got.shown, digest: got.digest, read_only });
         }
+        before = Some(got.read);
     }
     Err(Refusal::Stale)
 }
 
-/// What the first `size` bytes are as text, read up to [`TEXT_MAX`], and how many of them are shown.
-fn read_text(file: &mut File, size: u64) -> Result<(Option<FileText>, u64), Refusal> {
-    let mut src = file.take(size.min(TEXT_MAX));
-    let mut scan = text::Scan::new();
+/// How many bytes were read from a file's start, and their digest.
+type Start = (u64, [u8; 32]);
+
+struct Got {
+    text: Option<FileText>,
+    shown: u64,
+    digest: [u8; 32],
+    read: Start,
+    /// It begins with the bytes the read before it got.
+    goes_on: bool,
+}
+
+/// Reads the first `size` bytes, as many as `form` needs: what they are as text is told from up to [`TEXT_MAX`] of them.
+fn read_marked(file: &mut File, size: u64, form: Option<FileForm>, before: Option<&Start>) -> Result<Got, Refusal> {
+    let whole = form == Some(FileForm::Bytes) && size <= BYTES_MAX;
+    let mut src = file.take(if whole { size } else { size.min(TEXT_MAX) });
+    let (mut scan, mut digest) = (text::Scan::new(), Digest::default());
     let mut buf = vec![0u8; 64 * 1024];
-    let mut read = 0;
-    while !scan.is_binary() {
-        match src.read(&mut buf) {
+    let (mut read, mut goes_on) = (0u64, false);
+    loop {
+        // Each part ends where the read before ended, or where a text's end is.
+        let mut part = buf.len() as u64;
+        for end in before.map(|b| b.0).into_iter().chain([TEXT_MAX]) {
+            if read < end {
+                part = part.min(end - read);
+            }
+        }
+        goes_on |= before.is_some_and(|b| b.0 > 0 && b.0 == read && b.1 == digest.without(0));
+        if scan.is_binary() && !whole {
+            break;
+        }
+        match src.read(&mut buf[..part as usize]) {
             Ok(0) => break,
             Ok(n) => {
-                scan.feed(&buf[..n]);
+                if read < TEXT_MAX && !scan.is_binary() {
+                    scan.feed(&buf[..n]);
+                }
+                digest.feed(&buf[..n]);
                 read += n as u64;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -130,32 +199,39 @@ fn read_text(file: &mut File, size: u64) -> Result<(Option<FileText>, u64), Refu
         }
     }
     let (text, left_out) = scan.end(size > TEXT_MAX);
-    Ok((text, read - left_out as u64))
+    let all = digest.without(0);
+    Ok(Got {
+        text,
+        shown: read.min(TEXT_MAX) - left_out as u64,
+        digest: if whole { all } else { digest.without(left_out) },
+        read: (read, all),
+        goes_on,
+    })
 }
 
 /// Why the person cannot edit the file; the one that says most first.
-fn read_only(root: &Root, path: &str, mark: &Mark, text: Option<&FileText>) -> Result<Option<FileReadOnly>, Refusal> {
-    Ok(match text {
+fn read_only(root: &Root, path: &str, mark: &Mark, text: Option<&FileText>) -> Option<FileReadOnly> {
+    match text {
         None => Some(FileReadOnly::NotText),
         Some(t) if !t.utf8 => Some(FileReadOnly::NotUtf8),
         Some(_) if mark.size > EDIT_MAX => Some(FileReadOnly::TooBig),
         Some(_) if mark.names > 1 => Some(FileReadOnly::HardLinks),
-        Some(_) if !may_change(root, path)? => Some(FileReadOnly::NoWrite),
+        Some(_) if !may_change(root, path) => Some(FileReadOnly::NoWrite),
         Some(_) => None,
-    })
+    }
 }
 
 /// Whether the system lets this user write the file and put another in its folder, as a save does. Only told: a save
-/// finds out for itself.
-fn may_change(root: &Root, path: &str) -> Result<bool, Refusal> {
-    let (folder, name) = root.parent(&RelPath::parse(path)?)?;
+/// finds out for itself. A folder that cannot be opened takes no save, and is no reason not to show the file.
+fn may_change(root: &Root, path: &str) -> bool {
+    let Ok((folder, name)) = RelPath::parse(path).and_then(|rel| root.parent(&rel)) else { return false };
     let writable = |name: &std::ffi::OsStr| {
-        let name =
-            std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(name)).map_err(|_| Refusal::BadPath)?;
-        // SAFETY: a valid descriptor and C string.
-        Ok(unsafe { libc::faccessat(folder.fd.as_raw_fd(), name.as_ptr(), libc::W_OK, 0) } == 0)
+        std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(name)).is_ok_and(|name| {
+            // SAFETY: a valid descriptor and C string.
+            unsafe { libc::faccessat(folder.fd.as_raw_fd(), name.as_ptr(), libc::W_OK, 0) == 0 }
+        })
     };
-    Ok(writable(&name)? && writable(".".as_ref())?)
+    writable(&name) && writable(".".as_ref())
 }
 
 #[cfg(test)]

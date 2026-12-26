@@ -103,6 +103,82 @@ async fn a_token_is_dead_after_its_connection_and_after_the_file_changed() {
     assert_eq!(http.get(&stays).send().await.unwrap().status(), 200);
 }
 
+/// A file written anew under a token, longer and in place, is not the one that was told of; one that only grew is.
+#[tokio::test]
+async fn a_token_never_gives_the_bytes_of_another_revision() {
+    let (folder, d, mut owner, project) = started("files-anew").await;
+    let file = open(&mut owner, &project, "a.html").await;
+    let path = folder.0.join("project/a.html");
+    let get = async |token: &str| match http().get(at(&d, token)).send().await {
+        Ok(got) => got.text().await.ok(),
+        Err(_) => None,
+    };
+    let grown = token(&mut owner, &file).await;
+    std::fs::write(&path, "<script>1</script> and more").unwrap();
+    assert_eq!(get(&grown).await.as_deref(), Some("<script>1</script>"));
+    let anew = token(&mut owner, &file).await;
+    std::fs::write(&path, "<b>something else, and longer</b>").unwrap();
+    assert_eq!(get(&anew).await, None, "a broken answer, never a whole one");
+}
+
+/// Reads until the answer is no longer 429, with a new token each time: a slot is given back a moment after its read ends.
+async fn read_once_free(owner: &mut Ws<tokio::net::TcpStream>, d: &Daemon, file: &Value) -> reqwest::Response {
+    for _ in 0..100 {
+        let got = http().get(at(d, &token(owner, file).await)).send().await.unwrap();
+        if got.status() != 429 {
+            return got;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("no slot came back");
+}
+
+/// Eight reads at once a connection, 32 in all. Each keeps its slot until its body ends or its connection does.
+#[tokio::test]
+async fn reads_at_once_are_limited_and_their_slots_come_back() {
+    let (folder, d, mut owner, project) = started("files-slots").await;
+    // More than the system holds on its way, so that a body nobody takes does not end.
+    std::fs::File::create(folder.0.join("project/big")).unwrap().set_len(12 << 20).unwrap();
+    let file = open(&mut owner, &project, "big").await;
+    let http = http();
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        let got = http.get(at(&d, &token(&mut owner, &file).await)).send().await.unwrap();
+        assert_eq!(got.status(), 200);
+        held.push(got);
+    }
+    let ninth = at(&d, &token(&mut owner, &file).await);
+    let busy = http.get(&ninth).send().await.unwrap();
+    assert_eq!(busy.status(), 429);
+    let said: Value = serde_json::from_slice(&busy.bytes().await.unwrap()).unwrap();
+    assert_eq!(said["error"]["code"], "limited");
+    // One is read to its end, and its slot is free. The token that heard 429 stays spent.
+    assert_eq!(held.pop().unwrap().bytes().await.unwrap().len(), 12 << 20);
+    held.push(read_once_free(&mut owner, &d, &file).await);
+    assert_eq!(http.get(&ninth).send().await.unwrap().status(), 204);
+
+    // Three more connections take the rest of the 32: a fifth has no share left to take, until one of them ends.
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        let mut other = tcp(&d).await;
+        other.hello(&d.token).await;
+        for _ in 0..8 {
+            let got = http.get(at(&d, &token(&mut other, &file).await)).send().await.unwrap();
+            assert_eq!(got.status(), 200);
+            held.push(got);
+        }
+        others.push(other);
+    }
+    let mut fifth = tcp(&d).await;
+    fifth.hello(&d.token).await;
+    let busy = http.get(at(&d, &token(&mut fifth, &file).await)).send().await.unwrap();
+    assert_eq!(busy.status(), 429);
+    // Its bodies are still in our hands: only the connection's end gives their slots back.
+    drop(others.pop());
+    assert_eq!(read_once_free(&mut fifth, &d, &file).await.status(), 200);
+    drop(held);
+}
+
 /// A window that goes away takes the read under way with it.
 #[tokio::test]
 async fn a_read_under_way_ends_with_its_connection() {

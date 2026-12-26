@@ -96,6 +96,12 @@ fn a_preview_changes_in_place() {
         assert!(matches!(late, Err(DomainError::Invalid(_))), "{late:?}");
         assert_eq!(w.file(first.id), second);
     }
+    for place in [FilePlace::Tab, FilePlace::Overlay] {
+        let late = w.d.place_file(first.id, first.generation, place, Opener::Shell);
+        assert!(matches!(late, Err(LayoutError::Domain(DomainError::Invalid(_)))), "{late:?}");
+    }
+    assert!(matches!(w.d.close_file(first.id, first.generation), Err(DomainError::Invalid(_))));
+    assert_eq!((w.file(first.id), w.rev()), (second.clone(), rev));
     // Kept: its generation stays, since it shows the same, and the next look gets a pane of its own.
     let kept = w.d.change_file(second.id, second.generation, FileChange::Keep).unwrap();
     assert_eq!(kept, FileInfo { preview: false, ..second.clone() });
@@ -203,15 +209,30 @@ fn what_is_meant_to_stay_is_no_preview() {
     assert!(w.layout().main.iter().any(has_split));
 
     let placed = w.look("c.rs");
-    w.d.place_file(placed.id, FilePlace::Overlay, Opener::Shell).unwrap();
+    w.d.place_file(placed.id, placed.generation, FilePlace::Overlay, Opener::Shell).unwrap();
     assert!(!w.file(placed.id).preview);
     assert_eq!(layout::place_of(&w.layout(), placed.id), Some(Place::Overlay));
-    w.d.place_file(placed.id, FilePlace::Tab, Opener::Shell).unwrap();
+    w.d.place_file(placed.id, placed.generation, FilePlace::Tab, Opener::Shell).unwrap();
     assert_eq!(layout::place_of(&w.layout(), placed.id), Some(Place::Main));
     // In a split it is in the tab row already.
     let (layout, rev) = (w.layout(), w.rev());
-    w.d.place_file(moved.id, FilePlace::Tab, Opener::Shell).unwrap();
+    w.d.place_file(moved.id, moved.generation, FilePlace::Tab, Opener::Shell).unwrap();
     assert_eq!((w.layout(), w.rev()), (layout, rev));
+}
+
+/// The person's own click brings an overlay to the front; an agent's call never puts it over the one in use.
+#[test]
+fn an_agent_raises_no_overlay() {
+    let w = world();
+    let over = |path: &str| w.d.open_file(NewFile { place: FilePlace::Overlay, ..w.ask(path) }).unwrap();
+    let (under, front) = (over("under.md"), over("front.md"));
+    let top = || w.layout().overlays.last().map(|o| o.shows.clone());
+    let (rev, agent) = (w.rev(), Some(TerminalId(3)));
+    let got = w.d.open_file(NewFile { opened_by: agent, line: Some(7), ..w.ask("under.md") }).unwrap();
+    assert_eq!((got.id, got.line), (under.id, Some(7)), "at the agent's line, where it is");
+    assert_eq!((top(), w.rev()), (Some(Docked::File { file: front.id }), rev));
+    w.keep("under.md");
+    assert_eq!(top(), Some(Docked::File { file: under.id }));
 }
 
 #[test]
@@ -228,7 +249,7 @@ fn a_project_has_at_most_32() {
     // One that needs no new pane still opens.
     assert_eq!(w.look("more.rs").id, look.id);
     assert_eq!(w.keep("1.rs").path, "1.rs");
-    w.d.close_file(look.id).unwrap();
+    w.d.close_file(look.id, w.file(look.id).generation).unwrap();
     w.keep("last.rs");
 
     w.d.remove(&w.p).unwrap();
@@ -246,7 +267,7 @@ fn files_survive_a_restart() {
     w.look("c.rs");
     let look = w.look("d.rs");
     let closed = w.keep("closed.rs");
-    w.d.close_file(closed.id).unwrap();
+    w.d.close_file(closed.id, closed.generation).unwrap();
     let before = w.layout();
 
     let w = w.restart();
@@ -297,9 +318,9 @@ fn a_failed_commit_changes_nothing() {
     w.d.store().fail_commits(true);
     assert!(w.d.open_file(w.ask("b.rs")).is_err());
     assert!(w.d.open_file(NewFile { preview: true, ..w.ask("b.rs") }).is_err());
-    assert!(w.d.place_file(look.id, FilePlace::Overlay, Opener::Shell).is_err());
+    assert!(w.d.place_file(look.id, look.generation, FilePlace::Overlay, Opener::Shell).is_err());
     assert!(w.d.change_file(look.id, look.generation, FileChange::Keep).is_err());
-    assert!(w.d.close_file(look.id).is_err());
+    assert!(w.d.close_file(look.id, look.generation).is_err());
     let to = MoveTo::Dock { zone: agentloft_protocol::Zone::Right, before: None };
     assert!(w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::File { file: look.id }, to }).is_err());
     w.d.store().fail_commits(false);
@@ -318,7 +339,7 @@ fn a_window_hears_of_the_file_before_its_place() {
     assert_eq!(topics()[2..], ["files.pane"]);
     w.look("b.rs");
     assert_eq!(topics().len(), 3, "nothing changed");
-    w.d.close_file(look.id).unwrap();
+    w.d.close_file(look.id, w.file(look.id).generation).unwrap();
     assert_eq!(topics()[3..], ["layout.changed", "files.closed"]);
 }
 

@@ -102,7 +102,7 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
     let file = pane(&s, p.file, p.generation)?;
     let folder = project(&s, &file.project)?.folder;
     let (fence, from, path) = (s.transfers.fence.clone(), folder.clone(), file.path.clone());
-    let look = on_disk(move || files::look(&files::root(&*fence, &from)?, &path).map_err(refused)).await?;
+    let look = on_disk(move || files::look(&files::root(&*fence, &from)?, &path, p.form).map_err(refused)).await?;
     let bytes = match p.form {
         None => None,
         Some(form) => {
@@ -114,6 +114,7 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
                 path: file.path,
                 mark: look.mark.clone(),
                 length,
+                digest: look.digest,
             };
             let token = s.transfers.offer(call.connection, &call.outbox, reading)?;
             let cut = length < look.mark.size;
@@ -137,12 +138,14 @@ pub fn register(r: &mut Router<State>) {
         Ok(FileResult { file: s.file_panes.change_file(p.file, p.generation, FileChange::Keep)? })
     });
     r.add::<FilesPlace>(|s: &State, caller, p| {
+        pane(s, p.file, p.generation)?;
         let by = opener(&caller.identity, caller.connection);
-        s.file_panes.place_file(p.file, p.place, by).map_err(layout_refused)?;
+        s.file_panes.place_file(p.file, p.generation, p.place, by).map_err(layout_refused)?;
         Ok(Empty {})
     });
     r.add::<FilesClose>(|s: &State, _, p| {
-        s.file_panes.close_file(p.file)?;
+        pane(s, p.file, p.generation)?;
+        s.file_panes.close_file(p.file, p.generation)?;
         Ok(Empty {})
     });
 }

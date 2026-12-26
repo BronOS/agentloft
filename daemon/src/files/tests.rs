@@ -33,7 +33,7 @@ impl World {
         find(&self.root(), &self.project, typed)
     }
     fn look(&self, path: &str) -> Look {
-        look(&self.root(), path).unwrap()
+        look(&self.root(), path, None).unwrap()
     }
 }
 
@@ -87,7 +87,7 @@ fn the_data_folder_is_never_found() {
     fs::write(base.join("data/local-token"), "TOKEN").unwrap();
     let root = root(&*w.fence, &base).unwrap();
     assert_eq!(find(&root, &base, "data/local-token"), Err(Refusal::Outside));
-    assert_eq!(look(&root, "data/local-token"), Err(Refusal::Outside));
+    assert_eq!(look(&root, "data/local-token", None), Err(Refusal::Outside));
 }
 
 #[test]
@@ -153,4 +153,83 @@ fn a_file_that_grew_holds_and_any_other_change_does_not() {
     w.write("new", "one, and longer\n");
     fs::rename(w.project.join("new"), w.project.join("log")).unwrap();
     assert!(!mark.holds(&Mark::of(&open(&w.root(), "log").unwrap()).unwrap()), "replaced");
+}
+
+fn digest(bytes: impl AsRef<[u8]>) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+/// The digest is of the very bytes a view gets in the form it asked for.
+#[test]
+fn a_look_has_the_digest_of_what_is_sent() {
+    let w = World::new();
+    let look = |path: &str, form| look(&w.root(), path, Some(form)).unwrap();
+    // No text from its first bytes on, and longer than one part.
+    let binary: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+    w.write("binary", &binary);
+    assert_eq!(look("binary", FileForm::Bytes).digest, digest(&binary));
+    w.write("empty", "");
+    assert_eq!(look("empty", FileForm::Text).digest, digest(""));
+    // A text cut in the middle of a character: without its first part as text, whole as bytes.
+    let mut long = vec![b'a'; TEXT_MAX as usize - 2];
+    long.extend("€ and more".as_bytes());
+    w.write("long", &long);
+    let text = look("long", FileForm::Text);
+    assert_eq!((text.shown, text.digest), (TEXT_MAX - 2, digest(&long[..TEXT_MAX as usize - 2])));
+    let bytes = look("long", FileForm::Bytes);
+    assert_eq!((bytes.text, bytes.digest), (text.text, digest(&long)));
+}
+
+/// What is done to the file between its mark and its bytes, at each try.
+#[test]
+fn a_file_changed_while_it_is_looked_at_is_never_a_mix() {
+    let w = World::new();
+    let look = |path: &str, meanwhile: &mut dyn FnMut()| look_while(&w.root(), path, Some(FileForm::Text), meanwhile);
+    let append = |bytes: &[u8]| {
+        fs::OpenOptions::new().append(true).open(w.project.join("a")).unwrap().write_all(bytes).unwrap();
+    };
+    // Written anew, once: longer than it was, and in the same file.
+    w.write("a", "old\n");
+    let mut once = Some("new, and longer\r\n");
+    let got = look("a", &mut || {
+        if let Some(text) = once.take() {
+            w.write("a", text);
+        }
+    })
+    .unwrap();
+    assert_eq!((got.mark.size, got.digest), (17, digest("new, and longer\r\n")));
+    assert_eq!(got.text.unwrap().line_ends, LineEnds::Crlf);
+
+    // Written anew each time: no moment of it is told.
+    let mut n = 0;
+    let never = look("a", &mut || {
+        n += 1;
+        w.write("a", format!("{n}{}", "x".repeat(100 * n)));
+    });
+    assert_eq!(never, Err(Refusal::Stale));
+
+    // A log that grows at each try is what it was at one of them.
+    w.write("a", "one\n");
+    let grown = look("a", &mut || append(b"more\n")).unwrap();
+    assert_eq!((grown.mark.size, grown.shown, grown.digest), (9, 9, digest("one\nmore\n")));
+}
+
+/// A folder that cannot be opened (one the user may go through but not list) makes a file read-only, not unreadable.
+#[test]
+fn a_folder_that_cannot_be_opened_is_no_place_to_save() {
+    // SAFETY: no arguments, no failure.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // The system lets root open anything.
+    }
+    let w = World::new();
+    w.write("src/in", "a");
+    let root = w.root();
+    assert!(may_change(&root, "src/in"));
+    fs::set_permissions(w.project.join("src"), fs::Permissions::from_mode(0o311)).unwrap();
+    let told = may_change(&root, "src/in");
+    // Only the kernel's own lookup (Linux) reaches a file through such a folder.
+    let looked = cfg!(target_os = "linux").then(|| super::look(&root, "src/in", None).map(|l| l.read_only));
+    fs::set_permissions(w.project.join("src"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!told);
+    assert!(looked.is_none_or(|l| l == Ok(Some(FileReadOnly::NoWrite))));
 }

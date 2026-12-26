@@ -1069,7 +1069,8 @@ text?: FileText,
  */
 readOnly?: FileReadOnly, 
 /**
- * The bytes of this very revision, when a `form` was asked for.
+ * The bytes of this very revision, when a `form` was asked for. Once the file no longer has them, the answer to
+ * their request is empty or breaks off.
  */
 bytes?: FileBytes, };
 
@@ -1079,9 +1080,17 @@ export type FilesKeepParams = { file: FileId,
  */
 generation: number, };
 
-export type FilesPlaceParams = { file: FileId, place: FilePlace, };
+export type FilesPlaceParams = { file: FileId, 
+/**
+ * As in `files.keep`: a click meant for one preview never moves the next.
+ */
+generation: number, place: FilePlace, };
 
-export type FileParams = { file: FileId, };
+export type FilesCloseParams = { file: FileId, 
+/**
+ * As in `files.keep`: a click meant for one preview never closes the next.
+ */
+generation: number, };
 
 export type FilePaneData = { file: FileInfo, };
 
@@ -2880,7 +2889,7 @@ export type Methods = {
   "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
   /** The folders outside a project its pages may show. Requires `browser.folders`. */
   "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
-  /** Show a project's file in its windows. One already open is brought up, at the new line. Requires `file.open`. */
+  /** Show a project's file in its windows. One already open is brought up, at the new line; an agent's call never puts it over another overlay. Requires `file.open`. */
   "files.open": { params: FilesOpenParams; result: FileResult };
   /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
   "files.read": { params: FilesReadParams; result: FilesReadResult };
@@ -2889,7 +2898,7 @@ export type Methods = {
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */
   "files.place": { params: FilesPlaceParams; result: Empty };
   /** Close a file's pane. The file itself stays. Requires `file.use`. */
-  "files.close": { params: FileParams; result: Empty };
+  "files.close": { params: FilesCloseParams; result: Empty };
   /** A room's messages, oldest first, at most 100 a call. Requires `room.read`. */
   "room.messages": { params: RoomMessagesParams; result: RoomMessagesResult };
   /** Every document of a room. Requires `room.read`. */

@@ -511,7 +511,7 @@ registry! {
         FilesReadResult,
         FilesKeepParams,
         FilesPlaceParams,
-        FileParams,
+        FilesCloseParams,
         FilePaneData,
         FileClosedData,
         AgentId,

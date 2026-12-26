@@ -27,13 +27,16 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         Err(busy) => return busy,
     };
     let (reading, outbox) = (held.of, held.outbox);
-    let (mark, length) = (reading.mark.clone(), reading.length);
+    let length = reading.length;
     let opened = tokio::task::spawn_blocking(move || {
         let file = reading.open(&*transfers.fence)?;
-        Some((file.try_clone().ok()?, file))
+        Some((file.try_clone().ok()?, file, reading))
     });
-    let Some((again, file)) = opened.await.ok().flatten() else { return nothing() };
-    let body = guarded(plugin::streamed(file, length, slot), again, mark, length, outbox);
+    let Some((again, file, reading)) = opened.await.ok().flatten() else { return nothing() };
+    // A body that nobody takes is not asked for more, and so hears nothing: its slot goes back by itself.
+    let asker = outbox.clone();
+    let gone = async move { asker.closed().await };
+    let body = guarded(plugin::streamed(file, length, slot, gone), again, reading, outbox);
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
         (header::CONTENT_LENGTH, HeaderValue::from(length)),

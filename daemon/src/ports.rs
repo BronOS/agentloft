@@ -848,20 +848,21 @@ pub enum FileChange {
 /// The open files' panes (ADR 0055). Each change commits, updates memory, then emits, under the emit mutex. The defaults
 /// are a daemon without files: nothing is there.
 pub trait FilePanes: Send + Sync {
-    /// Opens a file. One open already comes to the top, at the new line if there is one, with the opener it has. A
-    /// preview replaces the project's preview in place, under its id and a new generation.
+    /// Opens a file. One open already comes to the top, unless an agent asks, at the new line if there is one,
+    /// with the opener it has. A preview replaces the project's preview in place, under its id and a new generation.
     fn open_file(&self, _: NewFile) -> Result<FileInfo, LayoutError> {
         Err(DomainError::NotFound.into())
     }
-    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top.
-    fn place_file(&self, _: FileId, _place: FilePlace, _by: Opener) -> Result<(), LayoutError> {
+    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top. Refused as `change_file`.
+    fn place_file(&self, _: FileId, _generation: u32, _place: FilePlace, _by: Opener) -> Result<(), LayoutError> {
         Err(DomainError::NotFound.into())
     }
     /// Refused when the pane is no longer at `generation`: it shows another file now.
     fn change_file(&self, _: FileId, _generation: u32, _: FileChange) -> Result<FileInfo, DomainError> {
         Err(DomainError::NotFound)
     }
-    fn close_file(&self, _: FileId) -> Result<(), DomainError> {
+    /// Refused as `change_file`.
+    fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }
     fn file(&self, _: FileId) -> Option<FileInfo> {
