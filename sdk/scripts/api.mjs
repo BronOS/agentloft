@@ -1,5 +1,5 @@
 // The frozen surface of the plugin API as data: `node scripts/api.mjs` writes `plugin-api/api.json` from
-// `deno doc --json` of the backend's module (`agentloft:plugin`) and the page module (`view.js`), projected into our
+// `deno doc --json` of the backend's module (`agentloft:plugin`), the page module (`view.js`) and what is ours of `editor.js`, projected into our
 // own stable shape (names, kinds, optionality, and every type printed by the printer below), so a Deno update changes
 // nothing unless the API did. `--check` compares instead of writing. The pinned Deno is
 // `target/runtime/deno` (`scripts/fetch-deno`), or `AGENTLOFT_DENO`.
@@ -10,7 +10,9 @@ import { join } from 'node:path'
 
 export const SDK = join(import.meta.dirname, '..')
 export const API_JSON = join(SDK, 'plugin-api/api.json')
-const MODULES = { plugin: 'src/plugin/index.ts', view: 'view/src/index.ts' }
+const MODULES = { plugin: 'src/plugin/index.ts', view: 'view/src/index.ts', editor: 'editor/src/api.ts' }
+
+const EMPTY = Object.keys(JSON.parse(readFileSync(join(SDK, 'package.json'), 'utf8')).devDependencies).filter((d) => /^@(?:codemirror|lezer)\//.test(d))
 
 export function denoPath() {
   const candidates = [process.env.AGENTLOFT_DENO, join(SDK, '../target/runtime/deno')].filter(Boolean)
@@ -211,9 +213,12 @@ export function project(doc) {
 
 export function current(deno = denoPath()) {
   const api = {}
+  // CodeMirror's modules stand empty: a type of theirs is told by its name, and what it holds is CodeMirror's promise.
+  const imports = Object.fromEntries(EMPTY.map((name) => [name, 'data:text/typescript,export{}']))
+  const map = `data:application/json,${encodeURIComponent(JSON.stringify({ imports }))}`
   for (const [name, file] of Object.entries(MODULES)) {
     // No config and no package.json: the SDK's own node_modules must not leak Node's types into the projection.
-    const json = execFileSync(deno, ['doc', '--no-config', '--json', join(SDK, file)], {
+    const json = execFileSync(deno, ['doc', '--no-config', '--import-map', map, '--json', join(SDK, file)], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
       env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', DENO_NO_UPDATE_CHECK: '1' },

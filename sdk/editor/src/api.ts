@@ -1,0 +1,225 @@
+// `createEditor`: a file's text in CodeMirror 6, read and kept through `view.file`. What it exports is held to additions
+// only within a major (scripts/freeze.mjs).
+
+import { closeCompletion } from '@codemirror/autocomplete'
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, simplifySelection } from '@codemirror/commands'
+import { bracketMatching, getIndentUnit, indentOnInput, indentUnit } from '@codemirror/language'
+import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search'
+import { Annotation, Compartment, EditorSelection, EditorState, Transaction, countColumn, type Extension } from '@codemirror/state'
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, showDialog, type Command } from '@codemirror/view'
+import { view as page } from '../../view/src/index.ts'
+import type { OpenFile } from '../../view/src/types.ts'
+import { lineBreaks, readBreaks, setBreaks, wholeText } from './breaks.ts'
+import { changesTo, indentOf } from './text.ts'
+import { languageOf } from './languages.ts'
+import { find } from './search.ts'
+import { carets, theme } from './theme.ts'
+
+export interface EditorOptions {
+  /** The file to show: `view.file`, of a view with the host `file`. */
+  readonly file: OpenFile
+  /** CodeMirror extensions of your own, made with the modules this file exports. They go before the editor's. */
+  readonly extensions?: Extension
+}
+
+/** An editor on a page. */
+export interface Editor {
+  /** Resolves once the text is there; rejects when it could not be read (the editor says so, and offers to try again). */
+  readonly ready: Promise<void>
+  /** CodeMirror's own view of it. */
+  readonly view: EditorView
+  /** Gives it the keys. Only in answer to the person: a page that takes the keyboard by itself is paused. */
+  focus(): void
+  /** Opens find and replace. */
+  find(): void
+  /** Puts the caret on a line, from 1, and shows it. */
+  goToLine(line: number): void
+  /** Takes it off the page. What was typed stays with the window. */
+  destroy(): void
+}
+
+/** The longest text the window keeps, in characters (`view.file.edited`). */
+const MAX_TEXT = 16 * 1024 * 1024
+/** How long Tab moves the keys on after an Esc, in milliseconds. */
+const TAB_AFTER_ESC = 2000
+/** A text the window gave: nobody typed it. */
+const given = Annotation.define<true>()
+
+/** Tab: to the next stop, or the lines further in when it is pressed before their text or with several chosen. */
+const tab: Command = (v) => {
+  const { state } = v
+  if (state.readOnly) return false
+  const inText = state.selection.ranges.every((r) => {
+    const line = state.doc.lineAt(r.head)
+    return r.empty && /\S/.test(state.sliceDoc(line.from, r.head).slice(0, 1000))
+  })
+  if (!inText) return indentMore(v)
+  const unit = state.facet(indentUnit)
+  const step = getIndentUnit(state)
+  const change = state.changeByRange((r) => {
+    const line = state.doc.lineAt(r.head)
+    const insert = unit === '\t' ? unit : ' '.repeat(step - (countColumn(state.sliceDoc(line.from, r.head), state.tabSize) % step))
+    return { changes: { from: r.head, insert }, range: EditorSelection.cursor(r.head + insert.length) }
+  })
+  v.dispatch(state.update(change, { scrollIntoView: true, userEvent: 'input' }))
+  return true
+}
+
+/**
+ * An editor on `element`, which should have a height, for the page's file: read, shown in the person's colours, and
+ * handed to the window as they type. Find and replace, go to line, undo and the colours of common languages are in it.
+ */
+export function createEditor(element: HTMLElement, options: EditorOptions): Editor {
+  const { file } = options
+  const root = document.documentElement
+  const forced = matchMedia('(forced-colors: active)')
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  const locked = new Compartment()
+  const scheme = new Compartment()
+  const caret = new Compartment()
+  const language = new Compartment()
+  const indent = new Compartment()
+  const isDark = () => EditorView.darkTheme.of(root.getAttribute('data-scheme') === 'dark')
+  // A phone's own keyboard stays down over a text that cannot be changed; the caret still walks through it.
+  const lock = (on: boolean) => (on ? [EditorState.readOnly.of(true), EditorView.contentAttributes.of({ inputmode: 'none' })] : [])
+  const ends = new AbortController()
+  const { signal } = ends
+  let shown = false
+
+  const tooLong = EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged || tr.annotation(given) || tr.newDoc.length + tr.newDoc.lines - 1 <= MAX_TEXT) return tr
+    queueMicrotask(() => signal.aborted || showDialog(v, { label: 'The text would be longer than 16 MB, so it stays as it was.' }))
+    return []
+  })
+
+  const v = new EditorView({
+    parent: element,
+    state: EditorState.create({
+      extensions: [
+        options.extensions ?? [],
+        locked.of(lock(true)),
+        scheme.of(isDark()),
+        caret.of(carets(forced.matches, still.matches)),
+        language.of([]),
+        indent.of([]),
+        lineBreaks,
+        tooLong,
+        history(),
+        lineNumbers(),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        bracketMatching(),
+        indentOnInput(),
+        find,
+        theme,
+        EditorState.tabSize.of(2),
+        EditorState.phrases.of({ go: 'Go' }),
+        EditorView.contentAttributes.of((w) => ({
+          'aria-label': `${file.name}: text`,
+          ...(w.state.readOnly ? {} : { 'aria-description': 'Press Escape, then Tab, to leave the text.' }),
+        })),
+        keymap.of([
+          { key: 'Tab', run: tab, shift: (w) => !w.state.readOnly && indentLess(w) },
+          // Of a file that can be changed the window has this one; else the browser would save the page.
+          { key: 'Mod-s', run: () => true },
+          ...searchKeymap,
+          ...historyKeymap,
+          ...defaultKeymap,
+        ]),
+        EditorView.updateListener.of((u) => {
+          if (!shown || file.readOnly || !u.docChanged || u.transactions.every((tr) => tr.annotation(given))) return
+          file.edited(wholeText(u.state))
+        }),
+      ],
+    }),
+  })
+  // Safari gives a pressed button no focus and takes it from the field: with every engine the field keeps it.
+  v.dom.addEventListener('mousedown', (e) => {
+    if (e.target instanceof Element && e.target.closest('.cm-panels button') !== null) e.preventDefault()
+  })
+  // A page may send no form: its frame's sandbox stops one before the page hears of it.
+  v.dom.addEventListener('click', (e) => {
+    const form = e.target instanceof HTMLButtonElement && e.target.type === 'submit' ? e.target.form : null
+    if (form === null) return
+    e.preventDefault()
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+  })
+
+  /** Another text in place of the one there. The caret, the scroll and what can be undone stay with the text around them;
+   * the change itself cannot be undone, since that would put an old text over somebody's newer one. */
+  const show = (text: string) => {
+    const { plain, breaks } = readBreaks(text)
+    v.dispatch({
+      changes: changesTo(v.state.doc, plain),
+      effects: setBreaks.of(breaks),
+      annotations: [given.of(true), Transaction.addToHistory.of(false)],
+    })
+  }
+
+  const goToLine = (line: number) => {
+    const { doc } = v.state
+    const at = doc.line(Math.min(Math.max(1, Math.trunc(line) || 1), doc.lines)).from
+    v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: v.scrollDOM.clientHeight / 3 }) })
+  }
+
+  /** The page has the keys, and nothing on it does: they are the text's. */
+  const takeKeys = () => {
+    if (document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) v.focus()
+  }
+
+  const load = async () => {
+    const text = await file.text({ signal, timeoutMs: 60_000 })
+    if (signal.aborted) return
+    show(text)
+    shown = true
+    const first = v.state.doc.line(1).text
+    v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
+    if (file.line !== undefined) goToLine(file.line)
+    takeKeys()
+    // The text is there without its colours, also when they cannot come.
+    void languageOf(file.name, first)
+      ?.load()
+      .then((l) => signal.aborted || v.dispatch({ effects: language.reconfigure(l) }), () => {})
+  }
+  const failed = (e: unknown) => {
+    if (signal.aborted) return
+    const { result } = showDialog(v, { label: `The file could not be read: ${e instanceof Error ? e.message : String(e)}`, submitLabel: 'Try again' })
+    void result.then((again) => {
+      if (again !== null && !signal.aborted) load().catch(failed)
+    })
+  }
+
+  const changes = file.onChange((text) => shown && show(text))
+  const lines = file.onLine((line) => shown && goToLine(line))
+  const escape = page.onEscape(() => {
+    const at = document.activeElement
+    if (!v.dom.contains(at)) return false
+    // A dialog's own field closes it.
+    if (at !== null && at.closest('.cm-dialog') !== null) return true
+    if (!closeCompletion(v) && !closeSearchPanel(v) && !simplifySelection(v)) return false
+    v.setTabFocusMode(TAB_AFTER_ESC)
+    return true
+  })
+  const looks = new MutationObserver(() => v.dispatch({ effects: scheme.reconfigure(isDark()) }))
+  looks.observe(root, { attributes: true, attributeFilter: ['data-scheme'] })
+  for (const m of [forced, still]) m.addEventListener('change', () => v.dispatch({ effects: caret.reconfigure(carets(forced.matches, still.matches)) }), { signal })
+  addEventListener('focus', takeKeys, { signal })
+
+  const ready = load()
+  ready.catch(failed)
+
+  return {
+    ready,
+    view: v,
+    focus: () => v.focus(),
+    find: () => void openSearchPanel(v),
+    goToLine,
+    destroy() {
+      ends.abort()
+      for (const r of [changes, lines, escape]) r.dispose()
+      looks.disconnect()
+      v.destroy()
+    },
+  }
+}

@@ -6,6 +6,8 @@ A plugin has a backend (a module Deno runs, one process for each app or project 
 - `agentloft:plugin`: the backend's module. `definePlugin`, `AgentloftError` and the types of `ctx`.
 - `/sdk/1/view.js`: the page module. `view` and `AgentloftError`.
 
+Beside them, for a page that shows text, is `/sdk/1/editor.js`: `createEditor` and CodeMirror 6 (see The editor).
+
 API 1.x only grows: within a major nothing is removed, renamed, narrowed or made required (a test enforces it, against
 the `api.json` each release keeps). Your plugin's manifest names the lowest SDK it needs.
 
@@ -13,7 +15,7 @@ the `api.json` each release keeps). Your plugin's manifest names the lowest SDK 
 
 The host provides `agentloft:plugin` and the daemon serves `/sdk/1/view.js`; nothing is installed from a registry. To
 type-check, point both specifiers at the files of a release (`sdk/releases/<version>/plugin.d.ts` and `view.d.ts`,
-also served next to `view.js`):
+also served next to `view.js`; for the editor `editor.d.ts`, with the folder `editor/types/` beside it):
 
 ```jsonc
 // tsconfig.json
@@ -26,7 +28,8 @@ also served next to `view.js`):
     "lib": ["es2024", "esnext.disposable", "dom"],
     "paths": {
       "agentloft:plugin": ["./types/plugin.d.ts"],
-      "/sdk/1/view.js": ["./types/view.d.ts"]
+      "/sdk/1/view.js": ["./types/view.d.ts"],
+      "/sdk/1/editor.js": ["./types/editor.d.ts"]
     }
   }
 }
@@ -35,7 +38,7 @@ also served next to `view.js`):
 `esnext.disposable` (or `esnext`) is needed: every registration is `Disposable`, so `using` works. With Deno, put the
 same mapping under `imports` in `deno.json`.
 
-**Bundling:** keep both specifiers external (esbuild: `--external:agentloft:plugin --external:/sdk/1/view.js`). A
+**Bundling:** keep these specifiers external (esbuild: `--external:agentloft:plugin --external:/sdk/1/*`). A
 bundled copy of the backend module breaks `instanceof` and `AgentloftError.is` across the boundary, and a bundled copy
 of `view.js` misses the fixes a newer daemon serves.
 
@@ -206,6 +209,54 @@ it opens:
 - **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
   opens these views with the file: `ctx.views.open` refuses the host `file`.
 - While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.
+
+### The editor
+
+`/sdk/1/editor.js` is agentloft's editor, on CodeMirror 6, for a view with the host `file`:
+
+```js
+import { view } from '/sdk/1/view.js'
+import { createEditor } from '/sdk/1/editor.js'
+
+await view.ready
+const editor = createEditor(document.querySelector('main'), { file: view.file, extensions: [] })
+```
+
+- **That is all of an editor**: it reads the file, hands over what the person types, shows a text that changed on disk
+  with the caret, the scroll and the undo where they were, goes to `view.file.line`, and cannot be typed in when
+  `readOnly` is set. Do not call `view.file.edited` beside it. Line ends stay as they were, also in a file that mixes
+  them.
+- **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
+  theme by themselves, with or without `al.css`.
+- **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several
+  carets, and the colours of JavaScript, TypeScript, JSON, HTML, CSS, Markdown, Python, Rust, Go, PHP, SQL, YAML, TOML,
+  shell and Dockerfile. A language is a file of its own, loaded when a file needs it.
+- **Keys**: the app's shortcuts go to the window before CodeMirror sees them. Tab indents; Escape and then Tab leaves the
+  text, as does Tab in a text that is only shown. Escape closes the find bar before an overlay. The text takes the keys
+  when your page has them and nothing else on it does.
+- **`editor`** has `ready` (the text is there; it rejects when the file could not be read, which the editor also says),
+  `focus()`, `find()`, `goToLine(line)`, `destroy()` and `view`, CodeMirror's own `EditorView`.
+- **Extensions**: `extensions` takes any CodeMirror 6 extension, before the editor's own, so its keys and marks win. Make
+  them only from the modules this file gives out: `state`, `view`, `language`, `commands`, `search`, `autocomplete`,
+  `lint`, `common` (`@lezer/common`) and `highlight` (`@lezer/highlight`). An extension made with another copy of
+  CodeMirror does nothing or throws. CodeMirror's `view` is not the page's:
+
+  ```js
+  import { createEditor, view as cm } from '/sdk/1/editor.js'
+
+  const todo = new cm.MatchDecorator({ regexp: /TODO/g, decoration: cm.Decoration.mark({ class: 'todo' }) })
+  const marks = cm.ViewPlugin.define(
+    (v) => ({ marks: todo.createDeco(v), update(u) { this.marks = todo.updateDeco(u, this.marks) } }),
+    { decorations: (p) => p.marks },
+  )
+  ```
+
+  To bundle somebody's package for CodeMirror, point its imports (`@codemirror/state`) at a small file of yours that
+  exports them from these modules.
+- **What stays stable**: `createEditor` and what it returns only grow, like the rest of the API. CodeMirror's modules
+  keep CodeMirror's own promise for version 6, on which major 1 of the SDK stays.
+- A page may send no form (its sandbox stops one before the page hears of it). The editor makes the buttons of
+  CodeMirror's own dialogs work; in a panel of yours, use `type="button"`.
 
 ## Agents
 
@@ -471,7 +522,8 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
 
 ## Versions
 
-Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
-`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and
+Releases live in `sdk/releases/<version>/` (`view.js`, `editor.js` with its parts, types and licences in `editor/`,
+`frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`, `editor.d.ts`, `api.json`, `manifest.schema.json`, `since.json`,
+`index.json` with a sha256 a file and the editor's sizes). A released file never changes and
 a released version never disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev
 release `1.0.0-dev`, which may still change.

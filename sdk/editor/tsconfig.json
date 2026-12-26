@@ -1,0 +1,8 @@
+{
+  "extends": "../view/tsconfig.json",
+  "include": [
+    "src",
+    "../view/src",
+    "../src/plugin"
+  ]
+}

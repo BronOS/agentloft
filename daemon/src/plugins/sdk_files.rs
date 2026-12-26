@@ -89,6 +89,22 @@ mod tests {
         assert_eq!((pinned.bytes, pinned.etag), (view.bytes, view.etag));
     }
 
+    /// `editor.js` is several files: each one it names is there, by the major too, and is code.
+    #[test]
+    fn the_editor_s_parts_are_served() {
+        let Some(editor) = get("1/editor.js") else {
+            return; // No release in this checkout.
+        };
+        let code = String::from_utf8(editor.bytes.into_owned()).expect("the editor is text");
+        let parts: Vec<&str> =
+            code.split("\"./editor/").skip(1).filter_map(|s| s.split_once('"')).map(|(p, _)| p).collect();
+        assert!(parts.len() > 10, "the shared parts and the languages: {parts:?}");
+        for part in parts {
+            assert!(part.ends_with(".js") && get(&format!("1/editor/{part}")).is_some(), "{part}");
+        }
+        assert!(get("1/editor/LICENSES.txt").is_some(), "with the licences of what is in it");
+    }
+
     #[test]
     fn only_plain_paths_inside_a_release() {
         for bad in

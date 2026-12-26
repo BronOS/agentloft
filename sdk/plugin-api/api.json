@@ -7260,5 +7260,121 @@
       "kind": "const",
       "type": "View"
     }
+  },
+  "editor": {
+    "Editor": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "destroy": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "find": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "focus": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "goToLine": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "line: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "ready": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<void>"
+        },
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "EditorView"
+        }
+      }
+    },
+    "EditorOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "extensions": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Extension"
+        },
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OpenFile"
+        }
+      }
+    },
+    "createEditor": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "element: HTMLElement",
+              "type": "HTMLElement",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "options: EditorOptions",
+              "type": "EditorOptions",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Editor"
+        }
+      ]
+    }
   }
 }

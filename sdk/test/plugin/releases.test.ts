@@ -6,8 +6,15 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { RELEASES, SDK, build, parseVersion, releaseCss, releaseFolders, releasedVersions, sha256, sortVersions } from '../../scripts/release.mjs'
+
+/** Every file under `dir`, by its path there. */
+const filesIn = (dir: string) =>
+  readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(relative(dir, e.parentPath), e.name))
+    .sort()
 
 describe('SDK releases', () => {
   it('a_release_never_changes', () => {
@@ -16,7 +23,7 @@ describe('SDK releases', () => {
       const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { version: string; files: Record<string, string> }
       assert.equal(index.version, v)
       assert.deepEqual(
-        readdirSync(dir).filter((f) => f !== 'index.json').sort(),
+        filesIn(dir).filter((f) => f !== 'index.json'),
         Object.keys(index.files).sort(),
         `releases/${v} holds exactly the files its index names`,
       )
@@ -47,6 +54,7 @@ describe('SDK releases', () => {
     const newest = sortVersions(releaseFolders()).at(-1)
     assert.ok(newest !== undefined, 'no release folder')
     const files = await build(newest)
+    assert.deepEqual([...files.keys()].sort(), filesIn(join(RELEASES, newest)), `releases/${newest} has other files than the source builds`)
     for (const [name, bytes] of files) {
       assert.equal(
         bytes.toString('utf8'),
@@ -63,7 +71,7 @@ describe('SDK releases', () => {
 })
 
 describe('a release types an author\'s plugin', () => {
-  it('plugin.d.ts and view.d.ts alone type-check a backend and a page', () => {
+  it('its .d.ts files alone type-check a backend, a page and an editor with an extension', () => {
     const newest = sortVersions(releaseFolders()).at(-1)!
     const dir = join(RELEASES, newest)
     const tmp = mkdtempSync(join(tmpdir(), 'al-author-'))
@@ -77,9 +85,9 @@ describe('a release types an author\'s plugin', () => {
           noEmit: true,
           lib: ['es2024', 'esnext.disposable', 'dom'],
           types: [],
-          paths: { 'agentloft:plugin': [join(dir, 'plugin.d.ts')], [`/sdk/${parseVersion(newest).major}/view.js`]: [join(dir, 'view.d.ts')] },
+          paths: { 'agentloft:plugin': [join(dir, 'plugin.d.ts')], [`/sdk/${parseVersion(newest).major}/view.js`]: [join(dir, 'view.d.ts')], [`/sdk/${parseVersion(newest).major}/editor.js`]: [join(dir, 'editor.d.ts')] },
         },
-        files: [join(SDK, 'test/plugin/author/backend.ts'), join(SDK, 'test/plugin/author/page.ts')],
+        files: [join(SDK, 'test/plugin/author/backend.ts'), join(SDK, 'test/plugin/author/page.ts'), join(SDK, 'test/plugin/author/editor.ts')],
       }
       writeFileSync(join(tmp, 'tsconfig.json'), JSON.stringify(config))
       execFileSync(join(SDK, 'node_modules/.bin/tsc'), ['-p', join(tmp, 'tsconfig.json')], { stdio: 'pipe' })

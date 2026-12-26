@@ -55,4 +55,5 @@ Tests and the bench: see `CLAUDE.md` (Commands).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The fonts in `client/theme/fonts/` have their own (SIL Open Font License), beside them.
+MIT, see [LICENSE](LICENSE). The fonts in `client/theme/fonts/` have their own (SIL Open Font License), beside them. The
+SDK's editor holds CodeMirror 6 and its packages (MIT): their licences are in each release, `sdk/releases/<version>/editor/`.

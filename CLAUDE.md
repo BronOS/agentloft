@@ -114,9 +114,10 @@ screen follows it.
   exit 0, at most 2 s).
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
   web client and `desktop/` share. For plugins: `sdk/src/plugin/` (the backend's module, `agentloft:plugin`, over the
-  generated `plugin.gen.ts`), `sdk/view/` (the page module, `view.js`), `sdk/plugin-api/` (the API as data:
-  `api.json`, the manifest's schema, `since.json`) and `sdk/releases/<version>/`, which the daemon embeds and serves
-  and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
+  generated `plugin.gen.ts`), `sdk/view/` (the page module, `view.js`), `sdk/editor/` (`editor.js`: CodeMirror 6
+  on `view.file`, its packages pinned in `sdk/package.json`; ADR 0057), `sdk/plugin-api/` (the API as data: `api.json`,
+  the manifest's schema, `since.json`) and `sdk/releases/<version>/`, which the daemon embeds and serves and which never
+  change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
   goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29) and elsewhere (30), in Chromium and WebKit.
