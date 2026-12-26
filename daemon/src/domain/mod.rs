@@ -918,6 +918,11 @@ impl Model for SqlDomains {
                 m.project(project)?;
                 Some(Resolved::Room { room: *id, project: project.clone(), plugin: plugin.clone() })
             }
+            Target::File(id) => {
+                let project = m.files.get(id)?.project.clone();
+                m.project(&project)?;
+                Some(Resolved::File { file: *id, project })
+            }
             Target::Page(id) => {
                 let p = m.pages.get(id)?;
                 m.project(&p.project)?;

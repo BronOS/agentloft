@@ -148,7 +148,7 @@ pub(super) fn layout_refused(e: LayoutError) -> HandlerError {
             e.into()
         }
         LayoutError::Refused(why) => {
-            let mut e = WireError::new(ErrorCode::Failed, "the page cannot go there");
+            let mut e = WireError::new(ErrorCode::Failed, "it cannot go there");
             e.refusal = Some(why);
             e.into()
         }

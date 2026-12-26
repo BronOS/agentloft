@@ -769,8 +769,20 @@ impl Root {
         self.dir.as_fd()
     }
 
+    /// Where an opened file is, as the disk spells it. The Mac's walk answers the names it was given, and a volume that
+    /// ignores case takes many for one file. A file with several names keeps the one it was opened by.
+    pub fn spelled(&self, opened: &Opened) -> RelPath {
+        #[cfg(target_os = "macos")]
+        if let Ok(path) = fd_path(opened.fd.as_fd())
+            && let Ok(real) = self.beneath(&path)
+            && one_name(opened.fd.as_fd())
+        {
+            return real;
+        }
+        opened.real.clone()
+    }
+
     /// `path` (an opened thing's real path) as names beneath the root; anything else is outside.
-    #[cfg(target_os = "linux")]
     fn beneath(&self, path: &Path) -> Result<RelPath, Refusal> {
         let rest = path.strip_prefix(&self.real).map_err(|_| Refusal::Outside)?;
         let mut names = Vec::new();
@@ -782,6 +794,12 @@ impl Root {
         }
         Ok(RelPath(names))
     }
+}
+
+/// Whether an open file has no other names (hard links).
+#[cfg(target_os = "macos")]
+fn one_name(fd: BorrowedFd) -> bool {
+    super::files::fstat(fd).is_ok_and(|st| st.st_nlink == 1)
 }
 
 /// The real path of an open descriptor, as the system names it now.

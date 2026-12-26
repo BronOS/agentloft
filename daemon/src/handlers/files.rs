@@ -1,0 +1,152 @@
+//! `files.*` (ADRs 0055, 0058): opening a project's files, reading them in a window, and their panes. Which file a path
+//! names is decided here, once, through the fence.
+
+use std::sync::Arc;
+
+use agentloft_protocol::*;
+
+use super::browser::layout_refused;
+use super::overlay::{Rate, opener, within_rate};
+use crate::access::Identity;
+use crate::files::{self, BYTES_MAX, Look};
+use crate::plugins::fence::Refusal;
+use crate::ports::{FileChange, NewFile, ProjectRecord};
+use crate::router::{Call, HandlerError, Limit, Router};
+use crate::state::State;
+use crate::transfers::read::Reading;
+
+/// `files.open` from an agent: 10, then one a second.
+const RATE: Rate = Rate { burst: 10, every_ms: 1000 };
+
+fn project(s: &State, id: &ProjectId) -> Result<ProjectRecord, HandlerError> {
+    s.model.project(id).ok_or_else(|| HandlerError::bad_params("no such project"))
+}
+
+/// The pane, still at `generation`: one that shows another file by now is not what the caller means.
+fn pane(s: &State, id: FileId, generation: u32) -> Result<FileInfo, HandlerError> {
+    let file = s.file_panes.file(id).ok_or_else(|| HandlerError::bad_params("no such file"))?;
+    if file.generation != generation {
+        let e = WireError::new(ErrorCode::Failed, "this pane shows another file now").because(reason::CHANGED);
+        return Err(e.into());
+    }
+    Ok(file)
+}
+
+/// The fence's word, as a person reads it.
+fn refused(why: Refusal) -> WireError {
+    let mut e = why.wire();
+    e.message = match why {
+        Refusal::BadPath => "that is not a file's path in the project".into(),
+        Refusal::Outside => "that file is outside the project".into(),
+        Refusal::NotFound | Refusal::NotDir => "there is no such file".into(),
+        Refusal::NotFile => "that is not a file".into(),
+        Refusal::Stale => "the file keeps changing".into(),
+        Refusal::Failed => "the file cannot be read".into(),
+        _ => e.message,
+    };
+    e
+}
+
+/// Runs work on the disk off the async workers.
+async fn on_disk<R: Send + 'static>(
+    work: impl FnOnce() -> Result<R, WireError> + Send + 'static,
+) -> Result<R, HandlerError> {
+    let done = tokio::task::spawn_blocking(work).await;
+    Ok(done.map_err(|_| HandlerError::failed("the file could not be read"))??)
+}
+
+async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResult, HandlerError> {
+    within_rate(&s.agent_rates, &call.identity, "files.open", RATE, s.clock.now())?;
+    let agent = match call.identity {
+        Identity::Agent { terminal } => Some(terminal),
+        _ => None,
+    };
+    if agent.is_some() && (p.place.is_some() || p.keep) {
+        return Err(HandlerError::bad_params("an agent names a path and a line; where it opens is the person's"));
+    }
+    let folder = project(&s, &p.project)?.folder;
+    let fence = s.transfers.fence.clone();
+    let path = on_disk(move || {
+        let root = files::root(&*fence, &folder)?;
+        files::find(&root, &folder, &p.path).map_err(refused)
+    })
+    .await?;
+    let new = NewFile {
+        project: p.project,
+        path,
+        opener: FileOpener::Card,
+        line: p.line,
+        place: p.place.unwrap_or(FilePlace::Tab),
+        preview: !p.keep,
+        opened_by: agent,
+        by: opener(&call.identity, call.connection),
+    };
+    Ok(FileResult { file: s.file_panes.open_file(new).map_err(layout_refused)? })
+}
+
+/// How many bytes a view gets in the form it wants, or why none.
+fn wanted(look: &Look, form: FileForm) -> Result<u64, WireError> {
+    match form {
+        FileForm::Text if look.text.is_none() => {
+            Err(WireError::new(ErrorCode::Failed, "that file is not text").because("notText"))
+        }
+        FileForm::Text => Ok(look.shown),
+        FileForm::Bytes if look.mark.size > BYTES_MAX => {
+            Err(WireError::new(ErrorCode::Failed, "the file is above 64 MB").because(reason::TOO_BIG))
+        }
+        FileForm::Bytes => Ok(look.mark.size),
+    }
+}
+
+async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesReadResult, HandlerError> {
+    let file = pane(&s, p.file, p.generation)?;
+    let folder = project(&s, &file.project)?.folder;
+    let (fence, from, path) = (s.transfers.fence.clone(), folder.clone(), file.path.clone());
+    let look = on_disk(move || files::look(&files::root(&*fence, &from)?, &path).map_err(refused)).await?;
+    let bytes = match p.form {
+        None => None,
+        Some(form) => {
+            let length = wanted(&look, form)?;
+            let reading = Reading {
+                file: file.id,
+                generation: file.generation,
+                folder,
+                path: file.path,
+                mark: look.mark.clone(),
+                length,
+            };
+            let token = s.transfers.offer(call.connection, &call.outbox, reading)?;
+            let cut = length < look.mark.size;
+            Some(FileBytes { token, length: u32::try_from(length).expect("within 64 MB"), cut })
+        }
+    };
+    Ok(FilesReadResult {
+        size: look.mark.size as f64,
+        revision: look.mark.revision,
+        text: look.text,
+        read_only: look.read_only,
+        bytes,
+    })
+}
+
+pub fn register(r: &mut Router<State>) {
+    r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
+    r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
+    r.add::<FilesKeep>(|s: &State, _, p| {
+        pane(s, p.file, p.generation)?;
+        Ok(FileResult { file: s.file_panes.change_file(p.file, p.generation, FileChange::Keep)? })
+    });
+    r.add::<FilesPlace>(|s: &State, caller, p| {
+        let by = opener(&caller.identity, caller.connection);
+        s.file_panes.place_file(p.file, p.place, by).map_err(layout_refused)?;
+        Ok(Empty {})
+    });
+    r.add::<FilesClose>(|s: &State, _, p| {
+        s.file_panes.close_file(p.file)?;
+        Ok(Empty {})
+    });
+}
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

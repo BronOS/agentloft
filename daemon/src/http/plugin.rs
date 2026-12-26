@@ -153,9 +153,10 @@ impl Reads {
 }
 
 /// A file's bytes as a body, read a chunk at a time as it is sent (V1, S15): a page file or a blob is never held
-/// whole. `slot` is held until the body ends or is dropped, or until the read's deadline (P1): a client too slow to
-/// take it gives the slot back then, even while it reads nothing, and the body ends there.
-fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
+/// whole, and what was added to the file since is not sent. `slot` is held until the body ends or is dropped, or until
+/// the read's deadline (P1): a client too slow to take it gives the slot back then, even while it reads nothing, and
+/// the body ends there.
+pub(super) fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
     let deadline = tokio::time::Instant::now() + read_deadline(size);
     let held = std::sync::Arc::new(std::sync::Mutex::new(Some(slot)));
     let (done, ended) = tokio::sync::oneshot::channel::<()>();
@@ -167,7 +168,8 @@ fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
         }
         timer.lock().expect("read slot").take();
     });
-    let state = Some((tokio::fs::File::from_std(file), held, done));
+    let file = tokio::io::AsyncReadExt::take(tokio::fs::File::from_std(file), size);
+    let state = Some((file, held, done));
     let chunks = futures_util::stream::unfold(state, move |state| async move {
         let (mut f, held, done) = state?;
         if tokio::time::Instant::now() >= deadline {

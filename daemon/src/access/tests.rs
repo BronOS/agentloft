@@ -101,6 +101,10 @@ fn page(id: u32, project: &str, opener: Identity) -> Resolved {
     Resolved::Page { page: agentloft_protocol::PageId(id), project: p(project), opener }
 }
 
+fn file(id: u32, project: &str) -> Resolved {
+    Resolved::File { file: agentloft_protocol::FileId(id), project: p(project) }
+}
+
 fn by_plugin(id: &str) -> Identity {
     Identity::Plugin { id: pid(id), project: None }
 }
@@ -170,6 +174,8 @@ fn every_target() -> Vec<Resolved> {
         room(3, "p1", "b"),
         page(2, "p1", by_agent(1)),
         page(3, "p2", by_agent(1)),
+        file(1, "p1"),
+        file(2, "p2"),
     ]
 }
 
@@ -222,6 +228,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         View,
         Page,
         Room,
+        File,
     }
     let on = match target {
         Resolved::None => On::Nothing,
@@ -231,25 +238,32 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Resolved::View { .. } => On::View,
         Resolved::Page { .. } => On::Page,
         Resolved::Room { .. } => On::Room,
+        Resolved::File { .. } => On::File,
     };
     let target_project = match target {
         Resolved::None | Resolved::Plugin(_) => None,
         Resolved::Project(p)
         | Resolved::Terminal { project: p, .. }
         | Resolved::Page { project: p, .. }
-        | Resolved::Room { project: p, .. } => Some(p),
+        | Resolved::Room { project: p, .. }
+        | Resolved::File { project: p, .. } => Some(p),
         Resolved::View { project, .. } => project.as_ref(),
     };
     let (id, place, opener) = match target {
         Resolved::Terminal { id, place, opener, .. } => (Some(*id), Some(*place), Some(opener)),
         Resolved::View { place, .. } => (None, Some(*place), None),
         Resolved::Page { opener, .. } => (None, None, Some(opener)),
-        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) | Resolved::Room { .. } => (None, None, None),
+        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) | Resolved::Room { .. } | Resolved::File { .. } => {
+            (None, None, None)
+        }
     };
     // Which targets each capability takes at all.
     let takes = match cap {
-        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room],
-        Capability::BrowserOpen | Capability::BrowserFolders => vec![On::Project],
+        Capability::Connected => {
+            vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room, On::File]
+        }
+        Capability::BrowserOpen | Capability::BrowserFolders | Capability::FileOpen => vec![On::Project],
+        Capability::FileUse => vec![On::File],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::RoomRead => vec![On::Project, On::Room],
         Capability::RoomManage => vec![On::Room],
@@ -330,7 +344,9 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
                 Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
                 Capability::RoomUse => unbound,
-                Capability::OverlayOpen | Capability::BrowserOpen => unbound && target_project == Some(project),
+                Capability::OverlayOpen | Capability::BrowserOpen | Capability::FileOpen => {
+                    unbound && target_project == Some(project)
+                }
                 Capability::BrowserEdit => {
                     unbound
                         && target_project == Some(project)
@@ -493,6 +509,7 @@ fn any_target() -> impl Strategy<Value = Resolved> {
             .prop_map(|(n, plugin, proj, place)| view(n, plugin, proj, place)),
         (1u32..6, prop_oneof![Just("p1"), Just("p2")], prop_oneof![Just("a"), Just("b")])
             .prop_map(|(n, proj, plugin)| room(n, proj, plugin)),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")]).prop_map(|(n, proj)| file(n, proj)),
     ]
 }
 
@@ -1592,5 +1609,21 @@ proptest! {
         let mut plain = tab(1, "p1");
         plain.agent = None;
         prop_assert!(guest_tab(&plain).agent.is_none());
+    }
+}
+
+/// A file is opened by an owner, or an agent of the project that is nobody else's; its pane is an owner's alone.
+#[test]
+fn a_file_is_opened_by_an_owner_or_an_unbound_agent_of_the_project() {
+    let (open, here) = (Capability::FileOpen, project("p1"));
+    assert!(allows(&agent(1, "p1"), open, &here));
+    assert!(!allows(&agent(1, "p2"), open, &here), "another project's");
+    let guests = a_guest_origin();
+    for (isolated, origin) in [(true, AgentOrigin::Owner), (false, guests)] {
+        assert!(!allows(&agent_from(1, "p1", isolated, origin.clone()), open, &here), "{isolated} {origin:?}");
+    }
+    assert!(!allows(&guest("p1", Scope::All), open, &here));
+    for who in [agent(1, "p1"), guest("p1", Scope::All)] {
+        assert!(!allows(&who, Capability::FileUse, &file(1, "p1")), "{who:?}");
     }
 }

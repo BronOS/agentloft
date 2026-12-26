@@ -12,6 +12,7 @@ pub mod browser;
 pub mod conns;
 pub mod domain;
 pub mod environment;
+pub mod files;
 pub mod folders;
 pub mod handlers {
     pub mod access;
@@ -19,6 +20,7 @@ pub mod handlers {
     pub mod browser;
     pub mod client;
     pub mod daemon;
+    pub mod files;
     pub mod frame;
     pub mod layout;
     pub mod network;
@@ -44,6 +46,7 @@ pub mod server;
 pub mod state;
 pub mod store;
 pub mod terminal;
+pub mod transfers;
 pub mod viewers;
 
 use std::path::PathBuf;
@@ -169,6 +172,7 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
     handlers::browser::register(&mut r, links.clone());
+    handlers::files::register(&mut r);
     handlers::network::register(&mut r, links.clone());
     handlers::rooms::register(&mut r);
     handlers::agents::register(&mut r);
@@ -381,7 +385,11 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let lookup = state.clone();
     let grant: plugins::page_files::GrantOf = Arc::new(move |who| access::Lookup::grant(&*lookup, who));
     let views = plugins::page_files::PageFiles::over(&state.plugins, grant, &data);
-    let front = Arc::new(http::Front::new(links.clone(), domains.clone(), clock, files).with_views(views));
+    let front = Arc::new(
+        http::Front::new(links.clone(), domains.clone(), clock, files)
+            .with_views(views)
+            .with_transfers(state.transfers.clone()),
+    );
     let app = http::app(daemon.clone(), front);
 
     let port = loopback.port;

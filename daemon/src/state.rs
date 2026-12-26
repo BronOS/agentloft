@@ -133,8 +133,9 @@ pub struct State {
     pub pages: Arc<dyn crate::ports::Pages>,
     pub files: crate::browser::files::Files,
     pub rooms: Arc<dyn crate::ports::Rooms>,
-    /// The open files' panes.
+    /// The open files' panes, and their bytes over HTTP.
     pub file_panes: Arc<dyn crate::ports::FilePanes>,
+    pub transfers: Arc<crate::transfers::Transfers>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
@@ -386,6 +387,7 @@ impl State {
         let (rooms_too, clock_too, gate) = (rooms.clone(), clock.clone(), Arc::<crate::agents::Gate>::default());
         let alive: crate::browser::files::Alive = Arc::new(move |who| model_too.grant(who).is_some());
         let files = crate::browser::files::Files::new(plugins.fence.clone(), alive);
+        let transfers = Arc::new(crate::transfers::Transfers::new(plugins.fence.clone(), file_panes.clone()));
         State {
             model,
             records,
@@ -401,6 +403,7 @@ impl State {
             pages,
             rooms,
             file_panes,
+            transfers,
             files,
             plugins,
             terminals: Terminals::default(),
@@ -1246,6 +1249,7 @@ impl Connections for State {
         drop(_frames);
         // Its views' instances end, and their holds on the backends.
         self.plugins.views.disconnected(connection);
+        self.transfers.disconnected(connection);
     }
 
     /// A guest starts with its tab list as of now recorded as sent: a client that never calls `state.sync` is not

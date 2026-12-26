@@ -21,6 +21,8 @@ struct World {
     elsewhere: u64,
     /// A page the owner opened in the agent's project.
     page: u64,
+    /// A file the owner opened there.
+    file: u64,
     token: String,
     _folder: Folder,
 }
@@ -51,6 +53,9 @@ async fn world() -> World {
     let elsewhere = open(&mut owner, &b, json!(["sleep", "300"])).await;
     let page = owner.call("browser.open", json!({"project": a, "address": ""})).await;
     let page = page["result"]["page"]["id"].as_u64().unwrap_or_else(|| panic!("{page}"));
+    std::fs::write(fa.join("notes.md"), "notes").unwrap();
+    let opened = owner.call("files.open", json!({"project": a, "path": "notes.md"})).await;
+    let opened = opened["result"]["file"]["id"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let deadline = Instant::now() + WAIT;
     let token = loop {
         let t = std::fs::read_to_string(&file).unwrap_or_default();
@@ -60,7 +65,7 @@ async fn world() -> World {
         assert!(Instant::now() < deadline, "the tab's program wrote its token");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    World { d, a, mine, other, b, elsewhere, page, token, _folder: folder }
+    World { d, a, mine, other, b, elsewhere, page, file: opened, token, _folder: folder }
 }
 
 async fn agent(w: &World) -> Ws<tokio::net::UnixStream> {
@@ -164,6 +169,10 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "browser.report" => json!({"page": w.page, "loads": 1}),
         "browser.folders" => json!({"project": a}),
         "browser.allowFolder" | "browser.forgetFolder" => json!({"project": a, "folder": "/srv/x"}),
+        "files.open" => json!({"project": w.b, "path": "a"}),
+        "files.read" | "files.keep" => json!({"file": w.file, "generation": 1}),
+        "files.place" => json!({"file": w.file, "place": "tab"}),
+        "files.close" => json!({"file": w.file}),
         "project.add" => json!({"folder": "/"}),
         "folders.list" => json!({"path": "/"}),
         "project.update" => json!({"project": a, "name": "x"}),

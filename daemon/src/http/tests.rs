@@ -116,6 +116,7 @@ async fn start_full(
         Some(views) => front.with_views(views),
         None => front,
     };
+    let front = front.with_transfers(state.transfers.clone());
     let front = Arc::new(match body_deadline {
         Some(d) => front.with_body_deadline(d),
         None => front,

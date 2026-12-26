@@ -161,6 +161,48 @@ async fn a_file_page_s_key_goes_only_to_the_window_that_loads_it() {
     }
 }
 
+/// A token for a file's bytes, used, refused and unused: only in the answer to the window that asked for it.
+#[tokio::test]
+async fn a_file_token_goes_only_to_the_window_that_asked() {
+    let folder = Folder::new("nosecret-token");
+    std::fs::write(folder.0.join("a.md"), "notes").unwrap();
+    let mut d = Daemon::start(&folder.0);
+    let (mut window, mut other) = (tcp(&d).await, tcp(&d).await);
+    window.hello(&d.token).await;
+    other.hello(&d.token).await;
+    let project = window.call("project.add", json!({"folder": folder.0})).await["result"]["id"].clone();
+    let file = window.call("files.open", json!({"project": project, "path": "a.md"})).await["result"]["file"].clone();
+    let mut tokens = Vec::new();
+    for _ in 0..3 {
+        let read = json!({"file": file["id"], "generation": file["generation"], "form": "text"});
+        let read = window.call("files.read", read).await;
+        tokens.push(read["result"]["bytes"]["token"].as_str().unwrap_or_else(|| panic!("{read}")).to_string());
+    }
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let at = |token: &str| format!("http://localhost:{}/d/{token}", d.port);
+    for status in [200, 204] {
+        assert_eq!(http.get(at(&tokens[0])).send().await.unwrap().status(), status);
+    }
+    // One the front door refuses, which it does log.
+    let foreign = http.get(at(&tokens[1])).header("origin", "http://evil.example").send().await.unwrap();
+    assert_eq!(foreign.status(), 403);
+    other.drain(Duration::from_millis(300)).await;
+    window.drain(Duration::from_millis(100)).await;
+    d.stop();
+
+    let mut files = Vec::new();
+    files_under(&d.data, &mut files);
+    for token in &tokens {
+        assert_eq!(window.seen.join("\n").matches(token).count(), 1, "in its own answer");
+        assert!(!other.seen.join("\n").contains(token), "a frame to another connection");
+        assert!(!d.stderr.lock().unwrap().contains(token), "stderr");
+        for f in &files {
+            let bytes = std::fs::read(f).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains(token), "{}", f.display());
+        }
+    }
+}
+
 /// A plugin's sign-in: the daemon keeps the refresh token and the client secret sealed in its secret store. Neither is
 /// in stderr, `access.log`, any file in the data folder or a frame to another owner connection, and the backend's answer
 /// carries only the access token. The owner's client is the person's browser here: it follows the page the effect

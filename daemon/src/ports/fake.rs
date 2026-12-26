@@ -373,7 +373,7 @@ impl Model for MemModel {
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
-            Target::View(_) | Target::Page(_) | Target::Room(_) => None,
+            Target::View(_) | Target::Page(_) | Target::Room(_) | Target::File(_) => None,
         }
     }
 

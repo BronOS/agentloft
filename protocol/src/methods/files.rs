@@ -1,13 +1,14 @@
 //! `files.*`: the files a project has open (ADR 0055). A file is a leaf of the layout, moved with `layout.move`; its
-//! content changes in place under one id. The daemon keeps which file a pane shows and what opens it; the bytes go
-//! another way.
+//! content changes in place under one id. The daemon keeps which file a pane shows and what opens it. A file's bytes go
+//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes (ADR 0058).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ProjectId, TerminalId};
+use super::{Empty, ProjectId, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
+use crate::method::Method;
 use crate::plugin::{FileId, PluginId};
 
 /// Where a file opens.
@@ -49,6 +50,208 @@ pub struct FileInfo {
     pub opened_by: Option<TerminalId>,
     /// Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
     pub generation: u32,
+}
+
+// ---- open, read, keep, place, close ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesOpenParams {
+    pub project: ProjectId,
+    /// Relative to the project, or absolute in it.
+    pub path: String,
+    /// From 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+    /// For a file not open yet; absent, a tab. The person's alone: an agent that sends it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<FilePlace>,
+    /// It stays when the next file is looked at. Without it the file is the project's preview; an agent's always stays.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub keep: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FileResult {
+    pub file: FileInfo,
+}
+
+pub struct FilesOpen;
+
+impl Method for FilesOpen {
+    const NAME: &'static str = "files.open";
+    const DOC: &'static str = "Show a project's file in its windows. One already open is brought up, at the new line.";
+    const CAPABILITY: Capability = Capability::FileOpen;
+    type Params = FilesOpenParams;
+    type Result = FileResult;
+    fn target(params: &FilesOpenParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+/// What a view wants of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FileForm {
+    /// Text to show or edit: up to 16 MiB, the end cut off past that. Refused (`notText`) for any other file.
+    Text,
+    /// The bytes as they are: up to 64 MiB, refused (`tooBig`) past that.
+    Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesReadParams {
+    pub file: FileId,
+    /// The pane's generation this is for. One that shows another file by now is refused (`changed`).
+    pub generation: u32,
+    /// Absent: only what the file is, no bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub form: Option<FileForm>,
+}
+
+/// How a text's lines end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LineEnds {
+    Lf,
+    Crlf,
+    /// Some of each: every line keeps its own.
+    Mixed,
+}
+
+/// What a text file is made of, as far as it is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileText {
+    /// Whether it is UTF-8. Text in another encoding is shown as well as it can be, and never changed.
+    pub utf8: bool,
+    pub line_ends: LineEnds,
+    /// It begins with UTF-8's byte order mark, which is in the bytes too.
+    pub bom: bool,
+}
+
+/// Why a file cannot be edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FileReadOnly {
+    NotText,
+    NotUtf8,
+    /// Above 5 MiB.
+    TooBig,
+    /// It has other names (hard links): a save would leave them with the old content.
+    HardLinks,
+    /// The system does not let agentloft change the file or its folder.
+    NoWrite,
+}
+
+/// Where a file's bytes are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBytes {
+    /// For one `GET /d/<token>`, within 60 s, while this connection lives. Never shown, never kept.
+    pub token: String,
+    /// How many bytes come.
+    pub length: u32,
+    /// The file goes on after them.
+    pub cut: bool,
+}
+
+/// What a file is now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesReadResult {
+    /// In bytes; a double, so a file above 4 GiB fits.
+    pub size: f64,
+    /// Any change to the file changes it.
+    pub revision: String,
+    /// Absent: not text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<FileText>,
+    /// Absent: it can be edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_only: Option<FileReadOnly>,
+    /// The bytes of this very revision, when a `form` was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bytes: Option<FileBytes>,
+}
+
+pub struct FilesRead;
+
+impl Method for FilesRead {
+    const NAME: &'static str = "files.read";
+    const DOC: &'static str =
+        "What an open file is (size, text or not, whether it can be edited), and a token for its bytes.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesReadParams;
+    type Result = FilesReadResult;
+    fn target(params: &FilesReadParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesKeepParams {
+    pub file: FileId,
+    /// As in `files.read`: a click on one preview never keeps the next.
+    pub generation: u32,
+}
+
+pub struct FilesKeep;
+
+impl Method for FilesKeep {
+    const NAME: &'static str = "files.keep";
+    const DOC: &'static str = "Keep the preview: the next file looked at no longer takes its place.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesKeepParams;
+    type Result = FileResult;
+    fn target(params: &FilesKeepParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesPlaceParams {
+    pub file: FileId,
+    pub place: FilePlace,
+}
+
+pub struct FilesPlace;
+
+impl Method for FilesPlace {
+    const NAME: &'static str = "files.place";
+    const DOC: &'static str = "Move a file to a tab of its own or an overlay, and keep it; one already there stays.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesPlaceParams;
+    type Result = Empty;
+    fn target(params: &FilesPlaceParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FileParams {
+    pub file: FileId,
+}
+
+pub struct FilesClose;
+
+impl Method for FilesClose {
+    const NAME: &'static str = "files.close";
+    const DOC: &'static str = "Close a file's pane. The file itself stays.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FileParams;
+    type Result = Empty;
+    fn target(params: &FileParams) -> Target {
+        Target::File(params.file)
+    }
 }
 
 // ---- events ------------------------------------------------------------------------------------------------------

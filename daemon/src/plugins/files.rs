@@ -103,7 +103,7 @@ fn c_name(name: &OsStr) -> Result<CString, Refusal> {
     CString::new(name.as_bytes()).map_err(|_| Refusal::BadPath)
 }
 
-fn fstat(fd: BorrowedFd) -> Result<libc::stat, Refusal> {
+pub(crate) fn fstat(fd: BorrowedFd) -> Result<libc::stat, Refusal> {
     // SAFETY: a zeroed `stat` is a valid buffer for the call to fill.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: a valid descriptor and buffer.

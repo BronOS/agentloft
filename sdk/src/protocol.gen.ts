@@ -991,6 +991,98 @@ openedBy?: TerminalId,
  */
 generation: number, };
 
+export type FilesOpenParams = { project: ProjectId, 
+/**
+ * Relative to the project, or absolute in it.
+ */
+path: string, 
+/**
+ * From 1.
+ */
+line?: number, 
+/**
+ * For a file not open yet; absent, a tab. The person's alone: an agent that sends it is refused.
+ */
+place?: FilePlace, 
+/**
+ * It stays when the next file is looked at. Without it the file is the project's preview; an agent's always stays.
+ */
+keep?: boolean, };
+
+export type FileResult = { file: FileInfo, };
+
+export type FileForm = "text" | "bytes";
+
+export type FilesReadParams = { file: FileId, 
+/**
+ * The pane's generation this is for. One that shows another file by now is refused (`changed`).
+ */
+generation: number, 
+/**
+ * Absent: only what the file is, no bytes.
+ */
+form?: FileForm, };
+
+export type LineEnds = "lf" | "crlf" | "mixed";
+
+export type FileText = { 
+/**
+ * Whether it is UTF-8. Text in another encoding is shown as well as it can be, and never changed.
+ */
+utf8: boolean, lineEnds: LineEnds, 
+/**
+ * It begins with UTF-8's byte order mark, which is in the bytes too.
+ */
+bom: boolean, };
+
+export type FileReadOnly = "notText" | "notUtf8" | "tooBig" | "hardLinks" | "noWrite";
+
+export type FileBytes = { 
+/**
+ * For one `GET /d/<token>`, within 60 s, while this connection lives. Never shown, never kept.
+ */
+token: string, 
+/**
+ * How many bytes come.
+ */
+length: number, 
+/**
+ * The file goes on after them.
+ */
+cut: boolean, };
+
+export type FilesReadResult = { 
+/**
+ * In bytes; a double, so a file above 4 GiB fits.
+ */
+size: number, 
+/**
+ * Any change to the file changes it.
+ */
+revision: string, 
+/**
+ * Absent: not text.
+ */
+text?: FileText, 
+/**
+ * Absent: it can be edited.
+ */
+readOnly?: FileReadOnly, 
+/**
+ * The bytes of this very revision, when a `form` was asked for.
+ */
+bytes?: FileBytes, };
+
+export type FilesKeepParams = { file: FileId, 
+/**
+ * As in `files.read`: a click on one preview never keeps the next.
+ */
+generation: number, };
+
+export type FilesPlaceParams = { file: FileId, place: FilePlace, };
+
+export type FileParams = { file: FileId, };
+
 export type FilePaneData = { file: FileInfo, };
 
 export type FileClosedData = { project: ProjectId, file: FileId, };
@@ -2788,6 +2880,16 @@ export type Methods = {
   "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
   /** The folders outside a project its pages may show. Requires `browser.folders`. */
   "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
+  /** Show a project's file in its windows. One already open is brought up, at the new line. Requires `file.open`. */
+  "files.open": { params: FilesOpenParams; result: FileResult };
+  /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
+  "files.read": { params: FilesReadParams; result: FilesReadResult };
+  /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
+  "files.keep": { params: FilesKeepParams; result: FileResult };
+  /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */
+  "files.place": { params: FilesPlaceParams; result: Empty };
+  /** Close a file's pane. The file itself stays. Requires `file.use`. */
+  "files.close": { params: FileParams; result: Empty };
   /** A room's messages, oldest first, at most 100 a call. Requires `room.read`. */
   "room.messages": { params: RoomMessagesParams; result: RoomMessagesResult };
   /** Every document of a room. Requires `room.read`. */

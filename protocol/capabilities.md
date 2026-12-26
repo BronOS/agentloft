@@ -56,6 +56,11 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
 | `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
 | `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
+| `files.open` | `file.open` | Show a project's file in its windows. One already open is brought up, at the new line. |
+| `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
+| `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
+| `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
+| `files.close` | `file.use` | Close a file's pane. The file itself stays. |
 | `room.messages` | `room.read` | A room's messages, oldest first, at most 100 a call. |
 | `room.docs` | `room.read` | Every document of a room. |
 | `room.doc` | `room.read` | One document of a room. |
@@ -240,7 +245,8 @@ A connection receives an event only if its principal holds the capability on the
 
 Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by
 the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path
-(one holder, one plugin, checked at each request).
+(one holder, one plugin, checked at each request), `token` by the transfer token in its path (one file, once, while
+the connection it was made on lives; ADR 0058).
 
 | Route | Auth | What it serves |
 |---|---|---|
@@ -260,4 +266,5 @@ the one-time secret in its body, `socket` by the credential in `hello`, `ticket`
 | `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
+| `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

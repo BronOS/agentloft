@@ -487,6 +487,7 @@ proptest! {
     /// For random trees with links and random paths into them, whatever a lookup opens is beneath the root by its real
     /// path, is where the lookup says it is, is never the secret beside the root, and is never in `c` (standing for
     /// agentloft's data folder beneath the grant); on Linux the kernel's lookup and the walk agree on every answer.
+    /// The same holds of the path a file is opened by in a window (`crate::files`), and of what is read there.
     #[test]
     fn nothing_resolves_outside_the_root(
         entries in prop::collection::vec(entry(), 0..14),
@@ -512,6 +513,15 @@ proptest! {
                     if !dir && fs::metadata(&real).map(|m| m.is_file()).unwrap_or(false) {
                         prop_assert_eq!(fs::read_to_string(&real).unwrap(), "in");
                     }
+                }
+                for typed in [path.display(), w.root().join(path.display()).display().to_string()] {
+                    let Ok(found) = crate::files::find(&root, &w.root(), &typed) else { continue };
+                    let real = fs::canonicalize(w.root().join(&found)).unwrap();
+                    prop_assert_eq!(&real, &w.root().join(&found), "{} is a real path", typed);
+                    prop_assert!(!real.starts_with(w.root().join("c")), "{typed} is in the data folder");
+                    let mut text = String::new();
+                    crate::files::open(&root, &found).unwrap().read_to_string(&mut text).unwrap();
+                    prop_assert_eq!(text, "in");
                 }
                 answers.push(answer.map(|o| o.real));
             }

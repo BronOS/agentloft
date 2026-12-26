@@ -33,6 +33,9 @@ pub enum Kind {
     /// A request under `/v/` (a view's files and blobs, a page's blob upload): its ticket is the capability, so any
     /// Origin passes (a sandboxed page's is `null`); a Host of ours only, and never a redirect.
     Ticket,
+    /// A file's bytes under `/d/`: its token is the capability. Never redirected, as `Ticket`; but only our own pages
+    /// fetch it, so an Origin, when there is one, must be ours.
+    Token,
 }
 
 /// What the HTTP layer does with a request.
@@ -238,8 +241,9 @@ pub fn decide(asked: &Asked<'_>, doors: &Doors) -> Decision {
         Kind::Upgrade if asked.origin.is_some_and(|o| o != ours) => return Decision::Refuse(Why::Origin),
         Kind::Upgrade => {}
         // A frame's address is always its page's origin; an alias is no page of ours and gets no redirect.
-        Kind::Ticket if alias => return Decision::Refuse(Why::Host),
-        Kind::Ticket => {}
+        Kind::Ticket | Kind::Token if alias => return Decision::Refuse(Why::Host),
+        Kind::Token if asked.origin.is_some_and(|o| o != ours) => return Decision::Refuse(Why::Origin),
+        Kind::Ticket | Kind::Token => {}
     }
     Decision::Pass { origin: ours, place }
 }
@@ -255,6 +259,8 @@ pub enum Class {
     View,
     /// [`PAGE_FRAME`]: the empty page the client frames the Browser's pages in.
     PageFrame,
+    /// `/d/`: a file's bytes: [`token_headers`].
+    Bytes,
 }
 
 /// An empty page of our origin that the client puts one frame in: a page of the Browser, sandboxed. Only this page may
@@ -266,6 +272,8 @@ pub fn class(path: &str) -> Class {
         Class::PageFrame
     } else if path.starts_with("/v/") {
         Class::View
+    } else if path.starts_with("/d/") {
+        Class::Bytes
     } else if path.starts_with("/sdk/") || path.starts_with("/theme/") {
         Class::Shared
     } else {
@@ -330,6 +338,24 @@ pub fn page_frame_headers() -> Vec<(&'static str, &'static str)> {
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
         ("cross-origin-resource-policy", "same-origin"),
+    ]
+}
+
+/// The headers of a file's bytes. They are on our own origin and anybody's: an HTML file of a project opened as a page
+/// there would be the client itself. So nothing may show them (sandboxed, no type guessed, framed by nobody), no other
+/// origin may read them, and nothing stores them. The route adds that they are a download.
+pub fn token_headers() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "content-security-policy",
+            "sandbox; default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-resource-policy", "same-origin"),
+        ("cache-control", "no-store"),
     ]
 }
 
@@ -572,7 +598,7 @@ mod tests {
         /// Whatever is asked, what passes asked for one of our origins, and a browser's page was of that origin.
         #[test]
         fn only_our_origins_ever_pass(
-            kind in proptest::sample::select(vec![Kind::Static, Kind::Post, Kind::Upgrade, Kind::Ticket]),
+            kind in proptest::sample::select(vec![Kind::Static, Kind::Post, Kind::Upgrade, Kind::Ticket, Kind::Token]),
             name in proptest::sample::select(vec![
                 "localhost", "LOCALHOST", "127.0.0.1", "[::1]", "192.168.1.20", "192.168.1.21", "0.0.0.0", "example.com",
                 "evil.example", "localhost.evil.example", "[fd00::1]", "", "box.localhost", "a.b.localhost", ".localhost",
@@ -613,7 +639,9 @@ mod tests {
                 }
                 match kind {
                     Kind::Post => assert_eq!(ask.origin.as_deref(), Some(ours.as_str())),
-                    Kind::Upgrade => assert!(ask.origin.as_ref().is_none_or(|o| *o == ours), "{ask:?}"),
+                    Kind::Upgrade | Kind::Token => {
+                        assert!(ask.origin.as_ref().is_none_or(|o| *o == ours), "{ask:?}");
+                    }
                     Kind::Static | Kind::Ticket => {}
                 }
             }
@@ -770,6 +798,36 @@ mod tests {
                 Decision::Refuse(Why::Host)
             );
         }
+    }
+
+    #[test]
+    fn a_token_request_is_our_own_page_s_and_never_redirected() {
+        let at = |host: &str, origin| decide(Kind::Token, Some(host), origin, "/d/t", P);
+        for origin in [None, Some("http://localhost:7433")] {
+            assert_eq!(at("localhost:7433", origin), here(P));
+            assert_eq!(at("127.0.0.1:7433", origin), Decision::Refuse(Why::Host), "a redirect would show the token");
+        }
+        // A plugin's page has the origin `null`.
+        for origin in ["null", "http://evil.example", "http://localhost:3000"] {
+            assert_eq!(at("localhost:7433", Some(origin)), Decision::Refuse(Why::Origin), "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_file_s_bytes_are_never_a_page_of_ours() {
+        assert_eq!(class("/d/token"), Class::Bytes);
+        let headers = token_headers();
+        let csp = headers.iter().find(|(n, _)| *n == "content-security-policy").unwrap().1;
+        assert!(csp.starts_with("sandbox; default-src 'none'") && !csp.contains("allow-"), "{csp}");
+        for header in [
+            ("x-content-type-options", "nosniff"),
+            ("cross-origin-resource-policy", "same-origin"),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+        ] {
+            assert!(headers.contains(&header), "{header:?}");
+        }
+        assert!(headers.iter().all(|(n, _)| *n != "set-cookie" && !n.starts_with("access-control-")));
     }
 
     #[test]

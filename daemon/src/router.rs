@@ -328,7 +328,8 @@ fn admit<M: Method, S: Lookup>(
                 crate::access::Resolved::Project(p)
                 | crate::access::Resolved::Terminal { project: p, .. }
                 | crate::access::Resolved::Page { project: p, .. }
-                | crate::access::Resolved::Room { project: p, .. } => Some(p),
+                | crate::access::Resolved::Room { project: p, .. }
+                | crate::access::Resolved::File { project: p, .. } => Some(p),
                 crate::access::Resolved::View { project, .. } => project.as_ref(),
                 crate::access::Resolved::None | crate::access::Resolved::Plugin(_) => None,
             };
@@ -641,6 +642,10 @@ mod tests {
             "browser.place" => json!({"page": 1, "place": "tab"}),
             "browser.report" => json!({"page": 1, "loads": 1}),
             "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
+            "files.open" => json!({"project": "p1", "path": "a"}),
+            "files.read" | "files.keep" => json!({"file": 1, "generation": 1}),
+            "files.place" => json!({"file": 1, "place": "tab"}),
+            "files.close" => json!({"file": 1}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
             | "room.hide" => json!({"room": 1}),
             "room.doc" => json!({"room": 1, "path": "shared/a"}),

@@ -198,6 +198,10 @@ pub struct Front {
     body_deadline: std::time::Duration,
     /// The `/v/` reads sent at once, across every page and per ticket.
     reads: Arc<plugin::Reads>,
+    /// The open files' bytes; `None` (every `/d/` request an empty 204) until they are wired.
+    pub transfers: Option<Arc<crate::transfers::Transfers>>,
+    /// The `/d/` reads sent at once, across every window and per connection.
+    transfer_reads: plugin::Reads,
 }
 
 impl Front {
@@ -213,6 +217,8 @@ impl Front {
             uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
             body_deadline: plugin::BODY_DEADLINE,
             reads: Arc::new(plugin::Reads::new()),
+            transfers: None,
+            transfer_reads: plugin::Reads::new(),
         }
     }
 
@@ -225,6 +231,12 @@ impl Front {
     /// Serves the views' files under their tickets.
     pub fn with_views(mut self, views: crate::plugins::page_files::PageFiles) -> Front {
         self.views = Some(Arc::new(views));
+        self
+    }
+
+    /// Serves the open files' bytes for their tokens.
+    pub fn with_transfers(mut self, transfers: Arc<crate::transfers::Transfers>) -> Front {
+        self.transfers = Some(transfers);
         self
     }
 
@@ -275,6 +287,9 @@ fn handler<S: Lookup + Connections + 'static>(
         }
         (HttpMethod::Post, Auth::Ticket, "/v/{ticket}/blob") => {
             post(move |req: Request| async move { plugin::blob_put(&front, req).await })
+        }
+        (HttpMethod::Get, Auth::Token, "/d/{token}") => {
+            get(move |req: Request| async move { transfer::get(&front, req).await })
         }
         (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
             post(move |axum::Extension(asker): axum::Extension<Asker>, headers: HeaderMap, body: Body| async move {
@@ -475,6 +490,8 @@ async fn front_door(
         Method::GET | Method::HEAD if path == SOCKET_PATH => Kind::Upgrade,
         // A view's files and a page's blob upload: the ticket is the capability.
         Method::GET | Method::HEAD | Method::POST if path.starts_with("/v/") => Kind::Ticket,
+        // A file's bytes: the token is the capability.
+        Method::GET | Method::HEAD if path.starts_with("/d/") => Kind::Token,
         Method::GET | Method::HEAD => Kind::Static,
         // A POST, and any other method (which no route takes), must prove our Origin.
         _ => Kind::Post,
@@ -527,6 +544,7 @@ async fn front_door(
                 Kind::Post => "post",
                 Kind::Upgrade => "upgrade",
                 Kind::Ticket => "ticket",
+                Kind::Token => "token",
             };
             crate::audit::front_door_refused(kind, why.word());
             empty(StatusCode::FORBIDDEN)
@@ -536,6 +554,11 @@ async fn front_door(
     match front_door::class(&path) {
         front_door::Class::App => {
             for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
+                out.insert(name, HeaderValue::from_static(value));
+            }
+        }
+        front_door::Class::Bytes => {
+            for (name, value) in front_door::token_headers() {
                 out.insert(name, HeaderValue::from_static(value));
             }
         }
@@ -571,6 +594,7 @@ fn cache_control(path: &str) -> &'static str {
 }
 
 mod plugin;
+mod transfer;
 
 #[cfg(test)]
 mod tests;

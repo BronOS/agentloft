@@ -21,6 +21,9 @@ pub enum Auth {
     /// A view ticket in the path: a capability for one plugin's page files and blobs, held by one owner device or
     /// guest and checked live at each request. Not a sign-in secret: it reaches no socket and no other plugin.
     Ticket,
+    /// A transfer token in the path (ADR 0058): a capability for one file in one direction, made over a signed-in
+    /// socket and dead with that connection. One for reading works once, within 60 s. Not a sign-in secret either.
+    Token,
 }
 
 impl Auth {
@@ -30,6 +33,7 @@ impl Auth {
             Auth::Redeem => "redeem",
             Auth::Socket => "socket",
             Auth::Ticket => "ticket",
+            Auth::Token => "token",
         }
     }
 }
@@ -102,6 +106,13 @@ pub const ROUTES: &[Route] = &[
         auth: Auth::Redeem,
         doc: "Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`).",
     },
+    Route {
+        method: HttpMethod::Get,
+        path: "/d/{token}",
+        auth: Auth::Token,
+        doc: "The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an \
+              empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`.",
+    },
     Route { method: HttpMethod::Get, path: "/ws", auth: Auth::Socket, doc: "The WebSocket; `hello` authenticates." },
 ];
 
@@ -121,6 +132,7 @@ mod tests {
                 Auth::Ticket => {
                     assert!(r.path.starts_with("/v/{ticket}/"), "{}: a ticket is the path's first segment", r.path)
                 }
+                Auth::Token => assert_eq!((r.method, r.path), (HttpMethod::Get, "/d/{token}")),
             }
         }
         assert_eq!(ROUTES.iter().filter(|r| r.auth == Auth::Redeem).count(), 1);
@@ -129,7 +141,8 @@ mod tests {
 
     /// A secret travels only in a fragment or a POST body, never in a path: no route captures a segment after
     /// `/open` or `/join`. A view ticket is in a path, and is not a sign-in secret: it reaches one plugin's files and
-    /// blobs for one holder, never the socket (`/ws` reads only `hello`).
+    /// blobs for one holder, never the socket (`/ws` reads only `hello`). Nor is a transfer token: it is for one file,
+    /// once.
     #[test]
     fn no_route_takes_a_secret_in_its_path() {
         for r in ROUTES {
