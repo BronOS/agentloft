@@ -89,4 +89,33 @@ describe('reading a file', () => {
     expect(r.result).toEqual({ kind: 'stale' })
     expect(r.calls).toHaveLength(1)
   })
+
+  it('one given up while the daemon answers still spends its token, and takes no body', async () => {
+    const ended = new AbortController()
+    const signals: AbortSignal[] = []
+    let went = false
+    const call = (() => (ended.abort(), Promise.resolve(text(1, 5)))) as unknown as Call
+    const fetch = (async (_url: unknown, init: RequestInit) => {
+      went = !init.signal!.aborted
+      signals.push(init.signal!)
+      return new Response(bytes('hello'))
+    }) as typeof globalThis.fetch
+    expect(await readFile(FILE, { call, fetch }, ended.signal)).toEqual({ kind: 'stale' })
+    expect([went, signals.map((s) => s.aborted)]).toEqual([true, [true]])
+  })
+
+  it('one given up while its bytes come is cut off there', async () => {
+    const ended = new AbortController()
+    let cut = false
+    const fetch = (async (_url: unknown, init: RequestInit) => {
+      const body = new ReadableStream({
+        start: (c) => init.signal!.addEventListener('abort', () => ((cut = true), c.error(new Error('cut')))),
+      })
+      setTimeout(() => ended.abort(), 0)
+      return new Response(body)
+    }) as typeof globalThis.fetch
+    const call = (() => Promise.resolve(text(1, 5))) as unknown as Call
+    expect(await readFile(FILE, { call, fetch }, ended.signal)).toEqual({ kind: 'stale' })
+    expect(cut).toBe(true)
+  })
 })

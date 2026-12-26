@@ -448,6 +448,38 @@ test('an opener without any right to files opens the one it is given, for an age
   await expect(page.locator(`.vframe[data-file="${file.id}"] iframe`)).toBeFocused()
 })
 
+test('a linked plugin whose opener gets another view, then goes, leaves no dead page over the file', async ({ page }) => {
+  const p = await project()
+  const dir = join(daemon.home, 'plugins', 'moving')
+  const write = (view: string | null) => {
+    const manifest = {
+      api: 2, id: 'test.moving', name: 'Moving', version: '1.0.0', sdk: '^1.0', scope: 'project', main: 'main.ts', description: 'Shows logs.',
+      contributes: { views: ['one', 'two'].map((id) => ({ id, page: `${id}/index.html`, title: 'Logs', hosts: ['file'] })), openers: view === null ? [] : [{ id: 'log', title: 'Logs', view, files: ['.log'] }] },
+    }
+    writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest))
+  }
+  for (const id of ['one', 'two']) {
+    mkdirSync(join(dir, id), { recursive: true })
+    writeFileSync(join(dir, id, 'index.html'), `<!doctype html><html lang="en"><title>Logs</title><script type="module" src="page.js"></script><body><pre></pre></body></html>`)
+    writeFileSync(join(dir, id, 'page.js'), `import { view } from '/sdk/1/view.js'\nawait view.ready\ndocument.querySelector('pre').textContent = '${id}: ' + (await view.file.text())\n`)
+  }
+  write('one')
+  writeFileSync(join(dir, 'main.ts'), "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n")
+  const moving = await linkAndApprove(daemon, dir, [p.id])
+  writeFileSync(join(p.folder, 'out.log'), 'started\n')
+  const f = await p.file('out.log')
+  await at(page, p.id, f.id)
+  await expect(pageOf(page, f.id).locator('pre')).toHaveText('one: started')
+  // Nothing more is asked for, so the folder's change is taken at the restart, with no approval.
+  write('two')
+  await p.owner.call('plugin.restart', { plugin: moving.id })
+  await expect(pageOf(page, f.id).locator('pre')).toHaveText('two: started')
+  write(null)
+  await p.owner.call('plugin.restart', { plugin: moving.id })
+  await expect(page.locator('.vframe[data-file]')).toHaveCount(0)
+  await expect(pane(page).locator('pre')).toHaveText('started\n', { useInnerText: false })
+})
+
 test('aloft file open shows a file in the window, at its line', async ({ page }) => {
   const p = await project()
   await at(page, p.id)

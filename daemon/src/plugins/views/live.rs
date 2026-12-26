@@ -168,7 +168,7 @@ fn backend_of(status: Option<&HostStatus>) -> agentloft_protocol::Backend {
 }
 
 /// The opener that put a view in a file's pane, while the plugin still has it with that view.
-fn opener_of<'a>(record: &'a PluginRecord, r: &PlacementRecord) -> Option<&'a OpenerDecl> {
+pub fn opener_of<'a>(record: &'a PluginRecord, r: &PlacementRecord) -> Option<&'a OpenerDecl> {
     let at = r.file.as_ref()?;
     record.manifest.contributes.openers.iter().find(|o| o.id == at.opener && o.view == r.view)
 }
@@ -283,6 +283,19 @@ impl Live {
                 self.host_changed(&HostChangedData { plugin: record.id.clone(), host });
             }
         }
+    }
+
+    /// Follows the plugins' manifests: a linked folder's change is taken with no approval when it asks for nothing more,
+    /// so an opener may be gone, or have another view, while a file is open with it. Its window hears `view.removed`
+    /// and asks for the file's view again.
+    pub fn follow_plugins(&self, mut plugins: tokio::sync::watch::Receiver<u64>) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let me = self.clone();
+        rt.spawn(async move {
+            while plugins.changed().await.is_ok() {
+                me.files_changed();
+            }
+        });
     }
 
     fn host_changed(&self, change: &HostChangedData) {
@@ -761,7 +774,8 @@ impl Views for Live {
 
     fn files_changed(&self) {
         for r in self.placements.take_stale_files() {
-            self.gone(&r, "person", false);
+            let opens = self.records.plugin(&r.plugin).is_some_and(|p| opener_of(&p, &r).is_some());
+            self.gone(&r, if opens { "person" } else { "plugin" }, false);
         }
     }
 

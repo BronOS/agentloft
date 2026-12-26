@@ -35,15 +35,23 @@ export interface ReadDeps {
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const reasonOf = (e: unknown) => (e instanceof ProtocolError ? e.reason : undefined)
 
-/** The bytes a token stands for; null when they did not come whole. The token goes nowhere else: not into an error. */
+/** The bytes a token stands for; null when they did not come whole. The token goes nowhere else: not into an error. It is
+ * asked for even when nobody waits any more: one left unspent counts against the whole window until it is too late for it.
+ * What is given up is the body, once the answer has begun. */
 async function take(get: typeof globalThis.fetch, bytes: { token: string; length: number }, signal: AbortSignal): Promise<ArrayBuffer | null> {
+  const cut = new AbortController()
+  const giveUp = () => cut.abort()
   try {
-    const answer = await get(`/d/${bytes.token}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal })
-    if (answer.status !== 200) return null
+    const answer = await get(`/d/${bytes.token}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: cut.signal })
+    if (signal.aborted) giveUp()
+    else signal.addEventListener('abort', giveUp)
+    if (cut.signal.aborted || answer.status !== 200) return null
     const got = await answer.arrayBuffer()
     return got.byteLength === bytes.length ? got : null
   } catch {
     return null
+  } finally {
+    signal.removeEventListener('abort', giveUp)
   }
 }
 
@@ -59,9 +67,9 @@ export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: Rea
     let wait: number | undefined = PAUSES[n]
     try {
       const is = await d.call('files.read', ask === 'facts' ? at : { ...at, form: ask })
-      if (signal.aborted) return { kind: 'stale' }
-      if (ask === 'facts') return { kind: 'facts', is }
+      if (ask === 'facts') return signal.aborted ? { kind: 'stale' } : { kind: 'facts', is }
       const got = is.bytes ? await take(get, is.bytes, signal) : null
+      if (signal.aborted) return { kind: 'stale' }
       // Text in another encoding is most often this one, and it has a letter for every byte. The mark at a text's start is
       // no part of what is shown.
       if (got && ask === 'bytes') return { kind: 'bytes', bytes: got, is }

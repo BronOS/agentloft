@@ -86,7 +86,7 @@ impl Hub {
         let hosts = super::supervisor::build(deps, registry.clone(), links.clone(), children.clone());
         let effects = super::effects::build(deps);
         Hub {
-            views: super::views::build(deps, hosts.clone(), effects.clone()),
+            views: super::views::build(deps, &registry, hosts.clone(), effects.clone()),
             actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             terminal_keys: Arc::default(),

@@ -770,6 +770,58 @@ async fn a_files_view_goes_with_its_plugin() {
     assert_eq!(w.views.open(&key(), p).unwrap_err().code, ErrorCode::BadParams);
 }
 
+/// A linked plugin's manifest changes with no approval: an opener with another view, or none any more, leaves no page
+/// behind. The windows hear it go, and the file's view is asked for anew.
+#[tokio::test]
+async fn a_files_view_goes_when_its_opener_changes() {
+    let w = world();
+    let window = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, window.clone());
+    let removed = || {
+        let told = window.queued_text();
+        let told = told.iter().map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap());
+        told.filter(|e| e["topic"] == "view.removed")
+            .map(|e| e["data"]["placement"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (tick, ticks) = tokio::sync::watch::channel(0);
+    w.views.follow_plugins(ticks);
+    let f = file(&w, "a.md");
+    let first = w.views.file_view(&f).unwrap();
+    w.views.attach(attacher(1, false), first).unwrap();
+    settle().await;
+
+    // A change that leaves the opener as it is closes nothing.
+    tick.send(1).unwrap();
+    settle().await;
+    assert_eq!((w.views.file_view(&f).unwrap(), removed()), (first, vec![]));
+
+    // The opener has another view.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "g", "page": "views/g/index.html", "hosts": ["file"], "title": "G" }
+    ], "openers": [{ "id": "o", "title": "O", "view": "g", "files": [".md"], "write": true }] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    w.d.set_plugin(Arc::new(r));
+    tick.send(2).unwrap();
+    settle().await;
+    assert_eq!(removed(), vec![u64::from(first.0)]);
+    assert!(w.d.placement(first).is_none());
+    assert!(calls(&w).iter().any(|c| matches!(c, CallPayload::ViewDisconnect { .. })), "its page ended");
+    let next = w.views.file_view(&f).unwrap();
+    assert!(w.views.attach(attacher(1, false), next).unwrap().url.contains("/views/g/index.html"));
+
+    // The opener is gone: core shows the file.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    only_a_view(&mut r);
+    w.d.set_plugin(Arc::new(r));
+    tick.send(3).unwrap();
+    settle().await;
+    assert_eq!(removed(), vec![u64::from(first.0), u64::from(next.0)]);
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+}
+
 /// Gives a record the view for files, and no opener.
 fn only_a_view(r: &mut crate::plugins::record::PluginRecord) {
     let mut m = serde_json::to_value(&*r.manifest).unwrap();

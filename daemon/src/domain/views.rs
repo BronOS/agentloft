@@ -12,6 +12,7 @@ use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
 use crate::layout;
+use crate::plugins::views::live::opener_of;
 use crate::ports::{
     DomainError, InFile, LayoutError, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements,
 };
@@ -371,8 +372,10 @@ impl Placements for SqlDomains {
     fn take_stale_files(&self) -> Vec<PlacementRecord> {
         let _emit = self.emitting();
         let mut m = self.write();
-        let ids: Vec<PlacementId> =
-            m.views.values().filter(|r| r.file.as_ref().is_some_and(|f| !m.shows(f))).map(|r| r.id).collect();
+        // A plugin that is gone or off has its views closed by itself (`close_plugin`).
+        let lost = |r: &PlacementRecord| m.plugins.get(&r.plugin).is_some_and(|p| opener_of(p, r).is_none());
+        let stale = |r: &PlacementRecord| r.file.as_ref().is_some_and(|f| !m.shows(f) || lost(r));
+        let ids: Vec<PlacementId> = m.views.values().filter(|r| stale(r)).map(|r| r.id).collect();
         ids.iter().filter_map(|id| m.views.remove(id)).collect()
     }
 

@@ -776,7 +776,8 @@ pub trait Placements: Send + Sync {
     /// The placement of a file's view in its pane, minted once for each generation, and whether it is new. Refused when
     /// the pane is no longer at that generation.
     fn file_placement(&self, plugin: &PluginId, view: &str, at: InFile) -> Result<(PlacementId, bool), DomainError>;
-    /// Takes away the placements of files whose pane is closed or shows another file by now.
+    /// Takes away the placements of files whose pane is closed or shows another file by now, and those whose plugin no
+    /// longer has their opener with that view.
     fn take_stale_files(&self) -> Vec<PlacementRecord>;
     /// The plugin is gone: its settings placements go.
     fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord>;

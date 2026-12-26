@@ -218,8 +218,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
             asks.delete(m.id)
+            // A read given up keeps its place until it has ended: the daemon still reads the file for it.
             reads.get(m.id)?.abort()
-            reads.delete(m.id)
             return
           case 'read': {
             const refuse = (error: { code: string; reason?: string; message: string }) => ch.send({ t: 'read', id: m.id, error })
@@ -228,8 +228,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             const ac = new AbortController()
             reads.set(m.id, ac)
             void q.file.read(m.form, ac.signal).then((a) => {
-              if (ac.signal.aborted) return
               reads.delete(m.id)
+              if (ac.signal.aborted) return
               ch.send({ t: 'read', id: m.id, ...a }, 'bytes' in a ? [a.bytes] : [])
             })
             return

@@ -544,7 +544,7 @@ pub trait Views: Send + Sync {
     fn file_view(&self, _file: &FileInfo) -> Result<PlacementId, WireError> {
         Err(not_built())
     }
-    /// A file's pane closed or shows another file: the views of what it showed close.
+    /// A file's pane closed or shows another file, or a plugin's openers changed: the views that show nothing now close.
     fn files_changed(&self) {}
     /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
     /// caller's check, at each request.
