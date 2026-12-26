@@ -1,0 +1,348 @@
+//! Noticing a change of an open file on the disk (`files.changed`; ADR 0056). A file is followed from the first time a
+//! window reads its pane until the pane closes or shows another file; with none open, nothing runs. The folder the file is
+//! in is watched, not the file: so a new file renamed over it is noticed as a write into it is. Files in one folder share
+//! its watch (`crate::plugins::watch`, which also keeps what it reports to that very folder).
+//!
+//! What the watch reports only says when to look. Each look compares the file's mark with the one the windows were last
+//! told of, so a report of something else, or of a save already told, is no news. A folder further up that is swapped for
+//! another reports nothing; the next save's compare finds it. A program that writes many times a
+//! second is told of at once, then every [`EVERY`] while it goes on, and once more when it has ended.
+//!
+//! A save tells of itself, with its number, and the looks wait while one is under way: what a window saved never comes
+//! back to it as somebody else's change. The mark has the disk clock's grain: a write that leaves the size as it was
+//! within one tick of the save before it (under 5 ms on an older Linux) is not told of, but the next save, which compares
+//! the bytes, still refuses to go over it.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use agentloft_protocol::{FileChanged, FileChangedData, FileId, FileInfo};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+use super::Mark;
+use crate::plugins::fence::{RelPath, Root, fold};
+use crate::plugins::ports::Fence;
+use crate::plugins::watch::{self, Signal};
+use crate::ports::{Fanout, FilePanes, broadcast};
+
+/// The shortest time between two changes told of one file, saves aside.
+pub const EVERY: Duration = Duration::from_millis(500);
+/// How often a file is looked for whose folder is gone: nothing can be watched there.
+const AWAY: Duration = Duration::from_secs(2);
+
+/// The files followed now.
+pub struct Watching(Arc<Inner>);
+
+struct Inner {
+    fence: Arc<dyn Fence>,
+    panes: Arc<dyn FilePanes>,
+    fanout: Arc<dyn Fanout>,
+    files: Mutex<HashMap<FileId, Followed>>,
+    /// The folders watched, by the project's folder and the path in it.
+    folders: Mutex<HashMap<(PathBuf, String), Weak<Folder>>>,
+}
+
+/// One file followed. Dropped, its task ends, and with it the watches nobody else needs.
+struct Followed {
+    generation: u32,
+    /// The mark last told of; `None`: no such file.
+    told: Option<String>,
+    /// A window read another version than the last one told of: the next look tells of the file whatever it finds.
+    behind: bool,
+    /// Its saves under way, and all there were.
+    saving: u32,
+    saves: u64,
+    wake: Arc<Notify>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// A watched folder, and who hears of which name in it.
+struct Folder {
+    ears: Mutex<Vec<(u64, String, Arc<Notify>)>>,
+    gone: AtomicBool,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // The watch is the task's.
+        if let Some(task) = self.task.lock().expect("folder task").take() {
+            task.abort();
+        }
+    }
+}
+
+impl Folder {
+    fn ears(&self) -> MutexGuard<'_, Vec<(u64, String, Arc<Notify>)>> {
+        self.ears.lock().expect("folder ears")
+    }
+
+    fn heard(&self, signal: &Signal) {
+        for (_, name, wake) in self.ears().iter() {
+            let named = match signal {
+                Signal::Events(events) => events.iter().any(|e| may_be(name, &e.name)),
+                Signal::Ready | Signal::Overflow | Signal::Gone => true,
+            };
+            if named {
+                wake.notify_one();
+            }
+        }
+    }
+}
+
+/// Whether two names can be one file's. A disk may take both cases, and more than one spelling of an accent, for the same;
+/// a look too many costs little.
+fn may_be(a: &str, b: &str) -> bool {
+    a == b || fold(a.as_ref()) == fold(b.as_ref()) || !(a.is_ascii() || b.is_ascii())
+}
+
+/// A place among a folder's ears, given up when dropped.
+struct Ear {
+    folder: Arc<Folder>,
+    path: String,
+    id: u64,
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        self.folder.ears().retain(|(id, ..)| *id != self.id);
+    }
+}
+
+/// What a look found: the file's mark, and whether every folder it needs is watched.
+struct Glance {
+    mark: Option<String>,
+    watched: bool,
+}
+
+impl Inner {
+    fn files(&self) -> MutexGuard<'_, HashMap<FileId, Followed>> {
+        self.files.lock().expect("followed files")
+    }
+
+    fn tell(&self, file: &FileInfo, save: Option<u32>) {
+        let FileInfo { id, project, generation, .. } = file;
+        let data = FileChangedData { project: project.clone(), file: *id, generation: *generation, save };
+        broadcast::<FileChanged>(&*self.fanout, &data);
+    }
+
+    /// An ear for the name at `path` in its folder, which is watched from here on.
+    fn listen(&self, root: &Root, folder: &Path, path: &RelPath, wake: &Arc<Notify>) -> Option<Ear> {
+        static EARS: AtomicU64 = AtomicU64::new(0);
+        let (parent, name) = path.split_leaf()?;
+        let (name, key) = (name.to_str()?.to_string(), (folder.to_path_buf(), parent.display()));
+        let mut folders = self.folders.lock().expect("watched folders");
+        let known = folders.get(&key).and_then(Weak::upgrade).filter(|f| !f.gone.load(Ordering::SeqCst));
+        let folder = match known {
+            Some(folder) => folder,
+            None => {
+                let (watch, mut signals) = watch::start(root, &parent).ok()?;
+                let made =
+                    Arc::new(Folder { ears: Mutex::default(), gone: AtomicBool::new(false), task: Mutex::default() });
+                let to = Arc::downgrade(&made);
+                let task = tokio::spawn(async move {
+                    let _watch = watch;
+                    while let Some(signal) = signals.recv().await {
+                        let Some(folder) = to.upgrade() else { return };
+                        if signal == Signal::Gone {
+                            folder.gone.store(true, Ordering::SeqCst);
+                        }
+                        folder.heard(&signal);
+                    }
+                });
+                *made.task.lock().expect("folder task") = Some(task);
+                folders.retain(|_, f| f.strong_count() > 0);
+                folders.insert(key, Arc::downgrade(&made));
+                made
+            }
+        };
+        let id = EARS.fetch_add(1, Ordering::Relaxed);
+        folder.ears().push((id, name, wake.clone()));
+        Some(Ear { folder, path: path.display(), id })
+    }
+
+    /// Looks at the file, through the fence, and at what is watched for it: its folder, and where a link has taken its
+    /// place, the folder that one leads to as well. Watched first, then looked at, so no change falls between.
+    fn glance(&self, folder: &Path, path: &str, ears: &mut Vec<Ear>, wake: &Arc<Notify>) -> Glance {
+        ears.retain(|e| !e.folder.gone.load(Ordering::SeqCst));
+        let nothing = Glance { mark: None, watched: false };
+        let Ok(root) = super::root(&*self.fence, folder) else { return nothing };
+        let Ok(rel) = RelPath::parse(path) else { return nothing };
+        let mut need = vec![rel.clone()];
+        for _ in 0..3 {
+            ears.retain(|e| need.iter().any(|n| n.display() == e.path));
+            for path in &need {
+                if !ears.iter().any(|e| e.path == path.display()) {
+                    ears.extend(self.listen(&root, folder, path, wake));
+                }
+            }
+            let watched = ears.len() == need.len();
+            let Ok(at) = root.open_at(&rel, libc::O_RDONLY | libc::O_NONBLOCK) else {
+                return Glance { mark: None, watched };
+            };
+            if !need.contains(&at.real) {
+                need = vec![rel.clone(), at.real];
+                continue;
+            }
+            let mark = Mark::of(&File::from(at.fd)).ok().map(|m| m.revision);
+            return Glance { mark, watched };
+        }
+        nothing
+    }
+
+    /// Takes in what a look found that began after `saves` saves. True when it was told of; `None`: it says nothing,
+    /// because a save came in between.
+    fn found(&self, file: &FileInfo, saves: u64, mark: Option<String>) -> Option<bool> {
+        let mut files = self.files();
+        let known = files.get_mut(&file.id).filter(|f| f.generation == file.generation)?;
+        if known.saving > 0 || known.saves != saves {
+            return None;
+        }
+        let news = std::mem::take(&mut known.behind) || known.told != mark;
+        known.told = mark;
+        // Under the lock, so a save cannot be told of first and then this older state.
+        if news {
+            self.tell(file, None);
+        }
+        Some(news)
+    }
+}
+
+/// Follows one file until its pane is gone or shows another.
+async fn follow(inner: Weak<Inner>, file: FileInfo, folder: PathBuf, wake: Arc<Notify>) {
+    let mut ears = Vec::new();
+    loop {
+        let Some(me) = inner.upgrade() else { return };
+        if me.panes.file(file.id).is_none_or(|now| now.generation != file.generation) {
+            // Its place is taken by itself: `sweep` or the next read of the pane.
+            return;
+        }
+        let saves = me.files().get(&file.id).map(|f| f.saves);
+        let (look, at, path, ear) = (me.clone(), folder.clone(), file.path.clone(), wake.clone());
+        let looked = tokio::task::spawn_blocking(move || {
+            let mut ears = ears;
+            let found = look.glance(&at, &path, &mut ears, &ear);
+            (ears, found)
+        });
+        let Ok((back, found)) = looked.await else { return };
+        ears = back;
+        let told = saves.and_then(|saves| me.found(&file, saves, found.mark));
+        drop(me);
+        if told == Some(true) {
+            tokio::time::sleep(EVERY).await;
+        }
+        // A save that got in the way wakes it when it ends.
+        if found.watched {
+            wake.notified().await;
+        } else {
+            let _ = tokio::time::timeout(AWAY, wake.notified()).await;
+        }
+    }
+}
+
+impl Watching {
+    pub fn new(fence: Arc<dyn Fence>, panes: Arc<dyn FilePanes>, fanout: Arc<dyn Fanout>) -> Watching {
+        Watching(Arc::new(Inner { fence, panes, fanout, files: Mutex::default(), folders: Mutex::default() }))
+    }
+
+    /// A window has read `file`, in the project at `folder`, with this mark, or found no such file. From here on it hears
+    /// of every other one, also of one that came before the folder was watched. On the daemon's runtime.
+    pub fn read(&self, file: &FileInfo, folder: &Path, mark: Option<&str>) {
+        let mut files = self.0.files();
+        if let Some(known) = files.get_mut(&file.id)
+            && known.generation == file.generation
+            && !known.task.is_finished()
+        {
+            known.behind |= known.told.as_deref() != mark;
+            known.wake.notify_one();
+            return;
+        }
+        let wake = Arc::new(Notify::new());
+        let task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), folder.to_path_buf(), wake.clone()));
+        let told = mark.map(str::to_string);
+        let new = Followed { generation: file.generation, told, behind: false, saving: 0, saves: 0, wake, task };
+        files.insert(file.id, new);
+    }
+
+    /// A save of `file` begins. Until its end nothing is told of the file.
+    pub fn saving(&self, file: &FileInfo) -> Saving<'_> {
+        if let Some(f) = self.0.files().get_mut(&file.id).filter(|f| f.generation == file.generation) {
+            f.saving += 1;
+        }
+        Saving { watching: self, file: file.clone() }
+    }
+
+    /// Lets go of the files whose panes are gone or show another. Called when a pane closes or changes.
+    pub fn sweep(&self) {
+        let gone: Vec<Followed> = {
+            let mut files = self.0.files();
+            let stale = |(id, f): (&FileId, &Followed)| {
+                self.0.panes.file(*id).is_none_or(|now| now.generation != f.generation).then_some(*id)
+            };
+            let stale: Vec<FileId> = files.iter().filter_map(stale).collect();
+            stale.iter().filter_map(|id| files.remove(id)).collect()
+        };
+        drop(gone);
+    }
+
+    #[cfg(test)]
+    pub fn followed(&self) -> usize {
+        self.0.files().len()
+    }
+
+    /// How many folders are watched.
+    #[cfg(test)]
+    pub fn folders(&self) -> usize {
+        self.0.folders.lock().unwrap().values().filter(|f| f.strong_count() > 0).count()
+    }
+}
+
+/// A save under way; dropped, the looks go on.
+pub struct Saving<'a> {
+    watching: &'a Watching,
+    file: FileInfo,
+}
+
+impl Saving<'_> {
+    /// The file is saved, as number `save`, and has this mark: every window hears of it now. With no mark somebody has
+    /// written to it since, and the next look tells of that too.
+    pub fn saved(&self, save: u32, mark: Option<String>) {
+        let mut files = self.watching.0.files();
+        if let Some(f) = files.get_mut(&self.file.id).filter(|f| f.generation == self.file.generation) {
+            // The text that was there already: nothing was written.
+            if mark.is_some() && f.told == mark {
+                return;
+            }
+            f.behind |= mark.is_none();
+            f.told = mark;
+        }
+        self.watching.0.tell(&self.file, Some(save));
+    }
+}
+
+impl Drop for Saving<'_> {
+    fn drop(&mut self) {
+        if let Some(f) = self.watching.0.files().get_mut(&self.file.id)
+            && f.generation == self.file.generation
+        {
+            f.saving = f.saving.saturating_sub(1);
+            f.saves += 1;
+            f.wake.notify_one();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

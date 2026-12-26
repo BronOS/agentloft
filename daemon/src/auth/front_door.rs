@@ -26,7 +26,7 @@ use tokio::time::Instant;
 pub enum Kind {
     /// A GET or HEAD of a static file.
     Static,
-    /// A state-changing request (`POST /auth/redeem`).
+    /// A state-changing request (`POST /auth/redeem`, `PUT /u/<token>`).
     Post,
     /// A WebSocket upgrade (`GET /ws`).
     Upgrade,
@@ -259,7 +259,7 @@ pub enum Class {
     View,
     /// [`PAGE_FRAME`]: the empty page the client frames the Browser's pages in.
     PageFrame,
-    /// `/d/`: a file's bytes: [`token_headers`].
+    /// `/d/` and `/u/`: a file's bytes: [`token_headers`].
     Bytes,
 }
 
@@ -272,7 +272,7 @@ pub fn class(path: &str) -> Class {
         Class::PageFrame
     } else if path.starts_with("/v/") {
         Class::View
-    } else if path.starts_with("/d/") {
+    } else if path.starts_with("/d/") || path.starts_with("/u/") {
         Class::Bytes
     } else if path.starts_with("/sdk/") || path.starts_with("/theme/") {
         Class::Shared
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn a_file_s_bytes_are_never_a_page_of_ours() {
-        assert_eq!(class("/d/token"), Class::Bytes);
+        assert_eq!((class("/d/token"), class("/u/token")), (Class::Bytes, Class::Bytes));
         let headers = token_headers();
         let csp = headers.iter().find(|(n, _)| *n == "content-security-policy").unwrap().1;
         assert!(csp.starts_with("sandbox; default-src 'none'") && !csp.contains("allow-"), "{csp}");

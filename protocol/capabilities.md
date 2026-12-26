@@ -58,6 +58,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
 | `files.open` | `file.open` | Show a project's file in its windows. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
+| `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |
 | `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
@@ -227,6 +228,7 @@ A connection receives an event only if its principal holds the capability on the
 | `room.deleted` | `room.read` | A room was deleted. |
 | `files.pane` | `project.read` | A file opened, or its pane shows another file, opener or line, or is kept. |
 | `files.closed` | `project.read` | A file's pane closed. |
+| `files.changed` | `file.use` | An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
@@ -268,4 +270,5 @@ the connection it was made on lives; ADR 0058).
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
 | `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`. |
+| `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out, or `{ error }` with a status that fits. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

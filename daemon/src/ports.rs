@@ -897,6 +897,35 @@ pub trait FilePanes: Send + Sync {
     }
 }
 
+/// The temporary file of a save under way, as the store knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveTemp {
+    /// The project's folder, the folder in it, and the file's own name.
+    pub root: PathBuf,
+    pub folder: String,
+    pub name: String,
+    /// The digests it may be deleted with; `None` while it is written, when it is nobody's but the save's.
+    pub known: Option<Vec<String>>,
+}
+
+/// The temporary files of saves, recorded so that a crash leaves none (`crate::files::save`). What `add_temp` and
+/// `temp_ready` wrote is on the disk when they answer.
+pub trait SaveTemps: Send + Sync {
+    /// Before the file is made.
+    fn add_temp(&self, _: &SaveTemp) -> Result<i64, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// The new text is whole on the disk, and is about to change places with the file.
+    fn temp_ready(&self, _id: i64, _known: &[String]) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// The file is gone.
+    fn temp_done(&self, _id: i64) {}
+    fn temps_left(&self) -> Vec<(i64, SaveTemp)> {
+        Vec::new()
+    }
+}
+
 /// Where a terminal sits in its room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomSeat {

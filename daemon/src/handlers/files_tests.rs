@@ -40,6 +40,11 @@ fn rig_with_openers() -> Rig {
             ("edit", true, json!([{"id": "code", "title": "E", "view": "v", "files": ["*", ".md"], "write": true}])),
             ("pics", true, json!([{"id": "pic", "title": "P", "view": "v", "files": [".png"], "place": "overlay"}])),
             ("down", true, json!([{"id": "txt", "title": "D", "view": "v", "files": [".txt"]}])),
+            (
+                "agentloft.look",
+                true,
+                json!([{"id": "raw", "title": "L", "view": "v", "files": [".raw"], "write": true}]),
+            ),
             ("off", false, json!([{"id": "csv", "title": "O", "view": "v", "files": [".csv"]}])),
         ] {
             let on: &[&str] = if on { &[&project] } else { &[] };
@@ -52,7 +57,7 @@ fn rig_with_openers() -> Rig {
             d.set_plugin(Arc::new(r.clone()));
             registry.add(r);
         }
-        assert_eq!(registry.on_in(&ProjectId(project)).len(), 3);
+        assert_eq!(registry.on_in(&ProjectId(project)).len(), 4);
         let views = crate::plugins::views::live::Live::new(
             d.clone(),
             d.clone(),
@@ -275,6 +280,8 @@ async fn an_agent_opens_and_does_nothing_else() {
     }
     // Its own file included.
     let id = json!({"file": file.id.0, "generation": file.generation, "place": "tab"});
+    let save = json!({"file": file.id.0, "generation": file.generation, "revision": "x"});
+    assert_eq!(r.call(&agent, "files.save", save).await.unwrap_err().code, ErrorCode::Refused);
     for method in ["files.read", "files.view", "files.keep", "files.place", "files.close"] {
         let e = r.call(&agent, method, id.clone()).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::Refused, "{method}");
@@ -349,4 +356,131 @@ async fn a_connection_asks_for_so_many_tokens() {
     let e = r.read(&me, &file, Some("bytes")).await.unwrap_err();
     assert_eq!((e.code, e.retry_ms.is_some()), (ErrorCode::Limited, true));
     assert!(r.read(&me, &file, None).await.is_ok(), "what the file is costs none");
+}
+
+impl Rig {
+    async fn save(&self, c: &Conn, file: &FileInfo, revision: Option<&str>) -> Result<FilesSaveResult, WireError> {
+        let mut params = json!({"file": file.id.0, "generation": file.generation});
+        if let Some(revision) = revision {
+            params["revision"] = json!(revision);
+        }
+        Ok(serde_json::from_value(self.call(c, "files.save", params).await?).unwrap())
+    }
+    /// What `PUT /u/<token>` does with a text; `None`: the token is good for nothing.
+    fn put(&self, token: &str, text: &str) -> Option<Result<FileSaved, WireError>> {
+        let held = self.s.transfers.take_write(token, Place::Here)?;
+        self.s.transfers.write(&held, text)
+    }
+    fn on_disk(&self, path: &str) -> String {
+        std::fs::read_to_string(self.base.join("project").join(path)).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_window_saves_the_version_it_read() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    let file = r.open(&me, "a.md").await.unwrap();
+    assert!(file.preview);
+    let read = r.read(&me, &file, Some("text")).await.unwrap();
+    let begun = r.save(&me, &file, Some(&read.revision)).await.unwrap();
+    assert_eq!(u64::from(begun.max), files::EDIT_MAX);
+    assert!(!r.d.file(file.id).unwrap().preview, "what is edited stays open");
+    assert_eq!(r.on_disk("a.md"), "# a\r\n", "nothing yet");
+    let saved = r.put(&begun.token, "# b\n").unwrap().unwrap();
+    assert_eq!((r.on_disk("a.md").as_str(), saved.size), ("# b\r\n", 5));
+    assert!(r.put(&begun.token, "# c\n").is_none(), "once");
+    assert_eq!(r.read(&me, &file, None).await.unwrap().revision, saved.revision);
+    // The next save goes on from its answer, and one more on the first version is told so before a byte is sent.
+    let stale = (ErrorCode::Failed, Some("stale".to_string()));
+    assert_eq!(why(r.save(&me, &file, Some(&read.revision)).await.unwrap_err()), stale);
+    let next = r.save(&me, &file, Some(&saved.revision)).await.unwrap();
+    assert_ne!(next.save, begun.save);
+    // Somebody writes while the text is on its way.
+    std::fs::write(r.base.join("project/a.md"), "# x\r\n").unwrap();
+    assert_eq!(why(r.put(&next.token, "# c\n").unwrap().unwrap_err()), stale);
+    assert_eq!(r.on_disk("a.md"), "# x\r\n");
+    // Gone: only a save that says so makes it again.
+    let now = r.read(&me, &file, None).await.unwrap().revision;
+    assert_eq!(why(r.save(&me, &file, None).await.unwrap_err()), stale);
+    std::fs::remove_file(r.base.join("project/a.md")).unwrap();
+    assert_eq!(why(r.save(&me, &file, Some(&now)).await.unwrap_err()), stale);
+    let again = r.save(&me, &file, None).await.unwrap();
+    r.put(&again.token, "# d\n").unwrap().unwrap();
+    assert_eq!(r.on_disk("a.md"), "# d\n");
+}
+
+/// What opens a file saves it only when its manifest says `write`, and one that is not agentloft's own never saves what can
+/// make something run.
+#[tokio::test]
+async fn a_file_is_saved_by_an_opener_that_writes() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    let project = r.base.join("project");
+    std::fs::create_dir(project.join(".vscode")).unwrap();
+    for name in [".vscode/tasks.json", ".vscode/tasks.raw", "a.raw"] {
+        std::fs::write(project.join(name), "old").unwrap();
+    }
+    for (path, answer) in [
+        ("b.md", None),
+        ("a.raw", None),
+        ("picture.png", Some("viewOnly")),
+        ("a.bin", Some("viewOnly")),
+        (".vscode/tasks.json", Some("runs")),
+        (".vscode/tasks.raw", None),
+    ] {
+        let file = r.open(&me, path).await.unwrap();
+        let read = r.read(&me, &file, None).await.unwrap();
+        assert_eq!(read.read_only == Some(FileReadOnly::Runs), answer == Some("runs"), "{path}");
+        let got = r.save(&me, &file, Some(&read.revision)).await;
+        let got = got.err().map(|e| (e.code, e.reason.unwrap()));
+        assert_eq!(got, answer.map(|word| (ErrorCode::Refused, word.to_string())), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_for_a_save_dies_with_its_pane_and_its_connection() {
+    let r = rig_with_openers();
+    let me = r.owner();
+    let begin = async |file: &FileInfo| {
+        let read = r.read(&me, file, None).await.unwrap();
+        r.save(&me, file, Some(&read.revision)).await.unwrap().token
+    };
+    let file = r.open(&me, "a.md").await.unwrap();
+    let before = begin(&file).await;
+    // One token is no other: this one neither reads nor saves from another place.
+    assert!(r.s.transfers.take(&before, Place::Here).is_none());
+    let bytes = r.token(&me, &file).await;
+    assert!(r.put(&bytes, "x").is_none());
+    // Taken in time, and then the pane is closed while the text is on its way.
+    let held = r.s.transfers.take_write(&before, Place::Here).unwrap();
+    let after = begin(&file).await;
+    r.call(&me, "files.close", json!({"file": file.id.0, "generation": file.generation})).await.unwrap();
+    assert!(r.s.transfers.write(&held, "x").is_none());
+    assert!(r.put(&after, "x").is_none());
+    let file = r.open(&me, "a.md").await.unwrap();
+    let ended = begin(&file).await;
+    crate::server::Connections::disconnected(&*r.s, me.id());
+    assert!(r.put(&ended, "x").is_none());
+    assert_eq!(r.on_disk("a.md"), "# a\r\n");
+}
+
+/// A file is followed once a window has read it, until its pane is closed.
+#[tokio::test]
+async fn only_a_file_that_was_read_is_followed() {
+    let r = rig();
+    let me = r.owner();
+    let file = r.open(&me, "a.md").await.unwrap();
+    let watching = &r.s.transfers.watching;
+    assert_eq!((watching.followed(), watching.folders()), (0, 0));
+    r.read(&me, &file, None).await.unwrap();
+    assert_eq!(watching.followed(), 1);
+    std::fs::remove_file(r.base.join("project/a.md")).unwrap();
+    let next = r.open(&me, "b.md").await.unwrap();
+    assert_eq!(watching.followed(), 0, "the preview shows another");
+    std::fs::remove_file(r.base.join("project/b.md")).unwrap();
+    r.read(&me, &next, None).await.unwrap_err();
+    assert_eq!(watching.followed(), 1, "it may come back");
+    r.call(&me, "files.close", json!({"file": next.id.0, "generation": next.generation})).await.unwrap();
+    assert_eq!(watching.followed(), 0);
 }

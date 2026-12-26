@@ -101,3 +101,22 @@ pub async fn reach(d: &Daemon, project: &str, call: &str, args: Value) -> Value 
     let bytes = base64::engine::general_purpose::STANDARD.decode(stdout).unwrap_or_else(|e| panic!("{e}: {answer}"));
     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("reach {call}: {e}: {answer}"))
 }
+
+/// A plugin whose one page opens any text file and may change it: what a window saves with. Its backend does nothing.
+/// Written into `dir`.
+pub fn editor_plugin(dir: &Path) -> std::path::PathBuf {
+    let manifest = json!({
+        "api": 2, "id": "dev.test.editor", "name": "Editor", "version": "1.0.0", "sdk": "^1.0", "scope": "app",
+        "main": "main.ts",
+        "contributes": {
+            "views": [{"id": "text", "page": "text.html", "hosts": ["file"], "title": "Text"}],
+            "openers": [{"id": "text", "title": "Text", "view": "text", "files": ["*"], "write": true}],
+        },
+    });
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    let main = "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n";
+    std::fs::write(dir.join("main.ts"), main).unwrap();
+    std::fs::write(dir.join("text.html"), "<!doctype html>").unwrap();
+    dir.to_path_buf()
+}

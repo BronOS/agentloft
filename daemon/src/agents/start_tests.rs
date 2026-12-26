@@ -211,6 +211,7 @@ fn rig_as(
         pages: d.clone(),
         rooms: d.clone(),
         file_panes: d.clone(),
+        save_temps: d.clone(),
         plugins,
     };
     let backend = crate::terminal::fake::FakeBackend::new(script);

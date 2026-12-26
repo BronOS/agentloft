@@ -31,6 +31,19 @@ pub fn offers(plugins: &Hub, project: &ProjectId) -> Vec<Offer> {
         .collect()
 }
 
+/// Whether a file opened with `with` is changed by it: its plugin's manifest says `write`. Asked of the manifest alone: what
+/// was typed just before the plugin was turned off, or failed, is still saved.
+pub fn writes(plugins: &Hub, with: &FileOpener) -> bool {
+    let FileOpener::Plugin { plugin, opener } = with else { return false };
+    let record = plugins.registry.record(plugin);
+    record.is_some_and(|r| r.manifest.contributes.openers.iter().any(|o| &o.id == opener && o.write))
+}
+
+/// Whether a file is opened with a plugin that is not agentloft's own. Only what comes with agentloft may have such an id.
+pub fn foreign(with: &FileOpener) -> bool {
+    matches!(with, FileOpener::Plugin { plugin, .. } if !plugin.0.starts_with("agentloft."))
+}
+
 /// What opens the file at `path`, and where when nobody says: the opener that names its kind most closely (a whole name,
 /// then the longest ending), then one for every text file, else core itself. Of two alike, the first offered.
 pub fn pick(offers: &[Offer], path: &str, text: bool) -> (FileOpener, FilePlace) {

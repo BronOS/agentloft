@@ -1,32 +1,48 @@
-//! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket and fetches the bytes with it. Now
-//! `GET /d/<token>`, for the files open in a project; saving, downloads and uploads come to the same routes.
+//! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
+//! it: `GET /d/<token>` for a file open in a project, `PUT /u/<token>` for the text of a save. Downloads and uploads come
+//! to the same routes.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use agentloft_protocol::{Capability, Target, WireError};
+use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireError};
 use tokio::time::Instant;
 
 use crate::auth::front_door::Place;
+use crate::files::watch::Watching;
 use crate::outbox::Outbox;
 use crate::plugins::ports::Fence;
-use crate::ports::FilePanes;
+use crate::ports::{Fanout, FilePanes, SaveTemps};
 use crate::router::ConnectionId;
 
 pub mod read;
 pub mod tokens;
+pub mod write;
 
 use read::Reading;
 use tokens::{Held, Tokens};
+use write::Writing;
 
 pub struct Transfers {
     pub fence: Arc<dyn Fence>,
     panes: Arc<dyn FilePanes>,
+    temps: Arc<dyn SaveTemps>,
+    pub watching: Watching,
     reads: Tokens<Reading>,
+    writes: Tokens<Writing>,
+    saves: AtomicU32,
 }
 
 impl Transfers {
-    pub fn new(fence: Arc<dyn Fence>, panes: Arc<dyn FilePanes>) -> Transfers {
-        Transfers { fence, panes, reads: Tokens::default() }
+    pub fn new(
+        fence: Arc<dyn Fence>,
+        panes: Arc<dyn FilePanes>,
+        temps: Arc<dyn SaveTemps>,
+        fanout: Arc<dyn Fanout>,
+    ) -> Transfers {
+        let watching = Watching::new(fence.clone(), panes.clone(), fanout);
+        let saves = AtomicU32::new(1);
+        Transfers { fence, panes, temps, watching, reads: Tokens::default(), writes: Tokens::default(), saves }
     }
 
     /// A token for `reading`, for the caller on `connection`.
@@ -34,16 +50,57 @@ impl Transfers {
         self.reads.mint(connection, outbox, reading, Instant::now())
     }
 
-    /// Spends a token brought from `place`. Its holder must still be allowed to read the file, and the pane still show
-    /// it: a pane that moved on takes its tokens with it.
+    /// A token for `writing`, for the caller on `connection`.
+    pub fn expect(&self, connection: ConnectionId, outbox: &Outbox, writing: Writing) -> Result<String, WireError> {
+        self.writes.mint(connection, outbox, writing, Instant::now())
+    }
+
+    /// A save's number, unlike any other since the daemon started.
+    pub fn next_save(&self) -> u32 {
+        self.saves.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Whether the holder may still use the file, and the pane still shows it: one that moved on takes its tokens with it.
+    fn stands(&self, outbox: &Outbox, file: FileId, generation: u32) -> bool {
+        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation);
+        shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
+    }
+
+    /// Spends a token for reading brought from `place`.
     pub fn take(&self, token: &str, place: Place) -> Option<Held<Reading>> {
         let held = self.reads.take(token, place, Instant::now())?;
-        let Reading { file, generation, .. } = held.of;
-        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation);
-        (shown && held.outbox.may(Capability::FileUse, &Target::File(file))).then_some(held)
+        self.stands(&held.outbox, held.of.file, held.of.generation).then_some(held)
+    }
+
+    /// Spends a token for writing brought from `place`.
+    pub fn take_write(&self, token: &str, place: Place) -> Option<Held<Writing>> {
+        let held = self.writes.take(token, place, Instant::now())?;
+        self.still(&held).then_some(held)
+    }
+
+    fn still(&self, held: &Held<Writing>) -> bool {
+        let FileInfo { id, generation, .. } = held.of.file;
+        self.stands(&held.outbox, id, generation)
+    }
+
+    /// Saves the text that came for a token. `None`: it took so long that the token is good for nothing any more.
+    /// Blocking.
+    pub fn write(&self, held: &Held<Writing>, text: &str) -> Option<Result<FileSaved, WireError>> {
+        self.still(held).then(|| held.of.write(&*self.fence, &*self.temps, &self.watching, text))
+    }
+
+    /// Removes what the saves of an earlier run left. Called once, before the first save; it works on its own.
+    pub fn sweep_left(&self) {
+        let left = self.temps.temps_left();
+        if left.is_empty() {
+            return;
+        }
+        let (fence, temps) = (self.fence.clone(), self.temps.clone());
+        tokio::task::spawn_blocking(move || crate::files::save::sweep(&*fence, &*temps, left));
     }
 
     pub fn disconnected(&self, connection: ConnectionId) {
         self.reads.forget(connection);
+        self.writes.forget(connection);
     }
 }

@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
 use crate::layout::{self, Place};
-use crate::ports::{DomainError, FileChange, FilePanes, LayoutError, NewFile};
+use crate::ports::{DomainError, FileChange, FilePanes, LayoutError, NewFile, SaveTemp, SaveTemps};
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
@@ -279,5 +279,46 @@ impl FilePanes for SqlDomains {
 
     fn files_of(&self, project: &ProjectId) -> Vec<FileInfo> {
         self.read().files.values().filter(|f| &f.project == project).cloned().collect()
+    }
+}
+
+impl SaveTemps for SqlDomains {
+    fn add_temp(&self, t: &SaveTemp) -> Result<i64, DomainError> {
+        let root = t.root.to_str().ok_or_else(|| DomainError::Invalid("the folder's path is not UTF-8".into()))?;
+        Ok(self.store.write_through(|tx| {
+            tx.execute(
+                "INSERT INTO save_temps (root, folder, name) VALUES (?1, ?2, ?3)",
+                params![root, t.folder, t.name],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })?)
+    }
+
+    fn temp_ready(&self, id: i64, known: &[String]) -> Result<(), DomainError> {
+        let known = serde_json::to_string(known).expect("a list of words");
+        let sql = "UPDATE save_temps SET known = ?2 WHERE id = ?1";
+        match self.store.write_through(|tx| tx.execute(sql, params![id, known]))? {
+            1 => Ok(()),
+            _ => Err(DomainError::NotFound),
+        }
+    }
+
+    fn temp_done(&self, id: i64) {
+        // One that stays costs a look at the next start.
+        let _ = self.store.write(|tx| tx.execute("DELETE FROM save_temps WHERE id = ?1", [id]));
+    }
+
+    fn temps_left(&self) -> Vec<(i64, SaveTemp)> {
+        let rows = self.store.read(|c| {
+            let mut stmt = c.prepare("SELECT id, root, folder, name, known FROM save_temps ORDER BY id")?;
+            stmt.query_map([], |r| {
+                // A list that cannot be read names nothing: the file stays.
+                let known = r.get::<_, Option<String>>(4)?.map(|k| serde_json::from_str(&k).unwrap_or_default());
+                let root = r.get::<_, String>(1)?.into();
+                Ok((r.get(0)?, SaveTemp { root, folder: r.get(2)?, name: r.get(3)?, known }))
+            })?
+            .collect()
+        });
+        rows.unwrap_or_default()
     }
 }

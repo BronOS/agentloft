@@ -288,6 +288,9 @@ async fn served_routes_equal_declared_routes() {
                 let head = format!("POST {path} HTTP/1.1\r\nHost: localhost:{}{origin}", live.port);
                 send(live.addr, &format!("{head}\r\nContent-Type: application/json"), b"{}").await
             }
+            HttpMethod::Put => {
+                send(live.addr, &format!("PUT {path} HTTP/1.1\r\nHost: localhost:{}{origin}", live.port), b"x").await
+            }
         };
         assert!(![404, 405].contains(&raw.status), "{} {path}: {}", route.method.name(), raw.status);
     }

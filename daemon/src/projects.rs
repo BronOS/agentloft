@@ -114,6 +114,7 @@ fn finish_removal(
     state.project_store.remove(project)?;
     // Its pages went with it, and so do their file servers.
     crate::handlers::browser::project_gone(state, folder, shown);
+    state.transfers.watching.sweep();
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
     Ok(())
@@ -233,6 +234,7 @@ mod tests {
             pages: d.clone(),
             rooms: d.clone(),
             file_panes: d.clone(),
+            save_temps: d.clone(),
             plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));

@@ -1,9 +1,11 @@
 //! A file's bytes over HTTP (ADR 0058), against a real daemon: `files.read` answers a token on the socket, `GET
-//! /d/<token>` the bytes, once, and nothing else but an empty 204.
+//! /d/<token>` the bytes, once, and nothing else but an empty 204. `files.save` answers one too, and `PUT /u/<token>` saves
+//! the text sent with it.
 
 use serde_json::{Value, json};
 
 mod common;
+mod plugins;
 use common::*;
 
 /// A daemon with one project holding `a.html`, its owner's connection, and the project's id.
@@ -200,4 +202,199 @@ async fn a_read_under_way_ends_with_its_connection() {
         }
     };
     assert!(ended.is_err() && read < 60 << 20, "{read} bytes, {ended:?}");
+}
+
+// ---- saving -------------------------------------------------------------------------------------------------------
+
+type Window = Ws<tokio::net::TcpStream>;
+
+/// [`started`], with a plugin that opens every text file and may change it.
+async fn with_editor(tag: &str) -> (Folder, Daemon, Window, Value) {
+    let (folder, d, mut owner, project) = started(tag).await;
+    let plugin = plugins::editor_plugin(&folder.0.join("editor"));
+    let approved = plugins::link_and_approve(&d, &plugin, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let file = open(&mut owner, &project, "a.html").await;
+    assert_eq!(file["opener"]["plugin"], "dev.test.editor", "{file}");
+    (folder, d, owner, file)
+}
+
+/// Asks to save over what is there now: the address of the text, and the save's number.
+async fn begin(owner: &mut Window, d: &Daemon, file: &Value) -> (String, Value) {
+    let mut params = json!({"file": file["id"], "generation": file["generation"]});
+    let read = owner.call("files.read", params.clone()).await;
+    params["revision"] = read["result"]["revision"].clone();
+    let begun = owner.call("files.save", params).await;
+    let token = begun["result"]["token"].as_str().unwrap_or_else(|| panic!("{read} {begun}"));
+    (format!("http://localhost:{}/u/{token}", d.port), begun["result"]["save"].clone())
+}
+
+/// Sends a text: the status, and the answer.
+async fn put(d: &Daemon, url: &str, text: impl Into<reqwest::Body>) -> (u16, Value) {
+    let got = http().put(url).header("origin", d.origin()).body(text).send().await.unwrap();
+    (got.status().as_u16(), serde_json::from_slice(&got.bytes().await.unwrap()).unwrap_or(Value::Null))
+}
+
+/// A `PUT` whose body stops after `sent`, written by hand; the socket, still open.
+async fn half(d: &Daemon, url: &str, length: usize, sent: &[u8]) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt as _;
+    let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
+    let path = &url[url.find("/u/").unwrap()..];
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\nContent-Length: {length}\r\n\r\n",
+        d.port,
+        d.origin()
+    );
+    raw.write_all(head.as_bytes()).await.unwrap();
+    raw.write_all(sent).await.unwrap();
+    raw
+}
+
+/// The names in the project's folder, and what `a.html` says.
+fn there(folder: &Folder) -> (Vec<String>, String) {
+    let project = folder.0.join("project");
+    let names = std::fs::read_dir(&project).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+    (names.collect(), std::fs::read_to_string(project.join("a.html")).unwrap())
+}
+
+const BEFORE: &str = "<script>1</script>";
+
+fn untouched(folder: &Folder) {
+    assert_eq!(there(folder), (vec!["a.html".to_string()], BEFORE.to_string()));
+}
+
+/// The next `files.changed` a connection hears, within `ms`.
+async fn changed(window: &mut Window, ms: u64) -> Option<Value> {
+    let next = async {
+        loop {
+            let v = window.next_text().await?;
+            if v["topic"] == "files.changed" {
+                return Some(v["data"].clone());
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(ms), next).await.ok().flatten()
+}
+
+#[tokio::test]
+async fn a_text_is_saved_once_and_every_window_hears_of_it() {
+    let (folder, d, mut owner, file) = with_editor("save-once").await;
+    let mut other = tcp(&d).await;
+    other.hello(&d.token).await;
+    let (url, save) = begin(&mut owner, &d, &file).await;
+    // Another origin spends nothing, and neither does another method; the token is no token for reading.
+    let evil = http().put(&url).header("origin", "http://evil.example").body("x").send().await.unwrap();
+    let none = http().put(&url).body("x").send().await.unwrap();
+    assert_eq!((evil.status().as_u16(), none.status().as_u16()), (403, 403));
+    assert_ne!(http().get(&url).send().await.unwrap().status(), 200);
+    assert_eq!(http().get(url.replace("/u/", "/d/")).send().await.unwrap().status(), 204);
+    untouched(&folder);
+
+    let (status, saved) = put(&d, &url, "new").await;
+    assert_eq!((status, &saved["size"]), (200, &json!(3)), "{saved}");
+    assert_eq!(there(&folder), (vec!["a.html".to_string()], "new".to_string()));
+    for window in [&mut owner, &mut other] {
+        let told = changed(window, 5000).await.unwrap();
+        let (id, generation) = (&file["id"], &file["generation"]);
+        assert_eq!(told, json!({"project": file["project"], "file": id, "generation": generation, "save": save}));
+        assert_eq!(changed(window, 700).await, None, "once, and not as somebody else's");
+    }
+    let read = json!({"file": file["id"], "generation": file["generation"]});
+    assert_eq!(owner.call("files.read", read).await["result"]["revision"], saved["revision"]);
+    for url in [url, format!("http://localhost:{}/u/nope", d.port)] {
+        assert_eq!(put(&d, &url, "again").await, (204, Value::Null));
+    }
+    assert_eq!(there(&folder).1, "new");
+    // An agent's write is told without a number.
+    std::fs::write(folder.0.join("project/a.html"), "an agent's").unwrap();
+    let told = changed(&mut other, 5000).await.unwrap();
+    assert_eq!((&told["file"], told.get("save")), (&file["id"], None));
+}
+
+#[tokio::test]
+async fn of_two_texts_with_one_token_one_is_saved() {
+    let (folder, d, mut owner, file) = with_editor("save-race").await;
+    for round in 0..5 {
+        let (url, _) = begin(&mut owner, &d, &file).await;
+        let all = (0..8).map(|i| put(&d, &url, format!("{round} {i}")));
+        let all = futures_util::future::join_all(all).await;
+        let won: Vec<_> = (0..8).filter(|i| all[*i].0 == 200).collect();
+        assert_eq!(won.len(), 1, "{all:?}");
+        assert_eq!(there(&folder).1, format!("{round} {}", won[0]));
+    }
+}
+
+/// Whatever is wrong with a text, or stops it on its way: the file is as it was, and nothing lies beside it.
+#[tokio::test]
+async fn a_text_that_does_not_come_whole_changes_nothing() {
+    let (folder, d, mut owner, file) = with_editor("save-cut").await;
+    let wait = async |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    // Cut off half way, by the browser's end.
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    let raw = half(&d, &url, 1000, b"half of the te").await;
+    wait(200).await;
+    untouched(&folder);
+    drop(raw);
+    wait(300).await;
+    assert_eq!(put(&d, &url, "again").await.0, 204, "the token is spent");
+    // Longer than is allowed, said at once; without a length; and not UTF-8.
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    let (status, why) = put(&d, &url, vec![b'a'; (5 << 20) + 1]).await;
+    assert_eq!((status, &why["error"]["reason"]), (413, &json!("tooBig")));
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    let parts = futures_util::stream::iter([Ok::<_, std::io::Error>("a"), Ok("b")]);
+    assert_eq!(put(&d, &url, reqwest::Body::wrap_stream(parts)).await.0, 411);
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    let (status, why) = put(&d, &url, &b"caf\xe9"[..]).await;
+    assert_eq!((status, &why["error"]["reason"]), (400, &json!("notUtf8")));
+    // Written by somebody while the text was on its way.
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    std::fs::write(folder.0.join("project/a.html"), "an agent's words..").unwrap();
+    let (status, why) = put(&d, &url, "mine").await;
+    assert_eq!((status, &why["error"]["reason"]), (409, &json!("stale")), "{why}");
+    assert_eq!(there(&folder), (vec!["a.html".to_string()], "an agent's words..".to_string()));
+    std::fs::write(folder.0.join("project/a.html"), BEFORE).unwrap();
+    // The most there is goes through.
+    let (url, _) = begin(&mut owner, &d, &file).await;
+    assert_eq!(put(&d, &url, vec![b'a'; 5 << 20]).await.0, 200);
+}
+
+/// A window that goes away takes its saves with it: the token it did not use, and the text still on its way.
+#[tokio::test]
+async fn a_save_dies_with_its_connection() {
+    let (folder, d, mut owner, file) = with_editor("save-dead").await;
+    let (unused, _) = begin(&mut owner, &d, &file).await;
+    let (under_way, _) = begin(&mut owner, &d, &file).await;
+    let mut raw = half(&d, &under_way, 4, b"ne").await;
+    drop(owner);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(put(&d, &unused, "new").await.0, 204);
+    use tokio::io::AsyncWriteExt as _;
+    let _ = raw.write_all(b"w!").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    untouched(&folder);
+}
+
+/// What a save left when the daemon ended in the middle of it is gone after the next start.
+#[tokio::test]
+async fn a_start_removes_what_a_save_left() {
+    let (folder, mut d, owner, _) = with_editor("save-left").await;
+    drop(owner);
+    d.stop();
+    let (name, theirs) = (".al-0123456789abcdef.tmp", ".al-0000000000000000.tmp");
+    let project = folder.0.join("project");
+    for name in [name, theirs] {
+        std::fs::write(project.join(name), "half a te").unwrap();
+    }
+    let db = rusqlite::Connection::open(d.data.join("agentloft.db")).unwrap();
+    let sql = "INSERT INTO save_temps (root, folder, name) VALUES (?1, '', ?2)";
+    db.execute(sql, [project.to_str().unwrap(), name]).unwrap();
+    drop(db);
+    let _again = Daemon::start(&folder.0);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while project.join(name).exists() {
+        assert!(std::time::Instant::now() < end, "still there");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(project.join(theirs).exists(), "nobody recorded that one");
 }

@@ -324,6 +324,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         pages: domains.clone(),
         rooms: domains.clone(),
         file_panes: domains.clone(),
+        save_temps: domains.clone(),
         plugins: plugins::Hub::real(&plugins::hub::Deps {
             data: data.clone(),
             clock: clock.clone(),
@@ -346,6 +347,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     domains.wire(open.clone(), state.live_status());
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
+    // Before anyone can save: what the saves of an earlier run left beside their files.
+    state.transfers.sweep_left();
     // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
     if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
         eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());

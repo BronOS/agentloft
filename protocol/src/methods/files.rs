@@ -1,6 +1,7 @@
 //! `files.*`: the files a project has open (ADR 0055). A file is a leaf of the layout, moved with `layout.move`; its
 //! content changes in place under one id. The daemon keeps which file a pane shows and what opens it. A file's bytes go
-//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes (ADR 0058).
+//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes; `files.save` answers one for
+//! `PUT /u/<token>` (ADR 0058).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -155,8 +156,11 @@ pub enum FileReadOnly {
     TooBig,
     /// It has other names (hard links): a save would leave them with the old content.
     HardLinks,
-    /// The system does not let agentloft change the file or its folder.
+    /// The system does not let agentloft change the file or its folder, or a save could not leave it to its owner.
     NoWrite,
+    /// It can make something run (`.git`, `.vscode`, `.envrc` and the like), and the plugin that opens it is not
+    /// agentloft's own.
+    Runs,
 }
 
 /// Where a file's bytes are.
@@ -177,7 +181,8 @@ pub struct FileBytes {
 pub struct FilesReadResult {
     /// In bytes; a double, so a file above 4 GiB fits.
     pub size: f64,
-    /// Any change to the file changes it.
+    /// Any change to the file changes it. For text that can be edited it covers the bytes themselves, so it also tells
+    /// two writes within one tick of the disk's clock apart.
     pub revision: String,
     /// Absent: not text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +211,61 @@ impl Method for FilesRead {
     fn target(params: &FilesReadParams) -> Target {
         Target::File(params.file)
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesSaveParams {
+    pub file: FileId,
+    /// As in `files.read`: text typed into one file never lands in the next.
+    pub generation: u32,
+    /// The `revision` the new text is based on: the one of `files.read`, of the last save's answer, or, when the person
+    /// chose their own text in a conflict, of the version they were shown. Any other file there is refused (`stale`).
+    /// Absent: there is no such file any more, and it is made again; one that is there after all is `stale` too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<String>,
+}
+
+/// Where the new text goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesSaveResult {
+    /// For one `PUT /u/<token>` with the whole text as its body, within 60 s, while this connection lives. Never shown,
+    /// never kept.
+    pub token: String,
+    /// The most bytes the body may have.
+    pub max: u32,
+    /// Names this save in `files.changed`, whose event may come before the answer to the request.
+    pub save: u32,
+}
+
+pub struct FilesSave;
+
+impl Method for FilesSave {
+    const NAME: &'static str = "files.save";
+    const DOC: &'static str = "Save new text over the version of an open file it is based on, never over another: a token \
+                               for the text. The file stays (`files.keep`).";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesSaveParams;
+    type Result = FilesSaveResult;
+    fn target(params: &FilesSaveParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+/// The answer to `PUT /u/<token>`: the text is on the disk. Otherwise the body is `{ error: WireError }`, and the file is
+/// as it was: `stale` (409: it is not the version the text is based on), a `FileReadOnly` word (403), `tooBig` (413),
+/// `limited` (429), `noSpace` (507). A body that is cut (400), without its length (411) or too slow (408) has no answer
+/// but the status. A token that is used, late, unknown or of a pane that shows another file by now is
+/// an empty 204.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSaved {
+    /// The file's now: what the next save is based on.
+    pub revision: String,
+    /// In bytes, with the line ends and the byte order mark the file has.
+    pub size: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -303,7 +363,7 @@ pub struct FilePaneData {
     pub file: FileInfo,
 }
 
-/// The pane's record changed. A file changed on disk is another matter, and not told here.
+/// The pane's record changed. A file changed on disk is [`FileChanged`].
 pub struct FilePaneChanged;
 
 impl Event for FilePaneChanged {
@@ -331,5 +391,31 @@ impl Event for FileClosed {
     type Data = FileClosedData;
     fn target(data: &FileClosedData) -> Target {
         Target::Project(data.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileChangedData {
+    pub project: ProjectId,
+    pub file: FileId,
+    /// The pane's when it changed.
+    pub generation: u32,
+    /// The `files.save` that wrote it, so a window knows its own. Absent: somebody else did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub save: Option<u32>,
+}
+
+/// It says only that the file is worth another `files.read`: what it is by then may be newer still, or the same.
+pub struct FileChanged;
+
+impl Event for FileChanged {
+    const TOPIC: &'static str = "files.changed";
+    const DOC: &'static str = "An open file changed on disk, went away or came back: at most twice a second a file, and \
+                               once for each save that changed it. Only for a file a window has read since the daemon started.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Data = FileChangedData;
+    fn target(data: &FileChangedData) -> Target {
+        Target::File(data.file)
     }
 }

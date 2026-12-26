@@ -126,11 +126,18 @@ on leaving and on Cmd+S. What is not saved yet, or waits in a conflict, is also 
 storage (IndexedDB), since a browser does not let a closing window wait: the next window that opens the file offers it.
 In the app, main first gives each window up to 2 s to save, at close, quit and restart.
 
-**The daemon writes** only when the file still has that revision. A temporary file beside it, then a rename; the mode is
-kept, a link is followed to its file. v1's rules stay: line ends and the byte order mark as they were; read-only for
-text that is not UTF-8, for a file with several hard links and one that may not be written.
+**The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes into
+a temporary file beside it, and the two change places in one step of the system; what came out is compared once more, and
+goes back if somebody had written to it in that moment. Two windows are left: a program that holds the old file open and
+writes to it later, and a disk that cannot exchange two files (FAT, some network folders), where a compare and a rename
+come one after the other. The temporary file's name is kept in the store until it is gone, so the next start removes what
+a crash left. The mode, access list and extended attributes are kept, a link is followed to its file. v1's rules stay: line
+ends and the byte order mark as they were; read-only for text that is not UTF-8, for a file with several hard links and
+one that may not be written, also because it belongs to another user. A file that is gone is made again only by a save
+that says so.
 
-**A change on disk** comes by watching the folder of each open file. Nothing typed since: the view gets the new text.
+**A change on disk** comes by watching the folder of each open file a window has read, and is told at most twice a second;
+a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.
 The same text: nothing. Both changed: a conflict. The bar shows it, Compare shows the two versions with the lines that
 differ, and nothing is saved until the person chooses. Keep mine writes over the version that was shown, not over a
 newer one. v1 also merged edits in different places by itself; that is left for later, since it changes text without

@@ -1079,6 +1079,8 @@ impl crate::ports::Rooms for NotBuilt {}
 
 impl crate::ports::FilePanes for NotBuilt {}
 
+impl crate::ports::SaveTemps for NotBuilt {}
+
 impl crate::ports::Pages for NotBuilt {
     fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {
         Err(DomainError::NotFound.into())

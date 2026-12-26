@@ -22,7 +22,7 @@ pub enum Auth {
     /// guest and checked live at each request. Not a sign-in secret: it reaches no socket and no other plugin.
     Ticket,
     /// A transfer token in the path (ADR 0058): a capability for one file in one direction, made over a signed-in
-    /// socket and dead with that connection. One for reading works once, within 60 s. Not a sign-in secret either.
+    /// socket and dead with that connection. One works once, within 60 s. Not a sign-in secret either.
     Token,
 }
 
@@ -42,6 +42,7 @@ impl Auth {
 pub enum HttpMethod {
     Get,
     Post,
+    Put,
 }
 
 impl HttpMethod {
@@ -49,6 +50,7 @@ impl HttpMethod {
         match self {
             HttpMethod::Get => "GET",
             HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
         }
     }
 }
@@ -113,6 +115,13 @@ pub const ROUTES: &[Route] = &[
         doc: "The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an \
               empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`.",
     },
+    Route {
+        method: HttpMethod::Put,
+        path: "/u/{token}",
+        auth: Auth::Token,
+        doc: "The text of a save, once, for the token `files.save` answered: `FileSaved` out, or `{ error }` with a status \
+              that fits. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`.",
+    },
     Route { method: HttpMethod::Get, path: "/ws", auth: Auth::Socket, doc: "The WebSocket; `hello` authenticates." },
 ];
 
@@ -132,7 +141,10 @@ mod tests {
                 Auth::Ticket => {
                     assert!(r.path.starts_with("/v/{ticket}/"), "{}: a ticket is the path's first segment", r.path)
                 }
-                Auth::Token => assert_eq!((r.method, r.path), (HttpMethod::Get, "/d/{token}")),
+                Auth::Token => {
+                    let known = [(HttpMethod::Get, "/d/{token}"), (HttpMethod::Put, "/u/{token}")];
+                    assert!(known.contains(&(r.method, r.path)), "{}", r.path);
+                }
             }
         }
         assert_eq!(ROUTES.iter().filter(|r| r.auth == Auth::Redeem).count(), 1);

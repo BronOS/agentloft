@@ -16,7 +16,7 @@ use axum::extract::ws::{self, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, get, post, put};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -198,10 +198,12 @@ pub struct Front {
     body_deadline: std::time::Duration,
     /// The `/v/` reads sent at once, across every page and per ticket.
     reads: Arc<plugin::Reads>,
-    /// The open files' bytes; `None` (every `/d/` request an empty 204) until they are wired.
+    /// The open files' bytes; `None` (every `/d/` and `/u/` request an empty 204) until they are wired.
     pub transfers: Option<Arc<crate::transfers::Transfers>>,
     /// The `/d/` reads sent at once, across every window and per connection.
     transfer_reads: plugin::Reads,
+    /// The `/u/` texts taken in at once: each is held whole until it is written.
+    saves: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
@@ -219,6 +221,7 @@ impl Front {
             reads: Arc::new(plugin::Reads::new()),
             transfers: None,
             transfer_reads: plugin::Reads::new(),
+            saves: Arc::new(tokio::sync::Semaphore::new(transfer::SAVES_AT_ONCE)),
         }
     }
 
@@ -290,6 +293,9 @@ fn handler<S: Lookup + Connections + 'static>(
         }
         (HttpMethod::Get, Auth::Token, "/d/{token}") => {
             get(move |req: Request| async move { transfer::get(&front, req).await })
+        }
+        (HttpMethod::Put, Auth::Token, "/u/{token}") => {
+            put(move |req: Request| async move { transfer::put(&front, req).await })
         }
         (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
             post(move |axum::Extension(asker): axum::Extension<Asker>, headers: HeaderMap, body: Body| async move {
@@ -493,7 +499,7 @@ async fn front_door(
         // A file's bytes: the token is the capability.
         Method::GET | Method::HEAD if path.starts_with("/d/") => Kind::Token,
         Method::GET | Method::HEAD => Kind::Static,
-        // A POST, and any other method (which no route takes), must prove our Origin.
+        // A POST, a PUT (`/u/`), and any other method (which no route takes) must prove our Origin.
         _ => Kind::Post,
     };
     let doors = front.doors();

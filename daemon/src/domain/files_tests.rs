@@ -398,3 +398,19 @@ fn an_agent_s_opens_are_counted() {
     assert_eq!(w.file(mine.id).opened_by, None, "the person opened it first");
     assert_eq!(w.look("a.rs").agent_opens, 2);
 }
+
+/// What a save records is there after the daemon ends in the middle of it.
+#[test]
+fn a_save_under_way_is_known_after_a_restart() {
+    use crate::ports::{SaveTemp, SaveTemps as _};
+    let w = world();
+    let temp = |name: &str| SaveTemp { root: "/p".into(), folder: "src".into(), name: name.into(), known: None };
+    let (a, b, c) = (temp("a"), temp("b"), temp("c"));
+    let ids = [&a, &b, &c].map(|t| w.d.add_temp(t).unwrap());
+    w.d.temp_ready(ids[1], &["new".into(), "old".into()]).unwrap();
+    w.d.temp_done(ids[2]);
+    assert!(w.d.temp_ready(ids[2], &[]).is_err(), "no record, no save");
+    let w = w.restart();
+    let b = SaveTemp { known: Some(vec!["new".into(), "old".into()]), ..b };
+    assert_eq!(w.d.temps_left(), [(ids[0], a), (ids[1], b)]);
+}

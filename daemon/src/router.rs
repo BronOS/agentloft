@@ -644,6 +644,7 @@ mod tests {
             "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
             "files.open" => json!({"project": "p1", "path": "a"}),
             "files.read" | "files.view" | "files.keep" | "files.close" => json!({"file": 1, "generation": 1}),
+            "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
             | "room.hide" => json!({"room": 1}),

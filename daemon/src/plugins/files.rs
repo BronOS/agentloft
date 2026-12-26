@@ -114,7 +114,7 @@ pub(crate) fn fstat(fd: BorrowedFd) -> Result<libc::stat, Refusal> {
 }
 
 /// `lstat` of one name in an opened folder; `None` when there is no such name.
-fn lstat_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<libc::stat>, Refusal> {
+pub(crate) fn lstat_at(dir: BorrowedFd, name: &OsStr) -> Result<Option<libc::stat>, Refusal> {
     let c = c_name(name)?;
     // SAFETY: as in `fstat`.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -294,8 +294,7 @@ pub fn write(
         #[allow(clippy::unnecessary_cast)]
         now.as_ref().filter(|st| kind_of(st) == Kind::File).map_or(0o644, |st| st.st_mode as u32 & 0o777)
     };
-    let temp = OsString::from(format!(".al-{:016x}.tmp", rand::random::<u64>()));
-    debug_assert!(own_temp(temp.to_str().unwrap_or_default()));
+    let temp = OsString::from(temp_name());
     let fd = openat(
         dir.fd.as_fd(),
         &temp,
@@ -344,6 +343,11 @@ pub fn stat_file(file: &File) -> Result<Stat, Refusal> {
         return Err(Refusal::NotFile);
     }
     Ok(stat_of(&st, false))
+}
+
+/// A new name for a temporary file ([`own_temp`]).
+pub(crate) fn temp_name() -> String {
+    format!(".al-{:016x}.tmp", rand::random::<u64>())
 }
 
 /// Whether a name is one of the daemon's own temporary files, a write in progress (a watch does not report them).
@@ -440,7 +444,7 @@ pub fn rename(root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> 
     rename_at(from_dir.fd.as_fd(), &from_leaf, to_dir.fd.as_fd(), &to_leaf, true)
 }
 
-fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal> {
+pub(crate) fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal> {
     let c = c_name(name)?;
     let flags = if folder { libc::AT_REMOVEDIR } else { 0 };
     // SAFETY: a valid descriptor and C string.
@@ -451,7 +455,7 @@ fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal>
 }
 
 /// `renameat`; `exclusive` never replaces an existing name (`RENAME_NOREPLACE`, `RENAME_EXCL` on macOS).
-fn rename_at(
+pub(crate) fn rename_at(
     from_dir: BorrowedFd,
     from: &OsStr,
     to_dir: BorrowedFd,
@@ -478,7 +482,7 @@ fn rename_at(
 }
 
 /// The daemon's own writes to one path, one at a time: a striped lock keyed by the root and the resolved name.
-fn lock(root: &Root, real: &RelPath) -> parking_lot::MutexGuard<'static, ()> {
+pub(crate) fn lock(root: &Root, real: &RelPath) -> parking_lot::MutexGuard<'static, ()> {
     static STRIPES: [parking_lot::Mutex<()>; 64] = [const { parking_lot::Mutex::new(()) }; 64];
     let mut h = Sha256::new();
     h.update(root.real().as_os_str().as_bytes());

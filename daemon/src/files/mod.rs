@@ -1,4 +1,5 @@
-//! Files opened in a project's windows (ADRs 0055, 0056): which file a path names, and what the daemon says of it.
+//! Files opened in a project's windows (ADRs 0055, 0056): which file a path names, what the daemon says of it, how it
+//! is saved ([`save`]) and how a change on the disk is noticed ([`watch`]).
 //! Every lookup goes through the fence, so nothing outside the project's folder is opened. Blocking: off the async
 //! workers.
 
@@ -10,12 +11,14 @@ use std::path::Path;
 use agentloft_protocol::{FileForm, FileReadOnly, FileText, WireError};
 use sha2::{Digest as _, Sha256};
 
-use crate::plugins::fence::{Refusal, RelPath, Root};
+use crate::plugins::fence::{Refusal, RelPath, Root, may_write};
 use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
 pub mod openers;
+pub mod save;
 mod text;
+pub mod watch;
 
 /// The largest text that is edited.
 pub const EDIT_MAX: u64 = 5 << 20;
@@ -80,15 +83,19 @@ pub struct Mark {
     id: (u64, u64),
     /// How many names it has.
     names: u64,
+    owner: u32,
 }
 
 impl Mark {
     pub fn of(file: &File) -> Result<Mark, Refusal> {
-        let st = fstat(file.as_fd())?;
+        Ok(Mark::told(&fstat(file.as_fd())?))
+    }
+
+    fn told(st: &libc::stat) -> Mark {
         // The widths differ between systems.
         #[allow(clippy::unnecessary_cast)]
         let (id, names) = ((st.st_dev as u64, st.st_ino as u64), st.st_nlink as u64);
-        Ok(Mark { size: st.st_size as u64, revision: revision(&st), id, names })
+        Mark { size: st.st_size as u64, revision: revision(st), id, names, owner: st.st_uid }
     }
 
     /// Whether what was read since this mark can still be this file's: nothing changed, or it is the same file and
@@ -138,14 +145,38 @@ pub struct Look {
     pub read_only: Option<FileReadOnly>,
 }
 
+impl Look {
+    /// The file's revision, as a window gets it and a save names it.
+    pub fn revision(&self) -> String {
+        let editable = self.text.is_some() && self.mark.size <= EDIT_MAX;
+        full_revision(&self.mark, editable.then_some(&self.digest))
+    }
+}
+
+/// A mark's revision, and for text that can be edited its bytes' as well: a save must never go over a write that left the
+/// size as it was within one tick of the disk's clock, which the mark alone does not show.
+fn full_revision(mark: &Mark, bytes: Option<&[u8; 32]>) -> String {
+    bytes.map_or_else(|| mark.revision.clone(), |b| format!("{}{}", mark.revision, hex(&b[..8])))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Looks at the file at a pane's `path`, for a view that wants its bytes in `form`. Refused as [`Refusal::Stale`] when it
-/// changes each time it is read.
-pub fn look(root: &Root, path: &str, form: Option<FileForm>) -> Result<Look, Refusal> {
-    look_while(root, path, form, || {})
+/// changes each time it is read. `foreign`: what opens it is a plugin that is not agentloft's own.
+pub fn look(root: &Root, path: &str, form: Option<FileForm>, foreign: bool) -> Result<Look, Refusal> {
+    look_while(root, path, form, foreign, || {})
 }
 
 /// [`look`], with what tests do to the file between its mark and its bytes.
-fn look_while(root: &Root, path: &str, form: Option<FileForm>, mut meanwhile: impl FnMut()) -> Result<Look, Refusal> {
+fn look_while(
+    root: &Root,
+    path: &str,
+    form: Option<FileForm>,
+    foreign: bool,
+    mut meanwhile: impl FnMut(),
+) -> Result<Look, Refusal> {
     let mut before = None;
     for _ in 0..TRIES {
         let mut file = open(root, path)?;
@@ -156,7 +187,7 @@ fn look_while(root: &Root, path: &str, form: Option<FileForm>, mut meanwhile: im
         // One that grew is believed once the bytes read before the mark are still there after it: then it was added to,
         // not written anew.
         if mark.revision == now.revision || (mark.holds(&now) && got.goes_on) {
-            let read_only = read_only(root, path, &mark, got.text.as_ref());
+            let read_only = read_only(root, path, &mark, got.text.as_ref(), foreign);
             return Ok(Look { mark, text: got.text, shown: got.shown, digest: got.digest, read_only });
         }
         before = Some(got.read);
@@ -220,15 +251,29 @@ fn read_marked(file: &mut File, size: u64, form: Option<FileForm>, before: Optio
 }
 
 /// Why the person cannot edit the file; the one that says most first.
-fn read_only(root: &Root, path: &str, mark: &Mark, text: Option<&FileText>) -> Option<FileReadOnly> {
+fn read_only(root: &Root, path: &str, mark: &Mark, text: Option<&FileText>, foreign: bool) -> Option<FileReadOnly> {
     match text {
         None => Some(FileReadOnly::NotText),
         Some(t) if !t.utf8 => Some(FileReadOnly::NotUtf8),
         Some(_) if mark.size > EDIT_MAX => Some(FileReadOnly::TooBig),
         Some(_) if mark.names > 1 => Some(FileReadOnly::HardLinks),
-        Some(_) if !may_change(root, path) => Some(FileReadOnly::NoWrite),
+        Some(_) if !(may_change(root, path) && ours(mark)) => Some(FileReadOnly::NoWrite),
+        Some(_) if foreign && runs(root, path) => Some(FileReadOnly::Runs),
         Some(_) => None,
     }
+}
+
+/// Whether the file is this user's. A save puts a new file in its place, which would be this user's from then on.
+fn ours(mark: &Mark) -> bool {
+    // SAFETY: takes nothing and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    me == 0 || mark.owner == me
+}
+
+/// Whether the file, wherever its path leads, can make something run: the plugins' deny list. What cannot be told is.
+fn runs(root: &Root, path: &str) -> bool {
+    let real = RelPath::parse(path).and_then(|rel| root.open_at(&rel, libc::O_RDONLY | libc::O_NONBLOCK));
+    real.map_or(true, |at| !may_write(&at.real, &[]))
 }
 
 /// Whether the system lets this user write the file and put another in its folder, as a save does. Only told: a save

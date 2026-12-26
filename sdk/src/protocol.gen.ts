@@ -1046,7 +1046,7 @@ utf8: boolean, lineEnds: LineEnds,
  */
 bom: boolean, };
 
-export type FileReadOnly = "notText" | "notUtf8" | "tooBig" | "hardLinks" | "noWrite";
+export type FileReadOnly = "notText" | "notUtf8" | "tooBig" | "hardLinks" | "noWrite" | "runs";
 
 export type FileBytes = { 
 /**
@@ -1068,7 +1068,8 @@ export type FilesReadResult = {
  */
 size: number, 
 /**
- * Any change to the file changes it.
+ * Any change to the file changes it. For text that can be edited it covers the bytes themselves, so it also tells
+ * two writes within one tick of the disk's clock apart.
  */
 revision: string, 
 /**
@@ -1084,6 +1085,43 @@ readOnly?: FileReadOnly,
  * their request is empty or breaks off.
  */
 bytes?: FileBytes, };
+
+export type FilesSaveParams = { file: FileId, 
+/**
+ * As in `files.read`: text typed into one file never lands in the next.
+ */
+generation: number, 
+/**
+ * The `revision` the new text is based on: the one of `files.read`, of the last save's answer, or, when the person
+ * chose their own text in a conflict, of the version they were shown. Any other file there is refused (`stale`).
+ * Absent: there is no such file any more, and it is made again; one that is there after all is `stale` too.
+ */
+revision?: string, };
+
+export type FilesSaveResult = { 
+/**
+ * For one `PUT /u/<token>` with the whole text as its body, within 60 s, while this connection lives. Never shown,
+ * never kept.
+ */
+token: string, 
+/**
+ * The most bytes the body may have.
+ */
+max: number, 
+/**
+ * Names this save in `files.changed`, whose event may come before the answer to the request.
+ */
+save: number, };
+
+export type FileSaved = { 
+/**
+ * The file's now: what the next save is based on.
+ */
+revision: string, 
+/**
+ * In bytes, with the line ends and the byte order mark the file has.
+ */
+size: number, };
 
 export type FilesViewResult = { placement: PlacementId, };
 
@@ -1108,6 +1146,16 @@ generation: number, };
 export type FilePaneData = { file: FileInfo, };
 
 export type FileClosedData = { project: ProjectId, file: FileId, };
+
+export type FileChangedData = { project: ProjectId, file: FileId, 
+/**
+ * The pane's when it changed.
+ */
+generation: number, 
+/**
+ * The `files.save` that wrote it, so a window knows its own. Absent: somebody else did.
+ */
+save?: number, };
 
 export type AgentId = string;
 
@@ -2943,6 +2991,8 @@ export type Methods = {
   "files.open": { params: FilesOpenParams; result: FileResult };
   /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
   "files.read": { params: FilesReadParams; result: FilesReadResult };
+  /** Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). Requires `file.use`. */
+  "files.save": { params: FilesSaveParams; result: FilesSaveResult };
   /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
   "files.view": { params: FilesViewParams; result: FilesViewResult };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
@@ -3270,6 +3320,8 @@ export type Events = {
   "files.pane": FilePaneData;
   /** A file's pane closed. Requires `project.read`. */
   "files.closed": FileClosedData;
+  /** An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. Requires `file.use`. */
+  "files.changed": FileChangedData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */

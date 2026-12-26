@@ -33,7 +33,7 @@ impl World {
         find(&self.root(), &self.project, typed)
     }
     fn look(&self, path: &str) -> Look {
-        look(&self.root(), path, None).unwrap()
+        look(&self.root(), path, None, false).unwrap()
     }
 }
 
@@ -87,7 +87,7 @@ fn the_data_folder_is_never_found() {
     fs::write(base.join("data/local-token"), "TOKEN").unwrap();
     let root = root(&*w.fence, &base).unwrap();
     assert_eq!(find(&root, &base, "data/local-token"), Err(Refusal::Outside));
-    assert_eq!(look(&root, "data/local-token", None), Err(Refusal::Outside));
+    assert_eq!(look(&root, "data/local-token", None, false), Err(Refusal::Outside));
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn digest(bytes: impl AsRef<[u8]>) -> [u8; 32] {
 #[test]
 fn a_look_has_the_digest_of_what_is_sent() {
     let w = World::new();
-    let look = |path: &str, form| look(&w.root(), path, Some(form)).unwrap();
+    let look = |path: &str, form| look(&w.root(), path, Some(form), false).unwrap();
     // No text from its first bytes on, and longer than one part.
     let binary: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
     w.write("binary", &binary);
@@ -184,7 +184,8 @@ fn a_look_has_the_digest_of_what_is_sent() {
 #[test]
 fn a_file_changed_while_it_is_looked_at_is_never_a_mix() {
     let w = World::new();
-    let look = |path: &str, meanwhile: &mut dyn FnMut()| look_while(&w.root(), path, Some(FileForm::Text), meanwhile);
+    let look =
+        |path: &str, meanwhile: &mut dyn FnMut()| look_while(&w.root(), path, Some(FileForm::Text), false, meanwhile);
     let append = |bytes: &[u8]| {
         fs::OpenOptions::new().append(true).open(w.project.join("a")).unwrap().write_all(bytes).unwrap();
     };
@@ -228,7 +229,7 @@ fn a_folder_that_cannot_be_opened_is_no_place_to_save() {
     fs::set_permissions(w.project.join("src"), fs::Permissions::from_mode(0o311)).unwrap();
     let told = may_change(&root, "src/in");
     // Only the kernel's own lookup (Linux) reaches a file through such a folder.
-    let looked = cfg!(target_os = "linux").then(|| super::look(&root, "src/in", None).map(|l| l.read_only));
+    let looked = cfg!(target_os = "linux").then(|| super::look(&root, "src/in", None, false).map(|l| l.read_only));
     fs::set_permissions(w.project.join("src"), fs::Permissions::from_mode(0o755)).unwrap();
     assert!(!told);
     assert!(looked.is_none_or(|l| l == Ok(Some(FileReadOnly::NoWrite))));

@@ -83,6 +83,7 @@ pub(crate) fn state_with(d: &Arc<SqlDomains>, change: impl FnOnce(&mut Ports)) -
         pages: d.clone(),
         rooms: d.clone(),
         file_panes: d.clone(),
+        save_temps: d.clone(),
         plugins: crate::plugins::Hub::fake(),
     };
     change(&mut ports);

@@ -88,6 +88,7 @@ pub struct Ports {
     pub rooms: Arc<dyn crate::ports::Rooms>,
     /// The open files' panes.
     pub file_panes: Arc<dyn crate::ports::FilePanes>,
+    pub save_temps: Arc<dyn crate::ports::SaveTemps>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
 }
@@ -112,6 +113,7 @@ impl Ports {
             pages: not_built.clone(),
             rooms: not_built.clone(),
             file_panes: not_built.clone(),
+            save_temps: not_built.clone(),
             plugins: crate::plugins::Hub::fake(),
         }
     }
@@ -381,13 +383,19 @@ impl State {
             pages,
             rooms,
             file_panes,
+            save_temps,
             plugins,
         } = ports;
         let model_too = model.clone();
         let (rooms_too, clock_too, gate) = (rooms.clone(), clock.clone(), Arc::<crate::agents::Gate>::default());
         let alive: crate::browser::files::Alive = Arc::new(move |who| model_too.grant(who).is_some());
         let files = crate::browser::files::Files::new(plugins.fence.clone(), alive);
-        let transfers = Arc::new(crate::transfers::Transfers::new(plugins.fence.clone(), file_panes.clone()));
+        let transfers = Arc::new(crate::transfers::Transfers::new(
+            plugins.fence.clone(),
+            file_panes.clone(),
+            save_temps,
+            fanout.clone(),
+        ));
         State {
             model,
             records,

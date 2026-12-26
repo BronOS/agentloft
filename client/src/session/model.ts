@@ -158,6 +158,8 @@ export function apply(m: Model, c: Change): Model {
     case 'client.effect':
     case 'notice.show':
     case 'plugin.call':
+    // A file's new content is for the pane that shows it.
+    case 'files.changed':
     // The agents list, a send's outcome and the network settings are read where they are shown, not kept in the model.
     case 'agents.changed':
     case 'agents.outcome':

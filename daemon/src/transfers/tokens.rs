@@ -1,6 +1,5 @@
 //! The tokens of the byte routes (ADR 0058): each is random, for one file in one direction, made over a signed-in
-//! socket and dead with that connection. In memory only, by their hash. One for reading works once, within
-//! [`READ_TTL`].
+//! socket and dead with that connection. In memory only, by their hash. One works once, within [`TTL`].
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,8 +13,8 @@ use crate::auth::{Secret, hash};
 use crate::outbox::Outbox;
 use crate::router::ConnectionId;
 
-/// How long a token for reading waits for its request.
-pub const READ_TTL: Duration = Duration::from_secs(60);
+/// How long a token waits for its request.
+pub const TTL: Duration = Duration::from_secs(60);
 /// The most tokens of one connection waiting at once.
 pub const PER_CONNECTION: usize = 64;
 
@@ -51,12 +50,12 @@ impl<T> Tokens<T> {
         let mut held = self.lock();
         held.retain(|_, h| h.until > now && !h.outbox.is_closed());
         if held.values().filter(|h| h.connection == connection).count() >= PER_CONNECTION {
-            let mut e = WireError::new(ErrorCode::Limited, "too many files are being read at once");
+            let mut e = WireError::new(ErrorCode::Limited, "too many files are being read or saved at once");
             e.retry_ms = Some(1000);
             return Err(e);
         }
         let secret = Secret::mint().map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
-        held.insert(secret.hash(), Held { connection, outbox: outbox.clone(), of, until: now + READ_TTL });
+        held.insert(secret.hash(), Held { connection, outbox: outbox.clone(), of, until: now + TTL });
         Ok(secret.text().to_string())
     }
 
@@ -96,11 +95,11 @@ mod tests {
         let one = tokens.mint(ME, &out, "a", now).unwrap();
         assert_eq!(one.len(), 43, "32 random bytes");
         assert!(tokens.take("made up", Place::Here, now).is_none());
-        let last = now + READ_TTL - Duration::from_millis(1);
+        let last = now + TTL - Duration::from_millis(1);
         assert_eq!(tokens.take(&one, Place::Here, last).map(|h| h.of), Some("a"));
         assert!(tokens.take(&one, Place::Here, last).is_none(), "used");
         let late = tokens.mint(ME, &out, "b", now).unwrap();
-        assert!(tokens.take(&late, Place::Here, now + READ_TTL).is_none());
+        assert!(tokens.take(&late, Place::Here, now + TTL).is_none());
         assert!(tokens.take(&late, Place::Here, now).is_none(), "a late one is gone");
     }
 
@@ -136,6 +135,6 @@ mod tests {
         }
         assert_eq!(tokens.mint(ME, &out, (), now).unwrap_err().code, ErrorCode::Limited);
         assert!(tokens.mint(ConnectionId(2), &out, (), now).is_ok(), "another's are its own");
-        assert!(tokens.mint(ME, &out, (), now + READ_TTL).is_ok(), "late ones do not count");
+        assert!(tokens.mint(ME, &out, (), now + TTL).is_ok(), "late ones do not count");
     }
 }

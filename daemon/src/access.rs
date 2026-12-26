@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 
 use agentloft_protocol::{
     AccessChanged, ActionChanged, AgentsChanged, AgentsOutcome, CallFrom, CallId, Capability, ChildId, ClientEffect,
-    DeviceId, Event, FileClosed, FileInfo, FileOpener, FilePaneChanged, FrameEvent, FromPrincipal, GuestAccess,
-    GuestId, HostChanged, LayoutChanged, LayoutChangedData, Leaf, NoticeShow, PageChanged, PageClosed, PageInfo,
-    PageState, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind, ProjectChanged,
-    ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged, RoomChangedData, RoomDeleted,
+    DeviceId, Event, FileChanged, FileClosed, FileInfo, FileOpener, FilePaneChanged, FrameEvent, FromPrincipal,
+    GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData, Leaf, NoticeShow, PageChanged, PageClosed,
+    PageInfo, PageState, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind,
+    ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged, RoomChangedData, RoomDeleted,
     RoomDeletedData, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target, TerminalChanged, TerminalId,
     TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
@@ -1160,6 +1160,12 @@ fn guest_file(file: &FileInfo) -> FileInfo {
 
 /// Which file a pane shows is the owner's: a guest learns that one is open from its snapshot and its layout.
 impl Visible for FilePaneChanged {
+    fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
+        owner(who).then(|| data.clone())
+    }
+}
+
+impl Visible for FileChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         owner(who).then(|| data.clone())
     }

@@ -8,12 +8,13 @@ use agentloft_protocol::*;
 use super::browser::layout_refused;
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
-use crate::files::{self, BYTES_MAX, Look, openers};
+use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, openers};
 use crate::plugins::fence::Refusal;
 use crate::ports::{FileChange, NewFile, ProjectRecord};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::State;
 use crate::transfers::read::Reading;
+use crate::transfers::write::Writing;
 
 /// `files.open` from an agent: 10, then one a second.
 const RATE: Rate = Rate { burst: 10, every_ms: 1000 };
@@ -88,7 +89,7 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FileResul
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     // The preview shows another file: the view of the one before goes.
-    s.plugins.views.files_changed();
+    panes_changed(&s);
     Ok(FileResult { file })
 }
 
@@ -110,7 +111,18 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
     let file = pane(&s, p.file, p.generation)?;
     let folder = project(&s, &file.project)?.folder;
     let (fence, from, path) = (s.transfers.fence.clone(), folder.clone(), file.path.clone());
-    let look = on_disk(move || files::look(&files::root(&*fence, &from)?, &path, p.form).map_err(refused)).await?;
+    let foreign = openers::foreign(&file.opener);
+    let look = on_disk(move || {
+        let root = files::root(&*fence, &from)?;
+        Ok::<_, WireError>(files::look(&root, &path, p.form, foreign))
+    })
+    .await?;
+    let mark = look.as_ref().map(|l| l.mark.revision.as_str());
+    if matches!(mark, Ok(_) | Err(Refusal::NotFound)) {
+        // One that is gone may come back.
+        s.transfers.watching.read(&file, &folder, mark.ok());
+    }
+    let look = look.map_err(refused)?;
     let bytes = match p.form {
         None => None,
         Some(form) => {
@@ -131,16 +143,49 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
     };
     Ok(FilesReadResult {
         size: look.mark.size as f64,
-        revision: look.mark.revision,
+        revision: look.revision(),
         text: look.text,
         read_only: look.read_only,
         bytes,
     })
 }
 
+/// A pane shows another file, or is gone: what belonged to the file before goes with it.
+pub(crate) fn panes_changed(s: &State) {
+    s.plugins.views.files_changed();
+    s.transfers.watching.sweep();
+}
+
+async fn save(s: Arc<State>, call: Call, p: FilesSaveParams) -> Result<FilesSaveResult, HandlerError> {
+    let file = pane(&s, p.file, p.generation)?;
+    let folder = project(&s, &file.project)?.folder;
+    // The windows see to it that a page without `write` saves nothing; this is the same rule, whatever they do.
+    if !openers::writes(&s.plugins, &file.opener) {
+        let e = WireError::new(ErrorCode::Refused, "what opens this file here only shows it").because("viewOnly");
+        return Err(e.into());
+    }
+    let writing = Writing {
+        foreign: openers::foreign(&file.opener),
+        folder,
+        base: p.revision,
+        save: s.transfers.next_save(),
+        file,
+    };
+    let (fence, check) = (s.transfers.fence.clone(), writing.clone());
+    // Told now when it is plain already, before the text is sent. The save itself looks again.
+    on_disk(move || check.may_begin(&*fence)).await?;
+    let save = writing.save;
+    if writing.file.preview {
+        s.file_panes.change_file(p.file, p.generation, FileChange::Keep)?;
+    }
+    let token = s.transfers.expect(call.connection, &call.outbox, writing)?;
+    Ok(FilesSaveResult { token, max: EDIT_MAX as u32, save })
+}
+
 pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
     r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
+    r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
     r.add::<FilesView>(|s: &State, _, p| {
         let file = pane(s, p.file, p.generation)?;
         Ok(FilesViewResult { placement: s.plugins.views.file_view(&file)? })
@@ -158,7 +203,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<FilesClose>(|s: &State, _, p| {
         pane(s, p.file, p.generation)?;
         s.file_panes.close_file(p.file, p.generation)?;
-        s.plugins.views.files_changed();
+        panes_changed(s);
         Ok(Empty {})
     });
 }
