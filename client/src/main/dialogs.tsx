@@ -3,10 +3,10 @@
 
 import type { NodeId, ProjectInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
-import { label, runningSomething, tabStatus } from './tabs.ts'
+import { label, mayRunUnseen, runningSomething, tabStatus } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
 import { splitArgv } from './argv.ts'
 import { projectColour } from './entries.ts'
@@ -366,6 +366,34 @@ function NameDialog({
   )
 }
 
+/** What runs in front in each shell among `tabs`, asked when a close question names them: its program's name, or '' when
+ * the system does not tell it. A shell at its prompt is not in it. */
+export function useInShells(tabs: readonly TabInfo[]): ReadonlyMap<number, string> {
+  const { session } = useApp()
+  const key = tabs.filter(mayRunUnseen).map((t) => t.terminal).join(' ')
+  const [found, setFound] = useState<{ key: string; in: ReadonlyMap<number, string> }>({ key: '', in: new Map() })
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    void Promise.all(
+      key.split(' ').map(async (t): Promise<[number, string][]> => {
+        const f = await session.call('terminal.foreground', { terminal: Number(t) }).catch(() => null)
+        return f?.running ? [[Number(t), f.program ?? '']] : []
+      }),
+    ).then((all) => live && setFound({ key, in: new Map(all.flat()) }))
+    return () => {
+      live = false
+    }
+  }, [key, session])
+  return found.key === key ? found.in : new Map()
+}
+
+/** A busy tab in a question about several: a shell's with what runs in it. */
+export const busyName = (t: TabInfo, inShells: ReadonlyMap<number, string>): string => {
+  const program = inShells.get(t.terminal)
+  return program ? `${label(t)} (${program})` : label(t)
+}
+
 /** The one question before a split or group closes: every tab in it named, the busy ones said so; all or none. */
 export function CloseGroup({
   what,
@@ -377,7 +405,8 @@ export function CloseGroup({
   onClose: (tabs: TabInfo[]) => void
 }) {
   const tabs = what?.tabs ?? []
-  const busy = tabs.filter((t) => t.kind === 'command' && t.state.kind === 'running')
+  const inShells = useInShells(tabs)
+  const busy = tabs.filter((t) => (t.kind === 'command' && t.state.kind === 'running') || inShells.has(t.terminal))
   return (
     <Dialog
       open={what !== null}
@@ -409,7 +438,7 @@ export function CloseGroup({
       </ul>
       {busy.length ? (
         <p className="cdw">
-          ▲ {busy.map(label).join(', ')} {busy.length > 1 ? 'are' : 'is'} still running; closing stops {busy.length > 1 ? 'them' : 'it'}.
+          ▲ {busy.map((t) => busyName(t, inShells)).join(', ')} {busy.length > 1 ? 'are' : 'is'} still running; closing stops {busy.length > 1 ? 'them' : 'it'}.
         </p>
       ) : null}
     </Dialog>
@@ -424,9 +453,10 @@ export interface CloseOne {
   stops: string | null
 }
 
-/** The row and words for a terminal tab. */
-export function closeOneTab(tab: TabInfo): CloseOne {
+/** The row and words for a terminal tab; `inShell`: what runs in a shell's, '' when it has no name. */
+export function closeOneTab(tab: TabInfo, inShell?: string): CloseOne {
   const st = tabStatus(tab)
+  const stops = runningSomething(tab) ? `${label(tab)} is` : inShell !== undefined ? `${inShell || 'Something'} in ${label(tab)} is` : null
   return {
     title: tab.title,
     row: (
@@ -436,7 +466,7 @@ export function closeOneTab(tab: TabInfo): CloseOne {
         <span className="m">{st?.label ?? (tab.kind === 'command' ? 'running' : 'shell')}</span>
       </>
     ),
-    stops: runningSomething(tab) ? `▲ ${label(tab)} is still running; closing stops it.` : null,
+    stops: stops && `▲ ${stops} still running; closing stops it.`,
   }
 }
 

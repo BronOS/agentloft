@@ -69,6 +69,54 @@ test('ask before closing a tab: not again in this project, set back in Settings,
   await expect.poll(() => titles(page)).toEqual(['t1'])
 })
 
+test('a shell asks while a program runs in it, as a tab and in the bottom panel; at its prompt it closes at once', async ({ page }) => {
+  const d = await startDaemon()
+  try {
+    const { project } = await d.seed(1)
+    const owner = await d.owner()
+    const shell = async (title: string) => (await owner.call('terminal.open', { project, launch: { kind: 'shell' }, title, cols: 100, rows: 30 })).terminal
+    const running = async (terminal: number) => (await owner.call('terminal.foreground', { terminal })).program
+    const [busy, idle, docked] = [await shell('job'), await shell('idle'), await shell('docked')]
+    await owner.call('layout.move', { project, item: { kind: 'terminal', terminal: docked }, to: { kind: 'dock', where: 'bottom' } })
+    await signIn(page, d)
+    await page.goto(`${d.url}/p/${project}/t/${busy}`)
+    for (const [t, name] of [[busy, 'job'], [docked, 'docked']] as const) {
+      const pane = page.locator(`.pane[data-terminal="${t}"]`).first()
+      await expect(pane, name).toBeVisible()
+      await pane.click()
+      await page.keyboard.type('sleep 300')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => running(t), name).toBe('sleep')
+    }
+
+    // The tab: asked, with the program named; Cancel keeps it running.
+    await closeX(page, 'job')
+    const job = page.getByRole('dialog', { name: 'Close job?' })
+    await expect(job.getByText('▲ sleep in job is still running; closing stops it.')).toBeVisible()
+    await job.getByRole('button', { name: 'Cancel' }).click()
+    expect(await running(busy)).toBe('sleep')
+
+    // The same in the bottom panel, with the shell hidden and only its button left; Close tab closes it.
+    const button = page.locator('.pstrip.bottom .psb', { hasText: 'docked' })
+    await button.click()
+    await expect(page.locator(`.pane[data-terminal="${docked}"]`)).toBeHidden()
+    await button.hover()
+    await button.locator('.cx').click()
+    const inPanel = page.getByRole('dialog', { name: 'Close docked?' })
+    await expect(inPanel.getByText('▲ sleep in docked is still running; closing stops it.')).toBeVisible()
+    await inPanel.getByRole('button', { name: 'Close tab' }).click()
+    await expect.poll(async () => (await owner.call('state.sync', {})).tabs.some((t) => t.terminal === docked)).toBe(false)
+
+    // At its prompt: closed at once.
+    expect(await running(idle)).toBeUndefined()
+    await closeX(page, 'idle')
+    await expect.poll(() => titles(page)).toEqual(['t1', 'job'])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  } finally {
+    await d.stop()
+  }
+})
+
 test('under Always a plugin view tab asks too; Cancel keeps it, Close tab closes it', async ({ context, page }) => {
   const d = await pluginDaemon()
   try {

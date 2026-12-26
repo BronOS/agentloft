@@ -14,7 +14,7 @@ import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
-import { closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, type Hit } from './dialogs.tsx'
+import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { programName } from './tabs.ts'
 
@@ -58,6 +58,7 @@ export function DialogHost() {
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
   const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
+  const inShells = useInShells(closing)
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // Ended or deleted meanwhile, elsewhere: nothing left to ask.
   const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
@@ -118,7 +119,7 @@ export function DialogHost() {
           />
           <RenameDialog tab={renaming} onClose={back} />
           <CloseTab
-            what={closingOne ? closeOneTab(closingOne) : closingView ? { title: closingView.title || closingView.pluginName, row: <ViewRow view={closingView} />, stops: null } : null}
+            what={closingOne ? closeOneTab(closingOne, inShells.get(closingOne.terminal)) : closingView ? { title: closingView.title || closingView.pluginName, row: <ViewRow view={closingView} />, stops: null } : null}
             onCancel={back}
             onClose={(never) => {
               done()
@@ -148,6 +149,7 @@ export function DialogHost() {
           />
           <CloseMany
             tabs={closing.length > 1 ? closing : null}
+            inShells={inShells}
             onCancel={back}
             onClose={(ts) => {
               done()
@@ -167,7 +169,7 @@ export function DialogHost() {
 /** Asked before closing several tabs at once (a group or a split): every one is named, the running commands said so. */
 const busy = (t: TabInfo) => t.kind === 'command' && t.state.kind === 'running'
 
-function CloseMany({ tabs, onCancel, onClose }: { tabs: TabInfo[] | null; onCancel: () => void; onClose: (tabs: TabInfo[]) => void }) {
+function CloseMany({ tabs, inShells, onCancel, onClose }: { tabs: TabInfo[] | null; inShells: ReadonlyMap<number, string>; onCancel: () => void; onClose: (tabs: TabInfo[]) => void }) {
   return (
     <Dialog
       open={tabs !== null}
@@ -188,8 +190,8 @@ function CloseMany({ tabs, onCancel, onClose }: { tabs: TabInfo[] | null; onCanc
       <ul style={{ margin: 0, paddingInlineStart: 18 }}>
         {(tabs ?? []).map((t) => (
           <li key={t.terminal}>
-            {t.title}
-            {busy(t) ? ': still running, closing ends it' : ''}
+            {inShells.has(t.terminal) ? busyName(t, inShells) : t.title}
+            {busy(t) || inShells.has(t.terminal) ? ': still running, closing ends it' : ''}
           </li>
         ))}
       </ul>

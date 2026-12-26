@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use super::{Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
+use super::{Foreground, Kill, Killer, PtyBackend, PtyProcess, SpawnSpec, Waiter};
 
 /// How long a process group gets after SIGHUP before SIGKILL.
 const HANGUP_GRACE: Duration = Duration::from_millis(500);
@@ -93,6 +93,11 @@ impl PtyProcess for NativeProcess {
 
     fn tty_name(&self) -> Option<std::path::PathBuf> {
         self.master.tty_name()
+    }
+
+    fn foreground(&self) -> Option<Foreground> {
+        let group = self.master.process_group_leader().filter(|&g| g > 0 && g != self.session)?;
+        Some(Foreground { program: name_of(group) })
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -202,6 +207,24 @@ fn exited(_pid: i32) -> bool {
 fn exited(pid: i32) -> bool {
     let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
     stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with(['Z', 'X']))
+}
+
+/// The name of the program `pid` runs.
+#[cfg(target_os = "macos")]
+fn name_of(pid: i32) -> Option<String> {
+    let mut name = [0u8; 64];
+    // SAFETY: proc_name writes at most the buffer's size and answers how many bytes it wrote.
+    let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    let name = String::from_utf8_lossy(name.get(..usize::try_from(n).ok()?)?).into_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The name of the program `pid` runs.
+#[cfg(not(target_os = "macos"))]
+fn name_of(pid: i32) -> Option<String> {
+    let name = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+    let name = String::from_utf8_lossy(&name).trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
 }
 
 #[cfg(target_os = "macos")]

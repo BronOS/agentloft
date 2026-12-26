@@ -118,6 +118,35 @@ impl Method for TerminalClose {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalForegroundParams {
+    pub terminal: TerminalId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalForegroundResult {
+    /// Whether something the tab's program started is in front: a shell is not at its prompt.
+    pub running: bool,
+    /// Its name, when the system tells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub program: Option<String>,
+}
+
+pub struct TerminalForeground;
+
+impl Method for TerminalForeground {
+    const NAME: &'static str = "terminal.foreground";
+    const DOC: &'static str =
+        "Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalForegroundParams;
+    type Result = TerminalForegroundResult;
+    fn target(params: &TerminalForegroundParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TerminalAttachParams {
     pub terminal: TerminalId,
     /// This client's viewport. Reporting it never takes the size.

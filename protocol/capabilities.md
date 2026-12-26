@@ -15,6 +15,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `terminal.open` | `terminal.manage` | Open a terminal in a project, as a tab or where `place` says; the caller is not attached by it. |
 | `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |
 | `terminal.close` | `terminal.manage` | Close a terminal and its tab: its process group is killed. |
+| `terminal.foreground` | `terminal.manage` | Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. |
 | `terminal.restart` | `terminal.manage` | "Run again": start an exited or stopped terminal's program again in the same tab. |
 | `terminal.rename` | `terminal.manage` | Give a tab a person's title. |
 | `terminal.attach` | `terminal.read` | Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs. |

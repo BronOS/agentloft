@@ -677,7 +677,9 @@ mod tests {
             "agents.cancel" => json!({"send": "s1"}),
             "agents.clear" | "agents.queue" => json!({"terminal": 1}),
             "agent.hook" => json!({"event": "Stop"}),
-            "terminal.close" | "terminal.restart" | "terminal.detach" | "terminal.fit" => json!({"terminal": 1}),
+            "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
+                json!({"terminal": 1})
+            }
             "terminal.rename" => json!({"terminal": 1, "title": "x"}),
             "terminal.attach" | "terminal.viewport" => json!({"terminal": 1, "cols": 80, "rows": 24}),
             "terminal.input" => json!({"terminal": 1, "data": "x"}),

@@ -9,7 +9,7 @@ panels with icon strips (ADR 0053) that make room for the agent (ADR 0054), Ctrl
 reply fixes (ADR 0040, amended).
 
 He upgraded the same day and checked with the real Claude Code: Latest reply opens on a real answer and sends a note
-back, and a room resumes and ends. The button is a little low (`latest-reply-button-touches-the-prompt-line.md`).
+back, and a room resumes and ends. The button was a little low; it is 3 px higher since, for the next release.
 
 The suites at the release, on GitHub (`ci`) and on the Mac. No GitHub run was wholly green:
 - browser e2e: Linux 601 passed, 1 failed (`close.spec.ts:128`, then 12 of 12 on the Mac); the Mac run was cut at 25

@@ -279,6 +279,18 @@ existing: boolean, };
 
 export type TerminalCloseParams = { terminal: TerminalId, };
 
+export type TerminalForegroundParams = { terminal: TerminalId, };
+
+export type TerminalForegroundResult = { 
+/**
+ * Whether something the tab's program started is in front: a shell is not at its prompt.
+ */
+running: boolean, 
+/**
+ * Its name, when the system tells it.
+ */
+program?: string, };
+
 export type TerminalRestartParams = { terminal: TerminalId, 
 /**
  * An agent's tab: start a new session rather than resume the one it had. Ignored for other tabs.
@@ -2658,6 +2670,8 @@ export type Methods = {
   "terminal.openEntry": { params: TerminalOpenEntryParams; result: TerminalOpenEntryResult };
   /** Close a terminal and its tab: its process group is killed. Requires `terminal.manage`. */
   "terminal.close": { params: TerminalCloseParams; result: Empty };
+  /** Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. Requires `terminal.manage`. */
+  "terminal.foreground": { params: TerminalForegroundParams; result: TerminalForegroundResult };
   /** "Run again": start an exited or stopped terminal's program again in the same tab. Requires `terminal.manage`. */
   "terminal.restart": { params: TerminalRestartParams; result: TabInfo };
   /** Give a tab a person's title. Requires `terminal.manage`. */

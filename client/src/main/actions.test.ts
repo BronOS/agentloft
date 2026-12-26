@@ -176,7 +176,7 @@ const command = (terminal: number, state: TabInfo['state']): TabInfo => ({ ...ta
 
 /** Closing `t` (one tab, or several at once), under the setting and the project's own value: whether it asked, and
  * what closed at once. */
-function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBeforeClose) {
+async function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBeforeClose, o: { front?: 'idle' | 'busy' | 'no answer'; clicks?: number } = {}) {
   const ts = Array.isArray(one) ? one : [one]
   const t = ts[0]!
   const asked: Ask[] = []
@@ -185,9 +185,14 @@ function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBe
   const settings = setting ? ({ askBeforeClose: setting } as Settings) : null
   const project = { ...m.projects[0]!, ...(own ? { askBeforeClose: own } : {}) }
   const mm: Model = { ...m, settings, projects: [project], tabs: { p1: ts } }
+  let looked = 0
   const actions = createActions({
     call: ((method: keyof Methods, params: unknown) => {
       if (method === 'terminal.close') closed.push(params)
+      if (method === 'terminal.foreground') {
+        looked++
+        return o.front === 'no answer' ? Promise.reject(new Error('timeout')) : Promise.resolve({ running: o.front === 'busy' })
+      }
       return Promise.resolve({})
     }) as Call,
     project: () => project,
@@ -203,8 +208,9 @@ function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?: AskBe
     openProject: () => {},
     showTab: () => {},
   })
-  actions.close(ts.map((x) => x.terminal))
-  return { asked: asked.length > 0, closed: closed.length > 0, here: ts.map((x) => closesSent.has(x.terminal)) }
+  for (let i = 0; i < (o.clicks ?? 1); i++) actions.close(ts.map((x) => x.terminal))
+  await new Promise((r) => setTimeout(r))
+  return { asked: asked.length > 0, closed: closed.length > 0, times: asked.length + closed.length, looked, here: ts.map((x) => closesSent.has(x.terminal)) }
 }
 
 /** Closing plugin view 7 (its page saved, or `dirty`), under the setting and the project's own value. */
@@ -239,46 +245,55 @@ function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?
 }
 
 describe('closing several tabs at once (a split, a group)', () => {
-  it('asks first, unless the project says never', { timeout: 2000 }, () => {
+  it('asks first, unless the project says never', { timeout: 2000 }, async () => {
     const two = [tab(1), agent(2, 'waiting')]
-    expect(closing(two)).toMatchObject({ asked: true, closed: false })
-    expect(closing(two, 'always')).toMatchObject({ asked: true, closed: false })
-    expect(closing(two, 'never')).toMatchObject({ asked: false, closed: true })
-    expect(closing(two, 'always', 'never')).toMatchObject({ asked: false, closed: true })
+    expect(await closing(two)).toMatchObject({ asked: true, closed: false })
+    expect(await closing(two, 'always')).toMatchObject({ asked: true, closed: false })
+    expect(await closing(two, 'never')).toMatchObject({ asked: false, closed: true })
+    expect(await closing(two, 'always', 'never')).toMatchObject({ asked: false, closed: true })
   })
 })
 
 describe('a close from here', () => {
-  it('is marked as this window’s once it is sent, not while it asks (it may be cancelled)', { timeout: 2000 }, () => {
+  it('is marked as this window’s once it is sent, not while it asks (it may be cancelled)', { timeout: 2000 }, async () => {
     closesSent.clear()
-    expect(closing(agent(11, 'busy')).here).toEqual([false])
-    expect(closing(agent(12, 'waiting')).here).toEqual([true])
-    expect(closing([agent(13, 'busy'), tab(14)], 'never').here).toEqual([true, true])
+    expect((await closing(agent(11, 'busy'))).here).toEqual([false])
+    expect((await closing(agent(12, 'waiting'))).here).toEqual([true])
+    expect((await closing([agent(13, 'busy'), tab(14)], 'never')).here).toEqual([true, true])
     closesSent.clear()
   })
 })
 
 describe('closing one tab asks first', () => {
-  it('by default, only when it is running something', { timeout: 2000 }, () => {
-    for (const s of ['busy', 'starting', 'needsYou'] as const) expect(closing(agent(1, s)), s).toMatchObject({ asked: true, closed: false })
-    for (const s of ['waiting', 'exited', 'unknown'] as const) expect(closing(agent(1, s)), s).toMatchObject({ asked: false, closed: true })
-    expect(closing(command(1, { kind: 'running' }))).toMatchObject({ asked: true, closed: false })
-    expect(closing(command(1, { kind: 'exited', code: 0, closed: false }))).toMatchObject({ asked: false, closed: true })
-    expect(closing(tab(1)), 'an idle shell').toMatchObject({ asked: false, closed: true })
-    expect(closing(agent(1, 'busy'), 'whenRunning')).toMatchObject({ asked: true, closed: false })
+  it('by default, only when it is running something', { timeout: 2000 }, async () => {
+    for (const s of ['busy', 'starting', 'needsYou'] as const) expect(await closing(agent(1, s)), s).toMatchObject({ asked: true, closed: false })
+    for (const s of ['waiting', 'exited', 'unknown'] as const) expect(await closing(agent(1, s)), s).toMatchObject({ asked: false, closed: true })
+    expect(await closing(command(1, { kind: 'running' }))).toMatchObject({ asked: true, closed: false })
+    expect(await closing(command(1, { kind: 'exited', code: 0, closed: false }))).toMatchObject({ asked: false, closed: true })
+    expect(await closing(tab(1)), 'an idle shell').toMatchObject({ asked: false, closed: true })
+    expect(await closing(agent(1, 'busy'), 'whenRunning')).toMatchObject({ asked: true, closed: false })
   })
 
-  it('never, or always, as the setting says', { timeout: 2000 }, () => {
-    expect(closing(agent(1, 'busy'), 'never')).toMatchObject({ asked: false, closed: true })
-    expect(closing(command(1, { kind: 'running' }), 'never')).toMatchObject({ asked: false, closed: true })
-    expect(closing(tab(1), 'always')).toMatchObject({ asked: true, closed: false })
-    expect(closing(agent(1, 'waiting'), 'always')).toMatchObject({ asked: true, closed: false })
+  it('a shell asks while something runs in it, as the daemon says; with no answer it asks too', { timeout: 2000 }, async () => {
+    expect(await closing(tab(1), undefined, undefined, { front: 'idle' })).toMatchObject({ asked: false, closed: true, looked: 1 })
+    expect(await closing(tab(1), undefined, undefined, { front: 'busy' })).toMatchObject({ asked: true, closed: false })
+    expect(await closing(tab(1), undefined, undefined, { front: 'no answer' })).toMatchObject({ asked: true, closed: false })
+    expect(await closing(tab(1), 'never', undefined, { front: 'busy' })).toMatchObject({ asked: false, closed: true, looked: 0 })
+    expect(await closing({ ...tab(1), state: { kind: 'exited', code: 0, closed: false } }, undefined, undefined, { front: 'busy' })).toMatchObject({ closed: true, looked: 0 })
+    for (const front of ['idle', 'busy'] as const) expect(await closing(tab(1), undefined, undefined, { front, clicks: 2 }), `two clicks, ${front}`).toMatchObject({ times: 1, looked: 1 })
   })
 
-  it('the project’s own value wins over the setting', { timeout: 2000 }, () => {
-    expect(closing(agent(1, 'busy'), 'always', 'never')).toMatchObject({ asked: false, closed: true })
-    expect(closing(tab(1), 'never', 'always')).toMatchObject({ asked: true, closed: false })
-    expect(closing(tab(1), 'always', 'whenRunning')).toMatchObject({ asked: false, closed: true })
+  it('never, or always, as the setting says', { timeout: 2000 }, async () => {
+    expect(await closing(agent(1, 'busy'), 'never')).toMatchObject({ asked: false, closed: true })
+    expect(await closing(command(1, { kind: 'running' }), 'never')).toMatchObject({ asked: false, closed: true })
+    expect(await closing(tab(1), 'always')).toMatchObject({ asked: true, closed: false })
+    expect(await closing(agent(1, 'waiting'), 'always')).toMatchObject({ asked: true, closed: false })
+  })
+
+  it('the project’s own value wins over the setting', { timeout: 2000 }, async () => {
+    expect(await closing(agent(1, 'busy'), 'always', 'never')).toMatchObject({ asked: false, closed: true })
+    expect(await closing(tab(1), 'never', 'always')).toMatchObject({ asked: true, closed: false })
+    expect(await closing(tab(1), 'always', 'whenRunning')).toMatchObject({ asked: false, closed: true })
   })
 
   it('a plugin view asks only under Always, and never when its page asks about unsaved changes', { timeout: 2000 }, () => {
