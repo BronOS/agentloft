@@ -136,11 +136,11 @@ export function ActionGroups({ place, target, onPress }: { place: ActionPlace; t
   ))
 }
 
-/** Where the buttons menu opens: the terminal's bottom-right corner, where its hover buttons are. */
+/** Where the buttons menu opens: the terminal's top-right corner, where its hover buttons are. */
 function cornerOf(terminal: number): MenuAt {
   const el = document.querySelector<HTMLElement>(`[data-terminal="${terminal}"]`) ?? document.querySelector<HTMLElement>('.centre')
   const r = el?.getBoundingClientRect()
-  return { x: r ? Math.max(8, r.right - 260) : 8, y: r ? Math.max(8, r.bottom - 160) : 8, back: el?.querySelector<HTMLElement>('textarea') ?? null }
+  return { x: r ? Math.max(8, r.right - 260) : 8, y: r ? Math.max(8, r.top + 8) : 8, back: el?.querySelector<HTMLElement>('textarea') ?? null }
 }
 
 /** ⌘.: the terminal's hover buttons as a menu, so the keyboard reaches what the pointer finds in the corner. */

@@ -82,6 +82,10 @@ test("a terminal's hover corner", async ({ page }) => {
   await term.hover()
   const button = actionButton(page.getByRole('tabpanel'), RUNTIME, 'hover')
   await expect(button).toBeVisible()
+  // The top-right corner, away from an agent's prompt at the bottom.
+  const [at, pane] = [(await button.boundingBox())!, (await page.getByRole('tabpanel').boundingBox())!]
+  expect(at.y - pane.y).toBeLessThan(24)
+  expect(pane.x + pane.width - at.x - at.width).toBeLessThan(48)
   await button.click()
   expect((await pressedOnce('hover')).data).toEqual({ terminal: t1 })
 })
