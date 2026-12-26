@@ -1,0 +1,179 @@
+// What a person typed and is not on the disk yet, in this browser's own storage (IndexedDB): a closing window cannot wait
+// for a save. A draft belongs to this origin, and to the daemon by its project's id, which is random. It is kept per
+// window, so two windows on one file never write over each other's, and the next window takes over what one that is gone
+// has left.
+
+import type { LineEnds } from '@agentloft/sdk/protocol.gen.ts'
+
+export interface Draft {
+  project: string
+  path: string
+  text: string
+  /** What it was typed over. */
+  revision: string
+  lineEnds: LineEnds
+  bom: boolean
+  /** When, in ms since the epoch. */
+  time: number
+}
+
+export interface Drafts {
+  /** Whether it is kept: not in a browser without storage, or with a full one. */
+  put(d: Draft): Promise<boolean>
+  /** This window's draft of a file goes. */
+  remove(project: string, path: string): Promise<void>
+  /** Takes over the newest draft of a file that no window has any more. */
+  claim(project: string, path: string): Promise<Draft | null>
+  /** Gives a claimed draft back, for the next window that opens the file. */
+  leave(d: Draft): Promise<void>
+}
+
+const NAME = 'agentloft-files'
+const STORE = 'drafts'
+/** How long another window has to say that it is there, and the storage to answer at all. */
+const ANSWER_MS = 150
+const STORAGE_MS = 3000
+
+type Row = Draft & { window: string }
+
+const done = (tx: IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    const failed = () => reject(tx.error ?? new Error('not kept'))
+    tx.addEventListener('complete', () => resolve())
+    tx.addEventListener('abort', failed)
+    tx.addEventListener('error', failed)
+  })
+const result = <T>(r: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    r.addEventListener('success', () => resolve(r.result))
+    r.addEventListener('error', () => reject(r.error))
+  })
+const inTime = <T>(p: Promise<T>) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('no answer')), STORAGE_MS)))
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+export interface DraftDeps {
+  /** Absent where the browser has none; reading it may throw. */
+  storage?: () => IDBFactory | undefined
+  channel?: () => BroadcastChannel | null
+  window?: string
+}
+
+const anId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+export function openDrafts(o: DraftDeps = {}): Drafts {
+  const me = o.window ?? anId()
+  const storage = o.storage ?? (() => globalThis.indexedDB)
+  const channel = (o.channel ?? (() => (typeof BroadcastChannel === 'function' ? new BroadcastChannel(NAME) : null)))()
+  const heard = new Set<(id: string) => void>()
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel of this origin's own has no target
+  const say = (m: { ask: string[] } | { here: string }) => channel?.postMessage(m)
+  channel?.addEventListener('message', (e: MessageEvent) => {
+    const m = e.data as { ask?: unknown; here?: unknown } | null
+    if (Array.isArray(m?.ask) && m.ask.includes(me)) say({ here: me })
+    if (typeof m?.here === 'string') for (const l of heard) l(m.here)
+  })
+
+  let opened: Promise<IDBDatabase> | null = null
+  const open = () =>
+    (opened ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const r = storage()?.open(NAME, 1)
+      if (!r) return reject(new Error('no storage'))
+      r.addEventListener('upgradeneeded', () => r.result.createObjectStore(STORE, { keyPath: ['project', 'path', 'window'] }))
+      r.addEventListener('success', () => {
+        // A browser may close it under the page: the next use opens it again.
+        r.result.addEventListener('close', () => void (opened = null))
+        r.result.addEventListener('versionchange', () => {
+          r.result.close()
+          opened = null
+        })
+        resolve(r.result)
+      })
+      r.addEventListener('error', () => reject(r.error))
+    }).catch((e: unknown) => {
+      opened = null
+      throw e
+    }))
+  const store = async (mode: IDBTransactionMode) => {
+    const tx = (await open()).transaction(STORE, mode)
+    return { tx, rows: tx.objectStore(STORE) }
+  }
+
+  /** The windows of these that answer. */
+  const alive = (ids: string[]): Promise<Set<string>> =>
+    new Promise((resolve) => {
+      const here = new Set<string>()
+      if (!channel) return resolve(here)
+      const end = () => {
+        clearTimeout(timer)
+        heard.delete(hear)
+        resolve(here)
+      }
+      const hear = (id: string) => {
+        here.add(id)
+        if (ids.every((x) => here.has(x))) end()
+      }
+      const timer = setTimeout(end, ANSWER_MS)
+      heard.add(hear)
+      say({ ask: ids })
+    })
+
+  // One thing at a time: a draft that goes never comes back by a write that was under way.
+  let last: Promise<unknown> = Promise.resolve()
+  const queued = <T>(job: () => Promise<T>): Promise<T> => {
+    const p = last.then(() => inTime(job()))
+    last = p.catch(() => {})
+    return p
+  }
+
+  return {
+    put: (d) =>
+      queued(async () => {
+        const { tx, rows } = await store('readwrite')
+        const ended = done(tx)
+        rows.put({ ...d, window: me } satisfies Row)
+        await ended
+        return true
+      }).catch(() => false),
+    remove: (project, path) =>
+      queued(async () => {
+        const { tx, rows } = await store('readwrite')
+        const ended = done(tx)
+        rows.delete([project, path, me])
+        await ended
+      }).catch(() => {}),
+    leave: (d) =>
+      queued(async () => {
+        const { tx, rows } = await store('readwrite')
+        const ended = done(tx)
+        rows.put({ ...d, window: anId() } satisfies Row)
+        await ended
+      }).catch(() => {}),
+    claim: (project, path) =>
+      queued(async () => {
+        const range = IDBKeyRange.bound([project, path], [project, path, []])
+        const all = (await result((await store('readonly')).rows.getAll(range))) as Row[]
+        const others = all.filter((r) => r.window !== me)
+        if (!others.length) return null
+        const here = await alive(others.map((r) => r.window))
+        const { tx, rows } = await store('readwrite')
+        const ended = done(tx)
+        let got: Row | null = null
+        for (const r of others.filter((x) => !here.has(x.window)).toSorted((a, b) => b.time - a.time)) {
+          const key = [project, path, r.window]
+          // Another new window may have taken it meanwhile.
+          got = ((await result(rows.get(key))) as Row | undefined) ?? null
+          if (!got) continue
+          rows.delete(key)
+          rows.put({ ...got, window: me } satisfies Row)
+          break
+        }
+        await ended
+        if (!got) return null
+        const { window: _, ...draft } = got
+        return draft
+      }).catch(() => null),
+  }
+}

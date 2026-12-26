@@ -4,7 +4,7 @@ import type { Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
 import { LOAD_MS, MAX_READS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
-import type { FileAnswer, PageFile } from './pageFile.ts'
+import type { FileAnswer, PageFile, PageSide } from './pageFile.ts'
 
 afterEach(cleanup)
 
@@ -423,6 +423,55 @@ describe('a view frame', () => {
     await vi.waitFor(() => expect(reads).toHaveLength(MAX_READS + 1))
     v.unmount()
     expect(reads.slice(2).every((r) => r.signal.aborted)).toBe(true)
+    port.close()
+  })
+
+  it('what_a_page_typed_goes_to_the_file_it_was_opened_for_and_no_other', async () => {
+    const heard: string[] = []
+    const opened = (name: string): PageFile => ({
+      generation: 1,
+      name,
+      readOnly: false,
+      read: async () => ({ text: 'hi', at: 7 }),
+      open: () => ({ edited: (text, at) => void heard.push(`${name} ${text} ${at}`), save: (asked) => void heard.push(`${name} save ${asked}`), end: () => void heard.push(`${name} end`) }),
+      drawn: () => {},
+    })
+    const v = await mount({ file: opened('a.md') })
+    const port = await handshake(v.iframe()!)
+    port.postMessage({ t: 'edited', text: 'mine', at: 7 })
+    port.postMessage({ t: 'save', asked: true })
+    // Not a text, no number, no word on who asked: nothing of it counts.
+    for (const m of [{ t: 'edited', text: 5, at: 7 }, { t: 'edited', text: 'x' }, { t: 'edited', text: 'x', at: -1 }, { t: 'save' }]) port.postMessage(m)
+    await vi.waitFor(() => expect(heard).toEqual(['a.md mine 7', 'a.md save true']))
+    v.rerender(<ViewFrame {...v.props} file={opened('b.md')} />)
+    port.postMessage({ t: 'edited', text: 'mine 2', at: 7 })
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('a.md mine 2 7'))
+    // Sent as the page goes: it still comes, and nothing else of it does.
+    v.unmount()
+    expect(heard.at(-1)).toBe('a.md end')
+    port.postMessage({ t: 'dirty', dirty: true })
+    port.postMessage({ t: 'edited', text: 'last', at: 7 })
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('a.md last 7'))
+    expect(v.calls).not.toContain('dirty')
+    port.close()
+  })
+
+  it('a_page_is_asked_for_what_is_typed_in_it_and_never_waited_for_once_it_is_gone', async () => {
+    let side: PageSide | null = null
+    const file: PageFile = { generation: 1, name: 'a.md', readOnly: false, read: async () => ({ text: 'hi', at: 1 }), open: (p) => ((side = p), { edited: () => {}, save: () => {}, end: () => {} }), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const change = nextOn(port, 'change')
+    side!.change('new', 2)
+    expect(await change).toEqual({ t: 'change', text: 'new', at: 2 })
+    const flush = nextOn(port, 'flush')
+    const done = side!.flush()
+    port.postMessage({ t: 'flushed', id: (await flush).id })
+    await done
+    const last = side!.flush()
+    v.unmount()
+    await last
+    await side!.flush()
     port.close()
   })
 

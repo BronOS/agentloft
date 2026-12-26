@@ -58,6 +58,10 @@ export type ToPage =
   | { t: 'file'; line: number }
   /** The page's file, as it asked for it. */
   | ({ t: 'read'; id: number } & FileAnswer)
+  /** The page's file has another text now. */
+  | { t: 'change'; text: string; at: number }
+  /** What is typed and not handed over yet comes now; answered `flushed`. */
+  | { t: 'flush'; id: number }
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
@@ -81,6 +85,11 @@ export type FromPage =
   | { t: 'height'; px: number }
   /** The page asks for its file. */
   | { t: 'read'; id: number; form: FileForm }
+  /** The person typed in its file: the whole text, typed over the text numbered `at`. */
+  | { t: 'edited'; text: string; at: number }
+  /** The file is saved now. `asked`: by the person's key; else they left the page. */
+  | { t: 'save'; asked: boolean }
+  | { t: 'flushed'; id: number }
   /**
    * The page gave up on an act or a read (its deadline passed): the window takes it back, so it never goes through
    * after. Of the acts only an ask to send to an agent waits that long (its popover closes); a link or a copy is done
@@ -96,6 +105,8 @@ export const MAX_COPY = 1024 * 1024
 
 /** The most text a page may ask to send to an agent, in bytes of UTF-8: what the daemon takes in one send. */
 export const MAX_SEND = 64 * 1024
+/** The longest text of its file a page may hand over, in characters: the most of a file that is shown. */
+export const MAX_TEXT = 16 * 1024 * 1024
 const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -133,6 +144,12 @@ export function readPage(x: unknown): FromPage | null {
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
     case 'read':
       return wireId(x.id) && (x.form === 'text' || x.form === 'bytes') ? { t: 'read', id: x.id, form: x.form } : null
+    case 'edited':
+      return typeof x.text === 'string' && x.text.length <= MAX_TEXT && wireId(x.at) ? { t: 'edited', text: x.text, at: x.at } : null
+    case 'save':
+      return typeof x.asked === 'boolean' ? { t: 'save', asked: x.asked } : null
+    case 'flushed':
+      return wireId(x.id) ? { t: 'flushed', id: x.id } : null
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
@@ -203,8 +220,8 @@ export interface Channel {
   /** Sends on the port; before the page is ready, nothing is sent (the host keeps its state for `init`). */
   send(m: ToPage, transfer?: Transferable[]): void
   readonly ready: boolean
-  /** Ends the channel: the listeners go, the port closes. */
-  close(): void
+  /** Ends the channel: the listeners go, the port closes. With `lingerMs`, what the page sent before still comes. */
+  close(lingerMs?: number): void
 }
 
 export function openChannel(o: ChannelOptions): Channel {
@@ -245,13 +262,15 @@ export function openChannel(o: ChannelOptions): Channel {
       o.onLeft()
     }
   }
-  const close = () => {
+  const close = (lingerMs = 0) => {
     if (closed) return
     closed = true
     inbox.removeEventListener('message', onReady)
     o.frame.removeEventListener('load', onLoad)
-    port?.close()
+    const last = port
     port = null
+    if (lingerMs > 0 && last) setTimeout(() => last.close(), lingerMs)
+    else last?.close()
   }
   inbox.addEventListener('message', onReady)
   o.frame.addEventListener('load', onLoad)

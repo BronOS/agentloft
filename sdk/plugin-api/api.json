@@ -6482,6 +6482,24 @@
             }
           ]
         },
+        "edited": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
         "line": {
           "kind": "property",
           "optional": false,
@@ -6493,6 +6511,24 @@
           "optional": false,
           "readonly": true,
           "type": "string"
+        },
+        "onChange": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (text: string) => void",
+                  "type": "(text: string) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
         },
         "onLine": {
           "kind": "method",

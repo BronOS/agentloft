@@ -10,6 +10,7 @@ import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView, type ClientView } from '@agentloft/sdk/view.ts'
 import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoom, filesOf, topOfFile } from '@agentloft/sdk/layout.ts'
 import { focusRoom } from '../rooms/RoomPane.tsx'
+import { held } from '../files/held.ts'
 import { focusFile } from '../files/keys.ts'
 import { fileName } from '../files/names.ts'
 import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
@@ -220,6 +221,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     waitingFile.current = null
     if (side) focusFile(file)
   }
+  // A file the window opened again for the text typed in it, in the project on show.
+  useEffect(() => {
+    held.show = (p, file) => {
+      if (now.current.project?.id !== p) return
+      waitingFile.current = file
+      filePlaced(seen.current.now)
+    }
+    return () => void (held.show = null)
+  })
   // Every drawing: cheap, and a no-op once the terminal or the page is placed.
   useEffect(() => {
     placedNow(layout)

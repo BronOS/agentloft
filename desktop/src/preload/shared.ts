@@ -66,4 +66,10 @@ export const appWindow = {
   openDaemon: (id: unknown) => call('openDaemon', id, navigator.userActivation.isActive),
   forgetDaemon: (id: unknown) => call('forgetDaemon', id, navigator.userActivation.isActive),
   appPage: (page: unknown) => call('appPage', page, navigator.userActivation.isActive),
+  onLeaving: (save: () => Promise<void>) => {
+    const saved = () => void call('textSaved').catch(() => {})
+    const off = listen<void>('agentloft:leaving')(() => void save().then(saved, saved))
+    void call('savesText').catch(() => {})
+    return off
+  },
 }

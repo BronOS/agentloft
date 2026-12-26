@@ -135,6 +135,107 @@ describe('the page module', () => {
     h.close()
   })
 
+  /** A page that may change its file and has read it: its text, numbered 1. */
+  const editing = async (text = 'one') => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: false } })
+    const read = h.view.file!.text()
+    h.send({ t: 'read', id: (await h.next())['id'], text, at: 1 })
+    await read
+    return { h, file: h.view.file! }
+  }
+
+  it('typed_text_goes_to_the_window_soon_after_an_edit_and_at_once_when_the_person_leaves', async () => {
+    const { h, file } = await editing()
+    file.edited('one t')
+    file.edited('one tw')
+    await settle()
+    assert.equal(h.pending(), 0, 'not on every key')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one tw', at: 1 }, 'the latest text, once')
+    file.edited('one two')
+    h.leave()
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one two', at: 1 })
+    assert.deepEqual(await h.next(), { t: 'save', asked: false })
+    h.leave()
+    file.edited('one two')
+    h.leave()
+    await settle()
+    assert.equal(h.pending(), 0, 'nothing new: nothing said')
+    // The window asks before it closes the pane.
+    file.edited('one two three')
+    h.send({ t: 'flush', id: 5 })
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one two three', at: 1 })
+    assert.deepEqual(await h.next(), { t: 'flushed', id: 5 })
+    // A second read is of the window's text, with what was typed until then.
+    file.edited('four')
+    void file.text().catch(() => {})
+    assert.equal((await h.next())['t'], 'edited')
+    assert.equal((await h.next())['t'], 'read')
+    h.close()
+  })
+
+  it('a_new_text_is_told_and_one_that_crosses_an_edit_never_replaces_what_is_typed', async () => {
+    const { h, file } = await editing()
+    h.send({ t: 'change', text: 'nobody listens', at: 2 })
+    await settle()
+    file.edited('one!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one!', at: 1 }, 'still typed over the first text')
+
+    const seen: string[] = []
+    file.onChange((t) => seen.push(t))
+    h.send({ t: 'change', text: 'theirs', at: 3 })
+    await settle()
+    file.edited('theirs!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!', at: 3 })
+
+    file.edited('theirs!!')
+    h.send({ t: 'change', text: 'newer', at: 4 })
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!!', at: 3 }, 'handed over as typed over the older text')
+    // The window answers with the page's own text under a new number: nothing to show anew.
+    h.send({ t: 'change', text: 'theirs!!', at: 5 })
+    await settle()
+    file.edited('theirs!!!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!!!', at: 5 })
+    assert.deepEqual(seen, ['theirs'])
+    h.close()
+  })
+
+  it('ctrl_or_cmd_and_s_saves_and_the_plugin_never_hears_it', async () => {
+    const { h, file } = await editing()
+    const heard: unknown[] = []
+    h.view.onKey((c) => heard.push(c))
+    file.edited('two')
+    assert.equal(h.key({ code: 'KeyS', key: 's', ctrlKey: true }).prevented, true)
+    assert.equal((await h.next())['t'], 'edited')
+    assert.deepEqual(await h.next(), { t: 'save', asked: true })
+    assert.equal(h.key({ code: 'KeyS', key: 's', metaKey: true }).prevented, true)
+    assert.equal((await h.next())['t'], 'save', 'also with nothing new: a failed save is tried again')
+    assert.equal(h.key({ code: 'KeyS', key: 's', metaKey: true, shiftKey: true }).prevented, false)
+    assert.equal(heard.length, 0)
+    h.close()
+    const only = harness()
+    await ready(only, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: true } })
+    only.view.onKey((c) => heard.push(c))
+    only.key({ code: 'KeyS', key: 's', ctrlKey: true })
+    assert.equal(heard.length, 1, 'a page that cannot change its file keeps its key')
+    only.close()
+  })
+
+  it('an_edit_needs_a_text_it_is_based_on_and_a_file_that_may_change', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: false } })
+    const refused = (code: string, reason?: string) => (e: unknown) => AgentloftError.is(e) && e.code === code && e.reason === reason
+    assert.throws(() => h.view.file!.edited('x'), refused('badParams'))
+    h.close()
+    const { h: w, file } = await editing()
+    assert.throws(() => file.edited('x'.repeat(16 * 1024 * 1024 + 1)), refused('limited', 'tooBig'))
+    w.close()
+    const only = harness()
+    await ready(only, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: true } })
+    assert.throws(() => only.view.file!.edited('x'), refused('refused', 'readOnly'))
+    only.close()
+  })
+
   it('a_view_that_is_not_a_file_s_has_no_file', async () => {
     const h = harness()
     await ready(h)

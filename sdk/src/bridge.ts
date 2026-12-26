@@ -93,6 +93,9 @@ export interface AppWindow {
   forgetDaemon?(id: string): Promise<void>
   /** Opens a page of the app's own, which alone connects and installs. */
   appPage?(page: AppPage): Promise<void>
+  /** The page keeps typed text: from now on the app asks it to save before the window goes (closed, quit, or moved to
+   * another address), and waits for `save` up to 2 s. An older app does not. */
+  onLeaving?(save: () => Promise<void>): () => void
 }
 
 /** What only a window on another computer's daemon has. */

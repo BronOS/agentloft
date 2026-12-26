@@ -10,19 +10,23 @@ import { refusalWords } from '../main/actions.ts'
 import type { FileAnswer, PageFile } from '../plugins/pageFile.ts'
 import { HostsContext, ViewPlace } from '../plugins/ViewHost.tsx'
 import { focus } from '../terminal/focus.ts'
+import { toast } from '../ui/toast.tsx'
 import { readFile, type FileAsk, type FileRead } from './bytes.ts'
+import { Compare } from './Compare.tsx'
+import { documentsOf, type Documents, type DocView, type Version } from './documents.ts'
 import { FileBar } from './FileBar.tsx'
 import { FileCard, FileTrouble } from './FileCard.tsx'
 import type { PaneProps } from './FilePane.tsx'
-import { contentDrawn } from './keys.ts'
+import { contentDrawn, focusFile } from './keys.ts'
 import { openerWords, parts } from './names.ts'
+import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
 
-/** The file as it was last read for this generation of the pane; null until then. It is read again on a new connection,
- * and what is on show stays meanwhile. */
-function useRead(f: FileInfo, ask: FileAsk): { read: FileRead | null; live: boolean; again(): void } {
+/** The file as it was last read for this generation of the pane; null until then. It is read again on a new connection and
+ * when somebody else changed it, and what is on show stays meanwhile. */
+function useRead(f: FileInfo, ask: FileAsk, docs: Documents): { read: FileRead | null; live: boolean; again(): void } {
   const { session } = useApp()
   const live = useSyncExternalStore((changed) => session.onClient(changed), () => session.client)
   const [got, setGot] = useState<{ generation: number; read: FileRead } | null>(null)
@@ -36,8 +40,15 @@ function useRead(f: FileInfo, ask: FileAsk): { read: FileRead | null; live: bool
       setGot((was) => (was?.generation === generation && same(was.read, read) ? was : { generation, read }))
     })
     return () => ended.abort()
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `tries` counts the person's "again"
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `tries` counts the person's "again" and the disk's changes
   }, [session, live, id, generation, ask, tries])
+  useEffect(() => {
+    if (!live) return
+    // A save of this window's leaves the file what it is: its text is known here.
+    return live.on('files.changed', (e) => {
+      if (e.file === id && e.generation === generation && (ask === 'text' || !docs.own(e.save))) setTries((n) => n + 1)
+    })
+  }, [live, id, generation, ask, docs])
   // The person's "again" shows that it is being read, so the answer is seen and said even when it is the same one.
   const again = () => {
     setGot(null)
@@ -110,12 +121,14 @@ function pageAnswer(read: FileRead): FileAnswer {
   }
 }
 
-/** Gives the file's page what it may have: its name, line and bytes. Whether it is in its place yet. */
-function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, onText: (is: FilesReadResult) => void): boolean {
+/** Gives the file's page what it may have: its name, line and bytes, and, for an opener that writes, the way to change it.
+ * `kept`: the window has text of the person's for it, which its page shows whatever is on disk. Whether it is in its place
+ * yet. */
+function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void): boolean {
   const { session } = useApp()
   const hosts = useContext(HostsContext)
-  const { id, generation, line, path } = f
-  const known = facts !== null && write !== null
+  const { id, generation, line, path, project } = f
+  const known = (facts !== null || kept) && write !== null
   const readOnly = !write || facts?.readOnly !== undefined
   const file = useMemo<PageFile | null>(
     () =>
@@ -126,14 +139,18 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
             ...(line === undefined ? {} : { line }),
             readOnly,
             read: async (form, signal) => {
-              const read = await readFile({ id, generation }, { call: (method, params) => session.call(method, params) }, signal, form)
-              if (read.kind === 'text' && !signal.aborted) onText(read.is)
-              return pageAnswer(read)
+              if (form === 'text') {
+                const got = await docs.text({ id, generation, project, path }, !readOnly, signal, onText)
+                return 'kind' in got ? pageAnswer(got) : got
+              }
+              return pageAnswer(await readFile({ id, generation }, { call: (method, params) => session.call(method, params) }, signal, form))
             },
+            // The path of this very generation: what a page types never lands in the pane's next file.
+            open: (page) => docs.open({ project, path }, !readOnly, page),
             drawn: () => contentDrawn(id),
           }
         : null,
-    [known, session, id, generation, path, line, readOnly, onText],
+    [known, session, docs, id, generation, project, path, line, readOnly, onText],
   )
   useEffect(() => {
     if (file) hosts.setFile(id, file)
@@ -143,10 +160,13 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
 }
 
 export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo } & Omit<PaneProps, 'file'>): ReactNode {
-  const { model } = useApp()
+  const { model, session } = useApp()
   const { actions } = useWin()
+  const docs = documentsOf(session)
+  const doc = useSyncExternalStore(docs.subscribe, () => docs.view(f))
+  const kept = doc !== null && (doc.unsaved || doc.conflict !== null)
   const { view, none } = useOpenersView(f)
-  const { read, live, again } = useRead(f, none ? 'text' : 'facts')
+  const { read, live, again } = useRead(f, none ? 'text' : 'facts', docs)
   const { name } = parts(f.path)
   const box = useRef<HTMLDivElement>(null)
   const atId = useId()
@@ -156,7 +176,8 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   const [paged, setPaged] = useState<{ generation: number; is: FilesReadResult } | null>(null)
   const { generation } = f
   const onText = useCallback((x: FilesReadResult) => setPaged({ generation, is: x }), [generation])
-  const placed = usePageFile(f, view?.file?.write ?? null, is, onText)
+  const write = view?.file?.write ?? null
+  const placed = usePageFile(f, write, is, kept, docs, onText)
   const by = openerWords(f, model.plugins)
   const lookAgain = () => {
     // The button goes with the notice; the pane keeps the keys.
@@ -168,8 +189,15 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
     actions.closeFile(f.id)
   }
 
-  // Trouble goes before the page: there is nothing for it to show.
-  const trouble = read !== null && is === null
+  // An earlier window may have left a text for a file that is gone.
+  const gone = read?.kind === 'gone' && write === true
+  const { project, path } = f
+  useEffect(() => {
+    if (gone) void docs.gone({ project, path })
+  }, [docs, gone, project, path])
+
+  // Trouble goes before the page: there is nothing for it to show, unless it has what the person typed.
+  const trouble = read !== null && is === null && !(kept && !none)
   const page = !none && !trouble && view && placed ? view.placement : null
   const content = trouble || (none && read !== null && read.kind !== 'facts') ? read : null
   const { id } = f
@@ -179,11 +207,27 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   }, [drawn, id])
 
   const barIs = none ? is : paged?.generation === generation ? paged.is : null
+  const compare = useCompare(f, doc, docs)
   return (
     // Keys that come into the file, by any way, are no terminal's.
-    <div className="file" data-file={f.id} onFocus={() => focus.off()}>
-      <FileBar f={f} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
-      {page !== null ? (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the save key, wherever in the file's pane the keys are
+    <div
+      className="file"
+      data-file={f.id}
+      onFocus={() => focus.off()}
+      onKeyDown={(e) => {
+        if (e.code !== 'KeyS' || e.ctrlKey === e.metaKey || e.altKey || e.shiftKey || !(write || kept)) return
+        e.preventDefault()
+        docs.save(f)
+      }}
+    >
+      <FileBar f={f} state={stateWords(doc, live)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
+      {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
+      {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} /> : null}
+      {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
+      {compare.shown ? (
+        compare.shown
+      ) : page !== null ? (
         // The page takes the keys itself; the pane only holds them until it is there.
         <div className="fbody" ref={box} tabIndex={-1}>
           <ViewPlace placement={page} />
@@ -201,6 +245,29 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
       )}
     </div>
   )
+}
+
+/** The two texts side by side, once the person asked for them and as long as there is something to choose. */
+function useCompare(f: FileInfo, doc: DocView | null, docs: Documents): { shown: ReactNode; open: () => void } {
+  const [on, setOn] = useState<string | null>(null)
+  const about = f.path
+  const disk = doc?.conflict ? doc.conflict.disk : doc?.failed ? doc.base : 'gone'
+  const show = on === about && doc !== null && disk !== 'gone' && disk.text !== null
+  // Decided, or gone on by itself: the next conflict begins with its notice.
+  if (on !== null && !show) setOn(null)
+  const end = (then?: () => unknown) => () => {
+    setOn(null)
+    then?.()
+    focusFile(f.id)
+  }
+  const keep = (shown: Version) => {
+    if (doc?.conflict) void docs.keepMine(f, shown).then((saved) => saved && toast('Saved'))
+    else docs.save(f)
+  }
+  return {
+    open: () => setOn(about),
+    shown: show ? <Compare mine={doc.text} disk={disk} keep={(v) => end(() => keep(v))()} take={doc.conflict ? end(() => docs.take(f)) : null} close={end()} /> : null,
+  }
 }
 
 /** The file as core shows it: its text or its card, or why there is nothing to show. */

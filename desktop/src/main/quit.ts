@@ -34,6 +34,8 @@ export interface QuitDeps {
   lines(): string[]
   /** The system dialog; true only when the person chose to stop. */
   ask(words: ReturnType<typeof stopWords>): Promise<boolean>
+  /** Every page saves what is typed in it (bounded): before the daemon goes. */
+  save(): Promise<void>
   /** `daemon.stop`, then wait for the daemon to go (bounded). */
   stop(): Promise<void>
   exit(): void
@@ -43,8 +45,9 @@ export interface QuitDeps {
 export async function quit(d: QuitDeps): Promise<boolean> {
   if (d.setting() === 'stop') {
     if (!(await d.ask(stopWords(d.lines())))) return false
+    await d.save()
     await d.stop()
-  }
+  } else await d.save()
   d.exit()
   return true
 }

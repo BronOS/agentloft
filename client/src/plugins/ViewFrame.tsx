@@ -7,7 +7,7 @@ import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
-import type { PageFile } from './pageFile.ts'
+import type { PageEdits, PageFile } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -44,6 +44,8 @@ export const ESC_WAIT_MS = 200
 
 /** The most reads of its file one page may have under way: each may hold the whole file. */
 export const MAX_READS = 4
+/** How long what a page typed may be on its way after the page is gone. */
+const LINGER_MS = 500
 
 export interface ViewFrameProps {
   pluginName: string
@@ -162,6 +164,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     const asks = new Map<number, AbortController>()
     /** The page's reads of its file under way, by their ids. */
     const reads = new Map<number, AbortController>()
+    /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
+    let edits: PageEdits | null = null
+    let gone = false
+    const flushes = new Map<number, () => void>()
+    let flushId = 1
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
@@ -184,6 +191,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       },
       onMessage: (m, gesture) => {
         const q = props.current
+        // From a page that is gone only what the person typed in it.
+        if (gone && m.t !== 'edited' && m.t !== 'save') return
         switch (m.t) {
           case 'msg':
             attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined)
@@ -220,6 +229,16 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             asks.delete(m.id)
             // A read given up keeps its place until it has ended: the daemon still reads the file for it.
             reads.get(m.id)?.abort()
+            return
+          case 'edited':
+            edits?.edited(m.text, m.at)
+            return
+          case 'save':
+            edits?.save(m.asked)
+            return
+          case 'flushed':
+            flushes.get(m.id)?.()
+            flushes.delete(m.id)
             return
           case 'read': {
             const refuse = (error: { code: string; reason?: string; message: string }) => ch.send({ t: 'read', id: m.id, error })
@@ -261,16 +280,33 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
         }
       },
       onLeft: () => {
+        edits?.end()
+        edits = null
         attached.left()
         setLeft(true)
       },
-      onReady: () => setReady(true),
+      onReady: () => {
+        edits =
+          props.current.file?.open?.({
+            change: (text, at) => ch.send({ t: 'change', text, at }),
+            flush: () =>
+              new Promise((done) => {
+                if (gone || !ch.ready) return done()
+                flushes.set(++flushId, done)
+                ch.send({ t: 'flush', id: flushId })
+              }),
+          }) ?? null
+        setReady(true)
+      },
     })
     channel.current = ch
     return () => {
       document.removeEventListener('focusin', onFocusIn, true)
       for (const ac of reads.values()) ac.abort()
-      ch.close()
+      gone = true
+      ch.close(edits ? LINGER_MS : 0)
+      edits?.end()
+      for (const done of flushes.values()) done()
       channel.current = null
     }
   }, [attached])

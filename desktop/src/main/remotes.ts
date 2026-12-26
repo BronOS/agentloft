@@ -30,6 +30,8 @@ export interface RemoteDeps {
   localPort: () => number | null
   /** Sets up the app's own scheme on a session (the "does not answer" page). */
   serveApp: (s: Session) => void
+  /** The page of this id saves, or keeps, what is typed in it; null when it has nothing. */
+  leaving: (page: number) => Promise<void> | null
   /** Something the list of daemons shows has changed. */
   changed: () => void
   newClient: (origin: string, daemon: string, client: { id: string; name: string }) => void
@@ -313,11 +315,16 @@ export function remotes(d: RemoteDeps) {
     listen(origin, true)
     const kind = d.tunnels.state(origin)?.kind
     if (kind === 'lost' || kind === 'asks') away(origin)
-    for (const p of pages.values()) {
+    for (const [id, p] of pages) {
       if (p.origin !== origin) continue
       if (up) {
         if (p.shown()) p.again()
-      } else if (p.shown() || kind !== 'connecting') p.away('')
+      } else if (p.shown() || kind !== 'connecting') {
+        // Its page goes: what is typed there is kept as a draft first. The tunnel may be up again by then.
+        const kept = p.shown() ? null : d.leaving(id)
+        if (kept) void kept.then(() => pages.get(id) === p && !d.tunnels.isUp(origin) && p.away(''))
+        else p.away('')
+      }
     }
     d.changed()
   }
@@ -329,6 +336,7 @@ export function remotes(d: RemoteDeps) {
     const host = hostName({ origin, ...(ssh ? { ssh } : {}) })
     const kind: Project = { kind: 'project', port: 0, remote: origin, project: null, hidden: true, link: url }
     let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.all(of(origin).map((w) => d.leaving(w.rec.window.webContents.id)))
     // What the old sign-in's pages say does not count, and they would keep its storage in use.
     for (const w of of(origin)) w.rec.window.destroy()
     const w = d.open(kind)
@@ -371,6 +379,8 @@ export function remotes(d: RemoteDeps) {
   }
 
   async function leave(origin: string): Promise<void> {
+    // Saved there while the app still may: the drafts go with its storage.
+    await Promise.all(of(origin).map((w) => d.leaving(w.rec.window.webContents.id)))
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined

@@ -5,17 +5,18 @@
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import type { From } from '../../src/plugin.gen.ts'
-import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
+import type { BlobRef, Json, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
+import { fileSide, type FileOut } from './file.ts'
 import { find, type KeyLike } from './keys.ts'
+import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
 import { apply, applyNames, fragment, type Root } from './theme.ts'
 import type {
   BackendState,
   BlobPutOptions,
   Chord,
-  OpenFile,
   PageFrom,
   RequestOptions,
   SendToAgentOptions,
@@ -52,6 +53,8 @@ const MAX_TIMEOUT = 60_000
 const ACT_TIMEOUT = 30 * 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
+const S = { code: 'KeyS', alt: false, shift: false } as const
+const SAVE_KEYS: readonly Chord[] = [{ ...S, ctrl: true, meta: false }, { ...S, ctrl: false, meta: true }]
 /** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
 const MAX_HEIGHT = 100_000
 
@@ -71,6 +74,8 @@ export interface Env {
   isOwnFrame(source: unknown): boolean
   /** Whether a click of the person's is active in the page; a click in a nested frame activates the page too. */
   hasGesture(): boolean
+  /** The keys left the page, it was hidden, or it goes away. */
+  onLeave(listener: () => void): void
 }
 
 export interface KeyEventLike {
@@ -117,6 +122,7 @@ type Outgoing =
   | { t: 'act'; id: number; act: Act }
   /** Asks the window for the view's file; answered by a `read` with the same id. */
   | { t: 'read'; id: number; form: 'text' | 'bytes' }
+  | FileOut
   /**
    * An act past its deadline, or a read nobody waits for: the window drops it (closes a Send to agent popover still
    * open), so it never goes through after.
@@ -128,35 +134,6 @@ type Act =
   | { kind: 'open'; url: string }
   | { kind: 'copy'; text: string }
   | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
-
-class Listeners<T extends unknown[]> {
-  #all: ((...args: T) => unknown)[] = []
-  add(fn: (...args: T) => unknown): Registration {
-    this.#all.push(fn)
-    const dispose = () => {
-      this.#all = this.#all.filter((f) => f !== fn)
-    }
-    return { dispose, [Symbol.dispose]: dispose }
-  }
-  get size(): number {
-    return this.#all.length
-  }
-  /** Newest first. */
-  newest(): ((...args: T) => unknown)[] {
-    return this.#all.toReversed()
-  }
-  emit(...args: T): void {
-    for (const fn of [...this.#all]) {
-      try {
-        fn(...args)
-      } catch (e) {
-        queueMicrotask(() => {
-          throw e
-        })
-      }
-    }
-  }
-}
 
 /** The bytes of a message as JSON, or an error: not JSON, too big, or a `$` key (core's). */
 export function check(message: unknown, what: string): { text: string; bytes: number } {
@@ -199,7 +176,6 @@ export function createView(env: Env): View {
   let theme: ViewTheme | undefined
   let keys: Keys = { app: [], declared: [] }
   let backend: BackendState = 'up'
-  let line: number | undefined
   let wentDown = false
   let nextId = 1
   let sentHeight = 0
@@ -217,7 +193,6 @@ export function createView(env: Env): View {
   const reconnects = new Listeners<[]>()
   const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
   const escapes = new Listeners<[]>()
-  const lines = new Listeners<[number]>()
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
 
@@ -267,7 +242,7 @@ export function createView(env: Env): View {
         theme = i.theme
         keys = i.keys
         backend = i.backend
-        line = i.file?.line
+        side.begin(i.file?.line)
         if (env.root !== null) apply(env.root, i.theme)
         for (const q of queue.drain()) send(q)
         if (i.host === 'settings') env.watchContentHeight(reportHeight)
@@ -332,16 +307,24 @@ export function createView(env: Env): View {
         return
       }
       case 'file': {
-        if (typeof m['line'] !== 'number') return
-        line = m['line']
-        lines.emit(line)
+        if (typeof m['line'] === 'number') side.line(m['line'])
+        return
+      }
+      case 'change': {
+        if (typeof m['text'] === 'string' && typeof m['at'] === 'number') side.change(m['text'], m['at'])
+        return
+      }
+      case 'flush': {
+        if (typeof m['id'] === 'number') side.flush(m['id'])
         return
       }
       case 'read': {
         const pending = typeof m['id'] === 'number' ? reads.get(m['id']) : undefined
         if (pending === undefined) return
-        if (typeof m['text'] === 'string') pending.resolve(m['text'])
-        else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m['bytes']))
+        if (typeof m['text'] === 'string') {
+          if (typeof m['at'] === 'number') side.read(m['text'], m['at'])
+          pending.resolve(m['text'])
+        } else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m['bytes']))
         else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
         return
       }
@@ -398,9 +381,16 @@ export function createView(env: Env): View {
       send({ t: 'key', chord: app })
       return
     }
+    // Ctrl or Cmd with S, whichever the person's system has: the window saves, the browser does not.
+    if (init.file !== undefined && find(SAVE_KEYS, e) !== undefined && side.save()) {
+      e.preventDefault()
+      return
+    }
     const declared = find(keys.declared, e)
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
+
+  env.onLeave(() => side.leave())
 
   /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
   const act = (a: Act): Promise<void> => {
@@ -517,20 +507,7 @@ export function createView(env: Env): View {
     const drop = (id: number) => void out({ t: 'cancel', id }, 0).catch(() => {})
     return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: 'read', id, form }), 0, drop) as Promise<T>
   }
-  const file: OpenFile = {
-    get name() {
-      return init!.file!.name
-    },
-    get line() {
-      return line
-    },
-    get readOnly() {
-      return init!.file!.readOnly
-    },
-    text: (options) => read<string>('text', options),
-    bytes: (options) => read<Uint8Array>('bytes', options),
-    onLine: (h) => lines.add(h),
-  }
+  const side = fileSide({ info: () => init!.file!, read, send: (m) => init !== null && send(m) })
 
   const view: View = {
     ready: readyPromise,
@@ -553,7 +530,7 @@ export function createView(env: Env): View {
       return backend
     },
     get file() {
-      return need(init ?? undefined, 'file').file === undefined ? undefined : file
+      return need(init ?? undefined, 'file').file === undefined ? undefined : side.file
     },
     post(message, options) {
       return waitFor(posts, 'view.post', message, options, (data, id) => ({ t: 'msg', data, post: id })).then(() => {})

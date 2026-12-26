@@ -20,10 +20,10 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report'] as const
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
  * or sign-in (docs/design/017-remote §7). */
-export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report']
+export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report']
 export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
 export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
 export type Verb = (typeof VERBS)[number]
@@ -33,7 +33,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', switchUp: 'agentloft:switchUp', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
+export const EVENTS = { command: 'agentloft:command', switchUp: 'agentloft:switchUp', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', leaving: 'agentloft:leaving', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -150,6 +150,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'fullScreen':
     case 'clientSettings':
     case 'daemons':
+    case 'savesText':
+    case 'textSaved':
     case 'reconnecting':
     case 'reconnect':
     case 'cancelConnect':

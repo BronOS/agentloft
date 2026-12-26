@@ -16,7 +16,10 @@ at compile time, so a client always matches its daemon.
   drawn over. Pages and plugin views are drawn by the same layer (`plugins/FrameLayer.tsx`), each kind its own.
 - `src/files/` is a project's open file: `FilePane.tsx` the pane, `FileBar.tsx` core's bar over it, `bytes.ts` the reading
   (a token once, asked for anew when the file changed on the way), `PlainText.tsx` the text until a plugin's view shows
-  it, `news.ts` the "new" mark on tabs an agent opened out of sight.
+  it, `news.ts` the "new" mark on tabs an agent opened out of sight. What a person types is the window's, not the page's:
+  `documents.ts` keeps it per file, saves it (`saving.ts`) and finds conflicts, `drafts.ts` keeps what is not saved in
+  IndexedDB, `Unsaved.tsx` and `Compare.tsx` show the choice. All of it is a chunk of its own; `held.ts` is its door for
+  the main one.
 - `src/main/` is the main window. A panel shows up to three things at once, each from its icon on the panel's strip (ADR
   0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's
   storage beside the sizes, `sizes.ts`; which panel holds what, and in which order, is the daemon's layout),

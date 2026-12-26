@@ -51,6 +51,130 @@ async function putBlob(fetch2, base, data, options) {
   return answer;
 }
 
+// view/src/listeners.ts
+var Listeners = class {
+  #all = [];
+  add(fn) {
+    this.#all.push(fn);
+    const dispose = () => {
+      this.#all = this.#all.filter((f) => f !== fn);
+    };
+    return { dispose, [Symbol.dispose]: dispose };
+  }
+  get size() {
+    return this.#all.length;
+  }
+  /** Newest first. */
+  newest() {
+    return this.#all.toReversed();
+  }
+  emit(...args) {
+    for (const fn of [...this.#all]) {
+      try {
+        fn(...args);
+      } catch (e) {
+        queueMicrotask(() => {
+          throw e;
+        });
+      }
+    }
+  }
+};
+
+// view/src/file.ts
+var HAND_OVER = 100;
+var MAX_TEXT = 16 * 1024 * 1024;
+function fileSide(d) {
+  let line;
+  let at;
+  let known;
+  let typed;
+  let timer;
+  let unsaved = false;
+  const lines = new Listeners();
+  const changes = new Listeners();
+  const handOver = () => {
+    clearTimeout(timer);
+    timer = void 0;
+    if (typed === void 0) return;
+    const text = typed;
+    typed = void 0;
+    known = text;
+    unsaved = true;
+    d.send({ t: "edited", text, at });
+  };
+  const saveNow = (asked) => {
+    handOver();
+    unsaved = false;
+    d.send({ t: "save", asked });
+  };
+  const file = {
+    get name() {
+      return d.info().name;
+    },
+    get line() {
+      return line;
+    },
+    get readOnly() {
+      return d.info().readOnly;
+    },
+    text(options) {
+      handOver();
+      return d.read("text", options);
+    },
+    bytes: (options) => d.read("bytes", options),
+    onLine: (h) => lines.add(h),
+    onChange: (h) => changes.add(h),
+    edited(text) {
+      if (typeof text !== "string") throw new AgentloftError("badParams", "file.edited: text must be a string");
+      if (d.info().readOnly) throw new AgentloftError("refused", "this file cannot be changed here", { reason: "readOnly" });
+      if (at === void 0) {
+        throw new AgentloftError("badParams", "file.edited: read view.file.text() first, so the edit has a text it is based on");
+      }
+      if (text.length > MAX_TEXT) {
+        throw new AgentloftError("limited", "file.edited: at most 16 MiB of text", { reason: "tooBig" });
+      }
+      if (typed === void 0 && text === known) return;
+      typed = text;
+      timer ??= setTimeout(handOver, HAND_OVER);
+    }
+  };
+  return {
+    file,
+    begin: (l) => void (line = l),
+    line(l) {
+      line = l;
+      lines.emit(l);
+    },
+    read(text, n) {
+      at = n;
+      known = text;
+    },
+    change(text, n) {
+      if (at === void 0) return;
+      if (typed !== void 0) return handOver();
+      if (text === known) return void (at = n);
+      if (changes.size === 0) return;
+      at = n;
+      known = text;
+      changes.emit(text);
+    },
+    flush(id) {
+      handOver();
+      d.send({ t: "flushed", id });
+    },
+    leave() {
+      handOver();
+      if (unsaved) saveNow(false);
+    },
+    save() {
+      if (at === void 0 || d.info().readOnly) return false;
+      saveNow(true);
+      return true;
+    }
+  };
+}
+
 // view/src/keys.ts
 function letterOf(e) {
   if (/^[a-z]$/i.test(e.key)) return e.key.toUpperCase();
@@ -128,35 +252,9 @@ var DEFAULT_TIMEOUT = 1e4;
 var MAX_TIMEOUT = 6e4;
 var ACT_TIMEOUT = 30 * 6e4;
 var EARLY_MESSAGES = 256;
+var S = { code: "KeyS", alt: false, shift: false };
+var SAVE_KEYS = [{ ...S, ctrl: true, meta: false }, { ...S, ctrl: false, meta: true }];
 var MAX_HEIGHT = 1e5;
-var Listeners = class {
-  #all = [];
-  add(fn) {
-    this.#all.push(fn);
-    const dispose = () => {
-      this.#all = this.#all.filter((f) => f !== fn);
-    };
-    return { dispose, [Symbol.dispose]: dispose };
-  }
-  get size() {
-    return this.#all.length;
-  }
-  /** Newest first. */
-  newest() {
-    return this.#all.toReversed();
-  }
-  emit(...args) {
-    for (const fn of [...this.#all]) {
-      try {
-        fn(...args);
-      } catch (e) {
-        queueMicrotask(() => {
-          throw e;
-        });
-      }
-    }
-  }
-};
 function check(message, what) {
   if (message !== null && typeof message === "object" && !Array.isArray(message)) {
     const key = Object.keys(message).find((k) => k.startsWith("$"));
@@ -194,7 +292,6 @@ function createView(env) {
   let theme;
   let keys = { app: [], declared: [] };
   let backend = "up";
-  let line;
   let wentDown = false;
   let nextId = 1;
   let sentHeight = 0;
@@ -211,7 +308,6 @@ function createView(env) {
   const reconnects = new Listeners();
   const keyHandlers = new Listeners();
   const escapes = new Listeners();
-  const lines = new Listeners();
   let ready;
   const readyPromise = new Promise((r) => ready = r);
   const send = (m) => port.postMessage(m);
@@ -254,7 +350,7 @@ function createView(env) {
         theme = i.theme;
         keys = i.keys;
         backend = i.backend;
-        line = i.file?.line;
+        side.begin(i.file?.line);
         if (env.root !== null) apply(env.root, i.theme);
         for (const q of queue.drain()) send(q);
         if (i.host === "settings") env.watchContentHeight(reportHeight);
@@ -319,16 +415,24 @@ function createView(env) {
         return;
       }
       case "file": {
-        if (typeof m["line"] !== "number") return;
-        line = m["line"];
-        lines.emit(line);
+        if (typeof m["line"] === "number") side.line(m["line"]);
+        return;
+      }
+      case "change": {
+        if (typeof m["text"] === "string" && typeof m["at"] === "number") side.change(m["text"], m["at"]);
+        return;
+      }
+      case "flush": {
+        if (typeof m["id"] === "number") side.flush(m["id"]);
         return;
       }
       case "read": {
         const pending = typeof m["id"] === "number" ? reads.get(m["id"]) : void 0;
         if (pending === void 0) return;
-        if (typeof m["text"] === "string") pending.resolve(m["text"]);
-        else if (m["bytes"] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m["bytes"]));
+        if (typeof m["text"] === "string") {
+          if (typeof m["at"] === "number") side.read(m["text"], m["at"]);
+          pending.resolve(m["text"]);
+        } else if (m["bytes"] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m["bytes"]));
         else pending.reject(toError(m["error"] ?? { code: "failed", message: "the file could not be read" }));
         return;
       }
@@ -381,9 +485,14 @@ function createView(env) {
       send({ t: "key", chord: app });
       return;
     }
+    if (init.file !== void 0 && find(SAVE_KEYS, e) !== void 0 && side.save()) {
+      e.preventDefault();
+      return;
+    }
     const declared = find(keys.declared, e);
     if (declared !== void 0) keyHandlers.emit(declared, e);
   });
+  env.onLeave(() => side.leave());
   const act = (a) => {
     const ms = ACT_TIMEOUT;
     const id = nextId++;
@@ -479,20 +588,7 @@ function createView(env) {
     });
     return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: "read", id, form }), 0, drop);
   };
-  const file = {
-    get name() {
-      return init.file.name;
-    },
-    get line() {
-      return line;
-    },
-    get readOnly() {
-      return init.file.readOnly;
-    },
-    text: (options) => read("text", options),
-    bytes: (options) => read("bytes", options),
-    onLine: (h) => lines.add(h)
-  };
+  const side = fileSide({ info: () => init.file, read, send: (m) => init !== null && send(m) });
   const view2 = {
     ready: readyPromise,
     get host() {
@@ -514,7 +610,7 @@ function createView(env) {
       return backend;
     },
     get file() {
-      return need(init ?? void 0, "file").file === void 0 ? void 0 : file;
+      return need(init ?? void 0, "file").file === void 0 ? void 0 : side.file;
     },
     post(message, options) {
       return waitFor(posts, "view.post", message, options, (data, id) => ({ t: "msg", data, post: id })).then(() => {
@@ -621,6 +717,13 @@ var view = createView({
     return false;
   },
   hasGesture: () => navigator.userActivation?.isActive === true,
+  onLeave: (listener) => {
+    window.addEventListener("blur", listener);
+    window.addEventListener("pagehide", listener);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") listener();
+    });
+  },
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body;

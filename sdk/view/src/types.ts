@@ -107,14 +107,29 @@ export interface OpenFile {
   /** It cannot be changed here: the opener has no `write`, or the file itself is read-only. */
   readonly readOnly: boolean
   /**
-   * The file as text, read anew each time: without a byte order mark, and only the first 16 MiB. Rejects with
-   * `notText` as the reason when it is not text, and `notFound` when it is gone (10 s by default, 60 s at most).
+   * The file as text, read anew each time: without a byte order mark, and only the first 16 MiB. What the person typed
+   * and is not saved yet comes instead of what is on disk, also to a page that is opened again. Rejects with `notText` as
+   * the reason when it is not text, and `notFound` when it is gone (10 s by default, 60 s at most).
    */
   text(options?: CallOptions): Promise<string>
   /** The file's bytes, read anew each time. Rejects with `tooBig` as the reason past 64 MiB. */
   bytes(options?: CallOptions): Promise<Uint8Array>
   /** The person, or an agent, opened the same file at another line (`file.line` is already the new one). */
   onLine(handler: (line: number) => void): Registration
+  /**
+   * The file has another text than the page was given last: it changed on disk while nothing here was unsaved, or the
+   * person took the version on disk. Show it in place of the old one, and keep the caret where you can. Only after
+   * `text()`; a page that does not listen keeps the older text, and what is typed over that becomes a conflict.
+   */
+  onChange(handler: (text: string) => void): Registration
+  /**
+   * The person changed the text: `text` is all of it. The window keeps it and saves it: 1 s after the last edit, when the
+   * person leaves the page, and on Ctrl+S or Cmd+S, which never reach your page. Core's bar says how that goes, and asks
+   * the person when the file changed on disk meanwhile. Call it on each edit; read `text()` first. The file's line ends
+   * and its byte order mark stay as they were. Throws `refused` (`readOnly`) when `readOnly` is set, and `limited`
+   * (`tooBig`) past 16 MiB; above 5 MiB the window keeps the text but cannot save it.
+   */
+  edited(text: string): void
 }
 
 /**

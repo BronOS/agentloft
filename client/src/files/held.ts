@@ -1,0 +1,13 @@
+// How the window reaches the files it keeps typed text of. The rest is a chunk of its own (documents.ts), which fills
+// these in once the first file opens; until then there is nothing to ask.
+
+import type { FileId, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+
+export interface Held {
+  /** Before a pane closes: whether it may, once what is typed in it is saved. Null: nothing is kept of it. */
+  closing: ((pane: { file: FileId; generation: number }) => Promise<boolean> | null) | null
+  /** Shows a file the store opened again, in the main window; null while another screen is on show. */
+  show: ((project: ProjectId, file: FileId) => void) | null
+}
+
+export const held: Held = { closing: null, show: null }

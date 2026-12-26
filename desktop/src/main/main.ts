@@ -20,6 +20,7 @@ import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog
 import { EVENTS, folderDialog, linkTarget, serve, type FirstRunHandlers, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { leaving } from './leaving.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
 import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
@@ -89,6 +90,8 @@ let releases: Packages
 let installed = false
 /** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
 let waitingHere: Saved[] = []
+/** The pages that save what is typed in them before their window goes. */
+const texts = leaving()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
 /** Windows whose page load was refused while the daemon was away; they load again once it is back. */
@@ -135,7 +138,22 @@ function open(kind: WindowKind): BrowserWindow {
     far.watch()
   }
   w.webContents.on('did-navigate-in-page', changed)
-  w.webContents.on('did-navigate', changed)
+  w.webContents.on('did-navigate', () => {
+    texts.gone(id)
+    changed()
+  })
+  w.webContents.on('render-process-gone', () => texts.gone(id))
+  let saved = false
+  w.on('close', (e) => {
+    // The app's own end has asked every page already.
+    const saving = saved || quitting || stopping ? null : texts.ask(id)
+    if (!saving) return
+    e.preventDefault()
+    void saving.then(() => {
+      saved = true
+      if (!w.isDestroyed()) w.close()
+    })
+  })
   w.on('moved', changed)
   w.on('resized', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
@@ -143,6 +161,7 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
+    texts.gone(id)
     // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
     if (!mac && ![...wins.values()].some(visible)) {
       // The hidden pages go with the last window the person sees; then the app ends.
@@ -310,8 +329,12 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   // gets its answer first.
   c.on('network.changed', (n) => {
     if (main?.client !== c || n.settings.port === main.port) return
-    main.port = n.settings.port
-    setTimeout(() => moveWindows(), 300)
+    // Another port is another origin, where the pages' drafts are not: they save while they are still at the old one.
+    void texts.all().then(() => {
+      if (main?.client !== c || n.settings.port === main.port) return
+      main.port = n.settings.port
+      setTimeout(() => moveWindows(), 300)
+    })
   })
   c.on('browser.changed', ({ page }) => void (model.pages = [...model.pages.filter((p) => p.id !== page.id), page]))
   c.on('browser.closed', ({ page }) => void (model.pages = model.pages.filter((p) => p.id !== page)))
@@ -399,7 +422,9 @@ function stopped(): void {
     return lookAgain('none', 5000)
   }
   stopping = true
-  void saveWindows(true).finally(() => {
+  // The daemon is gone, so the pages can only keep drafts, and the bridge takes no answer from them any more: a moment
+  // is all they need.
+  void Promise.all([saveWindows(true), within(texts.all(), 500)]).finally(() => {
     for (const r of wins.values()) if (visible(r)) r.window.close()
       else if (!r.window.isDestroyed()) r.window.destroy()
     if (!mac) {
@@ -683,6 +708,8 @@ const handlers: Handlers = {
     }
     appPage(page)
   },
+  savesText: async (e) => texts.keeps(e.sender),
+  textSaved: async (e) => texts.saved(e.sender.id),
   report: async (e, ...[r]: [DaemonReport]) => {
     const on = remoteOf(e)
     if (on) far.report(on, r, e.sender.id)
@@ -917,6 +944,7 @@ async function explicitQuit(): Promise<void> {
     setting: () => (main ? (model.settings?.whenAppQuits ?? 'keep') : 'keep'),
     lines: () => whatStops(model.tabs, name),
     ask: (words) => ask(dialog, focused(), words, mac),
+    save: () => texts.all(),
     stop: async () => {
       const m = main
       if (!m) return
@@ -1020,6 +1048,7 @@ if (!app.requestSingleInstanceLock()) {
       open,
       localPort: () => main?.port ?? null,
       serveApp,
+      leaving: (page) => texts.ask(page),
       changed: daemonsChanged,
       newClient: (daemon, computer, client) => newClient(daemon, computer, client),
     })

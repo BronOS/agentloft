@@ -1,6 +1,6 @@
 // Renders a screen inside the app's context with a fake session that records calls.
 
-import type { Methods, StateSnapshot, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, Methods, StateSnapshot, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, render } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { clientDefaults, type ClientSettings } from '@agentloft/sdk/client-settings.ts'
@@ -33,7 +33,7 @@ const stub = () => ({ connection: 1, on: () => () => {} })
 
 export function renderInApp(
   ui: ReactNode,
-  opts: { own?: Partial<ClientSettings>; tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; live?: boolean; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
+  opts: { own?: Partial<ClientSettings>; tabs?: TabInfo[]; projects?: StateSnapshot['projects']; access?: StateSnapshot['access']; settings?: StateSnapshot['settings']; plugins?: StateSnapshot['plugins']; actions?: StateSnapshot['actions']; views?: StateSnapshot['views']; layouts?: StateSnapshot['layouts']; guest?: boolean; live?: boolean; files?: FileInfo[]; answer?: (m: keyof Methods, p: unknown) => unknown } = {},
 ) {
   const calls: Call[] = []
   // This client's own settings: the defaults, with the test's.
@@ -65,7 +65,7 @@ export function renderInApp(
       return () => void listeners.delete(l)
     },
     subscribe: () => () => {},
-    getView: () => ({ status: { kind: 'live' }, model: null, updated: false }),
+    getView: () => ({ status: { kind: 'live' }, model: opts.files ? { ...model, files: Object.fromEntries(opts.files.map((f) => [f.id, f])) } : null, updated: false }),
   } as unknown as Session
   const model = fromSnapshot(snapshot({ tabs: opts.tabs ?? [], access: opts.access ?? null, settings: opts.settings ?? null, ...(opts.plugins !== undefined ? { plugins: opts.plugins } : {}), ...(opts.actions !== undefined ? { actions: opts.actions } : {}), ...(opts.views ? { views: opts.views } : {}), ...(opts.layouts ? { layouts: opts.layouts } : {}), ...(opts.projects ? { projects: opts.projects } : {}) }))
   let setModel: (m: Model) => void = unset

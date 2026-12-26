@@ -3,7 +3,7 @@
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { act, cleanup, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
@@ -48,6 +48,7 @@ async function pane(o: { views: (generation: number) => ViewInfo | Error; read?:
   }
   const r = renderInApp(<Host />, {
     live: true,
+    files: [FILE],
     plugins: o.plugins ?? [PLUGIN],
     answer: (m, p) => {
       if (m === 'files.view') {
@@ -76,6 +77,31 @@ async function pane(o: { views: (generation: number) => ViewInfo | Error; read?:
   }
 }
 
+/** A pane whose page may write, with one text read and another on disk now. */
+async function typedIn() {
+  let on: { text: string; revision: string } | null = { text: 'theirs\nend', revision: 'r' }
+  vi.stubGlobal('fetch', async () => new Response(on?.text))
+  const r = await pane({
+    views: (g) => view(9, g, { file: { file: 3, generation: g, write: true } }),
+    read: (form) => (on === null ? Promise.reject(new ProtocolError('failed', 'no', undefined, undefined, 'notFound')) : { ...FACTS, size: on.text.length, revision: on.revision, ...(form ? { bytes: { token: 't', length: on.text.length, cut: false } } : {}) }),
+  })
+  const file = r.hosts.file(3)!
+  const shown: string[] = []
+  const page = file.open!({ change: (t) => void shown.push(t), flush: async () => {} })
+  const { at } = (await file.read('text', new AbortController().signal)) as { at: number }
+  return {
+    ...r,
+    shown,
+    type: (text: string) => act(async () => page.edited(text, at)),
+    reconnect: async (text: string | null) => {
+      on = text === null ? null : { text, revision: 'r2' }
+      act(() => r.setClient(null))
+      act(() => r.setClient('new'))
+      await settle()
+    },
+  }
+}
+
 describe('a file its opener’s page shows', () => {
   it('gets a place for the page, which is given the file alone', async () => {
     const r = await pane({ views: (g) => view(9, g) })
@@ -84,9 +110,9 @@ describe('a file its opener’s page shows', () => {
     expect(r.container.querySelector('pre')).toBeNull()
     expect(screen.getByText('Probe').className).toBe('by')
     const given = r.hosts.file(3)!
-    expect({ ...given, read: null, drawn: null }).toEqual({ generation: 1, name: 'plan.probe', line: 4, readOnly: true, read: null, drawn: null })
+    expect({ ...given, read: null, open: null, drawn: null }).toEqual({ generation: 1, name: 'plan.probe', line: 4, readOnly: true, read: null, open: null, drawn: null })
     const never = new AbortController().signal
-    expect(await given.read('text', never)).toEqual({ text: 'hello' })
+    expect(await given.read('text', never)).toEqual({ text: 'hello', at: expect.any(Number) as number })
     expect(new Uint8Array(((await given.read('bytes', never)) as { bytes: ArrayBuffer }).bytes)).toHaveLength(5)
   })
 
@@ -96,6 +122,36 @@ describe('a file its opener’s page shows', () => {
     cleanup()
     const held = await pane({ views: (g) => view(9, g, { file: { file: 3, generation: g, write: true } }), read: () => ({ ...FACTS, readOnly: 'hardLinks' }) })
     expect(held.hosts.file(3)!.readOnly).toBe(true)
+  })
+
+  it('says that a text is being typed, and offers the person the choice when the file changed meanwhile', async () => {
+    const r = await typedIn()
+    await r.type('mine\nend')
+    expect(screen.getByText('Editing…')).toBeTruthy()
+    await r.reconnect('others\nend')
+    expect(screen.getByText('This file changed on disk while you were typing')).toBeTruthy()
+    expect(screen.getByText('Not saved')).toBeTruthy()
+    // The page stays under the notice.
+    expect(r.hosts.get(9)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
+    expect([...r.container.querySelectorAll('.two mark')].map((m) => m.textContent)).toEqual(['mine', 'others'])
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(r.hosts.get(9)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Take the one on disk' }))
+    await settle()
+    expect(r.shown.at(-1)).toBe('others\nend')
+    expect(screen.queryByText('Not saved')).toBeNull()
+  })
+
+  it('what is typed for a file that is gone stays on show, with the way to save it again', async () => {
+    const r = await typedIn()
+    await r.type('mine')
+    act(() => r.setClient(null))
+    expect(screen.getByText('Not saved yet')).toBeTruthy()
+    await r.reconnect(null)
+    expect(screen.getByText('This file is gone')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save it again' })).toBeTruthy()
+    expect(r.hosts.get(9)).not.toBeNull()
   })
 
   it('the next file in the pane gets a view of its own, and never the one before', async () => {

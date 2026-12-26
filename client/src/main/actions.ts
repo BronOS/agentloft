@@ -22,6 +22,7 @@ import type {
 } from '@agentloft/sdk/protocol.gen.ts'
 import { panes, topOfFile } from '@agentloft/sdk/layout.ts'
 import { why, type Ask } from '../context.ts'
+import { held } from '../files/held.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
@@ -431,19 +432,25 @@ export function createActions(d: ActionDeps): Actions {
     closeFile(file) {
       const at = pane(file)
       if (!at) return
-      filesClosing.add(file)
-      // One pane of a split with the keys in it: once it is gone they are the shown terminal's. A file that is the tab on
-      // show has its successor instead (Main.tsx), and an overlay's keys are the stack's.
-      const shown = topOfFile(layout(), file) ? d.shown() : null
-      d.call('files.close', at).then(
-        () => {
-          if (shown !== null && focus.terminal === null) focus.take(shown)
-        },
-        (e: unknown) => {
-          filesClosing.delete(file)
-          fail('The file was not closed.')(e)
-        },
-      )
+      const close = () => {
+        filesClosing.add(file)
+        // One pane of a split with the keys in it: once it is gone they are the shown terminal's. A file that is the tab
+        // on show has its successor instead (Main.tsx), and an overlay's keys are the stack's.
+        const shown = topOfFile(layout(), file) ? d.shown() : null
+        d.call('files.close', at).then(
+          () => {
+            if (shown !== null && focus.terminal === null) focus.take(shown)
+          },
+          (e: unknown) => {
+            filesClosing.delete(file)
+            fail('The file was not closed.')(e)
+          },
+        )
+      }
+      // What is typed in it is saved first. When it cannot be, the pane comes in sight and asks.
+      const saved = held.closing?.(at)
+      if (saved) void saved.then((yes) => (yes ? close() : d.openedFile(file)))
+      else close()
     },
     async showRoom(room, place) {
       await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))

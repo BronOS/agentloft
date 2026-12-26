@@ -188,6 +188,21 @@ it opens:
 - **In the page**, `view.file` (after `await view.ready`) has `name`, `line`, `readOnly`, `onLine`, and `text()` and
   `bytes()`, which read the file anew each time through the window. It never has the file's folder. A read rejects with
   `failed` and a reason (`notText`, `notFound`, `tooBig`).
+- **Changing it** (an opener with `"write": true`, and `readOnly` is false): read `text()` first, then give
+  `view.file.edited(text)` the whole new text on each edit. That is all a page does. The window takes the text over
+  (100 ms after an edit, and at once when the keys leave the page or it goes), saves it after a second, on leaving and on
+  Ctrl+S or Cmd+S, which never reach your page, and keeps it whatever becomes of your page: a new page's `text()` answers
+  what the person typed. Core's bar says how the save goes, and core asks the person when the file changed on disk
+  meanwhile. `onChange(text)` gives the page another text to show (the file changed on disk while nothing was unsaved, or
+  the person took the one on disk): put it in place of yours, and keep the caret. Up to 5 MB can be saved.
+
+  ```js
+  const area = document.querySelector('textarea')
+  view.file.onChange((text) => (area.value = text))
+  area.value = await view.file.text()
+  area.readOnly = view.file.readOnly
+  area.addEventListener('input', () => view.file.edited(area.value))
+  ```
 - **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
   opens these views with the file: `ctx.views.open` refuses the host `file`.
 - While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.

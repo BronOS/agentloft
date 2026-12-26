@@ -327,6 +327,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // Shown or hidden in this window: the daemon tells the backend.
   useEffect(() => {
     if (attached) attached.shown(shown)
+    // Out of sight, its timers may be slow: what is typed in it comes now.
+    if (!shown) page.current?.send({ t: 'flush', id: 0 })
   }, [attached, shown])
 
   const restart = () => {

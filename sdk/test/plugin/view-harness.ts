@@ -38,6 +38,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   const parent = { postMessage: (m: unknown) => void parentPosts.push(m) }
   let onMessage: ((e: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void) | null = null
   let onKey: ((e: KeyLike & KeyEventLike) => void) | null = null
+  let onLeave: (() => void) | null = null
   let onHeight: ((px: number) => void) | null = null
   const ownFrame = { nested: true }
   let active = false
@@ -58,6 +59,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     watchContentHeight: (l) => void (onHeight = l),
     isOwnFrame: (source) => source === ownFrame,
     hasGesture: () => active,
+    onLeave: (l) => void (onLeave = l),
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -92,6 +94,10 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     /** Whether a click of the person's is active in the page (or a frame inside it). */
     gesture(on: boolean) {
       active = on
+    },
+    /** The keys leave the page, or it is hidden or goes. */
+    leave() {
+      onLeave!()
     },
     /** Whether the page asked to watch its content's height. */
     watchingHeight: () => onHeight !== null,

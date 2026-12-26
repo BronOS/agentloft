@@ -1,5 +1,5 @@
 /* An open file, from docs/ux/screens/files.html: core's bar, and under it what shows the file. */
-.file { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); }
+.file { container-type: inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); }
 .fbar { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); min-width: 0; }
 /* The name stays in sight: the folder gives way first. */
 .fbar .where { flex: 0 1 auto; min-width: 0; display: flex; white-space: nowrap; color: var(--al-fg-muted); }
@@ -7,7 +7,7 @@
 .fbar .where .dir { flex: 0 1000 auto; }
 .fbar .where b { flex: 0 1 auto; color: var(--al-fg); font-weight: 600; }
 .fbar .sp { flex: 1; }
-.fbar :is(.said, .by) { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+.fbar :is(.saved, .said, .by) { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
 .fbar .said { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fbar button { flex: none; }
 /* Close button: Left puts the ✕ first (drawn only: in the page it stays last). */
@@ -18,6 +18,25 @@
 .file > .fbody > .vplace { border-radius: inherit; }
 .file > .fbody:focus { outline: none; }
 .file > .fbody:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+
+.file > .note { flex: none; padding: 8px; border-bottom: 1px solid var(--al-border); overflow-wrap: anywhere; }
+
+/* The two texts of a conflict. The line height is Compare.tsx's too. */
+.two { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; background: var(--al-bg); }
+.two > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.two > div + div { border-left: 1px solid var(--al-border); }
+.two h3 { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 8px 12px; font-size: var(--al-text-m); border-bottom: 1px solid var(--al-border); }
+.two .picks { display: flex; gap: 6px; }
+.two pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 0; font: 12.5px/19px var(--al-font-mono); tab-size: 2; background: var(--al-term-bg); color: var(--al-term-fg); }
+.two pre:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.two .cblock { display: block; min-width: 100%; width: max-content; content-visibility: auto; }
+.two .cblock > * { display: block; min-height: 19px; padding: 0 12px; color: inherit; background: none; }
+.two .cblock > mark { background: var(--al-accent-soft); }
+/* Too narrow for two columns: one over the other. */
+@container (max-width: 560px) {
+  .two { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .two > div + div { border-left: 0; border-top: 1px solid var(--al-border); }
+}
 
 /* The line height is PlainText.tsx's too. */
 .ftext { flex: none; min-width: 100%; width: max-content; padding: 10px 0 60px; font: 12.5px/19px var(--al-font-mono); tab-size: 2; color: var(--al-term-fg); }

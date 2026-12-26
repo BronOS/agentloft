@@ -28,6 +28,13 @@ export const view: View = createView({
     return false
   },
   hasGesture: () => navigator.userActivation?.isActive === true,
+  onLeave: (listener) => {
+    window.addEventListener('blur', listener)
+    window.addEventListener('pagehide', listener)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') listener()
+    })
+  },
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body
