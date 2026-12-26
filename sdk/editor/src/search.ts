@@ -115,11 +115,17 @@ function bar(view: EditorView): Panel {
     pattern,
     press('Previous match', icon('M4 10l4-4 4 4'), () => void findPrevious(view), true),
     press('Next match', icon('M4 6l4 4 4-4'), () => void findNext(view), true),
-    ...(view.state.readOnly ? [] : [by, press('Replace', 'Replace', () => void replaceNext(view)), press('Replace all', 'Replace all', () => void replaceAll(view))]),
     count,
     h('span', { class: 'grow' }),
     press('Close find', icon('M4 4l8 8M12 4l-8 8'), () => void closeSearchPanel(view), true),
   )
+  // Replace is there only for a text that can be changed, and no text can be until it has been read.
+  const replace = [by, press('Replace', 'Replace', () => void replaceNext(view)), press('Replace all', 'Replace all', () => void replaceAll(view))]
+  const offer = () => {
+    if (view.state.readOnly) for (const e of replace) e.remove()
+    else if (by.parentNode === null) count.before(...replace)
+  }
+  offer()
   what.addEventListener('input', commit)
   by.addEventListener('input', commit)
   dom.addEventListener('keydown', (e) => {
@@ -140,6 +146,7 @@ function bar(view: EditorView): Panel {
     top: true,
     mount: () => what.select(),
     update(u: ViewUpdate) {
+      offer()
       const now = getSearchQuery(u.state)
       const other = !now.eq(query)
       if (other) {

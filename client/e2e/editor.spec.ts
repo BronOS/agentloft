@@ -28,6 +28,16 @@ await view.ready
 const todo = new cm.MatchDecorator({ regexp: /TODO/g, decoration: cm.Decoration.mark({ class: 'todo' }) })
 const marks = cm.ViewPlugin.define((v) => ({ marks: todo.createDeco(v), update(u) { this.marks = todo.updateDeco(u, this.marks) } }), { decorations: (p) => p.marks })
 globalThis.editor = createEditor(document.querySelector('main'), { file: view.file, extensions: [marks] })
+// An editor of its own on a file of the test's, for what the daemon's files cannot make happen.
+globalThis.stub = () => {
+  const off = { dispose() {} }
+  const box = document.createElement('div')
+  document.body.append(box)
+  let answer
+  const first = new Promise((yes, no) => (answer = { yes, no }))
+  const e = createEditor(box, { file: { name: 'c.txt', line: undefined, readOnly: false, text: () => first, edited() {}, onLine: () => off, onChange: () => off } })
+  return { e, box, answer }
+}
 `
 
 const opener = (id: string, files: string[], write: boolean) => ({ id, title: 'Ed', view: 'ed', files, ...(write ? { write } : {}) })
@@ -229,15 +239,66 @@ test('the text has the keys when the person opens its file, and a file that cann
     const box = document.createElement('div')
     document.body.append(box)
     const e = createEditor(box, { file: { name: 'c.txt', line: undefined, readOnly: true, text: () => reads.shift()!(), onLine: () => off, onChange: () => off } })
-    const failed = await e.ready.then(() => '', (x: Error) => x.message)
+    await new Promise((r) => setTimeout(r, 50))
     const shown = box.querySelector('.cm-dialog')!.textContent
     box.querySelector<HTMLButtonElement>('.cm-dialog button')!.click()
-    await new Promise((r) => setTimeout(r, 50))
+    // `ready` waited for the try that worked.
+    const failed = await e.ready.then(() => '', (x: Error) => x.message)
     const out = [failed, shown, e.view.state.doc.toString(), box.querySelector('.cm-dialog')]
     e.destroy()
     return [...out, box.childElementCount]
   })
-  expect(said).toEqual(['it is busy', 'The file could not be read: it is busy Try again×', 'here now', null, 0])
+  expect(said).toEqual(['', 'The file could not be read: it is busy Try again×', 'here now', null, 0])
+})
+
+type Stub = {
+  e: { ready: Promise<void>; find(): void; destroy(): void; view: { state: { doc: { length: number } }; dispatch(t: object): void } }
+  box: HTMLElement
+  answer: { yes(text: string): void; no(e: Error): void }
+}
+
+test('the find bar gets Replace once the text is there; ready and the 16 MB refusal keep their word', async ({ page }) => {
+  const p = await project()
+  p.write('a.txt', 'one\n')
+  await at(page, p.id, (await p.file('a.txt')).id)
+  await expect(text(page)).toHaveText(/one/)
+  const said = await text(page).evaluate(async () => {
+    const make = (globalThis as unknown as { stub: () => Stub }).stub
+    const out: unknown[] = []
+
+    const a = make()
+    a.e.find()
+    const replace = () => a.box.querySelector('[aria-label="Replace with"]') !== null
+    out.push(replace())
+    a.answer.yes('two')
+    await a.e.ready
+    out.push(replace())
+    for (let i = 0; i < 3; i++) {
+      a.e.view.dispatch({ changes: { from: 0, insert: 'x'.repeat(16 * 1024 * 1024) } })
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    out.push(a.box.querySelectorAll('.cm-dialog').length, a.e.view.state.doc.length)
+    a.e.destroy()
+    a.box.remove()
+
+    // Destroyed while the read is on its way.
+    const b = make()
+    b.e.destroy()
+    b.answer.yes('late')
+    out.push(await b.e.ready.then(() => 'resolved', (x: Error) => x.message))
+    b.box.remove()
+
+    // The person closes what says it could not be read.
+    const c = make()
+    c.answer.no(new Error('it is gone'))
+    await new Promise((r) => setTimeout(r, 50))
+    c.box.querySelector<HTMLElement>('.cm-dialog-close')!.click()
+    out.push(await c.e.ready.then(() => 'resolved', (x: Error) => x.message))
+    c.e.destroy()
+    c.box.remove()
+    return out
+  })
+  expect(said).toEqual([false, true, 1, 3, 'the editor was closed', 'it is gone'])
 })
 
 test('Esc in an overlay closes the find bar first, then the overlay', async ({ page }) => {
@@ -255,6 +316,54 @@ test('Esc in an overlay closes the find bar first, then the overlay', async ({ p
   await expect(inside.getByRole('search')).toHaveCount(0)
   await expect(inside.getByRole('textbox', { name: 'a.txt: text' })).toBeFocused()
   await expect(over).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(over).toHaveCount(0)
+})
+
+test('Esc in an overlay is the editor’s when a dialog, a binding or the list of problems uses it', async ({ page }) => {
+  const p = await project()
+  p.write('a.txt', 'one\ntwo\n')
+  await at(page, p.id, (await p.file('a.txt')).id)
+  await topTab(page, 'a.txt').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to an overlay' }).click()
+  const over = page.locator('dialog.ovl[open]')
+  const inside = over.locator('iframe').contentFrame()
+  const field = inside.getByRole('textbox', { name: 'a.txt: text' })
+  await field.click()
+
+  // A dialog, from its close button.
+  await page.keyboard.press('ControlOrMeta+Alt+g')
+  await inside.locator('.cm-dialog-close').focus()
+  await page.keyboard.press('Escape')
+  await expect(inside.locator('.cm-dialog')).toHaveCount(0)
+  await expect(field).toBeFocused()
+  await expect(over).toBeVisible()
+
+  // A plugin's own binding, which answers once.
+  await field.evaluate(async () => {
+    const sdk = (await import('/sdk/1/editor.js' as string)) as any
+    const w = globalThis as any
+    w.pressed = 0
+    w.editor.view.dispatch({ effects: sdk.state.StateEffect.appendConfig.of(sdk.state.Prec.high(sdk.view.keymap.of([{ key: 'Escape', run: () => w.pressed++ === 0 }]))) })
+    w.lint = sdk.lint
+  })
+  await page.keyboard.press('Escape')
+  expect(await field.evaluate(() => (globalThis as any).pressed)).toBe(1)
+  await expect(over).toBeVisible()
+
+  // The list of problems, with the keys in it.
+  await field.evaluate(() => {
+    const w = globalThis as any
+    w.editor.view.dispatch(w.lint.setDiagnostics(w.editor.view.state, [{ from: 0, to: 3, severity: 'error', message: 'wrong' }]))
+    w.lint.openLintPanel(w.editor.view)
+  })
+  await inside.locator('.cm-panel-lint ul').focus()
+  await page.keyboard.press('Escape')
+  await expect(inside.locator('.cm-panel-lint')).toHaveCount(0)
+  await expect(field).toBeFocused()
+  await expect(over).toBeVisible()
+
+  // Nothing uses it now: the overlay closes.
   await page.keyboard.press('Escape')
   await expect(over).toHaveCount(0)
 })

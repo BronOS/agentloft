@@ -12,7 +12,8 @@ export interface EditorOptions {
 }
 /** An editor on a page. */
 export interface Editor {
-    /** Resolves once the text is there; rejects when it could not be read (the editor says so, and offers to try again). */
+    /** Resolves once the text is there, also after another try. When it could not be read the editor says so and offers to
+     * try again; this rejects when the person closes that instead, or the editor is destroyed before the text is there. */
     readonly ready: Promise<void>;
     /** CodeMirror's own view of it. */
     readonly view: EditorView;

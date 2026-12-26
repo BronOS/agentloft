@@ -1,12 +1,12 @@
 // `createEditor`: a file's text in CodeMirror 6, read and kept through `view.file`. What it exports is held to additions
 // only within a major (scripts/freeze.mjs).
 
-import { closeCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, simplifySelection } from '@codemirror/commands'
 import { bracketMatching, getIndentUnit, indentOnInput, indentUnit } from '@codemirror/language'
+import { closeLintPanel } from '@codemirror/lint'
 import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search'
 import { Annotation, Compartment, EditorSelection, EditorState, Transaction, countColumn, type Extension } from '@codemirror/state'
-import { EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, showDialog, type Command } from '@codemirror/view'
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, getDialog, runScopeHandlers, showDialog, type Command } from '@codemirror/view'
 import { view as page } from '../../view/src/index.ts'
 import type { OpenFile } from '../../view/src/types.ts'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from './breaks.ts'
@@ -24,7 +24,8 @@ export interface EditorOptions {
 
 /** An editor on a page. */
 export interface Editor {
-  /** Resolves once the text is there; rejects when it could not be read (the editor says so, and offers to try again). */
+  /** Resolves once the text is there, also after another try. When it could not be read the editor says so and offers to
+   * try again; this rejects when the person closes that instead, or the editor is destroyed before the text is there. */
   readonly ready: Promise<void>
   /** CodeMirror's own view of it. */
   readonly view: EditorView
@@ -40,6 +41,8 @@ export interface Editor {
 
 /** The longest text the window keeps, in characters (`view.file.edited`). */
 const MAX_TEXT = 16 * 1024 * 1024
+/** The class of the dialog that says so. */
+const TOO_LONG = 'al-too-long'
 /** How long Tab moves the keys on after an Esc, in milliseconds. */
 const TAB_AFTER_ESC = 2000
 /** A text the window gave: nobody typed it. */
@@ -88,7 +91,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
 
   const tooLong = EditorState.transactionFilter.of((tr) => {
     if (!tr.docChanged || tr.annotation(given) || tr.newDoc.length + tr.newDoc.lines - 1 <= MAX_TEXT) return tr
-    queueMicrotask(() => signal.aborted || showDialog(v, { label: 'The text would be longer than 16 MB, so it stays as it was.' }))
+    // Said once, however many keys are refused while it is up.
+    queueMicrotask(() => signal.aborted || getDialog(v, TOO_LONG) !== null || showDialog(v, { class: TOO_LONG, label: 'The text would be longer than 16 MB, so it stays as it was.' }))
     return []
   })
 
@@ -168,6 +172,15 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     if (document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) v.focus()
   }
 
+  let there!: () => void
+  let lost!: (e: unknown) => void
+  const ready = new Promise<void>((resolve, reject) => {
+    there = resolve
+    lost = reject
+  })
+  // The editor says so itself: nobody has to listen.
+  ready.catch(() => {})
+
   const load = async () => {
     const text = await file.text({ signal, timeoutMs: 60_000 })
     if (signal.aborted) return
@@ -177,6 +190,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
     if (file.line !== undefined) goToLine(file.line)
     takeKeys()
+    there()
     // The text is there without its colours, also when they cannot come.
     void languageOf(file.name, first)
       ?.load()
@@ -186,18 +200,34 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     if (signal.aborted) return
     const { result } = showDialog(v, { label: `The file could not be read: ${e instanceof Error ? e.message : String(e)}`, submitLabel: 'Try again' })
     void result.then((again) => {
-      if (again !== null && !signal.aborted) load().catch(failed)
+      if (signal.aborted) return
+      if (again === null) lost(e)
+      else load().catch(failed)
     })
   }
 
   const changes = file.onChange((text) => shown && show(text))
   const lines = file.onLine((line) => shown && goToLine(line))
+  /** Esc with the keys on `at`, in the editor. The page module asks before CodeMirror hears of the key, and CodeMirror
+   * leaves alone a key that was used: so in the text its keymaps run here, a plugin's bindings among them. */
+  const used = (at: Element) => {
+    if (v.contentDOM.contains(at)) return runScopeHandlers(v, new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }), 'editor')
+    // The list of problems listens for the key on itself.
+    if (at.closest('.cm-panel-lint') === null) return closeSearchPanel(v) || simplifySelection(v)
+    closeLintPanel(v)
+    v.focus()
+    return true
+  }
   const escape = page.onEscape(() => {
     const at = document.activeElement
     if (!v.dom.contains(at)) return false
-    // A dialog's own field closes it.
-    if (at !== null && at.closest('.cm-dialog') !== null) return true
-    if (!closeCompletion(v) && !closeSearchPanel(v) && !simplifySelection(v)) return false
+    const dialog = at!.closest('.cm-dialog')
+    if (dialog !== null) {
+      // A dialog's own form closes it; from its close button, which is outside the form, that button does.
+      if (at!.closest('form') === null) dialog.querySelector<HTMLElement>('.cm-dialog-close')?.click()
+      return true
+    }
+    if (!used(at!)) return false
     v.setTabFocusMode(TAB_AFTER_ESC)
     return true
   })
@@ -206,8 +236,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   for (const m of [forced, still]) m.addEventListener('change', () => v.dispatch({ effects: caret.reconfigure(carets(forced.matches, still.matches)) }), { signal })
   addEventListener('focus', takeKeys, { signal })
 
-  const ready = load()
-  ready.catch(failed)
+  load().catch(failed)
 
   return {
     ready,
@@ -217,6 +246,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     goToLine,
     destroy() {
       ends.abort()
+      lost(new Error('the editor was closed'))
       for (const r of [changes, lines, escape]) r.dispose()
       looks.disconnect()
       v.destroy()

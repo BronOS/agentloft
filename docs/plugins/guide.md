@@ -225,7 +225,7 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
 - **That is all of an editor**: it reads the file, hands over what the person types, shows a text that changed on disk
   with the caret, the scroll and the undo where they were, goes to `view.file.line`, and cannot be typed in when
   `readOnly` is set. Do not call `view.file.edited` beside it. Line ends stay as they were, also in a file that mixes
-  them.
+  them; a moved line takes its own along.
 - **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
   theme by themselves, with or without `al.css`.
 - **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several
@@ -234,8 +234,10 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
 - **Keys**: the app's shortcuts go to the window before CodeMirror sees them. Tab indents; Escape and then Tab leaves the
   text, as does Tab in a text that is only shown. Escape closes the find bar before an overlay. The text takes the keys
   when your page has them and nothing else on it does.
-- **`editor`** has `ready` (the text is there; it rejects when the file could not be read, which the editor also says),
-  `focus()`, `find()`, `goToLine(line)`, `destroy()` and `view`, CodeMirror's own `EditorView`.
+- **`editor`** has `ready` (the text is there, also after another try; it rejects when the file could not be read and the
+  person closes what says so, or the editor is destroyed first), `focus()`, `find()`, `goToLine(line)`, `destroy()` and `view`, CodeMirror's own `EditorView`.
+- **Escape in an extension**: a key binding for Escape counts as used when it returns `true`, so the overlay stays. A
+  panel of yours, or an extension that listens for the key itself, says so with `view.onEscape` of the page.
 - **Extensions**: `extensions` takes any CodeMirror 6 extension, before the editor's own, so its keys and marks win. Make
   them only from the modules this file gives out: `state`, `view`, `language`, `commands`, `search`, `autocomplete`,
   `lint`, `common` (`@lezer/common`) and `highlight` (`@lezer/highlight`). An extension made with another copy of

@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { history, redo, undo } from '@codemirror/commands'
+import { history, moveLineDown, moveLineUp, redo, undo } from '@codemirror/commands'
 import { LanguageDescription } from '@codemirror/language'
 import { SearchQuery } from '@codemirror/search'
 import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec } from '@codemirror/state'
@@ -75,6 +75,73 @@ describe('line ends', () => {
     const o = new Open('a\r\nb\r\nc\n')
     o.do({ changes: { from: 1, insert: '\nx' } })
     assert.equal(o.text, 'a\r\nx\r\nb\r\nc\n')
+  })
+
+  it('a moved line takes its own end along, and undo and redo agree', () => {
+    const move = (text: string, command: typeof undo, line: number) => {
+      const o = new Open(text)
+      o.do({ selection: EditorSelection.cursor(o.state.doc.line(line).from) })
+      assert.ok(o.run(command))
+      const after = o.text
+      assert.ok(o.run(undo))
+      assert.equal(o.text, text)
+      assert.ok(o.run(redo))
+      assert.equal(o.text, after)
+      return after
+    }
+    assert.equal(move('a\r\nb\nc\nd\n', moveLineDown, 1), 'b\na\r\nc\nd\n')
+    assert.equal(move('a\nb\r\nc\nd\n', moveLineDown, 1), 'b\r\na\nc\nd\n')
+    assert.equal(move('a\nb\r\nc\nd\n', moveLineUp, 3), 'a\nc\nb\r\nd\n')
+    // The last line has no end: the one that is last now gives its own.
+    assert.equal(move('x\ny\na\r\nb', moveLineDown, 3), 'x\ny\nb\r\na')
+    assert.equal(move('x\ny\na\r\nb', moveLineUp, 4), 'x\ny\nb\r\na')
+  })
+
+  it('moves of any runs of lines agree with a plain model', () => {
+    let seed = 11
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n
+    for (let round = 0; round < 2000; round++) {
+      // Some lines are empty and some are alike.
+      const lines = Array.from({ length: 2 + rnd(8) }, () => ({ text: ['', 'a', 'b', 'c'][rnd(4)]!, end: ['\n', '\n', '\r\n', '\r'][rnd(4)]! }))
+      lines.at(-1)!.end = ''
+      for (let i = 1; i < lines.length; i++) if (lines[i - 1]!.end === '\r' && lines[i]!.text === '' && lines[i]!.end === '\n') lines[i]!.text = 'd'
+      const start = lines.map((l) => l.text + l.end).join('')
+      const o = new Open(start)
+      const chosen = [...new Set([rnd(lines.length), rnd(lines.length), rnd(lines.length)].slice(0, 1 + rnd(3)))].sort((a, b) => a - b)
+      o.state = EditorState.create({ doc: o.state.doc, extensions: [lineBreaks, history(), EditorState.allowMultipleSelections.of(true)] })
+      o.do({ effects: setBreaks.of(readBreaks(start).breaks) })
+      o.do({ selection: EditorSelection.create(chosen.map((n) => EditorSelection.cursor(o.state.doc.line(n + 1).from))) })
+      const up = rnd(2) === 0
+      const moved = o.run(up ? moveLineUp : moveLineDown)
+      // Each line with its end swaps places with the neighbour of its run.
+      const want = lines.map((l) => ({ ...l }))
+      const runs: [number, number][] = []
+      for (const n of chosen) {
+        const last = runs.at(-1)
+        if (last !== undefined && n <= last[1] + 1) last[1] = n
+        else runs.push([n, n])
+      }
+      for (const [a, b] of runs) {
+        if (up ? a === 0 : b === lines.length - 1) continue
+        const top = up ? a - 1 : a
+        const part = want.slice(top, top + b - a + 2)
+        if (up) part.push(part.shift()!)
+        else part.unshift(part.pop()!)
+        want.splice(top, part.length, ...part)
+      }
+      const none = want.findIndex((l) => l.end === '')
+      if (none !== want.length - 1) [want[none]!.end, want.at(-1)!.end] = [want.at(-1)!.end, '']
+      const expected = want.map((l) => l.text + l.end).join('')
+      const said = JSON.stringify({ start, chosen, up })
+      if (!moved) continue
+      // A break that reads as one with its neighbour is not a case of this.
+      if (/\r\n/.test(want.map((l) => (l.end === '\r' ? '\r' : '') + (l.text === '' && l.end === '\n' ? '\n' : '|')).join(''))) continue
+      assert.equal(o.text, expected, said)
+      assert.ok(o.run(undo))
+      assert.equal(o.text, start, said)
+      assert.ok(o.run(redo))
+      assert.equal(o.text, expected, said)
+    }
   })
 
   it('any edits and undos of any mix agree with a plain model', () => {
