@@ -121,6 +121,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
         EditorState.phrases.of({ go: 'Go' }),
         EditorView.contentAttributes.of((w) => ({
           'aria-label': `${file.name}: text`,
+          // Already in the Tab order as a text one types in; said so for what reads the page, the scroller around it.
+          tabindex: '0',
           ...(w.state.readOnly ? {} : { 'aria-description': 'Press Escape, then Tab, to leave the text.' }),
         })),
         keymap.of([

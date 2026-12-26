@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Pictures</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="picture.css" />
+    <script type="module" src="picture.js"></script>
+  </head>
+  <body>
+    <main id="stage" tabindex="0" aria-label="Picture">
+      <img id="picture" alt="" hidden />
+      <div id="trouble" role="alert" hidden>
+        <p id="why"></p>
+        <button type="button" id="again">Try again</button>
+      </div>
+    </main>
+    <footer id="foot" hidden>
+      <span id="size"></span>
+      <button type="button" class="al-small" id="zoom" hidden></button>
+    </footer>
+  </body>
+</html>

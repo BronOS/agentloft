@@ -1,0 +1,27 @@
+{
+  "api": 2,
+  "id": "agentloft.editor",
+  "name": "Editor",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Opens a text file to read and change, and a picture to look at.",
+  "author": "agentloft",
+  "icon": "pen",
+  "contributes": {
+    "views": [
+      { "id": "editor", "page": "view/editor.html", "title": "Editor", "hosts": ["file"] },
+      { "id": "picture", "page": "view/picture.html", "title": "Pictures", "hosts": ["file"] }
+    ],
+    "openers": [
+      { "id": "editor", "title": "Editor", "view": "editor", "files": ["*"], "write": true },
+      {
+        "id": "picture",
+        "title": "Pictures",
+        "view": "picture",
+        "files": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".svg"]
+      }
+    ]
+  }
+}

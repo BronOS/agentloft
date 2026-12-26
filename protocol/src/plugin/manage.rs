@@ -212,6 +212,11 @@ pub struct PluginInfo {
     pub on: Vec<ProjectId>,
     /// The projects whose guests may see it.
     pub guests: Vec<ProjectId>,
+    /// Only for a plugin that comes approved with agentloft itself and on in every project (ADR 0059): whether a
+    /// project added later gets it. `false` once it was turned off everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub new_projects: Option<bool>,
     /// Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -488,7 +493,8 @@ method!(PluginDiscard, "plugin.discard", "Drop a stage.", PluginInstall, PluginS
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginEnableParams {
     pub plugin: PluginId,
-    /// `null`: every project that exists now (a project added later starts with no plugin on).
+    /// `null`: every project that exists now. A project added later starts with no plugin on, but those that are on from
+    /// the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
     pub project: Option<ProjectId>,
     pub on: bool,
 }

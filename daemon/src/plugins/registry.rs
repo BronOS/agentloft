@@ -160,6 +160,11 @@ pub struct Plugins {
     bundled: Vec<BundledPlugin>,
 }
 
+/// The bundled plugins that come approved with agentloft itself and are on in every project, present and new, until the
+/// person turns them off (ADR 0059). Here in the code, never in a manifest; every other bundled plugin waits to be
+/// approved.
+pub const FROM_THE_START: &[&str] = &["agentloft.editor"];
+
 /// A plugin shipped with agentloft, found in a bundled root: its manifest is read as a bundled one.
 #[derive(Debug, Clone)]
 pub struct BundledPlugin {
@@ -318,6 +323,7 @@ impl Plugins {
         for id in ids {
             p.publish(&id);
         }
+        p.turn_on_from_the_start();
         // What a daemon that stopped mid-delete left in the trash goes, off the start's path.
         let left: Vec<PathBuf> =
             std::fs::read_dir(p.trash()).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
@@ -329,6 +335,62 @@ impl Plugins {
             });
         }
         Ok(p)
+    }
+
+    /// Installs each of [`FROM_THE_START`] that is not installed, on in every project, and takes the manifest this
+    /// daemon ships for one that is: it is approved with agentloft itself, so an update never waits for the person. Where
+    /// it is on stays as they left it. A linked folder of the same id is a developer's and is left alone.
+    fn turn_on_from_the_start(&self) {
+        let shipped = self.bundled.iter().filter(|b| FROM_THE_START.contains(&b.id.0.as_str()));
+        for b in shipped {
+            let done = match self.row(&b.id).filter(|r| r.state != RowState::Removed) {
+                None => self.bundled_install(&b.id).and_then(|i| self.install(i)).map(drop),
+                Some(mut row)
+                    if matches!(row.source, PluginSource::Bundled { .. })
+                        && row.state != RowState::Revoked
+                        && row.manifest.as_ref().is_none_or(|(_, hash)| *hash != b.hash) =>
+                {
+                    let _edit = self.edits.lock().expect("edits");
+                    row.version = b.manifest.version.clone();
+                    row.manifest = Some((b.manifest.clone(), b.hash.clone()));
+                    row.state = RowState::Ok;
+                    row.approved_at = Some(self.clock.now().0);
+                    self.put(row)
+                }
+                Some(_) => Ok(()),
+            };
+            if let Err(e) = done {
+                eprintln!("agentloft-daemon: bundled {}: {}; not turned on", b.id.0, e.message);
+            }
+        }
+    }
+
+    /// Whether a project added later gets this plugin; `None` for one that is not on from the start.
+    pub fn on_in_new_projects(&self, row: &PluginRow) -> Option<bool> {
+        let from_the_start =
+            FROM_THE_START.contains(&row.id.0.as_str()) && matches!(row.source, PluginSource::Bundled { .. });
+        from_the_start.then_some(!row.off_for_new)
+    }
+
+    /// A project was added: the plugins on from the start come on in it, unless turned off everywhere. Answers those.
+    pub fn project_added(&self, project: &ProjectId) -> Vec<PluginId> {
+        let mut on = Vec::new();
+        for row in self.installed() {
+            if self.on_in_new_projects(&row) != Some(true) || row.state != RowState::Ok {
+                continue;
+            }
+            match self.enable(&row.id, Some(project), true) {
+                Ok(changed) if !changed.is_empty() => on.push(row.id),
+                Ok(_) => {}
+                Err(e) => eprintln!("agentloft-daemon: {} in a new project: {}", row.id.0, e.message),
+            }
+        }
+        on
+    }
+
+    /// The projects there are now.
+    pub fn projects_now(&self) -> Vec<ProjectId> {
+        self.live_projects().unwrap_or_default()
     }
 
     /// The git to fetch with, or `unavailable` when this machine has none.
@@ -614,6 +676,7 @@ impl Plugins {
             approved_at: Some(self.clock.now().0),
             on,
             guests,
+            off_for_new: before.as_ref().is_some_and(|r| r.state != RowState::Removed && r.off_for_new),
         };
         self.pending.lock().expect("pending").remove(&id);
         self.put(row.clone())?;
@@ -684,7 +747,10 @@ impl Plugins {
                 changed.push(p);
             }
         }
-        if !changed.is_empty() {
+        // Off everywhere keeps it off in projects added later; on anywhere again, they get it again.
+        let off_for_new = if on { false } else { project.is_none() || row.off_for_new };
+        if !changed.is_empty() || off_for_new != row.off_for_new {
+            row.off_for_new = off_for_new;
             self.put(row)?;
         }
         Ok(changed)

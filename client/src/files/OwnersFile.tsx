@@ -178,7 +178,8 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
   const onText = useCallback((x: FilesReadResult) => setPaged({ generation, is: x }), [generation])
   const write = view?.file?.write ?? null
   const placed = usePageFile(f, write, is, kept, docs, onText)
-  const by = openerWords(f, model.plugins)
+  // The opener by its view's name, since a plugin may have several; its own when the view is not there.
+  const by = (!none && view ? view.title : null) ?? openerWords(f, model.plugins)
   const lookAgain = () => {
     // The button goes with the notice; the pane keeps the keys.
     box.current?.focus({ preventScroll: true })

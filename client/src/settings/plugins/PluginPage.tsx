@@ -164,6 +164,22 @@ export function PluginPage({
       <ItsAgent plugin={p.id} />
       {here ? (
         <Group title="Where it runs">
+          {p.newProjects === undefined ? null : (
+            <Row
+              label="Every project"
+              help={p.newProjects ? 'It comes with agentloft and is on in every project, new ones too.' : 'Turned off everywhere: a new project does not get it.'}
+            >
+              {p.newProjects ? (
+                <button type="button" onClick={() => void env.api.enable(p.id, null, false).catch(fail)}>
+                  Turn off everywhere
+                </button>
+              ) : (
+                <button type="button" onClick={() => void env.api.enable(p.id, null, true).catch(fail)}>
+                  Turn on everywhere
+                </button>
+              )}
+            </Row>
+          )}
           <Row id="plugin-on-here" label={`On in ${here.name}`} help={on ? 'Its views and buttons show in this project.' : 'Off here: no views, no buttons, no data from this project.'}>
             <Switch id="plugin-on-here" checked={on} onChange={(e) => void enable(here.id, e.target.checked)} />
           </Row>
@@ -187,7 +203,11 @@ export function PluginPage({
         <div className="al-set-head">
           <div>
             <h2>Permissions</h2>
-            <p>{`What you approved for ${p.version}, on ${new Date(p.approvedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. An update that asks for more asks again.`}</p>
+            <p>
+              {p.newProjects === undefined
+                ? `What you approved for ${p.version}, on ${new Date(p.approvedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. An update that asks for more asks again.`
+                : 'It comes approved with agentloft, and an update of agentloft does not ask. This is what it may do.'}
+            </p>
           </div>
         </div>
         <div className="al-set-card perm-card">

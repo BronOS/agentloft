@@ -357,7 +357,7 @@ test('a plugin’s page shows the file: its name, line, text and bytes, and the 
   await expect(shown(seen, 'Bytes')).toHaveText('6')
   await expect(shown(seen, 'Backend heard')).toHaveText('plan.probe')
   await expect(pane(page).locator('.where')).toHaveText('src/plan.probe')
-  await expect(pane(page).locator('.by')).toHaveText('Test runtime')
+  await expect(pane(page).locator('.by')).toHaveText('Probe')
   await expect(pane(page).locator('pre')).toHaveCount(0)
   // The page has no way to where the file is.
   expect(await page.locator(`.vframe[data-file="${f.id}"] iframe`).getAttribute('src')).not.toContain('plan')

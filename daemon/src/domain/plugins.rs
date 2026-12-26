@@ -74,6 +74,8 @@ pub struct PluginRow {
     pub approved_at: Option<i64>,
     pub on: BTreeSet<ProjectId>,
     pub guests: BTreeSet<ProjectId>,
+    /// Turned off everywhere, so a project added later does not get it: only of a plugin on from the start (ADR 0059).
+    pub off_for_new: bool,
 }
 
 /// A service pick: the project, the service, the provider.
@@ -87,10 +89,10 @@ fn source_json(s: &PluginSource) -> String {
 pub fn load(c: &Connection) -> rusqlite::Result<Vec<PluginRow>> {
     let mut stmt = c.prepare(
         "SELECT id, version, git_commit, source_json, first_source, manifest_json, manifest_hash, state,
-                revoked_reason, tag_moved, approved_at FROM plugins ORDER BY id",
+                revoked_reason, tag_moved, approved_at, off_for_new FROM plugins ORDER BY id",
     )?;
     type Raw = (String, String, Option<String>, String, String, Option<String>, Option<String>, String);
-    type Row = (Raw, Option<String>, Option<String>, Option<i64>);
+    type Row = (Raw, Option<String>, Option<String>, Option<i64>, bool);
     let raw: Vec<Row> = stmt
         .query_map([], |r| {
             Ok((
@@ -98,11 +100,19 @@ pub fn load(c: &Connection) -> rusqlite::Result<Vec<PluginRow>> {
                 r.get(8)?,
                 r.get(9)?,
                 r.get(10)?,
+                r.get(11)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut rows = Vec::new();
-    for ((id, version, commit, source, first, manifest, hash, state), revoked_reason, tag_moved, approved_at) in raw {
+    for (
+        (id, version, commit, source, first, manifest, hash, state),
+        revoked_reason,
+        tag_moved,
+        approved_at,
+        off_for_new,
+    ) in raw
+    {
         let parsed = (|| {
             let manifest = match (manifest, hash) {
                 (Some(m), Some(h)) => Some((Arc::new(serde_json::from_str::<Manifest>(&m).ok()?), h)),
@@ -121,6 +131,7 @@ pub fn load(c: &Connection) -> rusqlite::Result<Vec<PluginRow>> {
                 approved_at,
                 on: BTreeSet::new(),
                 guests: BTreeSet::new(),
+                off_for_new,
             })
         })();
         match parsed {
@@ -159,11 +170,11 @@ pub fn save(tx: &Transaction<'_>, row: &PluginRow) -> rusqlite::Result<()> {
     };
     tx.execute(
         "INSERT INTO plugins (id, version, git_commit, source_json, first_source, manifest_json, manifest_hash,
-             grants_json, state, revoked_reason, tag_moved, approved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             grants_json, state, revoked_reason, tag_moved, approved_at, off_for_new)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET version = ?2, git_commit = ?3, source_json = ?4, first_source = ?5,
              manifest_json = ?6, manifest_hash = ?7, grants_json = ?8, state = ?9, revoked_reason = ?10,
-             tag_moved = ?11, approved_at = ?12",
+             tag_moved = ?11, approved_at = ?12, off_for_new = ?13",
         params![
             row.id.0,
             row.version,
@@ -177,6 +188,7 @@ pub fn save(tx: &Transaction<'_>, row: &PluginRow) -> rusqlite::Result<()> {
             row.revoked_reason,
             row.tag_moved,
             row.approved_at,
+            row.off_for_new,
         ],
     )?;
     for (table, set) in [("plugin_on", &row.on), ("plugin_guests", &row.guests)] {
@@ -281,6 +293,7 @@ mod tests {
             approved_at: Some(5),
             on: [ProjectId("p1".into())].into(),
             guests: BTreeSet::new(),
+            off_for_new: false,
         }
     }
 
@@ -296,6 +309,7 @@ mod tests {
         r.state = RowState::Revoked;
         r.revoked_reason = Some("malware".into());
         r.on.insert(ProjectId("p2".into()));
+        r.off_for_new = true;
         s.write(|tx| save(tx, &r)).unwrap();
         assert_eq!(s.read(load).unwrap(), [r]);
     }

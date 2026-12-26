@@ -2356,6 +2356,11 @@ on: Array<ProjectId>,
  */
 guests: Array<ProjectId>, 
 /**
+ * Only for a plugin that comes approved with agentloft itself and on in every project (ADR 0059): whether a
+ * project added later gets it. `false` once it was turned off everywhere.
+ */
+newProjects?: boolean, 
+/**
  * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
  */
 guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, grants: Array<GrantInfo>, 
@@ -2445,7 +2450,8 @@ export type PluginApproveResult = { plugin: PluginInfo, };
 
 export type PluginEnableParams = { plugin: PluginId, 
 /**
- * `null`: every project that exists now (a project added later starts with no plugin on).
+ * `null`: every project that exists now. A project added later starts with no plugin on, but those that are on from
+ * the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
  */
 project: ProjectId | null, on: boolean, };
 

@@ -1,0 +1,20 @@
+/* A picture on a checked ground, which shows where it is transparent. It is fitted to the pane, never drawn larger than
+   it is; at actual size the pane scrolls. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--al-bg); color: var(--al-fg); font: var(--al-text-m) / 1.5 var(--al-font-ui); }
+#stage { box-sizing: border-box; height: 100%; display: flex; overflow: auto; padding: 16px;
+  background: repeating-conic-gradient(var(--al-surface-3) 0 25%, var(--al-bg) 0 50%) 0 / 20px 20px local; }
+#stage:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+/* Auto margins, not centring by the box: what is larger than the pane can then be scrolled to on every side. */
+#picture, #trouble { margin: auto; flex: none; }
+#picture { max-width: 100%; max-height: 100%; }
+#stage.actual #picture { max-width: none; max-height: none; }
+#stage.large #picture { cursor: zoom-in; }
+#stage.large.actual #picture { cursor: zoom-out; }
+#trouble { display: grid; justify-items: center; gap: 8px; padding: 16px 20px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l);
+  background: var(--al-bg); text-align: center; }
+#trouble p { margin: 0; }
+#foot { position: fixed; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 10px; min-height: 32px;
+  box-sizing: border-box; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg);
+  color: var(--al-fg-muted); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+#foot:not(:has(#zoom:not([hidden]))) { padding-right: 10px; }

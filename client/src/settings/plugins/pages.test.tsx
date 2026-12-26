@@ -304,6 +304,22 @@ describe('a plugin’s page', () => {
     await settle()
   })
 
+  it('one that comes with agentloft can be turned off everywhere, new projects included, and on again', async () => {
+    const f = fakeApi()
+    const { rerender } = render(<PluginPage p={plugin({ newProjects: true })} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off everywhere' }))
+    rerender(<PluginPage p={plugin({ newProjects: false, on: [] })} env={envOf(f.api)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on everywhere' }))
+    await settle()
+    expect(f.calls.filter((c) => c[0] === 'enable')).toEqual([
+      ['enable', 'reviewer', null, false],
+      ['enable', 'reviewer', null, true],
+    ])
+    rerender(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    expect(screen.queryByRole('button', { name: /everywhere/ })).toBeNull()
+  })
+
   it('showing an aware plugin to guests asks the system too, in the desktop app', async () => {
     const f = fakeApi()
     const asked: unknown[] = []

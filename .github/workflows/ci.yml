@@ -85,6 +85,12 @@ jobs:
           node --test test/
           "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
             --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
+      - name: bundled agentloft.editor
+        working-directory: bundled/agentloft.editor
+        run: |
+          node --test test/
+          "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
+            --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
       # From here on also after a failed test above: one flaky test is no reason to see nothing of the rest.
       - run: pnpm -C sdk typecheck
         if: ${{ !cancelled() }}

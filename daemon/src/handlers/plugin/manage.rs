@@ -855,6 +855,23 @@ impl RemovalStops {
     }
 }
 
+/// What [`project_added`] is told of: the projects there are before one is added.
+pub(crate) fn projects_before(s: &State) -> Vec<ProjectId> {
+    manager(s).map(|m| m.projects_now()).unwrap_or_default()
+}
+
+/// A project was added (called by `project.add`): the plugins on from the start come on in it. One that was there
+/// already stays as it is.
+pub(crate) fn project_added(s: &State, project: &ProjectId, before: &[ProjectId]) {
+    let Ok(m) = manager(s) else { return };
+    if before.contains(project) {
+        return;
+    }
+    for plugin in m.project_added(project) {
+        changed_info(s, &m, &plugin);
+    }
+}
+
 /// A project is about to be removed (called by `project.remove` before it is retired, so the project is all still
 /// there): its views close while its layout is there, and the backends that served it start stopping, a project
 /// plugin's there and an app plugin's when it is on nowhere else, with a turn-off held for each (D77's order: a stop
@@ -984,6 +1001,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         approved_at: row.approved_at.map(|t| crate::ports::Time(t).rfc3339()).unwrap_or_default(),
         on: row.on.iter().cloned().collect(),
         guests: row.guests.iter().cloned().collect(),
+        new_projects: m.on_in_new_projects(row),
         guests_held_by: Some(m.guests_held_by(&row.id)).filter(|held| !held.is_empty()),
         state,
         revoked_reason: row.revoked_reason.clone(),

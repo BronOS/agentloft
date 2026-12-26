@@ -770,3 +770,32 @@ fn every_bundled_manifest_is_valid() {
     }
     assert!(seen >= 1, "agentloft ships plugins");
 }
+
+/// ADR 0059: what a newer agentloft ships of a plugin on from the start is taken as approved, wider or not; where it is
+/// on stays. Every other bundled plugin's wider manifest still waits for the person.
+#[test]
+fn only_a_plugin_on_from_the_start_is_updated_without_asking() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    bundled_folder(root.path(), "agentloft.editor", &manifest("agentloft.editor", json!({})));
+    bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
+    let p = w.reopen_with_roots(&[root.path()]);
+    let editor = p.row(&id("agentloft.editor")).expect("installed with nothing asked");
+    assert_eq!(editor.on, [w.project("p1"), w.project("p2")].into_iter().collect());
+    assert!(p.row(&id("agentloft.claude")).is_none(), "another bundled plugin waits");
+    p.install(p.bundled_install(&id("agentloft.claude")).unwrap()).unwrap();
+    p.enable(&id("agentloft.editor"), Some(&w.project("p2")), false).unwrap();
+
+    let wider = json!({ "capabilities": { "net": ["api.example.com"] } });
+    bundled_folder(root.path(), "agentloft.editor", &manifest("agentloft.editor", wider.clone()));
+    let mut claude = adapter("agentloft.claude", "claude");
+    claude["capabilities"] = wider["capabilities"].clone();
+    bundled_folder(root.path(), "agentloft.claude", &claude);
+    let p = w.reopen_with_roots(&[root.path()]);
+    let editor = p.row(&id("agentloft.editor")).unwrap();
+    assert!(editor.manifest.unwrap().0.capabilities.net.len() == 1);
+    assert_eq!(editor.on, [w.project("p1")].into(), "off where it was turned off");
+    assert!(!editor.off_for_new);
+    let claude = p.row(&id("agentloft.claude")).unwrap();
+    assert!(claude.manifest.unwrap().0.capabilities.net.is_empty(), "what was approved stays in force");
+}

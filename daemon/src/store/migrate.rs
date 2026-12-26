@@ -43,6 +43,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 17, sql: include_str!("../../migrations/0017_new_clients.sql"), then: None },
     Migration { version: 18, sql: include_str!("../../migrations/0018_files.sql"), then: None },
     Migration { version: 19, sql: include_str!("../../migrations/0019_save_temps.sql"), then: None },
+    Migration { version: 20, sql: include_str!("../../migrations/0020_from_the_start.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a

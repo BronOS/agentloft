@@ -39,7 +39,10 @@ pub(crate) fn home() -> Option<PathBuf> {
 fn add(state: &State, folder: &str, home: Option<&Path>) -> Result<ProjectInfo, HandlerError> {
     let folder = expand(folder, home)?;
     check(&folder)?;
-    Ok(state.project_store.add(folder)?.info())
+    let before = crate::handlers::plugin::manage::projects_before(state);
+    let record = state.project_store.add(folder)?;
+    crate::handlers::plugin::manage::project_added(state, &record.id, &before);
+    Ok(record.info())
 }
 
 fn expand(folder: &str, home: Option<&Path>) -> Result<PathBuf, HandlerError> {

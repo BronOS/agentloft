@@ -543,7 +543,12 @@ impl Live {
             plugin_icon: record.manifest.icon,
             view: r.view.clone(),
             place,
-            title: r.title.clone().unwrap_or_else(|| decl.title.clone()),
+            // A file's view is called by its opener, which core's bar names.
+            title: r
+                .title
+                .clone()
+                .or_else(|| opener_of(&record, r).map(|o| o.title.clone()))
+                .unwrap_or_else(|| decl.title.clone()),
             badge: r.badge.clone(),
             meta: r.meta.clone(),
             backend,
