@@ -26,7 +26,8 @@ plugin. Core picks who opens it.
 
 **Files, a bundled plugin (D-3), on in every project.** A tree of the project folder in a panel, left at first.
 - It follows changes on disk. What git ignores is dimmed, and can be hidden; `.git` is never shown. A filter by path.
-- Open, Open with…, New file, New folder, Rename, Move to Trash, Copy path, Reveal in Finder.
+- New file and New folder are buttons on top, and make it in the chosen folder. On a right click: Open, Open with…, New
+  file, New folder, Rename, Move to Trash, Copy path, Reveal in Finder.
 - One click shows the file in the one preview tab, which the next click replaces. A double click, or the first edit,
   keeps the tab.
 
@@ -39,6 +40,16 @@ plugin. Core picks who opens it.
 
 **From the start too:** a path in a terminal opens on a click (`src/app.ts:42`, at that line), and an `aloft` command lets
 an agent show a file.
+
+**Upload and download, from day one** (Oleg, on the mock-up: a daemon elsewhere needs them). ADR 0014 decided the routes;
+Files is the first to use them.
+- When the daemon is on another computer: Download for a file, a folder as a `.zip`; Upload for files or a folder, into
+  the chosen folder. They take the place of Reveal in Finder and the system's app, which are not there.
+- Files dropped on the tree go into the folder under the pointer, on the person's own computer too (copied).
+- Files dropped on a terminal: its program gets their paths, after an upload when the daemon is elsewhere.
+- A taken name is asked about: keep both, replace or skip. Progress is shown, and it can be cancelled; nothing half done
+  is left.
+- In a web browser on the daemon's own computer both are there too: a browser has no Reveal in Finder.
 
 **A plugin's three ways to work with files:**
 1. a view of its own (PDF, pictures, CSV);
@@ -57,7 +68,7 @@ shared editor are designed with the first language plugin, but nothing built now
 
 ## Non-goals of the first version
 
-- Git marks and diffs (the Git plugin), language servers, find in all files, several files in one editor, upload and
-  download.
+- Git marks and diffs (the Git plugin), language servers, find in all files, several files in one
+  editor, several chosen files in the tree.
 - The PDF and Markdown plugins themselves. Markdown is meant to be the first one built on this.
 - Guests: they see no files.

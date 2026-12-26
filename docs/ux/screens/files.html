@@ -56,6 +56,18 @@ html, body { height: 100%; overflow: clip; }
 @media (hover: none) { .ti .mo { opacity: 1; } }
 .ti input { flex: 1; height: 22px !important; padding: 0 5px !important; }
 
+.tree.drop, .ti.drop { background: var(--al-accent-soft); box-shadow: inset 0 0 0 1.5px var(--al-accent); }
+.term.drop { box-shadow: inset 0 0 0 2px var(--al-accent); }
+.move { flex: none; display: grid; gap: 6px; padding: 8px 6px 10px 12px; border-top: 1px solid var(--al-border); font-size: var(--al-text-s); }
+.move > div { display: flex; align-items: center; gap: 6px; }
+.move span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move progress { appearance: none; width: calc(100% - 6px); height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--al-surface-3); }
+.move progress::-webkit-progress-bar { background: var(--al-surface-3); }
+.move progress::-webkit-progress-value { background: var(--al-accent); }
+.move progress::-moz-progress-bar { background: var(--al-accent); }
+.host { font-weight: 400; color: var(--al-fg-muted); }
+.review .rv-links { min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+
 /* The centre: an agent, a file, or Settings. */
 .centre { margin: 0 8px 8px 0; position: relative; }
 .term { flex: 1; padding: 12px 14px; overflow: auto; white-space: pre-wrap; }
@@ -127,7 +139,7 @@ dialog.over::backdrop { background: rgb(0 0 0 / .38); }
 <body>
 <div id="review"></div>
 <div class="win">
-  <div class="top"><b>harbor-api</b><div class="tabs" role="tablist" aria-label="Tabs" id="tabs"></div><span id="gear" style="display: contents"></span></div>
+  <div class="top"><b>harbor-api<span class="host" id="host"></span></b><div class="tabs" role="tablist" aria-label="Tabs" id="tabs"></div><span id="gear" style="display: contents"></span></div>
   <div class="strip" id="strip"></div>
   <section class="box files" id="files" aria-label="Files"></section>
   <main class="box centre" id="centre"></main>
@@ -186,7 +198,7 @@ const OPENERS = {
   pdf: { name: 'PDF viewer', by: 'plugin', exts: ['.pdf'], ic: 'file', on: true },
   shell: { name: 'Shell', by: 'plugin', exts: ['.sh', '.bash', '.zsh'], ic: 'term', on: false },
   markdown: { name: 'Markdown', by: 'plugin', exts: ['.md'], ic: 'note', on: false },
-  system: { name: 'System app', by: 'what macOS opens it with', all: true, ic: 'external' },
+  system: { name: 'System app', by: 'what macOS opens it with', all: true, ic: 'external', get on() { return !st.far } },
 }
 const DEF = { opener: 'editor', where: 'tab' }
 /** For each type, oldest first: the last one whose opener is there wins. */
@@ -198,7 +210,7 @@ const RULES = {
 const nameOf = (o) => (o.startsWith('cmd:') ? o.slice(4).split(' ')[0] : OPENERS[o].name)
 const there = (o) => o.startsWith('cmd:') || OPENERS[o].on !== false
 const live = (ext) => (RULES[ext] ?? []).filter((r) => there(r.opener))
-const ruleFor = (ext) => live(ext).at(-1) ?? DEF
+const ruleFor = (ext) => live(ext).at(-1) ?? (there(DEF.opener) ? DEF : { ...DEF, opener: 'editor' })
 const candidates = (ext) => [...new Set([...Object.keys(OPENERS).filter((k) => there(k) && (OPENERS[k].all || OPENERS[k].exts.includes(ext))), ...(RULES[ext] ?? []).map((r) => r.opener).filter(there)])]
 /** The person's choice: the latest there is from now on. */
 function choose(ext, opener, where) {
@@ -207,7 +219,7 @@ function choose(ext, opener, where) {
 }
 
 // ── The window ──
-const st = { open: new Set(['src', 'src/webhooks', 'docs']), sel: 'src/webhooks/retry.ts', filter: '', ignored: true, files: true, tabs: [{ id: 'agent' }], cur: 'agent', edit: null, fresh: new Set() }
+const st = { open: new Set(['src', 'src/webhooks', 'docs']), sel: 'src/webhooks/retry.ts', filter: '', ignored: true, files: true, tabs: [{ id: 'agent' }], cur: 'agent', edit: null, fresh: new Set(), far: true, move: null }
 const tabOf = (id) => st.tabs.find((t) => t.id === id)
 let over = null
 
@@ -329,7 +341,7 @@ function bodyOf(v) {
   if (o.startsWith('cmd:')) return h('pre', { class: 'term al-term', tabindex: '0' }, h('span', { class: 'dim' }, `$ ${o.slice(4).replace('{file}', v.path)}\n\n`), f.text ?? '', h('span', { class: 'dim' }, `~\n~\n~\n"${v.path}" ${(f.text ?? '').split('\n').length - 1}L`))
   if (o === 'pdf') return h('div', { class: 'pdf' }, h('div', {}, h('h1', {}, 'Contract'), h('p', {}, 'Between Harbor Ltd and the one who reads this page. A plugin draws it: the whole view is its own.'), h('p', {}, 'Page 1 of 4')))
   if (o === 'picture') return h('div', { class: 'pic' }, h('div', { role: 'img', 'aria-label': 'logo.png', html: '<svg width="220" height="220" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#24405e"/><path d="M50 20v56M30 58c4 12 12 18 20 18s16-6 20-18M38 34h24" stroke="#f3d9a4" stroke-width="7" fill="none" stroke-linecap="round"/></svg>' }))
-  if (f.text === undefined) return h('div', { class: 'plain' }, icon('file'), h('b', {}, base(v.path)), h('span', {}, `${f.size}. This is not text, and nothing here opens ${extOf(v.path)} files yet.`), h('div', {}, h('button', { type: 'button', class: 'al-primary', onclick: () => toast(`${base(v.path)} opened in its macOS app`) }, 'Open in its macOS app'), h('button', { type: 'button', onclick: () => openWith(v.path) }, 'Open with…')))
+  if (f.text === undefined) return h('div', { class: 'plain' }, icon('file'), h('b', {}, base(v.path)), h('span', {}, `${f.size}. This is not text, and nothing here opens ${extOf(v.path)} files yet.`), h('div', {}, st.far ? h('button', { type: 'button', class: 'al-primary', onclick: () => download(v.path) }, 'Download') : h('button', { type: 'button', class: 'al-primary', onclick: () => toast(`${base(v.path)} opened in its macOS app`) }, 'Open in its macOS app'), h('button', { type: 'button', onclick: () => openWith(v.path) }, 'Open with…')))
   if (v.compare && f.theirs) return compare(v)
   return o === 'markdown' ? markdown(v) : editor(v)
 }
@@ -341,6 +353,7 @@ function viewOf(v, inOver) {
       writes ? h('span', { class: 'saved', 'data-saved': v.path, role: 'status' }, f.theirs ? 'Not saved' : (f.state ?? '')) : null,
       h('span', { class: 'grow' }), h('span', { class: 'saved' }, nameOf(v.opener)),
       f.text !== undefined && v.opener === 'editor' ? btn('Find and replace', 'search', { 'aria-pressed': String(!!v.find), onclick: () => { v.find = !v.find; redraw(v) } }) : null,
+      st.far ? btn('Download', 'download', { onclick: () => download(v.path) }) : null,
       h('button', { type: 'button', class: 'al-ghost al-small', onclick: () => openWith(v.path) }, 'Open with…'),
       inOver ? h('button', { type: 'button', class: 'al-ghost al-small', onclick: () => { over.close(); openFile(v.path, { opener: v.opener, where: 'tab', keep: true }) } }, 'Move to a tab') : null,
       inOver ? btn('Close', 'close', { onclick: () => over.close() }) : null),
@@ -350,7 +363,17 @@ function viewOf(v, inOver) {
 }
 const pathLink = (text, path, line) => h('button', { type: 'button', class: 'path', title: `Open ${path}${line ? ` at line ${line}` : ''}`, onclick: () => openFile(path, { line, keep: true }) }, text)
 function agentView() {
-  return h('pre', { class: 'term al-term' }, '❯ why do some webhooks arrive twice?\n\n● The retry starts before the first answer is in. It is here:\n\n  ', pathLink('src/webhooks/retry.ts:9', 'src/webhooks/retry.ts', 9), '   the send is tried again after a second\n  ', pathLink('src/webhooks/types.ts:4', 'src/webhooks/types.ts', 4), '   tries is counted here\n\n● How we release is in ', pathLink('docs/deploy.md', 'docs/deploy.md'), ', and the script is ', pathLink('scripts/release.sh', 'scripts/release.sh'), '\n\n● Click a path, or a file in the tree on the left.\n\n❯ ')
+  const term = h('pre', { class: 'term al-term' }, '❯ why do some webhooks arrive twice?\n\n● The retry starts before the first answer is in. It is here:\n\n  ', pathLink('src/webhooks/retry.ts:9', 'src/webhooks/retry.ts', 9), '   the send is tried again after a second\n  ', pathLink('src/webhooks/types.ts:4', 'src/webhooks/types.ts', 4), '   tries is counted here\n\n● How we release is in ', pathLink('docs/deploy.md', 'docs/deploy.md'), ', and the script is ', pathLink('scripts/release.sh', 'scripts/release.sh'), '\n\n● Click a path, or a file in the tree on the left. Drop a file from your computer on me, and I get its path.\n\n❯ ', h('span', { id: 'typed' }, st.typed ?? ''))
+  term.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; term.classList.add('drop') } })
+  term.addEventListener('dragleave', () => term.classList.remove('drop'))
+  term.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault(); term.classList.remove('drop')
+    const paths = dropped(e).map((x) => `${st.far ? '/tmp/agentloft/' : '~/Desktop/'}${x.at.includes(' ') ? `'${x.at}'` : x.at}`).join(' ')
+    const done = () => { st.typed = `${st.typed ?? ''}${paths} `; drawTree(); drawCentre() }
+    st.far ? moving(`Uploading for Claude Code`, false, done) : done()
+  })
+  return term
 }
 
 // ── Open with… ──
@@ -422,15 +445,76 @@ function trash(path) {
     foot: [h('button', { type: 'button', autofocus: true, onclick: () => d.close() }, 'Cancel'), h('button', { type: 'button', class: 'al-danger', onclick: () => { for (const p of gone) { delete FILES[p]; const t = st.tabs.find((x) => x.path === p); if (t) { st.tabs.splice(st.tabs.indexOf(t), 1); if (st.cur === t.id) st.cur = 'agent' } } for (const f of [...FOLDERS]) if (f === path || f.startsWith(`${path}/`)) FOLDERS.delete(f); d.close(); draw(); toast(`${base(path)} is in the Trash`) } }, 'Move to Trash')], onclose: () => d.remove() })
   d.showModal()
 }
+// ── Files to and from a server ──
+/** Where something new goes: the chosen folder, or the folder of the chosen file. */
+const dirNow = () => (folders().has(st.sel) ? st.sel : FILES[st.sel] ? st.sel.split('/').slice(0, -1).join('/') : '')
+function make(dir, folder) { if (dir) for (let d = dir; d; d = d.split('/').slice(0, -1).join('/')) st.open.add(d); st.filter = ''; st.edit = { kind: 'new', dir, folder }; drawTree() }
+const inDir = (dir) => (dir ? `${dir}/` : 'harbor-api')
+const upItems = (dir) => [mi({ onclick: () => pick(dir, false) }, icon('upload'), h('span', { class: 'al-lbl' }, 'Upload files…'), h('span', { class: 'al-hint' }, `to ${inDir(dir)}`)), mi({ onclick: () => pick(dir, true) }, icon('upload'), 'Upload a folder…')]
+function pick(dir, folder) {
+  const i = h('input', { type: 'file', multiple: true, webkitdirectory: folder, onchange: () => put(dir, [...i.files].map((f) => ({ f, at: folder ? f.webkitRelativePath : f.name }))) })
+  i.click()
+}
+function moveBar() {
+  const m = st.move; if (!m) return null
+  return h('div', { class: 'move', role: 'status' }, h('div', {}, icon(m.down ? 'download' : 'upload'), h('span', {}, m.text), btn('Cancel', 'close', { onclick: () => { clearInterval(m.t); st.move = null; drawTree(); toast(`${m.down ? 'Download' : 'Upload'} cancelled. Nothing half done is left.`) } })), h('progress', { max: 100, value: m.at, 'aria-label': m.text }))
+}
+function moving(text, down, done) {
+  if (st.move) clearInterval(st.move.t)
+  const m = (st.move = { text, down, at: 0 })
+  m.t = setInterval(() => { m.at += 6; const p = $('files').querySelector('.move progress'); if (p) p.value = m.at; if (m.at >= 100) { clearInterval(m.t); st.move = null; done() } }, 70)
+  drawTree()
+}
+const download = (path) => { const n = base(path) + (FILES[path] ? '' : '.zip'); moving(`Downloading ${n}`, true, () => { drawTree(); toast(`${n} is in your Downloads`) }) }
+const freeName = (p) => { const i = base(p).lastIndexOf('.'), cut = i > 0 ? p.length - base(p).length + i : p.length; let k = 2; while (FILES[`${p.slice(0, cut)} ${k}${p.slice(cut)}`]) k++; return `${p.slice(0, cut)} ${k}${p.slice(cut)}` }
+/** Puts files into a folder; a name that is taken is asked about, never overwritten by itself. */
+async function put(dir, list) {
+  const jobs = []; let all = null
+  const taken = list.filter((x) => FILES[dir ? `${dir}/${x.at}` : x.at]).length; let left = taken
+  for (const { f, at } of list) {
+    let to = dir ? `${dir}/${at}` : at
+    if (FILES[to]) { const a = all ?? (await ask(at, dir, --left)); if (!a) return; if (a.all) all = a; if (a.do === 'skip') continue; if (a.do === 'both') to = freeName(to) }
+    jobs.push({ f, to })
+  }
+  if (!jobs.length) return
+  const what = jobs.length === 1 ? base(jobs[0].to) : `${jobs.length} files`
+  moving(`${st.far ? 'Uploading' : 'Copying'} ${what} to ${inDir(dir)}`, false, async () => {
+    for (const { f, to } of jobs) {
+      const s = f.size, text = s < 1e6 ? await f.text() : undefined, plain = text !== undefined && !text.includes('\0') && !text.includes('\ufffd')
+      FILES[to] = plain ? { text } : { size: s < 1e6 ? `${Math.max(1, Math.round(s / 1e3))} KB` : `${(s / 1e6).toFixed(1)} MB` }
+      st.sel = to; for (let d = to.split('/').slice(0, -1).join('/'); d; d = d.split('/').slice(0, -1).join('/')) st.open.add(d)
+    }
+    draw(); toast(`${what} ${jobs.length === 1 ? 'is' : 'are'} in ${inDir(dir)}`)
+  })
+}
+const ask = (at, dir, more) => new Promise((done) => {
+  const id = `cf${++uid}`, same = h('input', { type: 'checkbox', id: `${id}s` }); let a = null
+  const say = (x) => h('button', { type: 'button', class: x === 'both' ? 'al-primary' : null, onclick: () => { a = { do: x, all: same.checked }; d.close() } }, { replace: 'Replace', both: 'Keep both', skip: 'Skip' }[x])
+  const d = dialog({ id, title: `${base(at)} is in ${inDir(dir)} already`, wide: 440, body: [h('p', { style: { margin: 0 } }, 'Keep both gives the new one another name.'), more > 0 ? h('label', { class: 'check', for: `${id}s` }, same, `The same for the other ${more}`) : null], foot: [say('skip'), say('replace'), say('both')], onclose: () => { d.remove(); done(a) } })
+  d.showModal()
+})
+const dropped = (e) => [...e.dataTransfer.files].map((f) => ({ f, at: f.name }))
+const hasFiles = (e) => e.dataTransfer?.types.includes('Files')
+function takesDrop(tree) {
+  let on = null
+  const mark = (el) => { if (on !== el) { on?.classList.remove('drop'); on = el; on?.classList.add('drop') } }
+  // Over a folder it goes there; over a file, to the folder the file is in.
+  const at = (e) => { const p = e.target.closest?.('.ti')?.dataset.path ?? ''; return folders().has(p) ? p : p.split('/').slice(0, -1).join('/') }
+  tree.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const d = at(e); mark(d ? tree.querySelector(`[data-path="${CSS.escape(d)}"]`) ?? tree : tree) })
+  tree.addEventListener('dragleave', (e) => { if (!tree.contains(e.relatedTarget)) mark(null) })
+  tree.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); const d = at(e), l = dropped(e); mark(null); put(d, l) })
+}
+// A file dropped beside a place that takes one never replaces the page.
+for (const k of ['dragover', 'drop']) addEventListener(k, (e) => { if (hasFiles(e) && !e.defaultPrevented) { e.preventDefault(); e.dataTransfer.dropEffect = 'none' } })
+
 function menuItems(path) {
   const file = path && FILES[path], r = file && ruleFor(extOf(path)), other = r?.where === 'tab' ? 'overlay' : 'tab', dir = file ? path.split('/').slice(0, -1).join('/') : path
-  const make = (folder) => { if (dir) st.open.add(dir); st.filter = ''; st.edit = { kind: 'new', dir, folder }; drawTree() }
   return [
     file ? [mi({ onclick: () => openFile(path, { keep: true }) }, icon('file'), h('span', { class: 'al-lbl' }, 'Open'), h('span', { class: 'al-hint' }, nameOf(r.opener))),
       r.opener === 'system' ? null : mi({ onclick: () => openFile(path, { where: other, keep: true }) }, icon(other === 'tab' ? 'window' : 'stack'), other === 'tab' ? 'Open in a tab' : 'Open in an overlay'),
       mi({ onclick: () => openWith(path) }, icon('list'), 'Open with…'), h('hr')] : null,
-    mi({ onclick: () => make(false) }, icon('plus'), 'New file'), mi({ onclick: () => make(true) }, icon('folder'), 'New folder'),
-    path ? [h('hr'), mi({ onclick: () => { st.edit = { kind: 'rename', path }; drawTree() } }, icon('pen'), 'Rename', h('span', { class: 'al-key' }, 'F2')), mi({ onclick: () => toast('Path copied') }, icon('link'), 'Copy path'), mi({ onclick: () => toast('Shown in Finder') }, icon('external'), 'Reveal in Finder'),
+    mi({ onclick: () => make(dir, false) }, icon('fileplus'), 'New file'), mi({ onclick: () => make(dir, true) }, icon('folderplus'), 'New folder'), st.far ? upItems(dir) : null,
+    path ? [h('hr'), mi({ onclick: () => { st.edit = { kind: 'rename', path }; drawTree() } }, icon('pen'), 'Rename', h('span', { class: 'al-key' }, 'F2')), mi({ onclick: () => toast('Path copied') }, icon('link'), 'Copy path'), st.far ? mi({ onclick: () => download(path) }, icon('download'), file ? 'Download' : 'Download as a .zip') : mi({ onclick: () => toast('Shown in Finder') }, icon('external'), 'Reveal in Finder'),
       h('hr'), mi({ class: 'al-mi al-danger', onclick: () => trash(path) }, icon('trash'), 'Move to Trash')] : null,
   ]
 }
@@ -473,6 +557,7 @@ function drawTree() {
   const top = box.querySelector('.tree')?.scrollTop ?? 0, typing = document.activeElement?.id === 'filter'
   const all = rows()
   const tree = h('ul', { class: 'tree', role: 'tree', 'aria-label': 'Files of harbor-api' }, all.length ? all.map(row) : h('li', { class: 'al-empty' }, h('b', {}, 'No file has that in its path'), h('button', { type: 'button', class: 'al-small', onclick: () => { st.filter = ''; drawTree() } }, 'Clear the filter')))
+  takesDrop(tree)
   tree.addEventListener('contextmenu', (e) => { if (e.target === tree) { e.preventDefault(); onRelease(() => menuAt('', { x: e.clientX, y: e.clientY })) } })
   tree.addEventListener('keydown', (e) => {
     const list = [...tree.querySelectorAll('[role="treeitem"]')], at = list.indexOf(document.activeElement); if (at < 0) return
@@ -486,8 +571,11 @@ function drawTree() {
   })
   const more = btn('Files: more', 'dots'), m = makeMenu(`fm${++uid}`, 'Files', [mi({ role: 'menuitemcheckbox', 'aria-checked': String(st.ignored), onclick: () => { st.ignored = !st.ignored; drawTree() } }, icon('eye'), 'Show what git ignores'), mi({ onclick: () => { st.open.clear(); drawTree() } }, icon('list'), 'Close all folders'), h('hr'), mi({ onclick: settings }, icon('gear'), 'What opens which file…')], 'end')
   wireMenu(more, m)
+  // On the person's own computer the app has Finder for this; dropping files works in both.
+  const up = st.far ? btn('Upload', 'upload') : null, upMenu = st.far ? makeMenu(`um${++uid}`, 'Upload', upItems(dirNow()), 'end') : null
+  if (up) wireMenu(up, upMenu)
   const fi = h('input', { id: 'filter', type: 'search', placeholder: 'Filter by path', 'aria-label': 'Filter files by path', value: st.filter, oninput: () => { st.filter = fi.value; drawTree() }, onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); focusRow() } if (e.key === 'Escape' && st.filter) { st.filter = ''; drawTree() } } })
-  box.replaceChildren(h('div', { class: 'ph' }, h('h2', {}, 'Files'), btn('New file', 'plus', { onclick: () => { st.filter = ''; st.edit = { kind: 'new', dir: '' }; drawTree() } }), more, m), h('div', { class: 'filter' }, fi), tree)
+  box.replaceChildren(h('div', { class: 'ph' }, h('h2', {}, 'Files'), btn('New file', 'fileplus', { onclick: () => make(dirNow(), false) }), btn('New folder', 'folderplus', { onclick: () => make(dirNow(), true) }), up, upMenu, more, m), h('div', { class: 'filter' }, fi), tree, ...[moveBar()].filter(Boolean))
   tree.scrollTop = top
   if (typing) { fi.focus(); fi.setSelectionRange(fi.value.length, fi.value.length) }
 }
@@ -508,7 +596,7 @@ function settingsView() {
   const exts = Object.keys(RULES).filter((e) => live(e).length).sort()
   return h('div', { class: 'set' }, h('div', {}, h('h1', {}, 'Files'), h('p', {}, 'What opens a file, wherever you click it: the tree, a path in a terminal, or another plugin.'),
     h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-card' }, h('div', { class: 'al-set-row' }, h('div', { class: 'al-set-text' }, h('span', { class: 'al-set-label' }, 'Every other file'), h('small', {}, 'A type that is not in the list below')),
-      h('div', { class: 'al-set-control' }, h('select', { 'aria-label': 'Every other file opens with', onchange: (e) => { DEF.opener = e.target.value; drawCentre() } }, ['editor', 'system'].map((o) => h('option', { value: o, selected: DEF.opener === o }, nameOf(o)))), whereSel(DEF.where, 'Every other file opens where', (w) => { DEF.where = w; drawCentre() }), h('span', { style: { width: '24px' } }))))),
+      h('div', { class: 'al-set-control' }, h('select', { 'aria-label': 'Every other file opens with', onchange: (e) => { DEF.opener = e.target.value; drawCentre() } }, ['editor', 'system'].filter(there).map((o) => h('option', { value: o, selected: DEF.opener === o }, nameOf(o)))), whereSel(DEF.where, 'Every other file opens where', (w) => { DEF.where = w; drawCentre() }), h('span', { style: { width: '24px' } }))))),
     h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', { style: { flex: 1 } }, h('h2', {}, 'File types'), h('p', {}, 'The latest wins: a plugin you install takes its types, and what you choose after that wins again.')), h('button', { type: 'button', onclick: () => addRule('') }, icon('plus'), 'Add a type')), h('div', { class: 'al-set-card' }, exts.map(typeRow)))))
 }
 function addRule(given) {
@@ -555,6 +643,7 @@ function drawCentre() {
   if (at) { const s = $('centre').querySelector('.set'); if (s) s.scrollTop = at }
 }
 function draw() {
+  $('host').textContent = st.far ? ' on build-box' : ''
   drawTabs(); drawTree(); drawCentre()
   $('strip').replaceChildren(h('button', { type: 'button', class: 'sbn', 'aria-pressed': String(st.files), 'aria-label': 'Files', title: 'Files', onclick: () => { st.files = !st.files; draw() } }, icon('files')))
   $('gear').replaceChildren(btn('Settings: file types', 'gear', { onclick: settings }))
@@ -575,7 +664,7 @@ function edited(both) {
 function agentAdds() { const p = 'src/webhooks/once.ts'; if (FILES[p]) return toast('once.ts is there already'); FILES[p] = { text: 'export const once = new Set<string>()\n' }; st.open.add('src').add('src/webhooks'); st.fresh.add(p); st.files = true; draw(); setTimeout(() => { st.fresh.delete(p); drawTree() }, 6000) }
 function review() {
   const b = (label, f) => h('button', { type: 'button', class: 'rv-try', onclick: f }, label)
-  const el = reviewStrip({ page: 'Files', extra: h('span', { class: 'rv-links' }, b('Agent adds a file', agentAdds), b('Agent edits this file', () => edited(false)), b('You both edit it', () => edited(true)), b(OPENERS.shell.on ? 'Uninstall Shell' : 'Install Shell', () => install('shell')), b(OPENERS.markdown.on ? 'Uninstall Markdown' : 'Install Markdown', () => install('markdown'))) })
+  const el = reviewStrip({ page: 'Files', extra: h('span', { class: 'rv-links' }, b(st.far ? 'On a server ⇄' : 'On this computer ⇄', () => { st.far = !st.far; review(); drawAll() }), b('Agent adds a file', agentAdds), b('Agent edits this file', () => edited(false)), b('You both edit it', () => edited(true)), b(OPENERS.shell.on ? 'Uninstall Shell' : 'Install Shell', () => install('shell')), b(OPENERS.markdown.on ? 'Uninstall Markdown' : 'Install Markdown', () => install('markdown'))) })
   el.id = 'review'; $('review').replaceWith(el)
 }
 review(); draw()
