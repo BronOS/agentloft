@@ -556,7 +556,7 @@ impl State {
                 Created::Running(id) => {
                     // Claimed by a close, or exited and about to close itself (a docked or overlay program always
                     // does): never answered, it is gone in a moment.
-                    let closing = self.ended.lock().expect("ended lock").tabs.contains(&id)
+                    let closing = self.is_leaving(id)
                         || self
                             .terminal(id)
                             .is_some_and(|l| l.exited().is_some() && !self.shutting_down.load(Ordering::SeqCst));
@@ -577,9 +577,7 @@ impl State {
             if size.is_none() {
                 self.sizeless.lock().expect("sizeless lock").insert(id);
             }
-            let started = self
-                .spawn(id, &new.project, &record.launch, dir.clone(), (viewport, colours), 1)
-                .and_then(|live| self.register(live));
+            let started = self.spawn(&record, dir.clone(), (viewport, colours), 1).and_then(|live| self.register(live));
             if let Err(e) = started {
                 self.sizeless.lock().expect("sizeless lock").remove(&id);
                 let _ = self.records.remove_terminal(id);
@@ -589,6 +587,11 @@ impl State {
             return Ok((id, false));
         }
         Err(HandlerError::failed("the entry's program is still closing"))
+    }
+
+    /// Whether tab `id` is being closed: it is in the model for a moment yet, and runs nothing any more.
+    pub(crate) fn is_leaving(&self, id: TerminalId) -> bool {
+        self.ended.lock().expect("ended lock").tabs.contains(&id)
     }
 
     /// Waits until terminal `id` has left the model: its close has told the clients and dropped it from the layout. A
@@ -714,9 +717,7 @@ impl State {
         };
         let id = record.id;
         // No tab is left that never ran: a failed start removes the record it was given.
-        let started = self
-            .spawn(id, project, &record.launch, dir, ((cols, rows), colours), 1)
-            .and_then(|live| self.register(live));
+        let started = self.spawn(&record, dir, ((cols, rows), colours), 1).and_then(|live| self.register(live));
         if let Err(e) = started {
             let _ = self.records.remove_terminal(id);
             return Err(e);
@@ -725,24 +726,29 @@ impl State {
         Ok(id)
     }
 
-    /// Starts a process for tab `id`, with its agent token, as run `run`. Not registered yet.
+    /// Starts a process for the tab, with its agent token, as run `run`. Not registered yet.
     pub(crate) fn spawn(
         &self,
-        id: TerminalId,
-        project: &ProjectId,
-        launch: &Launch,
+        tab: &crate::ports::TerminalRecord,
         dir: PathBuf,
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
         // Never through a shell: a command's argv reaches the program as given.
-        let argv = match launch {
+        let argv = match &tab.launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
             // An agent's command line comes from its adapter at each start (`crate::agents::start`).
             Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
-        self.spawn_program(id, project, argv, Vec::new(), dir, ((cols, rows), colours), run)
+        // The person's command for a file runs in every project: no project's folder may supply its program.
+        let extra = tab.file.is_some().then(|| {
+            let env = (self.spawner.env)();
+            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
+            ("PATH".to_string(), crate::agents::bin::without_relative(path))
+        });
+        let extra = extra.into_iter().collect();
+        self.spawn_program(tab.id, &tab.project, argv, extra, dir, ((cols, rows), colours), run)
     }
 
     /// Starts `argv` (none: the shell) for tab `id` as run `run`, with `extra` added to its environment (an
@@ -965,7 +971,7 @@ impl State {
         // The restarting client's colours, else the earlier run's.
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
-        let live = self.spawn(id, &record.project, &record.launch, dir, (size, colours), next)?;
+        let live = self.spawn(&record, dir, (size, colours), next)?;
         // The earlier program's title goes before the new run's title watcher starts, so it never wipes the new one.
         self.records.clear_program_title(id);
         // Refused, and the new run killed, if the tab was closed or its project removed meanwhile: that close
@@ -1548,15 +1554,16 @@ mod tests {
 
     #[tokio::test]
     async fn close_all_waits_for_a_run_that_started_as_the_flag_flipped() {
+        use crate::ports::CreateTab as _;
         use crate::terminal::fake::FAKE_HANGUP_GRACE;
         let f = fake(&["p1"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
         // Started before the flag flipped, registered after it: an open racing the shutdown.
-        let shell = (&Launch::Shell, PathBuf::from("/"), ((80, 24), Colours::default()));
-        let live = f.state.spawn(TerminalId(7), &p1(), shell.0, shell.1, shell.2, 1).unwrap();
+        let tab = f.state.records.create_tab(&p1(), Launch::Shell, None, &owner()).unwrap();
+        let live = f.state.spawn(&tab, PathBuf::from("/"), ((80, 24), Colours::default()), 1).unwrap();
         let started = tokio::time::Instant::now();
         f.state.shutting_down.store(true, Ordering::SeqCst);
         assert_eq!(f.state.register(live.clone()), Err(SHUTTING_DOWN.into()));
-        assert!(f.state.terminal(TerminalId(7)).is_none(), "never registered");
+        assert!(f.state.terminal(tab.id).is_none(), "never registered");
         assert!(live.terminal.on_exit().borrow().is_none(), "still dying: it ignores the hangup");
         f.state.close_all(Duration::from_secs(10)).await;
         assert!(live.terminal.on_exit().borrow().is_some(), "close_all waited for its kill");

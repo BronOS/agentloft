@@ -131,6 +131,21 @@ async fn a_shell_opens_a_file_at_its_line() {
     assert_eq!(files(&mut shell).await.len(), 3);
 }
 
+/// Whatever opens it, the answer names the file by its path in the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_opens_with_a_command_has_the_same_path() {
+    let (folder, _, mut shell, _) = started().await;
+    let opener = json!({"kind": "command", "argv": ["/bin/sleep", "300", "{file}"]});
+    let choice = json!({"kind": ".rs", "choice": {"opener": opener, "place": "tab"}});
+    aloft::call(&mut shell, "files.setType", choice).await.unwrap();
+    let (code, out, err) = file(&folder, "p/src", &["open", "./a.rs:7"]).await;
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let said: Value = serde_json::from_str(&out).unwrap();
+    let state = aloft::call(&mut shell, "state.sync", json!({})).await.unwrap();
+    let tab = state["tabs"].as_array().unwrap().iter().find(|t| t["file"]["path"] == "src/a.rs").cloned().unwrap();
+    assert_eq!(said, json!({"terminal": tab["terminal"], "path": "src/a.rs"}));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_in_a_tab_opens_a_file_of_its_project() {
     let (folder, _, mut shell, project) = started().await;

@@ -6,6 +6,7 @@ import type { FileOpener, FilePlace, FileType, FileTypes, NamedOpener, PluginInf
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { fileCommand, kindWords, openerKey, openerName } from '../files/openers.ts'
+import { openInSystem } from '../files/system.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
@@ -23,12 +24,14 @@ const capital = (words: string) => words.replace(/^[a-z]/, (c) => c.toUpperCase(
 /** ".sh files open", "Every other file opens". */
 const opens = (kind: string) => `${capital(kindWords(kind))} ${kind === ANY ? 'opens' : 'open'}`
 
+/** The person's choice, while something else has to open it: that is only its stand-in. */
+const passedOver = ({ now, choice }: FileType): NamedOpener | null => (choice && (!now || openerKey(choice.opener) !== openerKey(now.opener)) ? choice : null)
+
 /** Why this opens it, and what would without it. */
 function reason(t: FileType, others: FileType, system: boolean, plugins: readonly PluginInfo[]): string {
-  const { now, choice, by } = t
-  if (choice && (!now || openerKey(choice.opener) !== openerKey(now.opener))) {
-    return `Your choice, ${openerName(choice)}, cannot be used now. Until it can, this opens it.`
-  }
+  const { now, by } = t
+  const waits = passedOver(t)
+  if (waits) return `Your choice, ${openerName(waits)}, cannot be used now. Until it can, this opens it.`
   const below = t.below ? openerName(t.below) : null
   if (now?.opener.kind === 'system' && !system) return `Your choice, in the desktop app on agentloft’s computer. Elsewhere, as in this window: ${below ?? PLAIN}`
   if (by === 'person') return `Your choice. Without it: ${below ?? PLAIN}`
@@ -42,7 +45,7 @@ function reason(t: FileType, others: FileType, system: boolean, plugins: readonl
 /** Every opener that can be chosen for a kind, each once. */
 function choices(t: FileType, types: FileTypes): NamedOpener[] {
   const commands = [types.others, ...types.types].flatMap((x) => [x.now, x.choice, x.below]).filter((o) => o?.opener.kind === 'command')
-  const all = [...t.openers, t.now, ...commands, ...(types.system ? [SYSTEM] : [])].filter((o) => o !== undefined)
+  const all = [...t.openers, t.now, ...commands, ...(types.system && openInSystem ? [SYSTEM] : [])].filter((o) => o !== undefined)
   return [...new Map(all.map((o) => [openerKey(o.opener), o])).values()]
 }
 
@@ -80,7 +83,9 @@ export default function Files(): ReactNode {
   }, [session, ask, live, plugins])
 
   const choose = (kind: string, opener: FileOpener, place: FilePlace) => ask(session.call('files.setType', { kind, choice: { opener, place } }))
-  const row = (kind: string) => page.current?.querySelector<HTMLElement>(`[data-kind="${CSS.escape(kind)}"] select`)
+  // A kind is compared without case: the row spells it as the plugin that names it does.
+  const row = (kind: string) =>
+    [...(page.current?.querySelectorAll<HTMLElement>('[data-kind]') ?? [])].find((r) => r.dataset.kind!.toLowerCase() === kind.toLowerCase())?.querySelector('select')
   const back = (t: FileType) => {
     ask(session.call('files.setType', { kind: t.kind })).then(() => {
       const under = t.by === 'person' ? t.below : t.now
@@ -129,7 +134,8 @@ export default function Files(): ReactNode {
             <option value={COMMAND}>A command…</option>
           </select>
           {t.now && t.now.opener.kind !== 'system' ? (
-            <select className="where" aria-label={`${label} opens where`} value={t.place} onChange={(e) => choose(t.kind, t.now!.opener, e.target.value as FilePlace).catch(failed)}>
+            // A place is part of a choice: set for the stand-in, it would put that in the choice's stead.
+            <select className="where" aria-label={`${label} opens where`} value={t.place} disabled={passedOver(t) !== null} onChange={(e) => choose(t.kind, t.now!.opener, e.target.value as FilePlace).catch(failed)}>
               <option value="tab">In a tab</option>
               <option value="overlay">In an overlay</option>
             </select>
@@ -182,7 +188,7 @@ export default function Files(): ReactNode {
           onAdd={async (kind, opener, place) => {
             await choose(kind, opener, place)
             setAdding(null)
-            requestAnimationFrame(() => row(kind.toLowerCase())?.focus())
+            requestAnimationFrame(() => row(kind)?.focus())
           }}
         />
       ) : null}

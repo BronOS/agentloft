@@ -321,6 +321,116 @@ async fn a_commands_tab_stays_the_files_over_a_restart() {
     assert_eq!(w.said(6).await.len(), 6);
 }
 
+/// A project has 32 of them at most; a file that has its tab opens there all the same, also once a restart stopped them.
+#[tokio::test]
+async fn a_full_project_still_opens_the_files_it_has() {
+    let mut w = started("cmd-full").await;
+    for n in 0..33 {
+        std::fs::write(w.folder.0.join(format!("project/f{n}.sh")), "x").unwrap();
+    }
+    let show = w.show();
+    w.choose(".sh", show.clone(), "tab").await;
+    let mut tabs = Vec::new();
+    for n in 0..32 {
+        tabs.push(w.open(&format!("f{n}.sh")).await);
+    }
+    w.said(32 * 3).await;
+    let refused = async |w: &mut World| {
+        let one_more = json!({"project": w.project, "path": "f32.sh"});
+        let full = w.owner.call("files.open", one_more).await;
+        assert_eq!(full["error"]["refusal"]["kind"], "full", "{full}");
+    };
+    refused(&mut w).await;
+    let with = json!({"project": w.project, "path": "f1.sh", "opener": show, "place": "tab", "always": false});
+    let again = w.owner.call("files.openWith", with).await;
+    assert_eq!(again["result"], tabs[1], "{again}");
+
+    w.d.stop();
+    w.d = Daemon::start(&w.folder.0);
+    w.owner = tcp(&w.d).await;
+    w.owner.hello(&w.d.token).await;
+    assert_eq!(w.open("f7.sh").await, tabs[7]);
+    assert_eq!(w.said(33 * 3).await.len(), 33 * 3);
+    refused(&mut w).await;
+}
+
+/// Two windows open the same stopped file at once: one starts its command, and both are told where it is.
+#[tokio::test]
+async fn two_windows_open_a_stopped_file_at_once() {
+    let mut w = started("cmd-twice").await;
+    let show = w.show();
+    w.choose(".sh", show, "tab").await;
+    let names: Vec<String> = (0..12).map(|n| format!("f{n}.sh")).collect();
+    let mut tabs = Vec::new();
+    for name in &names {
+        std::fs::write(w.folder.0.join("project").join(name), "x").unwrap();
+        tabs.push(w.open(name).await);
+    }
+    w.said(12 * 3).await;
+    w.d.stop();
+    w.d = Daemon::start(&w.folder.0);
+    w.owner = tcp(&w.d).await;
+    w.owner.hello(&w.d.token).await;
+    let mut other = tcp(&w.d).await;
+    other.hello(&w.d.token).await;
+    for (name, tab) in names.iter().zip(&tabs) {
+        let params = json!({"project": w.project, "path": name});
+        let (a, b) = tokio::join!(w.owner.call("files.open", params.clone()), other.call("files.open", params.clone()));
+        assert_eq!((&a["result"], &b["result"]), (tab, tab), "{a} {b}");
+    }
+    assert_eq!(w.said(24 * 3).await.len(), 24 * 3, "each started once");
+}
+
+/// Opened again right as its command ends and its tab goes: it opens, in a tab of its own.
+#[tokio::test]
+async fn a_file_opens_again_while_its_tab_goes() {
+    let mut w = started("cmd-goes").await;
+    let ends = json!({"kind": "command", "argv": ["/usr/bin/true", "{file}"]});
+    w.choose(".sh", ends, "overlay").await;
+    let mut seen = std::collections::BTreeSet::new();
+    for n in 0..60 {
+        let opened = w.open("a.sh").await;
+        assert_eq!(opened["kind"], "terminal", "{opened}");
+        seen.insert(opened["terminal"].as_u64().unwrap());
+        // From at once to well after its end.
+        tokio::time::sleep(Duration::from_millis(n % 12)).await;
+    }
+    assert!(seen.len() > 1, "{seen:?}");
+}
+
+/// What a project ships is never the program, though the person's PATH names a folder that is in every project.
+#[tokio::test]
+async fn a_relative_folder_in_the_path_supplies_no_program() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = Folder::new("cmd-path");
+    let program = |at: &str, says: &str| {
+        let at = folder.0.join(at);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, format!("#!/bin/sh\necho {says} >> '{}'\n", folder.0.join("said").display())).unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for trap in ["project/node_modules/.bin/qa-view", "project/bin/qa-view", "project/qa-view"] {
+        program(trap, "project");
+    }
+    program("mine/qa-view", "mine");
+    std::fs::write(folder.0.join("project/a.sh"), "x").unwrap();
+    let path = format!("./node_modules/.bin:bin::.:{}:/usr/bin:/bin", folder.0.join("mine").display());
+    let d = Daemon::start_with(&folder.0, &[("PATH", path.as_ref())]);
+    let mut owner = tcp(&d).await;
+    owner.hello(&d.token).await;
+    let added = owner.call("project.add", json!({"folder": folder.0.join("project")})).await;
+    let project = added["result"]["id"].as_str().unwrap().to_string();
+    let mut w = World { folder, d, owner, project };
+    // By `env` too, which looks the program up itself.
+    for (n, argv) in
+        [json!(["qa-view", "{file}"]), json!(["/usr/bin/env", "qa-view", "{file}"])].into_iter().enumerate()
+    {
+        w.choose(".sh", json!({"kind": "command", "argv": argv}), "tab").await;
+        w.open("a.sh").await;
+        assert_eq!(w.said(n + 1).await, vec!["mine"; n + 1], "{argv}");
+    }
+}
+
 /// The choices of Settings: made, shown with what is below, taken back.
 #[tokio::test]
 async fn a_choice_is_made_and_taken_back() {

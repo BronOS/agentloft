@@ -115,8 +115,10 @@ pub enum FilesOpened {
         file: FileInfo,
     },
     /// The person's command runs for it there ([`TabInfo::file`](super::TabInfo::file)), since before or from now on.
+    /// `path` as in [`FileInfo`].
     Terminal {
         terminal: TerminalId,
+        path: String,
     },
     /// Nothing opened here: the window asks its app to open it with the system's. Only a window of the desktop app on the
     /// daemon's own computer gets this. `path` as in [`FileInfo`].

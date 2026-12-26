@@ -112,10 +112,6 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
     command::check(run.argv).map_err(HandlerError::bad_params)?;
     let whole = run.file.whole.as_ref().ok_or_else(|| HandlerError(refused(Refusal::NotFound)))?;
     let project = run.project;
-    let there = s.model.terminal_records().iter().filter(|t| &t.project == project && t.file.is_some()).count();
-    if there >= MAX_FILES {
-        return Err(LayoutError::Refused(LayoutRefusal::Full { cap: MAX_FILES as u32 }).into());
-    }
     let new = Open {
         project: project.clone(),
         launch: Launch::Command { argv: command::fill(run.argv, whole) },
@@ -137,11 +133,18 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
             typed_in: run.from.filter(|(_, typed)| *typed).map(|(t, _)| t),
         }),
     };
-    if let Some(id) = runs_for(&s.model.terminal_records(), project, &new.launch, new.file.as_ref().expect("set above"))
+    let tabs = s.model.terminal_records();
+    if let Some(id) = runs_for(&tabs, project, &new.launch, new.file.as_ref().expect("set above"))
+        && bring_up(s, call, project, id, run.from)?
     {
-        bring_up(s, call, project, id, run.from)?;
         return Ok(id);
     }
+    // Only for a tab more: one that is there came up above.
+    let there = tabs.iter().filter(|t| &t.project == project && t.file.is_some() && !s.is_leaving(t.id)).count();
+    if there >= MAX_FILES {
+        return Err(LayoutError::Refused(LayoutRefusal::Full { cap: MAX_FILES as u32 }).into());
+    }
+    // Waits for one that is on its way out, and starts anew.
     let (id, there) = s.open_by(call.identity.clone(), new)?;
     if let Some((from, typed)) = run.from.filter(|_| there) {
         s.records.file_opened_again(id, from, typed);
@@ -150,21 +153,35 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
 }
 
 fn runs(s: &State, id: TerminalId) -> bool {
-    s.terminal(id).is_some_and(|live| live.exited().is_none())
+    !s.is_leaving(id) && s.terminal(id).is_some_and(|live| live.exited().is_none())
 }
 
-/// Shows the terminal that has the file, started again if its command had ended. Opened from a terminal it stays where it
-/// is, as a pane does.
-fn bring_up(s: &State, call: &Call, project: &ProjectId, id: TerminalId, from: From) -> Result<(), HandlerError> {
-    if !runs(s, id) {
-        s.restart(id, s.appearance(call.connection))?;
+/// Whether its command ended with its tab still there. One that is only starting has not.
+fn has_ended(s: &State, id: TerminalId) -> bool {
+    s.is_dormant(id) || s.terminal(id).is_some_and(|live| live.exited().is_some())
+}
+
+/// Shows the terminal that has the file, started again if its command had ended; false when its tab is on its way out.
+/// Opened from a terminal it stays where it is, as a pane does.
+fn bring_up(s: &State, call: &Call, project: &ProjectId, id: TerminalId, from: From) -> Result<bool, HandlerError> {
+    if !s.is_leaving(id)
+        && has_ended(s, id)
+        && let Err(e) = s.restart(id, s.appearance(call.connection))
+        // Else another window started it, or it closed, in this very moment.
+        && !s.is_leaving(id)
+        && has_ended(s, id)
+    {
+        return Err(e.into());
+    }
+    if s.is_leaving(id) {
+        return Ok(false);
     }
     match from {
         Some((from, typed)) => s.records.file_opened_again(id, from, typed),
         // One in the stack of overlays comes to its top; elsewhere the window shows it.
         None => drop(s.layouts.change(project, LayoutChange::Raise { terminal: id })),
     }
-    Ok(())
+    Ok(true)
 }
 
 async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpened, HandlerError> {
@@ -188,14 +205,15 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
         let for_it =
             |t: &TerminalRecord| t.project == p.project && t.file.as_ref().is_some_and(|f| f.path == file.path);
         let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(&s, t.id));
-        if let Some(t) = running {
-            bring_up(&s, &call, &p.project, t.id, from)?;
-            return Ok(FilesOpened::Terminal { terminal: t.id });
+        if let Some(t) = running
+            && bring_up(&s, &call, &p.project, t.id, from)?
+        {
+            return Ok(FilesOpened::Terminal { terminal: t.id, path: file.path });
         }
         match rules::pick(&rules, may(&call, &offers), &file.path, file.text) {
             (FileOpener::Command { argv }, own) => {
                 let it = Run { project: &p.project, file: &file, argv: &argv, place: place(own), from };
-                return Ok(FilesOpened::Terminal { terminal: run(&s, &call, it)? });
+                return Ok(FilesOpened::Terminal { terminal: run(&s, &call, it)?, path: file.path });
             }
             (FileOpener::System, _) => return Ok(FilesOpened::System { path: file.path }),
             (FileOpener::Card | FileOpener::Plugin { .. }, _) => {}
@@ -328,7 +346,7 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
                 let _ = s.file_panes.close_file(pane.id, pane.generation);
                 panes_changed(&s);
             }
-            Ok(FilesOpened::Terminal { terminal })
+            Ok(FilesOpened::Terminal { terminal, path: file.path })
         }
         With::System => {
             choose()?;

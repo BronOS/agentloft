@@ -99,6 +99,9 @@ describe('Settings › Files', () => {
     expect(rowOf('.pdf').textContent).toContain('Your choice, in the desktop app on agentloft’s computer. Elsewhere, as in this window: Editor')
     expect(rowOf('.csv').textContent).toContain('Your choice, Tables, cannot be used now')
     expect(screen.getAllByRole('button', { name: /^Remove your choice/ })).toHaveLength(2)
+    // Its place is the stand-in's: set here, it would put the stand-in in the choice's stead.
+    expect(select('.csv opens where').disabled).toBe(true)
+    expect(select('Every other file opens where').disabled).toBe(false)
     // Offered only where there is one.
     expect(names('.csv opens with')).not.toContain('System app')
     cleanup()
@@ -138,6 +141,23 @@ describe('Settings › Files', () => {
     expect(screen.getByRole('alert').textContent).toContain('that command is too long')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(select('.csv opens with').selectedOptions[0]!.textContent).toBe('Tables')
+  })
+
+  it('after “Add” the keys are in the kind’s row, however a plugin spells it', async () => {
+    const makefile = { ...TYPES, types: [...TYPES.types, type('Makefile')] }
+    await page(makefile)
+    for (const [open, kind] of [
+      [() => pick('Makefile opens with', 'A command…'), null],
+      [() => act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Add a type' }))), 'MAKEFILE'],
+    ] as const) {
+      await open()
+      if (kind) fireEvent.change(screen.getByLabelText('File type'), { target: { value: kind } })
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'nvim {file}' } })
+      await submit()
+      await act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))))
+      expect(document.activeElement).toBe(select('Makefile opens with'))
+      act(() => (document.activeElement as HTMLElement).blur())
+    }
   })
 
   it('a kind is an ending or a whole name', () => {

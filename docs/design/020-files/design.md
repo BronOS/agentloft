@@ -48,7 +48,7 @@ closing when it ends. In the mock-up it had the same bar on top; here its tab's 
 has no bar today and every line of height counts there. A second open of the file raises the terminal that already runs
 for it, and starts its command again if that had ended with its tab still there. It counts as any tab does for closing
 by itself (Settings › General). Text typed in a pane is saved before a command takes its place; while it cannot be, the
-pane stays. At most 32 per project.
+pane stays. At most 32 tabs per project, stopped ones too; a file that has its tab always opens in it.
 
 ## 3. Who opens a file
 
@@ -90,9 +90,10 @@ Download.
 
 **The person's commands** are kept as argv, split when typed, `{file}` a word of its own, never a shell. The path is
 absolute, so a file named `-x` is no option. They run in the project folder. The program is a name or a whole path,
-never one inside the project: what lies there is not the person's choice. Defining one widens nothing (ADR 0023): a
-window can start any command already. It is the person's alone, in Settings › Files or Open with…; no plugin, agent or
-guest reaches either. A command chosen for every other file opens only text.
+never one inside the project: what lies there is not the person's choice. So for these terminals the relative folders
+in the person's PATH (`node_modules/.bin`, `.`) are left out; every other terminal has the PATH as it is. Defining one
+widens nothing (ADR 0023): a window can start any command already. It is the person's alone, in Settings › Files or Open
+with…; no plugin, agent or guest reaches either. A command chosen for every other file opens only text.
 
 **The system's app** runs on the person's computer, so it is offered only in the desktop app on the daemon's own
 machine: the daemon takes it as an answer only for a window signed in by one of the app's tickets, and elsewhere the

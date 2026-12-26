@@ -42,6 +42,14 @@ pub fn first_on(path: Option<&str>, bin: &Path) -> String {
     std::iter::once(bin.as_ref()).chain(rest).collect::<Vec<_>>().join(":")
 }
 
+/// `path` (as in [`first_on`]) without the folders that depend on where a program starts (`node_modules/.bin`, `.`, an
+/// empty one): for a program whose name the person gave once for every project, since a relative folder is the project's.
+/// With none left, the system's folders: an empty PATH is read as the current one.
+pub fn without_relative(path: Option<&str>) -> String {
+    let left = path.unwrap_or_default().split(':').filter(|d| d.starts_with('/')).collect::<Vec<_>>().join(":");
+    if left.is_empty() { NO_PATH.into() } else { left }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,6 +59,21 @@ mod tests {
         let bin = Path::new("/d/bin");
         assert_eq!(first_on(Some("/usr/bin:/d/bin::/bin"), bin), "/d/bin:/usr/bin:/bin");
         assert_eq!(first_on(None, bin), format!("/d/bin:{NO_PATH}"));
+        assert_eq!(first_on(Some("./b:/bin"), bin), "/d/bin:./b:/bin", "the person's own PATH is theirs");
+    }
+
+    #[test]
+    fn no_folder_of_the_project_is_on_a_file_command_s_path() {
+        for (path, left) in [
+            ("./node_modules/.bin:/usr/bin:bin:/bin", "/usr/bin:/bin"),
+            (".:/usr/bin:..:../x:~/bin", "/usr/bin"),
+            (":/usr/bin:", "/usr/bin"),
+            ("bin", NO_PATH),
+            ("", NO_PATH),
+        ] {
+            assert_eq!(without_relative(Some(path)), left, "{path}");
+        }
+        assert_eq!(without_relative(None), NO_PATH);
     }
 
     /// Remade at each start: only the link to the given `aloft`, whatever was there; none when there is no `aloft`.

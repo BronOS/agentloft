@@ -74,7 +74,8 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
 
   // What shows it now, until the person picks another.
   const showing = openerKey(f.opener ?? has?.now ?? { kind: 'card' })
-  const openers = has?.openers ?? []
+  // An app older than this page cannot open with the system's.
+  const openers = (has?.openers ?? []).filter((o) => openInSystem || o.opener.kind !== 'system')
   const pick = picked ?? (openers.length === 0 ? NEW : Math.max(0, openers.findIndex((o) => openerKey(o.opener) === showing)))
   const chosen = openers[pick]
   const kind = pick === NEW ? has?.kind : chosen?.kind
@@ -103,9 +104,9 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
       const doc = docs.view(f)
       if ((runs || system) && (doc?.unsaved || doc?.conflict)) throw new Error(`What you typed in ${name} is not saved, and ${system ? 'the system’s app' : 'the command'} would not see it. Close this and look at the file first.`)
       const how = { opener: what.opener, place, always }
-      if (system) {
+      if (system && openInSystem) {
         // It becomes the choice for its kind only once it did open.
-        await openInSystem?.(project, path)
+        await openInSystem(project, path)
         if (always) await actions.openFileWith(at, how)
       } else await actions.openFileWith(at, how)
       if (always && kind) toast(`${kindWords(kind).replace(/^f/, 'F')} open with ${what.title} from now on`)

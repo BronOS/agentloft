@@ -1047,7 +1047,7 @@ pane?: boolean, };
 
 export type FileResult = { file: FileInfo, };
 
-export type FilesOpened = { "kind": "file", file: FileInfo, } | { "kind": "terminal", terminal: TerminalId, } | { "kind": "system", path: string, };
+export type FilesOpened = { "kind": "file", file: FileInfo, } | { "kind": "terminal", terminal: TerminalId, path: string, } | { "kind": "system", path: string, };
 
 export type FileAt = { file: FileId, generation: number, } | { project: ProjectId, path: string, };
 

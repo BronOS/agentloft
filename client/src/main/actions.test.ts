@@ -103,7 +103,7 @@ describe('actions', () => {
     const shown: string[] = []
     const answers: Methods['files.openWith']['result'][] = [
       { kind: 'file', file: { id: 5, project: 'p1', path: 'a.sh', opener: { kind: 'card' }, preview: false, generation: 1 } },
-      { kind: 'terminal', terminal: 9 },
+      { kind: 'terminal', terminal: 9, path: 'a.sh' },
       { kind: 'system', path: 'a.sh' },
     ]
     const actions = createActions({

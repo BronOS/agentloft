@@ -6,9 +6,10 @@
 //!
 //! A path is read from the current folder. A file whose own name ends in `:12` opens by that name; only when there is
 //! none is `:12` a line. `open` prints `{"file": n, "path": "…"}`, with the line when one was given, or
-//! `{"terminal": n, "path": "…"}` when the person's own command runs for it, which hears of no line; a file already
-//! open is brought up. At a shell the file stays open. Typed in a shell of agentloft's it comes in front of that shell
-//! while the person is still there; an agent's opens beside what the person has in front.
+//! `{"terminal": n, "path": "…"}` when the person's own command runs for it, which hears of no line; the path is the
+//! file's in the project either way. A file already open is brought up. At a shell the file stays open. Typed in a shell
+//! of agentloft's it comes in front of that shell while the person is still there; an agent's opens beside what the
+//! person has in front.
 //!
 //! Inside a tab (`AGENTLOFT_TOKEN`) the project is the tab's own, and `--project` is a usage error.
 //!
@@ -122,7 +123,7 @@ async fn execute(cmd: Cmd, socket: &Path, token: &str, out: &mut dyn FnMut(&str)
     let (opened, _) = request(&mut ws, "files.open", params).await?;
     let file = &opened["file"];
     let said = match line {
-        _ if opened["kind"] == "terminal" => json!({"terminal": opened["terminal"], "path": path}),
+        _ if opened["kind"] == "terminal" => json!({"terminal": opened["terminal"], "path": opened["path"]}),
         Some(line) => json!({"file": file["id"], "path": file["path"], "line": line}),
         None => json!({"file": file["id"], "path": file["path"]}),
     };
