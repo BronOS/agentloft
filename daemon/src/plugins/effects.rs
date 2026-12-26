@@ -81,13 +81,17 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         | Effect::Reveal { .. }
         | Effect::OpenFile { .. }
         | Effect::OpenFileWith { .. }
-        | Effect::RevealFile { .. }) => Ok(other),
+        | Effect::RevealFile { .. }
+        | Effect::ShowFileTypes {}) => Ok(other),
     }
 }
 
 /// Whether it takes a gesture of its own.
 fn once(effect: &Effect) -> bool {
-    matches!(effect, Effect::OpenFile { .. } | Effect::OpenFileWith { .. } | Effect::RevealFile { .. })
+    matches!(
+        effect,
+        Effect::OpenFile { .. } | Effect::OpenFileWith { .. } | Effect::RevealFile { .. } | Effect::ShowFileTypes {}
+    )
 }
 
 impl Inner {

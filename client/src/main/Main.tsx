@@ -221,21 +221,27 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   /** As `waitingPage`, for an open file. */
   const waitingFile = useRef<number | null>(null)
+  /** The keys stay where they are: a plugin's page only gives a look at it, and the person goes on there. */
+  const waitingKeys = useRef(true)
   const filePlaced = (l: Layout) => {
     const file = waitingFile.current
     const p = now.current.project
     if (file === null || !p) return
     const side = [...l.left, ...l.bottom, ...l.right].some((d) => filesOf(d).includes(file))
-    if (topOfFile(l, file)) now.current.pick(p.id, { file })
-    else if (side) panelStore.current?.show(`f${file}`)
+    const keys = waitingKeys.current
+    if (topOfFile(l, file)) {
+      if (keys) now.current.pick(p.id, { file })
+      else goFile(p.id, file)
+    } else if (side) panelStore.current?.show(`f${file}`)
     else if (!l.overlays.some((o) => filesOf(o).includes(file))) return
     waitingFile.current = null
-    if (side) focusFile(file)
+    if (side && keys) focusFile(file)
   }
   // A file the window opened again for the text typed in it, or one from the person's shell, in the project on show.
   useEffect(() => {
     held.show = (p, file) => {
       if (now.current.project?.id !== p) return
+      waitingKeys.current = true
       waitingFile.current = file
       filePlaced(seen.current.now)
     }
@@ -304,7 +310,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       waitingRoom.current = room
       roomPlaced(seen.current.now)
     },
-    openedFile: (file) => {
+    openedFile: (file, keys = true) => {
+      waitingKeys.current = keys
       waitingFile.current = file
       filePlaced(seen.current.now)
     },
@@ -582,6 +589,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       },
     }
     const onFile: FileEffects = async (fx, by) => {
+      if (fx.kind === 'showFileTypes') return navigate({ page: 'settings', section: 'files' })
       const { project: at, path } = fx
       if (fx.kind === 'openFileWith') return askDialog({ kind: 'openWith', file: { project: at, path } })
       if (fx.kind === 'revealFile') return revealFile?.(at, path)

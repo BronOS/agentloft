@@ -345,6 +345,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
     tokio::spawn(handlers::rooms::follow_plugins(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
+    handlers::plugin::manage::place_fresh(&state);
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
     // Before anyone can save: what the saves of an earlier run left beside their files.

@@ -20,6 +20,8 @@ test.beforeAll(async () => {
   trash = mkdtempSync('/tmp/al-e2e-trash-')
   daemon = await startDaemon({ plugins: { bundledRoots: BUNDLED_ROOTS, trash } })
   ctrlKeysEverywhere(daemon)
+  // The plugin here is the tree: agentloft's own would be the panel on show.
+  await (await daemon.owner()).call('plugin.enable', { plugin: 'agentloft.files', project: null, on: false })
 })
 test.afterAll(async () => {
   await daemon?.stop()

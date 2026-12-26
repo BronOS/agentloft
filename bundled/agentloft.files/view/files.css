@@ -1,0 +1,39 @@
+/* The tree of docs/ux/screens/files.html. Its rows are placed by files.js: only those in sight are there. */
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+.filter { flex: none; padding: 8px 8px 4px; }
+.filter input { width: 100%; }
+/* The browser's own is blue in every theme. */
+.filter input::-webkit-search-cancel-button { appearance: none; width: 12px; height: 12px; margin: 0 2px; background: linear-gradient(45deg, transparent 45%, var(--al-fg-subtle) 45% 55%, transparent 55%), linear-gradient(-45deg, transparent 45%, var(--al-fg-subtle) 45% 55%, transparent 55%); }
+.tree { flex: 1; min-height: 0; position: relative; overflow: hidden auto; padding: 2px 6px 10px; margin: 0; list-style: none; overflow-anchor: none; }
+/* As high as all the rows. */
+.tree::before { content: ''; display: block; height: var(--rows, 0px); }
+.ti { position: absolute; left: 6px; right: 6px; top: 0; display: flex; align-items: center; gap: 6px; height: var(--al-row-h-compact); padding: 0 2px 0 calc(4px + var(--d) * 14px); border-radius: var(--al-radius-s); white-space: nowrap; -webkit-user-select: none; user-select: none; }
+.ti:hover { background: color-mix(in srgb, var(--al-fg) 5%, transparent); }
+.ti[aria-selected='true'] { background: var(--al-accent-soft); }
+.ti:focus { outline: none; }
+.ti:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.ti .tw { flex: none; width: 12px; height: 12px; color: var(--al-fg-subtle); }
+.ti[aria-expanded='true'] .tw { rotate: 90deg; }
+.ti .fi { flex: none; width: 15px; height: 15px; color: var(--al-fg-subtle); }
+.ti .nm { flex: 1; min-width: 0; display: flex; }
+.ti .nm > span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ti .nm > span + span { flex: none; max-width: 60%; }
+.ti .nm mark { color: inherit; background: color-mix(in srgb, var(--al-accent) 30%, transparent); border-radius: 2px; }
+.ti .at { color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 45%; }
+.ti.ignored { color: var(--al-fg-subtle); }
+.ti.new .nm::after { content: 'new'; margin-left: 7px; font-size: var(--al-text-s); color: var(--al-status-waiting); }
+.ti .mo { flex: none; opacity: 0; }
+.ti:is(:hover, :focus, :focus-within, [aria-selected='true']) .mo { opacity: 1; }
+@media (hover: none) { .ti .mo { opacity: 1; } }
+.ti input { flex: 1; height: 22px; padding: 0 5px; }
+.ti.more, .ti.note { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.ti.more { color: var(--al-accent); }
+
+#nothing { position: absolute; inset: 44px 0 auto; }
+.al-menu { position: fixed; inset: auto; margin: 0; position-area: none; min-width: min(240px, calc(100vw - 8px)); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow-y: auto; }
+.say { position: fixed; inset: auto 8px 8px; display: grid; justify-items: center; pointer-events: none; }
+.say span:not(:empty) { max-width: 100%; padding: 8px 12px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 6px 18px var(--al-shadow); overflow-wrap: anywhere; }
+@media (forced-colors: active) {
+  .ti[aria-selected='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
+}

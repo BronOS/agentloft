@@ -2251,6 +2251,24 @@
             }
           ]
         },
+        "showTypes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ClientOptions",
+                  "type": "ClientOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "stat": {
           "kind": "method",
           "optional": false,

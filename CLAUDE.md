@@ -95,7 +95,8 @@ screen follows it.
 - `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent`, the
   sender `test.sender` and `test.rooms`), written only against the public API and driven through their commands (`probe`,
   `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
-- `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+- `bundled/`: the plugins that ship with the daemon (`agentloft.editor` and `agentloft.files`, the text editor and the
+  tree of files, both on from the start: ADR 0059; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
@@ -172,8 +173,8 @@ screen follows it.
   `bundled/agentloft.claude` and `bundled/agentloft.codex`:
   `deno test --no-config --no-remote --no-npm --import-map=test/import-map.json test/`,
   `deno check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts`,
-  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply` and
-  `bundled/agentloft.agents`: `node --test test/` and
+  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply`,
+  `bundled/agentloft.agents` and `bundled/agentloft.files`: `node --test test/` and
   `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
   --allow-read=.,../../sdk deno-test/`.
   The stand-in's own: `cargo test -p stand-in-agent`.

@@ -80,6 +80,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                     left.await;
                 }
             }
+            if p.on {
+                place_panels(&s, &m, &p.plugin, &changed);
+            }
             changed_info(&s, &m, &p.plugin);
             crate::agents::detect::ask(&s, &p.plugin);
             Ok(Empty {})
@@ -874,7 +877,29 @@ pub(crate) fn project_added(s: &State, project: &ProjectId, before: &[ProjectId]
         return;
     }
     for plugin in m.project_added(project) {
+        place_panels(s, &m, &plugin, std::slice::from_ref(project));
         changed_info(s, &m, &plugin);
+    }
+}
+
+/// The daemon started: the plugins on from the start that this agentloft is the first to have get their panels in the
+/// projects there are. Later starts place nothing, so a panel the person moved or closed stays so.
+pub(crate) fn place_fresh(s: &State) {
+    let Ok(m) = manager(s) else { return };
+    for plugin in m.take_fresh() {
+        let on: Vec<ProjectId> = m.row(&plugin).map(|r| r.on.into_iter().collect()).unwrap_or_default();
+        place_panels(s, &m, &plugin, &on);
+    }
+}
+
+/// A plugin that is on from the start puts its panels where it comes on: nobody opened it by hand, and its backend does
+/// not run before a view of it is seen. Any other plugin opens its own.
+fn place_panels(s: &State, m: &Plugins, plugin: &PluginId, projects: &[ProjectId]) {
+    if m.row(plugin).is_none_or(|row| m.on_in_new_projects(&row).is_none()) {
+        return;
+    }
+    for project in projects {
+        s.plugins.views.place_panels(plugin, project);
     }
 }
 
@@ -990,6 +1015,11 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
             })
             .collect()
     });
+    let mut permissions = crate::plugins::words::permissions(manifest);
+    let widened = m.widened(row);
+    for p in permissions.iter_mut().filter(|p| widened.contains(&p.key)) {
+        p.new = Some(true);
+    }
     let data = DataInfo {
         bytes: m.storage.used(&row.id.0).unwrap_or(0) as f64,
         secrets: u32::try_from(m.secrets.count(&row.id.0).unwrap_or(0)).unwrap_or(u32::MAX),
@@ -1015,7 +1045,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         tag_moved: row.tag_moved.clone().map(|commit| TagMoved { commit }),
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         hosts,
-        permissions: crate::plugins::words::permissions(manifest),
+        permissions,
         update_types: Some(m.brought(&row.id, manifest)).filter(|kinds| !kinds.is_empty()),
         grants,
         settings_view: match manifest.scope {

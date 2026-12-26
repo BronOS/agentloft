@@ -405,6 +405,7 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
           v={views.get(view)}
           placement={view}
           closable={false}
+          icons
           extra={
             <>
               {pin ? <Pin side={pin} /> : null}

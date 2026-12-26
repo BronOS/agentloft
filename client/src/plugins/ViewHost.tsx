@@ -55,6 +55,7 @@ export function ViewHeader({
   placement,
   closable,
   extra,
+  icons = false,
   titleId,
   onClose,
 }: {
@@ -63,6 +64,8 @@ export function ViewHeader({
   closable: boolean
   /** What the host adds before ✕ (an overlay's key hint and toolbar). */
   extra?: ReactNode
+  /** In a panel: the plugin's buttons that have an icon are that icon alone. */
+  icons?: boolean
   titleId?: string | undefined
   /** Told before the close goes out. */
   onClose?: () => void
@@ -78,9 +81,10 @@ export function ViewHeader({
     <>
     {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
     <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
-      <span className="by" title={`A view from the plugin ${name}`}>
+      <span className="by" data-alone={name === title || undefined} title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
-        <span className="nm">{name}</span>
+        {/* A view named as its plugin says it once. */}
+        {name === title ? null : <span className="nm">{name}</span>}
       </span>
       <span className="t" id={titleId}>
         {title}
@@ -97,7 +101,7 @@ export function ViewHeader({
       {v?.meta ? <span className="meta">{v.meta}</span> : null}
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
-      {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
+      {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} icons={icons} />}
       {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} own={isOwn(v.plugin)} /> : null}
       {extra}
       {closable && !guest ? (

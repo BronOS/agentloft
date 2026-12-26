@@ -884,7 +884,9 @@ fn only_a_plugin_on_from_the_start_is_updated_without_asking() {
     bundled_folder(root.path(), "agentloft.editor", &manifest("agentloft.editor", json!({})));
     bundled_folder(root.path(), "agentloft.claude", &adapter("agentloft.claude", "claude"));
     let p = w.reopen_with_roots(&[root.path()]);
+    assert_eq!(p.take_fresh(), [id("agentloft.editor")]);
     let editor = p.row(&id("agentloft.editor")).expect("installed with nothing asked");
+    assert!(p.widened(&editor).is_empty());
     assert_eq!(editor.on, [w.project("p1"), w.project("p2")].into_iter().collect());
     assert!(p.row(&id("agentloft.claude")).is_none(), "another bundled plugin waits");
     p.install(p.bundled_install(&id("agentloft.claude")).unwrap()).unwrap();
@@ -896,7 +898,16 @@ fn only_a_plugin_on_from_the_start_is_updated_without_asking() {
     claude["capabilities"] = wider["capabilities"].clone();
     bundled_folder(root.path(), "agentloft.claude", &claude);
     let p = w.reopen_with_roots(&[root.path()]);
+    assert!(p.take_fresh().is_empty(), "an update places no panel");
     let editor = p.row(&id("agentloft.editor")).unwrap();
+    assert_eq!(p.widened(&editor).len(), 1, "its page says what the update lets it do");
+    assert_eq!(
+        super::super::words::permissions(&editor.manifest.clone().unwrap().0)
+            .iter()
+            .filter(|x| p.widened(&editor).contains(&x.key))
+            .count(),
+        1
+    );
     assert!(editor.manifest.unwrap().0.capabilities.net.len() == 1);
     assert_eq!(editor.on, [w.project("p1")].into(), "off where it was turned off");
     assert!(!editor.off_for_new);

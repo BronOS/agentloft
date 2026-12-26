@@ -466,6 +466,8 @@ pub enum Effect {
         project: ProjectId,
         path: String,
     },
+    /// Settings › Files: what opens which file.
+    ShowFileTypes {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

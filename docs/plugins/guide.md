@@ -121,10 +121,11 @@ outside them, links included. For a tree of the project's files there is more:
 const rows = await ctx.files.list('src', { ignored: true }) // each entry says whether git ignores it
 const { files, more } = await ctx.files.search('retry web', { signal }) // 200 at most, the best first
 await ctx.files.makeFolder('src/new')
-// These three need "files.open" in capabilities.protocol:
+// These need "files.open" in capabilities.protocol:
 await ctx.files.open('src/retry.ts', { line: 12 })
 await ctx.files.openWith('src/retry.ts')
 await ctx.files.reveal('src')
+await ctx.files.showTypes()
 ```
 
 - **`ignored`** follows the ignore files inside your folder. agentloft reads them itself and never runs `git`, so a file
@@ -138,6 +139,7 @@ await ctx.files.reveal('src')
   You are told that the window was asked, not what came of it.
 - **`reveal`** works in the desktop app on the daemon's own computer. Your page's `view.reveal` is what to call it there
   ("Reveal in Finder"), and `undefined` where it cannot be done: show no button then.
+- **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
   you get `false` when they say no. That can take minutes: `post` the message from the page rather than `request` it.
   It is refused with `noTrash` where the disk has no Trash. Nothing is ever deleted instead (`remove` deletes, without a

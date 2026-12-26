@@ -717,7 +717,7 @@ export type FramePressParams = { terminal: TerminalId, button: string, };
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear";
 
 export type Button = { 
 /**
@@ -2296,7 +2296,7 @@ export type TrashAskEndedData = { ask: number, };
 
 export type TrashAnswerParams = { ask: number, trash: boolean, };
 
-export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, };
+export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", };
 
 export type RevealTarget = { "terminal": TerminalId } | { "placement": PlacementId };
 
@@ -3060,6 +3060,8 @@ export type HostFilesShowParams = { project?: ProjectId,
  */
 path: string, client: number, };
 
+export type HostFilesShowTypesParams = { client: number, };
+
 export type HostFilesOpenParams = { 
 /**
  * From 1.
@@ -3569,6 +3571,8 @@ export type Methods = {
   "host.files.openWith": { params: HostFilesShowParams; result: Empty };
   /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. Requires `host.files.open`. */
   "host.files.reveal": { params: HostFilesShowParams; result: Empty };
+  /** Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. Requires `host.files.open`. */
+  "host.files.showTypes": { params: HostFilesShowTypesParams; result: Empty };
   /** Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). Requires `files.outside`. */
   "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
   /** GET a public address through the daemon (16 MiB, 30 s). Requires `net.public`. */

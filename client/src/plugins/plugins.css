@@ -69,6 +69,7 @@ dialog.ovl .ob-body > .vplace { flex: 1; }
 .vh .by svg.al-i, .vh .by::after { flex: none; }
 .vh .by svg.al-i { width: 13px; height: 13px; }
 .vh .by::after { content: ''; width: 1px; height: 12px; margin-left: 3px; background: var(--al-border-strong); }
+.vh .by[data-alone]::after { content: none; }
 .vh .t { color: var(--al-fg); }
 .vh .al-badge, .tab .al-badge { height: 16px; min-width: 16px; font-size: 10px; }
 .vh .dirty { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--al-fg-muted); }

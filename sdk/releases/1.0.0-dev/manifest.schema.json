@@ -459,7 +459,7 @@
       "additionalProperties": false
     },
     "CoreIcon": {
-      "description": "The icons a frame's button may show: the core set only, never one an opener supplies.",
+      "description": "The icons a frame's button, a view or an action may show: the core set only, never one an opener supplies.",
       "type": "string",
       "enum": [
         "check",
@@ -470,7 +470,13 @@
         "search",
         "trash",
         "info",
-        "bubble"
+        "bubble",
+        "files",
+        "filePlus",
+        "folderPlus",
+        "eye",
+        "list",
+        "gear"
       ]
     },
     "Field": {

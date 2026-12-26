@@ -1404,6 +1404,7 @@ mod tests {
             ("host.files.open", json!({"project": "p1", "path": "x", "client": 1})),
             ("host.files.openWith", json!({"project": "p1", "path": "x", "client": 1})),
             ("host.files.reveal", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.showTypes", json!({"client": 1})),
             (
                 "host.oauth.authorize",
                 agentloft_protocol::plugin::examples::example_params("host.oauth.authorize").unwrap(),

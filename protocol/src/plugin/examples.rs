@@ -100,6 +100,7 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.files.makeFolder" => json!({"root": root, "path": "x"}),
         "host.files.trash" => json!({"root": root, "path": "x", "client": 1}),
         "host.files.open" | "host.files.openWith" | "host.files.reveal" => json!({"path": "x", "client": 1}),
+        "host.files.showTypes" => json!({"client": 1}),
         "host.files.write" => json!({"root": root, "path": "x", "bytes": ""}),
         "host.files.rename" => json!({"root": root, "from": "x", "to": "y"}),
         "host.files.readOutside" => json!({"path": "/x"}),

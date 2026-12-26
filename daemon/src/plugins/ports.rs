@@ -476,6 +476,9 @@ pub trait Views: Send + Sync {
     /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
     /// still there.
     fn project_removed(&self, _project: &ProjectId) {}
+    /// Puts each of the plugin's views that has a panel in it, last on its strip, in a project the plugin just came on in.
+    /// One that is there already stays where it is.
+    fn place_panels(&self, _plugin: &PluginId, _project: &ProjectId) {}
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).

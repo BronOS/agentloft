@@ -20,8 +20,8 @@ export function noticeHere(d: NoticeShowData, project: string | null): boolean {
   return d.project === undefined || d.project === project
 }
 
-/** An effect on a file of a project. */
-type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' }>
+/** An effect on a file of a project, or on what opens which file. */
+type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' | 'showFileTypes' }>
 
 /** What a plugin asks to do without a click: an effect on the system, showing one of this window's places, or a file. */
 type Asked = EffectAct | { kind: 'show'; what: string } | FileEffect
@@ -72,7 +72,8 @@ export class PluginNotices {
   }
 }
 
-/** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys), and names it for
+/** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys, as a plugin's
+ * own view always is), and names it for
  * the ask; null when it is not this window's to show. */
 export interface Reveal {
   name(target: RevealTarget): string | null
@@ -107,13 +108,16 @@ export async function runEffect(
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
   const what = reveal.name(target)
   if (what === null) return
-  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus')
+  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target)
 }
 
-const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file' } as const
+const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', showFileTypes: 'gear' } as const
 
 function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode; yes: string } {
   if (act.kind === 'show') return { title: `${plugin} wants to show ${act.what}`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
+  if (act.kind === 'showFileTypes') {
+    return { title: `${plugin} wants to show Settings › Files`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
+  }
   if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile') {
     return {
       title: act.kind === 'revealFile' ? `${plugin} wants to show a file’s place` : `${plugin} wants to open a file`,

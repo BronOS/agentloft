@@ -163,12 +163,18 @@ pub struct Plugins {
     roots: Vec<PathBuf>,
     /// The bundled plugins found there at start, approved or not.
     bundled: Vec<BundledPlugin>,
+    /// Those this start installed ([`Plugins::take_fresh`]).
+    fresh: Mutex<Vec<PluginId>>,
 }
 
 /// The bundled plugins that come approved with agentloft itself and are on in every project, present and new, until the
 /// person turns them off (ADR 0059). Here in the code, never in a manifest; every other bundled plugin waits to be
 /// approved.
-pub const FROM_THE_START: &[&str] = &["agentloft.editor"];
+pub const FROM_THE_START: &[&str] = &["agentloft.editor", "agentloft.files"];
+
+/// In the store's `meta`, followed by the plugin's id: what the last update of agentloft let one of
+/// [`FROM_THE_START`] do that it could not before, as the permissions' keys.
+const WIDENED: &str = "widened:";
 
 /// A plugin shipped with agentloft, found in a bundled root: its manifest is read as a bundled one.
 #[derive(Debug, Clone)]
@@ -323,6 +329,7 @@ impl Plugins {
             dirs,
             roots,
             bundled,
+            fresh: Mutex::new(Vec::new()),
         });
         let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
         for id in ids {
@@ -349,7 +356,10 @@ impl Plugins {
         let shipped = self.bundled.iter().filter(|b| FROM_THE_START.contains(&b.id.0.as_str()));
         for b in shipped {
             let done = match self.row(&b.id).filter(|r| r.state != RowState::Removed) {
-                None => self.bundled_install(&b.id).and_then(|i| self.install(i)).map(drop),
+                None => self
+                    .bundled_install(&b.id)
+                    .and_then(|i| self.install(i))
+                    .map(|_| self.fresh.lock().expect("fresh").push(b.id.clone())),
                 Some(mut row)
                     if matches!(row.source, PluginSource::Bundled { .. })
                         && row.state != RowState::Revoked
@@ -360,7 +370,9 @@ impl Plugins {
                     row.version = b.manifest.version.clone();
                     row.state = RowState::Ok;
                     row.approved_at = Some(self.clock.now().0);
-                    self.put_update(row, was.as_ref().map(|(m, _)| &**m))
+                    let wider = was.as_ref().map(|(m, _)| super::words::widening(m, &b.manifest)).unwrap_or_default();
+                    let keys: Vec<String> = wider.into_iter().map(|p| p.key).collect();
+                    self.put_update(row, was.as_ref().map(|(m, _)| &**m)).and_then(|()| self.keep_widened(&b.id, &keys))
                 }
                 Some(_) => Ok(()),
             };
@@ -368,6 +380,39 @@ impl Plugins {
                 eprintln!("agentloft-daemon: bundled {}: {}; not turned on", b.id.0, e.message);
             }
         }
+    }
+
+    /// The plugins this start installed, once: their panels are not placed yet.
+    pub fn take_fresh(&self) -> Vec<PluginId> {
+        std::mem::take(&mut *self.fresh.lock().expect("fresh"))
+    }
+
+    fn keep_widened(&self, id: &PluginId, keys: &[String]) -> Result<(), WireError> {
+        let (at, value) = (format!("{WIDENED}{}", id.0), serde_json::to_string(keys).unwrap_or_default());
+        self.store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+                    [at, value],
+                )?;
+                Ok(())
+            })
+            .map_err(failed)
+    }
+
+    /// What its last update let a plugin that is on from the start do besides, as its permissions' keys: nobody was
+    /// asked, so its page says so. Empty for every other plugin.
+    pub fn widened(&self, row: &PluginRow) -> Vec<String> {
+        if self.on_in_new_projects(row).is_none() {
+            return Vec::new();
+        }
+        let at = format!("{WIDENED}{}", row.id.0);
+        let kept = self.store.read(|c| {
+            c.prepare("SELECT value FROM meta WHERE key = ?1")?
+                .query_map([at], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+        });
+        kept.ok().and_then(|v| serde_json::from_str(v.first()?).ok()).unwrap_or_default()
     }
 
     /// Whether a project added later gets this plugin; `None` for one that is not on from the start.

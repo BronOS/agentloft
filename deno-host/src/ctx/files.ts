@@ -1,5 +1,6 @@
 import type { Registration } from "../../../sdk/src/plugin/base.ts";
 import type {
+  ClientOptions,
   FileChange,
   FileEntry,
   FileEvent,
@@ -65,7 +66,7 @@ function cap(max: number | undefined, limit: number): number {
 }
 
 /** The window of the person's act: the one named, or the cause's. */
-function windowOf(host: Host, options: ShowFileOptions | undefined): number {
+function windowOf(host: Host, options: ClientOptions | undefined): number {
   const client = options?.client ?? host.rpc.current()?.client;
   if (client === undefined) throw bad("no window to do it in: pass client, or call it from the handler of a click");
   return client;
@@ -252,6 +253,9 @@ export function files(host: Host): Files {
     },
     async reveal(p: string, options?: ShowFileOptions): Promise<void> {
       await host.call("host.files.reveal", show(p, options), options);
+    },
+    async showTypes(options?: ClientOptions): Promise<void> {
+      await host.call("host.files.showTypes", { client: windowOf(host, options) }, options);
     },
     async readOutside(p: string, options?: ReadOutsideOptions): Promise<FileRead> {
       const max = cap(options?.maxBytes, MAX_OUTSIDE);

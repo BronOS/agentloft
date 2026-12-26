@@ -452,6 +452,7 @@ describe('ctx', () => {
       await ctx.files.open('src/a.md', { line: 3, keep: true, place: 'overlay' })
       await ctx.files.openWith('src/a.md')
       await ctx.files.reveal('src')
+      await ctx.files.showTypes()
       assert.equal(await ctx.files.trash('src', { timeoutMs: 5 * 60_000 }), false)
     })
     await rpc.invoke('action', { action: 'go', target: { project: 'p1' } }, OWNER).reply
@@ -459,6 +460,7 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.files.open')[0]!.params, { ...here, path: 'src/a.md', line: 3, keep: true, place: 'overlay' })
     assert.deepEqual(rpc.of('host.files.openWith')[0]!.params, { ...here, path: 'src/a.md' })
     assert.deepEqual(rpc.of('host.files.reveal')[0]!.params, { ...here, path: 'src' })
+    assert.deepEqual(rpc.of('host.files.showTypes')[0]!.params, { client: 7 })
     const root = { kind: 'project', project: 'p1' }
     assert.deepEqual(rpc.of('host.files.trash')[0]!.params, { root, path: 'src', client: 7 })
     assert.equal(rpc.of('host.files.trash')[0]!.timeoutMs, 300_000)

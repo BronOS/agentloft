@@ -851,6 +851,16 @@ method!(HostFilesOpenWith, "host.files.openWith", "Ask the person what opens a f
     project_target(&p.project)
 });
 
+/// One window: the one of the owner's click behind the call.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesShowTypesParams {
+    pub client: u32,
+}
+
+method!(HostFilesShowTypes, "host.files.showTypes", "Show Settings › Files in one window, after a click there: what opens which file is the person's to choose.", HostFilesOpen, HostFilesShowTypesParams => Empty, |_p| {
+    Target::None
+});
+
 method!(HostFilesReveal, "host.files.reveal", "Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here.", HostFilesOpen, HostFilesShowParams => Empty, |p| {
     project_target(&p.project)
 });

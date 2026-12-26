@@ -211,6 +211,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.files.open` | `host.files.open` | Open a file by the person's rules, in one window: one file for one click there. |
 | `host.files.openWith` | `host.files.open` | Ask the person what opens a file, in one window, after a click there. |
 | `host.files.reveal` | `host.files.open` | Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. |
+| `host.files.showTypes` | `host.files.open` | Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. |
 | `host.files.readOutside` | `files.outside` | Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). |
 | `host.net.fetchPublic` | `net.public` | GET a public address through the daemon (16 MiB, 30 s). |
 | `host.oauth.authorize` | `oauth.signIn` | Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. |

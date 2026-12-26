@@ -122,12 +122,14 @@ describe('a backend’s effects in this client', () => {
     const reveal: Reveal = { name: (t) => ('terminal' in t ? 'server' : 'Review'), show: (t, keys) => void shown.push(`${JSON.stringify(t)} ${keys}`) }
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { terminal: 7 } }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'focus', placement: 6 }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
-    expect(shown).toEqual(['{"terminal":7} false', '{"placement":6} true'])
+    // Its own view, shown again: the page it asks the keys for gets them.
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 6 } }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+    expect(shown).toEqual(['{"terminal":7} false', '{"placement":6} true', '{"placement":6} true'])
   })
 
   it('a file opens at once after a click, and only once the person says so without one', async () => {
     const did: string[] = []
-    const files: FileEffects = async (fx, by) => void did.push(`${by} ${fx.kind} ${fx.path}`)
+    const files: FileEffects = async (fx, by) => void did.push(`${by} ${fx.kind} ${'path' in fx ? fx.path : ''}`)
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
     const open = { kind: 'openFile', project: 'p1', path: 'src/a\u202E.md', keep: false } as const

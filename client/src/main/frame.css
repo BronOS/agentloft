@@ -49,6 +49,9 @@
 .psec > .ch h2 { flex: 0 1 auto; min-width: 3ch; margin: 0; font-size: var(--al-text-m); font-weight: 650; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psec .pin[aria-pressed='true'] { color: var(--al-accent); }
 .psec > .fh { height: 34px; padding-right: 6px; }
+.psec > .fh.vh:has(> .by[data-alone]) { padding-left: 12px; gap: 2px; background: none; }
+.psec > .fh.vh > .by[data-alone] { display: none; }
+.psec > .fh.vh > .by[data-alone] + .t { font-size: var(--al-text-m); font-weight: 650; }
 .psec > .pb { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--al-term-bg); }
 .psec > .pb > .cb { flex: 1; }
 .psec .vplace { border-radius: 0 0 calc(var(--al-radius-l) - 1px) calc(var(--al-radius-l) - 1px); }

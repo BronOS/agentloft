@@ -969,7 +969,7 @@ export interface Files {
      * and without a click the window asks them. It resolves when the window has been told; what came of it is the person's.
      * Your own view gets a file only when your right to the project's files covers it, and a command of the person's or the
      * system's app starts only with the right `terminals.open`; else the next opener takes it. Needs `files.open`, as do
-     * `openWith` and `reveal`.
+     * `openWith`, `reveal` and `showTypes`.
      */
     open(path: string, options?: OpenFileOptions): Promise<void>;
     /** Shows agentloft's "Open with…" for a file of the project. */
@@ -979,6 +979,8 @@ export interface Files {
      * desktop app on the daemon's own computer: a page knows by `view.reveal`.
      */
     reveal(path: string, options?: ShowFileOptions): Promise<void>;
+    /** Shows Settings › Files, where the person chooses what opens which file. Only in answer to their click. */
+    showTypes(options?: ClientOptions): Promise<void>;
     /** Reads a file outside the grants under core's one rule for that, read-only, 16 MiB. Needs `files.outside`. */
     readOutside(path: string, options?: ReadOutsideOptions): Promise<FileRead>;
 }

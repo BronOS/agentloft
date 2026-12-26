@@ -121,7 +121,7 @@ export interface ActionDeps {
   /** A room shown or moved here: shown where it is, with the keys. */
   openedRoom(room: number): void
   /** The same for a file. */
-  openedFile(file: number): void
+  openedFile(file: number, keys?: boolean): void
   /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
   closed(terminal: number, next: number | null): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
@@ -442,7 +442,8 @@ export function createActions(d: ActionDeps): Actions {
       if (it.kind === 'terminal') return d.openedCommand(it.terminal)
       // The daemon answers it only to the app's own window here.
       if (it.kind === 'system') return openInSystem?.(at.project, it.path)
-      if (d.project()?.id === at.project) return d.openedFile(it.file.id)
+      // A plugin's page that only previews keeps the keys: the person goes on from file to file there.
+      if (d.project()?.id === at.project) return d.openedFile(it.file.id, at.by === undefined || at.keep !== false)
       const { name } = parts(it.file.path)
       d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === at.project)?.name ?? 'its project'}`)
     },

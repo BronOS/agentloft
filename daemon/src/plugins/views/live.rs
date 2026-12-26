@@ -829,6 +829,30 @@ impl Views for Live {
         self.close_plugin(plugin, &BTreeSet::new(), true);
     }
 
+    fn place_panels(&self, plugin: &PluginId, project: &ProjectId) {
+        let Some(record) = self.records.plugin(plugin) else { return };
+        for decl in record.manifest.contributes.views.iter().filter(|d| d.zone.is_some()) {
+            let new = NewPlacement {
+                project: project.clone(),
+                plugin: plugin.clone(),
+                view: decl.id.clone(),
+                key: Some(decl.id.clone()),
+                params: None,
+                title: None,
+                hosts: decl.hosts.clone(),
+                spot: Spot::Zone(decl.zone.unwrap_or(DEFAULT_ZONE)),
+                overlay: None,
+                send_to: None,
+            };
+            match self.placements.open_placement(new) {
+                Ok(Opened::New(id)) => self.changed(id),
+                Ok(Opened::Existing(_)) => {}
+                // A full panel: the plugin's own command opens it later.
+                Err(e) => eprintln!("agentloft-daemon: {} has no panel in {}: {e:?}", plugin.0, project.0),
+            }
+        }
+    }
+
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
         let record = self.records.plugin(&by.plugin).ok_or_else(|| refused("no such plugin"))?;
         let decl = record

@@ -205,7 +205,9 @@ export function PluginPage({
             <p>
               {p.newProjects === undefined
                 ? `What you approved for ${p.version}, on ${new Date(p.approvedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. An update that asks for more asks again.`
-                : 'It comes approved with agentloft, and an update of agentloft does not ask. This is what it may do.'}
+                : `It comes approved with agentloft, and an update of agentloft does not ask. ${
+                    p.permissions.some((x) => x.new) ? 'The last update lets it do what is marked New.' : 'This is what it may do.'
+                  }`}
             </p>
           </div>
         </div>

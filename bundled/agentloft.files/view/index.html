@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Files</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="files.css" />
+    <!-- Fetched together, not one after the other. -->
+    <link rel="modulepreload" href="/sdk/1/view.js" />
+    <link rel="modulepreload" href="model.js" />
+    <link rel="modulepreload" href="icons.js" />
+    <link rel="modulepreload" href="menu.js" />
+    <script type="module" src="files.js"></script>
+  </head>
+  <body>
+    <div class="filter">
+      <input id="filter" type="search" placeholder="Filter by path" aria-label="Filter files by path" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </div>
+    <ul id="tree" class="tree" role="tree" aria-label="Files"></ul>
+    <div id="nothing" class="al-empty" hidden><b></b><button type="button" class="al-small"></button></div>
+    <p id="count" class="al-sr" role="status"></p>
+    <div class="say"><span id="say" role="status"></span></div>
+  </body>
+</html>

@@ -1,0 +1,1 @@
+{ "imports": { "agentloft:plugin": "../../../sdk/src/plugin/index.ts" } }

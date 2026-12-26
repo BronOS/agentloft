@@ -13,7 +13,7 @@ use agentloft_protocol::{
     HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
     HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult, HostFilesRemove, HostFilesRename,
     HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams, HostFilesSearchResult,
-    HostFilesShowParams, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
+    HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
     HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId, RevisionResult, StreamId,
     SubId, SubResult, TrashAnswer, TrashAskData, WireError, reason,
 };
@@ -92,6 +92,12 @@ pub fn register(r: &mut Router<State>) {
         show(s, caller, p, |project, path| Effect::OpenFileWith { project, path })
     });
     r.add::<HostFilesReveal>(|s, caller, p| show(s, caller, p, |project, path| Effect::RevealFile { project, path }));
+    r.add::<HostFilesShowTypes>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
+        s.plugins.effects.send(ConnectionId(client), Effect::ShowFileTypes {}, &key.plugin).map_err(HandlerError)?;
+        Ok(Empty {})
+    });
     r.add_later::<HostFilesReadOutside>(Limit::DEFAULT, |s, call, p| {
         let until = call.deadline;
         later(s, call, read_outside(p, until))

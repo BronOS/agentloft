@@ -626,6 +626,13 @@ async fn a_click_opens_one_file() {
     w.clock.0.lock().unwrap().0 += 60_000;
     let with = w.r.call_for("host.files.openWith", json!({"path": "a", "client": 1}), CAUSE).await;
     assert!(with.is_ok());
+    // Where the person chooses what opens which file: no file, the same click.
+    w.r.call_for("host.files.showTypes", json!({"client": 1}), CAUSE).await.unwrap();
+    assert_eq!(w.heard("client.effect").last().unwrap()["click"], false);
+    w.click();
+    w.r.call_for("host.files.showTypes", json!({"client": 1}), CAUSE).await.unwrap();
+    let last = w.heard("client.effect").last().cloned().unwrap();
+    assert_eq!((&last["effect"], &last["click"]), (&json!({"kind": "showFileTypes"}), &json!(true)));
 }
 
 #[tokio::test]

@@ -40,6 +40,8 @@ export const ICONS = {
   group: 'M7 7h12v12H7zM4 4h12v0',
   stack: 'M8 8h12v12H8zM4 16V4h12',
   ungroup: 'M4 5h9v14H4zM13 12h8M18 9l3 3-3 3',
+  filePlus: 'M12 20H7V4h7l4 4v4M14 4v4h4M17 15v6M14 18h6',
+  folderPlus: 'M12 19H6a2 2 0 01-2-2V7a2 2 0 012-2h3l2 2h7a2 2 0 012 2v3M18 14v6M15 17h6',
   files: 'M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z',
   bubble: 'M5 5h14v10H10l-4 4v-4H5z',
   room: 'M4 6h16v10H8l-4 4zM8 10h8M8 13h5',
