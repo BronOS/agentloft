@@ -2,7 +2,7 @@
 // the bytes, once. The answer breaks off, or is empty, when the file changed on the way or the token came too late: then
 // it is asked for anew, a few times and no more.
 
-import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import type { Call } from '../main/actions.ts'
 
@@ -14,7 +14,7 @@ export type FileRead =
   | { kind: 'gone' }
   /** It changed each time it was read. */
   | { kind: 'restless' }
-  /** The pane shows another file by now, or nobody waits for this one any more. */
+  /** Nothing to say: the pane shows another file, nobody waits any more, or the connection dropped (read on the next). */
   | { kind: 'stale' }
   | { kind: 'failed'; error: unknown }
 
@@ -59,7 +59,7 @@ export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: Rea
       // no part of what is shown.
       if (got) return { kind: 'text', text: new TextDecoder(is.text?.utf8 === false ? 'windows-1252' : 'utf-8').decode(got), is }
     } catch (error) {
-      if (signal.aborted) return { kind: 'stale' }
+      if (signal.aborted || error instanceof ConnectionClosed) return { kind: 'stale' }
       const why = reasonOf(error)
       if (why === 'changed') return { kind: 'stale' }
       if (why === 'notFound' || why === 'notDir') return { kind: 'gone' }
@@ -67,6 +67,7 @@ export async function readFile(file: Pick<FileInfo, 'id' | 'generation'>, d: Rea
         try {
           return { kind: 'other', is: await d.call('files.read', at) }
         } catch (e) {
+          if (e instanceof ConnectionClosed) return { kind: 'stale' }
           // Gone or changed between the two: the next try says which.
           if (wait === undefined) return { kind: 'failed', error: e }
         }

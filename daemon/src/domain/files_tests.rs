@@ -271,7 +271,8 @@ fn files_survive_a_restart() {
     let before = w.layout();
 
     let w = w.restart();
-    assert_eq!(w.d.files_of(&w.p), [tab, over, look.clone()]);
+    // The count of an agent's opens is not stored.
+    assert_eq!(w.d.files_of(&w.p), [FileInfo { agent_opens: 0, ..tab }, over, look.clone()]);
     assert_eq!(w.layout(), before);
     let next = w.look("e.rs");
     assert_eq!((next.id, next.generation), (look.id, look.generation + 1), "still the one preview");
@@ -382,4 +383,18 @@ fn a_layout_target_with_a_file_resolves_in_its_project_only() {
     assert!(w.d.resolve(&at(&other, file)).is_none());
     assert!(w.d.resolve(&at(&w.p, FileId(99))).is_none());
     assert!(w.d.grant(&Identity::LocalShell).is_some());
+}
+
+/// Each open by an agent counts, also of a file the person opened and at the line it already has: a window marks it new
+/// by this count. The person's own opens do not.
+#[test]
+fn an_agent_s_opens_are_counted() {
+    let w = world();
+    let mine = w.look("a.rs");
+    let agent = |line| w.d.open_file(NewFile { opened_by: Some(TerminalId(3)), line, ..w.ask("a.rs") }).unwrap();
+    assert_eq!(mine.agent_opens, 0);
+    assert_eq!(w.d.open_file(NewFile { line: Some(2), ..w.ask("a.rs") }).unwrap().agent_opens, 0);
+    assert_eq!((agent(Some(5)).agent_opens, agent(Some(5)).agent_opens), (1, 2));
+    assert_eq!(w.file(mine.id).opened_by, None, "the person opened it first");
+    assert_eq!(w.look("a.rs").agent_opens, 2);
 }

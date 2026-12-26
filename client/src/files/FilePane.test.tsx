@@ -1,12 +1,13 @@
-import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
+import { focus } from '../terminal/focus.ts'
 import type { Held } from './FileBar.tsx'
-import { FilePane } from './FilePane.tsx'
+import { FilePane, focusFile } from './FilePane.tsx'
 
 afterEach(() => {
   cleanup()
@@ -21,8 +22,8 @@ const nothing = () => {}
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 5))))
 
 /** A pane with its file; each token stands for the text it names. */
-async function pane(o: { file?: FileInfo; held?: Held; guest?: boolean; answer(p: { generation: number; form?: string }): unknown }) {
-  vi.stubGlobal('fetch', async (url: string) => new Response(decodeURIComponent(url.slice(3))))
+async function pane(o: { file?: FileInfo; held?: Held; guest?: boolean; answer(p: { generation: number; form?: string }): unknown; bytes?: (token: string) => string }) {
+  vi.stubGlobal('fetch', async (url: string) => new Response((o.bytes ?? decodeURIComponent)(url.slice(3))))
   const did: unknown[] = []
   let show: (f: FileInfo) => void = nothing
   function Host() {
@@ -101,6 +102,71 @@ describe('a file’s pane', () => {
     await r.settle()
     expect(r.container.querySelector('pre')!.textContent).toBe('after')
   })
+
+  it('a read the connection dropped under says nothing: what is on show stays', async () => {
+    let drop: (e: unknown) => void = nothing
+    let drops = false
+    const r = await pane({ answer: () => (drops ? new Promise((_, no) => (drop = no)) : textOf('before')) })
+    drops = true
+    act(() => r.setClient(null))
+    act(() => r.setClient('new'))
+    // As the client does: the pending calls fail before anybody is told that the connection is gone.
+    await act(async () => drop(new ConnectionClosed()))
+    await r.settle()
+    expect(r.container.querySelector('pre')!.textContent).toBe('before')
+  })
+
+  it('keys given to a file, or put into it, are no terminal’s', async () => {
+    const r = await pane({ answer: () => textOf('a') })
+    focus.take(7)
+    focusFile(3)
+    expect(focus.terminal).toBeNull()
+    focus.take(7)
+    act(() => r.container.querySelector<HTMLElement>('.fbody')!.focus())
+    expect(focus.terminal).toBeNull()
+  })
+
+  it('looking again is seen, and the keys stay in the pane', async () => {
+    let answers: (() => void) | null = null
+    let held = false
+    const r = await pane({
+      answer: () => {
+        if (!held) throw refused('notFound')
+        return new Promise((_, no) => (answers = () => no(refused('notFound'))))
+      },
+    })
+    held = true
+    const again = screen.getByRole('button', { name: 'Look again' })
+    again.focus()
+    fireEvent.click(again)
+    expect(screen.getByText('Opening the file…')).toBeTruthy()
+    expect(document.activeElement).toBe(r.container.querySelector('.fbody'))
+    await act(async () => answers!())
+    await r.settle()
+    expect(screen.getByText('This file is gone')).toBeTruthy()
+  })
+
+  it('the line it was opened at is told in words too', async () => {
+    const r = await pane({ file: { ...FILE, line: 2 }, answer: () => textOf('one\ntwo') })
+    const body = r.container.querySelector('.fbody')!
+    expect(document.getElementById(body.getAttribute('aria-describedby')!)!.textContent).toBe('Opened at line 2')
+  })
+
+  it('the window drawing itself again builds no text anew', async () => {
+    const r = await pane({ answer: () => textOf('one\ntwo') })
+    const join = vi.spyOn(Array.prototype, 'join')
+    r.show({ ...FILE })
+    expect(join.mock.contexts.filter((c) => (c as unknown[]).includes('one'))).toEqual([])
+    join.mockRestore()
+  })
+
+  it('more lines than can be reached are left out, and the bar says so', async () => {
+    const long = '\n'.repeat(1_000_010)
+    const r = await pane({ file: { ...FILE, line: 1_000_005 }, bytes: () => long, answer: () => textOf('', { size: long.length, bytes: { token: 'n', length: long.length, cut: false } } as Partial<FilesReadResult>) })
+    expect(r.container.querySelector('.said')!.textContent).toBe('Only the first 1,000,000 lines')
+    // Its line is one of those left out: no other is marked for it.
+    expect(r.container.querySelector('.at')).toBeNull()
+  }, 30_000)
 
   it('in an overlay its bar moves it to a tab and closes it; a file shown in part says so', async () => {
     const r = await pane({ held: 'over', answer: () => textOf('part', { size: 40 * 1024 * 1024, bytes: { token: 'part', length: 4, cut: true } } as Partial<FilesReadResult>) })

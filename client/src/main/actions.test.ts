@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { closesSent, createActions, downNotice, openOwn, refusalWords, type Call } from './actions.ts'
+import { focus } from '../terminal/focus.ts'
 
 const tab = (terminal: number): TabInfo => ({
   terminal,
@@ -357,5 +358,23 @@ describe('opening a project', () => {
     await openOwn({ project: 'p2', terminal: 7 }, 'p1', a.show('p2 t7'), a.bridge)
     await openOwn({ project: 'p1', terminal: 3 }, 'p1', a.show('p1 t3'), a.bridge)
     expect([a.opened, a.shown]).toEqual([[['p2', 7]], ['p1 t3']])
+  })
+})
+
+describe('closing a file', () => {
+  it('beside the shown terminal, with the keys in it, hands them back; one with the keys elsewhere leaves them', async () => {
+    const main: Layout['main'] = [{ kind: 'split', id: 'n2', axis: 'row', children: [{ kind: 'pane', terminal: 1 }, { kind: 'file', file: 5 }] }]
+    const m: Model = { ...model([]), files: { 5: { id: 5, project: 'p1', path: 'a.ts', opener: { kind: 'card' }, preview: false, generation: 1 } }, layouts: { p1: { rev: 4, layout: { ...layout, main } } } }
+    const actions = createActions({ call: (() => Promise.resolve({})) as Call, project: () => m.projects[0]!, model: () => m, shown: () => 1, notice: () => {} } as unknown as Parameters<typeof createActions>[0])
+    const close = async () => {
+      actions.closeFile(5)
+      await new Promise((done) => setTimeout(done))
+    }
+    focus.off()
+    await close()
+    expect(focus.terminal).toBe(1)
+    focus.take(3)
+    await close()
+    expect(focus.terminal).toBe(3)
   })
 })

@@ -3,14 +3,16 @@
 // A guest sees that a file is open, and nothing of it.
 
 import type { FileId, FileInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
+import { focus } from '../terminal/focus.ts'
 import { readFile, type FileRead } from './bytes.ts'
 import { FileBar, type Held } from './FileBar.tsx'
 import { FileCard, FileTrouble, GuestCard } from './FileCard.tsx'
 import { parts } from './names.ts'
 import { PlainText } from './PlainText.tsx'
+import { shownText, type ShownText } from './shownText.ts'
 import './files.css'
 
 /** The open file whose pane holds the keys now, if one does. */
@@ -21,6 +23,8 @@ export function fileWithKeys(): number | null {
 
 /** Gives a file the keys, as the person's act here: they scroll what it shows. */
 export function focusFile(file: FileId): void {
+  // No terminal has them now: one drawn anew, as when another window closes this file, must not take them.
+  focus.off()
   requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody`)?.focus({ preventScroll: true })))
 }
 
@@ -64,7 +68,12 @@ function useRead(f: FileInfo): { read: FileRead | null; live: boolean; again(): 
     return () => ended.abort()
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `tries` counts the person's "again"
   }, [session, live, id, generation, tries])
-  return { read: got?.generation === generation ? got.read : null, live: live !== null, again: () => setTries((n) => n + 1) }
+  // The person's "again" shows that it is being read, so the answer is seen and said even when it is the same one.
+  const again = () => {
+    setGot(null)
+    setTries((n) => n + 1)
+  }
+  return { read: got?.generation === generation ? got.read : null, live: live !== null, again }
 }
 
 const same = (a: FileRead, b: FileRead) => 'is' in a && 'is' in b && a.kind === b.kind && a.is.revision === b.is.revision
@@ -73,29 +82,38 @@ function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo 
   const { actions } = useWin()
   const { read, live, again } = useRead(f)
   const { name } = parts(f.path)
+  const box = useRef<HTMLDivElement>(null)
+  const atId = useId()
+  const shown = useMemo(() => (read?.kind === 'text' ? shownText(read.text) : null), [read])
+  const lookAgain = () => {
+    // The button goes with the notice; the pane keeps the keys.
+    box.current?.focus({ preventScroll: true })
+    again()
+  }
   const close = () => {
     onClose?.()
     actions.closeFile(f.id)
   }
   return (
-    <div className="file" data-file={f.id}>
-      <FileBar f={f} is={read && 'is' in read ? read.is : null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
+    // Keys that come into the file, by any way, are no terminal's.
+    <div className="file" data-file={f.id} onFocus={() => focus.off()}>
+      <FileBar f={f} is={read && 'is' in read ? read.is : null} cut={shown?.cut ?? null} held={held} titleId={titleId} extra={extra} onClose={onClose} />
       {/* The keys scroll it, so it takes them. */}
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/prefer-tag-over-role */}
-      <div className="fbody" role="group" tabIndex={0} aria-label={`${name}: content`} aria-busy={read === null}>
-        {read === null ? <output className="vload">{live ? 'Opening the file…' : 'Connecting to agentloft…'}</output> : <Content f={f} read={read} again={again} close={close} />}
+      <div className="fbody" ref={box} role="group" tabIndex={0} aria-label={`${name}: content`} aria-describedby={shown && f.line ? atId : undefined} aria-busy={read === null}>
+        {read === null ? <output className="vload">{live ? 'Opening the file…' : 'Connecting to agentloft…'}</output> : <Content f={f} read={read} shown={shown} atId={atId} again={lookAgain} close={close} />}
       </div>
     </div>
   )
 }
 
 /** What shows the file. No opener has a view yet, so core shows text itself, whichever opener the pane names. */
-function Content({ f, read, again, close }: { f: FileInfo; read: FileRead; again: () => void; close: () => void }): ReactNode {
+function Content({ f, read, shown, atId, again, close }: { f: FileInfo; read: FileRead; shown: ShownText | null; atId: string; again: () => void; close: () => void }): ReactNode {
   const { name } = parts(f.path)
   const closing = { label: 'Close it', ghost: true, onClick: close }
   switch (read.kind) {
     case 'text':
-      return <PlainText key={f.generation} text={read.text} line={f.line ?? null} />
+      return shown && <PlainText key={f.generation} shown={shown} line={f.line ?? null} atId={atId} />
     case 'other':
       return <FileCard name={name} size={read.is.size} />
     case 'gone':

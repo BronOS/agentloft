@@ -14,7 +14,7 @@
 // each connection. There `unauthenticated` is a late ticket, so it asks for another after the usual backoff and never
 // signs out, and a ticket it cannot get is a reconnect.
 
-import { Client, ClosedBeforeWelcome, ProtocolError, SNAPSHOT_TOPICS } from '@agentloft/sdk/client.ts'
+import { Client, ClosedBeforeWelcome, ConnectionClosed, ProtocolError, SNAPSHOT_TOPICS } from '@agentloft/sdk/client.ts'
 import {
   CLOSE_ACCESS_REMOVED,
   CLOSE_DAEMON_STOPPED,
@@ -120,7 +120,7 @@ export class Session {
 
   call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
     const client = this.#client
-    if (!client) return Promise.reject(new ProtocolError('failed', 'not connected to agentloft'))
+    if (!client) return Promise.reject(new ConnectionClosed('not connected to agentloft'))
     return client.call(method, params)
   }
 

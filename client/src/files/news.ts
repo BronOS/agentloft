@@ -1,6 +1,6 @@
-// The "new" mark on tabs: a file an agent opened, or went to another line of, while its tab was not on show in this window
-// (the panels have their own: panelStore.ts). The tab on show stays, and so do the keys. A mark goes once its tab was
-// shown; which ones there are is this window's own, and nothing of it is kept.
+// The "new" mark on tabs: a file an agent opened while its tab was not on show in this window (the panels have their own:
+// panelStore.ts). The tab on show stays, and so do the keys. A mark goes once its tab was shown. What a window has seen
+// of a project outlives the screen that draws it (another project, Settings); nothing of it is stored.
 
 import { filesOf, keyOf, leafKey, topOfFile } from '@agentloft/sdk/layout.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
@@ -8,17 +8,32 @@ import type { ClientView } from '@agentloft/sdk/view.ts'
 import { currentMember, leaves } from '../main/tabs.ts'
 import type { Files } from './names.ts'
 
-/** Where in each file an agent opened it is now. */
-export type Places = ReadonlyMap<number, string>
+/** How often an agent has opened each file it did. */
+export type Opens = ReadonlyMap<number, number>
 
 export const NO_NEWS: ReadonlySet<string> = new Set()
 
-export function placesOf(files: Files): Places {
-  return new Map([...files.values()].flatMap((f) => (f.openedBy == null ? [] : [[f.id, `${f.generation}/${f.line ?? ''}`] as const])))
+export const opensOf = (files: Files): Opens => new Map([...files.values()].flatMap((f) => (f.agentOpens ? [[f.id, f.agentOpens] as const] : [])))
+
+/** The files an agent opened since. A daemon that restarted counts from nothing: that is no news. */
+export const cameSince = (was: Opens, now: Opens): number[] => [...now].flatMap(([id, n]) => (was.get(id) === n ? [] : [id]))
+
+/** What a window has seen of one project's files, and which it marks. */
+export interface News {
+  opens: Opens
+  keys: ReadonlySet<string>
 }
 
-/** The files that came, or went to another place, since. */
-export const cameSince = (was: Places, now: Places): number[] => [...now].flatMap(([id, at]) => (was.get(id) === at ? [] : [id]))
+const kept = new WeakMap<object, Map<string, News>>()
+
+/** A window's news by project; `owner` is what lives as long as the window's page: its session. */
+export function newsOf(owner: object): Map<string, News> {
+  const had = kept.get(owner)
+  if (had) return had
+  const made = new Map<string, News>()
+  kept.set(owner, made)
+  return made
+}
 
 /** The panes of the tab row a window draws now, by key. */
 export function drawnIn(l: Layout, sel: Pick<ClientView, 'selected' | 'shown' | 'focused'>): Set<string> {

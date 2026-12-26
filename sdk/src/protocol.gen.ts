@@ -987,6 +987,11 @@ preview: boolean,
  */
 openedBy?: TerminalId, 
 /**
+ * Grows each time an agent opens it, also one the person has open: what a window marks as new. From 0 again after
+ * the daemon restarts.
+ */
+agentOpens?: number, 
+/**
  * Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
  */
 generation: number, };

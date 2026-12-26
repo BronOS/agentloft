@@ -12,7 +12,7 @@ import { leafKey, panes, topOf, topOfView, pagesOf, roomsOf, topOfPage, topOfRoo
 import { focusRoom } from '../rooms/RoomPane.tsx'
 import { focusFile } from '../files/FilePane.tsx'
 import { fileName } from '../files/names.ts'
-import { cameSince, drawnIn, nextNews, NO_NEWS, placesOf, type Places } from '../files/news.ts'
+import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
@@ -463,21 +463,25 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const files = useMemo(() => new Map(Object.values(model.files).flatMap((f) => (f.project === projectId ? [[f.id, f] as const] : []))), [model.files, projectId])
   // What an agent opened out of sight is marked, in the tab row and in the panels; what is on show stays, with the keys.
   const { selected, shown, focused } = useViewState(viewed.view)
-  const [marks, setMarks] = useState({ project: projectId, keys: NO_NEWS })
-  if (marks.project !== projectId) setMarks({ project: projectId, keys: NO_NEWS })
-  const places = useRef<{ project: string | null; at: Places }>({ project: null, at: new Map() })
+  const [marks, setMarks] = useState(() => ({ project: projectId, keys: (projectId && newsOf(session).get(projectId)?.keys) || NO_NEWS }))
+  /** `newsOf`'s, held in a ref: the marks are set from what was seen before. */
+  const seenNews = useRef<Map<string, News> | null>(null)
   useEffect(() => {
-    const was = places.current
-    const at = placesOf(files)
-    places.current = { project: projectId, at }
-    if (guest) return
-    const came = was.project === projectId ? cameSince(was.at, at) : []
+    if (guest || !projectId) return
+    const news = (seenNews.current ??= newsOf(session))
+    const had = news.get(projectId)
+    const mine = { opens: opensOf(files), keys: had?.keys ?? NO_NEWS }
+    news.set(projectId, mine)
+    // The first look at a project takes what is there as known.
+    const came = had ? cameSince(had.opens, mine.opens) : []
     for (const id of came) panelStore.current?.quiet(`f${id}`, { open: false, typing: typingIn })
+    const drawn = drawnIn(layout, { selected, shown, focused })
     setMarks((m) => {
-      const keys = nextNews(m.keys, came, files, layout, drawnIn(layout, { selected, shown, focused }))
-      return keys === m.keys ? m : { ...m, keys }
+      const keys = nextNews(m.project === projectId ? m.keys : mine.keys, came, files, layout, drawn)
+      mine.keys = keys
+      return m.project === projectId && m.keys === keys ? m : { project: projectId, keys }
     })
-  }, [files, guest, layout, projectId, selected, shown, focused])
+  }, [files, guest, layout, projectId, selected, shown, focused, session])
   const win: Win = {
     project,
     layout,
@@ -486,7 +490,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     pages,
     rooms,
     files,
-    news: marks.keys,
+    news: marks.project === projectId ? marks.keys : NO_NEWS,
     view: viewed.view,
     guest,
     panels,

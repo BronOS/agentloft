@@ -10,12 +10,13 @@ import { openerWords, parts, sizeWords } from './names.ts'
 /** How the pane is held. `over`: an overlay, whose header the bar is; `cell`: a pane of a split, with no tab of its own. */
 export type Held = 'tab' | 'cell' | 'over'
 
-export function FileBar({ f, is, held, titleId, extra, onClose }: { f: FileInfo; is: FilesReadResult | null; held: Held; titleId?: string | undefined; extra?: ReactNode; onClose?: (() => void) | undefined }): ReactNode {
+export function FileBar({ f, is, cut, held, titleId, extra, onClose }: { f: FileInfo; is: FilesReadResult | null; cut: string | null; held: Held; titleId?: string | undefined; extra?: ReactNode; onClose?: (() => void) | undefined }): ReactNode {
   const { model } = useApp()
   const { actions } = useWin()
   const { dir, name } = parts(f.path)
   const said = [
     ...(is?.bytes?.cut ? [`The first ${sizeWords(is.bytes.length)} of ${sizeWords(is.size)}`] : []),
+    ...(cut ? [cut] : []),
     ...(is?.text?.utf8 === false ? ['Not UTF-8: some letters may be wrong'] : []),
   ].join('. ')
   const by = openerWords(f, model.plugins)

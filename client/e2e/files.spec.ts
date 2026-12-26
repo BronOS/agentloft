@@ -105,6 +105,7 @@ test('a file shows its text and lines, at the line it was opened at, and closes 
   await expect(pane(page).locator('.where')).toHaveText('src/webhooks/retry.ts')
   await expect(pane(page).locator('pre')).toHaveText(RETRY, { useInnerText: false })
   await expect(pane(page).locator('.at')).toHaveAttribute('data-line', '7')
+  await expect(body(page, 'retry.ts')).toHaveAccessibleDescription('Opened at line 7')
   // The mark is on the line's own text.
   const [mark, text] = await Promise.all([pane(page).locator('.at').boundingBox(), pane(page).locator('pre').boundingBox()])
   expect(Math.round(mark!.y - text!.y)).toBe(6 * 19)
@@ -171,6 +172,63 @@ test('an agent’s file is marked new: the tab on show and the keys stay', async
   } finally {
     agent.end()
   }
+})
+
+test('a person’s file that an agent opens out of sight is marked, and the mark waits out Settings', async ({ page }) => {
+  const p = await project()
+  const mine = await p.file('README.md', { keep: true })
+  const agent = await agentIn(p)
+  const settingsAndBack = async (meanwhile: () => Promise<unknown>) => {
+    await page.getByRole('button', { name: /^Project:/ }).click()
+    await page.getByRole('menuitem', { name: 'Settings' }).click()
+    await expect(page.getByRole('complementary', { name: 'Settings' })).toBeVisible()
+    await meanwhile()
+    await page.keyboard.press('Escape')
+  }
+  try {
+    await at(page, p.id, mine.id)
+    await expect(pane(page).locator('pre')).toContainText('# harbor')
+    await topTab(page, 'lead').click()
+    const tab = topTab(page, 'README.md')
+    const mark = tab.getByText('new', { exact: true })
+    // At no line, and at the one it has: the same file, told again.
+    await agent.client.call('files.open', { project: p.id, path: 'README.md' })
+    await expect(mark).toBeVisible()
+    await settingsAndBack(async () => {})
+    await expect(mark).toBeVisible()
+    await tab.click()
+    await expect(mark).toHaveCount(0)
+    await topTab(page, 'lead').click()
+    // Opened while the window showed something else.
+    await settingsAndBack(() => agent.client.call('files.open', { project: p.id, path: 'README.md' }))
+    await expect(mark).toBeVisible()
+  } finally {
+    agent.end()
+  }
+})
+
+test('a file closed elsewhere leaves the keys nowhere; one closed beside its terminal gives them back', async ({ page }) => {
+  const p = await project()
+  const f = await p.file('src/app.css', { keep: true })
+  await at(page, p.id)
+  await typingIn(page)
+  await topTab(page, 'app.css').click()
+  await expect(body(page, 'app.css')).toBeFocused()
+  await p.owner.call('files.close', { file: f.id, generation: f.generation })
+  await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
+  // A terminal that took them would show it within these frames.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)))
+  await page.keyboard.type(' gone')
+  await typingIn(page)
+  await page.keyboard.type('ok')
+  await expect.poll(p.typed).toBe('ok')
+
+  const beside = await p.file('src/app.css', { keep: true })
+  await p.owner.call('layout.move', { project: p.id, item: { kind: 'file', file: beside.id }, to: { kind: 'beside', pane: p.terminal, side: 'right' } })
+  await body(page, 'app.css').click()
+  await pane(page).getByRole('button', { name: 'Close app.css' }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
 })
 
 test('open files come back after the daemon restarts, with what they hold now', async ({ page }) => {

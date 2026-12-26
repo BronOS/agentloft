@@ -48,8 +48,17 @@ pub struct FileInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub opened_by: Option<TerminalId>,
+    /// Grows each time an agent opens it, also one the person has open: what a window marks as new. From 0 again after
+    /// the daemon restarts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u32>")]
+    pub agent_opens: u32,
     /// Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
     pub generation: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 // ---- open, read, keep, place, close ------------------------------------------------------------------------------

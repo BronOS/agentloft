@@ -1,18 +1,28 @@
 import type { FileInfo, Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { cameSince, drawnIn, nextNews, NO_NEWS, placesOf } from './news.ts'
+import { cameSince, drawnIn, newsOf, nextNews, NO_NEWS, opensOf } from './news.ts'
 
-const file = (id: number, over: Partial<FileInfo> = {}): [number, FileInfo] => [id, { id, project: 'p1', path: `${id}.ts`, opener: { kind: 'card' }, preview: false, generation: 1, openedBy: 9, ...over }]
+const file = (id: number, over: Partial<FileInfo> = {}): [number, FileInfo] => [id, { id, project: 'p1', path: `${id}.ts`, opener: { kind: 'card' }, preview: false, generation: 1, openedBy: 9, agentOpens: 1, ...over }]
 /** One the person opened. */
 const OWN: FileInfo = { id: 4, project: 'p1', path: '4.ts', opener: { kind: 'card' }, preview: false, generation: 1 }
 const at = (id: number) => ({ kind: 'file' as const, file: id })
 const layoutOf = (main: Layout['main'], over: Partial<Layout> = {}): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [], ...over })
 
 describe('what is new to a window', () => {
-  it('an agent’s file that came or went to another line; never a person’s own', () => {
-    const was = placesOf(new Map([file(1), file(2)]))
-    const now = placesOf(new Map([file(1), file(2, { line: 8 }), file(3), [4, OWN]]))
-    expect(cameSince(was, now)).toEqual([2, 3])
+  it('what an agent opened since, whoever opened it first; a person’s own opens are none', () => {
+    const was = opensOf(new Map([file(1), file(2), file(5), [4, OWN]]))
+    // 2: the agent's again, at the same line. 4: the agent opens the person's. 5: the person takes the agent's to a line.
+    const now = opensOf(new Map([file(1), file(2, { agentOpens: 2 }), file(3), [4, { ...OWN, agentOpens: 1 }], file(5, { line: 8 })]))
+    expect(cameSince(was, now)).toEqual([2, 3, 4])
+    // A daemon that restarted counts from nothing.
+    expect(cameSince(was, opensOf(new Map([file(1, { agentOpens: 0 })])))).toEqual([])
+  })
+
+  it('what a window has seen is kept by project, for as long as its page', () => {
+    const owner = {}
+    newsOf(owner).set('p1', { opens: new Map(), keys: NO_NEWS })
+    expect(newsOf(owner).get('p1')?.keys).toBe(NO_NEWS)
+    expect(newsOf({}).size).toBe(0)
   })
 
   it('a mark stays until its tab is shown, or goes, or leaves the tab row', () => {
