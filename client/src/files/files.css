@@ -26,22 +26,22 @@
 .file > .note { flex: none; padding: 8px; border-bottom: 1px solid var(--al-border); overflow-wrap: anywhere; }
 
 /* The two texts of a conflict. The line height is Compare.tsx's too. */
-.two:focus { outline: none; }
-.two:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
-.two { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; background: var(--al-bg); }
-.two > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.two > div + div { border-left: 1px solid var(--al-border); }
-.two h3 { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 8px 12px; font-size: var(--al-text-m); border-bottom: 1px solid var(--al-border); }
-.two .picks { display: flex; gap: 6px; }
-.two pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 0; font: 12.5px/19px var(--al-font-mono); tab-size: 2; background: var(--al-term-bg); color: var(--al-term-fg); }
-.two pre:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
-.two .cblock { display: block; min-width: 100%; width: max-content; content-visibility: auto; }
-.two .cblock > * { display: block; min-height: 19px; padding: 0 12px; color: inherit; background: none; }
-.two .cblock > mark { background: var(--al-accent-soft); }
+.compare:focus { outline: none; }
+.compare:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.compare { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; background: var(--al-bg); }
+.compare > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.compare > div + div { border-left: 1px solid var(--al-border); }
+.compare h3 { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 8px 12px; font-size: var(--al-text-m); border-bottom: 1px solid var(--al-border); }
+.compare .picks { display: flex; gap: 6px; }
+.compare pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 0; font: 12.5px/19px var(--al-font-mono); tab-size: 2; background: var(--al-term-bg); color: var(--al-term-fg); }
+.compare pre:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.compare .cblock { display: block; min-width: 100%; width: max-content; content-visibility: auto; }
+.compare .cblock > * { display: block; min-height: 19px; padding: 0 12px; color: inherit; background: none; }
+.compare .cblock > mark { background: var(--al-accent-soft); }
 /* Too narrow for two columns: one over the other. */
 @container (max-width: 560px) {
-  .two { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
-  .two > div + div { border-left: 0; border-top: 1px solid var(--al-border); }
+  .compare { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .compare > div + div { border-left: 0; border-top: 1px solid var(--al-border); }
 }
 
 /* The line height is PlainText.tsx's too. */

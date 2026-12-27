@@ -61,7 +61,7 @@ export function Compare({ file, mine, disk, keep, take, close }: { file: number;
   useLayoutEffect(() => box.current?.focus({ preventScroll: true }), [box])
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two texts and their buttons, not a form's fieldset
-    <div className="two" ref={box} tabIndex={-1} role="group" aria-label="Your text and the text on disk">
+    <div className="compare" ref={box} tabIndex={-1} role="group" aria-label="Your text and the text on disk">
       <Side title="Yours, not saved" lines={a} marked={inA}>
         <button type="button" className="al-small al-ghost" onClick={close}>
           Back

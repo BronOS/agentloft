@@ -134,7 +134,7 @@ describe('a file its opener’s page shows', () => {
     // The page stays under the notice.
     expect(r.hosts.get(9)).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }))
-    expect([...r.container.querySelectorAll('.two mark')].map((m) => m.textContent)).toEqual(['mine', 'others'])
+    expect([...r.container.querySelectorAll('.compare mark')].map((m) => m.textContent)).toEqual(['mine', 'others'])
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(r.hosts.get(9)).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Take the one on disk' }))
