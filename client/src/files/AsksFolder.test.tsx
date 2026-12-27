@@ -11,10 +11,15 @@ import { documentsOf } from './documents.ts'
 import { FilePane, loadOwners } from './FilePane.tsx'
 import { FileNotice } from './Unsaved.tsx'
 
+// As in the desktop app on the daemon's own computer.
+const openInSystem = vi.hoisted(() => vi.fn(() => Promise.resolve()))
+vi.mock('./system.ts', async (actual) => ({ ...(await actual<object>()), openInSystem }))
+
 beforeAll(() => loadOwners())
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  openInSystem.mockClear()
 })
 
 const FILE: FileInfo = { id: 3, project: 'p1', path: '/srv/notes/a.md', opener: { kind: 'card' }, preview: false, generation: 1, asks: '/srv/notes' }
@@ -34,7 +39,7 @@ function pane(now: FileOpener = { kind: 'card' }, file = FILE, allow: () => unkn
       answer: (m) => {
         if (m === 'folders.allow') {
           const said = allow()
-          files[0] = { ...FILE, asks: undefined, generation: 2 } as unknown as FileInfo
+          files[0] = { ...file, asks: undefined, generation: 2 } as unknown as FileInfo
           return said
         }
         return m === 'files.openers' ? { openers: [], now } : {}
@@ -67,6 +72,27 @@ describe('a file in a folder nobody has allowed', () => {
     await settle()
     expect(r.calls[0]).toEqual({ method: 'folders.allow', params: { project: 'p1', folder: '/srv/notes', change: false } })
     expect(r.actions.openFileWith).toHaveBeenCalledWith({ file: 3, generation: 2 }, { opener: vim, place: 'tab', always: false })
+  })
+
+  it('goes to the system’s app when the person opened it and chose that, and its pane closes', async () => {
+    for (const file of [FILE, { ...FILE, openedBy: 7, typedIn: 7 }]) {
+      const r = pane({ kind: 'system' }, file)
+      fireEvent.click(screen.getByRole('button', { name: 'Show this folder' }))
+      await settle()
+      expect(openInSystem).toHaveBeenCalledExactlyOnceWith('p1', '/srv/notes/a.md')
+      expect(r.actions.closeFile).toHaveBeenCalledWith(3)
+      openInSystem.mockClear()
+      cleanup()
+    }
+  })
+
+  it('an agent’s stays in its pane then: the yes was to showing a folder', async () => {
+    const r = pane({ kind: 'system' }, { ...FILE, openedBy: 7 })
+    fireEvent.click(screen.getByRole('button', { name: 'Show this folder' }))
+    await settle()
+    expect(r.calls.map((c) => c.method)).toContain('files.openers')
+    expect(openInSystem).not.toHaveBeenCalled()
+    expect(r.actions.closeFile).not.toHaveBeenCalled()
   })
 
   it('stays as it is when the daemon says no', async () => {

@@ -292,6 +292,8 @@ function AsksFolder({ f, folder, held = 'tab', titleId, extra, onClose }: { f: F
   const [busy, setBusy] = useState(false)
   const { name } = parts(f.path)
   const { id } = f
+  /** Not the person's own act: `aloft` typed at their shell's prompt is theirs. */
+  const byAgent = f.openedBy !== undefined && f.typedIn === undefined
   useEffect(() => contentDrawn(id), [id])
   const close = () => {
     onClose?.()
@@ -305,13 +307,14 @@ function AsksFolder({ f, folder, held = 'tab', titleId, extra, onClose }: { f: F
       toast(`Showing files from ${folder}`)
       focusFile(id)
       // The daemon gave the pane a view of its opener by now. What the person's rules open in a program of its own goes
-      // there, as it would have at once.
+      // there, as it would have at once: the person's command also for an agent, the system's app never (ADR 0055). The
+      // yes was to showing a folder, and the file is of the agent's choosing: it stays in its pane.
       const now = session.getView().model?.files[id]
       if (!now || now.path !== f.path || now.asks !== undefined) return
       const at = { file: id, generation: now.generation }
       const by = (await session.call('files.openers', at)).now
       if (by.kind === 'command') await actions.openFileWith(at, { opener: by, place: held === 'over' ? 'overlay' : 'tab', always: false })
-      else if (by.kind === 'system' && openInSystem) {
+      else if (by.kind === 'system' && openInSystem && !byAgent) {
         await openInSystem(f.project, f.path)
         close()
       }
@@ -322,7 +325,7 @@ function AsksFolder({ f, folder, held = 'tab', titleId, extra, onClose }: { f: F
     }
   }
   const where = model.projects.find((x) => x.id === f.project)?.name ?? 'this project'
-  const by = f.openedBy === undefined || f.typedIn !== undefined ? undefined : tabs.get(f.openedBy)
+  const by = byAgent ? tabs.get(f.openedBy!) : undefined
   return (
     // Keys that come into the file, by any way, are no terminal's.
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the keys only pass here
