@@ -3,9 +3,12 @@
 //! in is watched, not the file: so a new file renamed over it is noticed as a write into it is. Files in one folder share
 //! its watch (`crate::plugins::watch`, which also keeps what it reports to that very folder).
 //!
+//! A folder further up that is moved, thrown away or swapped for another takes the file along. macOS reports that to the
+//! watch of the file's folder; Linux tells only the folder it was in, so there each folder on the way from the project's
+//! is watched too, for the one name in it. Each look first checks that what is watched is still what the path leads to.
+//!
 //! What the watch reports only says when to look. Each look compares the file's mark with the one the windows were last
-//! told of, so a report of something else, or of a save already told, is no news. A folder further up that is swapped for
-//! another reports nothing; the next save's compare finds it. A program that writes many times a
+//! told of, so a report of something else, or of a save already told, is no news. A program that writes many times a
 //! second is told of at once, then every [`EVERY`] while it goes on, and once more when it has ended.
 //!
 //! A save tells of itself, with its number, and the looks wait while one is under way: what a window saved never comes
@@ -15,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -35,6 +39,11 @@ use crate::ports::{Fanout, FilePanes, broadcast};
 pub const EVERY: Duration = Duration::from_millis(500);
 /// How often a file is looked for whose folder is gone: nothing can be watched there.
 const AWAY: Duration = Duration::from_secs(2);
+/// How a folder is opened only to see which one it is: on Linux one that may not be listed can be, as its watch does.
+#[cfg(target_os = "linux")]
+const LOOK: libc::c_int = libc::O_PATH | libc::O_DIRECTORY;
+#[cfg(not(target_os = "linux"))]
+const LOOK: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY;
 
 /// The files followed now.
 pub struct Watching(Arc<Inner>);
@@ -46,6 +55,8 @@ struct Inner {
     files: Mutex<HashMap<FileId, Followed>>,
     /// The folders watched, by the folder they are opened through and the path in it.
     folders: Mutex<HashMap<(PathBuf, String), Weak<Folder>>>,
+    /// Whether the folders further up are watched as well.
+    further_up: bool,
 }
 
 /// One file followed. Dropped, its task ends, and with it the watches nobody else needs.
@@ -70,8 +81,12 @@ impl Drop for Followed {
     }
 }
 
+/// Which folder it is, whatever leads to it: its device and its number there.
+type Id = (u64, u64);
+
 /// A watched folder, and who hears of which name in it.
 struct Folder {
+    id: Id,
     ears: Mutex<Vec<(u64, String, Arc<Notify>)>>,
     gone: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -87,6 +102,16 @@ impl Drop for Folder {
 }
 
 impl Folder {
+    /// Which folder `path` leads to now.
+    fn id(root: &Root, path: &RelPath) -> Option<Id> {
+        let at = File::from(root.open_at(path, LOOK).ok()?.fd).metadata().ok()?;
+        Some((at.dev(), at.ino()))
+    }
+
+    fn is(&self, id: Id) -> bool {
+        self.id == id && !self.gone.load(Ordering::SeqCst)
+    }
+
     fn ears(&self) -> MutexGuard<'_, Vec<(u64, String, Arc<Notify>)>> {
         self.ears.lock().expect("folder ears")
     }
@@ -140,19 +165,46 @@ impl Inner {
         broadcast::<FileChanged>(&*self.fanout, &data);
     }
 
-    /// An ear for the name at `path` in its folder, which is watched from here on.
-    fn listen(&self, root: &Root, folder: &Path, path: &RelPath, wake: &Arc<Notify>) -> Option<Ear> {
+    /// The names to hear of for the file at `path`: its own, after those of the folders it is in where they count, from
+    /// the top down.
+    fn way(&self, path: &RelPath) -> Vec<RelPath> {
+        let mut way = vec![path.clone()];
+        while self.further_up
+            && let Some((above, _)) = way.last().and_then(RelPath::split_leaf)
+            && !above.is_root()
+        {
+            way.push(above);
+        }
+        way.reverse();
+        way
+    }
+
+    /// Sees to it that `ears` has one for the name at `path`, in the folder that is there now.
+    fn hear(&self, root: &Root, folder: &Path, path: &RelPath, wake: &Arc<Notify>, ears: &mut Vec<Ear>) {
+        let at = path.display();
+        // Before its watch is set: one that takes its place meanwhile has another id, which the next look finds.
+        let id = path.split_leaf().and_then(|(parent, _)| Folder::id(root, &parent));
+        ears.retain(|e| e.path != at || id.is_some_and(|id| e.folder.is(id)));
+        if let Some(id) = id
+            && !ears.iter().any(|e| e.path == at)
+        {
+            ears.extend(self.listen(root, folder, path, id, wake));
+        }
+    }
+
+    /// An ear for the name at `path` in its folder, `id`, which is watched from here on.
+    fn listen(&self, root: &Root, folder: &Path, path: &RelPath, id: Id, wake: &Arc<Notify>) -> Option<Ear> {
         static EARS: AtomicU64 = AtomicU64::new(0);
         let (parent, name) = path.split_leaf()?;
         let (name, key) = (name.to_str()?.to_string(), (folder.to_path_buf(), parent.display()));
         let mut folders = self.folders.lock().expect("watched folders");
-        let known = folders.get(&key).and_then(Weak::upgrade).filter(|f| !f.gone.load(Ordering::SeqCst));
+        let known = folders.get(&key).and_then(Weak::upgrade).filter(|f| f.is(id));
         let folder = match known {
             Some(folder) => folder,
             None => {
                 let (watch, mut signals) = watch::start(root, &parent).ok()?;
-                let made =
-                    Arc::new(Folder { ears: Mutex::default(), gone: AtomicBool::new(false), task: Mutex::default() });
+                let (ears, gone) = (Mutex::default(), AtomicBool::new(false));
+                let made = Arc::new(Folder { id, ears, gone, task: Mutex::default() });
                 let to = Arc::downgrade(&made);
                 let task = tokio::spawn(async move {
                     let _watch = watch;
@@ -176,26 +228,26 @@ impl Inner {
     }
 
     /// Looks at the file, through the fence, and at what is watched for it: its folder, and where a link has taken its
-    /// place, the folder that one leads to as well. Watched first, then looked at, so no change falls between.
+    /// place, the folder that one leads to as well. Watched first, from the top down, then looked at, so no change falls
+    /// between.
     fn glance(&self, spot: &Spot, ears: &mut Vec<Ear>, wake: &Arc<Notify>) -> Glance {
-        ears.retain(|e| !e.folder.gone.load(Ordering::SeqCst));
         let nothing = Glance { mark: None, watched: false };
         let Ok(root) = spot.root(&*self.fence) else { return nothing };
         let Ok(rel) = RelPath::parse(&spot.path) else { return nothing };
-        let mut need = vec![rel.clone()];
+        let mut need = self.way(&rel);
         for _ in 0..3 {
             ears.retain(|e| need.iter().any(|n| n.display() == e.path));
             for path in &need {
-                if !ears.iter().any(|e| e.path == path.display()) {
-                    ears.extend(self.listen(&root, &spot.folder, path, wake));
-                }
+                self.hear(&root, &spot.folder, path, wake, ears);
             }
             let watched = ears.len() == need.len();
             let Ok(at) = root.open_at(&rel, libc::O_RDONLY | libc::O_NONBLOCK) else {
                 return Glance { mark: None, watched };
             };
-            if !need.contains(&at.real) {
-                need = vec![rel.clone(), at.real];
+            let real = self.way(&at.real);
+            if real.iter().any(|path| !need.contains(path)) {
+                need = self.way(&rel);
+                need.extend(real.into_iter().filter(|path| !need.contains(path)).collect::<Vec<_>>());
                 continue;
             }
             let mark = Mark::of(&File::from(at.fd)).ok();
@@ -258,7 +310,15 @@ async fn follow(inner: Weak<Inner>, file: FileInfo, spot: Spot, wake: Arc<Notify
 
 impl Watching {
     pub fn new(fence: Arc<dyn Fence>, panes: Arc<dyn FilePanes>, fanout: Arc<dyn Fanout>) -> Watching {
-        Watching(Arc::new(Inner { fence, panes, fanout, files: Mutex::default(), folders: Mutex::default() }))
+        let further_up = cfg!(target_os = "linux");
+        Watching(Arc::new(Inner {
+            fence,
+            panes,
+            fanout,
+            files: Mutex::default(),
+            folders: Mutex::default(),
+            further_up,
+        }))
     }
 
     /// A window has read `file`, which is at `spot`, with this mark, or found no such file. From here on it hears

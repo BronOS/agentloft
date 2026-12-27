@@ -42,6 +42,11 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(cfg!(target_os = "linux"))
+}
+
+/// One that watches the folders further up, as on Linux, or not, as on a Mac.
+fn rig_with(further_up: bool) -> Rig {
     let tmp = tempfile::Builder::new().prefix("watch").tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     fs::create_dir_all(base.join("project/src")).unwrap();
@@ -54,7 +59,8 @@ fn rig() -> Rig {
     let panes = Arc::new(Panes::default());
     let fanout = Arc::new(RecordingFanout::default());
     let me = Conn::looking(panes.clone(), crate::state::owner(), 1).join(&fanout);
-    let w = Watching::new(crate::plugins::fence::port(base.join("data")), panes.clone(), fanout);
+    let mut w = Watching::new(crate::plugins::fence::port(base.join("data")), panes.clone(), fanout);
+    Arc::get_mut(&mut w.0).unwrap().further_up = further_up;
     Rig { _tmp: tmp, project, panes, w, me }
 }
 
@@ -193,16 +199,22 @@ async fn a_change_before_the_watch_is_armed_is_told() {
     }
 }
 
-/// With no file open nothing is watched, and one folder is watched once.
+/// With no file open nothing is watched, and one folder is watched once: the files' own, or those above as well.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_open_files_are_watched() {
-    let mut r = rig();
+    // The project's own folder is the one above `src` and `other`.
+    only_open_files(false, 2).await;
+    only_open_files(true, 3).await;
+}
+
+async fn only_open_files(further_up: bool, folders: usize) {
+    let mut r = rig_with(further_up);
     assert_eq!((r.w.followed(), r.w.folders()), (0, 0));
     r.open(1, "src/a.md");
     r.open(2, "src/b.md");
     r.open(3, "other/c.md");
     r.settled().await;
-    assert_eq!((r.w.followed(), r.w.folders()), (3, 2));
+    assert_eq!((r.w.followed(), r.w.folders()), (3, folders));
     // The pane shows another file: the one before is followed no more.
     r.open(3, "a.md");
     r.settled().await;
@@ -315,7 +327,13 @@ async fn a_save_is_told_apart_from_another_s_write() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_s_target_and_a_folder_that_comes_back_are_followed() {
-    let mut r = rig();
+    for further_up in [false, true] {
+        links_and_folders(further_up).await;
+    }
+}
+
+async fn links_and_folders(further_up: bool) {
+    let mut r = rig_with(further_up);
     std::os::unix::fs::symlink("../other/c.md", r.project.join("src/link")).unwrap();
     r.open(1, "src/link");
     r.settled().await;
@@ -346,6 +364,39 @@ async fn a_link_s_target_and_a_folder_that_comes_back_are_followed() {
     assert!(start.elapsed() < AWAY);
 }
 
+/// A folder further up is moved away whole, as the Trash and `mv` do, and another takes its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_further_up_takes_its_files_along() {
+    let mut r = rig();
+    let at = r.project.join("docs/plans/old/later.md");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(&at, "text").unwrap();
+    r.open(1, "docs/plans/old/later.md");
+    r.settled().await;
+    fs::rename(r.project.join("docs/plans"), r.project.join("other/plans")).unwrap();
+    assert_eq!(r.next().await, (1, None), "it is gone");
+    r.quiet().await;
+    // Changed where it is now, it is no news of the pane's path.
+    fs::write(r.project.join("other/plans/old/later.md"), "elsewhere").unwrap();
+    r.settled().await;
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(&at, "another").unwrap();
+    assert_eq!(r.next().await, (1, None), "it is back");
+    r.quiet().await;
+    fs::write(&at, "and changed").unwrap();
+    assert_eq!(r.next().await, (1, None), "the new folder is watched, not the one that went");
+    r.quiet().await;
+    // One puts another folder in its place in one go.
+    fs::create_dir_all(r.project.join("next/old")).unwrap();
+    fs::write(r.project.join("next/old/later.md"), "the next one").unwrap();
+    fs::rename(r.project.join("docs/plans"), r.project.join("before")).unwrap();
+    fs::rename(r.project.join("next"), r.project.join("docs/plans")).unwrap();
+    assert_eq!(r.next().await, (1, None));
+    r.quiet().await;
+    fs::write(&at, "in the next one").unwrap();
+    assert_eq!(r.next().await, (1, None));
+}
+
 /// Renamed or moved by agentloft, a file is followed under its new name, and no more under the old one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_moves_is_followed_where_it_went() {
@@ -361,7 +412,8 @@ async fn a_file_that_moves_is_followed_where_it_went() {
     drop(saving);
     assert_eq!(r.next().await, (1, None), "its revision is another one");
     r.quiet().await;
-    assert_eq!((r.w.followed(), r.w.folders()), (1, 1));
+    let above = usize::from(cfg!(target_os = "linux"));
+    assert_eq!((r.w.followed(), r.w.folders()), (1, 1 + above));
     fs::write(r.project.join("src/a.md"), "somebody else's").unwrap();
     r.settled().await;
     fs::write(r.project.join("other/new.md"), "changed").unwrap();

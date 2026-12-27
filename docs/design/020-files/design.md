@@ -189,8 +189,8 @@ be written, also because it belongs to another user. When that changes, the file
 it is not saved. A file that is gone is made again only by a save that says so, with the mode it last had if a window
 had read it since the daemon started; else, and for its access list, as any new file in that folder.
 
-**A change on disk** comes by watching the folder of each open file a window has read, and is told at most twice a second;
-a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.
+**A change on disk** comes by watching the folder of each open file a window has read (on Linux also those above it, up to
+the project's: only that way it tells when one of them is moved or thrown away), and is told at most twice a second; a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.
 The same text: nothing. Both changed: a conflict. The bar shows it, Compare shows the two versions with the lines that
 differ, and nothing is saved until the person chooses. Keep mine writes over the version that was shown, not over a
 newer one. v1 also merged edits in different places by itself; that is left for later, since it changes text without
