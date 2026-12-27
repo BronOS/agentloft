@@ -31,7 +31,7 @@ import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { roomName } from '../rooms/names.ts'
-import { focus } from '../terminal/focus.ts'
+import { focus, wentOn } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import type { PanelStore } from './panelStore.ts'
 import { itemOfKey, leafOfKey, sideOf } from './shown.ts'
@@ -124,8 +124,9 @@ export interface ActionDeps {
   openedRoom(room: number): void
   /** The same for a file. */
   openedFile(file: number, keys?: boolean): void
-  /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
-  closed(terminal: number, next: number | null): void
+  /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was; `wentOn`: the
+   * person has gone on to another control since they asked. */
+  closed(terminal: number, next: number | null, wentOn: boolean): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
   openProject(id: ProjectId, newWindow: boolean): void
   showTab(project: ProjectId, terminal: number): void
@@ -323,9 +324,10 @@ export function createActions(d: ActionDeps): Actions {
     const at = list.findIndex((t) => t.terminal === terminal)
     const next = list[at + 1] ?? list[at - 1] ?? null
     const undo = focus.closing(terminal)
+    const moved = wentOn()
     closesSent.add(terminal)
     d.call('terminal.close', { terminal })
-      .then(() => d.closed(terminal, next?.terminal ?? null))
+      .then(() => d.closed(terminal, next?.terminal ?? null, moved()))
       .catch((e: unknown) => {
         undo()
         closesSent.delete(terminal)

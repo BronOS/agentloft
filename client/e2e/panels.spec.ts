@@ -591,6 +591,54 @@ test('the left, right and bottom panels at once do not overlap each other or the
   await check()
 })
 
+test('a close answered late leaves the keys where the person has gone meanwhile', async ({ page }) => {
+  // The answer to a close waits until it is let go; what the daemon tells of it does not.
+  let closing: number | undefined
+  let answer: (() => void) | undefined
+  await page.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      if (typeof m === 'string') {
+        const msg = JSON.parse(m) as { id?: number; method?: string }
+        if (msg.method === 'terminal.close') closing = msg.id
+      }
+      server.send(m)
+    })
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? (JSON.parse(m) as { id?: number; type?: string }) : {}
+      if (msg.type === 'response' && closing !== undefined && msg.id === closing) answer = () => ws.send(m)
+      else ws.send(m)
+    })
+  })
+  await dock(await shell('one'), 'right')
+  await dock(await shell('two'), 'right')
+  await open(page)
+  const keys = page.getByRole('main').getByRole('textbox', { name: 'Terminal input' })
+  await page.getByRole('main').locator('.xterm').click()
+  await expect(keys).toBeFocused()
+  const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  for (const goesOn of [true, false]) {
+    const buttons = strip(page, 'right').getByRole('button')
+    const left = (await buttons.count()) - 1
+    await buttons.last().focus()
+    await page.keyboard.press('Delete')
+    await expect(buttons).toHaveCount(left)
+    await expect.poll(() => answer !== undefined).toBe(true)
+    if (goesOn) await splitter.focus()
+    answer!()
+    answer = undefined
+    if (!goesOn) {
+      await expect(keys).toBeFocused()
+      break
+    }
+    // Past the frame the terminal would take them in.
+    await page.waitForTimeout(200)
+    await expect(splitter).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(splitter).toHaveAttribute('aria-valuenow', '77')
+  }
+})
+
 test('a strip with many things: one stop for Tab, the arrows along it, and nothing leaves the window', async ({ page }) => {
   const ids: number[] = []
   for (let i = 1; i <= 9; i++) {
@@ -630,6 +678,8 @@ test('a strip with many things: one stop for Tab, the arrows along it, and nothi
   await expect.poll(() => docked('right')).toEqual(ids.filter((_, i) => i !== 1))
   await expect(shownIn(page, 'right')).toHaveCount(2)
   await expect(seven).toBeVisible()
+  // The keys go back to the terminal that had them.
+  await expect(seven.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
 
   // At the panel's narrowest a name gives way to its menu, and nothing leaves the panel.
   const splitter = page.getByRole('separator', { name: 'Resize the right panel' })

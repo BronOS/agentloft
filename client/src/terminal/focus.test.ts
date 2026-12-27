@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createFocus } from './focus.ts'
+import { createFocus, wentOn } from './focus.ts'
 
 describe('focus', () => {
   it('a close elsewhere turns the keys off', () => {
@@ -54,5 +54,30 @@ describe('focus', () => {
     expect(focus.terminal).toBe(1)
     focus.off()
     expect(focus.terminal).toBeNull()
+  })
+})
+
+const to = (id: string) => document.getElementById(id)!.focus()
+/** Buttons `a` and `b`, a dialog's `yes`, with `from` focused as the person acts. */
+function acting(from: string) {
+  document.body.innerHTML = '<button id="a"></button><button id="b"></button><dialog open><button id="yes"></button></dialog>'
+  to(from)
+  return wentOn()
+}
+
+describe('wentOn', () => {
+  it('the person who went on to another control keeps it; one who stayed, or whose control went away, did not', () => {
+    const went = acting('a')
+    expect(went()).toBe(false)
+    to('b')
+    expect(went()).toBe(true)
+    document.getElementById('b')!.remove()
+    expect(went()).toBe(false)
+  })
+
+  it('a dialog that gives the focus back as it closes is nobody going on', () => {
+    const went = acting('yes')
+    to('a')
+    expect(went()).toBe(false)
   })
 })

@@ -50,5 +50,19 @@ export function createFocus(): Focus {
   }
 }
 
+/**
+ * Asked as a person does something here whose end comes later (a close, till the daemon answers): whether they have gone on
+ * to another control by then. It keeps the browser's focus: the keys pressed there are for it. A dialog or a menu gives the
+ * focus back to its opener as it closes, which is nobody's going on.
+ */
+export function wentOn(): () => boolean {
+  const from = globalThis.document?.activeElement ?? null
+  const passing = from?.closest('dialog, [popover]') != null
+  return () => {
+    const at = globalThis.document?.activeElement ?? null
+    return !passing && at !== null && at !== document.body && at !== from
+  }
+}
+
 /** This window's one focus. */
 export const focus = createFocus()

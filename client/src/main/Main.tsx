@@ -316,11 +316,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       waitingFile.current = file
       filePlaced(seen.current.now)
     },
-    closed: (terminal, next) => {
+    closed: (terminal, next, wentOn) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
       // Closed here: the shown tab gives way to the next one, with the keys; closing another tab leaves the keys
-      // with the terminal that had them (in a panel, or a split's pane), else with the shown one.
+      // with the terminal that had them (in a panel, or a split's pane), else with the shown one, unless the person has
+      // gone on to another control meanwhile.
       if (terminal !== shown?.terminal) {
+        if (wentOn) return
         const had = focus.terminal
         if (had !== null && had !== terminal) focusTerminal(had)
         else if (shown) focusTerminal(shown.terminal)
