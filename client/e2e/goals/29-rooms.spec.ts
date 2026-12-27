@@ -265,7 +265,7 @@ test('new members open in the group, the split or the tab the person chose, and 
   await shot(page, 'split')
 })
 
-test('a click on a member goes to its tab: in a group, by the keyboard, and from an overlay', async ({ page }) => {
+test('a click on a member goes to its tab: in a group, by the keyboard, and from an overlay', async ({ page, browserName }) => {
   // The tab with the keys: the terminal that typing goes to.
   const selected = (terminal: TerminalId) => expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-terminal]')?.getAttribute('data-terminal'))).toBe(String(terminal))
   // Anywhere on the row, not only on the name; its own buttons do their own thing.
@@ -277,9 +277,14 @@ test('a click on a member goes to its tab: in a group, by the keyboard, and from
   await expect(menu(page)).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(topTab(page, 'tester')).toHaveAttribute('aria-selected', 'true')
-  await row(page, 'lead').getByRole('button', { name: /^lead/ }).first().focus()
-  await page.keyboard.press('Shift+Tab')
-  await page.keyboard.press('Tab')
+  // Safari's Tab passes buttons by, Option+Tab does not.
+  const alt = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+' : ''
+  const name = row(page, 'lead').getByRole('button', { name: /^lead/ }).first()
+  await name.focus()
+  await page.keyboard.press(`${alt}Shift+Tab`)
+  await expect(name).not.toBeFocused()
+  await page.keyboard.press(`${alt}Tab`)
+  await expect(name).toBeFocused()
   await shot(page, 'row')
   await page.keyboard.press('Enter')
   await selected(lead)
