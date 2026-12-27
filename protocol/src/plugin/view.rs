@@ -479,6 +479,11 @@ pub enum Effect {
         project: ProjectId,
         path: String,
     },
+    /// A download of the file, or of the folder as a .zip; in the desktop app on the daemon's computer, where it is.
+    DownloadFile {
+        project: ProjectId,
+        path: String,
+    },
     /// Settings › Files: what opens which file.
     ShowFileTypes {},
 }

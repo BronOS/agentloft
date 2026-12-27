@@ -1,6 +1,6 @@
 //! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
-//! it: `GET /d/<token>` for a file open in a project, `PUT /u/<token>` for the text of a save. Downloads and uploads come
-//! to the same routes.
+//! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save. Uploads come
+//! to the same route.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,10 +15,12 @@ use crate::plugins::ports::Fence;
 use crate::ports::{Fanout, FilePanes, SaveTemps};
 use crate::router::ConnectionId;
 
+pub mod download;
 pub mod read;
 pub mod replaced;
 pub mod tokens;
 pub mod write;
+mod zip;
 
 use read::Reading;
 use tokens::{Held, Tokens};
@@ -31,6 +33,7 @@ pub struct Transfers {
     pub watching: Watching,
     reads: Tokens<Reading>,
     writes: Tokens<Writing>,
+    pub downloads: download::Downloads,
     saves: AtomicU32,
     pub replaced: replaced::Replaced,
 }
@@ -51,6 +54,7 @@ impl Transfers {
             watching,
             reads: Tokens::default(),
             writes: Tokens::default(),
+            downloads: Default::default(),
             saves,
             replaced: Default::default(),
         }
@@ -122,5 +126,6 @@ impl Transfers {
     pub fn disconnected(&self, connection: ConnectionId) {
         self.reads.forget(connection);
         self.writes.forget(connection);
+        self.downloads.disconnected(connection);
     }
 }

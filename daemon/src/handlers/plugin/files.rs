@@ -446,7 +446,7 @@ async fn trash(
 
 /// Has the window of the person's click do something with a file of the project. The path goes to that window as the
 /// plugin gave it: the window asks the daemon about it as the person, and the plugin does not hear what came of it.
-fn show(
+pub(super) fn show(
     s: &State,
     caller: &Caller,
     p: HostFilesShowParams,

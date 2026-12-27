@@ -29,7 +29,7 @@ const BRIDGE = {
   reveal: async (project: string, path: string) => void did.push(`reveal ${project} ${path}`),
 }
 
-async function card(bridge: object | null) {
+async function card(bridge: object | null, onDownload?: () => void) {
   did.length = 0
   vi.resetModules()
   app.bridge = bridge
@@ -37,7 +37,7 @@ async function card(bridge: object | null) {
   const [{ FileCard }, toasts] = await Promise.all([import('./FileCard.tsx'), import('../ui/toast.tsx')])
   renderInApp(
     <>
-      <FileCard project="p1" path="bin/run.command" size={10} cannot={null} />
+      <FileCard project="p1" path="bin/run.command" size={10} cannot={null} onDownload={onDownload} />
       <toasts.Toasts />
     </>,
   )
@@ -51,11 +51,27 @@ it('the card opens the file in its system app, and says why when that is refused
   expect(did).toEqual(['open p1 bin/run.command', 'reveal p1 bin/run.command'])
 })
 
-it('elsewhere there is neither', async () => {
+it('elsewhere there is neither, and the file is downloaded instead', async () => {
   for (const bridge of [null, { platform: 'mac' }]) {
-    await card(bridge)
-    expect(screen.queryByRole('button')).toBeNull()
+    await card(bridge, () => void did.push('download'))
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Download'])
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(did).toEqual(['download'])
     cleanup()
+  }
+  await card({ platform: 'mac' })
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('a download is for every window but the app’s on this computer', async () => {
+  for (const [bridge, has] of [
+    [null, true],
+    [BRIDGE, false],
+    [{ platform: 'mac' }, false],
+  ] as const) {
+    vi.resetModules()
+    app.bridge = bridge
+    expect((await import('./system.ts')).download !== null).toBe(has)
   }
 })
 
@@ -85,6 +101,7 @@ it('the tab’s menu has them for a file’s pane and for a command’s terminal
   await act(async () => void fireEvent.click(screen.getByText('Reveal in Finder')))
   expect(asked).toEqual([{ kind: 'openWith', file: { id: 4, generation: 7 } }])
   expect(did).toEqual(['reveal p1 docs/a.pdf'])
+  expect(screen.queryByText('Download')).toBeNull()
   cleanup()
   const more = await items({ ...BRIDGE, platform: 'linux' }, 2)
   fireEvent.click(screen.getByText('Open with…'))
@@ -98,4 +115,5 @@ it('the tab’s menu has them for a file’s pane and for a command’s terminal
   await items(null, 'file')
   expect(screen.queryByText('Reveal in Finder')).toBeNull()
   expect(screen.getByText('Open with…')).toBeTruthy()
+  expect(screen.getByText('Download')).toBeTruthy()
 })

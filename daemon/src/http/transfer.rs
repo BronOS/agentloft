@@ -1,7 +1,8 @@
-//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, below. `GET /d/<token>`: the bytes of one file, once. Every refusal is the same empty 204, so it tells a
-//! stranger nothing; only a good token's holder can hear that too many files are read at once (429, and the token is
-//! spent). The bytes are anybody's (a web page in a project, say) on the client's own origin, so they never run there:
-//! their headers (`front_door::token_headers`) make them a download, and only the window's own `fetch` reads them.
+//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, below. `GET /d/<token>`: the bytes of one file,
+//! or a download, once. Every refusal is the same empty 204, so it tells a stranger nothing; only a good token's holder
+//! can hear that too many files are read at once (429, and the token is spent). The bytes are anybody's (a web page in
+//! a project, say) on the client's own origin, so they never run there: their headers (`front_door::token_headers`)
+//! make them a download, and only the window's own `fetch` reads them.
 
 use agentloft_protocol::{ErrorCode, FileReadOnly, WireError};
 use axum::extract::Request;
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::{Asker, Front, empty, plugin};
 use crate::files::EDIT_MAX;
+use crate::transfers::download::Sending;
 use crate::transfers::read::guarded;
 use crate::transfers::write::{read_only, refused};
 
@@ -24,7 +26,12 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
     };
     let token = req.uri().path().strip_prefix("/d/").unwrap_or_default();
     // Taken in one step, before anything is waited for: of two requests with one token, one reads.
-    let Some(held) = transfers.take(token, asker.place) else { return nothing() };
+    let Some(held) = transfers.take(token, asker.place) else {
+        // The window hears on its socket how a download goes, and why it does not.
+        let taken = transfers.downloads.start(token, asker.place);
+        let Some(taken) = taken else { return nothing() };
+        return taken.send(transfers.fence.clone()).await.map_or_else(nothing, downloaded);
+    };
     let slot = match front.transfer_reads.take(&held.connection.0.to_string(), false) {
         Ok(slot) => slot,
         Err(busy) => return busy,
@@ -46,6 +53,34 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
     ];
     (headers, body).into_response()
+}
+
+/// A download's answer.
+fn downloaded(sending: Sending) -> Response {
+    let mut answer = sending.body.into_response();
+    let headers = answer.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_DISPOSITION, attachment(&sending.name));
+    if let Some(length) = sending.length {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    }
+    answer
+}
+
+/// The name a download is saved as: in plain ASCII for whoever reads no more, then as it is (RFC 6266, RFC 8187). Both
+/// hold only signs that mean nothing in a header.
+pub(super) fn attachment(name: &str) -> HeaderValue {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " .-_()[]+,@=~!#$&^{}'".contains(c);
+    let ascii: String = name.chars().map(|c| if plain(c) { c } else { '_' }).collect();
+    let mut value = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''");
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            value.push(b.into());
+        } else {
+            value.push_str(&format!("%{b:02X}"));
+        }
+    }
+    HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static("attachment"))
 }
 
 /// The texts taken in at once, across every window: 5 MB each at most.

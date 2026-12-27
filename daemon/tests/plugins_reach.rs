@@ -25,6 +25,7 @@ fn reach_calls(project: &str) -> Vec<(&'static str, Value)> {
         ("host.files.open", json!({"project": project, "path": "planted.txt", "client": 1})),
         ("host.files.openWith", json!({"project": project, "path": "planted.txt", "client": 1})),
         ("host.files.reveal", json!({"project": project, "path": "planted.txt", "client": 1})),
+        ("host.transfers.offer", json!({"project": project, "path": "planted.txt", "client": 1})),
         ("host.files.showTypes", json!({"client": 1})),
         ("host.files.readOutside", json!({"path": "/etc/hostname"})),
         ("host.files.watch", json!({"root": root, "path": ""})),

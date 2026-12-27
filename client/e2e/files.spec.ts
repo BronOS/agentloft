@@ -302,7 +302,7 @@ test('what is not text is core’s card, and one that may not be read says why',
   const f = await p.file('harbor.sqlite', { keep: true })
   await at(page, p.id, f.id)
   await expect(pane(page)).toContainText('38 KB. This is not text, and nothing here opens .sqlite files yet.')
-  await expect(body(page, 'harbor.sqlite').getByRole('button')).toHaveCount(0)
+  await expect(body(page, 'harbor.sqlite').getByRole('button')).toHaveText(['Download'])
   await p.file('src/app.css', { keep: true })
   chmodSync(join(p.folder, 'src/app.css'), 0o000)
   await topTab(page, 'app.css').click()

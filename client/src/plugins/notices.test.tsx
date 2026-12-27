@@ -147,6 +147,11 @@ describe('a backend’s effects in this client', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
     await act(async () => ran)
     expect(did).toHaveLength(1)
+    act(() => void (ran = runEffect({ plugin: 'dev.x.review', effect: { kind: 'downloadFile', project: 'p1', path: 'src' }, click: false }, NAMES, n, NO_REVEAL, files)))
+    expect(screen.getByText('Reviewer wants to give you a download')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    await act(async () => ran)
+    expect(did.at(-1)).toBe('dev.x.review downloadFile src')
   })
 
   it('says why a file did not open, since the plugin does not hear', async () => {

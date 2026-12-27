@@ -46,6 +46,7 @@ async function rig(files: Record<string, Handler> = {}, kept: Record<string, unk
       showTypes: note('showTypes'),
       ...files,
     },
+    transfers: { offer: note('offer') },
     actions: { on: (id: string, h: Handler) => ((on[id] = h), reg), update: note('update') },
     views: {
       onMessage: (_: string, h: Handler) => ((on.message = h), reg),
@@ -128,7 +129,8 @@ Deno.test('one act of the person is one call', async () => {
   await r.say({ t: 'open', path: 'a.md', keep: false })
   await r.say({ t: 'open', path: 'a.md', keep: true, place: 'overlay' })
   await r.say({ t: 'reveal', path: 'a.md' })
-  equal(r.asked, [['open', 'a.md', { keep: false }], ['open', 'a.md', { keep: true, place: 'overlay' }], ['reveal', 'a.md']])
+  await r.say({ t: 'download', path: 'src' })
+  equal(r.asked, [['open', 'a.md', { keep: false }], ['open', 'a.md', { keep: true, place: 'overlay' }], ['reveal', 'a.md'], ['offer', 'src']])
 })
 
 Deno.test('a button acts on the page in the window it was pressed in, and gives it the keys', async () => {

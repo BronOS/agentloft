@@ -16,7 +16,7 @@ type Said =
   | { t: 'dirs'; dirs: [string, number][]; again?: string[] }
   | { t: 'search'; words: string }
   | { t: 'open'; path: string; keep: boolean; place?: 'overlay' }
-  | { t: 'openWith' | 'reveal' | 'trash'; path: string }
+  | { t: 'openWith' | 'reveal' | 'download' | 'trash'; path: string }
   | { t: 'make'; path: string; folder: boolean; open: boolean }
   | { t: 'rename'; from: string; to: string }
 
@@ -159,6 +159,8 @@ export default definePlugin({
           return void ctx.files.openWith(said.path).catch(tell(said.path))
         case 'reveal':
           return void ctx.files.reveal(said.path).catch(tell(said.path))
+        case 'download':
+          return void ctx.transfers.offer(said.path).catch(tell(said.path))
         // Not waited for: the person may take minutes over agentloft's question, and a message is answered in seconds.
         case 'trash':
           return void ctx.files.trash(said.path).then((yes) => (yes ? gone(page, said.path) : undefined)).catch(tell(said.path))

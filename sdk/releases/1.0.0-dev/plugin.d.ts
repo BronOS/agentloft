@@ -787,8 +787,13 @@ export interface Timers {
     cancel(name: string, options?: ProjectOptions): Promise<void>;
 }
 export interface Transfers {
-    /** Offers a file for download in a window. Not built yet: answers `unavailable`. */
-    offer(path: string, options?: ClientOptions): Promise<void>;
+    /**
+     * Gives the person a file of the project to download, or a folder as a `.zip` (2 GB and 20,000 files at most, without
+     * `.git` and links). From the handler of their click the download starts at once, one for one click; else the window
+     * asks first. It resolves once the window is told, and the window says how the download goes. In the desktop app on
+     * the daemon's own computer the file is already there: the window shows where, as `ctx.files.reveal`.
+     */
+    offer(path: string, options?: ShowFileOptions): Promise<void>;
 }
 export interface ProjectState {
     readonly id: ProjectId;

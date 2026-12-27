@@ -678,6 +678,30 @@ async fn a_click_opens_one_file() {
     assert_eq!((&last["effect"], &last["click"]), (&json!({"kind": "showFileTypes"}), &json!(true)));
 }
 
+/// The window downloads, not the plugin: one click, one file, in the project alone; without a click the person is asked.
+#[tokio::test]
+async fn a_click_downloads_one_file() {
+    let offer = async |w: &Window, path: &str, cause| {
+        w.r.call_for("host.transfers.offer", json!({"path": path, "client": 1}), cause).await
+    };
+    let w = window(&[]);
+    w.click();
+    assert_eq!(code(offer(&w, "src", CAUSE).await).0, ErrorCode::Refused, "without the right");
+    let w = window(&[ProtocolRight::TransfersOffer]);
+    w.click();
+    for path in ["src", "src/a.md"] {
+        offer(&w, path, CAUSE).await.unwrap();
+    }
+    let effects = w.heard("client.effect");
+    let said: Vec<_> = effects.iter().map(|e| (&e["effect"], &e["click"])).collect();
+    let of = |path: &str| json!({"kind": "downloadFile", "project": "p1", "path": path});
+    assert_eq!(said, [(&of("src"), &json!(true)), (&of("src/a.md"), &json!(false))], "the second one asks");
+    for path in ["../b.md", "/etc/hosts"] {
+        assert_eq!(code(offer(&w, path, CAUSE).await).0, ErrorCode::BadParams, "{path}");
+    }
+    assert!(offer(&w, "a", None).await.is_err(), "nobody's act");
+}
+
 #[tokio::test]
 async fn the_tree_s_verbs_go_through_the_grant() {
     let r = rig();

@@ -52,7 +52,7 @@ describe('a file’s pane', () => {
     expect(r.container.querySelector<HTMLElement>('.at')!.dataset.line).toBe('2')
     expect(r.container.querySelector('.where')!.textContent).toBe('src/webhooks/retry.ts')
     // Its tab closes it.
-    expect(screen.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Open with…'])
+    expect(screen.queryAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Download retry.ts', 'Open with…'])
   })
 
   it('is drawn at once when the window has fetched what draws it: nothing stands in for it', async () => {

@@ -9,7 +9,7 @@ import { closesSent, createActions, downNotice, openOwn, refusalWords, type Acti
 import { focus } from '../terminal/focus.ts'
 
 const system = vi.hoisted(() => ({ opened: [] as string[] }))
-vi.mock('../files/system.ts', () => ({ openInSystem: async (_: string, path: string) => void system.opened.push(path), reveal: null, REVEAL: '' }))
+vi.mock('../files/system.ts', () => ({ openInSystem: async (_: string, path: string) => void system.opened.push(path), reveal: null, download: null, REVEAL: '' }))
 
 const tab = (terminal: number): TabInfo => ({
   terminal,

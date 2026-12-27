@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agentloft_protocol::*;
 
 use super::browser::{again, real, too_wide};
-use super::files::{panes_changed, repick};
+use super::files::{end_downloads, panes_changed, repick};
 use crate::auth::Links;
 use crate::router::{HandlerError, Limit, Router};
 use crate::state::State;
@@ -65,6 +65,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             for file in beneath(&s, &p.project, &folder) {
                 repick(&s, file).await;
             }
+            end_downloads(&s, &p.project);
             panes_changed(&s);
             Ok(Empty {})
         })

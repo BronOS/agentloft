@@ -15,6 +15,7 @@ vi.mock('./system.ts', () => ({
     return app.opens
   },
   reveal: null,
+  download: null,
   REVEAL: '',
 }))
 beforeAll(() => {

@@ -118,6 +118,7 @@ fn finish_removal(
     // Its pages went with it, and so do their file servers.
     crate::handlers::browser::project_gone(state, folder, shown);
     state.transfers.watching.sweep();
+    crate::handlers::files::end_downloads(state, project);
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
     Ok(())

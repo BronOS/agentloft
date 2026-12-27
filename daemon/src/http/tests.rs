@@ -827,3 +827,18 @@ async fn a_save_that_kept_another_s_text_names_it() {
         assert_eq!(said["error"]["message"].as_str().unwrap().contains(name), told, "{said}");
     }
 }
+
+/// Whatever a file is called, its name stays in its two places of the header, and says no more than a name.
+#[test]
+fn a_download_s_name_stays_in_its_header() {
+    let of = |name: &str| transfer::attachment(name).to_str().unwrap().to_string();
+    assert_eq!(of("a b.zip"), "attachment; filename=\"a b.zip\"; filename*=UTF-8''a%20b.zip");
+    assert_eq!(of("Отчёт.md"), "attachment; filename=\"_____.md\"; filename*=UTF-8''%D0%9E%D1%82%D1%87%D1%91%D1%82.md");
+    for name in ["a\"; filename=\"b.exe", "a\\\"b", "a\r\nSet-Cookie: x=1", "a;b", "a%22b", "\u{202E}exe.txt", "a'b"] {
+        let value = of(name);
+        let (plain, exact) =
+            value.strip_prefix("attachment; filename=\"").unwrap().split_once("\"; filename*=UTF-8''").unwrap();
+        assert!(!plain.contains(['"', '\\', '%', ';', '\r', '\n']) && plain.is_ascii(), "{name:?}: {plain}");
+        assert!(exact.bytes().all(|b| b.is_ascii_alphanumeric() || b"%-._~".contains(&b)), "{name:?}: {exact}");
+    }
+}

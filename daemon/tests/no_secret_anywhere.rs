@@ -178,10 +178,17 @@ async fn a_file_token_goes_only_to_the_window_that_asked() {
         let read = window.call("files.read", read).await;
         tokens.push(read["result"]["bytes"]["token"].as_str().unwrap_or_else(|| panic!("{read}")).to_string());
     }
+    // A download's too: one that is used, one that waits.
+    for _ in 0..2 {
+        let down = window.call("files.download", json!({"project": project, "path": "a.md"})).await;
+        tokens.push(down["result"]["token"].as_str().unwrap_or_else(|| panic!("{down}")).to_string());
+    }
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let at = |token: &str| format!("http://localhost:{}/d/{token}", d.port);
-    for status in [200, 204] {
-        assert_eq!(http.get(at(&tokens[0])).send().await.unwrap().status(), status);
+    for used in [0, 3] {
+        for status in [200, 204] {
+            assert_eq!(http.get(at(&tokens[used])).send().await.unwrap().status(), status);
+        }
     }
     // One the front door refuses, which it does log.
     let foreign = http.get(at(&tokens[1])).header("origin", "http://evil.example").send().await.unwrap();

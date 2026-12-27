@@ -125,8 +125,6 @@ isolated agents", and isolated agents shipped in 3.4. ADR 0034 names isolated mo
 boundary, and Codex's default sandbox refuses the socket (`codex-sandbox-reaches-aloft.md`). Decide whether it closes or
 what it still asks for.
 
-Before a later step: `transfers-not-built.md` (`ctx.transfers.offer` answers `unavailable` until the routes exist).
-
 A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.md` (worth doing),
 `page-focus-hover-gap.md`, `page-focus-tab-between-window-controls.md`, `execcommand-copy-in-a-plugin-page.md`.
 

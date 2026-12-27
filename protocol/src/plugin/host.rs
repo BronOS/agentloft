@@ -552,23 +552,6 @@ method!(HostNotify, "host.notify", "Show a notice in the owner's clients (6 a mi
     project_target(&p.project)
 });
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct HostTransfersOfferParams {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub client: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct HostTransfersOfferResult {
-    pub offered: bool,
-}
-
-method!(HostTransfersOffer, "host.transfers.offer", "Offer a file to a client as a download (not built yet: `unavailable`).", TransfersOffer, HostTransfersOfferParams => HostTransfersOfferResult, |_p| {
-    Target::None
-});
-
 // ---- files, net, oauth, blobs --------------------------------------------------------------------------------------
 
 /// A folder the plugin was granted: its project's, or a `folder` setting's.
@@ -859,6 +842,10 @@ pub struct HostFilesShowTypesParams {
 
 method!(HostFilesShowTypes, "host.files.showTypes", "Show Settings › Files in one window, after a click there: what opens which file is the person's to choose.", HostFilesOpen, HostFilesShowTypesParams => Empty, |_p| {
     Target::None
+});
+
+method!(HostTransfersOffer, "host.transfers.offer", "Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked.", TransfersOffer, HostFilesShowParams => Empty, |p| {
+    project_target(&p.project)
 });
 
 method!(HostFilesReveal, "host.files.reveal", "Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here.", HostFilesOpen, HostFilesShowParams => Empty, |p| {

@@ -263,6 +263,10 @@ screen follows it.
 - What is typed for `ssh` is one checked argument after `--`, and the server's command is fixed text in one pair of quotes
   (`desktop/test/ssh.test.ts`); a typed password goes only to a question that names its server, and is in no argument
   (`desktop/test/tunnels.test.ts`).
+- Each kind of project window has one exception to "no download": its own daemon's `/d/<token>` right after a press in it,
+  to the system's save dialog, never opened (`desktop/test/downloads.test.ts`, `desktop/test/source.test.ts`).
+- A download ends with its window's connection and with its device, and a guest and an agent have none; a folder's `.zip`
+  has no link, no `.git` and only plain names (`daemon/tests/files_download.rs`, `daemon/src/transfers/*_tests.rs`).
 - The server's install command is run by a real `sh` against a stand-in package and leaves nothing half done
   (`desktop/test/install.test.ts`); no test installs a service or runs `loginctl` on this machine.
 - A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).

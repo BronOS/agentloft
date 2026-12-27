@@ -455,10 +455,9 @@ dropped and logged.
 **Transfers (ADR 0014):** the daemon owns downloads and uploads to the person's device. It owns the routes `/d/<token>`
 and `/u/<token>` (declared in the permission table), the tokens, the temp-then-link writer, the name checks and the
 paste of uploaded paths into a terminal. Plugins ask through `ctx.transfers.offer(path)`; a drop on a terminal is the
-shell's (the call is in API 1.0 and answers `unavailable` until these routes are built: ADR 0025). The desktop app
-on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
-downloads through the save gate for remote windows. The detailed token, writer and gate rules are decided in the Step
-3.1 and 3.6 designs from the rows of `docs/v1-invariants.md` section 6.
+shell's. The desktop app on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
+downloads through the save gate for remote windows. The token, writer and gate rules are ADR 0058 and section 8 of
+`docs/design/020-files/design.md`, from the rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a
 desktop app connected to a remote daemon read the protocol version in `hello` and warn on a mismatch (`aloft hook`

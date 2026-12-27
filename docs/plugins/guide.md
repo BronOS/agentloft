@@ -126,6 +126,8 @@ await ctx.files.open('src/retry.ts', { line: 12 })
 await ctx.files.openWith('src/retry.ts')
 await ctx.files.reveal('src')
 await ctx.files.showTypes()
+// And this "transfers.offer":
+await ctx.transfers.offer('src')
 ```
 
 - **`ignored`** follows the ignore files inside your folder. agentloft reads them itself and never runs `git`, so a file
@@ -141,6 +143,10 @@ await ctx.files.showTypes()
   You are told that the window was asked, not what came of it.
 - **`reveal`** works in the desktop app on the daemon's own computer. Your page's `view.reveal` is what to call it there
   ("Reveal in Finder"), and `undefined` where it cannot be done: show no button then.
+- **`ctx.transfers.offer`** gives the person a file to download, or a folder as a `.zip`: 2 GB and 20,000 files at most,
+  without `.git` and links. The click counts as for `open`. In the desktop app on the daemon's own computer, where the file
+  already is, the window shows where it is instead: so offer a download where `view.reveal` is `undefined`, and `reveal`
+  where it is not. You are told that the window was asked; the window itself says how the download goes.
 - **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
   you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take

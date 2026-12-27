@@ -21,8 +21,9 @@ function Plain({ icon, title, foot, children }: { icon: IconName; title: string;
 
 const failed = (e: unknown) => toast(why(e), { error: true })
 
-/** A file that is not text, and that nothing here opens. `cannot`: the plugin that would, and cannot now. */
-export function FileCard({ project, path, size, cannot }: { project: string; path: string; size: number; cannot: string | null }): ReactNode {
+/** A file that is not text, and that nothing here opens. `cannot`: the plugin that would, and cannot now; `onDownload`: in
+ * a window that has no app of the system's to open it with. */
+export function FileCard({ project, path, size, cannot, onDownload }: { project: string; path: string; size: number; cannot: string | null; onDownload?: (() => void) | undefined }): ReactNode {
   const { name } = parts(path)
   const end = ending(name)
   return (
@@ -39,6 +40,10 @@ export function FileCard({ project, path, size, cannot }: { project: string; pat
               {REVEAL}
             </button>
           </>
+        ) : onDownload ? (
+          <button type="button" className="al-primary" onClick={onDownload}>
+            Download
+          </button>
         ) : null
       }
     >

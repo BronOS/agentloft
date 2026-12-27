@@ -1326,6 +1326,40 @@ path: string,
  */
 ownApp: boolean, };
 
+export type FilesDownloadParams = { project: ProjectId, 
+/**
+ * A file or a folder: relative to the project, or a whole path in a folder the person allowed there.
+ */
+path: string, };
+
+export type FilesDownloadResult = { 
+/**
+ * What `files.download.progress` calls it.
+ */
+download: number, 
+/**
+ * For `GET /d/<token>`: once, within a minute, for as long as this connection lives.
+ */
+token: string, 
+/**
+ * What it is saved as, if the person does not say otherwise.
+ */
+name: string, };
+
+export type FilesCancelDownloadParams = { download: number, };
+
+export type DownloadState = "running" | "done" | "cancelled" | "failed";
+
+export type DownloadData = { download: number, state: DownloadState, 
+/**
+ * Bytes of the files sent so far, and of all of them: a folder's as they are on the disk, not in the .zip.
+ */
+sent: number, total: number, 
+/**
+ * What a folder's .zip is without, so far: links, and what could not be read.
+ */
+leftOut: number, error?: string, };
+
 export type FilesKeepParams = { file: FileId, 
 /**
  * As in `files.read`: a click on one preview never keeps the next.
@@ -2351,7 +2385,7 @@ export type TrashAskEndedData = { ask: number, };
 
 export type TrashAnswerParams = { ask: number, trash: boolean, };
 
-export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", };
+export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "downloadFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", };
 
 export type RevealTarget = { "terminal": TerminalId } | { "placement": PlacementId };
 
@@ -2999,10 +3033,6 @@ values: JsonValue, };
 
 export type HostNotifyParams = { text: string, level?: NoticeLevel, project?: ProjectId, client?: number, };
 
-export type HostTransfersOfferParams = { path: string, client?: number, };
-
-export type HostTransfersOfferResult = { offered: boolean, };
-
 export type FileRoot = { "kind": "project", project?: ProjectId, } | { "kind": "setting", key: string, project?: ProjectId, };
 
 export type HostFilesReadParams = { root: FileRoot, path: string, maxBytes?: number, };
@@ -3336,6 +3366,10 @@ export type Methods = {
   "files.setType": { params: FilesSetTypeParams; result: FileTypes };
   /** Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. Requires `file.use`. */
   "files.locate": { params: FilesLocateParams; result: FilesLocateResult };
+  /** A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, without .git, links left out. How it goes comes as `files.download.progress`. Requires `file.use`. */
+  "files.download": { params: FilesDownloadParams; result: FilesDownloadResult };
+  /** End a download this connection asked for. One that has ended already is no error. Requires `file.use`. */
+  "files.cancelDownload": { params: FilesCancelDownloadParams; result: Empty };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */
@@ -3600,8 +3634,8 @@ export type Methods = {
   "host.settings.watch": { params: HostProjectParams; result: SubResult };
   /** Show a notice in the owner's clients (6 a minute). Requires `notify`. */
   "host.notify": { params: HostNotifyParams; result: Empty };
-  /** Offer a file to a client as a download (not built yet: `unavailable`). Requires `transfers.offer`. */
-  "host.transfers.offer": { params: HostTransfersOfferParams; result: HostTransfersOfferResult };
+  /** Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked. Requires `transfers.offer`. */
+  "host.transfers.offer": { params: HostFilesShowParams; result: Empty };
   /** Read a file under a granted folder. Requires `files.read`. */
   "host.files.read": { params: HostFilesReadParams; result: HostFilesReadResult };
   /** Write a file under a granted folder (its parents made). Requires `files.write`. */
@@ -3679,6 +3713,8 @@ export type Events = {
   "files.closed": FileClosedData;
   /** An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. Requires `file.use`. */
   "files.changed": FileChangedData;
+  /** How a download of this connection goes: when it starts, twice a second, and how it ended. Requires `file.use`. */
+  "files.download.progress": DownloadData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */

@@ -74,6 +74,12 @@ function windowOf(host: Host, options: ClientOptions | undefined): number {
 
 type ReadAnswer = { revision: Revision; size: number; bytes?: string; stream?: number };
 
+/** A file of a project and the window that is to do something with it. */
+export function shown(host: Host, p: string, options?: ShowFileOptions) {
+  const project = host.project(options?.project);
+  return { path: path(p), client: windowOf(host, options), ...(project === undefined ? {} : { project }) };
+}
+
 export function files(host: Host): Files {
   async function listAll(root: WireRoot, at: string): Promise<FileEntry[]> {
     const out: FileEntry[] = [];
@@ -86,10 +92,7 @@ export function files(host: Host): Files {
     }
   }
 
-  const show = (p: string, options?: ShowFileOptions) => {
-    const project = host.project(options?.project);
-    return { path: path(p), client: windowOf(host, options), ...(project === undefined ? {} : { project }) };
-  };
+  const show = (p: string, options?: ShowFileOptions) => shown(host, p, options);
 
   return {
     async read(p: string, options?: ReadOptions): Promise<FileRead> {

@@ -6,12 +6,12 @@
   "sdk": "^1.0",
   "scope": "project",
   "main": "backend/main.ts",
-  "description": "The project's files as a tree: open, filter, make, rename and throw away.",
+  "description": "The project's files as a tree: open, filter, make, rename, download and throw away.",
   "author": "agentloft",
   "icon": "files",
   "capabilities": {
     "files": [{ "root": "$project", "access": "write" }],
-    "protocol": ["files.open", "terminals.open"]
+    "protocol": ["files.open", "terminals.open", "transfers.offer"]
   },
   "contributes": {
     "views": [

@@ -1067,7 +1067,15 @@ macro_rules! owner_only {
     )*};
 }
 
-owner_only!(PluginChanged, PluginRemoved, HostChanged, ActionChanged, AgentsChanged, AgentsOutcome);
+owner_only!(
+    PluginChanged,
+    PluginRemoved,
+    HostChanged,
+    ActionChanged,
+    AgentsChanged,
+    AgentsOutcome,
+    agentloft_protocol::DownloadProgress
+);
 
 /// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine), and no
 /// file's pane.

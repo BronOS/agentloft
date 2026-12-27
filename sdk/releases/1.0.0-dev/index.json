@@ -21,7 +21,7 @@
   },
   "files": {
     "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
-    "api.json": "4628620577e1247d7d1b7da044da0f2b336ea0b1be45ebe98430b4075f84cb8f",
+    "api.json": "a652cc98644f86e15a0a0692bdb42495046eb43247a0c047f90eedaf1a53331f",
     "editor.d.ts": "82fb93ee16c704ca120f9e8dcf98d8edd162dae6b54ea72caf4dc7bc2c5f46a9",
     "editor.js": "2afb2f165d33fc7901cedb63b591febe8ff2b6d881b81c7590b9fea62eb48314",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
@@ -59,9 +59,9 @@
     "editor/yaml-5OBVB6C3.js": "9f1e24f94f0d14664e1b68cd23add2dc02d9f7491a24b0e4d016af72cfb0ab80",
     "frame-links.js": "0ed51ec23eec6ed23205856a1148cb6956732de46eadc67a7bdeef5e0b2fef33",
     "manifest.schema.json": "66f2d680df30f39fc89da145bdfaf66a7b6bc7217b481450c85777acd2621d8f",
-    "plugin.d.ts": "838fdecef0f38732680d58d0058af448b5433a4afeb9bf4dea73d17038eee907",
+    "plugin.d.ts": "283b716d28e2f85f5082fbeab6033d25d5e3f323acfc8cb93853da265010d061",
     "since.json": "a18b3c0249c7faa27052813307d2e25893af611c38b02b21eab6d3e1a4126f5e",
-    "view.d.ts": "62ceb6d826a54d86586a00a7fcab5e8d7282b0c4f527026e349df894baae26a1",
+    "view.d.ts": "014e429a6dbfd8e6dce36c04b44d3850d1495e844f706452c7cc77ff1bf4927e",
     "view.js": "4715cd1d9da1f4342ade80f60a0d6f5435cac22f6892308993dc74d7238d9d70"
   }
 }

@@ -642,6 +642,57 @@ impl Method for FilesLocate {
     }
 }
 
+// ---- downloads ---------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesDownloadParams {
+    pub project: ProjectId,
+    /// A file or a folder: relative to the project, or a whole path in a folder the person allowed there.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesDownloadResult {
+    /// What `files.download.progress` calls it.
+    pub download: u32,
+    /// For `GET /d/<token>`: once, within a minute, for as long as this connection lives.
+    pub token: String,
+    /// What it is saved as, if the person does not say otherwise.
+    pub name: String,
+}
+
+pub struct FilesDownload;
+
+impl Method for FilesDownload {
+    const NAME: &'static str = "files.download";
+    const DOC: &'static str = "A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, \
+                               without .git, links left out. How it goes comes as `files.download.progress`.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesDownloadParams;
+    type Result = FilesDownloadResult;
+    fn target(params: &FilesDownloadParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesCancelDownloadParams {
+    pub download: u32,
+}
+
+pub struct FilesCancelDownload;
+
+impl Method for FilesCancelDownload {
+    const NAME: &'static str = "files.cancelDownload";
+    const DOC: &'static str = "End a download this connection asked for. One that has ended already is no error.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesCancelDownloadParams;
+    type Result = Empty;
+    fn target(_: &FilesCancelDownloadParams) -> Target {
+        Target::None
+    }
+}
+
 // ---- events ------------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -703,5 +754,46 @@ impl Event for FileChanged {
     type Data = FileChangedData;
     fn target(data: &FileChangedData) -> Target {
         Target::File(data.file)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadState {
+    Running,
+    /// All of it was taken.
+    Done,
+    /// The person ended it, here or in the browser, or the browser lost it.
+    Cancelled,
+    /// `error` says why.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadData {
+    pub download: u32,
+    pub state: DownloadState,
+    /// Bytes of the files sent so far, and of all of them: a folder's as they are on the disk, not in the .zip.
+    pub sent: f64,
+    pub total: f64,
+    /// What a folder's .zip is without, so far: links, and what could not be read.
+    pub left_out: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// To the one connection that asked for the download.
+pub struct DownloadProgress;
+
+impl Event for DownloadProgress {
+    const TOPIC: &'static str = "files.download.progress";
+    const DOC: &'static str =
+        "How a download of this connection goes: when it starts, twice a second, and how it ended.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Data = DownloadData;
+    fn target(_: &DownloadData) -> Target {
+        Target::None
     }
 }

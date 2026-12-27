@@ -17,6 +17,7 @@ import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } f
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
+import { guardDownloads } from './downloads.ts'
 import { EVENTS, folderDialog, linkTarget, serve, type FirstRunHandlers, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
@@ -1118,11 +1119,16 @@ if (!app.requestSingleInstanceLock()) {
     })
     electron.powerMonitor.on('resume', () => ssh.hurry())
     app.on('will-quit', () => ssh.stopAll())
+    const saving = {
+      folder: () => app.getPath('downloads'),
+      say: (w: BrowserWindow, message: string, detail: string) => dialog.showMessageBox(w, { type: 'info', message, detail, buttons: ['OK'], normalizeAccessKeys: false }),
+    }
     far = remotes({
       known,
       tunnels: ssh,
       wins: () => wins.values(),
       open,
+      saving,
       localPort: () => main?.port ?? null,
       serveApp,
       leaving: (page) => texts.ask(page),
@@ -1141,7 +1147,15 @@ if (!app.requestSingleInstanceLock()) {
       if (!ok && details.resourceType === 'mainFrame' && details.webContentsId !== undefined) refused.add(details.webContentsId)
       cb({ cancel: !ok })
     })
-    s.on('will-download', (e) => e.preventDefault())
+    guardDownloads(s, {
+      origin,
+      window: (wc) => {
+        const rec = wins.get(wc.id)
+        return rec?.kind.kind === 'project' && rec.kind.remote === undefined && !rec.kind.hidden ? rec.window : null
+      },
+      elsewhere: false,
+      ...saving,
+    })
 
     guardSession(session.fromPartition(BROWSER_PARTITION), () => main?.port ?? null)
 

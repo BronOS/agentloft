@@ -633,7 +633,10 @@ function menuFor(r, x, y) {
           null,
           { icon: 'pen', label: 'Rename', key: 'F2', run: () => rename(r) },
           { icon: 'link', label: 'Copy path', run: () => copy(path) },
-          ...(reveal ? [{ icon: 'external', label: reveal, run: () => act({ t: 'reveal', path }) }] : []),
+          // Where the file is, or, where this window cannot show that, the file itself.
+          reveal
+            ? { icon: 'external', label: reveal, run: () => act({ t: 'reveal', path }) }
+            : { icon: 'download', label: r.type === 'folder' ? 'Download as a .zip' : 'Download', run: () => act({ t: 'download', path }) },
           null,
           { icon: 'trash', label: 'Move to Trash', danger: true, run: () => act({ t: 'trash', path }) },
         ]

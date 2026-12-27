@@ -6,7 +6,7 @@ import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { plain, why } from '../context.ts'
-import { REVEAL } from '../files/system.ts'
+import { REVEAL, reveal as revealFile } from '../files/system.ts'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
 import type { EffectAct } from './channel.ts'
@@ -23,7 +23,7 @@ export function noticeHere(d: NoticeShowData, project: string | null): boolean {
 }
 
 /** An effect on a file of a project, or on what opens which file. */
-type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' | 'showFileTypes' }>
+type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' | 'downloadFile' | 'showFileTypes' }>
 
 /** What a plugin asks to do without a click: an effect on the system, showing one of this window's places, or a file. */
 type Asked = EffectAct | { kind: 'show'; what: string } | FileEffect
@@ -116,23 +116,25 @@ export async function runEffect(
   if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target)
 }
 
-const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', showFileTypes: 'gear' } as const
+const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', downloadFile: 'download', showFileTypes: 'gear' } as const
 
 function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode; yes: string } {
   if (act.kind === 'show') return { title: `${plugin} wants to show ${act.what}`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
   if (act.kind === 'showFileTypes') {
     return { title: `${plugin} wants to show Settings › Files`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
   }
-  if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile') {
+  if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile' || act.kind === 'downloadFile') {
+    // Where the file already is, a download shows it.
+    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
     return {
-      title: act.kind === 'revealFile' ? `${plugin} wants to show a file’s place` : `${plugin} wants to open a file`,
+      title: `${plugin} wants to ${does === 'download' ? 'give you a download' : does}`,
       text: (
         <>
           {'It asked without a click from you, so agentloft asks first. '}
           <span className="url">{plain(act.path, 400)}</span>
         </>
       ),
-      yes: act.kind === 'openFile' ? 'Open' : act.kind === 'openFileWith' ? 'Open with…' : REVEAL,
+      yes: act.kind === 'openFile' ? 'Open' : act.kind === 'openFileWith' ? 'Open with…' : does === 'download' ? 'Download' : REVEAL,
     }
   }
   if (act.kind === 'open') {

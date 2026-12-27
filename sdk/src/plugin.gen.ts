@@ -1096,10 +1096,6 @@ values: JsonValue, };
 
 export type HostNotifyParams = { text: string, level?: NoticeLevel, project?: ProjectId, client?: number, };
 
-export type HostTransfersOfferParams = { path: string, client?: number, };
-
-export type HostTransfersOfferResult = { offered: boolean, };
-
 export type FileRoot = { "kind": "project", project?: ProjectId, } | { "kind": "setting", key: string, project?: ProjectId, };
 
 export type HostFilesReadParams = { root: FileRoot, path: string, maxBytes?: number, };
@@ -1393,8 +1389,8 @@ export type HostMethods = {
   "host.settings.watch": { params: HostProjectParams; result: SubResult };
   /** Show a notice in the owner's clients (6 a minute). */
   "host.notify": { params: HostNotifyParams; result: Empty };
-  /** Offer a file to a client as a download (not built yet: `unavailable`). */
-  "host.transfers.offer": { params: HostTransfersOfferParams; result: HostTransfersOfferResult };
+  /** Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked. */
+  "host.transfers.offer": { params: HostFilesShowParams; result: Empty };
   /** Read a file under a granted folder. */
   "host.files.read": { params: HostFilesReadParams; result: HostFilesReadResult };
   /** Write a file under a granted folder (its parents made). */

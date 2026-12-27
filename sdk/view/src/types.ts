@@ -155,7 +155,8 @@ export interface View {
   readonly file: OpenFile | undefined
   /**
    * What this window calls `ctx.files.reveal` ("Reveal in Finder", "Show in file manager"), for your button or menu;
-   * `undefined` where it cannot be done: in a web browser, and on another computer than the daemon's.
+   * `undefined` where it cannot be done: in a web browser, and on another computer than the daemon's. Offer a download
+   * there (`ctx.transfers.offer`).
    */
   readonly reveal: string | undefined
   /**

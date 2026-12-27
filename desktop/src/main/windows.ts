@@ -10,6 +10,7 @@ import type { AppPage } from '@agentloft/sdk/bridge.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdir, open, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { watchActs } from './downloads.ts'
 import { EVENTS, FIRST_RUN_ORIGIN, originOf } from './ipc.ts'
 import { partition, webOrigin } from './daemons.ts'
 import { guestRequestAllowed, isWeb, lockGuest, passSwitchKey } from './pages.ts'
@@ -327,6 +328,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
     })
   })
   watchPresses(w.webContents, () => w.getContentBounds())
+  watchActs(w.webContents)
   // Some window systems size a new window by its minimum: the remembered place is set again once it exists.
   if (bounds) w.setBounds(bounds)
   else w.setSize(size.width, size.height)

@@ -1,7 +1,10 @@
-// A file in the system's own app, and in Finder or the file manager: the desktop app's alone, in a window on this
-// computer's daemon. Its main process asks the daemon where the file is, and refuses what would run.
+// A file outside agentloft: in the system's own app, and in Finder or the file manager, which are the desktop app's alone,
+// in a window on this computer's daemon (its main process asks the daemon where the file is, and refuses what would run);
+// everywhere else a download.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
+import type { Session } from '../session/session.ts'
+import { toast } from '../ui/toast.tsx'
 
 const app = bridge
 
@@ -12,3 +15,13 @@ export const reveal = app?.reveal ? (project: string, path: string) => app.revea
 export const openInSystem = app?.openInSystem ? (project: string, path: string) => app.openInSystem!(project, path) : null
 
 export const REVEAL = app?.platform === 'mac' ? 'Reveal in Finder' : 'Show in file manager'
+
+/** Gives the person the file, or the folder as a .zip, and shows how that goes; it says itself why when it fails. Null in
+ * the app on this computer: the file is here already, and Reveal shows it. */
+export const download = app
+  ? null
+  : (session: Session, project: string, path: string): Promise<void> =>
+      import('./downloads.tsx').then(
+        (m) => m.download(session, project, path),
+        () => toast('The download could not start: agentloft was updated or stopped while this page was open. Reload it.', { error: true }),
+      )

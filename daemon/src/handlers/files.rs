@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use agentloft_protocol::*;
+use tokio::time::Instant;
 
 use super::browser::{layout_refused, too_wide};
 use super::overlay::{Rate, opener, within_rate};
@@ -15,10 +16,12 @@ use crate::files::openers::Offer;
 use crate::files::rules::{By, May, With};
 use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
 use crate::plugins::fence::Refusal;
+use crate::plugins::files::Stop;
 use crate::plugins::ports::Granted;
 use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::{Open, State};
+use crate::transfers::download;
 use crate::transfers::read::Reading;
 use crate::transfers::write::Writing;
 
@@ -483,6 +486,53 @@ async fn locate(s: Arc<State>, call: Call, p: FilesLocateParams) -> Result<Files
     .await
 }
 
+/// `files.download`: looks at what is asked for, a folder by all its files, and only then gives a token for it.
+async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<FilesDownloadResult, HandlerError> {
+    let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
+    let allowed = s.folders.folders_of(&p.project);
+    let stop = Stop::at(call.deadline.into_std());
+    // Whoever does not wait for the answer any more ends the counting.
+    let _waits = stop.with_me();
+    let wanted = on_disk(move || {
+        let mut spot = Spot::inside(&folder, &p.path);
+        let mut root = spot.root(&*fence)?;
+        let mut named = files::named(&root, &folder, &p.path);
+        let outside = Path::new(&p.path).is_absolute() && named.as_ref().is_err_and(|why| *why == Refusal::Outside);
+        if outside {
+            spot = allowed::spot(&folder, &allowed, &p.path).ok_or_else(allowed::not_allowed)?;
+            root = spot.root(&*fence)?;
+            named = files::named(&root, &spot.folder, &spot.path);
+        }
+        let (path, opened) = named.map_err(refused)?;
+        let kind = opened.metadata().map_err(|e| refused(Refusal::from_io(&e)))?;
+        let folder = kind.is_dir();
+        if !folder && !kind.is_file() {
+            return Err(refused(Refusal::NotFile));
+        }
+        let size = if folder { download::measure(&root, &path, &stop)? } else { kind.len() };
+        let leaf = download::said(Path::new(&path).file_name().unwrap_or_default());
+        let name = if folder { format!("{leaf}.zip") } else { leaf };
+        let kept = if outside { spot.folder.join(&path).display().to_string() } else { path.clone() };
+        spot.path = path;
+        Ok(download::Wanted { project: p.project, path: kept, spot, name, folder, size })
+    })
+    .await?;
+    let (project, name) = (wanted.project.clone(), wanted.name.clone());
+    let (download, token) = s.transfers.downloads.begin(call.connection, &call.outbox, wanted, Instant::now())?;
+    // Its folder may have been taken back while it was looked at.
+    end_downloads(&s, &project);
+    Ok(FilesDownloadResult { download, token, name })
+}
+
+/// Ends the project's downloads that its folders do not allow any more: all of them once the project is gone.
+pub fn end_downloads(s: &State, project: &ProjectId) {
+    let folder = s.model.project(project).map(|p| p.folder);
+    let allowed = s.folders.folders_of(project);
+    s.transfers.downloads.taken_back(project, |wanted| {
+        folder.as_ref().is_some_and(|folder| allowed::spot(folder, &allowed, &wanted.path).is_some())
+    });
+}
+
 /// The openers usable in some project.
 fn everywhere(s: &State) -> Vec<Offer> {
     let known = s.model.snapshot(s.live_status().as_ref(), &mut || 0).projects;
@@ -635,6 +685,12 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
     r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, call, p| Box::pin(offered(s.clone(), call, p)));
     r.add_later::<FilesOpenWith>(Limit::DEFAULT, |s, call, p| Box::pin(open_with(s.clone(), call, p)));
+    // A big folder on a slow disk takes its time to count.
+    r.add_later::<FilesDownload>(Limit::taking(30), |s, call, p| Box::pin(download(s.clone(), call, p)));
+    r.add::<FilesCancelDownload>(|s, caller, p| {
+        s.transfers.downloads.cancel(caller.connection, p.download);
+        Ok(Empty {})
+    });
     r.add_later::<FilesLocate>(Limit::DEFAULT, |s, call, p| Box::pin(locate(s.clone(), call, p)));
     r.add::<FilesTypes>(|s: &State, caller, _| types(s, caller.is_by_ticket()));
     r.add::<FilesSetType>(|s: &State, caller, p| set_type(s, caller.is_by_ticket(), p));
@@ -662,4 +718,4 @@ pub fn register(r: &mut Router<State>) {
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

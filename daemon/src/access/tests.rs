@@ -1076,12 +1076,22 @@ fn a_file_s_events_are_the_owner_s() {
     let closed = agentloft_protocol::FileClosedData { project: p("p1"), file: agentloft_protocol::FileId(1) };
     let file = agentloft_protocol::FileId(1);
     let written = agentloft_protocol::FileChangedData { project: p("p1"), file, generation: 1, save: Some(3) };
+    let sent = agentloft_protocol::DownloadData {
+        download: 1,
+        state: agentloft_protocol::DownloadState::Running,
+        sent: 1.0,
+        total: 2.0,
+        left_out: 0,
+        error: None,
+    };
     for who in [Grant::Owner { trusted: false }, Grant::LocalShell] {
+        assert_eq!(agentloft_protocol::DownloadProgress::view(&who, &sent), Some(sent.clone()));
         assert_eq!(FilePaneChanged::view(&who, &shown), Some(shown.clone()));
         assert_eq!(FileClosed::view(&who, &closed), Some(closed.clone()));
         assert_eq!(FileChanged::view(&who, &written), Some(written.clone()));
     }
     for who in [guest("p1", Scope::All), guest("p1", only(&[1])), agent(1, "p1")] {
+        assert_eq!(agentloft_protocol::DownloadProgress::view(&who, &sent), None, "{who:?}");
         assert_eq!(FilePaneChanged::view(&who, &shown), None, "{who:?}");
         assert_eq!(FileClosed::view(&who, &closed), None, "{who:?}");
         assert_eq!(FileChanged::view(&who, &written), None, "{who:?}");

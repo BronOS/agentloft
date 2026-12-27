@@ -13,7 +13,7 @@ export type Held = 'tab' | 'cell' | 'panel' | 'over'
 
 /** `state`: how what the person typed is kept, `aloud`: said by a screen reader, which else would talk over their
  * typing; `by`: the plugin its opener names, if one does; `cannot`: that plugin cannot show it now, so core does. */
-export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onOpenWith, onClose }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onOpenWith?: () => void; onClose?: (() => void) | undefined }): ReactNode {
+export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onDownload, onOpenWith, onClose }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onDownload?: (() => void) | undefined; onOpenWith?: () => void; onClose?: (() => void) | undefined }): ReactNode {
   const { actions } = useWin()
   const { dir, name } = parts(f.path)
   const said = [
@@ -40,6 +40,11 @@ export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, e
       <span className="sp" />
       {extra}
       {by && !cannot ? <span className="by">{by}</span> : null}
+      {onDownload ? (
+        <button type="button" className="al-ghost al-icon al-small" aria-label={`Download ${name}`} title="Download" onClick={onDownload}>
+          <Icon name="download" />
+        </button>
+      ) : null}
       {onOpenWith ? (
         <button type="button" className="al-ghost al-small" aria-haspopup="dialog" onClick={onOpenWith}>
           Open with…

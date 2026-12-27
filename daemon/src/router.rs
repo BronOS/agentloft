@@ -663,7 +663,8 @@ mod tests {
             "files.openWith" => json!({"file": 1, "generation": 1, "opener": {"kind": "card"}, "place": "tab"}),
             "files.types" => json!({}),
             "files.setType" => json!({"kind": ".sh"}),
-            "files.locate" => json!({"project": "p1", "path": "a"}),
+            "files.locate" | "files.download" => json!({"project": "p1", "path": "a"}),
+            "files.cancelDownload" => json!({"download": 1}),
             "trash.answer" => json!({"ask": 1, "trash": true}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
@@ -1424,7 +1425,7 @@ mod tests {
                 agentloft_protocol::plugin::examples::example_params("host.oauth.authorize").unwrap(),
             ),
             ("host.terminals.open", json!({"launch": {"kind": "shell"}, "project": "p1"})),
-            ("host.transfers.offer", json!({"path": "x", "project": "p1"})),
+            ("host.transfers.offer", json!({"path": "x", "project": "p1", "client": 1})),
             ("host.processes.spawn", json!({"argv": ["x"], "project": "p1"})),
             ("host.links.open", json!({"url": "https://example.dev", "client": 1})),
         ];

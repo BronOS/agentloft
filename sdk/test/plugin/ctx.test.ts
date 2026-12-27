@@ -447,11 +447,13 @@ describe('ctx', () => {
     const { rpc, ctx } = setup()
     await rejectsWith(ctx.files.open('a.md'), 'badParams') // no window outside a click
     await rejectsWith(ctx.files.trash('a.md'), 'badParams')
+    await rejectsWith(ctx.transfers.offer('a.md'), 'badParams')
     rpc.answer('host.files.trash', { trashed: false })
     ctx.actions.on('go', async () => {
       await ctx.files.open('src/a.md', { line: 3, keep: true, place: 'overlay' })
       await ctx.files.openWith('src/a.md')
       await ctx.files.reveal('src')
+      await ctx.transfers.offer('src')
       await ctx.files.showTypes()
       assert.equal(await ctx.files.trash('src', { timeoutMs: 5 * 60_000 }), false)
     })
@@ -460,6 +462,7 @@ describe('ctx', () => {
     assert.deepEqual(rpc.of('host.files.open')[0]!.params, { ...here, path: 'src/a.md', line: 3, keep: true, place: 'overlay' })
     assert.deepEqual(rpc.of('host.files.openWith')[0]!.params, { ...here, path: 'src/a.md' })
     assert.deepEqual(rpc.of('host.files.reveal')[0]!.params, { ...here, path: 'src' })
+    assert.deepEqual(rpc.of('host.transfers.offer')[0]!.params, { ...here, path: 'src' })
     assert.deepEqual(rpc.of('host.files.showTypes')[0]!.params, { client: 7 })
     const root = { kind: 'project', project: 'p1' }
     assert.deepEqual(rpc.of('host.files.trash')[0]!.params, { root, path: 'src', client: 7 })

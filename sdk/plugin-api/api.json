@@ -5820,8 +5820,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: ClientOptions",
-                  "type": "ClientOptions",
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
                   "optional": true,
                   "rest": false
                 }

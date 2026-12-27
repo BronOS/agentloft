@@ -17,7 +17,7 @@ import { CloseGroup, RenameNode } from './dialogs.tsx'
 import { PLACES } from '../browser/PageFrame.tsx'
 import type { Pages } from '../browser/names.ts'
 import type { Files } from '../files/names.ts'
-import { REVEAL, reveal } from '../files/system.ts'
+import { download, REVEAL, reveal } from '../files/system.ts'
 import { seatOf, type Rooms } from '../rooms/names.ts'
 import { isLone, itemName, label, leafItem, leafOf, type Lone, type Views } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
@@ -454,6 +454,7 @@ export function PageItems({ page }: { page: number }): ReactNode {
 /** What can be done with the file a tab has: another opener for it, and its place in the system's own window. */
 function FileActs({ project, path, ask }: { project: string; path: string; ask: { id: number; generation: number } | { terminal: number } }): ReactNode {
   const w = useWin()
+  const { session } = useApp()
   return (
     <>
       <MenuItem onSelect={() => w.ask({ kind: 'openWith', file: ask })}>
@@ -464,6 +465,11 @@ function FileActs({ project, path, ask }: { project: string; path: string; ask: 
         <MenuItem onSelect={() => void reveal!(project, path).catch((e: unknown) => w.notice(why(e), { error: true }))}>
           <Icon name="external" />
           <span className="al-lbl">{REVEAL}</span>
+        </MenuItem>
+      ) : download ? (
+        <MenuItem onSelect={() => void download!(session, project, path)}>
+          <Icon name="download" />
+          <span className="al-lbl">Download</span>
         </MenuItem>
       ) : null}
       <hr />

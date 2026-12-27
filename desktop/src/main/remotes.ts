@@ -8,6 +8,7 @@ import type { BrowserWindow, Session } from 'electron'
 import type { DaemonReport, DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
+import { guardDownloads, type DownloadDeps } from './downloads.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
 import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type SshSpec, type Wrong } from './ssh.ts'
 import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
@@ -26,6 +27,8 @@ export interface RemoteDeps {
   tunnels: Tunnels
   wins: () => Iterable<Win>
   open: (kind: Project) => BrowserWindow
+  /** Where a download goes, and how it is said that one does not. */
+  saving: Pick<DownloadDeps, 'folder' | 'say'>
   /** The local daemon's port: what a site framed there may not reach. */
   localPort: () => number | null
   /** Sets up the app's own scheme on a session (the "does not answer" page). */
@@ -111,7 +114,7 @@ export function remotes(d: RemoteDeps) {
       const down = d.tunnels.state(origin) !== null && !d.tunnels.isUp(origin) && new URL(r.url).host === host
       cb({ cancel: down || !remoteRequestAllowed(r.url, r.resourceType === 'mainFrame', origin, d.localPort()) })
     })
-    s.on('will-download', (e) => e.preventDefault())
+    guardDownloads(s, { origin: () => origin, window: (wc) => seen(origin).find((w) => w.rec.window.webContents === wc)?.rec.window ?? null, elsewhere: true, ...d.saving })
     d.serveApp(s)
     return s
   }

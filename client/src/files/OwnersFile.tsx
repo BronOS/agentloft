@@ -22,7 +22,7 @@ import { FileCard, FileTrouble } from './FileCard.tsx'
 import type { PaneProps } from './FilePane.tsx'
 import { contentDrawn, focusFile } from './keys.ts'
 import { openerWords, parts } from './names.ts'
-import { openInSystem } from './system.ts'
+import { download, openInSystem } from './system.ts'
 import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
@@ -216,6 +216,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
     onClose?.()
     actions.closeFile(f.id)
   }
+  const save = download ? () => void download!(session, project, path) : undefined
 
   // An earlier window may have left a text for a file that is gone.
   const gone = read?.kind === 'gone' && write === true
@@ -250,7 +251,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onOpenWith={() => setAsking(generation)} onClose={onClose} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} />
       {asking === generation ? (
         <Suspense fallback={null}>
           <OpenWith f={f} held={held} onClose={() => setAsking(null)} />
@@ -273,7 +274,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
           {content === null ? (
             <output className="vload">{live ? 'Opening the file…' : 'Connecting to agentloft…'}</output>
           ) : (
-            <Content f={f} read={content} shown={shown} atId={atId} cannot={by} again={lookAgain} close={close} />
+            <Content f={f} read={content} shown={shown} atId={atId} cannot={by} save={save} again={lookAgain} close={close} />
           )}
         </div>
       )}
@@ -371,14 +372,14 @@ function useCompare(f: FileInfo, doc: DocView | null, docs: Documents): { shown:
 }
 
 /** The file as core shows it: its text or its card, or why there is nothing to show. */
-function Content({ f, read, shown, atId, cannot, again, close }: { f: FileInfo; read: FileRead; shown: ShownText | null; atId: string; cannot: string | null; again: () => void; close: () => void }): ReactNode {
+function Content({ f, read, shown, atId, cannot, save, again, close }: { f: FileInfo; read: FileRead; shown: ShownText | null; atId: string; cannot: string | null; save: (() => void) | undefined; again: () => void; close: () => void }): ReactNode {
   const { name } = parts(f.path)
   const closing = { label: 'Close it', ghost: true, onClick: close }
   switch (read.kind) {
     case 'text':
       return shown && <PlainText key={f.generation} shown={shown} line={f.line ?? null} atId={atId} />
     case 'other':
-      return <FileCard project={f.project} path={f.path} size={read.is.size} cannot={cannot} />
+      return <FileCard project={f.project} path={f.path} size={read.is.size} cannot={cannot} onDownload={save} />
     case 'gone':
       return (
         <FileTrouble title="This file is gone" actions={[{ label: 'Look again', primary: true, onClick: again }, closing]}>

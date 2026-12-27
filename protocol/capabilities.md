@@ -66,6 +66,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `files.types` | `settings.read` | What opens which kind of file, in every project where the opener is on. |
 | `files.setType` | `settings.edit` | Choose what opens a kind of file from now on, or take the choice back. |
 | `files.locate` | `file.use` | Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. |
+| `files.download` | `file.use` | A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, without .git, links left out. How it goes comes as `files.download.progress`. |
+| `files.cancelDownload` | `file.use` | End a download this connection asked for. One that has ended already is no error. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |
@@ -198,7 +200,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.settings.secret` | `plugin.self` | One secret setting's value. |
 | `host.settings.watch` | `plugin.self` | Watch the plugin's settings; the first signal is the snapshot. |
 | `host.notify` | `notify` | Show a notice in the owner's clients (6 a minute). |
-| `host.transfers.offer` | `transfers.offer` | Offer a file to a client as a download (not built yet: `unavailable`). |
+| `host.transfers.offer` | `transfers.offer` | Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked. |
 | `host.files.read` | `files.read` | Read a file under a granted folder. |
 | `host.files.write` | `files.write` | Write a file under a granted folder (its parents made). |
 | `host.files.list` | `files.read` | List a folder under a granted folder, a page at a time. |
@@ -243,6 +245,7 @@ A connection receives an event only if its principal holds the capability on the
 | `files.pane` | `project.read` | A file opened, or its pane shows another file, opener or line, or is kept. |
 | `files.closed` | `project.read` | A file's pane closed. |
 | `files.changed` | `file.use` | An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. |
+| `files.download.progress` | `file.use` | How a download of this connection goes: when it starts, twice a second, and how it ended. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |

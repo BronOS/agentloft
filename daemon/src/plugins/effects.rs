@@ -82,6 +82,7 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         | Effect::OpenFile { .. }
         | Effect::OpenFileWith { .. }
         | Effect::RevealFile { .. }
+        | Effect::DownloadFile { .. }
         | Effect::ShowFileTypes {}) => Ok(other),
     }
 }
@@ -90,7 +91,10 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
 fn once(effect: &Effect) -> Option<Use> {
     match effect {
         Effect::OpenFile { project, path, .. } => Some(Use::File(project.clone(), path.clone())),
-        Effect::OpenFileWith { .. } | Effect::RevealFile { .. } | Effect::ShowFileTypes {} => Some(Use::Other),
+        Effect::OpenFileWith { .. }
+        | Effect::RevealFile { .. }
+        | Effect::DownloadFile { .. }
+        | Effect::ShowFileTypes {} => Some(Use::Other),
         Effect::Open { .. } | Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. } => None,
     }
 }
