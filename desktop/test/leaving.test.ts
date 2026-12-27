@@ -46,6 +46,25 @@ test('a page that never answers holds it no longer than the deadline; one that i
   assert.equal(slow.ask(1), null)
 })
 
+test('before the storage goes too, a draft in it is no copy, and a page that does not answer may have one', async () => {
+  const l = leaving(1000)
+  const said: unknown[] = []
+  l.keeps({ id: 1, isDestroyed: () => false, send: (_, drafts) => void said.push(drafts) })
+  const plain = l.ask(1)!
+  const drafts = l.ask(1, true)!
+  l.saved(1, false)
+  assert.equal(await plain, false)
+  await new Promise((r) => setImmediate(r))
+  // Its first answer was to another question.
+  assert.deepEqual(said, [false, true])
+  l.saved(1, true)
+  assert.equal(await drafts, true)
+  const hung = leaving(10)
+  hung.keeps(page(2))
+  assert.equal(await hung.ask(2), false)
+  assert.equal(await hung.ask(2, true), true)
+})
+
 test('the person is asked of each page that has the only copy of a text, and going back to one keeps them all', async () => {
   for (const [says, goes, asked] of [
     [{ 1: true, 3: true }, [1, 3], [1, 3]],

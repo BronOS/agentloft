@@ -13,29 +13,30 @@ export const SAVE_MS = 2000
 export interface Page {
   readonly id: number
   isDestroyed(): boolean
-  send(channel: string): void
+  send(channel: string, value?: unknown): void
 }
 
 export function leaving(ms = SAVE_MS) {
   const keeps = new Map<number, Page>()
-  const asked = new Map<number, { saved: (only: boolean) => void; done: Promise<boolean> }>()
+  const asked = new Map<number, { saved: (only: boolean) => void; done: Promise<boolean>; drafts: boolean }>()
 
   /** Null for a page with nothing to save; else done once it has saved, or at the deadline: whether it says that it has the
-   * only copy of a text. Asked twice, it is asked once. */
-  function ask(id: number): Promise<boolean> | null {
+   * only copy of a text. Asked twice, it is asked once. `drafts`: its storage goes too, so a draft there is no copy, and a page
+   * that does not answer in time may have one. */
+  function ask(id: number, drafts = false): Promise<boolean> | null {
     const under = asked.get(id)
-    if (under) return under.done
+    if (under) return drafts && !under.drafts ? under.done.then(() => ask(id, true) ?? false) : under.done
     const page = keeps.get(id)
     if (!page || page.isDestroyed()) return null
     let saved!: (only: boolean) => void
-    let has = false
+    let has = drafts
     const answer = new Promise<boolean>((r) => (saved = r)).then((only) => (has = only))
     const done = within(answer, ms).then(() => {
       asked.delete(id)
       return has
     })
-    asked.set(id, { saved, done })
-    page.send(EVENTS.leaving)
+    asked.set(id, { saved, done, drafts })
+    page.send(EVENTS.leaving, drafts)
     return done
   }
 
@@ -52,7 +53,7 @@ export function leaving(ms = SAVE_MS) {
       asked.get(id)?.saved(false)
     },
     ask,
-    all: async () => void (await Promise.all([...keeps.keys()].map(ask))),
+    all: async () => void (await Promise.all([...keeps.keys()].map((id) => ask(id)))),
   }
 }
 
