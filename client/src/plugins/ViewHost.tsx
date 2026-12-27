@@ -13,13 +13,13 @@ import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import type { Files } from '../files/names.ts'
-import { openInSystem, reveal } from '../files/system.ts'
+import { openInSystem, reveal, upload } from '../files/system.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
-import type { HostSize, PageError, PageTheme } from './channel.ts'
+import type { HostSize, PageError, PageTheme, UploadAsk } from './channel.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
@@ -343,6 +343,16 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
     if (!shown) page.current?.send({ t: 'flush', id: 0 })
   }, [attached, shown])
 
+  /** Into the project of the view, or of the window for one that is every project's. */
+  const into = model.projects.find((p) => p.id === (v?.project ?? win?.project?.id))
+  const onUpload =
+    upload && into && !guest && v
+      ? async ({ folder, files }: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void): Promise<{ paths: (string | null)[] } | { error: PageError }> => {
+          const how = await upload!(session, { project: into.id, folder, files, view: placement }, { projectName: into.name, signal, heard, ...(gesture ? {} : { asks: v.pluginName }) })
+          return how.cancelled ? { error: { code: 'cancelled' } } : how.error ? { error: how.error } : { paths: how.paths }
+        }
+      : null
+
   const restart = () => {
     if (v) session.call('plugin.restart', { plugin: v.plugin, ...(v.project ? { project: v.project } : {}) }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
   }
@@ -380,6 +390,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
       {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
+      {...(onUpload ? { onUpload } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)

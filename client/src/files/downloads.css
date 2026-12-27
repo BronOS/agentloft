@@ -1,9 +1,0 @@
-/* A download under way, among the toasts: the line of docs/ux/screens/files.html. */
-.al-toast.pinned > .downline { display: grid; gap: 6px; width: min(380px, calc(100vw - 72px)); }
-.downline > div { display: flex; align-items: center; gap: 8px; }
-.downline .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.downline .much { flex: none; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
-.downline progress { appearance: none; display: block; width: 100%; height: 4px; border: 0 solid; border-radius: 2px; overflow: clip; background: var(--al-surface-3); }
-.downline progress::-webkit-progress-bar { background: transparent; }
-.downline progress::-webkit-progress-value { background: var(--al-accent); }
-.downline progress::-moz-progress-bar { background: var(--al-accent); }

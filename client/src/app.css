@@ -47,6 +47,8 @@ body { margin: 0; overflow: hidden; }
 .strip .al-notice { box-shadow: none; }
 .panes { flex: 1; min-height: 0; display: grid; background: var(--al-border); }
 .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--al-term-bg); }
+/* Files are held over it: over the canvas, which would cover the pane's own shadow. */
+.pane.drop::after { content: ''; position: absolute; inset: 0; z-index: 1; box-shadow: inset 0 0 0 2px var(--al-accent); pointer-events: none; }
 .term-host { position: absolute; inset: 6px 4px 6px 10px; }
 .centre > .al-empty { margin: auto; }
 .reconnecting { position: absolute; z-index: 30; left: 50%; bottom: 12px; translate: -50% 0; min-width: min(460px, calc(100vw - 32px)); }

@@ -7182,6 +7182,66 @@
         }
       }
     },
+    "UploadItem": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "File"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "UploadOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "folder": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "onProgress": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "(progress: { readonly sent: number; readonly total: number }) => void"
+        },
+        "signal": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "AbortSignal"
+        }
+      }
+    },
+    "UploadResult": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "paths": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly (string | null)[]"
+        }
+      }
+    },
     "View": {
       "kind": "interface",
       "typeParams": "",
@@ -7217,6 +7277,12 @@
           "optional": false,
           "readonly": true,
           "type": "PageBlobs"
+        },
+        "canUpload": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
         },
         "copy": {
           "kind": "method",
@@ -7511,6 +7577,30 @@
           "optional": false,
           "readonly": true,
           "type": "ViewTheme"
+        },
+        "upload": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "files: Iterable<File | UploadItem>",
+                  "type": "Iterable<File | UploadItem>",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: UploadOptions",
+                  "type": "UploadOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<UploadResult>"
+            }
+          ]
         }
       }
     },

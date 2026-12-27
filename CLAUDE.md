@@ -267,6 +267,11 @@ screen follows it.
   to the system's save dialog, never opened (`desktop/test/downloads.test.ts`, `desktop/test/source.test.ts`).
 - A download ends with its window's connection and with its device, and a guest and an agent have none; a folder's `.zip`
   has no link, no `.git` and only plain names (`daemon/tests/files_download.rs`, `daemon/src/transfers/*_tests.rs`).
+- An upload writes over nothing without the person's Replace, also when the name appears meanwhile, puts nothing outside the
+  project or in a `.git`, and leaves nothing half done when it is cancelled, cut off or its device revoked
+  (`daemon/tests/files_upload.rs`, `daemon/src/transfers/upload_tests.rs`, `daemon/src/handlers/uploads_tests.rs`).
+- Dropped files' paths are typed into a terminal without Enter: by the daemon in one step, when nobody typed since and for
+  an agent only at its empty prompt, else only by the person's own click (same tests, `client/src/terminal/quote.test.ts`).
 - The server's install command is run by a real `sh` against a stand-in package and leaves nothing half done
   (`desktop/test/install.test.ts`); no test installs a service or runs `loginctl` on this machine.
 - A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).

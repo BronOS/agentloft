@@ -194,6 +194,43 @@ export interface View {
    * `onSendOutcome`), rejects `cancelled` when they close it.
    */
   sendToAgent(options?: SendToAgentOptions): Promise<void>
+  /**
+   * Whether `upload` can be used here: in the person's own windows in a web browser, or on another computer than the
+   * daemon's. In the desktop app on the daemon's computer it is `false`: the files are there already.
+   */
+  readonly canUpload: boolean
+  /**
+   * Uploads files the person chose in your page into the project, up to 100 at once and 2 GB each: from an
+   * `<input type="file">` (with `webkitdirectory` for a folder; keep the folders' names, they are taken from the files), or
+   * with their paths. Your plugin needs the right to write in the project (`files` with `$project`). One upload goes with
+   * one act of the person's: the click on the input counts until the files come. Without it agentloft asks them first.
+   * A `.git` folder is never uploaded. agentloft asks about names that are taken, shows how far it is with a way to cancel,
+   * and says how it ended. Resolves then, and rejects with `cancelled` when the person or your `signal` ended it, and with
+   * `notAllowed` as the reason without the right.
+   */
+  upload(files: Iterable<File | UploadItem>, options: UploadOptions): Promise<UploadResult>
+}
+
+/** A file to upload, with the path it gets under the folder: one the person dropped has its folder nowhere else. */
+export interface UploadItem {
+  readonly file: File
+  /** `docs/a.md`: with the folders it comes in, which are made when they are missing. */
+  readonly path: string
+}
+
+export interface UploadOptions {
+  /** The project's folder they go into, relative to it; `''` for the project's own. */
+  readonly folder: string
+  /** How far it is, in bytes. agentloft shows a line for it by itself. */
+  readonly onProgress?: (progress: { readonly sent: number; readonly total: number }) => void
+  /** Ends it: what is not whole in its place then is nowhere. */
+  readonly signal?: AbortSignal
+}
+
+export interface UploadResult {
+  /** Where each file is now, relative to the project, in the order given: under another name when its own was taken; `null`
+   * for one the person skipped, or that did not go. */
+  readonly paths: readonly (string | null)[]
 }
 
 export interface PageBlobs {

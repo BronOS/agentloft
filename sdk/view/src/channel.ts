@@ -20,6 +20,9 @@ import type {
   PageFrom,
   RequestOptions,
   SendToAgentOptions,
+  UploadItem,
+  UploadOptions,
+  UploadResult,
   View,
   ViewSize,
   ViewTheme,
@@ -72,6 +75,8 @@ export interface Env {
   watchContentHeight(listener: (px: number) => void): void
   /** Whether a message's source is one of the page's own nested frames (a mail's original), not another window. */
   isOwnFrame(source: unknown): boolean
+  /** The person pressed a key or a button of the mouse in the page, or (`picks`) that opens the system's dialog for files. */
+  onPress(listener: (picks: boolean) => void): void
   /** Whether a click of the person's is active in the page; a click in a nested frame activates the page too. */
   hasGesture(): boolean
   /** The keys left the page, it was hidden, or it goes away. */
@@ -108,6 +113,7 @@ interface Init {
   readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean }
   /** What showing a file in the system's file manager is called; absent where the window cannot. */
   readonly reveal?: string
+  readonly upload?: true
 }
 
 interface Keys {
@@ -128,6 +134,11 @@ type Outgoing =
   /** Asks the window for the view's file; answered by a `read` with the same id. */
   | { t: 'read'; id: number; form: 'text' | 'bytes' }
   | FileOut
+  /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
+  | { t: 'acted' }
+  | { t: 'picks' }
+  /** Answered by `done` with its `paths`, and by `progress` before. */
+  | { t: 'upload'; id: number; folder: string; files: { path: string; file: File }[] }
   /**
    * An act past its deadline, or a read nobody waits for: the window drops it (closes a Send to agent popover still
    * open), so it never goes through after.
@@ -191,6 +202,7 @@ export function createView(env: Env): View {
   const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
   const posts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
   const reads = new Map<number, { resolve: (v: string | Uint8Array) => void; reject: (e: AgentloftError) => void }>()
+  const uploads = new Map<number, { resolve: (v: UploadResult) => void; reject: (e: AgentloftError) => void; heard: UploadOptions['onProgress'] }>()
   const messages = new Listeners<[Json]>()
   const resizes = new Listeners<[ViewSize]>()
   const themes = new Listeners<[ViewTheme]>()
@@ -336,9 +348,20 @@ export function createView(env: Env): View {
         else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
         return
       }
+      case 'progress': {
+        const { id, sent, total } = m
+        if (typeof id === 'number' && typeof sent === 'number' && typeof total === 'number') uploads.get(id)?.heard?.({ sent, total })
+        return
+      }
       case 'done': {
         const id = m['id']
         if (typeof id !== 'number') return
+        const up = uploads.get(id)
+        if (up !== undefined) {
+          if (m['error'] !== undefined) up.reject(toError(m['error'] as WireError))
+          else up.resolve({ paths: (m['paths'] ?? []) as (string | null)[] })
+          return
+        }
         const table = acts.has(id) ? acts : posts
         const pending = table.get(id)
         if (pending === undefined) return
@@ -398,6 +421,10 @@ export function createView(env: Env): View {
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
   })
 
+  env.onPress((picks) => {
+    // Only a page that can upload says so.
+    if (init?.upload === true) send({ t: picks ? 'picks' : 'acted' })
+  })
   env.onLeave(() => side.leave())
   // Not every browser's window can see for itself that the person went on from one page to another.
   env.onKeys((here) => {
@@ -620,6 +647,43 @@ export function createView(env: Env): View {
         ...(text === undefined ? {} : { text }),
         ...(typed === undefined ? {} : { typed }),
         ...(to === undefined ? {} : { to }),
+      })
+    },
+    get canUpload() {
+      return need(init ?? undefined, 'canUpload').upload === true
+    },
+    upload(files, options) {
+      const bad = (why: string) => Promise.reject(new AgentloftError('badParams', `upload: ${why}`))
+      if (typeof options?.folder !== 'string') return bad('folder is a folder of the project, or "" for its own')
+      const items: { path: string; file: File }[] = []
+      for (const f of files as Iterable<File | UploadItem>) {
+        const file = f instanceof File ? f : f?.file
+        if (!(file instanceof File)) return bad('files are those the person chose, each a File or { file, path }')
+        const path = f instanceof File ? f.webkitRelativePath || f.name : f.path
+        if (typeof path !== 'string' || path === '') return bad('a file has no path')
+        items.push({ path, file })
+      }
+      const { folder, onProgress: heard, signal } = options
+      const cancelled = () => new AgentloftError('cancelled', 'the upload was cancelled')
+      if (signal?.aborted) return Promise.reject(cancelled())
+      const id = nextId++
+      return new Promise<UploadResult>((resolve, reject) => {
+        const end = () => {
+          uploads.delete(id)
+          signal?.removeEventListener('abort', abort)
+        }
+        const abort = () => {
+          end()
+          out({ t: 'cancel', id }, 0).catch(() => {})
+          reject(cancelled())
+        }
+        const failed = (e: AgentloftError) => {
+          end()
+          reject(e)
+        }
+        signal?.addEventListener('abort', abort, { once: true })
+        uploads.set(id, { heard, reject: failed, resolve: (v) => (end(), resolve(v)) })
+        out({ t: 'upload', id, folder, files: items }, 0).catch(failed)
       })
     },
   }

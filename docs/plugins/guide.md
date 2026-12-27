@@ -147,6 +147,20 @@ await ctx.transfers.offer('src')
   without `.git` and links. The click counts as for `open`. In the desktop app on the daemon's own computer, where the file
   already is, the window shows where it is instead: so offer a download where `view.reveal` is `undefined`, and `reveal`
   where it is not. You are told that the window was asked; the window itself says how the download goes.
+- **`view.upload(files, { folder })`**, in your page, uploads files the person chose there into the project: 100 at most,
+  2 GB each. Your manifest needs `files` with `$project` and `write`. Offer it only where `view.canUpload` is true: in the
+  desktop app on the daemon's own computer the files are there already. agentloft asks about names that are taken, shows
+  how far it is with a way to cancel, and says how it ended; you get where each file is, `null` for one that is nowhere.
+
+  ```ts
+  input.addEventListener('change', async () => {
+    const { paths } = await view.upload(input.files, { folder: 'docs' }) // an <input type="file">
+  })
+  ```
+
+  One press is one upload, and a press that opens an `<input type="file">` counts until the files are picked; without one
+  agentloft asks the person first. A folder comes with `webkitdirectory` on the input, or as `{ file, path }` with the path
+  each file gets under `folder`. A `.git` folder never goes up.
 - **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
   you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take

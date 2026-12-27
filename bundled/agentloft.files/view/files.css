@@ -1,8 +1,9 @@
 /* The tree of docs/ux/screens/files.html. Its rows are placed by files.js: only those in sight are there. */
 html, body { height: 100%; }
 body { display: flex; flex-direction: column; overflow: hidden; }
-.filter { flex: none; padding: 8px 8px 4px; }
-.filter input { width: 100%; }
+.filter { flex: none; display: flex; gap: 4px; padding: 8px 8px 4px; }
+.filter input { flex: 1; min-width: 0; }
+.al-mi .al-hint { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 /* The browser's own is blue in every theme. */
 .filter input::-webkit-search-cancel-button { appearance: none; width: 12px; height: 12px; margin: 0 2px; background: linear-gradient(45deg, transparent 45%, var(--al-fg-subtle) 45% 55%, transparent 55%), linear-gradient(-45deg, transparent 45%, var(--al-fg-subtle) 45% 55%, transparent 55%); }
 .tree { flex: 1; min-height: 0; position: relative; overflow: hidden auto; padding: 2px 6px 10px; margin: 0; list-style: none; overflow-anchor: none; }

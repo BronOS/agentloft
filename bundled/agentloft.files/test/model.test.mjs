@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fresh, ordered, packed, pieces } from '../backend/rows.js'
-import { cleaned, EDIT, found, inSight, instead, kept, marked, parts, Tree, typed } from '../view/model.js'
+import { cleaned, EDIT, found, inSight, instead, kept, marked, parts, Tree, typed, uploaded } from '../view/model.js'
 
 const quick = { timeout: 5000 }
 const file = (name) => [name, 0, 0]
@@ -169,4 +169,12 @@ test('what a folder had goes with it, and it stays open for when it is back', qu
   assert.deepEqual(t.failed(''), ['src'])
   t.put('src', [dir('deep')], 1)
   assert.deepEqual(t.failed('src'), ['src/deep'])
+})
+
+test('an upload is shown as its file, or as the folder it came in, by the names they got there', quick, () => {
+  assert.equal(uploaded(['docs/a (2).md', 'docs/b.md'], 'docs'), 'docs/a (2).md')
+  assert.equal(uploaded([null, 'docs/site (2)/x/y.md'], 'docs'), 'docs/site (2)')
+  assert.equal(uploaded(['site/x.md'], ''), 'site')
+  assert.equal(uploaded(['x.md'], ''), 'x.md')
+  assert.equal(uploaded([null, null], ''), null)
 })

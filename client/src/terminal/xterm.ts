@@ -40,6 +40,8 @@ export interface Xterm {
   onInput(send: (data: string) => void): void
   /** Every key event that reaches the terminal, before it acts on it. */
   onKey(cb: (e: KeyboardEvent) => void): void
+  /** Text as if the person pasted it: marked as a paste where the program asks for that. */
+  paste(text: string): void
   focus(): void
   blur(): void
   /** The pane is on screen: it keeps (or takes back) a WebGL context ahead of panes seen longer ago. */
@@ -164,6 +166,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
     },
     onInput: (send) => void subs.push(forwardInput(term, send)),
     onKey: (cb) => void keyListeners.push(cb),
+    paste: (text) => term.paste(text),
     focus: () => {
       term.focus()
       lease.seen()

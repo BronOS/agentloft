@@ -304,6 +304,7 @@ function createView(env) {
   const acts = /* @__PURE__ */ new Map();
   const posts = /* @__PURE__ */ new Map();
   const reads = /* @__PURE__ */ new Map();
+  const uploads = /* @__PURE__ */ new Map();
   const messages = new Listeners();
   const resizes = new Listeners();
   const themes = new Listeners();
@@ -442,9 +443,20 @@ function createView(env) {
         else pending.reject(toError(m["error"] ?? { code: "failed", message: "the file could not be read" }));
         return;
       }
+      case "progress": {
+        const { id, sent, total } = m;
+        if (typeof id === "number" && typeof sent === "number" && typeof total === "number") uploads.get(id)?.heard?.({ sent, total });
+        return;
+      }
       case "done": {
         const id = m["id"];
         if (typeof id !== "number") return;
+        const up = uploads.get(id);
+        if (up !== void 0) {
+          if (m["error"] !== void 0) up.reject(toError(m["error"]));
+          else up.resolve({ paths: m["paths"] ?? [] });
+          return;
+        }
         const table = acts.has(id) ? acts : posts;
         const pending = table.get(id);
         if (pending === void 0) return;
@@ -497,6 +509,9 @@ function createView(env) {
     }
     const declared = find(keys.declared, e);
     if (declared !== void 0) keyHandlers.emit(declared, e);
+  });
+  env.onPress((picks) => {
+    if (init?.upload === true) send({ t: picks ? "picks" : "acted" });
   });
   env.onLeave(() => side.leave());
   env.onKeys((here) => {
@@ -699,6 +714,44 @@ function createView(env) {
         ...typed === void 0 ? {} : { typed },
         ...to === void 0 ? {} : { to }
       });
+    },
+    get canUpload() {
+      return need(init ?? void 0, "canUpload").upload === true;
+    },
+    upload(files, options) {
+      const bad = (why) => Promise.reject(new AgentloftError("badParams", `upload: ${why}`));
+      if (typeof options?.folder !== "string") return bad('folder is a folder of the project, or "" for its own');
+      const items = [];
+      for (const f of files) {
+        const file = f instanceof File ? f : f?.file;
+        if (!(file instanceof File)) return bad("files are those the person chose, each a File or { file, path }");
+        const path = f instanceof File ? f.webkitRelativePath || f.name : f.path;
+        if (typeof path !== "string" || path === "") return bad("a file has no path");
+        items.push({ path, file });
+      }
+      const { folder, onProgress: heard, signal } = options;
+      const cancelled = () => new AgentloftError("cancelled", "the upload was cancelled");
+      if (signal?.aborted) return Promise.reject(cancelled());
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        const end = () => {
+          uploads.delete(id);
+          signal?.removeEventListener("abort", abort);
+        };
+        const abort = () => {
+          end();
+          out({ t: "cancel", id }, 0).catch(() => {
+          });
+          reject(cancelled());
+        };
+        const failed = (e) => {
+          end();
+          reject(e);
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        uploads.set(id, { heard, reject: failed, resolve: (v) => (end(), resolve(v)) });
+        out({ t: "upload", id, folder, files: items }, 0).catch(failed);
+      });
     }
   };
   if (seen !== null) env.parent.postMessage({ type: "al-ready", nonce: seen.nonce }, "*");
@@ -727,6 +780,17 @@ var view = createView({
   isOwnFrame: (source) => {
     for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === source) return true;
     return false;
+  },
+  onPress: (listener) => {
+    for (const press of ["pointerdown", "keydown"]) window.addEventListener(press, (e) => e.isTrusted && listener(false), { capture: true });
+    window.addEventListener(
+      "click",
+      (e) => {
+        const at = e.composedPath()[0];
+        if (at instanceof HTMLInputElement && at.type === "file") listener(true);
+      },
+      { capture: true }
+    );
   },
   hasGesture: () => navigator.userActivation?.isActive === true,
   onLeave: (listener) => {

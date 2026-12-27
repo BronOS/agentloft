@@ -41,6 +41,8 @@ export interface Init extends Omit<HostSize, 'kind'> {
   file?: { name: string; line?: number; readOnly: boolean }
   /** What showing a file in the system's file manager is called; absent where this window cannot. */
   reveal?: string
+  /** The page may ask for an upload here. */
+  upload?: true
 }
 
 /** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */
@@ -56,7 +58,10 @@ export type ToPage =
   | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
-  | { t: 'done'; id: number; error?: PageError }
+  /** `paths`: of an upload, where each file is. */
+  | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[] }
+  /** How far an upload is, in bytes. */
+  | { t: 'progress'; id: number; sent: number; total: number }
   /** Its file was opened at another line. */
   | { t: 'file'; line: number }
   /** The page's file, as it asked for it. */
@@ -75,6 +80,12 @@ export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
 /** An effect the daemon rules on and sends back to this window: every act but sending to an agent. */
 export type EffectAct = Exclude<Act, { kind: 'sendToAgent' }>
 
+/** Files the person chose in a page, for a folder of the project. */
+export interface UploadAsk {
+  folder: string
+  files: { path: string; file: File }[]
+}
+
 /** What a page may send on the port, once checked. */
 export type FromPage =
   /** `req`: the page waits for the backend's answer to this one. */
@@ -86,6 +97,13 @@ export type FromPage =
   /** The keys came to the page, or left it: its own word, which can only take from it what this window would give it. */
   | { t: 'here'; here: boolean }
   | { t: 'act'; id: number; act: Act }
+  /** It goes at once after the person's own act: a press in the page, or the choosing of the files itself. */
+  | ({ t: 'upload'; id: number } & UploadAsk)
+  /** The person pressed something in the page. The browser's word for it reaches this window a moment later, and is gone
+   * once the system's own dialog for files has been up. */
+  | { t: 'acted' }
+  /** That dialog opens, for the last press. */
+  | { t: 'picks' }
   /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
   | { t: 'refused'; id: number; error: PageError }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
@@ -114,6 +132,9 @@ export const MAX_COPY = 1024 * 1024
 export const MAX_SEND = 64 * 1024
 /** The longest text of its file a page may hand over, in characters: the most of a file that is shown. */
 export const MAX_TEXT = 16 * 1024 * 1024
+/** The most files a page may hand over, those included that no upload takes. */
+export const MAX_FILES = 20_000
+const MAX_PATH = 4096
 const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -159,6 +180,22 @@ export function readPage(x: unknown): FromPage | null {
       return typeof x.asked === 'boolean' ? { t: 'save', asked: x.asked } : null
     case 'flushed':
       return wireId(x.id) ? { t: 'flushed', id: x.id } : null
+    case 'acted':
+    case 'picks':
+      return { t: x.t }
+    case 'upload': {
+      if (!wireId(x.id)) return null
+      const { id, folder, files } = x
+      const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
+      if (typeof folder !== 'string' || folder.length > MAX_PATH || !Array.isArray(files)) return bad
+      if (files.length > MAX_FILES) return { t: 'refused', id, error: { code: 'limited', reason: 'tooBig' } }
+      const checked: UploadAsk['files'] = []
+      for (const f of files as unknown[]) {
+        if (!isObj(f) || typeof f.path !== 'string' || f.path.length > MAX_PATH || !(f.file instanceof File)) return bad
+        checked.push({ path: f.path, file: f.file })
+      }
+      return { t: 'upload', id, folder, files: checked }
+    }
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
@@ -207,6 +244,11 @@ export interface Inbox {
   removeEventListener(type: 'message', listener: (e: MessageEvent) => void): void
 }
 
+/** How long the browser's word of a press may take from a frame's process to this window's. */
+const PRESS_LATE_MS = 60
+/** How long the person may look for the files. */
+const PICK_MS = 15 * 60_000
+
 export interface ChannelOptions {
   frame: FrameLike
   nonce: string
@@ -242,6 +284,8 @@ export function openChannel(o: ChannelOptions): Channel {
   let handed = false
   let loads = 0
   let closed = false
+  /** Until when the files that the person is choosing may come without another question. */
+  let picking = -Infinity
 
   const onReady = (e: MessageEvent) => {
     if (handed || closed) return
@@ -261,6 +305,24 @@ export function openChannel(o: ChannelOptions): Channel {
       if (msg === null) return
       const here = focused()
       const active = here && gesture(o.activation)
+      if (msg.t === 'acted') {
+        // Counted now, while the browser still says it.
+        if (active) acts.of(true)
+        else setTimeout(() => focused() && gesture(o.activation) && acts.of(true), PRESS_LATE_MS)
+        return
+      }
+      if (msg.t === 'picks') {
+        const take = (late: boolean) => {
+          if (acts.take(focused() && gesture(o.activation))) picking = performance.now() + PICK_MS
+          else if (!late) setTimeout(take, PRESS_LATE_MS + 20, true)
+        }
+        return take(false)
+      }
+      if (msg.t === 'upload') {
+        const chosen = performance.now() < picking
+        picking = -Infinity
+        return o.onMessage(msg, chosen || acts.take(active))
+      }
       const act = msg.t === 'msg' && here ? acts.of(active, o.clickEnds?.()) : undefined
       if (act === undefined) o.onMessage(msg, active)
       else o.onMessage(msg, active, act)

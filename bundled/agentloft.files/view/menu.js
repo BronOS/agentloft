@@ -16,7 +16,7 @@ export function closeMenu() {
 }
 
 /**
- * `items`: `{ icon, label, key, danger, run }`, or null for a line. `back` gets the keys when it closes, unless what was
+ * `items`: `{ icon, label, key, hint, danger, run }`, or null for a line. `back` gets the keys when it closes, unless what was
  * chosen took them.
  */
 export function openMenu({ x, y, label, items, back }) {
@@ -46,6 +46,12 @@ export function openMenu({ x, y, label, items, back }) {
       key.setAttribute('aria-hidden', 'true')
       key.textContent = item.key
       b.append(key)
+    }
+    if (item.hint) {
+      const hint = document.createElement('span')
+      hint.className = 'al-hint'
+      hint.textContent = item.hint
+      b.append(hint)
     }
     b.addEventListener('click', () => {
       menu.hidePopover()

@@ -7,7 +7,7 @@ import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { grabberGone, onFrameGrab } from './frameFocus.ts'
-import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import { hasKeys, saysHere } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
 import type { PageEdits, PageFile } from './pageFile.ts'
@@ -48,6 +48,8 @@ export const ESC_WAIT_MS = 200
 
 /** The most reads of its file one page may have under way: each may hold the whole file. */
 export const MAX_READS = 4
+/** The most uploads of one page at once. */
+export const MAX_UPLOADS = 4
 /** How long what a page typed may be on its way after the page is gone. */
 const LINGER_MS = 500
 
@@ -79,6 +81,9 @@ export interface ViewFrameProps {
    * sent). The page's `to` only preselects an agent there. */
   /** `signal` aborts when the page gives up on the ask: the window takes it back. */
   onSendToAgent?: (ask: { text?: string; to?: number }, signal: AbortSignal) => Promise<{ code: string; reason?: string } | null>
+  /** Uploads what the person chose in the page; absent where files are not uploaded. `gesture`: by the person's own act there,
+   * as this window reads it. */
+  onUpload?: (ask: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void) => Promise<{ paths: (string | null)[] } | { error: PageError }>
   handle?: (h: FrameHandle | null) => void
   /** Nothing its plugin may do with a click asks the browser for it. */
   clickEnds?: boolean
@@ -183,6 +188,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     }
     /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
     const asks = new Map<number, AbortController>()
+    const uploads = new Map<number, AbortController>()
     /** The page's reads of its file under way, by their ids. */
     const reads = new Map<number, AbortController>()
     /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
@@ -209,6 +215,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           backend: q.backend === 'up' ? 'up' : 'down',
           blob: q.blob,
           ...(reveal ? { reveal: REVEAL } : {}),
+          ...(q.onUpload && !q.guest ? { upload: true as const } : {}),
           ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },
@@ -253,6 +260,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
             asks.delete(m.id)
+            uploads.get(m.id)?.abort()
             // A read given up keeps its place until it has ended: the daemon still reads the file for it.
             reads.get(m.id)?.abort()
             return
@@ -285,6 +293,21 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
                 return ch.send({ t: 'read', id: m.id, bytes: a.bytes }, [a.bytes])
               }
               ch.send({ t: 'read', id: m.id, ...a })
+            })
+            return
+          }
+          case 'upload': {
+            const refuse = (error: PageError) => ch.send({ t: 'done', id: m.id, error })
+            if (q.guest) return refuse({ code: 'refused', reason: 'notAllowed' })
+            if (!q.onUpload) return refuse({ code: 'unavailable', message: 'nothing is uploaded in this window: the files are on this computer already' })
+            if (uploads.size >= MAX_UPLOADS || uploads.has(m.id)) return refuse({ code: 'limited', reason: 'busy', message: `at most ${MAX_UPLOADS} uploads at once` })
+            const ac = new AbortController()
+            uploads.set(m.id, ac)
+            // Not ended with this page: the person sees it, and can cancel it, wherever they are in the window. The daemon ends
+            // it when the view is closed.
+            void q.onUpload({ folder: m.folder, files: m.files }, gesture, ac.signal, (sent, total) => ch.send({ t: 'progress', id: m.id, sent, total })).then((how) => {
+              uploads.delete(m.id)
+              ch.send({ t: 'done', id: m.id, ...how })
             })
             return
           }

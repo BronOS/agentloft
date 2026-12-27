@@ -20,6 +20,8 @@ export const ACTIVE_MS = 5000
 export class Acts {
   #n = 0
   #spent = true
+  /** The last act that went to something this window does by itself. */
+  #taken = 0
   /** When a page last sent something while the person was active there. */
   #at = -Infinity
   readonly #nav: Activation | undefined
@@ -46,11 +48,22 @@ export class Acts {
     return this.#n
   }
 
+  /** The person's last act, for something this window does by itself: true once for each act. */
+  take(active: boolean, now = performance.now()): boolean {
+    const n = this.of(active, false, now)
+    if (n === undefined || n === this.#taken) return false
+    this.#taken = n
+    this.spend()
+    return true
+  }
+
   /** Something came of the last act. Not to be said before that is done: the system's own doors (a link, the desktop app) ask
    * the browser for the act as well. */
   came(): void {
     // Used up already: what the browser says now is of another one, whose message is on its way.
-    if (!this.#spent) this.spend()
+    if (this.#spent) return
+    this.#taken = this.#n
+    this.spend()
   }
 
   /** What the person did just now is for no page. */

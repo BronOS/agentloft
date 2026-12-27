@@ -5,8 +5,11 @@
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
+import type { Told, Upload, Uploaded } from './uploads.tsx'
 
 const app = bridge
+
+export const notLoaded = (what: string) => `The ${what} could not start: agentloft was updated or stopped while this page was open. Reload it.`
 
 /** Shows the file in its folder; null where that cannot be. */
 export const reveal = app?.reveal ? (project: string, path: string) => app.reveal!(project, path) : null
@@ -23,5 +26,19 @@ export const download = app
   : (session: Session, project: string, path: string, pressed = performance.now()): Promise<void> =>
       import('./downloads.tsx').then(
         (m) => m.download(session, project, path, pressed),
-        () => toast('The download could not start: agentloft was updated or stopped while this page was open. Reload it.', { error: true }),
+        () => toast(notLoaded('download'), { error: true }),
+      )
+
+/** Uploads files into the project, and says itself how that goes. Null where a download is: there the person's files and
+ * the project's are on one disk. */
+export const upload = app
+  ? null
+  : (session: Session, up: Upload, told: Told): Promise<Uploaded> =>
+      import('./uploads.tsx').then(
+        (m) => m.upload(session, up, told),
+        () => {
+          const message = notLoaded('upload')
+          toast(message, { error: true })
+          return { paths: up.files.map(() => null), error: { code: 'unavailable', message } }
+        },
       )

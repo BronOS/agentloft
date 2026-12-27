@@ -1,0 +1,11 @@
+/* A download or an upload under way, among the toasts: the line of docs/ux/screens/files.html. */
+.al-toast.pinned > .moveline { display: grid; gap: 6px; width: min(380px, calc(100vw - 72px)); }
+.moveline > div { display: flex; align-items: center; gap: 8px; }
+.moveline .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moveline .much { flex: none; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+.moveline progress { appearance: none; display: block; width: 100%; height: 4px; border: 0 solid; border-radius: 2px; overflow: clip; background: var(--al-surface-3); }
+.moveline progress::-webkit-progress-bar { background: transparent; }
+.moveline progress::-webkit-progress-value { background: var(--al-accent); }
+.moveline progress::-moz-progress-bar { background: var(--al-accent); }
+/* A taken name's dialog. */
+.taken-all { display: flex; align-items: center; gap: 8px; margin-top: 12px; }

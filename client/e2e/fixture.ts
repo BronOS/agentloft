@@ -107,6 +107,8 @@ export type Daemon = {
   dataDir: string
   /** HOME for the daemon's shells: a place for test projects. */
   home: string
+  /** The daemon's temp folder. */
+  temp: string
   /** A fresh one-time owner sign-in link, from `aloft open --print`. */
   ownerLink(): Promise<string>
   /** The owner's connection over the sdk, signed in once per daemon run with a fresh link. Closed by stop(). */
@@ -236,6 +238,9 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true })
+  // Files dropped on a terminal go to the system's temp folder: a test daemon has its own.
+  const temp = join(root, 'tmp')
+  mkdirSync(temp, { recursive: true, mode: 0o700 })
   // Never the runner's PATH, where the real `claude` and `codex` may be: a test's own fakes, the shims, the system's.
   const shims = writeShims(root)
   guardShims(`${shims}:${SYSTEM_PATH}`, shims)
@@ -246,6 +251,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     TERM: 'xterm-256color',
     AGENTLOFT_DATA_DIR: dataDir,
     HOME: home,
+    TMPDIR: temp,
     SHELL: '/bin/sh',
   }
   // Always test knobs: programs are found on the test PATH (never the login shell's), and no bundled plugin shows up
@@ -319,6 +325,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     url,
     dataDir,
     home,
+    temp,
     ownerLink,
     owner,
     localToken,

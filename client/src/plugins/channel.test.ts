@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
+import { acts as windowActs } from './gesture.ts'
+import { MAX_FILES, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
 const INIT: Init = {
   host: 'tab',
@@ -14,6 +15,7 @@ const INIT: Init = {
 
 /** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
 function rig(activation = false, focused = true) {
+  const word = { isActive: activation, hasBeenActive: activation }
   const sent: { message: unknown; transfer?: Transferable[] }[] = []
   const win = {
     postMessage: (message: unknown, _o: string, transfer?: Transferable[]) => void sent.push(transfer ? { message, transfer } : { message }),
@@ -45,12 +47,12 @@ function rig(activation = false, focused = true) {
     },
     onLeft: () => void left++,
     inbox,
-    activation: { userActivation: { isActive: activation, hasBeenActive: activation } as UserActivation },
+    activation: { userActivation: word as UserActivation },
     focused: () => focused,
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
-  return { ch, win, sent, got, acts, arrives, ready, load, left: () => left }
+  return { word, ch, win, sent, got, acts, arrives, ready, load, left: () => left }
 }
 
 /** The page's end of the port the rig handed over. */
@@ -200,5 +202,72 @@ describe('what a page sends', () => {
       t: 'key',
       chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false },
     })
+  })
+
+  it('reads an ask to upload: files with their paths, and nothing about where', () => {
+    const file = new File(['x'], 'a.md')
+    const ask = { t: 'upload', id: 3, folder: 'docs', files: [{ path: 'x/a.md', file, extra: 1 }], project: 'p2', view: 9 }
+    expect(readPage(ask)).toEqual({ t: 'upload', id: 3, folder: 'docs', files: [{ path: 'x/a.md', file }] })
+    const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
+    for (const files of [null, 'a', [null], [{ path: 'a' }], [{ path: 1, file }], [{ path: 'x'.repeat(4097), file }], [{ path: 'a', file: { name: 'a', size: 1 } }]]) expect(readPage({ ...ask, files })).toEqual(bad)
+    expect(readPage({ ...ask, folder: null })).toEqual(bad)
+    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toEqual({ t: 'refused', id: 3, error: { code: 'limited', reason: 'tooBig' } })
+    expect(readPage({ ...ask, id: 'x' })).toBeNull()
+    expect([readPage({ t: 'acted' }), readPage({ t: 'picks' })]).toEqual([{ t: 'acted' }, { t: 'picks' }])
+  })
+})
+
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms))
+async function page() {
+  // What the tests before did is no act of this one.
+  windowActs.take(false)
+  const r = rig(false)
+  r.ready(r.win)
+  const port = pagePort(r.sent)
+  port.start()
+  let id = 1
+  const say = (m: object) => {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage(m)
+  }
+  const upload = async () => {
+    const here = r.arrives()
+    say({ t: 'upload', id: id++, folder: '', files: [] })
+    await here
+    return r.got.at(-1)!.gesture
+  }
+  return { word: r.word, say, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
+}
+
+describe('one act of the person’s, one upload', () => {
+  it('files that are picked count as the press that opened the dialog, once, however long it took', async () => {
+    const p = await page()
+    expect(await p.upload()).toBe(false)
+    // The browser's word of the press reaches the window a moment after the page's, and is gone once the dialog was up.
+    p.say({ t: 'acted' })
+    await later(20)
+    p.word.isActive = true
+    await later(80)
+    p.word.isActive = false
+    p.say({ t: 'picks' })
+    await later(120)
+    expect(await p.upload()).toBe(true)
+    expect(await p.upload()).toBe(false)
+    // Said by the page alone, it is worth nothing.
+    p.say({ t: 'acted' })
+    p.say({ t: 'picks' })
+    await later(180)
+    expect(await p.upload()).toBe(false)
+    expect(p.got.map(({ m }) => m.t)).toEqual(['upload', 'upload', 'upload', 'upload'])
+    p.end()
+  })
+
+  it('a press is enough by itself, and is used up by it', async () => {
+    const p = await page()
+    p.word.isActive = true
+    expect(await p.upload()).toBe(true)
+    p.word.isActive = false
+    expect(await p.upload()).toBe(false)
+    p.end()
   })
 })

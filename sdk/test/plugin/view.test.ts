@@ -548,6 +548,59 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('upload hands the files over with their paths, says how far it is, and answers where they are', async () => {
+    const h = harness()
+    h.givePort()
+    h.send({ ...INIT, upload: true })
+    await h.view.ready
+    assert.equal(h.view.canUpload, true)
+    const [a, b] = [new File(['aa'], 'a.md'), new File(['b'], 'b.md')]
+    Object.defineProperty(b, 'webkitRelativePath', { value: 'docs/b.md' })
+    const heard: unknown[] = []
+    const up = h.view.upload([a, b, { file: a, path: 'dropped/a.md' }], { folder: 'to', onProgress: (p) => heard.push(p) })
+    const ask = await h.next()
+    assert.equal(ask['folder'], 'to')
+    assert.deepEqual((ask['files'] as { path: string }[]).map((f) => f.path), ['a.md', 'docs/b.md', 'dropped/a.md'])
+    assert.deepEqual((ask['files'] as { file: File }[]).map((f) => f.file.size), [2, 1, 2])
+    h.send({ t: 'progress', id: ask['id'], sent: 1, total: 5 })
+    h.send({ t: 'done', id: ask['id'], paths: ['to/a (2).md', null, 'to/dropped/a.md'] })
+    assert.deepEqual(await up, { paths: ['to/a (2).md', null, 'to/dropped/a.md'] })
+    assert.deepEqual(heard, [{ sent: 1, total: 5 }])
+
+    const ac = new AbortController()
+    const ended = h.view.upload([a], { folder: '', signal: ac.signal })
+    const { id } = await h.next()
+    ac.abort()
+    await assert.rejects(ended, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    assert.deepEqual(await h.next(), { t: 'cancel', id })
+    const refused = h.view.upload([a], { folder: '' })
+    h.send({ t: 'done', id: (await h.next())['id'], error: { code: 'refused', reason: 'notAllowed' } })
+    await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.reason === 'notAllowed')
+    for (const files of [['a.md'], [{ path: 'x' }], [{ file: a, path: '' }]] as never[])
+      await assert.rejects(h.view.upload(files, { folder: '' }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
+    h.close()
+  })
+
+  it('a press is told only where the page can upload', async () => {
+    const h = harness()
+    await ready(h)
+    assert.equal(h.view.canUpload, false)
+    h.press()
+    h.press(true)
+    h.view.setDirty(true)
+    assert.equal((await h.next())['t'], 'dirty')
+    h.close()
+    const can = harness()
+    can.press()
+    can.givePort()
+    can.send({ ...INIT, upload: true })
+    await can.view.ready
+    can.press()
+    can.press(true)
+    assert.deepEqual([await can.next(), await can.next()], [{ t: 'acted' }, { t: 'picks' }])
+    can.close()
+  })
+
   it('an act the window never answers times out, after long enough for the person to answer it', { timeout: 5_000 }, async (t) => {
     // Microtasks only: the harness's settle waits on a timer, which is mocked here.
     const flush = async () => {

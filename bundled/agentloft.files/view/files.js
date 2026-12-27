@@ -4,7 +4,7 @@
 import { view } from '/sdk/1/view.js'
 import { icon } from './icons.js'
 import { closeMenu, menuOpen, openMenu } from './menu.js'
-import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, Tree, typed, under } from './model.js'
+import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, Tree, typed, under, uploaded } from './model.js'
 
 const at = (id) => document.getElementById(id)
 const box = at('tree')
@@ -29,6 +29,7 @@ let active = null
 let coming = null
 let ready = false
 let folder = ''
+let project = ''
 /** What came to the disk lately, and what was made here. */
 const fresh = new Set()
 const own = new Set()
@@ -628,6 +629,7 @@ function menuFor(r, x, y) {
       : []),
     { icon: 'filePlus', label: 'New file', run: () => make(dir, false) },
     { icon: 'folderPlus', label: 'New folder', run: () => make(dir, true) },
+    ...(view.canUpload ? uploads(dir) : []),
     ...(r
       ? [
           null,
@@ -644,6 +646,46 @@ function menuFor(r, x, y) {
   ]
   openMenu({ x, y, label: r ? `${r.name}: actions` : 'Files: actions', items, back: goBack })
 }
+
+// ── Uploads ──
+
+const pick = at('pick')
+/** The folder that what is picked goes to. */
+let into = ''
+
+/** Files or a folder of this computer's, where the project's are on another or this is a browser. */
+const uploads = (dir) => [
+  { icon: 'upload', label: 'Upload files…', hint: `to ${dir ? `${dir}/` : project || base(folder)}`, run: () => choose(dir, false) },
+  { icon: 'upload', label: 'Upload a folder…', run: () => choose(dir, true) },
+]
+
+/** Opens the system's dialog for them. The click on the input is the person's word for the upload. */
+function choose(dir, asFolder) {
+  into = dir
+  pick.webkitdirectory = asFolder
+  pick.value = ''
+  pick.click()
+}
+
+pick.addEventListener('change', () => {
+  const dir = into
+  // agentloft asks about taken names, shows how far it is, and says how it ended.
+  view.upload([...pick.files], { folder: dir }).then(({ paths }) => {
+    const row = uploaded(paths, dir)
+    if (row === null) return
+    tree.reach(dir)
+    if (!tree.edit && !results) coming = row
+    follow()
+    change()
+  }, () => {})
+})
+
+const up = at('upload')
+up.append(icon('upload'))
+up.addEventListener('click', () => {
+  const b = up.getBoundingClientRect()
+  openMenu({ x: b.right, y: b.bottom + 4, label: 'Upload', items: uploads(dirNow()), back: () => up.focus() })
+})
 
 function copy(path) {
   view.copy(folder ? `${folder}/${path}` : path).then(
@@ -779,6 +821,8 @@ async function begin() {
     }
   }
   folder = said.folder
+  project = said.project
+  up.hidden = !view.canUpload
   box.setAttribute('aria-label', said.project ? `Files of ${said.project}` : 'Files')
   tree.open = new Set(said.open)
   since = performance.now()

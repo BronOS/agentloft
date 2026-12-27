@@ -4,17 +4,13 @@
 
 import { remoteWindow } from '@agentloft/sdk/bridge.ts'
 import type { DownloadData, FilesDownloadResult } from '@agentloft/sdk/protocol.gen.ts'
-import { useSyncExternalStore, type ReactNode } from 'react'
 import { why } from '../context.ts'
 import type { LiveClient, Session } from '../session/session.ts'
-import { Icon } from '../ui/kit.tsx'
-import { pin, toast } from '../ui/toast.tsx'
+import { toast } from '../ui/toast.tsx'
 import { held } from './held.ts'
-import { parts, sizeWords } from './names.ts'
-import './downloads.css'
+import { moving } from './moving.tsx'
+import { parts } from './names.ts'
 
-/** One that is over sooner needs no words: the browser shows it itself. */
-const SOON_MS = 600
 /** The token is good for a minute, and a browser may ask the person first. */
 const START_MS = 60_000
 /** In a window of the app on another computer's daemon a download is taken only within 5 s of a press (the app's
@@ -25,24 +21,10 @@ const SAID_MS = 500
 
 const nothing = () => {}
 
-interface Way {
-  text: string
-  /** Ready, and waits for this press. */
-  save?: () => void
-  /** `null`: not known yet. */
-  at: DownloadData | null
-}
-
 /** Asks for the file, or the folder, at `path`, and resolves once it is over, in whatever way. `pressed`: when the person
  * asked for it, by `performance.now()`. */
 export async function download(session: Session, project: string, path: string, pressed = performance.now()): Promise<void> {
   let name = parts(path).name
-  let way: Way = { text: `Preparing ${name}`, at: null }
-  const heard = new Set<() => void>()
-  const go = (next: Way) => {
-    way = next
-    for (const l of heard) l()
-  }
   let cancelled = false
   /** Ends it at the daemon, once it has a number there. */
   let stop = nothing
@@ -54,11 +36,8 @@ export async function download(session: Session, project: string, path: string, 
       resolve(null)
     }
   })
-  let unpin: (() => void) | null = null
-  const show = () => {
-    unpin ??= pin(<Line read={() => way} on={(l) => (heard.add(l), () => void heard.delete(l))} cancel={cancel} />)
-  }
-  let timer = setTimeout(show, SOON_MS)
+  // One that is over at once needs no words: the browser shows it itself.
+  const line = moving('download', { text: `Preparing ${name}`, at: null }, () => cancel())
   let run: Run | null = null
   try {
     const client = session.client
@@ -73,11 +52,11 @@ export async function download(session: Session, project: string, path: string, 
     name = got.name
     stop = () => end(client, got.download)
     // From now on, for it can end while it waits for the person too.
-    run = follow(session, client, got, (d) => go({ text: `Downloading ${name}`, at: d }))
+    run = follow(session, client, got, (d) => line.go({ text: `Downloading ${name}`, at: d }))
     if (remoteWindow && performance.now() - pressed > PRESS_MS) {
-      clearTimeout(timer)
-      show()
-      const save = new Promise<null>((resolve) => go({ text: `${name} is ready`, at: null, save: () => resolve(null) }))
+      line.show()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const save = new Promise<null>((resolve) => line.go({ text: `${name} is ready`, at: null, save: () => resolve(null) }))
       const late = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           stop()
@@ -86,13 +65,11 @@ export async function download(session: Session, project: string, path: string, 
       })
       const before = await Promise.race([run.over, save, late, dropped]).finally(() => clearTimeout(timer))
       if (cancelled) return
-      if (!before) go({ text: `Downloading ${name}`, at: null })
+      if (!before) line.go({ text: `Downloading ${name}`, at: null })
     }
     run.fetch()
     const how = await Promise.race([run.over, run.refused])
-    clearTimeout(timer)
-    const shown = unpin as (() => void) | null
-    shown?.()
+    const shown = line.end()
     if (how.state === 'failed') throw new Error(how.error ?? 'it broke off')
     // The daemon may be done with a small one before the app has said that it did not take it.
     if (remoteWindow && !cancelled) await Promise.race([run.refused, new Promise((r) => setTimeout(r, SAID_MS))])
@@ -105,9 +82,8 @@ export async function download(session: Session, project: string, path: string, 
   } catch (e) {
     toast(`${name} did not download: ${why(e)}`, { error: true })
   } finally {
-    clearTimeout(timer)
     run?.off()
-    ;(unpin as (() => void) | null)?.()
+    line.end()
   }
 }
 
@@ -205,33 +181,4 @@ function fetchIt(token: string): void {
   link.href = `/d/${token}`
   link.download = ''
   link.click()
-}
-
-function Line({ read, on, cancel }: { read: () => Way; on: (l: () => void) => () => void; cancel: () => void }): ReactNode {
-  const { text, at, save } = useSyncExternalStore(on, read)
-  return (
-    <div className="downline">
-      <div>
-        <Icon name="download" />
-        <span className="what" title={text}>
-          {text}
-        </span>
-        {at ? (
-          // Every half second: for the eye alone.
-          <span className="much" aria-hidden="true">
-            {sizeWords(Math.min(at.sent, at.total))} of {sizeWords(at.total)}
-          </span>
-        ) : null}
-        {save ? (
-          <button type="button" className="al-primary al-small" onClick={save}>
-            Save…
-          </button>
-        ) : null}
-        <button type="button" className="al-ghost al-icon al-small" aria-label={`Cancel: ${text}`} title="Cancel" onClick={cancel}>
-          <Icon name="close" />
-        </button>
-      </div>
-      {at ? <progress max={Math.max(at.total, 1)} value={Math.min(at.sent, at.total)} aria-label={text} /> : null}
-    </div>
-  )
 }

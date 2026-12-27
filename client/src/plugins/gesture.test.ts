@@ -13,6 +13,7 @@ function browser(uses = true) {
     end: () => void (at.isActive = false),
     /** The act a page's message belongs to. */
     message: (last = false) => acts.of(at.isActive, last, now),
+    take: () => acts.take(at.isActive, now),
     spend: () => acts.spend(),
     came: () => acts.came(),
   }
@@ -66,4 +67,21 @@ it('where the browser’s word cannot be used up, the act stays the old one', ()
   b.spend()
   b.act()
   expect(b.message()).toBe(2)
+})
+
+it('an act is taken once for what this window does by itself, also when the browser’s word of it is gone by then', () => {
+  const b = browser()
+  expect(b.take()).toBe(false)
+  b.act()
+  b.message()
+  // The system's dialog for files used it up.
+  b.end()
+  expect([b.take(), b.take()]).toEqual([true, false])
+  b.act()
+  expect([b.take(), b.take()]).toEqual([true, false])
+  b.act()
+  b.message()
+  b.end()
+  b.wait(ACTIVE_MS + 1)
+  expect(b.take()).toBe(false)
 })

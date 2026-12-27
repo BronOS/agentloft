@@ -10,6 +10,9 @@ import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { focus } from './focus.ts'
 import { createInput, KeyOwner, oneKey, type Input } from './input.ts'
+import { notLoaded } from '../files/system.ts'
+import { toast } from '../ui/toast.tsx'
+import { takesFiles, type Dropped } from './takesFiles.ts'
 import { sameRun, VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
@@ -238,10 +241,12 @@ export function TerminalView({
   const project = tab?.project ?? null
   const projectRef = useRef(project)
   const activeRef = useRef(active)
+  const titleRef = useRef('')
   const onPathRef = useRef(onPath)
   useEffect(() => {
     projectRef.current = project
     activeRef.current = active
+    titleRef.current = tab?.title ?? ''
     onPathRef.current = onPath
   })
   const { termFont, termSize: base, cursorBlink } = useOwn()
@@ -425,6 +430,24 @@ export function TerminalView({
       const terminal = visible.target?.terminal
       if (e.button === 0 && terminal !== undefined) focus.take(terminal)
     }
+    // Files dropped on it: their paths, typed for the program. Most windows never see one.
+    const dropped = (d: Dropped) => {
+      const terminal = visible.target?.terminal
+      if (terminal === undefined) return
+      focus.take(terminal)
+      const on = {
+        terminal,
+        title: titleRef.current,
+        here: () => xterm !== null && visible.target?.terminal === terminal && focus.terminal === terminal && document.visibilityState === 'visible',
+        paste: (text: string) => void (visible.target?.terminal === terminal && xterm?.paste(text)),
+        focus: () => focus.take(terminal),
+      }
+      import('./drops.tsx').then(
+        (m) => m.dropOn(session, on, d),
+        () => toast(notLoaded('upload'), { error: true }),
+      )
+    }
+    if (owner) offs.push(takesFiles(pane, () => visible.target !== null && live, dropped))
     pane.addEventListener('mousedown', click)
     offs.push(() => pane.removeEventListener('mousedown', click))
     offs.push(

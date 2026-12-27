@@ -16,6 +16,16 @@ export function parts(name) {
   return at > 0 ? [name.slice(0, at), name.slice(at)] : [name, '']
 }
 
+/** The row to show once files are uploaded into `dir`, from where each is now: the file, or the folder it came in, as it is
+ * called there. Null when none went. */
+export function uploaded(paths, dir) {
+  const first = paths.find((p) => p !== null)
+  if (first === undefined) return null
+  const from = dir === '' ? 0 : dir.length + 1
+  const end = first.indexOf('/', from)
+  return end < 0 ? first : first.slice(0, end)
+}
+
 export class Tree {
   /** What each folder that was read has: `{ rows: [name, folder, ignored][], total }`, or `{ why }`. */
   lists = new Map()

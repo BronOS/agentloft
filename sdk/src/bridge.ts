@@ -128,6 +128,9 @@ export interface Bridge extends AppWindow {
   openInSystem?(project: ProjectId, path: string): Promise<void>
   /** Shows it in Finder, or in the file manager. */
   reveal?(project: ProjectId, path: string): Promise<void>
+  /** Where a file is on this computer that the person dropped or chose in this window; empty for one that is on no disk. An
+   * app older than the page has not this. */
+  pathOf?(file: File): string
 }
 
 /** Any window of the app; `null` in a browser. */

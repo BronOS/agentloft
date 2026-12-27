@@ -27,6 +27,17 @@ export const view: View = createView({
     for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === source) return true
     return false
   },
+  onPress: (listener) => {
+    for (const press of ['pointerdown', 'keydown'] as const) window.addEventListener(press, (e) => e.isTrusted && listener(false), { capture: true })
+    window.addEventListener(
+      'click',
+      (e) => {
+        const at = e.composedPath()[0]
+        if (at instanceof HTMLInputElement && at.type === 'file') listener(true)
+      },
+      { capture: true },
+    )
+  },
   hasGesture: () => navigator.userActivation?.isActive === true,
   onLeave: (listener) => {
     window.addEventListener('blur', listener)

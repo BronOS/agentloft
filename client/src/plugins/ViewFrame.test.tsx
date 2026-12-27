@@ -293,6 +293,47 @@ describe('a view frame', () => {
     v.unmount()
   })
 
+  it('an upload is the window’s to do: the page hears how far it is and where the files are, and can end its own', async () => {
+    const asked: { folder: string; gesture: boolean; signal: AbortSignal }[] = []
+    let finish: (how: { paths: (string | null)[] }) => void = vi.fn()
+    const onUpload: ViewFrameProps['onUpload'] = (ask, gesture, signal, heard) => {
+      asked.push({ folder: ask.folder, gesture, signal })
+      heard(1, 2)
+      return new Promise((r) => (finish = r))
+    }
+    const v = await mount({ onUpload }, attached())
+    const port = await handshake(v.iframe()!)
+    const say = (m: object) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      port.postMessage(m)
+    }
+    // The test's port cannot carry a File; e2e has real ones.
+    const files: never[] = []
+    const way = nextOn(port, 'progress')
+    say({ t: 'upload', id: 5, folder: 'docs', files })
+    expect(await act(async () => way)).toEqual({ t: 'progress', id: 5, sent: 1, total: 2 })
+    const done = nextOn(port, 'done')
+    finish({ paths: ['docs/a.md'] })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 5, paths: ['docs/a.md'] })
+    say({ t: 'upload', id: 6, folder: '', files })
+    await act(async () => void (await vi.waitFor(() => expect(asked).toHaveLength(2))))
+    say({ t: 'cancel', id: 6 })
+    await act(async () => void (await vi.waitFor(() => expect(asked[1]!.signal.aborted).toBe(true))))
+    port.close()
+    v.unmount()
+    for (const [props, code] of [[{}, 'unavailable'], [{ guest: true, onUpload }, 'refused']] as const) {
+      const w = await mount(props, attached())
+      const p = await handshake(w.iframe()!)
+      const no = nextOn(p, 'done')
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage({ t: 'upload', id: 7, folder: '', files })
+      expect(await act(async () => no)).toMatchObject({ t: 'done', id: 7, error: { code } })
+      p.close()
+      w.unmount()
+    }
+    expect(asked).toHaveLength(2)
+  })
+
   it('an ask to send a text past what the daemon takes is answered limited at once: no popover, no wait', async () => {
     const asked: unknown[] = []
     const v = await mount({ onSendToAgent: async (ask) => (asked.push(ask), null) }, attached())
