@@ -571,8 +571,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           hidden={state === 'loading'}
         />
       ) : null}
-      {covered && state === 'ready' && p.onDrop ? (
+      {state === 'ready' && p.onDrop ? (
         <DropCover
+          on={covered}
           place={(x, y, ms) => places.current.ask((n) => channel.current?.send({ t: 'drag', n, x, y }), ms)}
           onEnd={() => {
             setCovered(false)

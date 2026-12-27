@@ -217,6 +217,10 @@ On the Mac, in the desktop app:
       7. A picture dragged out of a web page: it is on no disk, so it goes up like an upload.
 - [ ] The same drag, steps 1, 3, 4 and 6, into Safari, into Chrome, and into a window of the app on another computer's
       daemon: "Uploading …" in place of "Copying …".
+      The owner's first real drag, into Safari on 2026-12-27, was marked right and then opened the file in agentloft's
+      place. Safari gives a drop to the last element the files were over, and nobody hears of it once that one has left
+      the document. The window's cover now stays there while the page does. After that their drag worked; which of the
+      steps it covered was not noted.
 
 In browsers and elsewhere:
 - [ ] Safari and Chrome themselves, with the real file dialog left open for a while: no second question after it.

@@ -81,14 +81,15 @@ async function carry(page: Page, ...names: string[]): Promise<JSHandle<DataTrans
     return data
   }, told)
 }
-const cover = (page: Page) => page.locator('.dropcover')
+/** The tree's; every page of a plugin has one, out of the way until files are over it. */
+const cover = (page: Page) => page.locator('.vframe:not([data-file]) .dropcover')
 /** Holds it over the middle of `on`, or over a place in it, as often as a browser says so, until `done`. */
 async function over(page: Page, on: Locator, dataTransfer: JSHandle<DataTransfer>, done: () => Promise<boolean>, y?: number) {
   const b = (await on.boundingBox())!
   const point = { clientX: b.x + b.width / 2, clientY: b.y + (y ?? b.height / 2) }
   await expect(async () => {
     // The browser tells the page first, which has no cover yet.
-    if ((await cover(page).count()) === 0) await side(page).locator('body').evaluate((to) => {
+    if (!(await cover(page).isVisible())) await side(page).locator('body').evaluate((to) => {
       const data = new DataTransfer()
       data.items.add(new File([], 'x'))
       to.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true }))
@@ -107,7 +108,7 @@ test('a file goes into the folder it is dropped on; on a file, into the folder t
   const first = await over(page, row(page, 'docs'), one, isMarked(row(page, 'docs')))
   await expect(marked(page)).toHaveCount(1)
   await first.drop()
-  await expect(cover(page)).toHaveCount(0)
+  await expect(cover(page)).toBeHidden()
   await expect(marked(page)).toHaveCount(0)
   await expect(said(page)).toHaveText('new.md is in docs/')
   expect(readFileSync(join(p.folder, 'docs/new.md'), 'utf8')).toBe('new')
@@ -152,7 +153,7 @@ test('the empty space is the project’s own folder; Esc, leaving and a drop els
   const low = 300
   const gone = async () => {
     await expect(marked(page)).toHaveCount(0)
-    await expect(cover(page)).toHaveCount(0)
+    await expect(cover(page)).toBeHidden()
   }
   await (await over(page, tree(page), one, isMarked(tree(page)), low)).leave()
   await gone()
@@ -192,6 +193,20 @@ test('the empty space is the project’s own folder; Esc, leaving and a drop els
   await (await over(page, tree(page), one, isMarked(tree(page)), low)).drop()
   await expect(said(page)).toHaveText(`new.md is in ${p.name}`)
   expect(readFileSync(join(p.folder, 'new.md'), 'utf8')).toBe('new')
+})
+
+test('a drop still counts when the cover was put away under the files', async ({ page }) => {
+  const p = await at(page)
+  const one = await carry(page, 'new.md')
+  const held = await over(page, row(page, 'docs'), one, isMarked(row(page, 'docs')))
+  // Nothing is heard of the drag for a while. Safari still gives the drop to what the files were over last, and opens the file
+  // when that is no longer in the document.
+  const was = await cover(page).elementHandle()
+  await expect(cover(page)).toBeHidden({ timeout: 5000 })
+  expect(await was!.evaluate((el) => el.isConnected)).toBe(true)
+  await held.drop()
+  await expect(said(page)).toHaveText('new.md is in docs/')
+  expect(readFileSync(join(p.folder, 'docs/new.md'), 'utf8')).toBe('new')
 })
 
 test('at the edge the tree scrolls under what is held, and the marked folder is the one that takes it', async ({ page }) => {
@@ -248,7 +263,7 @@ test('a page that takes no files does not go away for them', async ({ page }) =>
     }),
   )
   expect(goes).toEqual([false, false, false])
-  await expect(cover(page)).toHaveCount(0)
+  await expect(page.locator('.dropcover.on')).toHaveCount(0)
 })
 
 test('a drag of the browser’s own, from the disk', async ({ page, browserName }) => {

@@ -25,7 +25,8 @@
 .vbody iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--al-bg); display: block; }
 .vbody iframe[hidden] { display: none; }
 /* Clear: the page under it shows where the files would go. */
-.vbody .dropcover { position: absolute; inset: 0; }
+.vbody .dropcover { position: absolute; inset: 0; visibility: hidden; }
+.vbody .dropcover.on { visibility: visible; }
 .vbody[data-view-state='restarting'] iframe, .vbody[data-view-state='stopped'] iframe { opacity: 0.5; filter: saturate(0.3); }
 .vstrip { flex: none; margin: 8px 8px 0; }
 .vstrip + iframe { margin-top: 8px; border-top: 1px solid var(--al-border); }

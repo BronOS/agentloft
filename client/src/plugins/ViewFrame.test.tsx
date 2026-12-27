@@ -72,7 +72,7 @@ async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
 
 // happy-dom loads no frame pages and prints a DOMException for each; nothing here needs a page.
 
-const cover = () => document.querySelector('.dropcover')
+const cover = () => document.querySelector('.dropcover.on')
 const settled = () => act(() => new Promise((r) => setTimeout(r, 50)))
 
 describe('a view frame', () => {
