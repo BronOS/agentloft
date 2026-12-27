@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test'
 import type { ProjectId, StateSnapshot } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { spot } from './goals/files-helpers.ts'
 import { expect, screen, test, typeLine } from './goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
@@ -42,33 +43,6 @@ async function at(page: Page, id: ProjectId) {
   await signIn(page, daemon)
   await page.goto(`${daemon.url}/p/${id}`)
   await expect(screen(page)).toBeVisible()
-}
-
-/** Where `text` is drawn, on the last row that has it. What is typed in these tests never has it itself: that line goes
- * with `clear`, under the pointer. */
-async function spot(page: Page, text: string): Promise<{ x: number; y: number }> {
-  const find = () =>
-    page.evaluate((what) => {
-      for (const row of [...document.querySelectorAll('main .xterm-rows > div')].toReversed()) {
-        const first = (row.textContent ?? '').lastIndexOf(what)
-        if (first < 0) continue
-        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-        let left = first + Math.floor(what.length / 2)
-        for (let t = walk.nextNode() as Text | null; t; t = walk.nextNode() as Text | null) {
-          if (left < t.length) {
-            const r = document.createRange()
-            r.setStart(t, left)
-            r.setEnd(t, left + 1)
-            const b = r.getBoundingClientRect()
-            return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
-          }
-          left -= t.length
-        }
-      }
-      return null
-    }, text)
-  await expect.poll(find).not.toBeNull()
-  return (await find())!
 }
 
 const hint = (page: Page) => page.getByRole('main').locator('[title^="Open "], [title*="opens "]')

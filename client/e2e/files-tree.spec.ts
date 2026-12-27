@@ -2,7 +2,7 @@
 // real folder. The Trash is a folder of the test's.
 
 import AxeBuilder from '@axe-core/playwright'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
@@ -158,6 +158,27 @@ test('new files and folders: from the header, from the menu, and a name that is 
   await page.keyboard.press('Enter')
   await expect(side(page).getByText('guide.md is there already')).toBeVisible()
   expect(readFileSync(join(p.folder, 'docs/guide.md'), 'utf8')).toBe('// docs/guide.md\n')
+})
+
+test('the right click has everything the design names, and Copy path copies the whole one', async ({ page, context, browserName }) => {
+  const p = await project()
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: daemon.url })
+  await at(page, p)
+  await row(page, 'docs').click()
+  const menu = async (name: string) => {
+    await row(page, name).click({ button: 'right' })
+    await expect(item(page, 'Copy path')).toBeVisible()
+    return (await item(page, /./).allInnerTexts()).map((t) => t.split('\n')[0]!.trim())
+  }
+  const ups = ['Upload files…', 'Upload a folder…']
+  expect(await menu('docs')).toEqual(['New file', 'New folder', ...ups, 'Rename', 'Copy path', 'Download as a .zip', 'Move to Trash'])
+  await page.keyboard.press('Escape')
+  await expect(item(page, 'Copy path')).toHaveCount(0)
+  expect(await menu('guide.md')).toEqual(['Open', 'Open in an overlay', 'Open with…', 'New file', 'New folder', ...ups, 'Rename', 'Copy path', 'Download', 'Move to Trash'])
+  await item(page, 'Copy path').click()
+  await expect(row(page, 'guide.md')).toBeFocused()
+  // Only Chromium lets a test read what was copied.
+  if (browserName === 'chromium') await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(join(realpathSync(p.folder), 'docs/guide.md'))
 })
 
 test('the Trash asks first, however long the answer takes', async ({ page }) => {
