@@ -1367,7 +1367,12 @@ token: string,
 /**
  * What it is saved as, if the person does not say otherwise.
  */
-name: string, };
+name: string, 
+/**
+ * The file or folder itself, as a pane that shows it names it: another path than the one asked for when that leads
+ * there by a link.
+ */
+path: string, };
 
 export type FilesCancelDownloadParams = { download: number, };
 

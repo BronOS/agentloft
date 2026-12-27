@@ -659,6 +659,9 @@ pub struct FilesDownloadResult {
     pub token: String,
     /// What it is saved as, if the person does not say otherwise.
     pub name: String,
+    /// The file or folder itself, as a pane that shows it names it: another path than the one asked for when that leads
+    /// there by a link.
+    pub path: String,
 }
 
 pub struct FilesDownload;

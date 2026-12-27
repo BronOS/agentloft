@@ -35,14 +35,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function world(answer: () => Promise<unknown> = async () => ({ download: 7, token: 'T', name: 'docs.zip' })) {
+function world(answer: (path: string) => Promise<unknown> = async (path) => ({ download: 7, token: 'T', name: 'docs.zip', path })) {
   const calls: unknown[] = []
   const heard = new Set<(d: DownloadData) => void>()
   const clients = new Set<() => void>()
   const client = {
-    call: (method: string, params: unknown) => {
+    call: (method: string, params: { path: string }) => {
       calls.push([method, params])
-      return method === 'files.download' ? answer() : Promise.resolve({})
+      return method === 'files.download' ? answer(params.path) : Promise.resolve({})
     },
     on: (_: string, l: (d: DownloadData) => void) => (heard.add(l), () => void heard.delete(l)),
   }
@@ -119,7 +119,7 @@ it('a big folder is counted first, and may be cancelled then too', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Cancel: Preparing docs' }))
   await act(async () => {})
   expect(said(), 'at once, and not when the daemon is done').toBe('')
-  await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip' }))
+  await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip', path: 'a/docs' }))
   expect(w.calls.at(-1)).toEqual(['files.cancelDownload', { download: 7 }])
   expect([clicked, said()]).toEqual([[], ''])
 })
@@ -158,6 +158,28 @@ it('what is typed there is saved first, and one that would be without it is not 
   expect([w.calls.length, clicked.length]).toEqual([1, 1])
 })
 
+it('what is typed in the file a link leads to counts as well', async () => {
+  let unsaved: string[] = []
+  const asked: string[] = []
+  held.settled = async (_, path) => (asked.push(path), path === 'notes.md' ? unsaved : [])
+  let n = 0
+  const w = world(async () => ({ download: ++n, token: `T${n}`, name: 'notes.md', path: 'notes.md' }))
+  await w.start(undefined, 'alias.md')
+  expect(asked).toEqual(['alias.md', 'notes.md'])
+  // The first one may have read the text from before it was saved.
+  expect(w.calls).toEqual([
+    ['files.download', { project: 'p1', path: 'alias.md' }],
+    ['files.cancelDownload', { download: 1 }],
+    ['files.download', { project: 'p1', path: 'notes.md' }],
+  ])
+  expect(clicked).toEqual(['/d/T2 true'])
+  await w.say({ download: 2, state: 'done' })
+  unsaved = ['notes.md']
+  await w.start(undefined, 'alias.md')
+  expect(clicked).toHaveLength(1)
+  expect(said()).toContain('what you typed in it is not saved')
+})
+
 it('says why when it fails, when the connection ends, and when the browser never asks', async () => {
   const refused = world(() => Promise.reject(new Error('there is no such file')))
   await refused.start()
@@ -189,7 +211,7 @@ it('in the app’s window elsewhere, one that took long to get ready waits for a
   const slow = async (i: number) => {
     await w.start()
     await wait(4000)
-    await act(async () => ready[i]!({ download: 7, token: 'T', name: 'docs.zip' }))
+    await act(async () => ready[i]!({ download: 7, token: 'T', name: 'docs.zip', path: 'a/docs' }))
   }
   await slow(0)
   expect(clicked, 'a browser takes it as it is').toEqual(['/d/T true'])
@@ -255,12 +277,12 @@ it('what the daemon said before it answered counts, and so does a connection tha
   const w = world(() => new Promise((resolve) => void ready.push(resolve)))
   await w.start()
   await w.say({ state: 'failed', error: 'its folder may not be read any more' })
-  await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip' }))
+  await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip', path: 'a/docs' }))
   expect(said()).toBe('docs.zip did not download: its folder may not be read any more')
   await wait(10_000)
   await w.start()
   await w.lose()
-  await act(async () => ready[1]!({ download: 7, token: 'T', name: 'docs.zip' }))
+  await act(async () => ready[1]!({ download: 7, token: 'T', name: 'docs.zip', path: 'a/docs' }))
   expect(said()).toBe('docs.zip did not download: the connection to agentloft ended')
   expect(clicked).toEqual([])
 })

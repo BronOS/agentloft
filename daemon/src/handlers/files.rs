@@ -517,11 +517,11 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
         Ok(download::Wanted { project: p.project, path: kept, spot, name, folder, size })
     })
     .await?;
-    let (project, name) = (wanted.project.clone(), wanted.name.clone());
+    let (project, name, path) = (wanted.project.clone(), wanted.name.clone(), wanted.path.clone());
     let (download, token) = s.transfers.downloads.begin(call.connection, &call.outbox, wanted, Instant::now())?;
     // Its folder may have been taken back while it was looked at.
     end_downloads(&s, &project);
-    Ok(FilesDownloadResult { download, token, name })
+    Ok(FilesDownloadResult { download, token, name, path })
 }
 
 /// Ends the project's downloads that its folders do not allow any more: all of them once the project is gone.

@@ -73,6 +73,51 @@ async fn a_file_comes_whole_and_once() {
     r.none_left().await;
 }
 
+/// The body counts a chunk a moment after it took it. All of them taken is the end all the same; one left there is none.
+#[tokio::test]
+async fn one_that_was_taken_whole_is_never_said_to_be_cancelled() {
+    let r = rig();
+    for all in [true, false] {
+        let (outbox, (to, mut from), (_stop, stop)) =
+            (r.owner().caller.outbox.clone(), mpsc::channel(WAITING), watch::channel(None));
+        let sent = tokio::task::spawn_blocking(move || {
+            let data = DownloadData { total: 4.0, ..ended(1, &End::Cancelled, 0) };
+            let (deadline, told) = (Instant::now() + LEAST_TIME, Instant::now());
+            let mut sink =
+                Sink { to, buf: Vec::new(), stop, outbox, deadline, sent: 0, gauge: Rc::default(), data, told };
+            sink.write_all(b"text").unwrap();
+            sink.last(&AtomicBool::new(false), &AtomicU64::new(0)).is_ok()
+        });
+        if all {
+            assert_eq!(from.recv().await.unwrap(), &b"text"[..]);
+        } else {
+            drop(from);
+        }
+        assert_eq!(sent.await.unwrap(), all);
+    }
+}
+
+/// The window keeps what is typed in a file under the file's own path, so it is told which one a link leads to.
+#[tokio::test]
+async fn a_download_by_a_link_names_the_file_itself() {
+    let r = rig();
+    let me = r.owner();
+    r.write("docs/notes.md", b"text");
+    symlink("docs/notes.md", r.base.join("project/alias.md")).unwrap();
+    symlink("docs", r.base.join("project/d")).unwrap();
+    for (asked, path) in [
+        ("alias.md", "docs/notes.md"),
+        ("d/notes.md", "docs/notes.md"),
+        ("d", "docs"),
+        ("docs/notes.md", "docs/notes.md"),
+    ] {
+        let got = r.call(&me, "files.download", json!({"project": r.p.0, "path": asked})).await.unwrap();
+        assert_eq!(got["path"], path, "{asked}");
+        // Only so many wait at once.
+        r.call(&me, "files.cancelDownload", json!({"download": got["download"]})).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_folder_comes_as_a_zip_without_git_and_links() {
     let r = rig();
@@ -257,6 +302,34 @@ async fn a_file_that_changes_on_the_way_never_arrives_whole() {
     assert!(broken);
     let end = end_of(&mut me).await;
     assert!(end["error"].as_str().unwrap().contains("changed while"), "{end}");
+}
+
+/// Half of a file never lies in a .zip that is said to be whole.
+#[tokio::test]
+async fn a_file_cut_short_on_the_way_breaks_its_zip() {
+    let r = rig();
+    let mut me = r.owner();
+    // More than waits on the way, however well it packs.
+    let noise: Vec<u8> = (0..8u32 << 20).map(|n| (n.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    for cut in [false, true] {
+        r.write("dir/big", &noise);
+        let (_, token, _) = r.download(&me, "dir").await.unwrap();
+        let mut body = r.fetch(&token).await.unwrap().body.into_data_stream();
+        assert!(body.next().await.unwrap().is_ok());
+        if cut {
+            let file = std::fs::OpenOptions::new().write(true).open(r.base.join("project/dir/big")).unwrap();
+            file.set_len(100).unwrap();
+        }
+        let mut broken = false;
+        while let Some(chunk) = body.next().await {
+            broken = chunk.is_err();
+        }
+        assert_eq!(broken, cut);
+        let end = end_of(&mut me).await;
+        assert_eq!(end["state"], if cut { "failed" } else { "done" }, "{end}");
+        assert_eq!(end["error"].as_str().is_some_and(|e| e.contains("changed while")), cut, "{end}");
+    }
+    r.none_left().await;
 }
 
 #[tokio::test]

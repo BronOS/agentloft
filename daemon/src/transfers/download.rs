@@ -314,8 +314,9 @@ impl Sink {
         // Nobody else sends: the body ends once this is dropped.
         let to = std::mem::replace(&mut self.to, mpsc::channel(1).0);
         let empty = self.wait(async move { to.reserve_many(WAITING).await.map(drop).ok() });
-        // The answer's end may be dropped with everything in the browser's hands, which is no end before the end.
-        if taken.load(Ordering::Acquire) == self.sent { Ok(()) } else { empty.and(Err(End::Cancelled)) }
+        // The answer's end may be dropped with everything in the browser's hands, which is no end before the end. And with
+        // every place free again all of it was taken, though the last of it may not be counted yet.
+        if taken.load(Ordering::Acquire) == self.sent { Ok(()) } else { empty }
     }
 }
 
@@ -488,8 +489,15 @@ fn write_folder(root: &Root, top: &RelPath, name: &str, gauge: &Gauge, sink: &mu
             At::LeftOut => gauge.leave_out(),
             At::Folder(name, meta) => zip.folder(name, meta)?,
             At::File(name, meta, rel, size) => match open_plain(root, rel) {
-                // Never more than was counted, so the limit holds whatever grows meanwhile.
-                Some(file) => zip.file(name, meta, &mut Counted((&file).take(size), gauge))?,
+                Some(file) => {
+                    // As long as it is now, but never more than was counted, so the limit holds whatever grows meanwhile.
+                    let (size, before) = (file.metadata()?.len().min(size), gauge.read.get());
+                    zip.file(name, meta, &mut Counted((&file).take(size), gauge))?;
+                    if gauge.read.get() - before < size {
+                        // Cut short under the read: half a file in a whole .zip would look like all of it.
+                        return Err(End::Failed("a file in it changed while it was downloaded: try again".into()));
+                    }
+                }
                 None => gauge.leave_out(),
             },
         }
