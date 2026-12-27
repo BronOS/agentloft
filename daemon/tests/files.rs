@@ -235,19 +235,30 @@ async fn put(d: &Daemon, url: &str, text: impl Into<reqwest::Body>) -> (u16, Val
     (got.status().as_u16(), serde_json::from_slice(&got.bytes().await.unwrap()).unwrap_or(Value::Null))
 }
 
-/// A `PUT` whose body stops after `sent`, written by hand; the socket, still open.
-async fn half(d: &Daemon, url: &str, length: usize, sent: &[u8]) -> tokio::net::TcpStream {
+/// A `PUT` that says of its body what `framed` says and stops after `sent`, written by hand; the socket, still open.
+async fn by_hand(d: &Daemon, url: &str, framed: &str, sent: &[u8]) -> tokio::net::TcpStream {
     use tokio::io::AsyncWriteExt as _;
     let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
     let path = &url[url.find("/u/").unwrap()..];
-    let head = format!(
-        "PUT {path} HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\nContent-Length: {length}\r\n\r\n",
-        d.port,
-        d.origin()
-    );
+    let head =
+        format!("PUT {path} HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\n{framed}\r\n\r\n", d.port, d.origin());
     raw.write_all(head.as_bytes()).await.unwrap();
     raw.write_all(sent).await.unwrap();
     raw
+}
+
+/// The answer on such a socket. An answer may come before the whole text is there, and the daemon then hangs up: a client
+/// that goes on sending can meet a closed socket and never read it (reqwest does, now and then).
+async fn answer(raw: tokio::net::TcpStream) -> (u16, Value) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+    let (mut from, mut head) = (tokio::io::BufReader::new(raw), String::new());
+    while from.read_line(&mut head).await.unwrap() > 2 {}
+    let head = head.to_ascii_lowercase();
+    let field = |name: &str| head.lines().find_map(|l| l.strip_prefix(name)).map(str::trim);
+    let mut body = vec![0; field("content-length:").map_or(0, |n| n.parse().unwrap())];
+    from.read_exact(&mut body).await.unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
 /// The names in the project's folder, and what `a.html` says.
@@ -331,19 +342,19 @@ async fn a_text_that_does_not_come_whole_changes_nothing() {
     let wait = async |ms| tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     // Cut off half way, by the browser's end.
     let (url, _) = begin(&mut owner, &d, &file).await;
-    let raw = half(&d, &url, 1000, b"half of the te").await;
+    let raw = by_hand(&d, &url, "Content-Length: 1000", b"half of the te").await;
     wait(200).await;
     untouched(&folder);
     drop(raw);
     wait(300).await;
     assert_eq!(put(&d, &url, "again").await.0, 204, "the token is spent");
-    // Longer than is allowed, said at once; without a length; and not UTF-8.
+    // Longer than is allowed, and without a length: both said at once, before a byte of the text. And not UTF-8.
     let (url, _) = begin(&mut owner, &d, &file).await;
-    let (status, why) = put(&d, &url, vec![b'a'; (5 << 20) + 1]).await;
+    let too_long = format!("Content-Length: {}", (5 << 20) + 1);
+    let (status, why) = answer(by_hand(&d, &url, &too_long, b"").await).await;
     assert_eq!((status, &why["error"]["reason"]), (413, &json!("tooBig")));
     let (url, _) = begin(&mut owner, &d, &file).await;
-    let parts = futures_util::stream::iter([Ok::<_, std::io::Error>("a"), Ok("b")]);
-    assert_eq!(put(&d, &url, reqwest::Body::wrap_stream(parts)).await.0, 411);
+    assert_eq!(answer(by_hand(&d, &url, "Transfer-Encoding: chunked", b"").await).await.0, 411);
     let (url, _) = begin(&mut owner, &d, &file).await;
     let (status, why) = put(&d, &url, &b"caf\xe9"[..]).await;
     assert_eq!((status, &why["error"]["reason"]), (400, &json!("notUtf8")));
@@ -365,7 +376,7 @@ async fn a_save_dies_with_its_connection() {
     let (folder, d, mut owner, file) = with_editor("save-dead").await;
     let (unused, _) = begin(&mut owner, &d, &file).await;
     let (under_way, _) = begin(&mut owner, &d, &file).await;
-    let mut raw = half(&d, &under_way, 4, b"ne").await;
+    let mut raw = by_hand(&d, &under_way, "Content-Length: 4", b"ne").await;
     drop(owner);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(put(&d, &unused, "new").await.0, 204);

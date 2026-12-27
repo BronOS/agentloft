@@ -995,6 +995,7 @@ impl State {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(SHUTTING_DOWN.into());
         }
+        self.still_its_file(&record)?;
         let size = old.as_ref().map_or(RESTORED_SIZE, |l| l.terminal.size());
         // The restarting client's colours, else the earlier run's.
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
@@ -1012,6 +1013,21 @@ impl State {
         }
         self.records.changed(id);
         Ok(next)
+    }
+
+    /// Refuses a command opened for a file whose path, which is among its words, no longer names that very file: a link
+    /// that took its place may lead out of the folder the person opened it in ([`Spot::found`], as for a first start).
+    ///
+    /// [`Spot::found`]: crate::files::allowed::Spot::found
+    fn still_its_file(&self, record: &crate::ports::TerminalRecord) -> Result<(), String> {
+        let (Some(file), Launch::Command { argv }) = (&record.file, &record.launch) else { return Ok(()) };
+        let folder = self.model.project(&record.project).ok_or(CLOSED)?.folder;
+        let spot = crate::files::allowed::spot(&folder, &self.folders.folders_of(&record.project), &file.path);
+        let found = spot.and_then(|spot| spot.found(&*self.transfers.fence, &file.path).ok()?.whole);
+        match found.is_some_and(|whole| argv.contains(&whole)) {
+            true => Ok(()),
+            false => Err(format!("{} is gone, or is another file now: open it again", file.path)),
+        }
     }
 
     /// Tab `id` as the model shows it (the same as its `terminal.changed`), for an answer.

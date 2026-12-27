@@ -321,6 +321,37 @@ async fn a_commands_tab_stays_the_files_over_a_restart() {
     assert_eq!(w.said(6).await.len(), 6);
 }
 
+/// "Run again" holds the same rule as a first start: a file that has become a link by now does not reach the program,
+/// nor does one that is gone.
+#[tokio::test]
+async fn run_again_never_follows_a_link_that_took_the_files_place() {
+    let mut w = started("cmd-again").await;
+    let fails = json!({"kind": "command", "argv": [w.program("fails"), "{file}"]});
+    w.choose(".sh", fails, "tab").await;
+    let opened = w.open("a.sh").await;
+    let deadline = Instant::now() + WAIT;
+    while w.tab(&opened["terminal"]).await.expect("it stays")["state"]["kind"] != "exited" {
+        assert!(Instant::now() < deadline, "it ends at once");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let again = json!({"terminal": opened["terminal"]});
+    let (path, kept) = (w.folder.0.join("project/a.sh"), w.folder.0.join("project/kept.sh"));
+    std::fs::rename(&path, &kept).unwrap();
+    std::fs::write(w.folder.0.join("outside.sh"), "x").unwrap();
+    for to in [None, Some(w.folder.0.join("outside.sh")), Some(kept.clone())] {
+        if let Some(to) = &to {
+            std::os::unix::fs::symlink(to, &path).unwrap();
+        }
+        let refused = w.owner.call("terminal.restart", again.clone()).await;
+        assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains("open it again")), "{to:?} {refused}");
+        assert_eq!(w.tab(&opened["terminal"]).await.unwrap()["run"], 1, "{to:?}");
+        let _ = std::fs::remove_file(&path);
+    }
+    std::fs::rename(&kept, &path).unwrap();
+    let ran = w.owner.call("terminal.restart", again).await;
+    assert_eq!(ran["result"]["run"], 2, "{ran}");
+}
+
 /// A project has 32 of them at most; a file that has its tab opens there all the same, also once a restart stopped them.
 #[tokio::test]
 async fn a_full_project_still_opens_the_files_it_has() {
