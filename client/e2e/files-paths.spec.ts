@@ -141,8 +141,12 @@ test('where the program takes the mouse, only Cmd or Ctrl+click is the person’
   // Mouse reports on; what the program is sent goes to a file.
   await typeLine(page, `clear; stty raw -echo; printf 'see src/%s\\033[?1000h\\033[?1006h' app.txt; cat > '${got}'`)
   const s = await rest(page, 'src/app.txt')
-  // As the client reads it: the Chromium project says it is on Windows everywhere.
-  const mac = await page.evaluate(() => /Mac/.test(navigator.userAgent))
+  // As the client reads it (`keys.ts`): the Chromium project says it is on Windows everywhere, and WebKit's user agent
+  // names a Mac on Linux too.
+  const mac = await page.evaluate(() => {
+    const data = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
+    return /mac/i.test(data?.platform || navigator.platform)
+  })
   await expect(hint(page)).toHaveAttribute('title', `${mac ? '⌘-click' : 'Ctrl+click'} opens src/app.txt`)
   await page.mouse.click(s.x, s.y)
   const reports = () => readFileSync(got, 'latin1').split('\x1b[<').length - 1
