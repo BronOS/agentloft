@@ -120,7 +120,12 @@ async fn files_come_in_pieces_and_are_there_only_whole() {
     let mode = r.project().join("b.txt").metadata().unwrap().mode() & 0o777;
     assert!(mode & 0o111 == 0 && mode & 0o600 == 0o600, "{mode:o}");
 
-    up.end(me.caller.connection, u.id);
+    let ended = r.call(&me, "files.endUpload", json!({"upload": u.id})).await.unwrap();
+    let there = ["docs/deep/a.md", "b.txt", "docs/run.sh"];
+    let there: Vec<Value> = there.iter().enumerate().map(|(n, at)| json!({"file": n, "path": at})).collect();
+    assert_eq!(ended, json!({"files": there}));
+    let ended = r.call(&me, "files.endUpload", json!({"upload": u.id})).await.unwrap();
+    assert_eq!(ended, json!({"files": []}), "ended already");
     let all = r.all();
     for (name, text) in [("docs/deep/a.md", "onetwo"), ("b.txt", ""), ("docs/run.sh", "x")] {
         assert_eq!(all.get(name).map(String::as_str), Some(text));
@@ -158,10 +163,11 @@ async fn a_taken_name_is_told_and_never_written_over_unasked() {
     symlink("a.md", r.project().join("sub/link.md")).unwrap();
     let files = [("a.md", 1), ("dir", 1), ("link.md", 1), ("a.md/x", 1), ("a.md/y/z", 1), ("dir/new", 1)];
     let u = r.under(&me, "sub", &files, false).await;
-    let names = [("a.md", false, true), ("dir", false, false), ("link.md", false, false), ("a.md", true, false)];
-    let told = |(path, folder, replace)| json!({"path": path, "folder": folder, "replace": replace});
-    // The folder `a.md` of the upload has the name of the file too: told of once, by the first.
-    assert_eq!(u.taken, json!(names[..3].iter().copied().map(told).collect::<Vec<_>>()));
+    let told = |files: &[u32], path, folder, replace| json!({"files": files, "path": path, "folder": folder, "replace": replace});
+    // The folder `a.md` of the upload has the name of the file too: told of once, by the first, and it is about all.
+    let names =
+        [told(&[0, 3, 4], "a.md", false, true), told(&[1], "dir", false, false), told(&[2], "link.md", false, false)];
+    assert_eq!(u.taken, json!(names));
     let put = |n: usize| path(up.piece(&u.held[n], 0, b"m"));
     assert_eq!(put(0), "sub/a (2).md");
     assert_eq!(put(1), "sub/dir (2)");
@@ -169,10 +175,59 @@ async fn a_taken_name_is_told_and_never_written_over_unasked() {
     // Both are in one folder still.
     assert_eq!((put(3), put(4)), ("sub/a.md (2)/x".into(), "sub/a.md (2)/y/z".into()));
     assert_eq!(put(5), "sub/dir/new");
-    up.end(me.caller.connection, u.id);
+    up.end(me.caller.connection, u.id, false);
     assert_eq!(r.all()["sub/a.md"], "theirs");
     let alone = r.begin(&me, "sub", &[("a.md/x", 1), ("a.md/y", 1)]).await.unwrap();
-    assert_eq!(alone["taken"], json!([told(names[3])]));
+    assert_eq!(alone["taken"], json!([told(&[0, 1], "a.md", true, false)]));
+}
+
+/// A name with a sign that is not seen is another one on the disk: what is taken is told by the file's number, since the
+/// window knows it by its raw name.
+#[tokio::test]
+async fn a_cleaned_name_that_is_taken_is_told_by_its_files() {
+    let r = rig();
+    let me = r.owner();
+    let up = &r.s.transfers.uploads;
+    let names = ["free", "a\u{200d}b.txt", "d\u{200c}/x", "d\u{200c}/y/z"];
+    std::fs::write(r.project().join("a_b.txt"), "theirs").unwrap();
+    std::fs::write(r.project().join("d_"), "theirs").unwrap();
+    let u = r.under(&me, "", &names.map(|n| (n, 4)), true).await;
+    let file = json!({"files": [1], "path": "a_b.txt", "folder": false, "replace": true});
+    let folder = json!({"files": [2, 3], "path": "d_", "folder": true, "replace": false});
+    assert_eq!(u.taken, json!([file, folder]));
+    let put = |n: usize| path(up.piece(&u.held[n], 0, b"mine"));
+    assert_eq!([put(1), put(2), put(3)], ["a_b.txt", "d_ (2)/x", "d_ (2)/y/z"]);
+    up.end(me.caller.connection, u.id, false);
+    let all = r.all();
+    assert_eq!((all["a_b.txt"].as_str(), all["d_"].as_str()), ("mine", "theirs"));
+}
+
+/// The folders a file comes in are made or found in the project itself, never where a link leads.
+#[tokio::test]
+async fn a_link_on_the_way_is_not_followed() {
+    let r = rig();
+    let me = r.owner();
+    let up = &r.s.transfers.uploads;
+    let (p, elsewhere) = (r.project(), r.base.join("elsewhere"));
+    std::fs::create_dir_all(p.join("docs/real")).unwrap();
+    std::fs::create_dir(elsewhere.join("sub")).unwrap();
+    symlink("../elsewhere", p.join("away")).unwrap();
+    symlink("../../elsewhere", p.join("docs/away")).unwrap();
+    symlink("docs/real", p.join("within")).unwrap();
+    symlink("nowhere", p.join("dead")).unwrap();
+    let before = everything(&elsewhere);
+    let files = ["away/x", "away/sub/y", "away/secret", "docs/away/sub/x", "within/x", "dead/x"].map(|n| (n, 4));
+    let u = r.under(&me, "", &files, true).await;
+    let told = |files: &[u32], path| json!({"files": files, "path": path, "folder": true, "replace": false});
+    let taken = [told(&[0, 1, 2], "away"), told(&[3], "docs/away"), told(&[4], "within"), told(&[5], "dead")];
+    assert_eq!(u.taken, json!(taken), "each link has the folder's name");
+    let went: Vec<String> = u.held.iter().map(|held| path(up.piece(held, 0, b"mine"))).collect();
+    let want = ["away (2)/x", "away (2)/sub/y", "away (2)/secret", "docs/away (2)/sub/x", "within (2)/x", "dead (2)/x"];
+    assert_eq!(went, want);
+    up.end(me.caller.connection, u.id, false);
+    assert_eq!(everything(&elsewhere), before);
+    let all = r.all();
+    assert!(want.iter().all(|at| all[*at] == "mine") && !all.contains_key("docs/real/x"), "{all:?}");
 }
 
 #[tokio::test]
@@ -196,7 +251,7 @@ async fn replace_is_for_the_very_file_the_person_was_asked_about() {
         std::fs::write(r.project().join("new"), "agent's").unwrap();
         assert_eq!(path(up.piece(&u.held[3], 0, b"new")), "new (2)", "nobody was asked about that one");
         plain_disk::set(false);
-        up.end(me.caller.connection, u.id);
+        up.end(me.caller.connection, u.id, false);
         let all = r.all();
         assert_eq!((all["b.md"].as_str(), all["new"].as_str()), ("agent's", "agent's"));
     }
@@ -246,6 +301,74 @@ async fn hostile_names_are_refused_or_cleaned() {
     assert_eq!(r.begin(&me, "", &many).await.unwrap_err().reason.as_deref(), Some("tooBig"));
     let big = r.begin(&me, "", &[("x", (2 << 30) + 1)]).await.unwrap();
     assert_eq!(big["refused"][0]["why"], "a file uploads up to 2 GB");
+}
+
+const NAMES: [&str; 4] = ["a", "b", "c", "d"];
+
+/// Something in the project before the upload: a file, a folder, or a link, inside or out.
+fn entry() -> impl Strategy<Value = (Vec<usize>, usize)> {
+    (prop::collection::vec(0..NAMES.len(), 1..4), 0..6usize)
+}
+
+fn named(names: &[usize]) -> String {
+    names.iter().map(|n| NAMES[*n]).collect::<Vec<_>>().join("/")
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 100, ..ProptestConfig::default() })]
+
+    /// In random trees with links in and out, whatever goes up lands beneath the project, at the very path that is said,
+    /// with no link in it; nothing beside the project changes, nor anything in it that nobody said Replace of.
+    #[test]
+    fn an_upload_stays_in_the_project(
+        entries in prop::collection::vec(entry(), 0..10),
+        files in prop::collection::btree_set(prop::collection::vec(0..NAMES.len(), 1..4), 1..5),
+        replace in any::<bool>(),
+    ) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let r = rig();
+            let me = r.owner();
+            let (p, elsewhere) = (r.project(), r.base.join("elsewhere"));
+            for dir in ["a", "b/c"] {
+                std::fs::create_dir_all(elsewhere.join(dir)).unwrap();
+            }
+            for (names, kind) in &entries {
+                let at = p.join(named(names));
+                // Made only in the project itself, and where nothing is yet.
+                let parent = at.parent().unwrap();
+                if std::fs::create_dir_all(parent).is_err() || parent.canonicalize().unwrap() != parent {
+                    continue;
+                }
+                let _ = match kind {
+                    0 => std::fs::create_dir(&at),
+                    1 => symlink(&elsewhere, &at),
+                    2 => symlink(elsewhere.join("secret"), &at),
+                    3 => symlink(&p, &at),
+                    4 if at.symlink_metadata().is_err() => std::fs::write(&at, "theirs"),
+                    _ => symlink("nowhere", &at),
+                };
+            }
+            let (before, out) = (r.all(), everything(&elsewhere));
+            let files: Vec<String> = files.iter().map(|f| named(f)).collect();
+            let asked: Vec<(&str, usize)> = files.iter().map(|f| (f.as_str(), 4)).collect();
+            let u = r.under(&me, "", &asked, replace).await;
+            for (file, held) in files.iter().zip(&u.held) {
+                let at = path(r.s.transfers.uploads.piece(held, 0, b"mine"));
+                let whole = p.join(&at);
+                prop_assert_eq!(whole.canonicalize().unwrap(), whole.clone(), "{} at {}", file, at);
+                prop_assert_eq!(std::fs::read_to_string(&whole).unwrap(), "mine");
+            }
+            r.s.transfers.uploads.end(me.caller.connection, u.id, false);
+            prop_assert_eq!(everything(&elsewhere), out);
+            let all = r.all();
+            for (name, text) in &before {
+                let own = replace && files.contains(name);
+                prop_assert!(all.get(name) == Some(text) || (own && all[name] == "mine"), "{} of {:?}", name, all);
+            }
+            Ok(())
+        })?;
+    }
 }
 
 proptest! {
@@ -314,7 +437,7 @@ async fn others_at_every_step_lose_nothing() {
                     }
                 });
                 let say = format!("{what} at {at:?}, replace {replace}: {done:?}");
-                r.s.transfers.uploads.end(me.caller.connection, u.id);
+                r.s.transfers.uploads.end(me.caller.connection, u.id, false);
                 assert!(r.d.temps_left().is_empty(), "{say}");
                 let (all, out) = (r.all(), everything(&r.base.join("elsewhere")));
                 assert!(!out.keys().any(|k| k.contains(".al-")), "{say}: {out:?}");
@@ -351,8 +474,11 @@ async fn an_end_at_every_step_leaves_all_or_nothing() {
             let up = &r.s.transfers.uploads;
             assert_eq!(up.piece(&u.held[0], 0, b"half").unwrap().received, 4);
             let ends = move |s: Arc<crate::state::State>, me: ConnectionId, id: u32| match gone {
-                true => s.transfers.disconnected(me),
-                false => s.transfers.uploads.end(me, id),
+                true => {
+                    s.transfers.disconnected(me);
+                    None
+                }
+                false => Some(s.transfers.uploads.end(me, id, false)),
             };
             let mut other = None;
             let done = up.piece_by(&u.held[0], 4, b"more", &mut |step| {
@@ -361,12 +487,16 @@ async fn an_end_at_every_step_leaves_all_or_nothing() {
                     let rt = tokio::runtime::Handle::current();
                     other = Some(std::thread::spawn(move || {
                         let _in = rt.enter();
-                        ends(s, me, id);
+                        ends(s, me, id)
                     }));
                     std::thread::sleep(Duration::from_millis(20));
                 }
             });
-            other.unwrap().join().unwrap();
+            if let Some(there) = other.unwrap().join().unwrap() {
+                // The window that ended it has no other word of a file whose last piece was on its way.
+                let want = done.iter().map(|_| PlacedFile { file: 0, path: "x/y/n.md".into() }).collect::<Vec<_>>();
+                assert_eq!(there, want, "{at:?} {done:?}");
+            }
             r.settled().await;
             let mut want = before.clone();
             if done.is_ok() {
@@ -435,6 +565,41 @@ async fn an_upload_ends_a_minute_after_its_last_piece() {
     r.begin(&me, "", &[("a.md", 1)]).await.unwrap();
     tokio::time::sleep(IDLE * 10).await;
     assert_eq!(up.count(), 1);
+}
+
+/// A slow line: a piece that comes for longer than the minute, or is cut off at its end, ends nothing.
+#[tokio::test(start_paused = true)]
+async fn an_upload_waits_for_a_piece_that_comes_slowly() {
+    let r = rig();
+    let me = r.owner();
+    let up = &r.s.transfers.uploads;
+    let begun = r.begin(&me, "", &[("a", 2)]).await.unwrap();
+    // The person thinks for longer than the minute, which begins only with the first token.
+    tokio::time::sleep(IDLE * 3).await;
+    let of = json!({"upload": begun["upload"], "file": 0});
+    let token = r.call(&me, "files.uploadFile", of).await.unwrap()["token"].as_str().unwrap().to_string();
+    let nearly = IDLE - Duration::from_millis(10);
+    for _ in 0..3 {
+        tokio::time::sleep(nearly).await;
+        let (held, arriving) = up.coming(&token, Place::Here).expect("it is good for another try");
+        assert_eq!(held.of.1, 0);
+        tokio::time::sleep(IDLE * 2).await;
+        assert_eq!(up.count(), 1);
+        drop(arriving);
+    }
+    tokio::time::sleep(nearly).await;
+    let (held, arriving) = up.coming(&token, Place::Here).unwrap();
+    assert_eq!(path(up.piece(&held, 0, b"xx")), "a");
+    drop(arriving);
+    tokio::time::sleep(IDLE * 2).await;
+    for _ in 0..500 {
+        if up.count() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        tokio::task::yield_now().await;
+    }
+    assert!(up.count() == 0 && up.coming(&token, Place::Here).is_none(), "nothing comes any more");
 }
 
 #[tokio::test]

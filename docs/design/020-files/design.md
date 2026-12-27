@@ -262,7 +262,8 @@ section 5, so there is one way for file bytes.
 
 **A drop on a terminal** types the paths, quoted, without Enter. In the desktop app here: the file's own path, at once.
 Elsewhere the files go up first, to a private folder of the daemon's in the system's temporary folder, kept seven days:
-not in the project, where git would see them. The paths are typed if the person is still at that terminal and has typed
+not in the project, where git would see them. All of them stay or none: a drop that is cancelled, cut off or not
+wanted any more leaves nothing. The paths are typed if the person is still at that terminal and has typed
 nothing since, and, for an agent, only while it waits for input: typed into a busy one they could answer its question.
 Otherwise a button "Paste the path" waits. The daemon checks and types in one step. Not for guests.
 

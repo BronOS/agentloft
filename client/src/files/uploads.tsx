@@ -2,7 +2,7 @@
 // of the ones that are taken, then the files go up with a line among the toasts. Where they go and what they are called
 // there is the daemon's word; nothing is written over unless the person says Replace.
 
-import type { TakenName, UploadBegun } from '@agentloft/sdk/protocol.gen.ts'
+import type { FilesEndUploadResult, TakenName, UploadBegun } from '@agentloft/sdk/protocol.gen.ts'
 import { UPLOAD_FILES_MAX } from '@agentloft/sdk/protocol.gen.ts'
 import { plainName, why } from '../context.ts'
 import type { LiveClient, Session } from '../session/session.ts'
@@ -10,7 +10,7 @@ import { asking } from '../ui/asking.tsx'
 import { toast } from '../ui/toast.tsx'
 import { moving, type Moving } from './moving.tsx'
 import { parts } from './names.ts'
-import { sendAll, type Item, type Job, type Sent } from './send.ts'
+import { sendAll, sizeOf, type Item, type Job, type Sending } from './send.ts'
 import { Ask, Taken, type Choice } from './Taken.tsx'
 
 export interface Upload {
@@ -35,7 +35,19 @@ export interface Told {
 /** How it ended for who asked: where each file is, in order; null for one that is nowhere. `cancelled`: by the person. */
 export type Uploaded = { paths: (string | null)[]; cancelled?: true; error?: { code: string; reason?: string; message: string } }
 
+export const LOST = 'the connection to agentloft ended'
+
 const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
+/** "a.md is in docs/", "3 files are in docs/": the files at `there`, by the names they have now. */
+const areIn = (there: readonly string[], to: string, files = 'file') =>
+  `${there.length === 1 ? plainName(parts(there[0]!).name) : count(there.length, files)} ${there.length === 1 ? 'is' : 'are'} in ${to}`
+
+/** Ends an upload: the files that are in their places, by their numbers. When it answers, nothing half done is left. */
+export const endUpload = (client: LiveClient, id: number, discard = false): Promise<FilesEndUploadResult['files']> =>
+  client.call('files.endUpload', { upload: id, ...(discard ? { discard } : {}) }).then(
+    ({ files }) => files,
+    () => [],
+  )
 
 /** Uploads the files, and says itself how that went. */
 export async function upload(session: Session, up: Upload, told: Told): Promise<Uploaded> {
@@ -69,17 +81,19 @@ export async function upload(session: Session, up: Upload, told: Told): Promise<
     begun = await client.call('files.upload', {
       project,
       folder,
-      files: all.map(({ path, file }) => ({ path, size: file.size })),
+      files: all.map(({ path, file }) => ({ path, size: sizeOf(file) })),
       ...(view === undefined ? {} : { view }),
     })
     const wrong = new Map(begun.refused.map((r) => [r.file, r.why]))
     const chosen = await choices(begun.taken, to, way.signal)
+    // Nobody closed the question: it went with the connection.
+    if (way.lost()) throw new Error(LOST)
     if (!chosen) return { paths, cancelled: true }
     const jobs: Job[] = []
     let skipped = 0
-    for (const [index, { path, file }] of all.entries()) {
+    for (const [index, { file }] of all.entries()) {
       if (wrong.has(index)) continue
-      const how = chosen(path)
+      const how = chosen.get(index) ?? 'both'
       if (how === 'skip') skipped++
       else jobs.push({ index, file, replace: how === 'replace' })
     }
@@ -89,37 +103,46 @@ export async function upload(session: Session, up: Upload, told: Told): Promise<
       told.heard?.(sent, total)
     }
     heard(0)
-    const sent = jobs.length > 0 ? await sendAll(client, begun.upload, jobs, way.signal, heard) : new Map<number, Sent>()
+    const { sent, over }: Sending = jobs.length > 0 ? await sendAll(client, begun.upload, jobs, way.signal, heard) : { sent: new Map(), over: null }
     for (const [index, how] of sent) {
       if ('path' in how) paths[all[index]!.at] = how.path
       else wrong.set(index, how.why)
     }
-    const there = paths.filter((p) => p !== null)
-    if (way.signal.aborted) {
-      // Only then is it true that nothing half done is left.
-      await client.call('files.endUpload', { upload: begun.upload }).catch(() => {})
+    if (over !== null || way.signal.aborted) {
+      // Only then is nothing half done left; and a file whose last answer was cut off may be in its place.
+      const { upload: ended } = begun
       begun = null
-      if (way.lost()) throw new Error('the connection to agentloft ended')
-      toast(there.length > 0 ? `Upload cancelled. ${count(there.length, 'file')} ${there.length === 1 ? 'is' : 'are'} in ${to} already.` : 'Upload cancelled. Nothing half done is left.')
+      for (const { file, path } of await endUpload(client, ended)) paths[all[file]!.at] = path
+    }
+    const there = paths.filter((p) => p !== null)
+    if (way.signal.aborted && !way.lost()) {
+      toast(there.length > 0 ? `Upload cancelled. ${areIn(there, to)} already.` : 'Upload cancelled. Nothing half done is left.')
       return { paths, cancelled: true }
+    }
+    const others = there.length > 0 ? `${areIn(there, to, 'other file')}.` : ''
+    const missing = [...new Set([...jobs.map(({ index }) => index), ...wrong.keys()])].filter((index) => paths[all[index]!.at] === null)
+    if ((over !== null || way.lost()) && missing.length > 0) {
+      const words = way.lost() ? LOST : why(over)
+      const name = missing.length === 1 ? plainName(parts(all[missing[0]!]!.path).name) : count(missing.length, 'file')
+      const how = failed({ code: 'failed', message: words }, `${name} did not go up: ${words}${others && `. ${others}`}`)
+      return there.length > 0 ? { paths } : how
     }
     const [first] = wrong
     if (first) {
       const name = plainName(parts(all[first[0]]!.path).name)
-      const others = there.length > 0 ? ` ${count(there.length, 'other file')} ${there.length === 1 ? 'is' : 'are'} in ${to}.` : ''
-      toast(`${wrong.size === 1 ? `${name} was not uploaded` : `${wrong.size} files were not uploaded, ${name} the first`}: ${first[1]}.${others}`, { error: true })
+      toast(`${wrong.size === 1 ? `${name} was not uploaded` : `${wrong.size} files were not uploaded, ${name} the first`}: ${first[1]}.${others && ` ${others}`}`, { error: true })
       if (there.length === 0) return { paths, error: { code: 'failed', message: first[1] } }
-    } else if (there.length > 0) toast(`${there.length === 1 ? plainName(parts(there[0]!).name) : count(there.length, 'file')} ${there.length === 1 ? 'is' : 'are'} in ${to}`)
+    } else if (there.length > 0) toast(areIn(there, to))
     else if (skipped > 0) toast('Nothing was uploaded: you skipped them all')
     return { paths }
   } catch (e) {
-    const there = paths.filter((p) => p !== null).length
-    const words = way.lost() ? 'the connection to agentloft ended' : why(e)
+    // Nothing went up yet: the daemon refused it, or the connection went while the person was asked.
+    const words = way.lost() ? LOST : why(e)
     const { code, reason } = e as { code?: string; reason?: string }
-    return { ...failed({ code: code ?? 'failed', ...(reason ? { reason } : {}), message: words }, `${what} ${there > 0 ? 'did not go up whole' : 'did not go up'}: ${words}`), paths }
+    return failed({ code: code ?? 'failed', ...(reason ? { reason } : {}), message: words }, `${what} did not go up: ${words}`)
   } finally {
     way.end()
-    if (begun) client.call('files.endUpload', { upload: begun.upload }).catch(() => {})
+    if (begun) void endUpload(client, begun.upload)
   }
 }
 
@@ -147,10 +170,10 @@ export function travel(session: Session, client: LiveClient, text: string, cance
   }
 }
 
-/** Asks about each taken name in turn, or about all at once; then what becomes of a file by its path. Null: the person
- * wants none of it. */
-async function choices(taken: readonly TakenName[], to: string, signal: AbortSignal): Promise<((path: string) => Choice) | null> {
-  const said = new Map<string, Choice>()
+/** Asks about each taken name in turn, or about all at once; then what becomes of the files with such a name, by their
+ * places in the list. Null: the person wants none of it. */
+async function choices(taken: readonly TakenName[], to: string, signal: AbortSignal): Promise<Map<number, Choice> | null> {
+  const said = new Map<number, Choice>()
   let rest: Choice | null = null
   for (const [n, name] of taken.entries()) {
     let choice: Choice | null = rest
@@ -162,14 +185,7 @@ async function choices(taken: readonly TakenName[], to: string, signal: AbortSig
       choice = answer.choice
       if (answer.all) rest = choice
     }
-    said.set(name.path, choice)
+    for (const file of name.files) said.set(file, choice)
   }
-  return (path) => {
-    // A folder's answer is for all in it.
-    for (let at = path; at !== ''; at = at.slice(0, Math.max(0, at.lastIndexOf('/')))) {
-      const how = said.get(at)
-      if (how !== undefined && (at === path || how === 'skip')) return how
-    }
-    return 'both'
-  }
+  return said
 }

@@ -1,6 +1,6 @@
 //! The tokens of the byte routes (ADR 0058): each is random, for one file in one direction, made over a signed-in
 //! socket and dead with that connection. In memory only, by their hash. One works once, within [`TTL`]; that of an
-//! upload's file for each piece, [`TTL`] apart at most ([`Tokens::again`]).
+//! upload's file for each piece, [`TTL`] apart at most ([`Tokens::again`], [`Tokens::good_until`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -91,6 +91,13 @@ impl<T> Tokens<T> {
         }
         held.until = now + TTL;
         Some(held.clone())
+    }
+
+    /// `token`, if it is not dead, is good until then: longer while its request comes in, [`TTL`] again after it.
+    pub fn good_until(&self, token: &str, until: Instant) {
+        if let Some(held) = self.lock().get_mut(&hash(token)) {
+            held.until = until;
+        }
     }
 
     /// The tokens for `which` die.

@@ -2,21 +2,22 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { RefusedFile, TakenName } from '@agentloft/sdk/protocol.gen.ts'
+import type { PlacedFile, RefusedFile, TakenName } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../session/session.ts'
 import { Toasts } from '../ui/toast.tsx'
-import type { Item, Job, Sent } from './send.ts'
+import type { Item, Job, Sending } from './send.ts'
 import { upload, type Uploaded } from './uploads.tsx'
 
 const way = vi.hoisted(() => ({ jobs: [] as unknown[], send: null as null | ((jobs: never, signal: AbortSignal, heard: (n: number) => void) => Promise<unknown>) }))
-vi.mock('./send.ts', () => ({
+vi.mock('./send.ts', async (own) => ({
+  ...(await own<object>()),
   sendAll: (_c: unknown, _u: number, jobs: readonly Job[], signal: AbortSignal, heard: (n: number) => void) => {
     way.jobs = jobs.map((j) => [j.file.name, j.replace])
     return way.send!(jobs as never, signal, heard)
   },
 }))
 
-const sends = async (jobs: readonly Job[]): Promise<Map<number, Sent>> => new Map(jobs.map((j) => [j.index, { path: `docs/${j.file.name}` }]))
+const sends = async (jobs: readonly Job[]): Promise<Sending> => ({ sent: new Map(jobs.map((j) => [j.index, { path: `docs/${j.file.name}` }])), over: null })
 
 beforeEach(() => {
   way.jobs = []
@@ -28,20 +29,22 @@ afterEach(() => {
 })
 
 const items = (...paths: string[]): Item[] => paths.map((path) => ({ path, file: new File(['xx'], path.split('/').at(-1)!) }))
-const taken = (path: string, more: Partial<TakenName> = {}): TakenName => ({ path, folder: false, replace: true, ...more })
+const taken = (file: number, path: string, more: Partial<TakenName> = {}): TakenName => ({ files: [file], path, folder: false, replace: true, ...more })
 
-function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error = {}) {
+/** `placed`: what the daemon says is in its place when the upload ends. */
+function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error = {}, placed: PlacedFile[] = []) {
   const calls: [string, unknown][] = []
   const clients = new Set<() => void>()
   const client = {
     call: async (method: string, params: unknown) => {
       calls.push([method, params])
-      if (method !== 'files.upload') return {}
+      if (session.client === null) throw new Error('closed: the connection ended')
+      if (method !== 'files.upload') return { files: placed }
       if (answer instanceof Error) throw answer
       return { upload: 3, taken: [], refused: [], ...answer }
     },
   }
-  const session = { client: client as unknown, onClient: (l: () => void) => (clients.add(l), () => void clients.delete(l)) }
+  const session: { client: unknown; onClient: (l: () => void) => () => void } = { client, onClient: (l: () => void) => (clients.add(l), () => void clients.delete(l)) }
   render(<Toasts />)
   const at = document.querySelectorAll('.al-toast').length
   let how: Uploaded | null = null
@@ -70,7 +73,7 @@ it('files with free names go up without a question', async () => {
 })
 
 it('a taken name is asked about, each its own answer', async () => {
-  const w = world({ taken: [taken('a.md'), taken('b.md'), taken('c.md')] })
+  const w = world({ taken: [taken(0, 'a.md'), taken(1, 'b.md'), taken(2, 'c.md')] })
   await w.start(items('a.md', 'b.md', 'c.md', 'd.md'))
   expect(title()).toBe('a.md is in docs/ already')
   await press('Skip')
@@ -83,7 +86,7 @@ it('a taken name is asked about, each its own answer', async () => {
 })
 
 it('one answer is for the others too, but Replace never for what cannot be replaced', async () => {
-  const w = world({ taken: [taken('a.md'), taken('b.md'), taken('x', { folder: true, replace: false }), taken('c.md')] })
+  const w = world({ taken: [taken(0, 'a.md'), taken(1, 'b.md'), taken(2, 'x', { files: [2, 3], folder: true, replace: false }), taken(4, 'c.md')] })
   await w.start(items('a.md', 'b.md', 'x/1', 'x/y/2', 'c.md'))
   await act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: 'The same for the other 3' })))
   await press('Replace')
@@ -94,8 +97,42 @@ it('one answer is for the others too, but Replace never for what cannot be repla
   expect(w.how()!.paths).toEqual(['docs/a.md', 'docs/b.md', null, null, 'docs/c.md'])
 })
 
+it('the answer is for the very file, whatever its name became on the disk', async () => {
+  // A joiner, as in a family emoji: the daemon calls these `a_b.txt` and `d_`.
+  const files = items('a\u200db.txt', 'free', 'd\u200c/x', 'd\u200c/y/z', 'c\u200dd.txt')
+  const names = [taken(0, 'a_b.txt'), taken(2, 'd_', { files: [2, 3], folder: true, replace: false }), taken(4, 'c_d.txt')]
+  const w = world({ taken: names })
+  await w.start(files)
+  expect(title()).toBe('a_b.txt is in docs/ already')
+  await press('Replace')
+  expect(title()).toBe('d_ is in docs/ already')
+  await press('Skip')
+  await press('Skip')
+  expect(way.jobs).toEqual([['a\u200db.txt', true], ['free', false]])
+})
+
+it('a file of 4 GB and more is told as too big, not as a number the daemon cannot read', async () => {
+  const w = world({ refused: [{ file: 0, why: 'a file uploads up to 2 GB' }] })
+  const files = items('movie.mkv', 'a.md')
+  Object.defineProperty(files[0]!.file, 'size', { value: 5 * 2 ** 30 })
+  await w.start(files)
+  expect(w.calls[0]![1]).toMatchObject({ files: [{ path: 'movie.mkv', size: 2 ** 32 - 1 }, { path: 'a.md', size: 2 }] })
+  expect(w.said()).toEqual(['movie.mkv was not uploaded: a file uploads up to 2 GB. a.md is in docs/.'])
+})
+
+it('a question that goes with the connection is not the person’s answer', async () => {
+  const w = world({ taken: [taken(0, 'a.md')] })
+  await w.start(items('a.md'))
+  expect(title()).toBe('a.md is in docs/ already')
+  await w.lose()
+  await vi.waitFor(() => expect(w.said()).toEqual(['a.md did not go up: the connection to agentloft ended']))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(w.how()).toMatchObject({ paths: [null], error: { message: 'the connection to agentloft ended' } })
+  expect(w.how()!.cancelled).toBeUndefined()
+})
+
 it('a question closed without an answer ends it, and nothing went', async () => {
-  const w = world({ taken: [taken('a.md')] })
+  const w = world({ taken: [taken(0, 'a.md')] })
   await w.start(items('a.md'))
   await press('Close')
   await vi.waitFor(() => expect(w.how()).toEqual({ paths: [null], cancelled: true }))
@@ -129,7 +166,34 @@ it('what did not go is named with its reason, and so is how many did', async () 
   expect(no.how()!.error).toMatchObject({ message: 'the disk is nearly full' })
 })
 
-const waits = (_: unknown, signal: AbortSignal, heard: (n: number) => void) => (heard(1), new Promise((r) => signal.addEventListener('abort', () => r(new Map()))))
+it('what ends the upload half way says how many did not go up, and what did', async () => {
+  way.send = (async (jobs: readonly Job[]) => ({ sent: new Map(jobs.slice(0, 2).map((j) => [j.index, { path: `docs/${j.file.name}` }])), over: new Error('the disk is nearly full') })) as never
+  // The answer to the third one's last piece was cut off: the daemon knows that it is there.
+  const w = world({ refused: [{ file: 0, why: 'a file uploads up to 2 GB' }] }, [{ file: 1, path: 'docs/a' }, { file: 2, path: 'docs/b' }, { file: 3, path: 'docs/c (2)' }])
+  await w.start(items('big', 'a', 'b', 'c', 'd', 'e'))
+  expect(w.said()).toEqual(['3 files did not go up: the disk is nearly full. 3 other files are in docs/.'])
+  expect(w.how()).toEqual({ paths: [null, 'docs/a', 'docs/b', 'docs/c (2)', null, null] })
+  expect(w.calls.filter(([m]) => m === 'files.endUpload')).toHaveLength(1)
+  way.send = (async () => ({ sent: new Map(), over: new Error('the upload ended') })) as never
+  const none = world()
+  await none.start(items('a', 'b'))
+  expect(none.said().at(-1)).toBe('2 files did not go up: the upload ended')
+  expect(none.how()).toEqual({ paths: [null, null], error: { code: 'failed', message: 'the upload ended' } })
+})
+
+const waits = (_: unknown, signal: AbortSignal, heard: (n: number) => void) =>
+  (heard(1), new Promise((r) => signal.addEventListener('abort', () => r({ sent: new Map(), over: null }))))
+
+it('Cancel names a file that was put in its place in that moment', async () => {
+  way.send = waits as never
+  const w = world({}, [{ file: 1, path: 'docs/plan.md' }])
+  await w.start(items('a.md', 'plan.md'))
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Uploading 2 files to docs/')
+  expect(w.said()).toEqual(['Upload cancelled. plan.md is in docs/ already.'])
+  expect(w.how()).toEqual({ paths: [null, 'docs/plan.md'], cancelled: true })
+})
+
 it('Cancel says that nothing is left only once the daemon has said so; a lost connection is told', async () => {
   way.send = waits as never
   const w = world()

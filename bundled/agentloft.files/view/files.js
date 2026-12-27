@@ -669,7 +669,7 @@ function choose(dir, asFolder) {
 
 pick.addEventListener('change', () => {
   const dir = into
-  // agentloft asks about taken names, shows how far it is, and says how it ended.
+  // agentloft asks about taken names, shows how far it is, and says how it ended, also when nothing came of it.
   view.upload([...pick.files], { folder: dir }).then(({ paths }) => {
     const row = uploaded(paths, dir)
     if (row === null) return

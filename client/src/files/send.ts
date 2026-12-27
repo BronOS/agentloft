@@ -1,6 +1,6 @@
 // Files on their way to the daemon (ADR 0058): a token for each on the socket, then its bytes in pieces, one after the
 // other, each with where it begins. The daemon says what it has, so a piece that was cut off is sent again. A piece is
-// about two seconds of the way there: over a slow line it still ends inside the daemon's 30 s, and Cancel is quick.
+// about two seconds of the way there, so Cancel is quick; one that takes too long is given up and sent again, smaller.
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { UPLOAD_PIECE_MAX, type UploadPiece, type WireError } from '@agentloft/sdk/protocol.gen.ts'
@@ -23,14 +23,32 @@ export interface Job {
 /** How each file ended: where it is, or why it is nowhere. */
 export type Sent = { path: string } | { why: string }
 
+/** How sending ended. */
+export interface Sending {
+  /** The files that are heard of. One that is not among them may be in its place all the same: its answer was cut off. What
+   * `files.endUpload` answers is the last word. */
+  sent: Map<number, Sent>
+  /** Why nothing more could come of it: the disk is full, the daemon ended it or does not answer. Null: all were tried, or
+   * `signal` ended it. */
+  over: unknown
+}
+
+/** A file's size as the daemon is told: one of 4 GB and more has no number there, and is too big all the same. */
+export const sizeOf = (file: File) => Math.min(file.size, 0xffff_ffff)
+
 const FIRST_PIECE = 1 << 20
 const LEAST_PIECE = 64 << 10
 const PIECE_MS = 2000
 /** Two at once: a small file does not wait for a big one, and the terminals keep the line. */
 const AT_ONCE = 2
-/** How often one piece is tried when the way there breaks. With the waits, about half a minute: the daemon gives up after
- * one. */
+/** How long one piece may take: past it the line is too slow for its size, or the way there is gone and nobody says so. The
+ * daemon itself waits a minute. */
+const PIECE_MOST_MS = 30_000
+/** How often one piece is tried when the way there breaks. Where each try fails at once, they and the waits are half a
+ * minute: the daemon gives up when nothing came for a minute. */
 const TRIES = 7
+/** How long a piece waits, in all, while the daemon has no place for it: that it says so is no failure of the way there. */
+const BUSY_MS = 60_000
 
 /** Said this often at most: every line drawn anew puts off what a terminal draws, and on a fast way there are hundreds of
  * pieces a second. */
@@ -39,11 +57,11 @@ const SAY_MS = 500
 /** What ends the whole upload, not one file of it. */
 class Over extends Error {}
 
-/** Sends the files, and says how each ended. `heard`: the bytes the daemon has, of all of them. Rejects when nothing more
- * can come of it: the connection is gone, the disk is full, the daemon ended it. When `signal` ends it, it answers soon,
- * and what is not said to be in its place is not. */
-export async function sendAll(client: LiveClient, upload: number, jobs: readonly Job[], signal: AbortSignal, heard: (sent: number) => void): Promise<Map<number, Sent>> {
+/** Sends the files, and says how each ended. `heard`: the bytes the daemon has, of all of them. When `signal` ends it, it
+ * answers soon. */
+export async function sendAll(client: LiveClient, upload: number, jobs: readonly Job[], signal: AbortSignal, heard: (sent: number) => void): Promise<Sending> {
   const ended = new Map<number, Sent>()
+  let over: unknown = null
   const has = new Map<number, number>()
   const say = () => heard([...has.values()].reduce((all, n) => all + n, 0))
   let said = -SAY_MS
@@ -67,8 +85,8 @@ export async function sendAll(client: LiveClient, upload: number, jobs: readonly
       } catch (e) {
         if (any.aborted) return
         if (e instanceof Over || (e instanceof ProtocolError && e.reason === 'ended')) {
-          stop.abort()
-          throw e
+          over = e
+          return stop.abort()
         }
         ended.set(index, { why: why(e) })
         tell(index, file.size)
@@ -77,7 +95,7 @@ export async function sendAll(client: LiveClient, upload: number, jobs: readonly
   }
   await Promise.all(Array.from({ length: AT_ONCE }, work))
   say()
-  return ended
+  return { sent: ended, over }
 }
 
 const pause = (ms: number, signal: AbortSignal) =>
@@ -89,20 +107,25 @@ const pause = (ms: number, signal: AbortSignal) =>
 async function sendOne(token: string, file: File, speed: { piece: number }, signal: AbortSignal, heard: (bytes: number) => void): Promise<string> {
   let at = 0
   let tries = 0
+  let waited = 0
   for (;;) {
     signal.throwIfAborted()
     const body = file.slice(at, at + speed.piece)
     const began = performance.now()
     let got: Response | null = null
+    const late = new AbortController()
+    const timer = setTimeout(() => late.abort(), PIECE_MOST_MS)
     try {
       // `fetch` alone: a page's own XMLHttpRequest would hold the whole file.
-      got = await fetch(`/u/${token}?at=${at}`, { method: 'PUT', body, signal, cache: 'no-store', priority: 'low' })
+      got = await fetch(`/u/${token}?at=${at}`, { method: 'PUT', body, signal: AbortSignal.any([signal, late.signal]), cache: 'no-store', priority: 'low' })
     } catch (e) {
       if (signal.aborted) throw e
       // The way there broke, or the file cannot be read (changed, moved away) since it was chosen.
       await file.slice(at, at + 1).arrayBuffer().catch(() => {
         throw new Error('it cannot be read any more')
       })
+    } finally {
+      clearTimeout(timer)
     }
     if (got?.status === 200) {
       const { received, path } = (await got.json()) as UploadPiece
@@ -112,6 +135,7 @@ async function sendOne(token: string, file: File, speed: { piece: number }, sign
       if (received <= at) throw new Error('it changed while it was read')
       at = received
       tries = 0
+      waited = 0
       const fits = (speed.piece * PIECE_MS) / Math.max(took, 1)
       speed.piece = Math.round(Math.min(UPLOAD_PIECE_MAX, Math.max(LEAST_PIECE, Math.min(fits, speed.piece * 2))))
       continue
@@ -130,9 +154,15 @@ async function sendOne(token: string, file: File, speed: { piece: number }, sign
       if (error.reason === 'noSpace') throw new Over(error.message)
       throw new Error(error.message)
     }
-    if (++tries >= TRIES) throw new Over(error?.message ?? 'agentloft does not answer')
+    if (error) {
+      const wait = error.retryMs ?? 1000
+      if ((waited += wait) > BUSY_MS) throw new Over(error.message)
+      await pause(wait, signal)
+      continue
+    }
+    if (++tries >= TRIES) throw new Over('agentloft does not answer')
     // Too slow for its size, or never there.
-    if (!error) speed.piece = Math.max(LEAST_PIECE, speed.piece >> 1)
-    await pause(error?.retryMs ?? 500 * 2 ** (tries - 1), signal)
+    speed.piece = Math.max(LEAST_PIECE, speed.piece >> 1)
+    await pause(500 * 2 ** (tries - 1), signal)
   }
 }

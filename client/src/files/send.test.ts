@@ -5,7 +5,7 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { LiveClient } from '../session/session.ts'
 import { sendAll, type Job } from './send.ts'
 
-type Answer = { status: number; body?: unknown } | 'cut'
+type Answer = { status: number; body?: unknown } | 'cut' | 'hang'
 
 /** A daemon that takes pieces; `odd` answers one instead of it, by its number. */
 function daemon(odd: Record<number, (has: string) => Answer | null> = {}) {
@@ -21,6 +21,7 @@ function daemon(odd: Record<number, (has: string) => Answer | null> = {}) {
     const got = has.get(token!) ?? ''
     const instead = odd[n++]?.(token!)
     if (instead === 'cut') throw new TypeError('Load failed')
+    if (instead === 'hang') return new Promise((_, no) => init.signal.addEventListener('abort', () => no(init.signal.reason as Error)))
     if (instead) return new Response(instead.body === undefined ? null : JSON.stringify(instead.body), { status: instead.status })
     if (Number(at) !== got.length) return new Response(JSON.stringify({ error: { code: 'failed', message: 'x', reason: 'offset' }, received: got.length }), { status: 409 })
     has.set(token!, got + text)
@@ -64,7 +65,8 @@ const MB = 1 << 20
 it('each file goes in pieces of its own, two files at once, an empty one too', async () => {
   const d = daemon()
   const heard: number[] = []
-  const sent = await d.go(['a'.repeat(MB + 5), 'bb', ''], undefined, (n) => heard.push(n))
+  const { sent, over } = await d.go(['a'.repeat(MB + 5), 'bb', ''], undefined, (n) => heard.push(n))
+  expect(over).toBeNull()
   expect([...sent].toSorted()).toEqual([[0, { path: 'to/T0' }], [1, { path: 'to/T1' }], [2, { path: 'to/T2' }]])
   expect(d.has.get('T0')).toHaveLength(MB + 5)
   expect(d.seen.filter((s) => s.startsWith('T0'))).toEqual([`T0@0+${MB}`, `T0@${MB}+5`])
@@ -77,45 +79,60 @@ it('a piece that is cut off, or whose answer is, goes on from what the daemon ha
   const d = daemon({ 0: () => 'cut', 2: (t) => (d.has.set(t, 'x'.repeat(2 * MB)), 'cut') })
   const text = 'x'.repeat(2 * MB + 9)
   // The first is sent again, smaller; the second arrived and its answer did not.
-  const sent = await soon(d.go([text]))
+  const { sent } = await soon(d.go([text]))
   expect(sent.get(0)).toEqual({ path: 'to/T0' })
   expect(d.has.get('T0')).toBe(text)
 })
 
-it('it waits when the daemon is busy, and gives up when nothing answers for a while', async () => {
+const always = (answer: Answer, n = 200) => Object.fromEntries(Array.from({ length: n }, (_, at) => [at, () => answer]))
+
+it('it waits for a minute while the daemon has no place, which is no failure, and gives up sooner when nothing answers', async () => {
   const busy = { status: 429, body: { error: { code: 'limited', message: 'busy', retryMs: 1000 } } }
-  const d = daemon({ 0: () => busy, 1: () => busy })
-  expect((await soon(d.go(['x']))).get(0)).toEqual({ path: 'to/T0' })
-  const gone = daemon(Object.fromEntries(Array.from({ length: 20 }, (_, n) => [n, () => 'cut' as const])))
-  await expect(soon(gone.go(['x']))).rejects.toThrow('agentloft does not answer')
+  // Far more often than a broken request is tried, and one of those in between.
+  const d = daemon({ ...always(busy, 50), 20: () => 'cut' })
+  expect((await soon(d.go(['x']))).sent.get(0)).toEqual({ path: 'to/T0' })
+  const full = daemon(always(busy))
+  expect((await soon(full.go(['x']))).over).toMatchObject({ message: 'busy' })
+  expect(full.seen).toHaveLength(61)
+  const gone = daemon(always('cut'))
+  expect((await soon(gone.go(['x']))).over).toMatchObject({ message: 'agentloft does not answer' })
   expect(gone.seen).toHaveLength(7)
+})
+
+it('a piece that takes too long is given up, and goes again smaller', async () => {
+  const d = daemon({ 0: () => 'hang', 1: () => 'hang' })
+  const { sent } = await soon(d.go(['x'.repeat(MB)]))
+  expect(sent.get(0)).toEqual({ path: 'to/T0' })
+  expect(d.seen.slice(0, 3)).toEqual([`T0@0+${MB}`, `T0@0+${MB / 2}`, `T0@0+${MB / 4}`])
 })
 
 it('what ends the upload ends all of it; what is wrong with one file is that file’s alone', async () => {
   const full = { status: 507, body: { error: { code: 'failed', message: 'the disk is nearly full', reason: 'noSpace' } } }
-  const d = daemon({ 0: () => full })
-  await expect(d.go(['x', 'y', 'z'])).rejects.toThrow('the disk is nearly full')
-  await expect(daemon({ 0: () => ({ status: 204 }) }).go(['x'])).rejects.toThrow('the upload ended')
+  const d = daemon({ 2: () => full })
+  const { sent, over } = await d.go(['x', 'y', 'z', 'zz'])
+  expect(over).toMatchObject({ message: 'the disk is nearly full' })
+  expect([sent.get(0), sent.get(1), sent.has(2)], 'what is up already is said').toEqual([{ path: 'to/T0' }, { path: 'to/T1' }, false])
+  expect((await daemon({ 0: () => ({ status: 204 }) }).go(['x'])).over).toMatchObject({ message: 'the upload ended' })
   const one = daemon({ 0: () => ({ status: 409, body: { error: { code: 'failed', message: 'its folder was moved', reason: 'moved' } } }) })
-  expect([...(await one.go(['x', 'y']))].toSorted()).toEqual([[0, { why: 'its folder was moved' }], [1, { path: 'to/T1' }]])
-  const over = daemon()
-  over.client.call = (async () => {
+  expect([...(await one.go(['x', 'y'])).sent].toSorted()).toEqual([[0, { why: 'its folder was moved' }], [1, { path: 'to/T1' }]])
+  const ended = daemon()
+  ended.client.call = (async () => {
     throw new ProtocolError('failed', 'the upload ended', undefined, undefined, 'ended')
   }) as never
-  await expect(over.go(['x'])).rejects.toThrow('the upload ended')
+  expect((await ended.go(['x'])).over).toMatchObject({ reason: 'ended' })
 })
 
 it('a file that cannot be read any more says so', async () => {
   const d = daemon({ 0: () => 'cut' })
   vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValue(new DOMException('gone', 'NotReadableError'))
-  expect((await d.go(['x'])).get(0)).toEqual({ why: 'it cannot be read any more' })
+  expect((await d.go(['x'])).sent.get(0)).toEqual({ why: 'it cannot be read any more' })
   vi.restoreAllMocks()
 })
 
 it('a cancel stops it between two pieces, and nothing more is asked for', async () => {
   const ac = new AbortController()
   const d = daemon()
-  const sent = await d.go(['x'.repeat(3 * MB), 'y', 'z'], ac.signal, () => ac.abort())
+  const { sent } = await d.go(['x'.repeat(3 * MB), 'y', 'z'], ac.signal, () => ac.abort())
   expect([...sent.values()].length).toBeLessThan(3)
   const { length } = d.seen
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))

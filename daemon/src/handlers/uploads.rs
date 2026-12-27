@@ -145,8 +145,7 @@ pub fn register(r: &mut Router<State>) {
         let s = s.clone();
         Box::pin(async move {
             on_disk(move || {
-                s.transfers.uploads.end(call.connection, p.upload);
-                Ok(Empty {})
+                Ok(FilesEndUploadResult { files: s.transfers.uploads.end(call.connection, p.upload, p.discard) })
             })
             .await
         })

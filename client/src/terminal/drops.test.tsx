@@ -7,20 +7,27 @@ import type { Session } from '../session/session.ts'
 import { Toasts } from '../ui/toast.tsx'
 import { dropOn, type On } from './drops.tsx'
 
-const app = vi.hoisted(() => ({ bridge: null as { pathOf?: (f: File) => string } | null, why: null as string | null }))
+const app = vi.hoisted(() => ({ bridge: null as { pathOf?: (f: File) => string } | null, why: null as string | null, waits: false }))
 vi.mock('@agentloft/sdk/bridge.ts', () => ({
   get bridge() {
     return app.bridge
   },
   remoteWindow: null,
 }))
-vi.mock('../files/send.ts', () => ({
-  sendAll: async (_c: unknown, _u: number, jobs: { index: number; file: File }[]) =>
-    new Map(jobs.map((j) => [j.index, app.why === null ? { path: `/tmp/drops/1/${j.file.name}` } : { why: app.why }])),
+vi.mock('../files/send.ts', async (own) => ({
+  ...(await own<object>()),
+  sendAll: async (_c: unknown, _u: number, jobs: { index: number; file: File }[], signal: AbortSignal) => {
+    const each = jobs.map((j) => [j.index, app.why === null ? { path: `/tmp/drops/1/${j.file.name}` } : { why: app.why }] as const)
+    if (!app.waits) return { sent: new Map(each), over: null }
+    // The last one is on its way still.
+    await new Promise((r) => signal.addEventListener('abort', r))
+    return { sent: new Map(each.slice(0, -1)), over: null }
+  },
 }))
 beforeEach(() => {
   app.bridge = null
   app.why = null
+  app.waits = false
 })
 afterEach(cleanup)
 
@@ -46,12 +53,14 @@ function world(answers: { typed?: boolean | Error; here?: boolean; refused?: { f
   const at = document.querySelectorAll('.al-toast').length
   const said = () => [...document.querySelectorAll('.al-toast')].slice(at).map((t) => t.querySelector('span')!.textContent)
   const drop = (d: ReturnType<typeof dropped>) => act(async () => void (await dropOn(session as unknown as Session, on, d)))
+  /** As `drop`, without waiting for its end. */
+  const start = (d: ReturnType<typeof dropped>) => act(async () => void dropOn(session as unknown as Session, on, d))
   const lose = () =>
     act(async () => {
       session.client = null
       for (const l of clients) l()
     })
-  return { calls, pasted, said, drop, lose, methods: () => calls.map(([m]) => m) }
+  return { calls, pasted, said, drop, start, lose, methods: () => calls.map(([m]) => m) }
 }
 
 it('here the paths are pasted at once, folders too, and nothing goes up', async () => {
@@ -105,10 +114,25 @@ it('the button goes when it is not wanted, and with the connection', async () =>
   await w.drop(dropped('a.png', 'b.png'))
   expect(w.said()).toEqual(['2 files are uploaded for Claude Code'])
   await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Do not paste: 2 files' })))
-  expect(w.methods()).toEqual(['terminal.drop', 'files.endUpload'])
+  expect(w.calls.slice(1)).toEqual([['files.endUpload', { upload: 4, discard: true }]])
   await w.drop(dropped('a.png'))
   await w.lose()
-  expect(w.said()).toEqual([])
+  expect(w.said()).toEqual(['Its path was not typed: the connection to agentloft ended. The file is at /tmp/drops/1/a.png'])
+  expect(screen.queryByRole('button', { name: 'Paste the path' })).toBeNull()
+})
+
+it('a drop that is cancelled, or loses the connection half way, leaves nothing and says so', async () => {
+  app.waits = true
+  const w = world()
+  await w.start(dropped('a.png', 'b.png'))
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Cancel: Uploading 2 files for Claude Code' })))
+  expect(w.calls.slice(1)).toEqual([['files.endUpload', { upload: 4, discard: true }]])
+  expect(w.said()).toEqual(['Upload cancelled'])
+  const l = world()
+  await l.start(dropped('a.png', 'b.png'))
+  await l.lose()
+  expect(l.said().at(-1)).toBe('2 files did not go up: the connection to agentloft ended')
 })
 
 it('a terminal that is gone says where the file is', async () => {
@@ -126,7 +150,7 @@ it('a folder, a refused file and one that fails go nowhere, and nothing is typed
   expect(w.said().at(-1)).toMatch(/^A folder cannot be dropped on a terminal here/)
   const r = world({ refused: [{ file: 1, why: 'a file uploads up to 2 GB' }] })
   await r.drop(dropped('a', 'big'))
-  expect(r.methods()).toEqual(['terminal.drop', 'files.endUpload'])
+  expect(r.calls.slice(1)).toEqual([['files.endUpload', { upload: 4, discard: true }]])
   expect(r.said().at(-1)).toBe('2 files did not go up, because of big: a file uploads up to 2 GB')
   app.why = 'it cannot be read any more'
   const f = world()

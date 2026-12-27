@@ -577,6 +577,8 @@ registry! {
         FilesUploadFileResult,
         UploadPiece,
         FilesEndUploadParams,
+        PlacedFile,
+        FilesEndUploadResult,
         DownloadState,
         DownloadData,
         FilesKeepParams,

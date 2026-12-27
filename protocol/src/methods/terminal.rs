@@ -282,7 +282,8 @@ pub struct TerminalDrop;
 impl Method for TerminalDrop {
     const NAME: &'static str = "terminal.drop";
     const DOC: &'static str = "Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is \
-                               kept for seven days. They go up as those of `files.upload`; then `terminal.typeDrop`.";
+                               kept for seven days, once all of them are up. They go up as those of `files.upload`; then \
+                               `terminal.typeDrop`.";
     const CAPABILITY: Capability = Capability::TerminalManage;
     type Params = TerminalDropParams;
     type Result = UploadBegun;

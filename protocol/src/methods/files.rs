@@ -704,7 +704,8 @@ pub const UPLOAD_FILES_MAX: u32 = 100;
 pub struct UploadFile {
     /// Its name, after the folders it comes in (`docs/a.md`), whatever the sender's computer allows in one.
     pub path: String,
-    /// In bytes, 2 GB at most.
+    /// In bytes, 2 GB at most: a file of 4 GB and more, which has no number here, is as big as the biggest one, and is
+    /// refused in words like any that is too big.
     pub size: u32,
 }
 
@@ -723,7 +724,10 @@ pub struct FilesUploadParams {
 /// A name of an upload that is on the disk already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TakenName {
-    /// As in [`UploadFile`]: the file's own path, or that of a folder it comes in.
+    /// The files that what the person says of it is for, by their places in the list, from 0: the one of that name, or all
+    /// that come in the folder. Never told by the path: that one is cleaned.
+    pub files: Vec<u32>,
+    /// The file's own path, or that of a folder it comes in, as it would be on the disk: a sign that is not seen is `_`.
     pub path: String,
     /// It is a folder of the upload: a file or a link has its name there.
     pub folder: bool,
@@ -808,17 +812,37 @@ pub struct UploadPiece {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct FilesEndUploadParams {
     pub upload: u32,
+    /// Of files dropped on a terminal: nobody will be told where they are, so those that are up go too. Without it they
+    /// stay when all of them are up. Of an upload into a project the files in their places always stay.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub discard: bool,
+}
+
+/// A file of an upload that is in its place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PlacedFile {
+    /// Its place in the list, from 0.
+    pub file: u32,
+    /// As in [`UploadPiece`].
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesEndUploadResult {
+    /// What stays, also a file whose last piece was on its way while it ended. Empty for an upload that ended before.
+    pub files: Vec<PlacedFile>,
 }
 
 pub struct FilesEndUpload;
 
 impl Method for FilesEndUpload {
     const NAME: &'static str = "files.endUpload";
-    const DOC: &'static str = "End an upload of this connection, done or not: the files in their places stay, and nothing of \
-                               the others is left. One that has ended already is no error.";
+    const DOC: &'static str = "End an upload of this connection, done or not: the files in their places stay, and it says \
+                               which; nothing of the others is left. One that has ended already is no error.";
     const CAPABILITY: Capability = Capability::FileUse;
     type Params = FilesEndUploadParams;
-    type Result = Empty;
+    type Result = FilesEndUploadResult;
     fn target(_: &FilesEndUploadParams) -> Target {
         Target::None
     }

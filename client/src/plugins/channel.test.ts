@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { acts as windowActs } from './gesture.ts'
 import { MAX_FILES, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
@@ -211,7 +211,7 @@ describe('what a page sends', () => {
     const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
     for (const files of [null, 'a', [null], [{ path: 'a' }], [{ path: 1, file }], [{ path: 'x'.repeat(4097), file }], [{ path: 'a', file: { name: 'a', size: 1 } }]]) expect(readPage({ ...ask, files })).toEqual(bad)
     expect(readPage({ ...ask, folder: null })).toEqual(bad)
-    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toEqual({ t: 'refused', id: 3, error: { code: 'limited', reason: 'tooBig' } })
+    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toMatchObject({ t: 'refused', id: 3, upload: true, error: { code: 'limited', reason: 'tooBig', message: expect.stringMatching(/^Up to 100 files go up at once/) } })
     expect(readPage({ ...ask, id: 'x' })).toBeNull()
     expect([readPage({ t: 'acted' }), readPage({ t: 'picks' })]).toEqual([{ t: 'acted' }, { t: 'picks' }])
   })
@@ -259,6 +259,22 @@ describe('one act of the person’s, one upload', () => {
     await later(180)
     expect(await p.upload()).toBe(false)
     expect(p.got.map(({ m }) => m.t)).toEqual(['upload', 'upload', 'upload', 'upload'])
+    p.end()
+  })
+
+  it('more files than any upload takes are the person’s act too: they are to hear of it', async () => {
+    const p = await page()
+    p.say({ t: 'acted' })
+    p.word.isActive = true
+    await later(20)
+    p.say({ t: 'picks' })
+    await later(120)
+    p.word.isActive = false
+    const files = Array.from({ length: MAX_FILES + 1 }, () => null)
+    p.say({ t: 'upload', id: 50, folder: '', files })
+    p.say({ t: 'upload', id: 51, folder: '', files })
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(p.got.map(({ m, gesture }) => [m.t, gesture])).toEqual([['refused', true], ['refused', false]])
     p.end()
   })
 

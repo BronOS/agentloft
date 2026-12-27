@@ -5,7 +5,7 @@
 //
 // Everything a page sends is checked here, and anything else is dropped: a page is a stranger's code.
 
-import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 import { hasKeys } from './frameFocus.ts'
 import type { FileAnswer, FileForm } from './pageFile.ts'
@@ -104,8 +104,9 @@ export type FromPage =
   | { t: 'acted' }
   /** That dialog opens, for the last press. */
   | { t: 'picks' }
-  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
-  | { t: 'refused'; id: number; error: PageError }
+  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere.
+   * `upload`: more files than any upload takes, which the person hears from the window. */
+  | { t: 'refused'; id: number; error: PageError; upload?: true }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
   /** The page asks for its file. */
@@ -188,7 +189,10 @@ export function readPage(x: unknown): FromPage | null {
       const { id, folder, files } = x
       const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
       if (typeof folder !== 'string' || folder.length > MAX_PATH || !Array.isArray(files)) return bad
-      if (files.length > MAX_FILES) return { t: 'refused', id, error: { code: 'limited', reason: 'tooBig' } }
+      if (files.length > MAX_FILES) {
+        const message = `Up to ${UPLOAD_FILES_MAX} files go up at once, and there are more than ${MAX_FILES}. Upload a smaller folder, or pack it into an archive first.`
+        return { t: 'refused', id, error: { code: 'limited', reason: 'tooBig', message }, upload: true }
+      }
       const checked: UploadAsk['files'] = []
       for (const f of files as unknown[]) {
         if (!isObj(f) || typeof f.path !== 'string' || f.path.length > MAX_PATH || !(f.file instanceof File)) return bad
@@ -318,7 +322,7 @@ export function openChannel(o: ChannelOptions): Channel {
         }
         return take(false)
       }
-      if (msg.t === 'upload') {
+      if (msg.t === 'upload' || (msg.t === 'refused' && msg.upload)) {
         const chosen = performance.now() < picking
         picking = -Infinity
         return o.onMessage(msg, chosen || acts.take(active))

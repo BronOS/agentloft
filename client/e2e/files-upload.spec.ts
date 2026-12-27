@@ -13,6 +13,8 @@ import { textTerminals } from './goals/helpers.ts'
 import { joinAsGuest, screen, signIn } from './pages.ts'
 
 const ODD = `it's "1" $HOME.txt`
+/** A joiner in it, as in a family emoji: on the daemon's disk it is `a_b.txt`. */
+const JOINED = 'a\u200db.txt'
 
 let daemon: Daemon
 /** The person's own computer: what they pick from. */
@@ -22,9 +24,11 @@ test.beforeAll(async () => {
   for (const dir of ['site/css', 'site/.git']) mkdirSync(join(mine, dir), { recursive: true })
   writeFileSync(join(mine, 'new.md'), 'new')
   writeFileSync(join(mine, 'empty.txt'), '')
+  writeFileSync(join(mine, 'long.txt'), 'long '.repeat(100))
   writeFileSync(join(mine, 'README.md'), 'mine')
   writeFileSync(join(mine, 'plan.md'), 'my plan')
   writeFileSync(join(mine, ODD), 'odd')
+  writeFileSync(join(mine, JOINED), 'new')
   writeFileSync(join(mine, 'big.bin'), Buffer.alloc(9 * 1024 * 1024, 'big '))
   writeFileSync(join(mine, 'site/index.html'), '<h1>')
   writeFileSync(join(mine, 'site/css/a.css'), 'a{}')
@@ -119,6 +123,21 @@ test('a taken name is the person’s to decide: Keep both, Replace, Skip, and th
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(all(p.folder)).toEqual(before)
+})
+
+test('Skip and Replace are for a file whose name became another one on the disk too', async ({ page }) => {
+  test.setTimeout(60_000)
+  const p = await at(page)
+  writeFileSync(join(p.folder, 'a_b.txt'), 'theirs')
+  const before = all(p.folder)
+  const asks = page.getByRole('dialog', { name: `a_b.txt is in up${n} already` })
+  for (const [choice, said_, text] of [['Skip', 'Nothing was uploaded: you skipped them all', 'theirs'], ['Replace', `a_b.txt is in up${n}`, 'new']] as const) {
+    await pick(page, JOINED)
+    await asks.getByRole('button', { name: choice }).click()
+    await expect(said(page).getByText(said_)).toBeVisible()
+    expect(readFileSync(join(p.folder, 'a_b.txt'), 'utf8')).toBe(text)
+    expect(all(p.folder)).toEqual(before)
+  }
 })
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -272,6 +291,25 @@ test('an agent gets the path at its empty prompt, else when the person says so',
   expect(pastes()).toHaveLength(1)
   await said(page).getByRole('button', { name: 'Paste the path' }).click()
   await expect.poll(pastes).toHaveLength(2)
+})
+
+test('a drop that is cancelled leaves nothing of what was up already', async ({ page, context }) => {
+  await textTerminals(context)
+  await at(page, 1)
+  await topTab(page, 't1').click()
+  await screen(page, 't1').locator('.xterm-screen').click()
+  const before = dropsOf()
+  // The big one's pieces hang; the small one is up.
+  await page.evaluate(() => {
+    const own = window.fetch
+    window.fetch = (url, init) =>
+      String(url).includes('/u/') && (init!.body as Blob).size > 100 ? new Promise((_, no) => init!.signal!.addEventListener('abort', () => no(init!.signal!.reason))) : own(url, init)
+  })
+  await (await drop(page, 't1', ['new.md', 'long.txt'])).let()
+  await expect.poll(() => dropsOf().filter((f) => !before.includes(f)).map((f) => f.split('/').at(-1))).toEqual(['new.md'])
+  await said(page).getByRole('button', { name: 'Cancel: Uploading 2 files for t1' }).click()
+  await expect(said(page)).toHaveText('Upload cancelled')
+  expect(dropsOf()).toEqual(before)
 })
 
 test('a guest’s terminal takes no files, and a file dropped beside one never replaces the page', async ({ page, context }) => {

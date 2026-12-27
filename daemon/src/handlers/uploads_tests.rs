@@ -63,9 +63,71 @@ async fn dropped_files_go_to_a_private_folder_and_their_paths_are_typed_without_
     let text = format!("{} '{}' ", paths[0], paths[1].replace('\'', r"'\''"));
     got(&log, &text).await;
     // Ended by the window: what came stays for its week.
-    r.call(&me, "files.endUpload", json!({"upload": upload})).await.unwrap();
+    let ended = r.call(&me, "files.endUpload", json!({"upload": upload})).await.unwrap();
+    assert_eq!(ended["files"], json!([{"file": 0, "path": paths[0]}, {"file": 1, "path": paths[1]}]));
     assert!(folder.join("a.png").exists());
     assert!(type_it(&r, &me, &upload, true).await.is_err());
+}
+
+/// A drop that is given up, or that is not whole when it ends, leaves nothing: nobody was told where its files are. One
+/// that is whole stays, also when the window goes away before its path was typed.
+#[tokio::test]
+async fn a_drop_stays_whole_or_not_at_all() {
+    let (r, _me, _log) = dropping().await;
+    let left = || std::fs::read_dir(r.base.join("drops")).unwrap().count();
+    for whole in [false, true] {
+        for how in ["ended", "discarded", "disconnected"] {
+            let me = Conn::new(&r.s, crate::state::owner(), 7);
+            let (upload, paths) = drop_all(&r, &me, &["a", "b"][..if whole { 2 } else { 1 }]).await;
+            let (upload, at) = if whole {
+                (upload, paths[0].clone())
+            } else {
+                r.call(&me, "files.endUpload", json!({"upload": upload, "discard": true})).await.unwrap();
+                // Two files, and only one is up.
+                let files = json!([{"path": "a", "size": 1}, {"path": "b", "size": 2}]);
+                let begun = r.call(&me, "terminal.drop", json!({"terminal": 1, "files": files})).await.unwrap();
+                let mut at = String::new();
+                for (n, bytes) in [(0, b"x"), (1, b"y")] {
+                    let of = json!({"upload": begun["upload"], "file": n});
+                    let got = r.call(&me, "files.uploadFile", of).await.unwrap();
+                    let token = got["token"].as_str().unwrap();
+                    let held = r.s.transfers.uploads.held(token, crate::auth::front_door::Place::Here).unwrap();
+                    at = r.s.transfers.uploads.piece(&held, 0, bytes).unwrap().path.unwrap_or(at);
+                }
+                assert!(!type_it(&r, &me, &begun["upload"], true).await.unwrap(), "never a part of them");
+                (begun["upload"].clone(), at)
+            };
+            assert!(std::path::Path::new(&at).exists());
+            let stays = whole && how != "discarded";
+            let end = |discard: bool| json!({"upload": upload, "discard": discard});
+            match how {
+                "disconnected" => r.s.transfers.disconnected(me.caller.connection),
+                _ => {
+                    let ended = r.call(&me, "files.endUpload", end(how == "discarded")).await.unwrap();
+                    assert_eq!(ended["files"].as_array().unwrap().len(), if stays { 2 } else { 0 });
+                }
+            }
+            for _ in 0..300 {
+                if r.s.transfers.uploads.count() == 0 && left() == usize::from(stays) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!((left(), std::path::Path::new(&at).exists()), (usize::from(stays), stays), "{whole} {how}");
+            for entry in std::fs::read_dir(r.base.join("drops")).unwrap() {
+                std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
+            }
+        }
+    }
+}
+
+/// The button waits for as long as the person takes, not the minute of a piece.
+#[tokio::test(start_paused = true)]
+async fn a_whole_drop_waits_for_the_person() {
+    let (r, me, _log) = dropping().await;
+    let (upload, _) = drop_all(&r, &me, &["a"]).await;
+    tokio::time::sleep(crate::transfers::upload::IDLE * 60).await;
+    assert!(type_it(&r, &me, &upload, true).await.unwrap());
 }
 
 #[tokio::test]

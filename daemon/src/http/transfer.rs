@@ -119,7 +119,7 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
         return nothing();
     };
     let token = req.uri().path().strip_prefix("/u/").unwrap_or_default();
-    if let Some(held) = transfers.uploads.held(token, asker.place) {
+    if let Some((held, _arriving)) = transfers.uploads.coming(token, asker.place) {
         return piece(front, transfers, held, req).await;
     }
     // Spent in one step, whatever comes of it: of two requests with one token, one saves.

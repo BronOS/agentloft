@@ -390,7 +390,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
       {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
-      {...(onUpload ? { onUpload } : {})}
+      {...(onUpload ? { onUpload, onNoUpload: (why: string) => toast(why, { error: true }) } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)

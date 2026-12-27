@@ -9,7 +9,8 @@
 //!
 //! An upload ends with its connection (the device was removed, the window went away), when the person says so, when its
 //! project is gone, and [`IDLE`] after its last piece. Then the files in their places stay, and of the others nothing is
-//! left, nor of a folder made for them. All that touches the disk is blocking: off the async workers.
+//! left, nor of a folder made for them. Files dropped on a terminal stay all or none: a path is typed, or told to the
+//! person, only when all of them are there. All that touches the disk is blocking: off the async workers.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -23,12 +24,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use agentloft_protocol::{
-    ErrorCode, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX, UPLOAD_PIECE_MAX, UploadBegun,
-    UploadFile, UploadPiece, WireError, is_invisible,
+    ErrorCode, PlacedFile, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX, UPLOAD_PIECE_MAX,
+    UploadBegun, UploadFile, UploadPiece, WireError, is_invisible,
 };
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::tokens::{Held, Tokens};
+use super::tokens::{self, Held, Tokens};
 use crate::auth::front_door::Place;
 use crate::files;
 use crate::files::save::{DIR, exchange, forget, in_place, set_mode};
@@ -45,11 +47,12 @@ use crate::router::ConnectionId;
 pub const FILE_BYTES: u64 = 2 << 30;
 /// What an upload leaves free on the disk.
 pub const KEEP_FREE: u64 = 1 << 30;
-/// How long the next piece may take to come.
+/// How long the next piece may take to begin.
 pub const IDLE: Duration = Duration::from_secs(60);
 /// How long the person may think about taken names.
 const ASKING: Duration = Duration::from_secs(30 * 60);
-/// How long the paths of dropped files wait for "Paste the path".
+/// How long the paths of dropped files wait for "Paste the path", and the longest that a piece can take: what ends one is its
+/// own deadline (`crate::http`).
 const HELD: Duration = Duration::from_secs(24 * 60 * 60);
 /// Uploads of one connection at once, ended ones that wait for their paste included.
 pub const PER_CONNECTION: usize = 16;
@@ -232,9 +235,9 @@ struct Clock {
     began: Instant,
     /// The last piece, or token.
     touched: Option<Instant>,
-    /// Pieces being written.
-    writing: usize,
-    /// The paths wait for the person.
+    /// Pieces that come in, or are being written.
+    coming: usize,
+    /// All of a drop is there: its paths wait for the person.
     held: bool,
 }
 
@@ -248,6 +251,8 @@ struct Upload {
     /// The folders it made.
     made: Mutex<Vec<RelPath>>,
     clock: Mutex<Clock>,
+    /// It may end sooner than its watch thinks: the person has decided, or it is over.
+    sooner: Notify,
     over: AtomicBool,
 }
 
@@ -334,7 +339,7 @@ impl Uploads {
             return Err(Why::NoSpace.wire());
         }
         let taken = taken(&dir, &mut items).map_err(Why::wire)?;
-        let clock = Clock { began: Instant::now(), touched: None, writing: 0, held: false };
+        let clock = Clock { began: Instant::now(), touched: None, coming: 0, held: false };
         let id = {
             let mut book = lock_of(&inner.book);
             if book.uploads.values().filter(|u| u.connection == connection).count() >= PER_CONNECTION {
@@ -351,6 +356,7 @@ impl Uploads {
                 folders: Mutex::default(),
                 made: Mutex::default(),
                 clock: Mutex::new(clock),
+                sooner: Notify::new(),
                 over: AtomicBool::new(false),
             };
             book.uploads.insert(id, Arc::new(upload));
@@ -378,12 +384,23 @@ impl Uploads {
         let item = item.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such file in this upload"))?;
         item.replace.store(replace, Ordering::Relaxed);
         lock_of(&upload.clock).touched = Some(Instant::now());
+        upload.sooner.notify_one();
         self.0.tokens.mint(connection, outbox, (id, file), Instant::now())
     }
 
     /// What a token brought from `place` is for; it stays good for the next piece.
     pub fn held(&self, token: &str, place: Place) -> Option<Held<(u32, u32)>> {
         self.0.tokens.again(token, place, Instant::now())
+    }
+
+    /// As [`Uploads::held`], for a piece that begins to come in. While it does, however slowly, the upload does not end for
+    /// want of a piece, and its minute, and the token's, begin anew when that piece is over, taken in or not.
+    pub fn coming(&self, token: &str, place: Place) -> Option<(Held<(u32, u32)>, Arriving)> {
+        let held = self.held(token, place)?;
+        let coming = Coming::new(&self.mine(held.connection, held.of.0)?);
+        self.0.tokens.good_until(token, Instant::now() + HELD);
+        let arriving = Arriving { uploads: self.0.clone(), token: token.into(), _coming: coming };
+        Some((held, arriving))
     }
 
     /// Takes in one piece, from the byte `at` on. Blocking.
@@ -401,19 +418,18 @@ impl Uploads {
         let (id, file) = held.of;
         let upload = self.mine(held.connection, id).ok_or(Why::Ended)?;
         let item = upload.items.get(file as usize).ok_or(Why::Ended)?;
-        lock_of(&upload.clock).writing += 1;
+        let _coming = Coming::new(&upload);
         let done = self.0.take_in(&upload, item, held, at, bytes, step);
-        let mut clock = lock_of(&upload.clock);
-        clock.writing -= 1;
-        clock.touched = Some(Instant::now());
+        if upload.into.is_drop() && upload.all_there() {
+            lock_of(&upload.clock).held = true;
+        }
         done
     }
 
-    /// The connection ends an upload of its own, or it is done with it. Blocking.
-    pub fn end(&self, connection: ConnectionId, id: u32) {
-        if self.mine(connection, id).is_some() {
-            self.0.end(id);
-        }
+    /// The connection ends an upload of its own, or it is done with it: which files are in their places. `discard`: those of
+    /// a drop are not to stay. Blocking.
+    pub fn end(&self, connection: ConnectionId, id: u32, discard: bool) -> Vec<PlacedFile> {
+        self.mine(connection, id).map(|_| self.0.end(id, discard)).unwrap_or_default()
     }
 
     /// Ends each upload `which` says so of, off the async workers.
@@ -426,8 +442,8 @@ impl Uploads {
             }
             let inner = self.0.clone();
             match tokio::runtime::Handle::try_current() {
-                Ok(rt) => drop(rt.spawn_blocking(move || inner.end(id))),
-                Err(_) => inner.end(id),
+                Ok(rt) => drop(rt.spawn_blocking(move || inner.end(id, false))),
+                Err(_) => drop(inner.end(id, false)),
             }
         }
     }
@@ -442,12 +458,14 @@ impl Uploads {
         self.end_all(|u| matches!(&u.into.what, For::Project(of) if of == project));
     }
 
-    /// The files of a drop that are there: whole paths, a folder once for all in it. The upload waits for the person now,
-    /// not for pieces.
+    /// The files of a drop, once all of them are there: whole paths, a folder once for all in it. None before that: a line
+    /// with a path missing would be read as the whole.
     pub fn dropped(&self, connection: ConnectionId, id: u32) -> Option<(DroppedOn, Vec<PathBuf>)> {
         let upload = self.mine(connection, id)?;
         let For::Drop(on) = upload.into.what else { return None };
-        lock_of(&upload.clock).held = true;
+        if !upload.all_there() {
+            return Some((on, Vec::new()));
+        }
         let mut seen = HashSet::new();
         let first = |item: &Item| match &*lock_of(&item.state) {
             State::Placed(at) => at.names().get(upload.into.folder.names().len()).cloned(),
@@ -469,9 +487,45 @@ impl Uploads {
     }
 }
 
+/// A piece of an upload on its way.
+struct Coming(Arc<Upload>);
+
+impl Coming {
+    fn new(upload: &Arc<Upload>) -> Coming {
+        lock_of(&upload.clock).coming += 1;
+        Coming(upload.clone())
+    }
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        let mut clock = lock_of(&self.0.clock);
+        clock.coming -= 1;
+        clock.touched = Some(Instant::now());
+    }
+}
+
+/// A piece that comes in with its token ([`Uploads::coming`]).
+pub struct Arriving {
+    uploads: Arc<Inner>,
+    token: String,
+    _coming: Coming,
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        self.uploads.tokens.good_until(&self.token, Instant::now() + tokens::TTL);
+    }
+}
+
 impl Upload {
     fn goes_on(&self) -> bool {
         !self.over.load(Ordering::Acquire) && (self.into.may)()
+    }
+
+    /// Every one of its files is in its place.
+    fn all_there(&self) -> bool {
+        self.items.iter().all(|item| matches!(&*lock_of(&item.state), State::Placed(_)))
     }
 
     /// When it ends if nothing more comes.
@@ -479,7 +533,7 @@ impl Upload {
         let clock = lock_of(&self.clock);
         match clock.touched {
             _ if clock.held => clock.began + HELD,
-            _ if clock.writing > 0 => Instant::now() + IDLE,
+            _ if clock.coming > 0 => Instant::now() + IDLE,
             Some(touched) => touched + IDLE,
             None => clock.began + ASKING,
         }
@@ -509,41 +563,54 @@ impl Inner {
     /// Ends the upload `id` once nothing came for it for too long.
     async fn watch(inner: Weak<Inner>, id: u32) {
         loop {
-            let ends = match inner.upgrade().and_then(|i| lock_of(&i.book).uploads.get(&id).cloned()) {
-                Some(upload) => upload.ends_at(),
-                None => return,
-            };
+            let found = inner.upgrade().and_then(|i| lock_of(&i.book).uploads.get(&id).cloned());
+            let Some(upload) = found else { return };
+            let ends = upload.ends_at();
             if ends > Instant::now() {
-                tokio::time::sleep_until(ends).await;
+                tokio::select! {
+                    () = tokio::time::sleep_until(ends) => {}
+                    () = upload.sooner.notified() => {}
+                }
                 continue;
             }
             if let Some(inner) = inner.upgrade() {
-                let _ = tokio::task::spawn_blocking(move || inner.end(id)).await;
+                let _ = tokio::task::spawn_blocking(move || inner.end(id, false)).await;
             }
             return;
         }
     }
 
-    /// Nothing of what is not in its place is left when it answers.
-    fn end(&self, id: u32) {
-        let Some(upload) = lock_of(&self.book).uploads.remove(&id) else { return };
+    /// Nothing of what is not in its place is left when it answers, and what is stays, but for a drop that is not whole, or
+    /// that the person gave up (`discard`).
+    fn end(&self, id: u32, discard: bool) -> Vec<PlacedFile> {
+        let Some(upload) = lock_of(&self.book).uploads.remove(&id) else { return Vec::new() };
         upload.over.store(true, Ordering::Release);
+        upload.sooner.notify_one();
         self.tokens.end(|(of, _)| *of == id);
-        for item in &upload.items {
+        let mut there = Vec::new();
+        for (file, item) in (0u32..).zip(&upload.items) {
             // A piece being written is over first.
             let mut state = lock_of(&item.state);
-            if !matches!(*state, State::Placed(_))
-                && let State::Coming(temp) = std::mem::replace(&mut *state, State::Gone)
-            {
+            if let State::Placed(real) = &*state {
+                there.push(PlacedFile { file, path: path_of(&upload, real) });
+            } else if let State::Coming(temp) = std::mem::replace(&mut *state, State::Gone) {
                 temp.remove(&*self.temps);
             }
         }
+        if upload.into.is_drop() {
+            if !discard && there.len() == upload.items.len() {
+                return there;
+            }
+            // Its own folder, with all that is in it.
+            let _ = std::fs::remove_dir_all(&upload.into.root);
+            return Vec::new();
+        }
         // The folders made for them, the deepest first: one that holds something stays.
         let made = std::mem::take(&mut *lock_of(&upload.made));
-        if made.is_empty() && !upload.into.is_drop() {
-            return;
+        if made.is_empty() {
+            return there;
         }
-        let Ok(root) = files::root(&*self.fence, &upload.into.root) else { return };
+        let Ok(root) = files::root(&*self.fence, &upload.into.root) else { return there };
         for real in made.iter().rev() {
             if let Some((folder, leaf)) = real.split_leaf()
                 && let Ok(dir) = root.open_at(&folder, DIR)
@@ -552,10 +619,7 @@ impl Inner {
                 let _ = unlink_at(dir.fd.as_fd(), leaf, true);
             }
         }
-        if upload.into.is_drop() {
-            // The drop's own folder, when nothing came of it.
-            let _ = std::fs::remove_dir(root.real());
-        }
+        there
     }
 
     fn take_in(
@@ -734,11 +798,15 @@ fn replace(temp: &Temp, dir: &Opened, leaf: &OsStr, seen: Seen, step: &mut dyn F
 }
 
 fn placed(upload: &Upload, item: &Item, real: &RelPath) -> UploadPiece {
-    let path = match upload.into.what {
+    UploadPiece { received: u32::try_from(item.size).unwrap_or(u32::MAX), path: Some(path_of(upload, real)) }
+}
+
+/// Where a file in its place is, as the window is told.
+fn path_of(upload: &Upload, real: &RelPath) -> String {
+    match upload.into.what {
         For::Project(_) => real.display(),
         For::Drop(_) => real.names().iter().fold(upload.into.root.clone(), |p, n| p.join(n)).display().to_string(),
-    };
-    UploadPiece { received: u32::try_from(item.size).unwrap_or(u32::MAX), path: Some(path) }
+    }
 }
 
 /// The upload's folder, still the one it was asked for: no link took its place.
@@ -812,11 +880,11 @@ fn new_name(temp: &Temp, to: BorrowedFd, leaf: &OsStr) -> Result<OsString, Why> 
     Err(Why::Failed("every name like it is taken".into()))
 }
 
-/// What of the upload is on the disk already, each name once; notes the files that can be replaced.
+/// What of the upload is on the disk already, each name once, with the files it is about; notes the files that can be
+/// replaced.
 fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
-    let mut all = Vec::new();
-    let mut told = HashSet::new();
-    for item in items.iter_mut().filter(|i| !i.names.is_empty()) {
+    let mut all: Vec<TakenName> = Vec::new();
+    for (file, item) in (0u32..).zip(items).filter(|(_, i)| !i.names.is_empty()) {
         let mut at = Opened { fd: dir.fd.try_clone()?, real: dir.real.clone() };
         let last = item.names.len() - 1;
         for (n, name) in item.names.iter().enumerate() {
@@ -831,8 +899,9 @@ fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
                 item.seen = Some(Seen::of(&st));
             }
             let path = item.names[..=n].join("/");
-            if told.insert(path.clone()) {
-                all.push(TakenName { path, folder: n < last, replace });
+            match all.iter_mut().find(|told| told.path == path) {
+                Some(told) => told.files.push(file),
+                None => all.push(TakenName { files: vec![file], path, folder: n < last, replace }),
             }
             break;
         }

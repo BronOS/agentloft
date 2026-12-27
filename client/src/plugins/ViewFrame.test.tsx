@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Act } from './channel.ts'
+import { MAX_FILES, type Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { LOAD_MS, MAX_READS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, MAX_READS, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
 import type { FileAnswer, PageFile, PageSide } from './pageFile.ts'
@@ -332,6 +332,36 @@ describe('a view frame', () => {
       w.unmount()
     }
     expect(asked).toHaveLength(2)
+  })
+
+  it('files the person chose that no upload takes are told to them, not only to the page', async () => {
+    const said: string[] = []
+    const person = { isActive: false, hasBeenActive: true }
+    const nav = { userActivation: person } as unknown as Pick<Navigator, 'userActivation'>
+    const onUpload = vi.fn(() => new Promise<never>(() => {}))
+    const v = await mount({ onUpload, onNoUpload: (why) => void said.push(why), activation: nav }, attached())
+    const port = await handshake(v.iframe()!)
+    v.iframe()!.focus()
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    const post = (id: number, files: null[] = []) => port.postMessage({ t: 'upload', id, folder: '', files })
+    const ask = async (id: number, files?: null[]) => {
+      const done = nextOn(port, 'done')
+      post(id, files)
+      return act(async () => done)
+    }
+    const many = Array.from({ length: MAX_FILES + 1 }, () => null)
+    expect(await ask(1, many)).toMatchObject({ id: 1, error: { code: 'limited', reason: 'tooBig' } })
+    expect(said, 'a page by itself does not fill the window with words').toEqual([])
+    person.isActive = true
+    await ask(2, many)
+    expect(said).toEqual(['Up to 100 files go up at once, and there are more than 20000. Upload a smaller folder, or pack it into an archive first.'])
+    person.isActive = false
+    for (let id = 3; id < 3 + MAX_UPLOADS; id++) post(id)
+    await act(async () => void (await vi.waitFor(() => expect(onUpload).toHaveBeenCalledTimes(MAX_UPLOADS))))
+    person.isActive = true
+    expect(await ask(20)).toMatchObject({ id: 20, error: { code: 'limited', reason: 'busy' } })
+    expect(said.slice(1)).toEqual(['Nothing was uploaded: 4 uploads are under way already. Try again when one is done.'])
+    port.close()
   })
 
   it('an ask to send a text past what the daemon takes is answered limited at once: no popover, no wait', async () => {

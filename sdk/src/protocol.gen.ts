@@ -1377,7 +1377,8 @@ export type UploadFile = {
  */
 path: string, 
 /**
- * In bytes, 2 GB at most.
+ * In bytes, 2 GB at most: a file of 4 GB and more, which has no number here, is as big as the biggest one, and is
+ * refused in words like any that is too big.
  */
 size: number, };
 
@@ -1393,7 +1394,12 @@ view?: PlacementId, };
 
 export type TakenName = { 
 /**
- * As in [`UploadFile`]: the file's own path, or that of a folder it comes in.
+ * The files that what the person says of it is for, by their places in the list, from 0: the one of that name, or all
+ * that come in the folder. Never told by the path: that one is cleaned.
+ */
+files: Array<number>, 
+/**
+ * The file's own path, or that of a folder it comes in, as it would be on the disk: a sign that is not seen is `_`.
  */
 path: string, 
 /**
@@ -1448,7 +1454,28 @@ received: number,
  */
 path?: string, };
 
-export type FilesEndUploadParams = { upload: number, };
+export type FilesEndUploadParams = { upload: number, 
+/**
+ * Of files dropped on a terminal: nobody will be told where they are, so those that are up go too. Without it they
+ * stay when all of them are up. Of an upload into a project the files in their places always stay.
+ */
+discard?: boolean, };
+
+export type PlacedFile = { 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * As in [`UploadPiece`].
+ */
+path: string, };
+
+export type FilesEndUploadResult = { 
+/**
+ * What stays, also a file whose last piece was on its way while it ended. Empty for an upload that ended before.
+ */
+files: Array<PlacedFile>, };
 
 export type DownloadState = "running" | "done" | "cancelled" | "failed";
 
@@ -3382,7 +3409,7 @@ export type Methods = {
   "terminal.viewport": { params: TerminalViewportParams; result: Empty };
   /** A person's keys: written to the terminal; this connection takes the size. Requires `terminal.write`. */
   "terminal.input": { params: TerminalInputParams; result: Empty };
-  /** Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is kept for seven days. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
+  /** Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is kept for seven days, once all of them are up. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
   "terminal.drop": { params: TerminalDropParams; result: UploadBegun };
   /** Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. Requires `terminal.manage`. */
   "terminal.typeDrop": { params: TerminalTypeDropParams; result: TerminalTypeDropResult };
@@ -3480,8 +3507,8 @@ export type Methods = {
   "files.upload": { params: FilesUploadParams; result: UploadBegun };
   /** A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. Requires `file.use`. */
   "files.uploadFile": { params: FilesUploadFileParams; result: FilesUploadFileResult };
-  /** End an upload of this connection, done or not: the files in their places stay, and nothing of the others is left. One that has ended already is no error. Requires `file.use`. */
-  "files.endUpload": { params: FilesEndUploadParams; result: Empty };
+  /** End an upload of this connection, done or not: the files in their places stay, and it says which; nothing of the others is left. One that has ended already is no error. Requires `file.use`. */
+  "files.endUpload": { params: FilesEndUploadParams; result: FilesEndUploadResult };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */

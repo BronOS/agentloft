@@ -84,6 +84,8 @@ export interface ViewFrameProps {
   /** Uploads what the person chose in the page; absent where files are not uploaded. `gesture`: by the person's own act there,
    * as this window reads it. */
   onUpload?: (ask: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void) => Promise<{ paths: (string | null)[] } | { error: PageError }>
+  /** The person chose files to upload, and nothing comes of it before `onUpload` is asked: they are told why. */
+  onNoUpload?: (why: string) => void
   handle?: (h: FrameHandle | null) => void
   /** Nothing its plugin may do with a click asks the browser for it. */
   clickEnds?: boolean
@@ -251,6 +253,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             q.onChord?.(m.chord)
             return
           case 'refused':
+            // Only of their own act: a page alone does not fill the window with words.
+            if (m.upload && gesture && q.onUpload && !q.guest) q.onNoUpload?.(m.error.message ?? '')
             ch.send({ t: 'done', id: m.id, error: m.error })
             return
           case 'cancel':
@@ -300,7 +304,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             const refuse = (error: PageError) => ch.send({ t: 'done', id: m.id, error })
             if (q.guest) return refuse({ code: 'refused', reason: 'notAllowed' })
             if (!q.onUpload) return refuse({ code: 'unavailable', message: 'nothing is uploaded in this window: the files are on this computer already' })
-            if (uploads.size >= MAX_UPLOADS || uploads.has(m.id)) return refuse({ code: 'limited', reason: 'busy', message: `at most ${MAX_UPLOADS} uploads at once` })
+            if (uploads.size >= MAX_UPLOADS || uploads.has(m.id)) {
+              const message = `Nothing was uploaded: ${MAX_UPLOADS} uploads are under way already. Try again when one is done.`
+              if (gesture) q.onNoUpload?.(message)
+              return refuse({ code: 'limited', reason: 'busy', message })
+            }
             const ac = new AbortController()
             uploads.set(m.id, ac)
             // Not ended with this page: the person sees it, and can cancel it, wherever they are in the window. The daemon ends

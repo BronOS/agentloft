@@ -6,8 +6,8 @@
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import { UPLOAD_FILES_MAX } from '@agentloft/sdk/protocol.gen.ts'
 import { plainName, why } from '../context.ts'
-import { sendAll } from '../files/send.ts'
-import { travel } from '../files/uploads.tsx'
+import { sendAll, sizeOf } from '../files/send.ts'
+import { endUpload, LOST, travel } from '../files/uploads.tsx'
 import type { LiveClient, Session } from '../session/session.ts'
 import { Icon } from '../ui/kit.tsx'
 import { pin, toast } from '../ui/toast.tsx'
@@ -27,6 +27,9 @@ export interface On {
 }
 
 const failed = (words: string) => toast(words, { error: true })
+/** All of them are up, and no path was typed: the person is told where they are, and can type it. */
+const notTyped = (words: string, there: readonly string[]) =>
+  toast(there.length === 1 ? `Its path was not typed: ${words}. The file is at ${typed(there).trimEnd()}` : `Their paths were not typed: ${words}. The files are at ${typed(there).trimEnd()}`, { error: true, ms: 20_000 })
 
 export async function dropOn(session: Session, on: On, { files, folders }: Dropped): Promise<void> {
   // An older app has no such thing, and what is dragged out of a browser's page is no file on the disk: those go up too.
@@ -47,12 +50,13 @@ export async function dropOn(session: Session, on: On, { files, folders }: Dropp
     if (files.length > 1) of = `, because of ${plainName(files[file]?.name ?? '')}`
     throw new Error(words)
   }
-  const end = async () => {
-    if (upload !== null) await client.call('files.endUpload', { upload }).catch(() => {})
+  /** `discard`: no path was typed or told, so none of the files stays. */
+  const end = async (discard: boolean) => {
+    if (upload !== null) await endUpload(client, upload, discard)
     upload = null
   }
   try {
-    const begun = await client.call('terminal.drop', { terminal, files: files.map(({ name, size }) => ({ path: name, size })) })
+    const begun = await client.call('terminal.drop', { terminal, files: files.map((file) => ({ path: file.name, size: sizeOf(file) })) })
     upload = begun.upload
     const [no] = begun.refused
     // All or none: a line with a path missing would be read as the whole of it.
@@ -60,26 +64,33 @@ export async function dropOn(session: Session, on: On, { files, folders }: Dropp
     const total = files.reduce((sum, f) => sum + f.size, 0)
     way.go(0, total)
     const jobs = files.map((file, index) => ({ index, file, replace: false }))
-    const sent = await sendAll(client, upload, jobs, way.signal, (n) => way.go(n, total))
-    if (way.lost()) throw new Error('the connection to agentloft ended')
-    if (way.signal.aborted) {
-      await end()
+    const { sent, over } = await sendAll(client, upload, jobs, way.signal, (n) => way.go(n, total))
+    if (stop.signal.aborted) {
+      await end(true)
       return toast('Upload cancelled')
     }
+    if (over !== null) throw over
     const there: string[] = []
-    for (const [index, how] of sent) {
+    // In the order they were dropped in, whichever was up first.
+    for (const [index, how] of [...sent].toSorted(([a], [b]) => a - b)) {
       if ('path' in how) there.push(how.path)
       else blame(index, how.why)
     }
+    if (way.lost()) {
+      // The daemon keeps them only when all are there.
+      if (there.length < files.length) throw new Error(LOST)
+      return notTyped(LOST, there)
+    }
     way.end()
-    if (on.here() && (await type(client, terminal, upload, false, there))) return await end()
-    offer(session, client, on, what, async () => {
+    if (on.here() && (await type(client, terminal, upload, false, there))) return await end(false)
+    if (session.client !== client) return notTyped(LOST, there)
+    offer(session, client, on, what, there, async () => {
       await type(client, terminal, begun.upload, true, there)
-      await end()
-    }, () => void end())
+      await end(false)
+    }, () => void end(true))
   } catch (e) {
-    await end()
-    failed(`${what} did not go up${of}: ${way.lost() ? 'the connection to agentloft ended' : why(e)}`)
+    await end(true)
+    failed(`${what} did not go up${of}: ${way.lost() ? LOST : why(e)}`)
   } finally {
     way.end()
   }
@@ -91,13 +102,13 @@ async function type(client: LiveClient, terminal: number, upload: number, clicke
   try {
     return (await client.call('terminal.typeDrop', { terminal, upload, clicked })).typed
   } catch (e) {
-    toast(`Its path was not typed: ${why(e)}. ${there.length === 1 ? 'The file is' : 'The files are'} at ${typed(there).trimEnd()}`, { error: true, ms: 20_000 })
+    notTyped(why(e), there)
     return true
   }
 }
 
 /** The files are up, and it is for the person to say when their paths are typed. */
-function offer(session: Session, client: LiveClient, on: On, what: string, paste: () => Promise<void>, drop: () => void): void {
+function offer(session: Session, client: LiveClient, on: On, what: string, there: readonly string[], paste: () => Promise<void>, drop: () => void): void {
   const close = () => {
     unpin()
     off()
@@ -136,6 +147,10 @@ function offer(session: Session, client: LiveClient, on: On, what: string, paste
       </div>
     </div>,
   )
-  // The daemon forgets which files they were with the connection they came on.
-  const off = session.onClient(() => session.client !== client && close())
+  // The daemon forgets which files they were with the connection they came on, and keeps them.
+  const off = session.onClient(() => {
+    if (session.client === client) return
+    close()
+    notTyped(LOST, there)
+  })
 }

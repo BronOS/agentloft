@@ -152,7 +152,7 @@ async fn an_open_file_that_is_replaced_is_a_change_on_the_disk() {
     let before = owner.call("files.read", read.clone()).await["result"]["revision"].clone();
     let files = json!([{"path": "a.md", "size": 3}]);
     let begun = owner.call("files.upload", json!({"project": project, "folder": "", "files": files})).await;
-    assert_eq!(begun["result"]["taken"], json!([{"path": "a.md", "folder": false, "replace": true}]));
+    assert_eq!(begun["result"]["taken"], json!([{"files": [0], "path": "a.md", "folder": false, "replace": true}]));
     let of = json!({"upload": begun["result"]["upload"], "file": 0, "replace": true});
     let token = owner.call("files.uploadFile", of).await["result"]["token"].as_str().unwrap().to_string();
     assert_eq!(put(&d, &token, 0, "new").await.1["path"], "a.md");
