@@ -1609,6 +1609,9 @@ mod tests {
     const NO_WAIT: crate::terminal::AfterOutput =
         crate::terminal::AfterOutput { quiet: Duration::ZERO, cap: Duration::ZERO };
 
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
     use agentloft_protocol::TerminalId;
     use serde_json::{Value, json};
 
@@ -1647,6 +1650,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_key_and_a_delivery_never_interleave() {
         const KEYS: usize = 3000;
+        const DELIVERED: usize = 50;
         let (state, log) = fake_state(&["p1"], FakeScript::default());
         let r = crate::router();
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
@@ -1654,13 +1658,21 @@ mod tests {
         let o = Conn::new(&state, owner(), 1);
         attach(&o, &r, &state);
         let live = state.terminal(TerminalId(1)).expect("open");
+        // Each goes on until the other has had its turns, however few of them the machine gives: at least so many keys and
+        // so many deliveries, side by side.
+        let (landed, typed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
         let typist = {
-            let (live, c) = (live.clone(), o.id());
+            let (live, c, landed, typed) = (live.clone(), o.id(), landed.clone(), typed.clone());
             std::thread::spawn(move || {
-                for _ in 0..KEYS {
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                let mut keys = 0;
+                while keys < KEYS || (landed.load(SeqCst) < DELIVERED && std::time::Instant::now() < until) {
                     live.input(c, b"x").unwrap();
                     live.input(c, b"\r").unwrap();
+                    keys += 1;
                 }
+                typed.store(true, SeqCst);
+                keys
             })
         };
         let gate = {
@@ -1668,18 +1680,23 @@ mod tests {
             std::thread::spawn(move || {
                 // A delivery in two writes, its Enter apart: no key of the person's lands between them either.
                 let parts = [b"P".to_vec(), b"Q".to_vec()];
-                (0..KEYS * 4).filter(|_| live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok()).count()
+                while !typed.load(SeqCst) {
+                    if live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok() {
+                        landed.fetch_add(1, SeqCst);
+                    }
+                }
+                landed.load(SeqCst)
             })
         };
-        typist.join().unwrap();
+        let keys = typist.join().unwrap();
         let delivered = gate.join().unwrap();
-        let total = KEYS * 2 + delivered * 2;
+        let total = keys * 2 + delivered * 2;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while log.writes().len() < total {
             assert!(std::time::Instant::now() < deadline, "every write reaches the program within 10 s");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert!(delivered > 0, "the gate got its turns");
+        assert!(delivered >= DELIVERED, "the gate got its turns: {delivered}");
         let mut draft = false;
         let writes = log.writes();
         for (i, b) in writes.iter().copied().enumerate() {
