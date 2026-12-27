@@ -21,9 +21,8 @@ The brief and the design are in `docs/design/020-files/`, with ADRs 0055 to 0060
 - **Two bundled plugins, on from the start**: the editor (with a picture view) and the tree of files.
 - **Paths in terminals**, folders outside the project after a yes, and a skill that tells agents about `aloft file open`.
 - **Downloads and uploads**, and files dropped on a terminal.
-
-**Not built: files dropped on the tree** (the brief asks for it, on the person's own computer too). It waits for the
-owner's test of a real drag. No spec covers it.
+- **Files dropped on the tree**: an upload in a browser or from another computer, a copy by the daemon in the desktop
+  app here. Built, but the real drag from Finder is not tried yet: the tests make their drops by script.
 
 ## The brief, line by line
 
@@ -91,7 +90,8 @@ WebKit, unless a path says otherwise. Each test named here was opened and read f
 | Download a file, a folder as a `.zip` | `files-download.spec.ts`; `daemon/src/transfers/download_tests.rs`; goal 32 |
 | Upload files or a folder into the chosen folder | `files-upload.spec.ts`, "files and a folder go up from the tree, …"; goal 32 |
 | They take the place of Reveal and the system's app, which are not there | goal 32, "what means the daemon's own computer is not offered: …" |
-| Dropped on the tree | **not built** |
+| Dropped on the tree | `files-drop.spec.ts`: a file, several, a folder, a closed folder, the empty space. The drops are made by script, and in Chromium one is a drag of the browser's own from the disk: a real one is by hand |
+| On the person's own computer it is a copy | `daemon/src/transfers/copy_tests.rs`, `client/src/files/uploads.test.tsx`, `desktop/test/paths.test.ts`. No test goes the whole way in the app: by hand |
 | Dropped on a terminal: its program gets the paths | `files-upload.spec.ts`, "files dropped on a shell: …" and "an agent gets the path at its empty prompt, …" (a stand-in agent); goal 32. The page is given the files by the test: a real drag is by hand |
 | A taken name: keep both, replace or skip | `files-upload.spec.ts`, "a taken name is the person's to decide: …"; goal 32 |
 | Progress, Cancel, nothing half done | "one that takes its time shows how it goes; …" there and in `files-download.spec.ts`; `nothing_half_done_is_left` (`daemon/tests/files_upload.rs`) |
@@ -197,7 +197,20 @@ On the Mac, in the desktop app (its end-to-end tests have not run on this branch
 - [ ] A window on another computer's daemon: both Upload items, a drop on a terminal, "Paste the path"; no Reveal and no
       system's app.
 - [ ] Paths in the real Claude Code's and Codex's output open on a click.
-- [ ] A drag from Finder onto the tree: the owner's test, before that part is built.
+- [ ] A drag from Finder onto the tree, in the app on this Mac. If nothing arrives, the commit "files dropped on the
+      tree" is the one to do again. Each step says what should be seen:
+      1. One file from the Desktop, held over a folder: its row is marked. Let go: the Mac may ask once whether
+         agentloft may read the Desktop; after a yes, "a.md is in docs/", and the row is chosen. The original is still
+         there.
+      2. The same after a no to that question: the words name System Settings › Privacy & Security › Files and Folders.
+      3. Held over a closed folder for a second: it opens, and the drop can go on into a folder inside.
+      4. A folder with a `.git` and a link in it: neither comes, and the words say how many were left out.
+      5. The same file again: Keep both, Replace, Skip. A big folder: the line "Copying …", then Cancel.
+      6. Esc in the middle of a drag, and a drag out of the window: no mark stays. A drop on the filter, on the title
+         bar and on the editor: nothing opens.
+      7. A picture dragged out of a web page: it is on no disk, so it goes up like an upload.
+- [ ] The same drag, steps 1, 3, 4 and 6, into Safari, into Chrome, and into a window of the app on another computer's
+      daemon: "Uploading …" in place of "Copying …".
 
 In browsers and elsewhere:
 - [ ] Safari and Chrome themselves, with the real file dialog left open for a while: no second question after it.

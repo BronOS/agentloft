@@ -21,6 +21,7 @@ import type {
   RequestOptions,
   SendToAgentOptions,
   UploadItem,
+  DropTarget,
   UploadOptions,
   UploadResult,
   View,
@@ -79,6 +80,8 @@ export interface Env {
   onPress(listener: (picks: boolean) => void): void
   /** Whether a click of the person's is active in the page; a click in a nested frame activates the page too. */
   hasGesture(): boolean
+  /** Files from outside are held over the page, or let go there; `true` when somebody takes them. */
+  onDrag(listener: () => boolean): void
   /** The keys left the page, it was hidden, or it goes away. */
   onLeave(listener: () => void): void
   /** The keys came to the page, or left it. */
@@ -114,6 +117,7 @@ interface Init {
   /** What showing a file in the system's file manager is called; absent where the window cannot. */
   readonly reveal?: string
   readonly upload?: true
+  readonly drop?: true
 }
 
 interface Keys {
@@ -137,6 +141,10 @@ type Outgoing =
   /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
   | { t: 'acted' }
   | { t: 'picks' }
+  /** Files from outside are held over the page. */
+  | { t: 'drag' }
+  /** The folder at the point the window asked about, by the number of its question. */
+  | { t: 'place'; n: number; folder: string | null }
   /** Answered by `done` with its `paths`, and by `progress` before. */
   | { t: 'upload'; id: number; folder: string; files: { path: string; file: File }[] }
   /**
@@ -210,6 +218,7 @@ export function createView(env: Env): View {
   const reconnects = new Listeners<[]>()
   const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
   const escapes = new Listeners<[]>()
+  let targets: DropTarget[] = []
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
 
@@ -348,6 +357,26 @@ export function createView(env: Env): View {
         else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
         return
       }
+      case 'drag': {
+        const { n, x, y } = m
+        const target = targets.at(-1)
+        if (typeof n !== 'number' || typeof x !== 'number' || typeof y !== 'number') {
+          target?.left()
+          return
+        }
+        let folder: unknown = null
+        try {
+          folder = target?.over(x, y)
+        } finally {
+          send({ t: 'place', n, folder: typeof folder === 'string' ? folder : null })
+        }
+        return
+      }
+      case 'dropped': {
+        const { paths, folder } = m
+        if (Array.isArray(paths) && typeof folder === 'string') targets.at(-1)?.dropped?.(paths as string[], folder)
+        return
+      }
       case 'progress': {
         const { id, sent, total } = m
         if (typeof id === 'number' && typeof sent === 'number' && typeof total === 'number') uploads.get(id)?.heard?.({ sent, total })
@@ -424,6 +453,11 @@ export function createView(env: Env): View {
   env.onPress((picks) => {
     // Only a page that can upload says so.
     if (init?.upload === true) send({ t: picks ? 'picks' : 'acted' })
+  })
+  env.onDrag(() => {
+    if (init?.drop !== true || targets.length === 0) return false
+    send({ t: 'drag' })
+    return true
   })
   env.onLeave(() => side.leave())
   // Not every browser's window can see for itself that the person went on from one page to another.
@@ -594,6 +628,13 @@ export function createView(env: Env): View {
     },
     onKey: (h) => keyHandlers.add(h),
     onEscape: (h) => escapes.add(h),
+    takeDrops(target) {
+      targets.push(target)
+      const dispose = () => {
+        targets = targets.filter((t) => t !== target)
+      }
+      return { dispose, [Symbol.dispose]: dispose }
+    },
     openUrl(url) {
       let u: URL
       try {

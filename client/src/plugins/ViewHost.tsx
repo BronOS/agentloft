@@ -13,7 +13,8 @@ import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
 import type { Files } from '../files/names.ts'
-import { openInSystem, reveal, upload } from '../files/system.ts'
+import type { Top } from '../files/dropped.ts'
+import { drop, openInSystem, reveal, upload } from '../files/system.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
@@ -353,6 +354,11 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
         }
       : null
 
+  const onDrop =
+    into && !guest && v
+      ? async (folder: string, tops: Top[], signal: AbortSignal) => (await drop(session, { project: into.id, folder, view: placement, tops }, { projectName: into.name, signal })).paths
+      : null
+
   const restart = () => {
     if (v) session.call('plugin.restart', { plugin: v.plugin, ...(v.project ? { project: v.project } : {}) }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
   }
@@ -390,6 +396,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
       {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
+      {...(onDrop ? { onDrop } : {})}
       {...(onUpload ? { onUpload, onNoUpload: (why: string) => toast(why, { error: true }) } : {})}
       handle={(h) => {
         page.current = h

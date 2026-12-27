@@ -4,8 +4,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import type { Top } from '../files/dropped.ts'
 import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
+import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import { hasKeys, saysHere } from './frameFocus.ts'
@@ -84,6 +86,8 @@ export interface ViewFrameProps {
   /** Uploads what the person chose in the page; absent where files are not uploaded. `gesture`: by the person's own act there,
    * as this window reads it. */
   onUpload?: (ask: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void) => Promise<{ paths: (string | null)[] } | { error: PageError }>
+  /** The person dropped files on the page, at this folder: where they are at the end. Absent where nobody may. */
+  onDrop?: (folder: string, tops: Top[], signal: AbortSignal) => Promise<(string | null)[]>
   /** The person chose files to upload, and nothing comes of it before `onUpload` is asked: they are told why. */
   onNoUpload?: (why: string) => void
   handle?: (h: FrameHandle | null) => void
@@ -167,6 +171,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const toldLine = useRef<number | undefined>(undefined)
   /** The revision of the bytes the page was given last: null before it asked for any, '' while it has none. */
   const bytesOf = useRef<string | null>(null)
+  /** Files are held over the page: the window takes them (DropCover.tsx). */
+  const [covered, setCovered] = useState(false)
+  const places = useRef(new Places())
   const escWaiters = useRef<((handled: boolean) => void)[]>([])
   useEffect(() => {
     const el = frame.current
@@ -218,6 +225,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           blob: q.blob,
           ...(reveal ? { reveal: REVEAL } : {}),
           ...(q.onUpload && !q.guest ? { upload: true as const } : {}),
+          ...(q.onDrop && !q.guest ? { drop: true as const } : {}),
           ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },
@@ -231,6 +239,12 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             return
           case 'here':
             saysHere(el, m.here)
+            return
+          case 'drag':
+            if (q.onDrop && !q.guest) setCovered(true)
+            return
+          case 'place':
+            places.current.answer(m.n, m.folder)
             return
           case 'dirty':
             attached.dirty(m.dirty)
@@ -441,6 +455,20 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     if (ready) props.current.file?.drawn()
   }, [ready])
 
+  // What was dropped goes on for as long as the page is there: its plugin's right to write is what lets it.
+  const drops = useRef(new AbortController())
+  useEffect(() => {
+    const ac = (drops.current = new AbortController())
+    return () => ac.abort()
+  }, [])
+  const dropped = (folder: string, tops: Top[]) => {
+    const page = channel.current
+    void p.onDrop!(folder, tops, drops.current.signal).then((all) => {
+      const paths = all.filter((path) => path !== null)
+      if (paths.length > 0) page?.send({ t: 'dropped', paths, folder })
+    })
+  }
+
   const state: ViewState = left ? 'left' : p.backend !== 'up' ? p.backend : ready ? 'ready' : 'loading'
 
   if (failed !== null)
@@ -529,6 +557,16 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           title={`${p.title}, a view from ${p.pluginName}`}
           inert={state === 'restarting' || state === 'stopped'}
           hidden={state === 'loading'}
+        />
+      ) : null}
+      {covered && state === 'ready' && p.onDrop ? (
+        <DropCover
+          place={(x, y) => places.current.ask((n) => channel.current?.send({ t: 'drag', n, x, y }))}
+          onEnd={() => {
+            setCovered(false)
+            channel.current?.send({ t: 'drag' })
+          }}
+          onDrop={dropped}
         />
       ) : null}
     </div>

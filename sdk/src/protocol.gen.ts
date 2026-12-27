@@ -1478,6 +1478,70 @@ export type FilesEndUploadResult = {
  */
 files: Array<PlacedFile>, };
 
+export type FilesCopyParams = { project: ProjectId, 
+/**
+ * The folder they go into, relative to the project; empty for the project's own.
+ */
+folder: string, 
+/**
+ * Where the dropped files and folders are, whole: the app's own answer for each, never a page's.
+ */
+paths: Array<string>, 
+/**
+ * The view they were dropped on: its plugin needs the right to write in the project.
+ */
+view?: PlacementId, };
+
+export type CopyBegun = { 
+/**
+ * Its number, as an upload's.
+ */
+upload: number, 
+/**
+ * Its files, each with the folders it comes in; the numbers below and later are their places here, from 0.
+ */
+files: Array<string>, 
+/**
+ * Their sizes, in bytes.
+ */
+sizes: Array<number>, taken: Array<TakenName>, refused: Array<RefusedFile>, 
+/**
+ * What it is without: links, pipes and devices in the folders, and what cannot be read there.
+ */
+leftOut: number, };
+
+export type FilesStartCopyParams = { 
+/**
+ * The one `files.copy` began, by this connection.
+ */
+upload: number, 
+/**
+ * The files the person skips.
+ */
+skip: Array<number>, 
+/**
+ * Those that take the place of the file of their name. Any other whose name is taken gets another one.
+ */
+replace: Array<number>, };
+
+export type CopyData = { upload: number, 
+/**
+ * Bytes copied so far, and of all of them.
+ */
+sent: number, total: number, 
+/**
+ * It is over, and `failed` and `error` say how.
+ */
+done: boolean, 
+/**
+ * The files that were not copied, with why.
+ */
+failed: Array<RefusedFile>, 
+/**
+ * What ended all of it before its end.
+ */
+error?: string, };
+
 export type DownloadState = "running" | "done" | "cancelled" | "failed";
 
 export type DownloadData = { download: number, state: DownloadState, 
@@ -3510,6 +3574,10 @@ export type Methods = {
   "files.uploadFile": { params: FilesUploadFileParams; result: FilesUploadFileResult };
   /** End an upload of this connection, done or not: the files in their places stay, and it says which; nothing of the others is left. One that has ended already is no error. Requires `file.use`. */
   "files.endUpload": { params: FilesEndUploadParams; result: FilesEndUploadResult };
+  /** Begin a copy of files and folders of this computer that the person dropped on the project in the desktop app here, whose window alone may ask: looks at them and at the names, and writes nothing. Up to 2,000 files, 2 GB each; links and .git are left out. Then `files.startCopy`, and at the end `files.endUpload`. Requires `file.use`. */
+  "files.copy": { params: FilesCopyParams; result: CopyBegun };
+  /** Copy the files of a copy of this connection. How it goes comes as `files.copy.progress`; `files.endUpload` ends it, also in the middle, and says what is in its place. Requires `file.use`. */
+  "files.startCopy": { params: FilesStartCopyParams; result: Empty };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */
@@ -3855,6 +3923,8 @@ export type Events = {
   "files.changed": FileChangedData;
   /** How a download of this connection goes: when it starts, twice a second, and how it ended. Requires `file.use`. */
   "files.download.progress": DownloadData;
+  /** How a copy of this connection goes: twice a second, and how it ended. Requires `file.use`. */
+  "files.copy.progress": CopyData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */

@@ -41,6 +41,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   let onLeave: (() => void) | null = null
   let onKeys: ((here: boolean) => void) | null = null
   let onPress: ((picks: boolean) => void) | null = null
+  let onDrag: (() => boolean) | null = null
   let onHeight: ((px: number) => void) | null = null
   const ownFrame = { nested: true }
   let active = false
@@ -62,6 +63,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     isOwnFrame: (source) => source === ownFrame,
     hasGesture: () => active,
     onPress: (l) => void (onPress = l),
+    onDrag: (l) => void (onDrag = l),
     onLeave: (l) => void (onLeave = l),
     onKeys: (l) => void (onKeys = l),
   }
@@ -103,6 +105,8 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     keys: (here: boolean) => onKeys!(here),
     /** The person presses something in the page, or, `picks`, what opens the system's dialog for files. */
     press: (picks = false) => onPress!(picks),
+    /** Files from outside are held over the page; whether somebody takes them. */
+    drag: () => onDrag!(),
     /** The keys leave the page, or it is hidden or goes. */
     leave() {
       onLeave!()

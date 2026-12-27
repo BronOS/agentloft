@@ -1154,6 +1154,14 @@ pub(crate) mod testing {
             got(msg.expect("the outbox is open"))
         }
 
+        /// The data of the next event of this topic.
+        pub async fn event(&mut self, topic: &str) -> Value {
+            match self.until(|g| matches!(g, Got::Event { topic: t, .. } if t == topic)).await {
+                Got::Event { data, .. } => data,
+                _ => unreachable!("an event was waited for"),
+            }
+        }
+
         /// The next message, if one comes within `ms`.
         pub async fn within(&mut self, ms: u64) -> Option<Got> {
             match tokio::time::timeout(Duration::from_millis(ms), self.rx.recv()).await {

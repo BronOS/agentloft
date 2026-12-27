@@ -255,6 +255,24 @@ export interface View {
      * `notAllowed` as the reason without the right.
      */
     upload(files: Iterable<File | UploadItem>, options: UploadOptions): Promise<UploadResult>;
+    /**
+     * Takes files and folders that the person drags onto your page from outside, and puts them where `target` says. The drop
+     * itself goes to agentloft, not to your page: in a browser and on another computer it uploads them, in the desktop app on
+     * the daemon's own computer the daemon copies them from where they are. The right it needs and the limits are `upload`'s,
+     * and agentloft asks about taken names, shows how far it is and says how it ended. The newest target is asked.
+     */
+    takeDrops(target: DropTarget): Registration;
+}
+export interface DropTarget {
+    /**
+     * Files are held over this point of the page: say which folder of the project would take them (`''` for its own), or null
+     * for none, and show it. Asked again and again until `left`, also while they are held still.
+     */
+    over(x: number, y: number): string | null;
+    /** They went away, or were let go: nothing is shown any more. */
+    left(): void;
+    /** They are in `folder` now: where each file is, from the project's folder. Not called when none came. */
+    dropped?(paths: string[], folder: string): void;
 }
 /** A file to upload, with the path it gets under the folder: one the person dropped has its folder nowhere else. */
 export interface UploadItem {

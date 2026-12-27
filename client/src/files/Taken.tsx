@@ -59,7 +59,7 @@ export function Taken({
     >
       <p style={{ margin: 0 }}>
         {name.folder
-          ? 'It is a file there, and a folder in what you upload. Keep both gives the new folder another name.'
+          ? 'It is a file there, and the new one is a folder. Keep both gives the new folder another name.'
           : name.replace
             ? 'Keep both gives the new one another name.'
             : 'What is there is a folder or a link, so it cannot be replaced. Keep both gives the new one another name.'}

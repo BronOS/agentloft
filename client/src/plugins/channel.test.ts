@@ -205,6 +205,13 @@ describe('what a page sends', () => {
     })
   })
 
+  it('reads which folder a page says is under files held over it, and nothing of what they are', () => {
+    expect(readPage({ t: 'drag', files: ['/etc/passwd'] })).toEqual({ t: 'drag' })
+    expect(readPage({ t: 'place', n: 2, folder: 'docs', path: '/etc/passwd' })).toEqual({ t: 'place', n: 2, folder: 'docs' })
+    expect(readPage({ t: 'place', n: 2, folder: null })).toEqual({ t: 'place', n: 2, folder: null })
+    for (const bad of [{ n: 2 }, { n: '2', folder: '' }, { n: 2, folder: 'x'.repeat(5000) }]) expect(readPage({ t: 'place', ...bad })).toBeNull()
+  })
+
   it('reads an ask to upload: files with their paths, and nothing about where', () => {
     const file = new File(['x'], 'a.md')
     const ask = { t: 'upload', id: 3, folder: 'docs', files: [{ path: 'x/a.md', file, extra: 1 }], project: 'p2', view: 9 }

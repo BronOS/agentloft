@@ -6,7 +6,16 @@ import type { PlacedFile, RefusedFile, TakenName } from '@agentloft/sdk/protocol
 import type { Session } from '../session/session.ts'
 import { Toasts } from '../ui/toast.tsx'
 import type { Item, Job, Sending } from './send.ts'
-import { upload, type Uploaded } from './uploads.tsx'
+import { drop, upload, type Uploaded } from './uploads.tsx'
+
+/** The app's own window on this computer: where each dropped file is. */
+const app = vi.hoisted(() => ({ bridge: undefined as undefined | { pathOf: (f: File) => string } }))
+vi.mock('@agentloft/sdk/bridge.ts', async (own) => ({
+  ...(await own<object>()),
+  get bridge() {
+    return app.bridge
+  },
+}))
 
 const way = vi.hoisted(() => ({ jobs: [] as unknown[], send: null as null | ((jobs: never, signal: AbortSignal, heard: (n: number) => void) => Promise<unknown>) }))
 vi.mock('./send.ts', async (own) => ({
@@ -25,6 +34,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  app.bridge = undefined
   document.body.replaceChildren()
 })
 
@@ -256,4 +266,98 @@ it('a page without the person’s click is asked about first', async () => {
   await w.start(items('a.md'), { asks: 'Files' })
   await press('Upload')
   expect(way.jobs).toEqual([['a.md', false]])
+})
+
+// ── Dropped ──
+
+/** The daemon's side of a copy: `tell` is its word on how it goes. */
+function copies(begun: { files: string[]; taken?: TakenName[]; refused?: RefusedFile[]; leftOut?: number }, placed: PlacedFile[]) {
+  const calls: [string, unknown][] = []
+  const hears = new Set<(d: unknown) => void>()
+  const client = {
+    on: (_: string, f: (d: unknown) => void) => (hears.add(f), () => void hears.delete(f)),
+    call: async (method: string, params: unknown) => {
+      calls.push([method, params])
+      if (method === 'files.copy') return { upload: 3, taken: [], refused: [], leftOut: 0, sizes: begun.files.map(() => 2), ...begun }
+      return method === 'files.endUpload' ? { files: placed } : {}
+    },
+  }
+  const session = { client, onClient: () => () => {} } as unknown as Session
+  render(<Toasts />)
+  const before = document.querySelectorAll('.al-toast').length
+  let how: Uploaded | null = null
+  const start = async (names: string[], more = {}) => {
+    const tops = names.map((name) => ({ file: new File([], name), entry: null }))
+    await act(async () => void drop(session, { project: 'p1', folder: 'docs', tops }, { projectName: 'harbor', ...more }).then((h) => (how = h)))
+  }
+  const tell = (d: object) => act(async () => hears.forEach((f) => f({ upload: 3, sent: 0, total: 4, done: false, failed: [], ...d })))
+  return { calls, start, tell, how: () => how, said: () => [...document.querySelectorAll('.al-toast')].slice(before).map((t) => t.textContent) }
+}
+const onDisk = () => (app.bridge = { pathOf: (f) => `/Users/dana/Desktop/${f.name}` })
+
+it('in the app here a drop is copied by the daemon from where it is, and the question about taken names is the same', async () => {
+  onDisk()
+  const w = copies({ files: ['a.md', 'site/i.html', 'site/b.css'], taken: [taken(0, 'a.md'), taken(1, 'site/i.html')], leftOut: 2 }, [{ file: 1, path: 'docs/site/i.html' }, { file: 2, path: 'docs/site/b.css' }])
+  await w.start(['a.md', 'site'])
+  expect(w.calls).toEqual([['files.copy', { project: 'p1', folder: 'docs', paths: ['/Users/dana/Desktop/a.md', '/Users/dana/Desktop/site'] }]])
+  await press('Skip')
+  await press('Replace')
+  expect(w.calls[1]).toEqual(['files.startCopy', { upload: 3, skip: [0], replace: [1] }])
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await w.tell({ upload: 4, sent: 3, done: true })
+  await w.tell({ sent: 2 })
+  const bar = screen.getByRole('progressbar', { name: 'Copying 3 files to docs/' }) as HTMLProgressElement
+  expect([bar.value, bar.max]).toEqual([2, 4])
+  await w.tell({ sent: 4, done: true })
+  expect(w.said()).toEqual(['2 files are in docs/, without 2 links or files that could not be copied'])
+  expect(w.how()).toEqual({ paths: [null, 'docs/site/i.html', 'docs/site/b.css'] })
+})
+
+it('a copy that is cancelled names what is there already, and one file that failed is told with its reason', async () => {
+  onDisk()
+  const w = copies({ files: ['a.md', 'b.md'] }, [{ file: 0, path: 'docs/a.md' }])
+  await w.start(['a.md', 'b.md'])
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Copying 2 files to docs/')
+  expect(w.said()).toEqual(['Copy cancelled. a.md is in docs/ already.'])
+  const f = copies({ files: ['a.md', 'b.md'], leftOut: 1 }, [{ file: 0, path: 'docs/a.md' }])
+  await f.start(['a.md', 'b.md'])
+  await f.tell({ done: true, failed: [{ file: 1, why: 'it is not there any more' }] })
+  expect(f.said().at(-1)).toBe('b.md was not copied: it is not there any more. a.md is in docs/, without one link or file that could not be copied.')
+})
+
+/** An entry as a browser has it: a folder is `[name, what is in it]`, null a file that cannot be read. */
+type Tree = string | null | readonly [string, readonly Tree[]]
+const entryOf = (t: Tree): FileSystemEntry => {
+  if (t === null || typeof t === 'string')
+    return { isFile: true, isDirectory: false, name: t ?? 'gone', file: (yes: (f: File) => void, no: () => void) => (t === null ? no() : yes(new File(['xx'], t))) } as never
+  // A hundred at a time, as Chrome has it.
+  const createReader = () => {
+    const left = t[1].map(entryOf)
+    return { readEntries: (yes: (e: FileSystemEntry[]) => void) => yes(left.splice(0, 100)) }
+  }
+  return { isFile: false, isDirectory: true, name: t[0], createReader } as never
+}
+async function dropped(...tops: Tree[]) {
+  const w = world()
+  const session = { client: { call: async (m: string, p: unknown) => (w.calls.push([m, p]), m === 'files.upload' ? { upload: 3, taken: [], refused: [] } : { files: [] }) }, onClient: () => () => {} } as unknown as Session
+  const from = tops.map((t) => ({ file: new File(['xx'], t === null ? 'gone' : typeof t === 'string' ? t : t[0]), entry: entryOf(t) }))
+  await act(async () => void (await drop(session, { project: 'p1', folder: 'docs', tops: from }, { projectName: 'harbor' })))
+  const [method, params] = w.calls[0] ?? []
+  return { method, paths: (params as { files: { path: string }[] } | undefined)?.files.map((f) => f.path), said: w.said().at(-1) }
+}
+
+it('in a browser every file in what was dropped goes up, without .git, and what cannot be read is told', async () => {
+  const many = Array.from({ length: 250 }, (_, i) => `${i}.txt`)
+  const d = await dropped('a.md', ['site', ['i.html', ['css', ['a.css']], ['.git', ['config']], null, ['empty', []]]], ['many', many])
+  expect(d.paths).toEqual(['a.md', 'site/i.html', 'site/css/a.css', ...many.map((m) => `many/${m}`)])
+  expect(d.said).toBe('253 files are in docs/, without one link or file that could not be uploaded')
+  expect(await dropped(['nothing', []])).toEqual({ method: undefined, paths: undefined, said: 'Nothing was uploaded: there are no files in it' })
+  const more = await dropped(['big', Array.from({ length: 5000 }, (_, i) => `${i}`)])
+  expect([more.method, more.said]).toEqual([undefined, 'Up to 2,000 files go up at once, and there are more. Upload a smaller folder, or pack it into an archive first.'])
+})
+
+it('in the app what is on no disk, as a picture out of a web page, goes up', async () => {
+  app.bridge = { pathOf: () => '' }
+  expect(await dropped('a.png')).toEqual({ method: 'files.upload', paths: ['a.png'], said: 'a.png is in docs/' })
 })

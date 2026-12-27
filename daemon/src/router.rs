@@ -668,6 +668,8 @@ mod tests {
             "files.upload" => json!({"project": "p1", "folder": "", "files": []}),
             "files.uploadFile" => json!({"upload": 1, "file": 0}),
             "files.endUpload" => json!({"upload": 1}),
+            "files.copy" => json!({"project": "p1", "folder": "", "paths": []}),
+            "files.startCopy" => json!({"upload": 1, "skip": [], "replace": []}),
             "trash.answer" => json!({"ask": 1, "trash": true}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),

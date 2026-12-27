@@ -73,6 +73,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `files.upload` | `file.use` | Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 2,000 files, 2 GB each; 1 GB of the disk stays free. |
 | `files.uploadFile` | `file.use` | A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. |
 | `files.endUpload` | `file.use` | End an upload of this connection, done or not: the files in their places stay, and it says which; nothing of the others is left. One that has ended already is no error. |
+| `files.copy` | `file.use` | Begin a copy of files and folders of this computer that the person dropped on the project in the desktop app here, whose window alone may ask: looks at them and at the names, and writes nothing. Up to 2,000 files, 2 GB each; links and .git are left out. Then `files.startCopy`, and at the end `files.endUpload`. |
+| `files.startCopy` | `file.use` | Copy the files of a copy of this connection. How it goes comes as `files.copy.progress`; `files.endUpload` ends it, also in the middle, and says what is in its place. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |
@@ -251,6 +253,7 @@ A connection receives an event only if its principal holds the capability on the
 | `files.closed` | `project.read` | A file's pane closed. |
 | `files.changed` | `file.use` | An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. |
 | `files.download.progress` | `file.use` | How a download of this connection goes: when it starts, twice a second, and how it ended. |
+| `files.copy.progress` | `file.use` | How a copy of this connection goes: twice a second, and how it ended. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |

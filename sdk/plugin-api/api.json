@@ -6709,6 +6709,73 @@
         }
       }
     },
+    "DropTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "dropped": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "paths: string[]",
+                  "type": "string[]",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "folder: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "left": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "over": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "x: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "y: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "string | null"
+            }
+          ]
+        }
+      }
+    },
     "ErrorCode": {
       "kind": "type",
       "typeParams": "",
@@ -7571,6 +7638,24 @@
           "optional": false,
           "readonly": true,
           "type": "ViewSize"
+        },
+        "takeDrops": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "target: DropTarget",
+                  "type": "DropTarget",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
         },
         "theme": {
           "kind": "property",

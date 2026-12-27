@@ -5,7 +5,7 @@
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
-import type { Told, Upload, Uploaded } from './uploads.tsx'
+import type { Drop, Told, Upload, Uploaded } from './uploads.tsx'
 
 const app = bridge
 
@@ -42,3 +42,15 @@ export const upload = app
           return { paths: up.files.map(() => null), error: { code: 'unavailable', message } }
         },
       )
+
+/** Puts what the person dropped into the project, and says itself how that goes: the app on this computer knows where it is,
+ * and the daemon copies it from there; everywhere else it goes up. */
+export const drop = (session: Session, dropped: Drop, told: Told): Promise<Uploaded> =>
+  import('./uploads.tsx').then(
+    (m) => m.drop(session, dropped, told),
+    () => {
+      const message = notLoaded('upload')
+      toast(message, { error: true })
+      return { paths: [], error: { code: 'unavailable', message } }
+    },
+  )

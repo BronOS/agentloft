@@ -18,6 +18,6 @@ export default defineConfig({
     // centre (sizes, focus and layers), open files (their bytes, focus and overlay, what is typed in them, and what a tree does with them), the bundled editor, the SDK's editor and the goals (T6: each goal in both browsers); the rest is the same code.
     // No pictures in its trace on a Mac: filming the window leaves surfaces behind in WindowServer, about ten a second,
     // until it aborts at some 39,000 and the login session ends (2026-12-27). The page's snapshots stay.
-    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' } }, testMatch: ['csp.spec.ts', 'layout.spec.ts', 'tab-row.spec.ts', 'panels-room.spec.ts', 'files.spec.ts', 'files-commands.spec.ts', 'files-typing.spec.ts', 'files-api.spec.ts', 'files-tree.spec.ts', 'files-paths.spec.ts', 'files-download.spec.ts', 'files-upload.spec.ts', 'files-editor.spec.ts', 'editor.spec.ts', 'goals/*.spec.ts'] },
+    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' } }, testMatch: ['csp.spec.ts', 'layout.spec.ts', 'tab-row.spec.ts', 'panels-room.spec.ts', 'files.spec.ts', 'files-commands.spec.ts', 'files-typing.spec.ts', 'files-api.spec.ts', 'files-tree.spec.ts', 'files-paths.spec.ts', 'files-download.spec.ts', 'files-upload.spec.ts', 'files-drop.spec.ts', 'files-editor.spec.ts', 'editor.spec.ts', 'goals/*.spec.ts'] },
   ],
 })

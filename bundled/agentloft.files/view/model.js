@@ -26,6 +26,12 @@ export function uploaded(paths, dir) {
   return end < 0 ? first : first.slice(0, end)
 }
 
+/** The folder that takes what is dropped on a row: the row's own, or the one its file is in; '' for the empty space. */
+export function takes(r) {
+  if (!r || r.type === 'edit') return r ? parent(r.path) : ''
+  return r.type === 'folder' ? r.path : r.type === 'file' ? parent(r.path) : (r.dir ?? '')
+}
+
 export class Tree {
   /** What each folder that was read has: `{ rows: [name, folder, ignored][], total }`, or `{ why }`. */
   lists = new Map()

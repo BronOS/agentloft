@@ -13,7 +13,8 @@ have not tried paths in terminals, downloads, uploads, drops, or the desktop app
    verified yet" lists what only a person or Linux can check.
 2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
    on their word.
-3. Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag.
+3. Dropping files onto the Files tree is built, in a commit of its own; the real drag from Finder is not tried yet. The
+   steps are in the report's "Not verified yet".
 4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it
    works.
 

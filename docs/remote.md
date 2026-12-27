@@ -63,7 +63,9 @@ From a browser, or from the desktop app connected to another computer, the Files
   each. If a name is taken, you choose to keep both, replace or skip.
 - **Drop on a terminal**: the files are copied to a temporary folder on the daemon's computer, kept for seven days, and
   their paths are typed for you, without Enter.
-- Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag.
+- **Drop** files or folders on the Files tree to put them into the folder under the pointer. In a browser, and in the
+  app's window on another computer, they are uploaded. In the app on the computer agentloft runs on they are copied.
+  This is built, but a real drag from Finder is not tried yet.
 
 In the desktop app on the daemon's own computer the files are already there, so it shows them in Finder or the file
 manager instead. Guests cannot see or move files.

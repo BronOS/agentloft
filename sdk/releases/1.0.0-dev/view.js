@@ -312,6 +312,7 @@ function createView(env) {
   const reconnects = new Listeners();
   const keyHandlers = new Listeners();
   const escapes = new Listeners();
+  let targets = [];
   let ready;
   const readyPromise = new Promise((r) => ready = r);
   const send = (m) => port.postMessage(m);
@@ -443,6 +444,26 @@ function createView(env) {
         else pending.reject(toError(m["error"] ?? { code: "failed", message: "the file could not be read" }));
         return;
       }
+      case "drag": {
+        const { n, x, y } = m;
+        const target = targets.at(-1);
+        if (typeof n !== "number" || typeof x !== "number" || typeof y !== "number") {
+          target?.left();
+          return;
+        }
+        let folder = null;
+        try {
+          folder = target?.over(x, y);
+        } finally {
+          send({ t: "place", n, folder: typeof folder === "string" ? folder : null });
+        }
+        return;
+      }
+      case "dropped": {
+        const { paths, folder } = m;
+        if (Array.isArray(paths) && typeof folder === "string") targets.at(-1)?.dropped?.(paths, folder);
+        return;
+      }
       case "progress": {
         const { id, sent, total } = m;
         if (typeof id === "number" && typeof sent === "number" && typeof total === "number") uploads.get(id)?.heard?.({ sent, total });
@@ -512,6 +533,11 @@ function createView(env) {
   });
   env.onPress((picks) => {
     if (init?.upload === true) send({ t: picks ? "picks" : "acted" });
+  });
+  env.onDrag(() => {
+    if (init?.drop !== true || targets.length === 0) return false;
+    send({ t: "drag" });
+    return true;
   });
   env.onLeave(() => side.leave());
   env.onKeys((here) => {
@@ -661,6 +687,13 @@ function createView(env) {
     },
     onKey: (h) => keyHandlers.add(h),
     onEscape: (h) => escapes.add(h),
+    takeDrops(target) {
+      targets.push(target);
+      const dispose = () => {
+        targets = targets.filter((t) => t !== target);
+      };
+      return { dispose, [Symbol.dispose]: dispose };
+    },
     openUrl(url) {
       let u;
       try {
@@ -791,6 +824,15 @@ var view = createView({
       },
       { capture: true }
     );
+  },
+  onDrag: (listener) => {
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      window.addEventListener(type, (e) => {
+        if (e.defaultPrevented || e.dataTransfer?.types.includes("Files") !== true || !listener()) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "none";
+      });
+    }
   },
   hasGesture: () => navigator.userActivation?.isActive === true,
   onLeave: (listener) => {

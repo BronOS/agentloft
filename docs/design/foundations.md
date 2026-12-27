@@ -468,12 +468,13 @@ dropped and logged.
 `/u/<token>` (declared in the permission table). A token is made over the signed-in socket, for one path and one
 direction, dies with that connection and is in no log. A folder downloads as a `.zip`. An upload goes to a temporary
 file beside its target and is put in place at the end, over a file only when the person said Replace. Plugins ask
-through `ctx.transfers.offer(path)` and, in a page, `view.upload(files, { folder })`. Files dropped on a terminal
-become quoted paths without Enter; from another computer they are uploaded first, to a private temporary folder of the
-daemon's, and typed for an agent only while it waits for input. Dropping files onto the Files tree is not built yet: it
-waits for the owner's test of a real drag. On the daemon's own computer the desktop app offers Reveal instead of
-download and upload; elsewhere and in browsers it offers both (a window of the app saves a download through the
-system's dialog). Guests have no transfers. The rules are section 8 of `docs/design/020-files/design.md`, from the
+through `ctx.transfers.offer(path)` and, in a page, `view.upload(files, { folder })`. Files dropped on a terminal become
+quoted paths without Enter; from another computer they are uploaded first, to a private temporary folder of the
+daemon's, and typed for an agent only while it waits for input. Files dropped on the Files tree go into the folder under
+the pointer: uploaded from another computer and from a browser, copied by the daemon in the desktop app on its own
+computer, which alone may ask for that (built; the real drag from Finder is not tried yet). There the app offers Reveal
+instead of download and upload; elsewhere and in browsers it offers both (a window of the app saves a download through
+the system's dialog). Guests have no transfers. The rules are section 8 of `docs/design/020-files/design.md`, from the
 rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a

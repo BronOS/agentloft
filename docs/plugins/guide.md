@@ -160,8 +160,26 @@ await ctx.transfers.offer('src')
 
   One press is one upload, and a press that opens an `<input type="file">` counts until the files are picked; without
   one agentloft asks the person first. A folder comes with `webkitdirectory` on the input, or as `{ file, path }` with
-  the path each file gets under `folder`. A `.git` folder never goes up. Dropping files onto the Files tree is not built
-  yet: it waits for the owner's test of a real drag.
+  the path each file gets under `folder`. A `.git` folder never goes up.
+- **`view.takeDrops({ over, left, dropped })`** lets the person drop files and folders from outside onto your page, with
+  the same right and limits. The drop itself goes to agentloft; your page only says where: `over(x, y)` gives the folder
+  at that point (`''` for the project's own, `null` for none) and shows it, `left()` takes that away again, and
+  `dropped(paths, folder)` hears what came. In a browser and on another computer the files are uploaded; in the desktop
+  app on the daemon's own computer the daemon copies them from where they are. Your page never learns where that is.
+
+  ```ts
+  view.takeDrops({
+    over(x, y) {
+      const row = document.elementFromPoint(x, y)?.closest('[data-folder]')
+      mark(row)
+      return row ? row.dataset.folder : null
+    },
+    left: () => mark(null),
+    dropped: (paths, folder) => show(folder),
+  })
+  ```
+
+  The bundled Files tree takes drops this way. That is built, but a real drag from Finder is not tried yet.
 - **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
   you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take

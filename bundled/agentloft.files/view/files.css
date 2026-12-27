@@ -28,6 +28,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .ti:is(:hover, :focus, :focus-within, [aria-selected='true']) .mo { opacity: 1; }
 @media (hover: none) { .ti .mo { opacity: 1; } }
 .ti input { flex: 1; height: 22px; padding: 0 5px; }
+/* Where files that are dragged here would go: the folder's row, or the whole tree. */
+.tree.drop, .ti.drop { background: var(--al-accent-soft); box-shadow: inset 0 0 0 1.5px var(--al-accent); }
 .ti.more, .ti.note { color: var(--al-fg-muted); font-size: var(--al-text-s); }
 .ti.more { color: var(--al-accent); }
 
@@ -37,4 +39,5 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .say span:not(:empty) { max-width: 100%; padding: 8px 12px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 6px 18px var(--al-shadow); overflow-wrap: anywhere; }
 @media (forced-colors: active) {
   .ti[aria-selected='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .tree.drop, .ti.drop { outline: 2px solid Highlight; outline-offset: -2px; }
 }

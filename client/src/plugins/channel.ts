@@ -43,6 +43,8 @@ export interface Init extends Omit<HostSize, 'kind'> {
   reveal?: string
   /** The page may ask for an upload here. */
   upload?: true
+  /** Files that are dropped on the page go into the project here. */
+  drop?: true
 }
 
 /** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */
@@ -62,6 +64,10 @@ export type ToPage =
   | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[] }
   /** How far an upload is, in bytes. */
   | { t: 'progress'; id: number; sent: number; total: number }
+  /** Which folder is at this point of the page, for files held over it; without one they are gone. Answered `place`. */
+  | { t: 'drag'; n?: number; x?: number; y?: number }
+  /** What was dropped is in the project. */
+  | { t: 'dropped'; paths: string[]; folder: string }
   /** Its file was opened at another line. */
   | { t: 'file'; line: number }
   /** The page's file, as it asked for it. */
@@ -104,6 +110,9 @@ export type FromPage =
   | { t: 'acted' }
   /** That dialog opens, for the last press. */
   | { t: 'picks' }
+  /** Files from outside are held over the page, which takes them: the window puts its cover there. */
+  | { t: 'drag' }
+  | { t: 'place'; n: number; folder: string | null }
   /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere.
    * `upload`: more files than any upload takes, which the person hears from the window. */
   | { t: 'refused'; id: number; error: PageError; upload?: true }
@@ -171,6 +180,10 @@ export function readPage(x: unknown): FromPage | null {
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
     case 'here':
       return typeof x.here === 'boolean' ? { t: 'here', here: x.here } : null
+    case 'drag':
+      return { t: 'drag' }
+    case 'place':
+      return wireId(x.n) && (x.folder === null || (typeof x.folder === 'string' && x.folder.length <= MAX_PATH)) ? { t: 'place', n: x.n, folder: x.folder } : null
     case 'cancel':
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
     case 'read':

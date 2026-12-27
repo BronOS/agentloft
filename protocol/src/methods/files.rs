@@ -850,6 +850,76 @@ impl Method for FilesEndUpload {
     }
 }
 
+// ---- copies ------------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesCopyParams {
+    pub project: ProjectId,
+    /// The folder they go into, relative to the project; empty for the project's own.
+    pub folder: String,
+    /// Where the dropped files and folders are, whole: the app's own answer for each, never a page's.
+    pub paths: Vec<String>,
+    /// The view they were dropped on: its plugin needs the right to write in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<PlacementId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyBegun {
+    /// Its number, as an upload's.
+    pub upload: u32,
+    /// Its files, each with the folders it comes in; the numbers below and later are their places here, from 0.
+    pub files: Vec<String>,
+    /// Their sizes, in bytes.
+    pub sizes: Vec<f64>,
+    pub taken: Vec<TakenName>,
+    pub refused: Vec<RefusedFile>,
+    /// What it is without: links, pipes and devices in the folders, and what cannot be read there.
+    pub left_out: u32,
+}
+
+pub struct FilesCopy;
+
+impl Method for FilesCopy {
+    const NAME: &'static str = "files.copy";
+    const DOC: &'static str = "Begin a copy of files and folders of this computer that the person dropped on the project in the \
+                               desktop app here, whose window alone may ask: looks at them and at the names, and writes \
+                               nothing. Up to 2,000 files, 2 GB each; links and .git are left out. Then `files.startCopy`, \
+                               and at the end `files.endUpload`.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesCopyParams;
+    type Result = CopyBegun;
+    fn target(params: &FilesCopyParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesStartCopyParams {
+    /// The one `files.copy` began, by this connection.
+    pub upload: u32,
+    /// The files the person skips.
+    pub skip: Vec<u32>,
+    /// Those that take the place of the file of their name. Any other whose name is taken gets another one.
+    pub replace: Vec<u32>,
+}
+
+pub struct FilesStartCopy;
+
+impl Method for FilesStartCopy {
+    const NAME: &'static str = "files.startCopy";
+    const DOC: &'static str = "Copy the files of a copy of this connection. How it goes comes as `files.copy.progress`; \
+                               `files.endUpload` ends it, also in the middle, and says what is in its place.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesStartCopyParams;
+    type Result = Empty;
+    fn target(_: &FilesStartCopyParams) -> Target {
+        Target::None
+    }
+}
+
 // ---- events ------------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -939,6 +1009,35 @@ pub struct DownloadData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct CopyData {
+    pub upload: u32,
+    /// Bytes copied so far, and of all of them.
+    pub sent: f64,
+    pub total: f64,
+    /// It is over, and `failed` and `error` say how.
+    pub done: bool,
+    /// The files that were not copied, with why.
+    pub failed: Vec<RefusedFile>,
+    /// What ended all of it before its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// To the one connection that began the copy.
+pub struct CopyProgress;
+
+impl Event for CopyProgress {
+    const TOPIC: &'static str = "files.copy.progress";
+    const DOC: &'static str = "How a copy of this connection goes: twice a second, and how it ended.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Data = CopyData;
+    fn target(_: &CopyData) -> Target {
+        Target::None
+    }
 }
 
 /// To the one connection that asked for the download.

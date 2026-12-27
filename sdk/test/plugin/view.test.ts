@@ -581,6 +581,31 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('files held over the page are the window’s: the page says which folder is at each point, and hears where they are', async () => {
+    const h = harness()
+    h.givePort()
+    h.send({ ...INIT, drop: true })
+    await h.view.ready
+    assert.equal(h.drag(), false, 'nobody takes them')
+    const heard: unknown[] = []
+    const r = h.view.takeDrops({ over: (x, y) => (heard.push([x, y]), y > 9 ? null : 'docs'), left: () => heard.push('left'), dropped: (...of) => heard.push(of) })
+    assert.equal(h.drag(), true)
+    assert.deepEqual(await h.next(), { t: 'drag' })
+    h.send({ t: 'drag', n: 1, x: 3, y: 4 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 1, folder: 'docs' })
+    h.send({ t: 'drag', n: 2, x: 3, y: 10 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 2, folder: null })
+    h.send({ t: 'drag' })
+    h.send({ t: 'dropped', folder: 'docs', paths: ['docs/a.md'] })
+    await settle()
+    assert.deepEqual(heard, [[3, 4], [3, 10], 'left', [['docs/a.md'], 'docs']])
+    r.dispose()
+    assert.equal(h.drag(), false)
+    h.send({ t: 'drag', n: 3, x: 1, y: 1 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 3, folder: null })
+    h.close()
+  })
+
   it('a press is told only where the page can upload', async () => {
     const h = harness()
     await ready(h)

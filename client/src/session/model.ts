@@ -164,6 +164,7 @@ export function apply(m: Model, c: Change): Model {
     case 'files.changed':
     // How a download goes is for whoever started it.
     case 'files.download.progress':
+    case 'files.copy.progress':
     // The agents list, a send's outcome and the network settings are read where they are shown, not kept in the model.
     case 'agents.changed':
     case 'agents.outcome':

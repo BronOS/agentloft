@@ -43,6 +43,9 @@ use crate::plugins::ports::Fence;
 use crate::ports::{SaveTemp, SaveTemps};
 use crate::router::ConnectionId;
 
+#[path = "copy.rs"]
+mod copy;
+
 /// The most bytes of one file.
 pub const FILE_BYTES: u64 = 2 << 30;
 /// What an upload leaves free on the disk.
@@ -178,7 +181,7 @@ struct Temp {
 
 impl Temp {
     /// Beside the file's place, recorded before it is made.
-    fn make(temps: &dyn SaveTemps, root: &Root, dir: Opened, private: bool) -> Result<Temp, Why> {
+    fn make(temps: &dyn SaveTemps, root: &Root, dir: Opened, mode: u32) -> Result<Temp, Why> {
         let folder: Option<Vec<&str>> = dir.real.names().iter().map(|n| n.to_str()).collect();
         let name = temp_name();
         let folder = folder.ok_or(Refusal::BadPath)?.join("/");
@@ -186,7 +189,7 @@ impl Temp {
         let record = temps.add_temp(&record).map_err(|_| Why::Failed("it could not be written".into()))?;
         let name = OsString::from(name);
         let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        match openat(dir.fd.as_fd(), &name, flags, if private { 0o600 } else { 0o666 }) {
+        match openat(dir.fd.as_fd(), &name, flags, mode as libc::mode_t) {
             Ok(fd) => Ok(Temp { record, dir, name, file: File::from(fd), received: 0 }),
             Err(e) => {
                 temps.temp_done(record);
@@ -224,6 +227,8 @@ enum State {
 struct Item {
     /// Its folders and its own name, cleaned. Empty: it does not go up.
     names: Vec<String>,
+    /// Of a copy: where the daemon reads it.
+    from: Option<copy::Source>,
     size: u64,
     /// The file that had its name when the upload began.
     seen: Option<Seen>,
@@ -245,6 +250,9 @@ struct Upload {
     id: u32,
     connection: ConnectionId,
     into: Into,
+    /// A copy: its files come from this computer's disk, and none from a window.
+    copies: bool,
+    started: AtomicBool,
     items: Vec<Item>,
     /// The names its folders have on the disk, by their paths as they were asked for.
     folders: Mutex<HashMap<String, String>>,
@@ -308,7 +316,24 @@ impl Uploads {
 
     /// Looks at what is to come, and takes it on. Blocking, on the daemon's runtime.
     pub fn begin(&self, connection: ConnectionId, into: Into, files: &[UploadFile]) -> Result<UploadBegun, WireError> {
+        self.take_on(connection, into, files, None)
+    }
+
+    /// `sources`: of a copy, where each file is read, or why it is not.
+    fn take_on(
+        &self,
+        connection: ConnectionId,
+        into: Into,
+        files: &[UploadFile],
+        sources: Option<Vec<Result<copy::Source, String>>>,
+    ) -> Result<UploadBegun, WireError> {
         let inner = &self.0;
+        let copies = sources.is_some();
+        let mut sources = sources.into_iter().flatten();
+        let said = |why: &str| match copies {
+            true => why.replace("uploads", "is copied").replace("uploaded", "copied"),
+            false => why.to_string(),
+        };
         if files.is_empty() {
             return Err(WireError::new(ErrorCode::BadParams, "no files"));
         }
@@ -328,11 +353,15 @@ impl Uploads {
                     Ok(_) if size > FILE_BYTES => Err("a file uploads up to 2 GB"),
                     names => names,
                 };
+                let (from, names) = match sources.next() {
+                    Some(Err(why)) => (None, Err(why)),
+                    from => (from.and_then(Result::ok), names.map_err(said)),
+                };
                 let names = names.unwrap_or_else(|why| {
-                    refused.push(RefusedFile { file: n, why: why.into() });
+                    refused.push(RefusedFile { file: n, why });
                     Vec::new()
                 });
-                Item { names, size, seen: None, replace: AtomicBool::new(false), state: Mutex::new(State::New) }
+                Item { names, from, size, seen: None, replace: AtomicBool::new(false), state: Mutex::new(State::New) }
             })
             .collect();
         let all: u64 = items.iter().filter(|i| !i.names.is_empty()).map(|i| i.size).sum();
@@ -353,6 +382,8 @@ impl Uploads {
                 id,
                 connection,
                 into,
+                copies,
+                started: AtomicBool::new(false),
                 items,
                 folders: Mutex::default(),
                 made: Mutex::default(),
@@ -381,7 +412,7 @@ impl Uploads {
         replace: bool,
     ) -> Result<String, WireError> {
         let upload = self.mine(connection, id).filter(|u| u.goes_on()).ok_or_else(|| Why::Ended.wire())?;
-        let item = upload.items.get(file as usize).filter(|i| !i.names.is_empty());
+        let item = upload.items.get(file as usize).filter(|i| !i.names.is_empty() && !upload.copies);
         let item = item.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such file in this upload"))?;
         item.replace.store(replace, Ordering::Relaxed);
         lock_of(&upload.clock).touched = Some(Instant::now());
@@ -420,7 +451,7 @@ impl Uploads {
         let upload = self.mine(held.connection, id).ok_or(Why::Ended)?;
         let item = upload.items.get(file as usize).ok_or(Why::Ended)?;
         let _coming = Coming::new(&upload);
-        let done = self.0.take_in(&upload, item, held, at, bytes, step);
+        let done = self.0.take_in(&upload, item, &held.outbox, at, bytes, step);
         if upload.into.is_drop() && upload.all_there() {
             lock_of(&upload.clock).held = true;
         }
@@ -627,13 +658,13 @@ impl Inner {
         &self,
         upload: &Upload,
         item: &Item,
-        held: &Held<(u32, u32)>,
+        outbox: &Outbox,
         at: u64,
         bytes: &[u8],
         step: &mut dyn FnMut(Step),
     ) -> Result<UploadPiece, Why> {
         let mut state = lock_of(&item.state);
-        if !upload.goes_on() || held.outbox.is_closed() {
+        if !upload.goes_on() || outbox.is_closed() {
             return Err(Why::Ended);
         }
         let received = match &*state {
@@ -659,7 +690,12 @@ impl Inner {
                 if !in_place(&root, &dir) {
                     return Err(Why::Moved);
                 }
-                Temp::make(&*self.temps, &root, dir, upload.into.is_drop())?
+                let mode = match &item.from {
+                    Some(from) => from.mode(),
+                    None if upload.into.is_drop() => 0o600,
+                    None => 0o666,
+                };
+                Temp::make(&*self.temps, &root, dir, mode)?
             }
         };
         step(Step::Made);
@@ -702,7 +738,13 @@ impl Inner {
         if temp.received < item.size {
             return Ok(State::Coming(temp));
         }
-        if let Err(e) = temp.file.sync_all() {
+        let replaces = item.seen.is_some() && item.replace.load(Ordering::Relaxed);
+        let whole = match &item.from {
+            Some(from) if !replaces => from.finish(&temp.file).and_then(|()| copy::settle(&temp.file)),
+            Some(from) => from.finish(&temp.file).and_then(|()| temp.file.sync_all()),
+            None => temp.file.sync_all(),
+        };
+        if let Err(e) = whole {
             return Err((e.into(), Some(temp)));
         }
         step(Step::Filled);
@@ -754,7 +796,9 @@ impl Inner {
             }
             return Err(Why::Moved);
         }
-        if let Ok(dir) = to.try_clone_to_owned() {
+        if (item.from.is_none() || replaced)
+            && let Ok(dir) = to.try_clone_to_owned()
+        {
             // So a power cut does not take back what was said to be there.
             let _ = File::from(dir).sync_all();
         }

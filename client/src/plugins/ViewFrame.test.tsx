@@ -72,6 +72,9 @@ async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
 
 // happy-dom loads no frame pages and prints a DOMException for each; nothing here needs a page.
 
+const cover = () => document.querySelector('.dropcover')
+const settled = () => act(() => new Promise((r) => setTimeout(r, 50)))
+
 describe('a view frame', () => {
   it('a_view_frame_has_exactly_allow_scripts', async () => {
     const v = await mount()
@@ -332,6 +335,66 @@ describe('a view frame', () => {
       w.unmount()
     }
     expect(asked).toHaveLength(2)
+  })
+
+  it('files held over the page are the window’s: it asks the page only which folder, and takes the drop itself', async () => {
+    const onDrop = vi.fn<NonNullable<ViewFrameProps['onDrop']>>(async () => ['docs/a.md', null])
+    const v = await mount({ onDrop }, attached())
+    const port = await handshake(v.iframe()!)
+    port.start()
+    const heard: { t: string; n?: number }[] = []
+    let folder: string | null = 'docs'
+    const say = (m: object) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      port.postMessage(m)
+    }
+    port.addEventListener('message', (e: MessageEvent) => {
+      heard.push(e.data)
+      if (e.data.t === 'drag' && e.data.n !== undefined) say({ t: 'place', n: e.data.n, folder })
+    })
+    const covered = async () => {
+      say({ t: 'drag' })
+      await settled()
+      expect(cover()).not.toBeNull()
+    }
+    const file = new File(['x'], 'a.md')
+    const dataTransfer = { types: ['Files'], dropEffect: '', items: [{ kind: 'string' }, { kind: 'file', getAsFile: () => file, webkitGetAsEntry: () => null }] }
+    const fire = async (type: 'dragOver' | 'drop' | 'dragLeave') => act(async () => void fireEvent[type](cover()!, { dataTransfer }))
+
+    await covered()
+    await fire('dragOver')
+    await fire('drop')
+    expect(cover(), 'the page is free again at once').toBeNull()
+    await settled()
+    expect(heard.at(-1)).toEqual({ t: 'dropped', paths: ['docs/a.md'], folder: 'docs' })
+    expect(onDrop.mock.calls.map(([to, tops]) => [to, tops])).toEqual([['docs', [{ file, entry: null }]]])
+    expect(heard.filter((m) => m.t === 'drag').at(-1), 'and hears that they are gone').toEqual({ t: 'drag' })
+
+    // Where the page takes nothing, nothing goes anywhere.
+    folder = null
+    await covered()
+    await fire('drop')
+    await covered()
+    await fire('dragLeave')
+    expect(cover()).toBeNull()
+    await covered()
+    await act(async () => void fireEvent.keyDown(document.body, { key: 'Escape' }))
+    expect(cover()).toBeNull()
+    expect(onDrop).toHaveBeenCalledTimes(1)
+    port.close()
+    v.unmount()
+
+    // A guest's window, and one that says nothing of drops, has no cover.
+    for (const props of [{ guest: true, onDrop }, {}]) {
+      const w = await mount(props, attached())
+      const p = await handshake(w.iframe()!)
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage({ t: 'drag' })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      expect(cover()).toBeNull()
+      p.close()
+      w.unmount()
+    }
   })
 
   it('files the person chose that no upload takes are told to them, not only to the page', async () => {

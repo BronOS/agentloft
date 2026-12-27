@@ -258,8 +258,24 @@ section 5, so there is one way for file bytes.
   nothing. Names are checked; `.git` is refused.
 - The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
   tells the page how far it is. It needs the plugin's right to write in the project.
+- **A drop on the tree** goes into the folder under the pointer: a file's row means the folder it is in, the empty space
+  the project's own. The row that takes it is marked, a closed folder opens after 0.7 s, and Esc or leaving takes the
+  mark away. Files dropped anywhere else in the page or the window go nowhere.
+- **The window takes the drop, not the page.** A page says with `view.takeDrops({ over, left, dropped })` that it takes
+  some. When files are held over it, the window lays a clear cover over its frame, asks the page which folder is at the
+  point under the pointer, and gets the drop itself. So what goes into the project is what the person let go of, never
+  what a page says; and a folder can be read, which Chromium does not allow a page in a sandboxed frame.
 - **When:** elsewhere, and in any web browser. In the desktop app on the daemon's own computer a drop is a copy, and
   Reveal in Finder (Show in file manager) is there instead.
+- **A copy** is an upload whose bytes the daemon reads itself, from where the dropped files are: `files.copy` looks at
+  them and asks about taken names, `files.startCopy` copies. The names, the limits, the temporary files, a cancel and
+  what is left after a crash are an upload's. Links are not followed: they are left out, and the person is told how
+  many. A file that changes while it is copied is not put in its place. It keeps its permissions and, on a Mac, its tags
+  and the mark that it came from the internet. Folders with no file in them are not made.
+- **What a copy may read** is what was dropped, wherever that is, but for agentloft's own data. The path never comes
+  from a page: the window has the `File` of the drop itself, and the app's preload asks the system where that file is. A
+  `File` that a script made is on no disk and has no path. The daemon takes `files.copy` only from a window of the
+  desktop app on its own computer: from no browser, no window elsewhere, no agent, no plugin and no guest.
 
 **A drop on a terminal** types the paths, quoted, without Enter. In the desktop app here: the file's own path, at once.
 Elsewhere the files go up first, to a private folder of the daemon's in the system's temporary folder, kept seven days:
@@ -279,6 +295,7 @@ Otherwise a button "Paste the path" waits. The daemon checks and types in one st
 - The grant matrix and `every_widening_method_needs_an_approval_from_a_window` take the new methods in. No token in any
   log (`no_secret_anywhere`).
 - An update never takes a type, end to end; a test plugin in `plugins/` declares openers, with and without `write`.
+- A copy: links, `.git`, a taken name, a file that changed, a cancel, a crash, and who may ask.
 - Transfers: v1's refusals; a cut connection at each step leaves no file and no temporary one.
 - End to end in Chromium and WebKit: the mock-up's walk as a goal (31), and a second one (32) with a daemon elsewhere.
 - On the Mac by hand: a drag from Finder to the tree and to a terminal, the system's app, Reveal, the Trash, saving a

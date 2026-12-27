@@ -4,7 +4,7 @@
 import { view } from '/sdk/1/view.js'
 import { icon } from './icons.js'
 import { closeMenu, menuOpen, openMenu } from './menu.js'
-import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, Tree, typed, under, uploaded } from './model.js'
+import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, takes, Tree, typed, under, uploaded } from './model.js'
 
 const at = (id) => document.getElementById(id)
 const box = at('tree')
@@ -164,7 +164,7 @@ const set = (el, name, value) => (value === undefined || value === null ? el.rem
 /** Makes the element say what the row is. What it holds is made anew only when that changed. */
 function fill(el, r) {
   const isNew = fresh.has(r.path)
-  set(el, 'class', `ti${r.ignored ? ' ignored' : ''}${isNew ? ' new' : ''}${r.type === 'more' || r.type === 'note' ? ` ${r.type}` : ''}`)
+  set(el, 'class', `ti${r.ignored ? ' ignored' : ''}${isNew ? ' new' : ''}${r.type === 'more' || r.type === 'note' ? ` ${r.type}` : ''}${r.type === 'folder' && r.path === over ? ' drop' : ''}`)
   set(el, 'role', 'treeitem')
   set(el, 'aria-level', r.level + 1)
   set(el, 'aria-setsize', r.set)
@@ -669,22 +669,71 @@ function choose(dir, asFolder) {
 
 pick.addEventListener('change', () => {
   const dir = into
-  // agentloft asks about taken names, shows how far it is, and says how it ended, also when nothing came of it.
-  view.upload([...pick.files], { folder: dir }).then(({ paths }) => {
-    const row = uploaded(paths, dir)
-    if (row === null) return
-    tree.reach(dir)
-    if (!tree.edit && !results) coming = row
-    follow()
-    change()
-  }, () => {})
+  // agentloft asks about taken names, shows how far it is, and says how it ended and where the files are, also when nothing
+  // came of it.
+  view.upload([...pick.files], { folder: dir }).then(({ paths }) => shown(paths, dir), () => {})
 })
+
+/** Shows and chooses what came into the folder. */
+function shown(paths, dir) {
+  const row = uploaded(paths, dir)
+  if (row === null) return
+  tree.reach(dir)
+  if (!tree.edit && !results) coming = row
+  follow()
+  change()
+}
 
 const up = at('upload')
 up.append(icon('upload'))
 up.addEventListener('click', () => {
   const b = up.getBoundingClientRect()
   openMenu({ x: b.right, y: b.bottom + 4, label: 'Upload', items: uploads(dirNow()), back: () => up.focus() })
+})
+
+// ── Files dragged here from outside ──
+
+/** The folder that would take them; null while none are over the tree. */
+let over = null
+/** Opens the closed folder they are held over. */
+let spring = 0
+/** How long they are held over a closed folder until it opens. */
+const SPRING_MS = 700
+/** This close to an end of the tree it scrolls under them. */
+const EDGE = 20
+
+function mark(dir) {
+  if (dir !== over) {
+    over = dir
+    clearTimeout(spring)
+    if (dir && !results && tree.isFolder(dir) && !tree.open.has(dir)) {
+      spring = setTimeout(() => {
+        tree.toggle(dir, true)
+        change()
+        follow()
+      }, SPRING_MS)
+    }
+    draw()
+    // Its row may be out of sight, and what a filter found has no folders.
+    if (dir && !drawn.has(dir)) say(`To ${dir}/`)
+  }
+  // The rows are drawn anew while files are held still, as when the tree scrolls.
+  box.classList.toggle('drop', dir !== null && !(dir && drawn.has(dir)))
+}
+
+view.takeDrops({
+  over(x, y) {
+    const el = since === null ? null : document.elementFromPoint(x, y)
+    if (!el?.closest('#tree, #nothing')) return mark(null), null
+    const { top, bottom } = box.getBoundingClientRect()
+    if (y < top + EDGE) box.scrollTop -= ROW / 2
+    else if (y > bottom - EDGE) box.scrollTop += ROW / 2
+    const dir = takes(rowAt(el))
+    mark(dir)
+    return dir
+  },
+  left: () => mark(null),
+  dropped: shown,
 })
 
 function copy(path) {

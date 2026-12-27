@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fresh, ordered, packed, pieces } from '../backend/rows.js'
-import { cleaned, EDIT, found, inSight, instead, kept, marked, parts, Tree, typed, uploaded } from '../view/model.js'
+import { cleaned, EDIT, found, inSight, instead, kept, marked, parts, takes, Tree, typed, uploaded } from '../view/model.js'
 
 const quick = { timeout: 5000 }
 const file = (name) => [name, 0, 0]
@@ -22,6 +22,16 @@ test('folders come first, then names as a person reads them; git’s folder and 
   const all = ordered([...names, { name: 'z', kind: 'dir' }, { name: '.git', kind: 'dir' }])
   assert.deepEqual(all.map((e) => e.name), ['z', '.github', 'A', 'b2', 'b10'])
   assert.deepEqual(packed([{ name: 'x', kind: 'dir', ignored: true }]), [['x', 1, 1]])
+})
+
+test('what is dropped goes into the folder of the row under it, and beside the rows into the project’s own', quick, () => {
+  const t = sample()
+  t.edit = { kind: 'new', dir: 'src', folder: false }
+  assert.deepEqual(t.rows().map((r) => [r.type, takes(r)]), [['folder', 'docs'], ['folder', 'src'], ['edit', 'src'], ['file', 'src'], ['file', '']])
+  t.put('src', [file('main.ts')], 3)
+  assert.equal(takes(t.rows().find((r) => r.type === 'more')), 'src')
+  assert.equal(takes(undefined), '')
+  assert.deepEqual(found([['docs/a.md', 0]], true).map(takes), ['docs', ''])
 })
 
 test('new names are told, but not when a whole branch came', quick, () => {

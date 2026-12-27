@@ -1074,7 +1074,8 @@ owner_only!(
     ActionChanged,
     AgentsChanged,
     AgentsOutcome,
-    agentloft_protocol::DownloadProgress
+    agentloft_protocol::DownloadProgress,
+    agentloft_protocol::CopyProgress
 );
 
 /// A view as a guest sees it: no opener, and no typed overlay's data (it can name a path on the owner's machine), and no
