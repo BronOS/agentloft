@@ -49,9 +49,9 @@ are `docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`. Step 3.7, files, is
 to 0060, `docs/design/020-files/`): opening a file is core's, a file is a kind of pane, plugins declare openers, core
 saves and shows conflicts, `editor.js` is in the SDK; the editor and the tree of files are bundled and on from the
 start; paths in terminals open, a skill tells agents about `aloft file open`, and files download, upload, and drop on
-the tree and on a terminal (a real drag from Finder is not tried yet). The owner tried the editor and the tree in a
-browser on 2026-12-26 and liked both; not tried by them: paths in terminals, downloads, uploads, drops and the desktop
-app. Nothing is merged or released; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Open items
+the tree and on a terminal. The owner tried the editor and the tree on 2026-12-26, and drops, the Trash, Reveal and
+downloads on 2026-12-27, in Safari and in the desktop app: all work; not tried by them: clicking paths in terminals and
+drops on the real agents. Nothing is merged or released; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Open items
 are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and no
 plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
