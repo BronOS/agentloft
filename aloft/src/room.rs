@@ -81,6 +81,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                 break;
             }
             "--file" if file.is_none() => file = Some(PathBuf::from(it.next().ok_or("--file needs a file")?)),
+            // A code may start with two dashes itself: one in some 4,000 does.
+            code if words == ["join"] => words.push(code.to_string()),
             option if option.starts_with("--") => return Err(format!("unknown option {option}\n{USAGE}")),
             _ => {
                 words.push(arg.clone());
@@ -268,6 +270,7 @@ mod tests {
             (&[][..], What::Status),
             (&["status"], What::Status),
             (&["join", "x"], What::Join("x".into())),
+            (&["join", "--x_9"], What::Join("--x_9".into())),
             (&["send", "lead", "all", "--json", "done"], send(words("all --json done"))),
             (&["send", "lead", "-"], send(Text::Stdin)),
             (&["send", "lead", "--file", "a.md"], send(file())),
