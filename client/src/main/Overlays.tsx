@@ -359,7 +359,9 @@ export function Overlays(): ReactNode {
     state.call = (method, params) => session.call(method, params)
     state.model = () => session.view.model
     state.connection = () => session.client?.connection ?? -1
-    state.shown = shownTab?.terminal ?? null
+    // With no terminal in the tab row the address falls back to any of the project's, which may be an overlay's own.
+    const over = layout.overlays.some((o) => 'terminal' in o && o.terminal === shownTab?.terminal)
+    state.shown = over ? null : (shownTab?.terminal ?? null)
   })
 
   // Another project: its own stack, hidden until a person shows it (its overlays are in the mark).
