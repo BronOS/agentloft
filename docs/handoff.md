@@ -5,8 +5,9 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 ## Next: the owner tries the rest of Step 3.7, files
 
 Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md`.
-Nothing is merged or released. The owner tried the editor and the tree in a browser on 2026-12-26 and liked both. They
-have not tried paths in terminals, downloads, uploads, drops, or the desktop app.
+Nothing is merged or released. The owner tried the editor and the tree in a browser on 2026-12-26 and liked both. On
+2026-12-27 they tried drops, the Trash, Reveal and a download in Safari and the desktop app: all worked, after one fix for
+Safari. Not tried by them: clicking paths in terminals, and a drop on the real agents.
 
 1. Before that: CI on Linux (it needs a push of the branch, which is the owner's word). Every suite passed on the Mac at
    `0c0a29da`, but for three desktop tests that need an unlocked screen. The report's "Not verified yet" lists what only
@@ -14,8 +15,8 @@ have not tried paths in terminals, downloads, uploads, drops, or the desktop app
    command (today: yes), and whether the tree starts narrower, so that an agent's page has room beside the terminal.
 2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
    on their word.
-3. Dropping files onto the Files tree is built, in a commit of its own; the real drag from Finder is not tried yet. The
-   steps are in the report's "Not verified yet".
+3. Dropping files onto the Files tree is built, and the owner's real drag from Finder works, in Safari and in the app. The
+   steps not tried yet are in the report's "Not verified yet".
 4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it
    works.
 

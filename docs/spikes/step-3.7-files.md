@@ -186,6 +186,13 @@ locked, and they fail on `main` then too. They are to be run once more with the 
 WebKit runs one at a time and without pictures in its traces: on a Mac both leave surfaces behind in WindowServer, which
 ended the owner's login session on 2026-12-27 (`client/playwright.config.ts`).
 
+## Tried by the owner
+
+On 2026-12-27, on the Mac, each once, and all worked: a drag from Finder onto the tree in Safari (after the fix below) and
+in the desktop app; a file dropped on a shell, whose path came without Enter; Reveal in Finder; Move to Trash and Put
+Back of a file; a download with its save dialog. The items below stay open for what this did not cover: folders, links and
+other disks in the Trash, the other steps of the drag, the real agents, and another computer's daemon.
+
 ## Not verified yet
 
 Only a person, or another system, can check these.
