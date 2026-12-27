@@ -28,6 +28,11 @@ export class Acts {
     this.#nav = nav
   }
 
+  /** When the person was last seen to act in a page, by `performance.now()`. */
+  get at(): number {
+    return this.#at
+  }
+
   /** The act a page's message belongs to. `active`: the person acted in that page, by the browser's word. `last`: nothing
    * that comes of the message asks the browser for the act, so its word is used up here: then two acts that come faster
    * than the daemon answers are two. */

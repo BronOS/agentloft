@@ -124,7 +124,7 @@ async fn a_folder_comes_as_a_zip_without_git_and_links() {
 async fn what_cannot_be_read_is_left_out_and_counted() {
     let r = rig();
     let mut me = r.owner();
-    for name in ["src/a", "src/no", "src/shut/b"] {
+    for name in ["src/a", "src/no", "src/shut/b", "src/listed/c", "src/unseen"] {
         r.write(name, b"x");
     }
     let src = r.base.join("project/src");
@@ -133,9 +133,24 @@ async fn what_cannot_be_read_is_left_out_and_counted() {
     };
     set("no", 0);
     set("shut", 0);
+    // Its names can be read, and nothing of what they name.
+    set("listed", 0o400);
+    // Only a Mac's access list hides from its owner what a file is.
+    let mut left_out = 3;
+    if cfg!(target_os = "macos") {
+        let done = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone deny readattr"])
+            .arg(src.join("unseen"))
+            .status();
+        assert!(done.unwrap().success());
+        left_out += 1;
+    } else {
+        std::fs::remove_file(src.join("unseen")).unwrap();
+    }
     let bytes = r.whole(&me, "src").await.unwrap();
     set("shut", 0o700);
-    assert_eq!(end_of(&mut me).await["leftOut"], 2);
+    set("listed", 0o700);
+    assert_eq!(end_of(&mut me).await["leftOut"], left_out);
     let names: Vec<String> = tree(&unpacked(&bytes).path().join("out")).into_keys().collect();
     assert_eq!(names, ["src", "src/a"]);
 }
@@ -384,19 +399,66 @@ fn a_name_holds_nothing_that_deceives() {
     use std::os::unix::ffi::OsStrExt as _;
     let of = |bytes: &[u8]| said(OsStr::from_bytes(bytes));
     assert_eq!(of("Отчёт 日本語 ✅.md".as_bytes()), "Отчёт 日本語 ✅.md");
-    assert_eq!(of("a\r\nSet-Cookie: x".as_bytes()), "a__Set-Cookie: x");
+    assert_eq!(of("a\r\nSet-Cookie: x".as_bytes()), "a__Set-Cookie_ x");
     assert_eq!(of("report\u{202E}fdp.exe".as_bytes()), "report_fdp.exe");
     assert_eq!(of(b"..\\..\\x"), ".._.._x");
     assert_eq!(of(b"a\xff\xfe.txt"), "a\u{FFFD}\u{FFFD}.txt");
+    // A drive on Windows, and what it drops from a name's end.
+    assert_eq!(of(b"C:"), "C_");
+    assert_eq!(of(b"notes 12:30.md"), "notes 12_30.md");
+    assert_eq!([of(b"a."), of(b"a "), of(b"..."), of(b".a b.c")], ["a_", "a_", ".._", ".a b.c"]);
 }
 
 #[test]
 fn no_two_names_of_a_folder_are_alike() {
-    let names = ["a_b", "a\tb", "a\nb", "a_b (2)", "z"].map(OsString::from);
-    let said = said_all(names.into_iter());
-    let said: Vec<(&str, &str)> = said.iter().map(|(n, s)| (n.to_str().unwrap(), s.as_str())).collect();
-    let want = [("a\tb", "a_b (3)"), ("a\nb", "a_b (4)"), ("a_b", "a_b"), ("a_b (2)", "a_b (2)"), ("z", "z")];
-    assert_eq!(said, want);
+    let all = |names: &[&str]| -> Vec<(String, String)> {
+        let said = said_all(names.iter().map(OsString::from));
+        said.into_iter().map(|(n, s)| (n.into_string().unwrap(), s)).collect()
+    };
+    let is = |names: &[&str], want: &[(&str, &str)]| {
+        let said = all(names);
+        let said: Vec<(&str, &str)> = said.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+        assert_eq!(said, want);
+    };
+    is(
+        &["a_b", "a\tb", "a\nb", "a_b (2)", "z"],
+        &[("a\tb", "a_b (3)"), ("a\nb", "a_b (4)"), ("a_b", "a_b"), ("a_b (2)", "a_b (2)"), ("z", "z")],
+    );
+    // Nor on a disk that takes two cases, or two spellings of one letter, for one name.
+    is(
+        &["readme.md", "README.md", "ReadMe (2).md", ".env", ".ENV"],
+        &[
+            (".ENV", ".ENV"),
+            (".env", ".env (2)"),
+            ("README.md", "README.md"),
+            ("ReadMe (2).md", "ReadMe (2).md"),
+            ("readme.md", "readme (3).md"),
+        ],
+    );
+    is(&["\u{e9}", "e\u{301}"], &[("e\u{301}", "e\u{301}"), ("\u{e9}", "\u{e9} (2)")]);
+    // A name that need not change keeps it.
+    is(&["A:", "a_", "a."], &[("A:", "A_ (2)"), ("a.", "a_ (3)"), ("a_", "a_")]);
+}
+
+/// As many as a folder may have, all alike once they are cleaned: in the time of one look each.
+#[test]
+fn a_folder_of_names_that_clean_to_one_takes_no_longer() {
+    let signs: Vec<char> =
+        ('\u{200B}'..='\u{200F}').chain('\u{202A}'..='\u{202E}').chain('\u{2060}'..='\u{2064}').collect();
+    let name = |mut n: usize| -> OsString {
+        let mut name = String::new();
+        for _ in 0..5 {
+            name.push(signs[n % signs.len()]);
+            n /= signs.len();
+        }
+        name.into()
+    };
+    let begun = std::time::Instant::now();
+    let said = said_all((0..FOLDER_ENTRIES).map(name));
+    assert!(begun.elapsed() < Duration::from_secs(15), "{:?}", begun.elapsed());
+    let alike: HashSet<&str> = said.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(alike.len(), FOLDER_ENTRIES);
+    assert!(alike.contains("_____") && alike.contains(format!("_____ ({FOLDER_ENTRIES})").as_str()));
 }
 
 /// Names from the disk itself, unpacked again: each stays in its folder.
@@ -404,7 +466,20 @@ fn no_two_names_of_a_folder_are_alike() {
 async fn hostile_names_unpack_where_they_belong() {
     let r = rig();
     let me = r.owner();
-    let odd = ["..\\up", "a\"b", "new\nline", "turn\u{202E}ed", "-rf", " lead", "col:on", "...", "a%2Fb"];
+    let odd = [
+        "..\\up",
+        "a\"b",
+        "new\nline",
+        "turn\u{202E}ed",
+        "-rf",
+        " lead",
+        "col:on",
+        "...",
+        "a%2Fb",
+        "C:/x",
+        "end.",
+        "end ",
+    ];
     for name in odd {
         r.write(&format!("odd/{name}"), name.as_bytes());
     }
@@ -414,10 +489,17 @@ async fn hostile_names_unpack_where_they_belong() {
     let beside: Vec<&str> = here.keys().map(String::as_str).filter(|n| !n.starts_with("out/odd")).collect();
     assert_eq!(beside, ["a.zip", "out"]);
     let all = tree(&out.path().join("out/odd"));
-    assert_eq!(all.len(), odd.len());
-    for (name, text) in
-        [(".._up", "..\\up"), ("new_line", "new\nline"), ("turn_ed", "turn\u{202E}ed"), ("a\"b", "a\"b")]
-    {
+    // And the folder `C:` itself.
+    assert_eq!(all.len(), odd.len() + 1);
+    for (name, text) in [
+        (".._up", "..\\up"),
+        ("new_line", "new\nline"),
+        ("turn_ed", "turn\u{202E}ed"),
+        ("a\"b", "a\"b"),
+        ("C_/x", "C:/x"),
+        ("end_", "end "),
+        ("end_ (2)", "end."),
+    ] {
         assert_eq!(all[name].as_deref(), Some(text.as_bytes()), "{name}");
     }
 }

@@ -12,7 +12,8 @@ type Over = { url?: string; from?: string; chain?: string[]; name?: string; size
 
 function world(elsewhere = true, origin: string | null = ORIGIN) {
   const session = new EventEmitter()
-  const page = new EventEmitter()
+  const told: string[] = []
+  const page = Object.assign(new EventEmitter(), { send: (channel: string, token: string) => void told.push(`${channel} ${token}`) })
   const hidden = new EventEmitter()
   const window = { isDestroyed: () => false } as BrowserWindow
   const said: string[] = []
@@ -26,7 +27,7 @@ function world(elsewhere = true, origin: string | null = ORIGIN) {
     say: (_w, message, detail) => (said.push(`${message}: ${detail}`), w.shown),
     now: () => w.now,
   })
-  const press = (on = page) => on.emit('before-mouse-event', {}, { type: 'mouseDown' })
+  const press = (on: EventEmitter = page) => on.emit('before-mouse-event', {}, { type: 'mouseDown' })
   /** One download the session is told of: the dialog's start, or null when it is refused. */
   const offer = (o: Over = {}, on: EventEmitter | null = page) => {
     const it = Object.assign(new EventEmitter(), {
@@ -51,7 +52,7 @@ function world(elsewhere = true, origin: string | null = ORIGIN) {
     return refused ? null : it
   }
   const settle = () => new Promise((done) => setImmediate(done))
-  return Object.assign(w, { page, hidden, said, press, offer, settle })
+  return Object.assign(w, { page, hidden, said, told, press, offer, settle })
 }
 
 test('a file of its own daemon, right after a press, goes to the save dialog', () => {
@@ -113,6 +114,17 @@ test('only after a press in that window, one download a press, and a window nobo
   assert.equal(w.offer({}, w.hidden), null)
   assert.equal(w.offer({}, null), null)
   assert.deepEqual(w.said, [], 'a page cannot make the app talk')
+})
+
+test('a page hears that its download was not taken for want of a press, and no other page does', () => {
+  const w = world()
+  assert.equal(w.offer(), null)
+  assert.deepEqual(w.told.splice(0), [`agentloft:downloadRefused ${TOKEN}`])
+  assert.equal(w.offer({ from: 'null' }), null)
+  assert.equal(w.offer({}, w.hidden), null)
+  w.press()
+  assert.ok(w.offer())
+  assert.deepEqual(w.told, [])
 })
 
 test('elsewhere: one at a time, and three in ten seconds, said in words', async () => {

@@ -592,12 +592,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         if (keys) focusPage(at)
       },
     }
-    const onFile: FileEffects = async (fx, by) => {
+    const onFile: FileEffects = async (fx, by, pressed) => {
       if (fx.kind === 'showFileTypes') return navigate({ page: 'settings', section: 'files' })
       const { project: at, path } = fx
       if (fx.kind === 'openFileWith') return askDialog({ kind: 'openWith', file: { project: at, path } })
       if (fx.kind === 'revealFile') return revealFile?.(at, path)
-      if (fx.kind === 'downloadFile') return (revealFile?.(at, path) ?? download?.(session, at, path))
+      if (fx.kind === 'downloadFile') return (revealFile?.(at, path) ?? download?.(session, at, path, pressed))
       const { line, place, keep } = fx
       await pluginWin.current.actions.openFile({ project: at, path, keep, by, ...(line === undefined ? {} : { line }), ...(place === undefined ? {} : { place }) })
     }

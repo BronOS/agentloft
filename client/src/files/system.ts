@@ -17,11 +17,11 @@ export const openInSystem = app?.openInSystem ? (project: string, path: string) 
 export const REVEAL = app?.platform === 'mac' ? 'Reveal in Finder' : 'Show in file manager'
 
 /** Gives the person the file, or the folder as a .zip, and shows how that goes; it says itself why when it fails. Null in
- * the app on this computer: the file is here already, and Reveal shows it. */
+ * the app on this computer: the file is here already, and Reveal shows it. `pressed`: when the person asked for it. */
 export const download = app
   ? null
-  : (session: Session, project: string, path: string): Promise<void> =>
+  : (session: Session, project: string, path: string, pressed = performance.now()): Promise<void> =>
       import('./downloads.tsx').then(
-        (m) => m.download(session, project, path),
+        (m) => m.download(session, project, path, pressed),
         () => toast('The download could not start: agentloft was updated or stopped while this page was open. Reload it.', { error: true }),
       )

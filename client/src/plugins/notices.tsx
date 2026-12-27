@@ -2,7 +2,7 @@
 // for (`client.effect`): a link or a copy right after the person's press happens at once; without one it asks, with
 // one click of the person's own ("Reviewer wants to open example.com" [Open] [Not now]). Guests get none of it.
 
-import { appWindow } from '@agentloft/sdk/bridge.ts'
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { plain, why } from '../context.ts'
@@ -83,8 +83,8 @@ export interface Reveal {
 }
 
 /** What this window does with a file for a plugin's page. It asks the daemon about it as the person, and says why when it
- * fails: the plugin does not hear. */
-export type FileEffects = (fx: FileEffect, plugin: string) => Promise<void>
+ * fails: the plugin does not hear. `pressed`: when the person acted in the page, if that is what this came of. */
+export type FileEffects = (fx: FileEffect, plugin: string, pressed?: number) => Promise<void>
 
 /** Runs a backend's effect in this client. `names`: plugin names by id. A reveal or a focus right after the person's
  * click happens at once; without one it asks first, as a link does. */
@@ -104,10 +104,12 @@ export async function runEffect(
     return
   }
   if (fx.kind !== 'focus' && fx.kind !== 'reveal') {
-    // At once, so that the person's next click is their next act; the desktop app's own doors ask for this one first.
-    if (e.click && !appWindow) acts.came()
-    if (e.click || (await notices.ask(name, fx))) await files(fx, e.plugin).catch((x: unknown) => notices.show(name, why(x), 'error'))
-    if (e.click && appWindow) acts.came()
+    const pressed = e.click ? acts.at : undefined
+    // At once, so that the person's next click is their next act. Only the doors the desktop app has for files on this
+    // computer ask the browser for this one first.
+    if (e.click && !bridge) acts.came()
+    if (e.click || (await notices.ask(name, fx))) await files(fx, e.plugin, pressed).catch((x: unknown) => notices.show(name, why(x), 'error'))
+    if (e.click && bridge) acts.came()
     return
   }
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target

@@ -410,6 +410,14 @@ export class Documents {
     if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
   }
 
+  /** The same for the file or the folder at `path`, before it is read from the disk for the person: the files whose text is
+   * not there all the same. */
+  async settled(project: ProjectId, path: string): Promise<string[]> {
+    const there = [...this.#docs.values()].filter((d) => d.project === project && (d.path === path || d.path.startsWith(`${path}/`)))
+    await Promise.all(there.map((d) => this.passing(d)))
+    return there.filter(unsaved).map((d) => d.path)
+  }
+
   /** Before the window goes: everything typed is taken over, saved where it can be, and else kept as a draft. */
   async leaving(): Promise<void> {
     await Promise.all([...this.#links.keys()].map((k) => this.#handOver(k)))
@@ -910,6 +918,7 @@ export function documentsOf(session: Session): Documents {
   const docs = new Documents(session)
   all.set(session, docs)
   held.closing = (pane) => docs.closing(pane)
+  held.settled = (project, path) => docs.settled(project, path)
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && void docs.leaving())
   addEventListener('pagehide', () => void docs.leaving())
   // The app waits for the page before a window goes. Then, there as in a browser, the person is asked only when a close

@@ -1,9 +1,23 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EffectDeps } from './effects.ts'
+import { acts } from './gesture.ts'
 import { NOTICE_MS, noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from './notices.tsx'
 
+const app = vi.hoisted(() => ({ bridge: null as object | null, appWindow: null as object | null }))
+vi.mock('@agentloft/sdk/bridge.ts', () => ({
+  get bridge() {
+    return app.bridge
+  },
+  get appWindow() {
+    return app.appWindow
+  },
+  remoteWindow: null,
+}))
+
 afterEach(() => {
+  app.bridge = app.appWindow = null
+  vi.restoreAllMocks()
   cleanup()
   vi.useRealTimers()
 })
@@ -152,6 +166,31 @@ describe('a backend’s effects in this client', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download' }))
     await act(async () => ran)
     expect(did.at(-1)).toBe('dev.x.review downloadFile src')
+  })
+
+  it('a click is used up before what it asked for is done, but for the doors of the app on this computer', async () => {
+    const order: string[] = []
+    vi.spyOn(acts, 'came').mockImplementation(() => void order.push('came'))
+    let at: number | undefined
+    const files: FileEffects = async (_fx, _by, pressed) => {
+      at = pressed
+      order.push('begins')
+      await Promise.resolve()
+      order.push('done')
+    }
+    const ran = (click = true) => runEffect({ plugin: 'dev.x.review', effect: { kind: 'downloadFile', project: 'p1', path: 'src' }, click }, NAMES, new PluginNotices(), NO_REVEAL, files)
+    acts.of(true)
+    vi.advanceTimersByTime(1500)
+    await ran()
+    expect(order.splice(0)).toEqual(['came', 'begins', 'done'])
+    expect(performance.now() - at!, 'since the click').toBe(1500)
+    // The app's window on another computer: a download there takes minutes.
+    app.appWindow = {}
+    await ran()
+    expect(order.splice(0)).toEqual(['came', 'begins', 'done'])
+    app.bridge = app.appWindow
+    await ran()
+    expect(order).toEqual(['begins', 'done', 'came'])
   })
 
   it('says why a file did not open, since the plugin does not hear', async () => {

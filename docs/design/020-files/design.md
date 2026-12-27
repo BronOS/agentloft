@@ -248,7 +248,8 @@ section 5, so there is one way for file bytes.
 
 - **A token** is made over the signed-in socket: random, for one path and one direction, dead with its connection, in no
   log. One for reading works once, within 60 s; one for an upload lives while its pieces come, 60 s apart at most.
-- **Download** streams. A folder is a `.zip`: 2 GB and 20,000 files at most, without `.git`; links are left out. In the
+- **Download** streams. A folder is a `.zip`: 2 GB and 20,000 files at most, without `.git`; links are left out. What is
+  typed there is saved first, and where it cannot be nothing is downloaded and the window says why. In the
   desktop app both kinds of session refuse every download today; each gets one exception, for such an address after a
   recent click, to the system's save dialog, with v1's limits on size, rate and names for a daemon elsewhere.
 - **Upload** goes in pieces to a temporary file beside its target and is put in place at the end, never over a file

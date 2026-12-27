@@ -33,6 +33,33 @@ async function conflict() {
   return { w, p, disk: c.disk }
 }
 
+describe('before the disk is read for a download', () => {
+  it('what is typed in the file, or in a file of the folder, is saved; what cannot be is named', async () => {
+    const w = world()
+    w.write('docs/x.md', 'x')
+    w.setFiles({ 3: pane(3, 'a.md'), 4: pane(4, 'docs/x.md') })
+    const [a, x] = [await w.page(), await w.page('docs/x.md')]
+    const settled = async (path: string) => {
+      const left = w.docs.settled('p1', path)
+      await run()
+      return left
+    }
+    a.late('mine')
+    x.type('my x')
+    expect(await settled('doc')).toEqual([])
+    expect([w.on(), w.on('docs/x.md')], 'neither is there').toEqual(['one', 'x'])
+    expect(await settled('a.md')).toEqual([])
+    expect([w.on(), w.on('docs/x.md')], 'also what the page still had').toEqual(['mine', 'x'])
+    expect(await settled('docs')).toEqual([])
+    expect(w.on('docs/x.md')).toBe('my x')
+    x.type('again')
+    w.write('docs/x.md', 'theirs')
+    expect(await settled('docs')).toEqual(['docs/x.md'])
+    expect(w.on('docs/x.md'), 'only the person’s choice goes over it').toBe('theirs')
+    expect(await settled('a.md')).toEqual([])
+  })
+})
+
 describe('saving', () => {
   it('waits a second after the last edit, and saves on leaving at once', async () => {
     const w = world()

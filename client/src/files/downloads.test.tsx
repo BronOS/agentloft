@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Session } from '../session/session.ts'
 import { Toasts } from '../ui/toast.tsx'
 import { download } from './downloads.tsx'
+import { held } from './held.ts'
 
 const app = vi.hoisted(() => ({ remote: null as object | null }))
 vi.mock('@agentloft/sdk/bridge.ts', () => ({
@@ -17,6 +18,7 @@ vi.mock('@agentloft/sdk/bridge.ts', () => ({
 }))
 
 const clicked: string[] = []
+const nothing = () => {}
 beforeEach(() => {
   vi.useFakeTimers()
   clicked.length = 0
@@ -29,6 +31,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   app.remote = null
+  held.settled = null
   vi.restoreAllMocks()
 })
 
@@ -51,8 +54,9 @@ function world(answer: () => Promise<unknown> = async () => ({ download: 7, toke
       session.client = null
       for (const l of clients) l()
     })
-  const start = () => act(async () => void download(session as unknown as Session, 'p1', 'a/docs'))
-  return { calls, heard, say, lose, start }
+  const back = () => act(async () => void (session.client = client))
+  const start = (pressed?: number, path = 'a/docs') => act(async () => void download(session as unknown as Session, 'p1', path, pressed))
+  return { calls, heard, say, lose, back, start }
 }
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 const said = () => document.querySelector('.toasts')!.textContent
@@ -113,9 +117,45 @@ it('a big folder is counted first, and may be cancelled then too', async () => {
   await wait(700)
   expect(said()).toBe('Preparing docs')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel: Preparing docs' }))
+  await act(async () => {})
+  expect(said(), 'at once, and not when the daemon is done').toBe('')
   await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip' }))
   expect(w.calls.at(-1)).toEqual(['files.cancelDownload', { download: 7 }])
   expect([clicked, said()]).toEqual([[], ''])
+})
+
+it('one cancelled while it is counted says nothing of what the daemon says later', async () => {
+  let no: (why: Error) => void = nothing
+  const w = world(() => new Promise((_, reject) => void (no = reject)))
+  await w.start()
+  await wait(700)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel: Preparing docs' }))
+  await act(async () => no(new Error('a folder downloads up to 2 GB')))
+  await wait(1000)
+  expect(said()).toBe('')
+})
+
+it('what is typed there is saved first, and one that would be without it is not downloaded', async () => {
+  let done: (left: string[]) => void = nothing
+  const asked: string[] = []
+  held.settled = (project, path) => (asked.push(`${project} ${path}`), new Promise((r) => void (done = r)))
+  const w = world()
+  await w.start(undefined, 'a/notes.md')
+  expect([asked, w.calls], 'the save goes first').toEqual([['p1 a/notes.md'], []])
+  await act(async () => done([]))
+  expect(clicked).toEqual(['/d/T true'])
+  await w.say({ state: 'done' })
+  for (const [path, left, words] of [
+    ['a/notes.md', ['a/notes.md'], 'notes.md did not download: what you typed in it is not saved, and the download would be without it. Look at the file first.'],
+    ['a', ['a/b/x.md'], 'a did not download: what you typed in x.md is not saved, and the download would be without it. Look at the file first.'],
+    ['a', ['a/x.md', 'a/y.md', 'a/z.md'], 'a did not download: what you typed in x.md and 2 more is not saved, and the download would be without it. Look at the file first.'],
+  ] as const) {
+    await w.start(undefined, path)
+    await act(async () => done([...left]))
+    expect(said()).toBe(words)
+    await wait(10_000)
+  }
+  expect([w.calls.length, clicked.length]).toEqual([1, 1])
 })
 
 it('says why when it fails, when the connection ends, and when the browser never asks', async () => {
@@ -166,6 +206,7 @@ it('in the app’s window elsewhere, one that took long to get ready waits for a
   await wait(58_000)
   expect(w.calls.filter((c) => (c as string[])[0] === 'files.cancelDownload'), 'the wait for the press is over').toEqual([])
   await w.say({ state: 'cancelled' })
+  await wait(1000)
   expect(said(), 'not saved after all: the person knows').toBe('')
 
   await slow(2)
@@ -176,4 +217,70 @@ it('in the app’s window elsewhere, one that took long to get ready waits for a
   await slow(3)
   await wait(55_000)
   expect(said()).toContain('docs.zip did not download: it waited a minute for Save')
+})
+
+/** One in the app's window elsewhere that is ready, and waits for Save…. */
+async function waiting(w: ReturnType<typeof world>) {
+  app.remote = {}
+  await w.start(performance.now() - 4000)
+  expect(screen.getByText('docs.zip is ready')).toBeTruthy()
+}
+
+it('in the app’s window elsewhere the time runs from the press, not from when this part was loaded', async () => {
+  const w = world()
+  await waiting(w)
+  expect(clicked).toEqual([])
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Save…' })))
+  expect(clicked).toEqual(['/d/T true'])
+  await w.say({ state: 'done' })
+  await wait(10_000)
+})
+
+it('one that ends while it waits for Save… says so at once, with the reason', async () => {
+  const w = world()
+  await waiting(w)
+  await w.say({ state: 'failed', error: 'its folder may not be read any more' })
+  expect(said()).toBe('docs.zip did not download: its folder may not be read any more')
+  await wait(10_000)
+
+  await waiting(w)
+  await w.lose()
+  await w.back()
+  expect(said()).toBe('docs.zip did not download: the connection to agentloft ended')
+  expect([clicked, w.heard.size]).toEqual([[], 0])
+})
+
+it('what the daemon said before it answered counts, and so does a connection that is another by then', async () => {
+  const ready: ((got: unknown) => void)[] = []
+  const w = world(() => new Promise((resolve) => void ready.push(resolve)))
+  await w.start()
+  await w.say({ state: 'failed', error: 'its folder may not be read any more' })
+  await act(async () => ready[0]!({ download: 7, token: 'T', name: 'docs.zip' }))
+  expect(said()).toBe('docs.zip did not download: its folder may not be read any more')
+  await wait(10_000)
+  await w.start()
+  await w.lose()
+  await act(async () => ready[1]!({ download: 7, token: 'T', name: 'docs.zip' }))
+  expect(said()).toBe('docs.zip did not download: the connection to agentloft ended')
+  expect(clicked).toEqual([])
+})
+
+it('says so when the app did not take it, before or after the daemon is done with it', async () => {
+  const no = new Set<(token: string) => void>()
+  const refuse = (token: string) => act(async () => no.forEach((l) => l(token)))
+  const words = 'docs.zip did not download: the app saves a file only right after a click, or after Enter or Space. Try again that way.'
+  for (const before of [[], [{}, { state: 'cancelled' }], [{ state: 'done' }]] as const) {
+    app.remote = { onDownloadRefused: (l: (token: string) => void) => (no.add(l), () => void no.delete(l)) }
+    const w = world()
+    await w.start()
+    expect(clicked.splice(0)).toHaveLength(1)
+    await refuse('another')
+    for (const d of before) await w.say(d)
+    expect(said()).toBe('')
+    await refuse('T')
+    expect(said()).toBe(words)
+    await wait(10_000)
+    expect(no.size + w.heard.size).toBe(0)
+    cleanup()
+  }
 })

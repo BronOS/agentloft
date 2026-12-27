@@ -104,6 +104,9 @@ export interface RemoteWindow extends AppWindow {
   report(r: DaemonReport): Promise<void>
   /** The app forgets this daemon: the page gives up its access there. */
   onLeave(cb: () => void): () => void
+  /** The app did not take the page's own download at `/d/<token>`: the person had not just pressed something, as far as the
+   * app saw. An app older than the page does not say so. */
+  onDownloadRefused?(cb: (token: string) => void): () => void
 }
 
 /** The whole bridge: a window on this computer's own daemon. */

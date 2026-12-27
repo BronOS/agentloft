@@ -20,6 +20,7 @@ use agentloft_protocol::{
     DownloadData, DownloadProgress, DownloadState, ErrorCode, ProjectId, WireError, is_invisible,
 };
 use axum::body::{Body, Bytes};
+use icu_normalizer::ComposingNormalizerBorrowed;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
@@ -509,7 +510,7 @@ fn open_plain(root: &Root, rel: &RelPath) -> Option<File> {
 enum At<'a> {
     Folder(&'a str, Meta),
     File(&'a str, Meta, &'a RelPath, u64),
-    /// A link, a pipe or a device, or a folder that cannot be read.
+    /// A link, a pipe or a device, or what cannot be read.
     LeftOut,
 }
 
@@ -562,8 +563,15 @@ fn walk(
             if is_git(&leaf) || known {
                 continue;
             }
-            // `None`: it went away since the folder was read.
-            let Ok(Some(st)) = lstat_at(dir.fd.as_fd(), &leaf) else { continue };
+            let st = match lstat_at(dir.fd.as_fd(), &leaf) {
+                Ok(Some(st)) => st,
+                // It went away since the folder was read.
+                Ok(None) => continue,
+                Err(_) => {
+                    visit(At::LeftOut)?;
+                    continue;
+                }
+            };
             let (rel, path) = (at.join(&leaf), format!("{name}/{said}"));
             names += path.len();
             if names > NAMES_BYTES {
@@ -613,26 +621,45 @@ pub fn measure(root: &Root, path: &str, stop: &Stop) -> Result<u64, WireError> {
 }
 
 /// A name on the disk as a download has it. The disk allows anything but `/`: here nothing is left that another system
-/// takes for a path, and nothing that is not seen or turns the text around.
+/// takes for a path (`C:`) or for another name (Windows drops a dot or a space at the end), and nothing that is not seen
+/// or turns the text around.
 pub fn said(name: &OsStr) -> String {
-    let safe = |c: char| if c.is_control() || is_invisible(c) || matches!(c, '/' | '\\') { '_' } else { c };
-    name.to_string_lossy().chars().map(safe).collect()
+    let safe = |c: char| if c.is_control() || is_invisible(c) || matches!(c, '/' | '\\' | ':') { '_' } else { c };
+    let mut said: String = name.to_string_lossy().chars().map(safe).collect();
+    if said.ends_with(['.', ' ']) {
+        said.pop();
+        said.push('_');
+    }
+    said
 }
 
-/// The names of one folder in order, each with the one it has in the .zip: no two alike.
+/// The names of one folder in order, each with the one it has in the .zip: no two alike, also on a disk that takes two
+/// cases, or two spellings of one letter, for one name.
 fn said_all(names: impl Iterator<Item = OsString>) -> Vec<(OsString, String)> {
+    let alike = |said: &str| ComposingNormalizerBorrowed::new_nfc().normalize(&fold(OsStr::new(said))).into_owned();
     let mut names: Vec<(OsString, String)> = names.map(|n| (said(&n), n)).map(|(said, n)| (n, said)).collect();
     names.sort();
-    let kept = |(name, said): &&(OsString, String)| name.as_os_str() == OsStr::new(said);
-    let mut used: HashSet<String> = names.iter().filter(kept).map(|(_, said)| said.clone()).collect();
-    for (name, said) in &mut names {
-        if name.as_os_str() != OsStr::new(said) {
-            let free = (1u32..).map(|n| if n == 1 { said.clone() } else { format!("{said} ({n})") });
-            *said = free.into_iter().find(|s| !used.contains(s)).expect("one is free");
-            used.insert(said.clone());
+    let mut used = HashSet::new();
+    let (_, others): (Vec<_>, Vec<_>) =
+        names.iter_mut().partition(|(name, said)| name.as_os_str() == OsStr::new(said) && used.insert(alike(said)));
+    // Where the search goes on for the next one of the same name: thousands may be alike.
+    let mut next: HashMap<String, u32> = HashMap::new();
+    for (_, said) in others {
+        let n = next.entry(alike(said)).or_insert(1);
+        let mut free = said.clone();
+        while !used.insert(alike(&free)) {
+            *n += 1;
+            free = numbered(said, *n);
         }
+        *said = free;
     }
     names
+}
+
+/// `name (2).md`: the ending stays, so the same program opens it.
+fn numbered(name: &str, n: u32) -> String {
+    let end = name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len());
+    format!("{} ({n}){}", &name[..end], &name[end..])
 }
 
 #[cfg(test)]

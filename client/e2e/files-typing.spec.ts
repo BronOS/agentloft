@@ -455,3 +455,24 @@ for (const scheme of ['light', 'dark'] as const)
     await expect.poll(() => field(page).evaluate((e: HTMLTextAreaElement) => e.value.length)).toBe(6_500_000)
     await seen('read-only')
   })
+
+test('a download has what was typed a moment before; one that would be without it is refused in words', async ({ page }) => {
+  const p = await project()
+  const f = await p.file(A)
+  await at(page, p.id, f.id)
+  await type(page, 'one ')
+  const [got] = await Promise.all([page.waitForEvent('download'), press(page, 'Download a.note')])
+  expect(readFileSync(await got.path(), 'utf8')).toBe('one a: first\nsecond\n')
+  await expect(state(page)).toHaveText('Saved')
+
+  await conflict(page, p)
+  let more = 0
+  page.on('download', () => more++)
+  const words = 'a.note did not download: what you typed in it is not saved, and the download would be without it. Look at the file first.'
+  await press(page, 'Download a.note')
+  await expect(page.locator('.toasts:not(.pnotices)')).toHaveText(words)
+  await topTab(page, 'a.note').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Download', exact: true }).click()
+  await expect(page.locator('.toasts:not(.pnotices)')).toHaveText(words + words)
+  expect(more).toBe(0)
+})

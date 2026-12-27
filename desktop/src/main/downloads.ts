@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import type { BrowserWindow, DownloadItem, Session, WebContents } from 'electron'
 import { webOrigin } from './daemons.ts'
+import { EVENTS } from './ipc.ts'
 
 /** How long a press explains a download. The page asks again for one that took longer to get ready. */
 export const ACT_MS = 5000
@@ -74,7 +75,12 @@ export function guardDownloads(s: Pick<Session, 'on'>, d: DownloadDeps): void {
   let saying = false
   s.on('will-download', (e, item, wc) => {
     const w = wc && isOwn(item, d.origin()) ? d.window(wc) : null
-    if (!w || now() - (acts.get(wc) ?? -Infinity) > ACT_MS) return e.preventDefault()
+    if (!w) return e.preventDefault()
+    if (now() - (acts.get(wc) ?? -Infinity) > ACT_MS) {
+      e.preventDefault()
+      // The person may have pressed in a way the app does not see. Its page says so: a page cannot make the app talk.
+      return wc.send(EVENTS.downloadRefused, new URL(item.getURL()).pathname.slice(3))
+    }
     // One press, one download, or one word on why not.
     acts.delete(wc)
     const name = safeName(item.getFilename())
