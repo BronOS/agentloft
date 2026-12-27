@@ -21,7 +21,7 @@ import { held } from './held.ts'
 import { parts } from './names.ts'
 import { saveText } from './saving.ts'
 import {
-  found, fresh, giveUp, keep, landed, lineEnds, lost, missing, offered, refused, same, take, typed, unsaved,
+  endsDiffer, found, fresh, giveUp, keep, landed, lineEnds, lost, missing, offered, refused, same, take, typed, unsaved,
   type Conflict, type Typed, type Version,
 } from './typed.ts'
 import { within } from './within.ts'
@@ -370,7 +370,7 @@ export class Documents {
       const claimed = this.#claim(f).then(async (d) => {
         // Typed in meanwhile, or let go: the next one that opens the file offers it.
         if (d && (unsaved(doc) || this.#docs.get(this.#key(f)) !== doc)) await this.#drafts.leave(d)
-        else if (d && same(d.text, doc.base.text, doc.base.is)) await this.#drafts.remove(doc.project, doc.path)
+        else if (d && same(d.text, doc.base.text, doc.base.is) && !endsDiffer(d.text, d.lineEnds, doc.base)) await this.#drafts.remove(doc.project, doc.path)
         else if (d) this.#offer(doc, d, doc.base)
       })
       // A browser's storage may take seconds: the text does not wait for it.

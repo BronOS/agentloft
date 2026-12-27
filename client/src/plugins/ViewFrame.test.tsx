@@ -337,20 +337,22 @@ describe('a view frame', () => {
     expect(asked).toHaveLength(2)
   })
 
-  it('files held over the page are the window’s: it asks the page only which folder, and takes the drop itself', async () => {
+  it('files held over the page are the window’s: it asks the page only which folder, and takes the drop itself', { timeout: 10_000 }, async () => {
     const onDrop = vi.fn<NonNullable<ViewFrameProps['onDrop']>>(async () => ['docs/a.md', null])
-    const v = await mount({ onDrop }, attached())
+    const said: string[] = []
+    const v = await mount({ onDrop, onNoUpload: (why) => void said.push(why) }, attached())
     const port = await handshake(v.iframe()!)
     port.start()
     const heard: { t: string; n?: number }[] = []
     let folder: string | null = 'docs'
+    let busy = false
     const say = (m: object) => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
       port.postMessage(m)
     }
     port.addEventListener('message', (e: MessageEvent) => {
       heard.push(e.data)
-      if (e.data.t === 'drag' && e.data.n !== undefined) say({ t: 'place', n: e.data.n, folder })
+      if (e.data.t === 'drag' && e.data.n !== undefined && !busy) say({ t: 'place', n: e.data.n, folder })
     })
     const covered = async () => {
       say({ t: 'drag' })
@@ -380,6 +382,15 @@ describe('a view frame', () => {
     await covered()
     await act(async () => void fireEvent.keyDown(document.body, { key: 'Escape' }))
     expect(cover()).toBeNull()
+    expect(onDrop).toHaveBeenCalledTimes(1)
+
+    // A page that is busy at that moment has not said no: the person hears that nothing went.
+    expect(said).toEqual([])
+    busy = true
+    await covered()
+    await fire('drop')
+    await act(() => vi.waitFor(() => expect(said).toHaveLength(1), { timeout: 5000 }))
+    expect(said[0]).toMatch(/did not say in time where the files go, so nothing was taken\. Drop them again\.$/)
     expect(onDrop).toHaveBeenCalledTimes(1)
     port.close()
     v.unmount()

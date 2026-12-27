@@ -2,7 +2,8 @@
 //! the words it was split into when it was typed and started as they are, never by a shell, so nothing in a file's name
 //! is ever read as anything but its name; the path is absolute, so a name that begins with a dash is no option.
 
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use agentloft_protocol::FILE_WORD;
 
@@ -42,10 +43,14 @@ pub fn fill(argv: &[String], path: &str) -> Vec<String> {
 }
 
 /// Why the command may not start for the project in `folder`, as a person reads it: its program lies in there, by its own
-/// path or by where a link leads. What a project holds is not the person's choice: the next branch has another one. Asked
-/// at each start, since the one command is for every project.
-pub fn outside(argv: &[String], folder: &Path) -> Result<(), String> {
-    let program = argv.first().map(Path::new).filter(|p| p.is_absolute());
+/// path, by where a link leads, or as the first of its name in `path`, the PATH it starts with. What a project holds is not
+/// the person's choice: the next branch has another one. Asked at each start, since the one command is for every project.
+pub fn outside(argv: &[String], folder: &Path, path: &str) -> Result<(), String> {
+    let runs = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    let program = argv.first().map(PathBuf::from).and_then(|p| match p.is_absolute() {
+        true => Some(p),
+        false => path.split(':').map(|dir| Path::new(dir).join(&p)).find(runs),
+    });
     match program.filter(|p| inside(p, &[folder.to_path_buf()])) {
         None => Ok(()),
         Some(p) => {
@@ -103,14 +108,29 @@ mod tests {
             std::fs::create_dir(dir).unwrap();
             std::fs::write(dir.join("viewer"), "").unwrap();
         }
+        let path =
+            |dirs: &[&str]| dirs.iter().map(|d| format!("{}/{d}", tmp.path().display())).collect::<Vec<_>>().join(":");
         std::os::unix::fs::symlink(project.join("viewer"), tools.join("link")).unwrap();
         std::os::unix::fs::symlink(&project, tmp.path().join("same")).unwrap();
-        let starts = |at: &Path| outside(&words(&[at.to_str().unwrap(), "{file}"]), &project).is_ok();
+        let starts = |at: &Path| outside(&words(&[at.to_str().unwrap(), "{file}"]), &project, "").is_ok();
         for inside in ["project/viewer", "project/not there", "tools/../project/viewer", "same/viewer", "tools/link"] {
             assert!(!starts(&tmp.path().join(inside)), "{inside}");
         }
         assert!(starts(&tools.join("viewer")) && starts(Path::new("nvim")));
         assert!(starts(&tmp.path().join("project-tools")), "a name that begins alike");
+
+        // By its name alone it is the first one there that can run.
+        let named = |dirs: &[&str]| outside(&words(&["viewer", "{file}"]), &project, &path(dirs)).is_ok();
+        assert!(named(&["project", "tools"]), "none can run yet");
+        for dir in [&project, &tools] {
+            std::fs::set_permissions(dir.join("viewer"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::create_dir(tmp.path().join("links")).unwrap();
+        std::os::unix::fs::symlink(project.join("viewer"), tmp.path().join("links/viewer")).unwrap();
+        for dirs in [&["project", "tools"][..], &["same"], &["nowhere", "links", "tools"]] {
+            assert!(!named(dirs), "{dirs:?}");
+        }
+        assert!(named(&["tools", "project"]) && named(&["nowhere"]));
     }
 
     /// Whatever the file is called, it is one word, and no other word changes.

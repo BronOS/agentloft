@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts
 import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
 import { guardDownloads, type DownloadDeps } from './downloads.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
+import { mayGoForGood } from './leaving.ts'
 import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type SshSpec, type Wrong } from './ssh.ts'
 import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
@@ -388,8 +389,14 @@ export function remotes(d: RemoteDeps) {
   }
 
   async function leave(origin: string): Promise<void> {
-    // Saved there while the app still may: the drafts go with its storage.
-    if (!(await d.mayGo(of(origin).map((w) => w.rec.window.webContents.id), true))) return
+    // Saved there while the app still may: the drafts go with its storage. From then on the windows take no keys, for as long
+    // as signing out takes.
+    const windows = of(origin).map(({ rec: { window: w }, kind }) => ({
+      id: w.webContents.id,
+      hide: () => !w.isDestroyed() && w.hide(),
+      show: () => !w.isDestroyed() && !kind.hidden && w.show(),
+    }))
+    if (!(await mayGoForGood(windows, (ids) => d.mayGo(ids, true)))) return
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined

@@ -11,7 +11,7 @@ const BLOCK = 200
 /** One line's height in pixels, as files.css has it. */
 const LINE = 19
 
-function Side({ title, lines, marked, children }: { title: string; lines: readonly string[]; marked: readonly boolean[]; children: ReactNode }): ReactNode {
+function Side({ title, lines, marked, note, children }: { title: string; lines: readonly string[]; marked: readonly boolean[]; note?: string | undefined; children: ReactNode }): ReactNode {
   const box = useRef<HTMLPreElement>(null)
   // The first line that differs comes in sight.
   useEffect(() => {
@@ -41,6 +41,7 @@ function Side({ title, lines, marked, children }: { title: string; lines: readon
         {title}
         <span className="picks">{children}</span>
       </h3>
+      {note ? <p>{note}</p> : null}
       {/* The keys scroll it. */}
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex, jsx-a11y/prefer-tag-over-role */}
       <pre ref={box} tabIndex={0} role="group" aria-label={title}>
@@ -55,6 +56,7 @@ export function Compare({ file, mine, disk, keep, take, close }: { file: number;
   const a = useMemo(() => shownText(mine).lines, [mine])
   const b = useMemo(() => shownText(shown.text ?? '').lines, [shown])
   const [inA, inB] = useMemo(() => differing(a, b), [a, b])
+  const alike = !inA.includes(true) && !inB.includes(true)
   const newer = disk.revision !== shown.revision
   const box = useKeysStay(file)
   // The keys come here with the two texts, and a screen reader says what is shown.
@@ -62,7 +64,7 @@ export function Compare({ file, mine, disk, keep, take, close }: { file: number;
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two texts and their buttons, not a form's fieldset
     <div className="compare" ref={box} tabIndex={-1} role="group" aria-label="Your text and the text on disk">
-      <Side title="Yours, not saved" lines={a} marked={inA}>
+      <Side title="Yours, not saved" lines={a} marked={inA} note={alike ? 'Only the line ends differ.' : undefined}>
         <button type="button" className="al-small al-ghost" onClick={close}>
           Back
         </button>
@@ -70,7 +72,7 @@ export function Compare({ file, mine, disk, keep, take, close }: { file: number;
           Keep mine
         </button>
       </Side>
-      <Side title="On disk" lines={b} marked={inB}>
+      <Side title="On disk" lines={b} marked={inB} note={alike ? 'The file keeps the ones it has here.' : undefined}>
         {newer ? (
           <button type="button" className="al-small al-primary" onClick={() => setShown(disk)}>
             It changed again: show it

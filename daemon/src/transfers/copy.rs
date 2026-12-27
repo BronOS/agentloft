@@ -6,8 +6,12 @@
 //!
 //! What may be read is what was dropped and nothing else. Whether that is so only the app's window can know (the path is
 //! the system's own answer for the dropped file, never a page's text), so only such a window may ask (`crate::handlers::
-//! uploads`). Here each path is opened beneath its own folder, through the fence: agentloft's data is no source, no link is
-//! followed, and what took a file's place since the drop is not read.
+//! uploads`). Here each path is opened beneath its own folder, through the fence: agentloft's data is no source, and no link is
+//! followed.
+//!
+//! Between the look and the copy a file may be saved anew, for as long as the person thinks about a taken name. So all that
+//! counts is told by the file that is open, once: its size, its permissions, its marks. It is copied whole, as it is by then,
+//! and one that changes under the read is read anew, a few times, or not copied: never a part of it.
 
 use std::fs::OpenOptions;
 use std::io::Read;
@@ -31,6 +35,13 @@ const NAMES: usize = 1 << 20;
 
 const GONE: &str = "it is not there any more";
 const CHANGED: &str = "it changed while it was copied: drop it again";
+const TOO_BIG: &str = "a file is copied up to 2 GB";
+/// How often a file is read that changes meanwhile, and the wait before the next time: a program that saves it is done then.
+const TRIES: u32 = 3;
+const AGAIN: Duration = Duration::from_millis(100);
+/// macOS asks the person before it runs a program with this mark: it came from the internet.
+#[cfg(target_os = "macos")]
+const QUARANTINE: &std::ffi::CStr = c"com.apple.quarantine";
 #[cfg(target_os = "macos")]
 const MAY_NOT: &str = "agentloft may not read it. Allow that in System Settings \u{203a} Privacy & Security \u{203a} \
                        Files and Folders, and drop it again";
@@ -42,37 +53,85 @@ pub(super) struct Source {
     /// The folder of what was dropped.
     root: Arc<Root>,
     at: RelPath,
-    mode: u32,
+    /// While it is copied: the file itself, and what it was when it was opened.
+    now: Mutex<Option<(File, Was)>>,
 }
 
 impl Source {
-    /// As the walk met it: no link took its place.
-    fn open(&self) -> Option<File> {
+    /// Opens the file for its copy, wherever it came from since the walk met it, but through no link.
+    fn open(&self) -> Option<(File, Mark)> {
         let opened = self.root.open_at(&self.at, libc::O_RDONLY | libc::O_NONBLOCK).ok();
         let file = File::from(opened.filter(|o| o.real == self.at)?.fd);
-        file.metadata().is_ok_and(|m| m.is_file()).then_some(file)
+        let st = fstat(file.as_fd()).ok().filter(|st| kind_of(st) == Kind::File)?;
+        // Before the first byte, so a change from here on shows.
+        let mark = Mark::of(&file).ok()?;
+        *lock_of(&self.now) = Some((file.try_clone().ok()?, Was::of(&st)));
+        Some((file, mark))
     }
 
-    /// The new file's permissions, under the daemon's umask: a program stays one, and what was private stays private.
+    fn close(&self) {
+        *lock_of(&self.now) = None;
+    }
+
+    /// What the new file is made with, less the daemon's umask: a program stays one, and what was private stays private.
     /// Writable until it is whole.
     pub(super) fn mode(&self) -> u32 {
-        self.mode | 0o200
+        lock_of(&self.now).as_ref().map_or(0o600, |(_, was)| was.mode & 0o777 | 0o200)
+    }
+
+    /// The new, still empty file is no more open than this one: a new file has its folder's group, and what this one lets its
+    /// own group do is not for another.
+    pub(super) fn keep_group(&self, new: &File) -> io::Result<()> {
+        let st = fstat(new.as_fd()).map_err(|_| io::Error::other("no such file"))?;
+        match &*lock_of(&self.now) {
+            Some((_, was)) if st.st_gid != was.group => set_mode(new, Was::of(&st).mode & was.for_others()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The permissions of this file for one that was to replace another and got a name of its own instead.
+    pub(super) fn like_own(&self, new: &File) -> Result<(), Why> {
+        lock_of(&self.now).as_ref().map_or(Ok(()), |(_, was)| like(new, was))
     }
 
     /// Gives the whole new file what else the old one has.
-    pub(super) fn finish(&self, to: &File) -> io::Result<()> {
+    pub(super) fn finish(&self, new: &File) -> Result<(), Why> {
+        let now = lock_of(&self.now);
+        let Some((_from, was)) = &*now else { return Ok(()) };
         #[cfg(target_os = "macos")]
-        if let Some(from) = self.open() {
-            // Its tags, and the mark that it came from the internet: without that one the system would no longer ask
-            // before it is run. A disk that keeps no such marks is no reason to fail.
+        {
+            // Its tags and the like. A disk that keeps none is no reason to fail.
             // SAFETY: valid descriptors, and no state.
-            unsafe { libc::fcopyfile(from.as_raw_fd(), to.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_XATTR) };
+            unsafe { libc::fcopyfile(_from.as_raw_fd(), new.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_XATTR) };
+            // But without this one the system would no longer ask before it is run.
+            keep_quarantine(_from, new).map_err(|_| Why::Failed(NO_QUARANTINE.into()))?;
         }
-        if self.mode & 0o200 == 0 {
-            use std::os::unix::fs::MetadataExt;
-            set_mode(to, to.metadata()?.mode() & self.mode)?;
+        if was.mode & 0o200 == 0 {
+            set_mode(new, Was::of(&fstat(new.as_fd())?).mode & was.mode)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+const NO_QUARANTINE: &str = "the mark that it came from the internet could not be kept";
+
+#[cfg(target_os = "macos")]
+fn keep_quarantine(from: &File, to: &File) -> io::Result<()> {
+    let (from, to, name) = (from.as_raw_fd(), to.as_raw_fd(), QUARANTINE.as_ptr());
+    // More than the system writes there.
+    let mut value = [0u8; 4096];
+    // SAFETY: a valid descriptor, a C string, and a buffer of that size.
+    let size = unsafe { libc::fgetxattr(from, name, value.as_mut_ptr().cast(), value.len(), 0, 0) };
+    if size < 0 {
+        let e = io::Error::last_os_error();
+        // A disk without such marks has none to lose.
+        return if matches!(e.raw_os_error(), Some(libc::ENOATTR | libc::ENOTSUP)) { Ok(()) } else { Err(e) };
+    }
+    // SAFETY: as above, with the bytes just read.
+    match unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), size as usize, 0, 0) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
     }
 }
 
@@ -144,10 +203,8 @@ impl Found {
         self.push(name, 0, Err(why.into()))
     }
 
-    // The widths differ between systems.
-    #[allow(clippy::unnecessary_cast)]
     fn file(&mut self, root: &Arc<Root>, at: RelPath, path: String, st: &libc::stat) -> Result<(), WireError> {
-        let source = Source { root: root.clone(), at, mode: st.st_mode as u32 & 0o777 };
+        let source = Source { root: root.clone(), at, now: Mutex::default() };
         self.push(path, u64::try_from(st.st_size).unwrap_or(0), Ok(source))
     }
 
@@ -243,7 +300,11 @@ impl Uploads {
         }
         let mut roots: HashMap<PathBuf, Result<Arc<Root>, String>> = HashMap::new();
         let mut found = Found::default();
+        let late = || WireError::new(ErrorCode::Timeout, "it took too long to read: drop it again");
         for path in paths {
+            if stop.now() {
+                return Err(late());
+            }
             let path = Path::new(path);
             let folder = path.parent().filter(|_| path.is_absolute() && path.file_name().is_some());
             let folder = folder.ok_or_else(|| WireError::new(ErrorCode::BadParams, "that is no dropped file"))?;
@@ -263,6 +324,10 @@ impl Uploads {
         let safe = |c: char| if c.is_control() || is_invisible(c) { '_' } else { c };
         let files = found.files.iter().map(|f| f.path.chars().map(safe).collect()).collect();
         let sizes = found.files.iter().map(|f| f64::from(f.size)).collect();
+        // Nobody waits for it any more: a Mac's own question whether agentloft may read there was open for longer.
+        if stop.now() {
+            return Err(late());
+        }
         let begun = self.take_on(connection, into, &found.files, Some(found.sources))?;
         Ok(CopyBegun { upload: begun.upload, files, sizes, taken: begun.taken, refused: begun.refused, left_out })
     }
@@ -300,6 +365,14 @@ fn ended() -> Why {
     Why::Failed("the copy ended".into())
 }
 
+/// Why a file was not copied: an upload's words, but for what the person can do.
+fn said(why: Why) -> String {
+    match why {
+        Why::Crossed => "something else wrote to that file at the same moment: drop it again".into(),
+        why => why.wire().message,
+    }
+}
+
 /// Tells the window how far it is, twice a second.
 struct Teller<'a> {
     outbox: &'a Outbox,
@@ -308,8 +381,9 @@ struct Teller<'a> {
 }
 
 impl Teller<'_> {
-    fn more(&mut self, bytes: u64) {
-        self.data.sent += bytes as f64;
+    /// Never less than before, also when a file is read anew.
+    fn at(&mut self, bytes: f64) {
+        self.data.sent = self.data.sent.max(bytes);
         if self.told.elapsed() >= TELL_EVERY {
             self.say();
         }
@@ -326,13 +400,17 @@ impl Inner {
         let all = (0u32..).zip(&upload.items);
         let go: Vec<_> = all.filter_map(|(n, i)| Some((n, i, i.from.as_ref()?))).collect();
         let go: Vec<_> = go.into_iter().filter(|(n, i, _)| !i.names.is_empty() && !skip.contains(n)).collect();
-        let total = go.iter().map(|(_, item, _)| item.size as f64).sum();
+        let total = go.iter().map(|(_, item, _)| item.size() as f64).sum();
         let data = CopyData { upload: upload.id, sent: 0.0, total, done: false, failed: Vec::new(), error: None };
         let mut tell = Teller { outbox, data, told: Instant::now() };
         let mut chunk = vec![0u8; CHUNK];
         for (file, item, from) in go {
-            let before = tell.data.sent;
-            match self.copy_one(upload, item, from, &mut chunk, &mut tell) {
+            // As it was told, whatever size it has by now.
+            let (before, size) = (tell.data.sent, item.size() as f64);
+            let copied =
+                self.copy_one(upload, item, from, outbox, &mut chunk, &mut |at| tell.at(before + size.min(at as f64)));
+            from.close();
+            match copied {
                 Ok(()) => {}
                 Err(Why::Ended) => {
                     tell.data.error = Some(ended().wire().message);
@@ -342,9 +420,9 @@ impl Inner {
                     tell.data.error = Some(Why::NoSpace.wire().message);
                     break;
                 }
-                Err(why) => tell.data.failed.push(RefusedFile { file, why: why.wire().message }),
+                Err(why) => tell.data.failed.push(RefusedFile { file, why: said(why) }),
             }
-            tell.data.sent = before + item.size as f64;
+            tell.data.sent = before + size;
         }
         tell.data.done = true;
         tell.say();
@@ -355,37 +433,70 @@ impl Inner {
         upload: &Upload,
         item: &Item,
         from: &Source,
+        outbox: &Outbox,
         chunk: &mut [u8],
-        tell: &mut Teller,
+        heard: &mut dyn FnMut(u64),
     ) -> Result<(), Why> {
-        if !upload.goes_on() {
-            return Err(Why::Ended);
-        }
-        let mut file = from.open().ok_or_else(|| Why::Failed(GONE.into()))?;
-        let mark = Mark::of(&file)?;
-        let mut at = 0;
-        loop {
-            let n = (item.size - at).min(chunk.len() as u64);
-            let bytes = &mut chunk[..n as usize];
-            let last = at + n == item.size;
-            // As a download has it: what was added to it since is not copied, and one written anew is not put in its place.
-            let whole = file.read_exact(bytes).is_ok() && (!last || Mark::of(&file).is_ok_and(|now| mark.holds(&now)));
-            if !whole {
-                self.give_up(item);
+        for tried in 1.. {
+            if !upload.goes_on() {
+                return Err(Why::Ended);
+            }
+            if self.copy_once(upload, item, from, outbox, chunk, heard)? {
+                break;
+            }
+            if tried == TRIES {
                 return Err(Why::Failed(CHANGED.into()));
             }
-            self.take_in(upload, item, tell.outbox, at, bytes, &mut |_| {})?;
-            tell.more(n);
+            std::thread::sleep(AGAIN);
+        }
+        Ok(())
+    }
+
+    /// Copies the file as it is now. False: it changed under the read, and nothing of it is left.
+    fn copy_once(
+        &self,
+        upload: &Upload,
+        item: &Item,
+        from: &Source,
+        outbox: &Outbox,
+        chunk: &mut [u8],
+        heard: &mut dyn FnMut(u64),
+    ) -> Result<bool, Why> {
+        let (mut file, mark) = from.open().ok_or_else(|| Why::Failed(GONE.into()))?;
+        if mark.size > FILE_BYTES {
+            return Err(Why::Failed(TOO_BIG.into()));
+        }
+        item.size.store(mark.size, Ordering::Relaxed);
+        let mut at = 0;
+        loop {
+            let n = (mark.size - at).min(chunk.len() as u64);
+            let bytes = &mut chunk[..n as usize];
+            let last = at + n == mark.size;
+            // The last piece puts it in its place, so before that it is known that this is all of it.
+            let read = file.read_exact(bytes);
+            let whole = read.is_ok() && (!last || Mark::of(&file).is_ok_and(|now| now.revision == mark.revision));
+            if !whole {
+                self.give_up(item);
+                return match read {
+                    Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => Err(Why::Failed("it cannot be read".into())),
+                    _ => Ok(false),
+                };
+            }
+            self.take_in(upload, item, outbox, at, bytes, &mut |_| {})?;
             at += n;
+            heard(at);
             if last {
-                return Ok(());
+                return Ok(true);
             }
         }
     }
 
-    /// Nothing of a file that did not come whole is left.
+    /// Nothing of a file that did not come whole is left; it can be read anew.
     fn give_up(&self, item: &Item) {
-        if let State::Coming(temp) = std::mem::replace(&mut *lock_of(&item.state), State::Gone) {
+        let mut state = lock_of(&item.state);
+        if matches!(&*state, State::Coming(_))
+            && let State::Coming(temp) = std::mem::replace(&mut *state, State::New)
+        {
             temp.remove(&*self.temps);
         }
     }

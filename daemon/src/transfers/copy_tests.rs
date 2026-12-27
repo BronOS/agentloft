@@ -144,9 +144,9 @@ async fn a_copy_follows_no_link_and_takes_no_git_folder() {
     }
 }
 
-/// Between the look and the copy the disk may change: what was dropped is copied, or nothing is.
+/// Between the look and the copy the disk may change: a file is copied whole, as it is by then, and through no link.
 #[tokio::test]
-async fn what_took_a_file_s_place_since_the_drop_is_not_copied() {
+async fn a_link_that_took_a_file_s_place_since_the_drop_is_not_followed() {
     let r = rig();
     let mut me = r.owner().by_ticket();
     let at =
@@ -164,11 +164,253 @@ async fn what_took_a_file_s_place_since_the_drop_is_not_copied() {
     r.starts(&me, &begun, &[], &[]).await.unwrap();
     let told = over(&mut me).await;
     let failed: Vec<_> = told.failed.iter().map(|f| (f.file, f.why.as_str())).collect();
-    assert_eq!(failed, [(0, GONE), (1, GONE), (3, CHANGED), (4, GONE)]);
-    assert_eq!(r.ends(&me, &begun).await, ["d/log"]);
-    assert_eq!(r.text("d/log"), "one", "as much as it had when it was dropped");
-    assert_eq!(std::fs::read_dir(r.base.join("project/d")).unwrap().count(), 1);
+    assert_eq!(failed, [(0, GONE), (1, GONE), (4, GONE)]);
+    assert_eq!((told.sent, told.total), (told.total, 10.0), "as it was told at first");
+    assert_eq!(r.ends(&me, &begun).await, ["d/log", "d/short"]);
+    assert_eq!((r.text("d/log"), r.text("d/short")), ("one and more".into(), "s".into()));
+    assert_eq!(std::fs::read_dir(r.base.join("project/d")).unwrap().count(), 2);
     assert!(r.d.temps_left().is_empty());
+}
+
+fn chmod(at: &Path, mode: u32) {
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn mode_of(at: &Path) -> u32 {
+    at.metadata().unwrap().permissions().mode() & 0o777
+}
+
+/// The app that a file comes from saves it again while the person thinks about the taken name: never a part of it goes
+/// over the project's good file, and never with the permissions of the one before.
+#[tokio::test]
+async fn a_file_saved_anew_before_the_copy_is_copied_whole() {
+    type Act = fn(&Path);
+    let longer = "a longer text than it was";
+    let acts: [(&str, &str, Act); 5] = [
+        ("longer in place", longer, |at| std::fs::write(at, "a longer text than it was").unwrap()),
+        ("saved by a rename", longer, |at| {
+            std::fs::write(at.with_extension("new"), "a longer text than it was").unwrap();
+            std::fs::rename(at.with_extension("new"), at).unwrap();
+        }),
+        ("shorter", "s", |at| std::fs::write(at, "s").unwrap()),
+        ("touched only", "first", |at| File::open(at).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap()),
+        ("a private one as long", "PRIVE", |at| {
+            std::fs::write(at.with_extension("new"), "PRIVE").unwrap();
+            chmod(&at.with_extension("new"), 0o600);
+            std::fs::rename(at.with_extension("new"), at).unwrap();
+        }),
+    ];
+    for (what, text, act) in acts {
+        for replace in [false, true] {
+            let r = rig();
+            let mut me = r.owner().by_ticket();
+            let at = r.put_there(&[("report.pdf", "first")]).join("report.pdf");
+            chmod(&at, 0o644);
+            if replace {
+                std::fs::write(r.base.join("project/report.pdf"), "good").unwrap();
+            }
+            let begun = r.drops(&me, "", &[&at]).await.unwrap();
+            act(&at);
+            r.starts(&me, &begun, &[], &[0]).await.unwrap();
+            let told = over(&mut me).await;
+            assert_eq!((told.sent, told.failed.len()), (5.0, 0), "{what}");
+            assert_eq!(r.ends(&me, &begun).await, ["report.pdf"]);
+            assert_eq!(r.text("report.pdf"), text, "{what}, replace {replace}");
+            if !replace {
+                let now = mode_of(&r.base.join("project/report.pdf"));
+                assert_eq!(now & !mode_of(&at), 0, "{what}: no more open than it is now");
+            }
+        }
+    }
+}
+
+/// One that changes under the read is read anew, and given up when that goes on: the project's own file stays.
+#[tokio::test]
+async fn a_file_that_changes_under_the_copy_is_read_anew_or_left() {
+    for (always, longer) in [(false, false), (false, true), (true, true)] {
+        let r = rig();
+        let me = r.owner().by_ticket();
+        let at = r.put_there(&[("a", "abcdef")]).join("a");
+        std::fs::write(r.base.join("project/a"), "good").unwrap();
+        let begun = r.drops(&me, "", &[&at]).await.unwrap();
+        let (uploads, id) = (&r.s.transfers.uploads, begun["upload"].as_u64().unwrap() as u32);
+        let upload = uploads.mine(me.caller.connection, id).unwrap();
+        let item = &upload.items[0];
+        item.replace.store(true, Ordering::Relaxed);
+        let mut changes = 0;
+        let from = item.from.as_ref().unwrap();
+        let done = uploads.0.copy_one(&upload, item, from, &me.caller.outbox, &mut [0; 2], &mut |got| {
+            if got == 2 && (always || changes == 0) {
+                changes += 1;
+                let text = if longer { format!("{changes} is longer than it was") } else { "ABC".into() };
+                std::fs::write(&at, text).unwrap();
+            }
+        });
+        let (want, text) = match (always, longer) {
+            (true, _) => (Err(Why::Failed(CHANGED.into())), "good"),
+            (_, true) => (Ok(()), "1 is longer than it was"),
+            (_, false) => (Ok(()), "ABC"),
+        };
+        assert_eq!((done, changes), (want, if always { TRIES } else { 1 }));
+        assert_eq!(r.text("a"), text);
+        assert!(r.d.temps_left().is_empty());
+        assert_eq!(
+            std::fs::read_dir(r.base.join("project"))
+                .unwrap()
+                .flatten()
+                .filter(|e| own_temp(&e.file_name().to_string_lossy()))
+                .count(),
+            0
+        );
+    }
+}
+
+/// Replace keeps the permissions of the file that is replaced, as an upload does. A copy that gets a name of its own after
+/// all, because that file is another one by then, keeps those it comes with.
+#[tokio::test]
+async fn a_copy_over_a_file_has_its_permissions_and_any_other_its_own() {
+    type Act = fn(&Path);
+    let acts: [(&str, Step, Act, &str); 4] = [
+        ("nothing", Step::Made, |_| {}, "key"),
+        ("deleted", Step::Made, |at| std::fs::remove_file(at).unwrap(), "key"),
+        ("saved anew", Step::Made, |at| std::fs::write(at, "theirs, later").unwrap(), "key (2)"),
+        (
+            "saved anew at the last moment",
+            Step::Ready,
+            |at| {
+                std::fs::write(at.with_extension("new"), "theirs, later").unwrap();
+                std::fs::rename(at.with_extension("new"), at).unwrap();
+            },
+            "key (2)",
+        ),
+    ];
+    for (what, when, act, name) in acts {
+        for (mine, theirs) in [(0o600, 0o644), (0o755, 0o600), (0o400, 0o644)] {
+            let r = rig();
+            let me = r.owner().by_ticket();
+            let at = r.put_there(&[("key", "mine")]).join("key");
+            let there = r.base.join("project/key");
+            std::fs::write(&there, "theirs").unwrap();
+            chmod(&at, mine);
+            chmod(&there, theirs);
+            let begun = r.drops(&me, "", &[&at]).await.unwrap();
+            let (uploads, id) = (&r.s.transfers.uploads, begun["upload"].as_u64().unwrap() as u32);
+            let upload = uploads.mine(me.caller.connection, id).unwrap();
+            let item = &upload.items[0];
+            item.replace.store(true, Ordering::Relaxed);
+            item.from.as_ref().unwrap().open().unwrap();
+            let done = uploads.0.take_in(&upload, item, &me.caller.outbox, 0, b"mine", &mut |step| {
+                if step == when {
+                    act(&there);
+                }
+            });
+            assert_eq!(done.unwrap().path.as_deref(), Some(name), "{what}");
+            let new = r.base.join("project").join(name);
+            assert_eq!(std::fs::read_to_string(&new).unwrap(), "mine", "{what}");
+            assert_eq!(
+                mode_of(&new),
+                if what == "nothing" { theirs } else { mine },
+                "{what}, {mine:o} over {theirs:o}"
+            );
+        }
+    }
+}
+
+/// A new file has its folder's group: what the source lets its own group do is not for that one.
+#[tokio::test]
+async fn a_copy_in_another_group_is_no_more_open_than_its_source() {
+    let r = rig();
+    let me = r.owner().by_ticket();
+    let at = r.put_there(&[("a", "a")]).join("a");
+    let begun = r.drops(&me, "", &[&at]).await.unwrap();
+    let id = begun["upload"].as_u64().unwrap() as u32;
+    let upload = r.s.transfers.uploads.mine(me.caller.connection, id).unwrap();
+    let from = upload.items[0].from.as_ref().unwrap();
+    for (mode, own, another) in [(0o640, 0o640, 0o600), (0o664, 0o664, 0o644), (0o750, 0o750, 0o700)] {
+        chmod(&at, mode);
+        let (new, _) = from.open().unwrap();
+        from.keep_group(&new).unwrap();
+        assert_eq!(mode_of(&at), own);
+        lock_of(&from.now).as_mut().unwrap().1.group = 0x7fff_fff0;
+        from.keep_group(&new).unwrap();
+        assert_eq!(mode_of(&at), another);
+    }
+}
+
+/// The system asks the person before it runs what came from the internet, by a mark on the file: a copy has it, and is none
+/// without it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_copy_keeps_the_mark_of_the_internet_and_the_tags() {
+    let name = |at: &Path| std::ffi::CString::new(at.to_str().unwrap()).unwrap();
+    let tags = c"com.apple.metadata:_kMDItemUserTags";
+    let get = |at: &Path, key: &std::ffi::CStr| {
+        let mut value = vec![0u8; 200];
+        // SAFETY: C strings, and a buffer of that size.
+        let n = unsafe { libc::getxattr(name(at).as_ptr(), key.as_ptr(), value.as_mut_ptr().cast(), 200, 0, 0) };
+        (n >= 0).then(|| String::from_utf8_lossy(&value[..n as usize]).into_owned())
+    };
+    let mark = "0083;65a0c1d2;Safari;A1B2C3D4-0000-4000-8000-000000000000";
+    let r = rig();
+    let mut me = r.owner().by_ticket();
+    let at = r.put_there(&[("new.sh", "x"), ("old.sh", "x"), ("mine.sh", "x")]);
+    for file in ["new.sh", "old.sh"] {
+        for (key, value) in [(QUARANTINE, mark), (tags, "red")] {
+            let file = name(&at.join(file));
+            // SAFETY: C strings, and bytes of that length.
+            let set = unsafe { libc::setxattr(file.as_ptr(), key.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) };
+            assert_eq!(set, 0);
+        }
+    }
+    chmod(&at.join("new.sh"), 0o500);
+    std::fs::write(r.base.join("project/old.sh"), "theirs").unwrap();
+    let paths = ["new.sh", "old.sh", "mine.sh"].map(|n| at.join(n));
+    let begun = r.drops(&me, "", &paths.each_ref().map(|p| p.as_path())).await.unwrap();
+    r.starts(&me, &begun, &[], &[1]).await.unwrap();
+    assert_eq!(over(&mut me).await.failed.len(), 0);
+    for file in ["new.sh", "old.sh"] {
+        let copy = r.base.join("project").join(file);
+        assert_eq!(r.text(file), "x");
+        // The system may write its first field anew.
+        let same = get(&copy, QUARANTINE).is_some_and(|m| m.ends_with(&mark[4..]));
+        assert!(same, "{file}: {:?}", get(&copy, QUARANTINE));
+        assert_eq!(get(&copy, tags).as_deref(), Some("red"), "{file}");
+    }
+    assert_eq!(get(&r.base.join("project/mine.sh"), QUARANTINE), None);
+    // Where it cannot be kept, that is said.
+    let null = File::options().write(true).open("/dev/null").unwrap();
+    assert!(keep_quarantine(&File::open(at.join("new.sh")).unwrap(), &null).is_err());
+    assert!(keep_quarantine(&File::open(at.join("mine.sh")).unwrap(), &null).is_ok());
+}
+
+/// The window gave up waiting, as when a Mac asks the person first whether agentloft may read there: nothing is taken on.
+#[tokio::test]
+async fn a_look_that_nobody_waits_for_takes_nothing_on() {
+    let r = rig();
+    let me = r.owner().by_ticket();
+    let at = r.put_there(&[("a", "a")]).join("a");
+    let into = || Into {
+        root: r.base.join("project"),
+        folder: RelPath::root(),
+        what: For::Project(r.p.clone()),
+        foreign: false,
+        may: Arc::new(|| true),
+    };
+    let paths = [at.to_str().unwrap().to_string()];
+    let copy = |stop: &Stop| r.s.transfers.uploads.copy(me.caller.connection, into(), &paths, stop);
+    let late = Stop::at(std::time::Instant::now());
+    assert_eq!(copy(&late).unwrap_err().code, ErrorCode::Timeout);
+    assert_eq!(r.s.transfers.uploads.count(), 0);
+    copy(&Stop::at(std::time::Instant::now() + Duration::from_secs(60))).unwrap();
+    assert_eq!(r.s.transfers.uploads.count(), 1);
+}
+
+/// What an upload says of others who wrote at the same moment is about uploading; of a copy, about dropping.
+#[test]
+fn a_copy_s_words_are_its_own() {
+    assert!(Why::Crossed.wire().message.ends_with("upload it again"));
+    assert!(said(Why::Crossed).ends_with("drop it again"));
+    assert_eq!(said(Why::NoSpace), Why::NoSpace.wire().message);
 }
 
 #[tokio::test]
@@ -308,6 +550,9 @@ async fn only_the_app_s_window_copies_and_never_agentloft_s_own_files() {
         let refused = r.drops(&who, "", &[&at.join("a")]).await.unwrap_err();
         assert_eq!(refused.code, ErrorCode::Refused, "{:?}", who.caller.identity);
     }
+    let elsewhere = r.owner().by_ticket().elsewhere();
+    let refused = r.drops(&elsewhere, "", &[&at.join("a")]).await.unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("notAllowed"), "the app on another computer");
     let begun = r.drops(&me, "", &[&at.join("a")]).await.unwrap();
     let another = Conn::new(&r.s, crate::state::owner(), 2).by_ticket();
     assert!(r.starts(&another, &begun, &[], &[]).await.is_err(), "another window's");
@@ -323,4 +568,19 @@ async fn only_the_app_s_window_copies_and_never_agentloft_s_own_files() {
     for folder in [".git", ".git/hooks", "../desktop", "nowhere"] {
         assert!(r.call(&me, "files.copy", into(folder)).await.is_err(), "{folder}");
     }
+
+    // The data folder, what is in it, by a link on the way too, and all that a folder above it has.
+    std::fs::write(r.base.join("data/token"), "SECRET").unwrap();
+    symlink(r.base.join("data"), at.join("way")).unwrap();
+    for path in [r.base.join("data"), r.base.join("data/token"), at.join("way/token")] {
+        let begun = r.drops(&me, "", &[&path]).await.unwrap();
+        let refused = begun["refused"].as_array().unwrap();
+        assert_eq!(refused.len(), 1, "{path:?}: {begun}");
+        assert_eq!(refused[0]["why"], "agentloft does not copy from that folder", "{path:?}");
+    }
+    let above = r.drops(&me, "", &[&r.base]).await.unwrap();
+    let files = strings(&above["files"]);
+    assert!(files.iter().any(|f| f.ends_with("/desktop/a")), "{files:?}");
+    assert!(!files.iter().any(|f| f.contains("/data") || f.contains("token")), "{files:?}");
+    assert_eq!(above["leftOut"], 3, "it, and the two links");
 }

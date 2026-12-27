@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -105,10 +106,12 @@ pub fn rig_on(
     std::os::unix::fs::symlink("../elsewhere/secret", base.join("project/out")).unwrap();
     let d = Arc::new(SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
     let p = d.add(base.join("project")).unwrap().id;
+    // The person's PATH has a folder of the project.
+    let path = format!("{}/project/bin:/usr/bin:/bin", base.display());
     let spawner = crate::state::Spawner {
         backend: Some(Arc::new(backend)),
         grid: Arc::new(|c, r| Box::new(crate::terminal::fake::ReplayGrid::new(c, r))),
-        env: Arc::new(Vec::new),
+        env: Arc::new(move || vec![("PATH".into(), path.clone())]),
     };
     let s = Arc::new(crate::domain::tests::state_on(&d, spawner, |ports| {
         ports.plugins.fence = crate::plugins::fence::port(base.join("data"));
@@ -435,6 +438,14 @@ async fn a_program_inside_the_project_opens_none_of_its_files() {
     r.call(&me, "files.setType", choice).await.unwrap();
     let open = json!({"project": r.p.0, "path": "a.md"});
     assert!(r.call(&me, "files.open", open).await.unwrap_err().message.contains("inside this project"));
+    // Nor by its name, when the person's PATH leads there.
+    std::fs::create_dir(r.base.join("project/bin")).unwrap();
+    std::fs::write(r.base.join("project/bin/viewer"), "").unwrap();
+    std::fs::set_permissions(r.base.join("project/bin/viewer"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let named = json!({"kind": "command", "argv": ["viewer", "{file}"]});
+    let with_name = json!({"project": r.p.0, "path": "a.md", "opener": named, "place": "tab"});
+    let e = r.call(&me, "files.openWith", with_name).await.unwrap_err();
+    assert!(e.message.contains("inside this project"), "{e:?}");
     assert_eq!(r.started(), 0);
     r.call(&me, "files.openWith", with("elsewhere/viewer")).await.unwrap();
     assert_eq!(r.started(), 1);

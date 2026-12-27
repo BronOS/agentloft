@@ -699,8 +699,13 @@ let over = null
 let spring = 0
 /** How long they are held over a closed folder until it opens. */
 const SPRING_MS = 700
-/** This close to an end of the tree it scrolls under them. */
+/** This close to an end of the tree it scrolls under them, half a row each time. */
 const EDGE = 20
+const SCROLL_MS = 60
+/** Where they are, and since when: with no word for so long they went away, and nobody said so. */
+let held = null
+const HELD_MS = 1000
+let scrolls = 0
 
 function mark(dir) {
   if (dir !== over) {
@@ -721,18 +726,41 @@ function mark(dir) {
   box.classList.toggle('drop', dir !== null && !(dir && drawn.has(dir)))
 }
 
+/** Marks the folder under them, and says which it is. */
+function pointed({ x, y }) {
+  const el = since === null ? null : document.elementFromPoint(x, y)
+  const dir = el?.closest('#tree, #nothing') ? takes(rowAt(el)) : null
+  mark(dir)
+  return dir
+}
+
+/** Scrolls by itself, not when it is asked which folder it is: the marked folder is always the one that takes them. */
+function scroll() {
+  const { top, bottom } = box.getBoundingClientRect()
+  const way = !held || over === null || performance.now() - held.at > HELD_MS ? 0 : held.y < top + EDGE ? -1 : held.y > bottom - EDGE ? 1 : 0
+  if (way === 0) {
+    clearInterval(scrolls)
+    scrolls = 0
+    return
+  }
+  const was = box.scrollTop
+  box.scrollTop += (way * ROW) / 2
+  if (box.scrollTop === was) return
+  draw()
+  pointed(held)
+}
+
 view.takeDrops({
   over(x, y) {
-    const el = since === null ? null : document.elementFromPoint(x, y)
-    if (!el?.closest('#tree, #nothing')) return mark(null), null
-    const { top, bottom } = box.getBoundingClientRect()
-    if (y < top + EDGE) box.scrollTop -= ROW / 2
-    else if (y > bottom - EDGE) box.scrollTop += ROW / 2
-    const dir = takes(rowAt(el))
-    mark(dir)
+    held = { x, y, at: performance.now() }
+    const dir = pointed(held)
+    if (dir !== null) scrolls ||= setInterval(scroll, SCROLL_MS)
     return dir
   },
-  left: () => mark(null),
+  left() {
+    held = null
+    mark(null)
+  },
   dropped: shown,
 })
 

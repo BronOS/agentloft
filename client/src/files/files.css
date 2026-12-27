@@ -32,6 +32,7 @@
 .compare > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .compare > div + div { border-left: 1px solid var(--al-border); }
 .compare h3 { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 8px 12px; font-size: var(--al-text-m); border-bottom: 1px solid var(--al-border); }
+.compare p { flex: none; margin: 0; padding: 6px 12px; font-size: var(--al-text-s); color: var(--al-fg-muted); border-bottom: 1px solid var(--al-border); }
 .compare .picks { display: flex; gap: 6px; }
 .compare pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 0; font: 12.5px/19px var(--al-font-mono); tab-size: 2; background: var(--al-term-bg); color: var(--al-term-fg); }
 .compare pre:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }

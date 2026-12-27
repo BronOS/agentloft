@@ -2,6 +2,7 @@
 // release of the major it declares, so import by the major, never by an exact version.
 
 import { createView, type KeyEventLike, type PortLike } from './channel.ts'
+import { guardDrops } from './drops.ts'
 import type { KeyLike } from './keys.ts'
 import type { View } from './types.ts'
 
@@ -38,17 +39,7 @@ export const view: View = createView({
       { capture: true },
     )
   },
-  onDrag: (listener) => {
-    for (const type of ['dragenter', 'dragover', 'drop'] as const) {
-      window.addEventListener(type, (e) => {
-        // A page that does something with them itself has said so.
-        if (e.defaultPrevented || e.dataTransfer?.types.includes('Files') !== true || !listener()) return
-        // Else the browser would open the file here. The window takes it, a moment later.
-        e.preventDefault()
-        e.dataTransfer.dropEffect = 'none'
-      })
-    }
-  },
+  onDrag: (listener) => guardDrops(window, listener),
   hasGesture: () => navigator.userActivation?.isActive === true,
   onLeave: (listener) => {
     window.addEventListener('blur', listener)

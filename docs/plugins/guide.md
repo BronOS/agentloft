@@ -166,6 +166,8 @@ await ctx.transfers.offer('src')
   at that point (`''` for the project's own, `null` for none) and shows it, `left()` takes that away again, and
   `dropped(paths, folder)` hears what came. In a browser and on another computer the files are uploaded; in the desktop
   app on the daemon's own computer the daemon copies them from where they are. Your page never learns where that is.
+  Files dropped on a page that does not take them go nowhere: `view.js` keeps the browser from opening them in its place,
+  unless your own handlers for `dragover` and `drop` take them. An `<input type="file">` still does.
 
   ```ts
   view.takeDrops({
@@ -296,6 +298,8 @@ it opens (`contributes.openers`, at most 16 openers of 128 kinds each):
   area.readOnly = view.file.readOnly
   area.addEventListener('input', () => view.file.edited(area.value))
   ```
+- **`readOnly` never changes under your page.** When the file may be changed from now on, or no more, your page is closed and
+  a new one opens for it, unless what is typed there is not saved yet. So read it once, at the start.
 - **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
   opens these views with the file: `ctx.views.open` refuses the host `file`.
 - While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.

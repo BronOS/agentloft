@@ -91,11 +91,11 @@ Download.
 **The person's commands** are kept as argv, split when typed, `{file}` a word of its own, never a shell. The path is
 absolute, so a file named `-x` is no option. They run in the project folder. The program is a name or a whole path,
 never one inside the project: what lies there is not the person's choice. One command serves every project, so this is
-asked each time it starts, of the project it starts in, also when a link leads there. And for these terminals the
-relative folders in the person's PATH (`node_modules/.bin`, `.`) are left out; every other terminal has the PATH as it
-is. Defining one
-widens nothing (ADR 0023): a window can start any command already. It is the person's alone, in Settings › Files or Open
-with…; no plugin, agent or guest reaches either. A command chosen for every other file opens only text.
+asked each time it starts, of the project it starts in, also when a link leads there or the person's PATH does. And for
+these terminals the relative folders in the person's PATH (`node_modules/.bin`, `.`) are left out; every other terminal
+has the PATH as it is. Defining one widens nothing (ADR 0023): a window can start any command already. It is the
+person's alone, in Settings › Files or Open with…; no plugin, agent or guest reaches either. A command chosen for every
+other file opens only text.
 
 **The system's app** runs on the person's computer, so it is offered only in the desktop app on the daemon's own
 machine: the daemon takes it as an answer only for a window signed in by one of the app's tickets, and elsewhere the
@@ -163,7 +163,8 @@ storage (IndexedDB), since a browser does not let a closing window wait: the nex
 In the app, main first gives each window up to 2 s to save, at close, quit and restart. A page that then still has the
 only copy of a text (no room for the draft either) says so, and main asks the person before the window goes, also for a
 window on another computer's daemon. Removing a daemon from the app deletes its drafts too, so there every text that is
-not saved is asked about, and the question itself says that drafts go.
+not saved is asked about, and the question itself says that drafts go. Before they do, its windows are hidden and asked
+once more: what was typed while the person answered for another window is in no other question.
 
 From the moment a person closes a file until it is gone, its page takes no keys: what is typed in that moment would be
 neither saved nor asked about. When the file stays after all, the page has them back.
@@ -181,11 +182,12 @@ it. The temporary file's name is kept in the store until it is gone, so the next
 somebody else's text is in it: that file stays, and only the daemon's log names it.
 
 The mode, access list and extended attributes are kept as they are, a link is followed to its file. v1's rules stay:
-line ends and the byte order mark as they were (in a file that mixes line ends each line has the one the text gives it);
-read-only for text that is not UTF-8, for a file with several hard links and one that may not be written, also because it
-belongs to another user. When that changes, the file's page is opened anew, unless text in it is not saved. A file that
-is gone is made again only by a save that says so, with the mode it last had if a window had read it since the daemon
-started; else, and for its access list, as any new file in that folder.
+line ends and the byte order mark as they were (in a file that mixes line ends each line has the one the text gives it;
+when somebody else makes them all of one kind over a person's change of line ends alone, that is a conflict, though the
+file then keeps its own); read-only for text that is not UTF-8, for a file with several hard links and one that may not
+be written, also because it belongs to another user. When that changes, the file's page is opened anew, unless text in
+it is not saved. A file that is gone is made again only by a save that says so, with the mode it last had if a window
+had read it since the daemon started; else, and for its access list, as any new file in that folder.
 
 **A change on disk** comes by watching the folder of each open file a window has read, and is told at most twice a second;
 a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.
@@ -257,7 +259,7 @@ section 5, so there is one way for file bytes.
   log. One for reading works once, within 60 s; one for an upload lives while its pieces come, 60 s apart at most.
 - **Download** streams. A folder is a `.zip`: 2 GB and 20,000 files at most, without `.git`; links are left out. What is
   typed there is saved first, also when a link leads to the file, and where it cannot be nothing is downloaded and the
-  window says why. A file that gets shorter while it goes into a `.zip` breaks the download off, in words. In the
+  window says why. A file that gets shorter before it is in the `.zip` breaks the download off, in words. In the
   desktop app both kinds of session refuse every download today; each gets one exception, for such an address after a
   recent click, to the system's save dialog, with v1's limits on size, rate and names for a daemon elsewhere.
 - **Upload** goes in pieces to a temporary file beside its target and is put in place at the end, never over a file
@@ -267,10 +269,12 @@ section 5, so there is one way for file bytes.
   where each is a path that is typed. What was left by a crash is removed at the next start, but for somebody else's
   text, as for a save. A cancel leaves nothing. Names are checked; `.git` is refused.
 - The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
-  tells the page how far it is. It needs the plugin's right to write in the project.
+  tells the page how far it is. From half a second on there is a line with Cancel, also while the files are still
+  counted. It needs the plugin's right to write in the project.
 - **A drop on the tree** goes into the folder under the pointer: a file's row means the folder it is in, the empty space
   the project's own. The row that takes it is marked, a closed folder opens after 0.7 s, and Esc or leaving takes the
-  mark away. Files dropped anywhere else in the page or the window go nowhere.
+  mark away. Files dropped anywhere else in the page or the window go nowhere, and on no page of a plugin does the
+  browser open them in its place.
 - **The window takes the drop, not the page.** A page says with `view.takeDrops({ over, left, dropped })` that it takes
   some. When files are held over it, the window lays a clear cover over its frame, asks the page which folder is at the
   point under the pointer, and gets the drop itself. So what goes into the project is what the person let go of, never
@@ -280,8 +284,12 @@ section 5, so there is one way for file bytes.
 - **A copy** is an upload whose bytes the daemon reads itself, from where the dropped files are: `files.copy` looks at
   them and asks about taken names, `files.startCopy` copies. The names, the limits, the temporary files, a cancel and
   what is left after a crash are an upload's. Links are not followed: they are left out, and the person is told how
-  many. A file that changes while it is copied is not put in its place. It keeps its permissions and, on a Mac, its tags
-  and the mark that it came from the internet. Folders with no file in them are not made.
+  many. A file is copied whole, as it is when its turn comes, also when it was saved anew since the drop; one that
+  changes under the copy is read anew, and after three times left out. Never a part of one, and so never one over a good
+  file. A copy keeps its source's permissions and is never more open than that; over a file that the person said Replace
+  of it has that file's, as a save and an upload do. When that file is another one by then, the copy gets a name beside
+  it, and its source's permissions again. On a Mac it keeps its tags and the mark that it came from the internet;
+  without that mark there is no copy. Folders with no file in them are not made.
 - **What a copy may read** is what was dropped, wherever that is, but for agentloft's own data. The path never comes
   from a page: the window has the `File` of the drop itself, and the app's preload asks the system where that file is. A
   `File` that a script made is on no disk and has no path. The daemon takes `files.copy` only from a window of the

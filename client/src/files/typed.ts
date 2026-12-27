@@ -73,10 +73,18 @@ export function typed(t: Typed, text: string, crossed: boolean): void {
   t.base = unseen(t.base, '')
 }
 
+/** Whether `text`, typed over a file with such line ends, differs from `v` in line ends that are the person's own: theirs
+ * mixed them, and the file there does not any more. By `same` alone it would count as saved, and nothing of it is. */
+export const endsDiffer = (text: string, over: string | undefined, v: Version): boolean =>
+  over === 'mixed' && v.is.text?.lineEnds !== 'mixed' && v.text !== text && same(v.text, text, v.is)
+
 /** A text an earlier window left, typed over `revision`. */
-export function offered(t: Typed, d: { text: string; revision: string; time: number }, disk: Conflict['disk']): void {
+export function offered(t: Typed, d: { text: string; revision: string; time: number; lineEnds: 'lf' | 'crlf' | 'mixed' }, disk: Conflict['disk']): void {
   t.text = d.text
-  if (disk !== 'gone' && disk.revision !== d.revision) t.base = unseen(disk, d.revision)
+  if (disk !== 'gone' && disk.revision !== d.revision) {
+    const { is } = disk
+    t.base = unseen({ ...disk, is: is.text ? { ...is, text: { ...is.text, lineEnds: d.lineEnds } } : is }, d.revision)
+  }
   t.conflict = { disk, other: null, draft: d.time }
 }
 
@@ -152,10 +160,11 @@ export function found(t: Typed, v: Version, other: string | null): 'same' | 'sav
   const second = other ?? c?.other ?? null
   const had = unsaved(t)
   const mine = theirs(t)
+  const ends = mine && endsDiffer(t.text, t.base.is.text?.lineEnds, v) && !t.sent.includes(v.text!)
   t.unsure = false
   t.anew = false
-  // The person is told of a second text, whatever is under the name now.
-  if (second === null) {
+  // The person is told of a second text, whatever is under the name now, and of line ends of theirs that are not there.
+  if (second === null && !ends) {
     if (same(v.text, t.text, v.is)) {
       t.base = v
       t.conflict = null

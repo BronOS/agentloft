@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { AgentloftError } from '../../src/plugin/errors.ts'
+import { guardDrops } from '../../view/src/drops.ts'
 import { harness, INIT, NONCE, settle } from './view-harness.ts'
 
 type H = ReturnType<typeof harness>
@@ -604,6 +605,28 @@ describe('the page module', () => {
     h.send({ t: 'drag', n: 3, x: 1, y: 1 })
     assert.deepEqual(await h.next(), { t: 'place', n: 3, folder: null })
     h.close()
+  })
+
+  it('files that no page takes are not the browser’s to open, but for a field for files', () => {
+    const listeners = new Map<string, (e: DragEvent) => void>()
+    let taken = false
+    guardDrops({ addEventListener: (type, l) => void listeners.set(type, l) }, () => taken)
+    /** Whether the browser may do what it does by itself. */
+    const goes = (type: string, at: object, types = ['Files'], defaultPrevented = false) => {
+      let browsers = true
+      const dataTransfer = { types, dropEffect: 'copy' }
+      listeners.get(type)!({ dataTransfer, defaultPrevented, composedPath: () => [at], preventDefault: () => (browsers = false) } as unknown as DragEvent)
+      assert.equal(dataTransfer.dropEffect, browsers ? 'copy' : 'none')
+      return browsers
+    }
+    const [body, field, text] = [{ tagName: 'BODY' }, { tagName: 'INPUT', type: 'file' }, { tagName: 'INPUT', type: 'text' }]
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      assert.deepEqual([goes(type, body), goes(type, text), goes(type, field)], [false, false, true], type)
+      assert.equal(goes(type, body, ['text/plain']), true, 'a text is no file')
+      assert.equal(goes(type, body, ['Files'], true), true, 'the page took them itself')
+    }
+    taken = true
+    assert.equal(goes('dragover', field), false, 'the window takes all of them')
   })
 
   it('a press is told only where the page can upload', async () => {

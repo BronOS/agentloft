@@ -12,6 +12,7 @@
 //! left, nor of a folder made for them. Files dropped on a terminal stay all or none: a path is typed, or told to the
 //! person, only when all of them are there. All that touches the disk is blocking: off the async workers.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -19,7 +20,7 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -119,6 +120,8 @@ pub enum Why {
     NoSpace,
     /// Its folder went away, or is another one now.
     Moved,
+    /// Others wrote to the file it was to replace, more than once in that moment.
+    Crossed,
     Failed(String),
 }
 
@@ -131,6 +134,7 @@ impl Why {
             Why::Ended => failed("the upload ended").because("ended"),
             Why::NoSpace => failed("the disk is nearly full: 1 GB of it stays free").because("noSpace"),
             Why::Moved => failed("its folder was moved or deleted meanwhile").because("moved"),
+            Why::Crossed => failed("something else wrote to that file at the same moment: upload it again"),
             Why::Failed(why) => failed(&why),
         }
     }
@@ -196,6 +200,11 @@ impl Was {
         let mode = st.st_mode as u32;
         Was { seen: Seen::of(st), mode, group: st.st_gid }
     }
+
+    /// Its permissions for a file of another group, which may do no more than everybody.
+    fn for_others(&self) -> u32 {
+        self.mode & (0o707 | (self.mode & 0o007) << 3)
+    }
 }
 
 /// The temporary file of one that comes.
@@ -207,6 +216,8 @@ struct Temp {
     received: u64,
     /// The person said Replace, before its first byte: only they read it until it has its place.
     replaces: bool,
+    /// As it was when it got its place. Taken back from there, it may have what somebody wrote into it meanwhile.
+    placed: Cell<Option<Seen>>,
 }
 
 impl Temp {
@@ -220,7 +231,9 @@ impl Temp {
         let name = OsString::from(name);
         let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         match openat(dir.fd.as_fd(), &name, flags, mode as libc::mode_t) {
-            Ok(fd) => Ok(Temp { record, dir, name, file: File::from(fd), received: 0, replaces }),
+            Ok(fd) => {
+                Ok(Temp { record, dir, name, file: File::from(fd), received: 0, replaces, placed: Cell::new(None) })
+            }
             Err(e) => {
                 temps.temp_done(record);
                 Err(e.into())
@@ -235,12 +248,21 @@ impl Temp {
         mine.is_some() && lstat_at(dir, name).ok().flatten().as_ref().map(id) == mine.as_ref().map(id)
     }
 
+    fn seen(&self) -> Option<Seen> {
+        fstat(self.file.as_fd()).ok().as_ref().map(Seen::of)
+    }
+
+    /// Nobody wrote into it while it had its place.
+    fn untouched(&self) -> bool {
+        self.placed.get().is_none_or(|then| self.seen() == Some(then))
+    }
+
     fn remove(self, temps: &dyn SaveTemps) {
         let dir = self.dir.fd.as_fd();
-        if self.is(dir, &self.name) {
+        if self.is(dir, &self.name) && self.untouched() {
             return forget(temps, self.record, dir, &self.name);
         }
-        // Never a file somebody else has under its name: it stays, without its record.
+        // Never a file somebody else has under its name, or wrote to: it stays, without its record.
         temps.temp_done(self.record);
         if !matches!(lstat_at(dir, &self.name), Ok(None)) {
             eprintln!("files.upload: a file that was there during an upload is kept as {}", self.name.display());
@@ -263,11 +285,18 @@ struct Item {
     names: Vec<String>,
     /// Of a copy: where the daemon reads it.
     from: Option<copy::Source>,
-    size: u64,
+    /// As the window said. Of a copy it is the file's own once that is open.
+    size: AtomicU64,
     /// The file that had its name when the upload began.
     seen: Option<Was>,
     replace: AtomicBool,
     state: Mutex<State>,
+}
+
+impl Item {
+    fn size(&self) -> u64 {
+        self.size.load(Ordering::Relaxed)
+    }
 }
 
 struct Clock {
@@ -401,10 +430,17 @@ impl Uploads {
                     refused.push(RefusedFile { file: n, why });
                     Vec::new()
                 });
-                Item { names, from, size, seen: None, replace: AtomicBool::new(false), state: Mutex::new(State::New) }
+                Item {
+                    names,
+                    from,
+                    size: AtomicU64::new(size),
+                    seen: None,
+                    replace: AtomicBool::new(false),
+                    state: Mutex::new(State::New),
+                }
             })
             .collect();
-        let all: u64 = items.iter().filter(|i| !i.names.is_empty()).map(|i| i.size).sum();
+        let all: u64 = items.iter().filter(|i| !i.names.is_empty()).map(Item::size).sum();
         if inner.room(dir.fd.as_fd()).is_some_and(|free| free < all.saturating_add(KEEP_FREE)) {
             return Err(Why::NoSpace.wire());
         }
@@ -721,7 +757,7 @@ impl Inner {
             return Err(Why::At(received));
         }
         let size = bytes.len() as u64;
-        if received + size > item.size || (size == 0 && item.size > 0) || size > u64::from(UPLOAD_PIECE_MAX) {
+        if received + size > item.size() || (size == 0 && item.size() > 0) || size > u64::from(UPLOAD_PIECE_MAX) {
             return Err(Why::Size);
         }
         // From here on, what fails is the end of this file: nothing of it is left.
@@ -739,7 +775,14 @@ impl Inner {
                     Some(from) => from.mode(),
                     None => 0o666,
                 };
-                Temp::make(&*self.temps, &root, dir, mode, replaces)?
+                let temp = Temp::make(&*self.temps, &root, dir, mode, replaces)?;
+                if let Some(from) = item.from.as_ref().filter(|_| !replaces)
+                    && let Err(e) = from.keep_group(&temp.file)
+                {
+                    temp.remove(&*self.temps);
+                    return Err(e.into());
+                }
+                temp
             }
         };
         step(Step::Made);
@@ -770,26 +813,26 @@ impl Inner {
         mut temp: Temp,
         bytes: &[u8],
         step: &mut dyn FnMut(Step),
-    ) -> Result<State, (Why, Option<Temp>)> {
+    ) -> Result<State, (Why, Option<Box<Temp>>)> {
         let size = bytes.len() as u64;
         if self.room(temp.dir.fd.as_fd()).is_some_and(|free| free < size.saturating_add(KEEP_FREE)) {
-            return Err((Why::NoSpace, Some(temp)));
+            return Err((Why::NoSpace, Some(Box::new(temp))));
         }
         if let Err(e) = temp.file.write_all_at(bytes, temp.received) {
-            return Err((e.into(), Some(temp)));
+            return Err((e.into(), Some(Box::new(temp))));
         }
         temp.received += size;
-        if temp.received < item.size {
+        if temp.received < item.size() {
             return Ok(State::Coming(temp));
         }
         let replaces = item.seen.is_some() && item.replace.load(Ordering::Relaxed);
-        let whole = match &item.from {
-            Some(from) if !replaces => from.finish(&temp.file).and_then(|()| copy::settle(&temp.file)),
-            Some(from) => from.finish(&temp.file).and_then(|()| temp.file.sync_all()),
-            None => temp.file.sync_all(),
-        };
-        if let Err(e) = whole {
-            return Err((e.into(), Some(temp)));
+        let marked = item.from.as_ref().map_or(Ok(()), |from| from.finish(&temp.file));
+        let whole = marked.and_then(|()| match item.from.is_some() && !replaces {
+            true => Ok(copy::settle(&temp.file)?),
+            false => Ok(temp.file.sync_all()?),
+        });
+        if let Err(why) = whole {
+            return Err((why, Some(Box::new(temp))));
         }
         step(Step::Filled);
         match self.place(upload, item, &temp, step) {
@@ -798,7 +841,7 @@ impl Inner {
                 forget(&*self.temps, temp.record, temp.dir.fd.as_fd(), &temp.name);
                 Ok(State::Placed(real))
             }
-            Err(why) => Err((why, Some(temp))),
+            Err(why) => Err((why, Some(Box::new(temp)))),
         }
     }
 
@@ -821,10 +864,15 @@ impl Inner {
         }
         step(Step::Checked);
         let to = dir.fd.as_fd();
+        temp.placed.set(temp.seen());
         let replaced = match item.seen.as_ref().filter(|_| temp.replaces) {
             Some(was) => replace(&*self.temps, temp, &dir, leaf, was, step)?,
             None => false,
         };
+        if let Some(from) = item.from.as_ref().filter(|_| temp.replaces && !replaced) {
+            // It takes nobody's place, so it is what it was copied from, and not what it was meant for.
+            from.like_own(&temp.file)?;
+        }
         let name = if replaced { leaf.to_os_string() } else { new_name(temp, to, leaf)? };
         step(Step::Placed);
         if !stands(&dir) {
@@ -834,7 +882,7 @@ impl Inner {
                 true => matches!(exchange(from, &temp.name, leaf), Ok(true)),
                 false => rename_new_into(to, &name, from, &temp.name).is_ok(),
             };
-            if temp.is(to, &name) && !back() && !replaced {
+            if temp.is(to, &name) && !back() && !replaced && temp.untouched() {
                 let _ = unlink_at(to, &name, false);
             }
             return Err(Why::Moved);
@@ -863,7 +911,7 @@ fn replace(
     let (from, to, seen) = (temp.dir.fd.as_fd(), dir.fd.as_fd(), was.seen);
     let old = lstat_at(to, leaf).ok().flatten().filter(|st| Seen::of(st) == seen && temp.dir.real == dir.real);
     let Some(old) = old else {
-        // Under another name it is no more open than the file it was meant for.
+        // Under another name an upload is no more open than the file it was meant for. A copy is like its source then.
         like(&temp.file, was)?;
         return Ok(false);
     };
@@ -913,7 +961,7 @@ fn put_back(temp: &Temp, to: BorrowedFd, leaf: &OsStr, ours: Seen, step: &mut dy
         put = theirs;
     }
     new_name(temp, to, leaf)?;
-    Err(Why::Failed("something else wrote to that file at the same moment: upload it again".into()))
+    Err(Why::Crossed)
 }
 
 /// Gives the new file the group and the permissions of the one it replaces, never set-id. A group this user is not in
@@ -922,12 +970,11 @@ fn like(file: &File, was: &Was) -> Result<(), Why> {
     let kept = fstat(file.as_fd())?.st_gid == was.group
         // SAFETY: a valid descriptor; -1 leaves the owner as it is.
         || unsafe { libc::fchown(file.as_raw_fd(), libc::uid_t::MAX, was.group) } == 0;
-    let everybody = (was.mode & 0o007) << 3;
-    Ok(set_mode(file, if kept { was.mode } else { was.mode & (0o707 | everybody) })?)
+    Ok(set_mode(file, if kept { was.mode } else { was.for_others() })?)
 }
 
 fn placed(upload: &Upload, item: &Item, real: &RelPath) -> UploadPiece {
-    UploadPiece { received: u32::try_from(item.size).unwrap_or(u32::MAX), path: Some(path_of(upload, real)) }
+    UploadPiece { received: u32::try_from(item.size()).unwrap_or(u32::MAX), path: Some(path_of(upload, real)) }
 }
 
 /// Where a file in its place is, as the window is told.

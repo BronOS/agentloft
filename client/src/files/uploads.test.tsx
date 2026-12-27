@@ -69,6 +69,9 @@ function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error 
   const said = () => [...document.querySelectorAll('.al-toast')].slice(at).map((t) => t.textContent)
   return { calls, start, said, lose, how: () => how }
 }
+/** The one said last. What earlier tests said goes by the clock, so in a test that waits it cannot be counted. */
+const lastSaid = () => [...document.querySelectorAll('.al-toast')].at(-1)?.textContent
+const noop = () => {}
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })))
 const all = (n: number) => act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: `The same for the other ${n}` })))
 const title = () => screen.getByRole('dialog').querySelector('h1')!.textContent
@@ -271,13 +274,15 @@ it('a page without the person’s click is asked about first', async () => {
 // ── Dropped ──
 
 /** The daemon's side of a copy: `tell` is its word on how it goes. */
-function copies(begun: { files: string[]; taken?: TakenName[]; refused?: RefusedFile[]; leftOut?: number }, placed: PlacedFile[]) {
+function copies(begun: { files: string[]; taken?: TakenName[]; refused?: RefusedFile[]; leftOut?: number }, placed: PlacedFile[] | Error, looks?: Promise<void>) {
   const calls: [string, unknown][] = []
   const hears = new Set<(d: unknown) => void>()
   const client = {
     on: (_: string, f: (d: unknown) => void) => (hears.add(f), () => void hears.delete(f)),
     call: async (method: string, params: unknown) => {
       calls.push([method, params])
+      if (method === 'files.copy') await looks
+      if (method === 'files.endUpload' && placed instanceof Error) throw placed
       if (method === 'files.copy') return { upload: 3, taken: [], refused: [], leftOut: 0, sizes: begun.files.map(() => 2), ...begun }
       return method === 'files.endUpload' ? { files: placed } : {}
     },
@@ -326,6 +331,41 @@ it('a copy that is cancelled names what is there already, and one file that fail
   expect(f.said().at(-1)).toBe('b.md was not copied: it is not there any more. a.md is in docs/, without one link or file that could not be copied.')
 })
 
+it('so many files, or such long paths, that the daemon would not take them are refused in words, and nothing is sent', async () => {
+  onDisk()
+  const w = copies({ files: [] }, [])
+  await w.start(Array.from({ length: 12_000 }, (_, i) => `${i}.jpg`))
+  expect(w.said().at(-1)).toBe('Up to 2,000 files are copied at once, and there are 12,000. Drop fewer of them, or pack them into an archive first.')
+  expect(w.how()).toMatchObject({ error: { reason: 'tooBig' } })
+  await w.start(Array.from({ length: 2000 }, (_, i) => `${'d'.repeat(600)}${i}`))
+  expect(w.said().at(-1)).toBe('2,000 items could not be copied: their names are too long together. Drop the folder they are in')
+  expect(w.calls).toEqual([])
+})
+
+it('while the daemon still looks at what was dropped there is a line, and Cancel ends it at once', async () => {
+  onDisk()
+  let looked = noop
+  const w = copies({ files: ['big/a'] }, [], new Promise((r) => (looked = r)))
+  await w.start(['big'])
+  expect(screen.queryByRole('button', { name: 'Cancel: Copying big to docs/' })).toBeNull()
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Copying big to docs/')
+  expect(lastSaid()).toBe('Copy cancelled. Nothing half done is left.')
+  expect(w.how()).toEqual({ paths: [], cancelled: true })
+  // What it finds then is for nobody.
+  await act(async () => looked())
+  expect(w.calls.map(([m]) => m)).toEqual(['files.copy', 'files.endUpload'])
+})
+
+it('a copy whose end the daemon does not tell is not passed over in silence', async () => {
+  onDisk()
+  const w = copies({ files: ['a.md', 'b.md'] }, new Error('timeout'))
+  await w.start(['a.md', 'b.md'])
+  await w.tell({ sent: 4, done: true })
+  expect(w.said()).toEqual(['Copying 2 files to docs/ ended, but agentloft did not say which files are there. Look in docs/'])
+  expect(w.how()).toMatchObject({ paths: [null, null], error: { code: 'timeout' } })
+})
+
 /** An entry as a browser has it: a folder is `[name, what is in it]`, null a file that cannot be read. */
 type Tree = string | null | readonly [string, readonly Tree[]]
 const entryOf = (t: Tree): FileSystemEntry => {
@@ -355,6 +395,22 @@ it('in a browser every file in what was dropped goes up, without .git, and what 
   expect(await dropped(['nothing', []])).toEqual({ method: undefined, paths: undefined, said: 'Nothing was uploaded: there are no files in it' })
   const more = await dropped(['big', Array.from({ length: 5000 }, (_, i) => `${i}`)])
   expect([more.method, more.said]).toEqual([undefined, 'Up to 2,000 files go up at once, and there are more. Upload a smaller folder, or pack it into an archive first.'])
+})
+
+it('while the browser still hands out a dropped folder there is a line, and Cancel ends it: nothing goes', async () => {
+  const w = world()
+  const session = { client: { call: async (m: string) => (w.calls.push([m, null]), {}) }, onClient: () => () => {} } as unknown as Session
+  let more: (e: FileSystemEntry[]) => void = noop
+  let asked = 0
+  const big = { isFile: false, isDirectory: true, name: 'big', createReader: () => ({ readEntries: (yes: typeof more) => void (asked++, (more = yes)) }) } as never
+  let how: Uploaded | null = null
+  await act(async () => void drop(session, { project: 'p1', folder: 'docs', tops: [{ file: new File([], 'big'), entry: big }] }, { projectName: 'harbor' }).then((h) => (how = h)))
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Uploading big to docs/')
+  await act(async () => more([entryOf('a')]))
+  await vi.waitFor(() => expect(how).toEqual({ paths: [], cancelled: true }))
+  expect([w.calls, asked, lastSaid()]).toEqual([[], 1, 'Upload cancelled. Nothing half done is left.'])
+  expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull()
 })
 
 it('in the app what is on no disk, as a picture out of a web page, goes up', async () => {

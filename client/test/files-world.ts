@@ -25,7 +25,7 @@ export interface Written {
 }
 
 /** The disk, the panes and one window on them. */
-export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefined; claims?: () => Promise<void> } = {}) {
+export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefined; claims?: () => Promise<void>; panes?: 'all taken' } = {}) {
   const disk = new Map<string, { text: string; rev: number; theirs: boolean }>()
   let rev = 0
   const write = (path: string, text: string, theirs = true) => void disk.set(path, { text, rev: ++rev, theirs })
@@ -129,6 +129,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
         return {}
       case 'files.open': {
         if (!disk.has(p.path as string)) throw refused('notFound', 'there is no such file')
+        if (o.panes) throw new ProtocolError('limited', 'this project has too many files open')
         const f = pane(9, p.path as string)
         setFiles({ ...files, 9: f })
         return { kind: 'file', file: f }

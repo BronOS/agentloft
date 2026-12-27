@@ -88,7 +88,8 @@ export interface ViewFrameProps {
   onUpload?: (ask: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void) => Promise<{ paths: (string | null)[] } | { error: PageError }>
   /** The person dropped files on the page, at this folder: where they are at the end. Absent where nobody may. */
   onDrop?: (folder: string, tops: Top[], signal: AbortSignal) => Promise<(string | null)[]>
-  /** The person chose files to upload, and nothing comes of it before `onUpload` is asked: they are told why. */
+  /** The person chose files to upload, or let them go on the page, and nothing comes of it before `onUpload` or `onDrop` is
+   * asked: they are told why. */
   onNoUpload?: (why: string) => void
   handle?: (h: FrameHandle | null) => void
   /** Nothing its plugin may do with a click asks the browser for it. */
@@ -573,12 +574,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       ) : null}
       {covered && state === 'ready' && p.onDrop ? (
         <DropCover
-          place={(x, y) => places.current.ask((n) => channel.current?.send({ t: 'drag', n, x, y }))}
+          place={(x, y, ms) => places.current.ask((n) => channel.current?.send({ t: 'drag', n, x, y }), ms)}
           onEnd={() => {
             setCovered(false)
             channel.current?.send({ t: 'drag' })
           }}
           onDrop={dropped}
+          onLate={() => p.onNoUpload?.(`${p.pluginName} did not say in time where the files go, so nothing was taken. Drop them again.`)}
         />
       ) : null}
     </div>

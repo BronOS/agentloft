@@ -332,6 +332,20 @@ async fn a_file_cut_short_on_the_way_breaks_its_zip() {
     r.none_left().await;
 }
 
+/// As above, for one that was cut in the moment between the walk's look and the read.
+#[test]
+fn a_file_shorter_than_the_walk_saw_it_breaks_its_zip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("f");
+    std::fs::write(&at, "abc").unwrap();
+    let put = |size| {
+        let (file, gauge) = (File::open(&at).unwrap(), Gauge { read: Cell::new(0), left_out: Cell::new(0) });
+        zip_file(&mut Zip::new(Vec::new()), "f", Meta { mode: 0o600, modified: 0 }, &file, size, &gauge)
+    };
+    assert!(put(3).is_ok() && put(2).is_ok(), "one that grew is as long as it was");
+    assert!(matches!(put(4), Err(End::Failed(why)) if why.contains("changed while")));
+}
+
 #[tokio::test]
 async fn a_folder_has_its_limits() {
     let r = rig();

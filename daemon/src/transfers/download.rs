@@ -489,21 +489,32 @@ fn write_folder(root: &Root, top: &RelPath, name: &str, gauge: &Gauge, sink: &mu
             At::LeftOut => gauge.leave_out(),
             At::Folder(name, meta) => zip.folder(name, meta)?,
             At::File(name, meta, rel, size) => match open_plain(root, rel) {
-                Some(file) => {
-                    // As long as it is now, but never more than was counted, so the limit holds whatever grows meanwhile.
-                    let (size, before) = (file.metadata()?.len().min(size), gauge.read.get());
-                    zip.file(name, meta, &mut Counted((&file).take(size), gauge))?;
-                    if gauge.read.get() - before < size {
-                        // Cut short under the read: half a file in a whole .zip would look like all of it.
-                        return Err(End::Failed("a file in it changed while it was downloaded: try again".into()));
-                    }
-                }
+                Some(file) => zip_file(&mut zip, name, meta, &file, size, gauge)?,
                 None => gauge.leave_out(),
             },
         }
         Ok(())
     })?;
     zip.finish()?;
+    Ok(())
+}
+
+/// Puts a file into the .zip, as long as it was when the walk met it: never more, so the limit holds whatever grows
+/// meanwhile, and one that is shorter by now, before the read or under it, ends the download. Half a file in a whole .zip
+/// would look like all of it.
+fn zip_file(
+    zip: &mut Zip<impl Write>,
+    name: &str,
+    meta: Meta,
+    file: &File,
+    size: u64,
+    gauge: &Gauge,
+) -> Result<(), End> {
+    let before = gauge.read.get();
+    zip.file(name, meta, &mut Counted(file.take(size), gauge))?;
+    if gauge.read.get() - before < size {
+        return Err(End::Failed("a file in it changed while it was downloaded: try again".into()));
+    }
     Ok(())
 }
 

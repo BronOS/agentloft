@@ -1131,6 +1131,12 @@ pub(crate) mod testing {
             Conn { caller: self.caller.by_ticket(), ..self }
         }
 
+        /// Its window is on another computer.
+        pub fn elsewhere(self) -> Conn {
+            let _ = self.caller.outbox.clone().from_elsewhere();
+            self
+        }
+
         /// Offers it every event the fake fan-out sends, as the server does for a connection after `hello`.
         pub fn join(self, fanout: &crate::ports::fake::RecordingFanout) -> Conn {
             fanout.add(self.caller.identity.clone(), self.caller.outbox.clone());

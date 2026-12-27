@@ -769,16 +769,15 @@ impl State {
             // An agent's command line comes from its adapter at each start (`crate::agents::start`).
             Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
+        let mut extra = Vec::new();
         // The person's command for a file runs in every project: no project's folder may supply its program.
         if tab.file.is_some() {
-            crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir)?;
-        }
-        let extra = tab.file.is_some().then(|| {
             let env = (self.spawner.env)();
             let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
-            ("PATH".to_string(), crate::agents::bin::without_relative(path))
-        });
-        let extra = extra.into_iter().collect();
+            let path = crate::agents::bin::without_relative(path);
+            crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir, &path)?;
+            extra.push(("PATH".to_string(), path));
+        }
         self.spawn_program(tab.id, &tab.project, argv, extra, dir, ((cols, rows), colours), run)
     }
 

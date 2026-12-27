@@ -71,6 +71,32 @@ export async function mayGo(pages: readonly number[], ask: (id: number) => Promi
   return lost
 }
 
+/** A window that goes for good. */
+export interface Going {
+  id: number
+  hide(): void
+  show(): void
+}
+
+/** Before windows go with all that their pages stored: `may` as {@link mayGo}, and once more when nobody can type in them any
+ * more. What was typed after a page had answered, while the person was asked about another one, would be in nobody's
+ * question. False: they go back to one, and all are there again. */
+export async function mayGoForGood(windows: readonly Going[], may: (ids: number[]) => Promise<boolean>): Promise<boolean> {
+  const ids = windows.map((w) => w.id)
+  if (!(await may(ids))) return false
+  const hide = () => {
+    for (const w of windows) w.hide()
+  }
+  hide()
+  if (await may(ids)) {
+    // One came up again with its question.
+    hide()
+    return true
+  }
+  for (const w of windows) w.show()
+  return false
+}
+
 /** The system dialog for a page that has the only copy of a text: the window is closing, or goes elsewhere. The first
  * button keeps it. */
 export const LOSE_TEXT = {

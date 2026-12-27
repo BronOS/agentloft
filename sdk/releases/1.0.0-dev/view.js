@@ -796,6 +796,19 @@ function pageFrom(from) {
   return { access, client: from.client ?? 0 };
 }
 
+// view/src/drops.ts
+function guardDrops(w, taken = () => false) {
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    w.addEventListener(type, (e) => {
+      if (e.defaultPrevented || e.dataTransfer?.types.includes("Files") !== true) return;
+      const at = e.composedPath()[0];
+      if (!taken() && at?.tagName === "INPUT" && at.type === "file") return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    });
+  }
+}
+
 // view/src/index.ts
 var view = createView({
   hash: location.hash,
@@ -825,15 +838,7 @@ var view = createView({
       { capture: true }
     );
   },
-  onDrag: (listener) => {
-    for (const type of ["dragenter", "dragover", "drop"]) {
-      window.addEventListener(type, (e) => {
-        if (e.defaultPrevented || e.dataTransfer?.types.includes("Files") !== true || !listener()) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "none";
-      });
-    }
-  },
+  onDrag: (listener) => guardDrops(window, listener),
   hasGesture: () => navigator.userActivation?.isActive === true,
   onLeave: (listener) => {
     window.addEventListener("blur", listener);

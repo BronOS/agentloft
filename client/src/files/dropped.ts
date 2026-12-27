@@ -30,12 +30,12 @@ const some = (dir: FileSystemDirectoryReader) => new Promise<FileSystemEntry[]>(
 const fileOf = (entry: FileSystemFileEntry) => new Promise<File | null>((resolve) => entry.file(resolve, () => resolve(null)))
 
 /** The files in them, with the folders they come in, without `.git`. One more than an upload takes is enough to say that they
- * are too many. `leftOut`: how much of it could not be read. */
-export async function filesIn(tops: readonly Top[]): Promise<{ files: Item[]; leftOut: number }> {
+ * are too many. `leftOut`: how much of it could not be read. When `signal` ends it, it is not all. */
+export async function filesIn(tops: readonly Top[], signal?: AbortSignal): Promise<{ files: Item[]; leftOut: number }> {
   const files: Item[] = []
   let leftOut = 0
   let seen = 0
-  const full = () => files.length > UPLOAD_FILES_MAX || seen > MOST_ENTRIES
+  const full = () => signal?.aborted === true || files.length > UPLOAD_FILES_MAX || seen > MOST_ENTRIES
   const take = async (entry: FileSystemEntry, path: string): Promise<void> => {
     seen++
     if (full() || git(entry.name)) return

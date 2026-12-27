@@ -8,36 +8,41 @@ import { hasFiles, topsOf, type Top } from '../files/dropped.ts'
 
 /** With nothing held over it for so long, the drag ended somewhere that told nobody. */
 const GONE_MS = 2000
+/** How long the page may take to say which folder it is: once they are let go, longer, since it is the last time it is asked. */
 const ANSWER_MS = 1000
+const DROP_ANSWER_MS = 3000
 
 /** The window's questions to a page, which folder is at a point of it, and its answers. */
 export class Places {
   #n = 0
-  #open = new Map<number, (folder: string | null) => void>()
-  /** Null too when the page does not answer. */
-  ask(send: (n: number) => void): Promise<string | null> {
+  #open = new Map<number, (folder: string | null | undefined) => void>()
+  /** Undefined: the page did not answer in time. */
+  ask(send: (n: number) => void, ms = ANSWER_MS): Promise<string | null | undefined> {
     const n = ++this.#n
     return new Promise((resolve) => {
-      const late = setTimeout(() => this.answer(n, null), ANSWER_MS)
+      const late = setTimeout(() => this.answer(n, undefined), ms)
       this.#open.set(n, (folder) => (clearTimeout(late), resolve(folder)))
       send(n)
     })
   }
-  answer(n: number, folder: string | null): void {
+  answer(n: number, folder: string | null | undefined): void {
     this.#open.get(n)?.(folder)
     this.#open.delete(n)
   }
 }
 
 export interface DropCoverProps {
-  /** Asks the page which folder of the project is at this point of it; null for none. */
-  place: (x: number, y: number) => Promise<string | null>
+  /** Asks the page which folder of the project is at this point of it; null for none, undefined when it does not answer, for
+   * `ms` when that is given. */
+  place: (x: number, y: number, ms?: number) => Promise<string | null | undefined>
   onDrop: (folder: string, tops: Top[]) => void
+  /** They were let go, and the page did not say where. */
+  onLate: () => void
   /** They left, or were let go. */
   onEnd: () => void
 }
 
-export function DropCover({ place, onDrop, onEnd }: DropCoverProps): ReactNode {
+export function DropCover({ place, onDrop, onLate, onEnd }: DropCoverProps): ReactNode {
   /** What the page said last; undefined before its first word. */
   const folder = useRef<string | null | undefined>(undefined)
   const asking = useRef(false)
@@ -56,9 +61,9 @@ export function DropCover({ place, onDrop, onEnd }: DropCoverProps): ReactNode {
       window.removeEventListener('keydown', esc, true)
     }
   }, [])
-  const at = (e: DragEvent) => {
+  const at = (e: DragEvent, ms?: number) => {
     const box = e.currentTarget.getBoundingClientRect()
-    return place(e.clientX - box.left, e.clientY - box.top)
+    return place(e.clientX - box.left, e.clientY - box.top, ms)
   }
   const over = (e: DragEvent) => {
     if (!hasFiles(e)) return
@@ -69,7 +74,8 @@ export function DropCover({ place, onDrop, onEnd }: DropCoverProps): ReactNode {
     if (asking.current) return
     asking.current = true
     void at(e).then((now) => {
-      folder.current = now
+      // A page that is busy has not said that nobody takes them: what it said before stands.
+      if (now !== undefined) folder.current = now
       asking.current = false
     })
   }
@@ -85,7 +91,11 @@ export function DropCover({ place, onDrop, onEnd }: DropCoverProps): ReactNode {
         e.preventDefault()
         const tops = topsOf(e.dataTransfer)
         // Where it is now, not where it was when the page said its last word.
-        void at(e).then((to) => to !== null && tops.length > 0 && onDrop(to, tops))
+        void at(e, DROP_ANSWER_MS).then((to) => {
+          if (tops.length === 0 || to === null) return
+          if (to === undefined) onLate()
+          else onDrop(to, tops)
+        })
         onEnd()
       }}
       // No browser tells of the pointer while something is dragged.

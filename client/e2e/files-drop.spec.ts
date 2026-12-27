@@ -3,7 +3,7 @@
 // its cover over the page and takes the drop. The drops are made by script, which has no folders: those are told by a
 // stand-in for the browser's own, and in Chromium also by a drag of the browser's from the disk.
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
@@ -195,6 +195,63 @@ test('the empty space is the project’s own folder; Esc, leaving and a drop els
   await (await over(page, tree(page), one, isMarked(tree(page)), low)).drop()
   await expect(said(page)).toHaveText(`new.md is in ${p.name}`)
   expect(readFileSync(join(p.folder, 'new.md'), 'utf8')).toBe('new')
+})
+
+test('at the edge the tree scrolls under what is held, and the marked folder is the one that takes it', async ({ page }) => {
+  const p = await at(page)
+  const names = Array.from({ length: 80 }, (_, i) => `f${String(i).padStart(2, '0')}`)
+  for (const name of names) mkdirSync(join(p.folder, name))
+  await expect(row(page, 'f05')).toBeVisible()
+  const one = await carry(page, 'new.md')
+  const top = () => tree(page).evaluate((el) => el.scrollTop)
+  const { height } = (await tree(page).boundingBox())!
+  const held = await over(page, tree(page), one, async () => (await top()) > 300, height - 6)
+  await held.drop()
+  await expect(said(page)).toContainText('new.md is in f')
+  const where = /is in (f\d\d)\//.exec((await said(page).textContent())!)![1]!
+  expect(existsSync(join(p.folder, where, 'new.md'))).toBe(true)
+  // Nothing is held any more, and it stands still.
+  await expect(marked(page)).toHaveCount(0)
+  const then = await top()
+  await page.waitForTimeout(400)
+  expect(await top()).toBe(then)
+
+  // The marked row, whenever the files are let go: also right after a scroll that nobody asked for.
+  const two = await carry(page, 'plan.md')
+  const last = await over(page, tree(page), two, async () => (await marked(page).count()) === 1 && (await top()) > then + 100, height - 6)
+  // The page says itself which one is marked when it is asked for the last time.
+  await side(page).locator('body').evaluate(() => {
+    const w = window as unknown as { marks: string[] }
+    w.marks = []
+    const say = () => {
+      const el = document.querySelector<HTMLElement>('.ti.drop')
+      if (el) w.marks.push(el.dataset.key!)
+    }
+    say()
+    new MutationObserver(say).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] })
+  })
+  await last.drop()
+  await expect(said(page).last()).toContainText('plan.md is in f')
+  const to = readdirSync(p.folder).find((name) => existsSync(join(p.folder, name, 'plan.md')) && name !== 'docs')!
+  const marks = await side(page).locator('body').evaluate(() => (window as unknown as { marks: string[] }).marks)
+  expect(marks.at(-1)).toBe(to)
+})
+
+test('a page that takes no files does not go away for them', async ({ page }) => {
+  const p = await at(page)
+  writeFileSync(join(p.folder, 'dot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
+  await row(page, 'dot.png').click()
+  const picture = page.locator('.vframe[data-file]:not([hidden]) iframe').contentFrame()
+  await expect(picture.locator('img')).toBeVisible()
+  const goes = await picture.locator('body').evaluate((to) =>
+    ['dragenter', 'dragover', 'drop'].map((type) => {
+      const data = new DataTransfer()
+      data.items.add(new File(['x'], 'x.html'))
+      return to.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }))
+    }),
+  )
+  expect(goes).toEqual([false, false, false])
+  await expect(cover(page)).toHaveCount(0)
 })
 
 test('a drag of the browser’s own, from the disk', async ({ page, browserName }) => {

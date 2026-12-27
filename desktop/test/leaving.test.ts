@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { holding, leaving, LOSE_TEXT, mayGo, portMover } from '../src/main/leaving.ts'
+import { holding, leaving, LOSE_TEXT, mayGo, mayGoForGood, portMover } from '../src/main/leaving.ts'
 import { untilHeard } from '../src/preload/tell.ts'
 
 const page = (id: number) => {
@@ -82,6 +82,33 @@ test('the person is asked of each page that has the only copy of a text, and goi
     assert.deepEqual(await all, goes)
     assert.deepEqual(questions, asked)
   }
+})
+
+test('what is typed after a page has answered is asked about too, before its storage goes', async () => {
+  for (const [lose, goes] of [[true, true], [false, false]] as const) {
+    /** What each window has that is nowhere else, and whether it can be typed in. */
+    const typed = new Map([[1, ''], [2, 'two']])
+    const shown = new Map([[1, true], [2, true]])
+    const given = new Set<number>()
+    const questions: number[] = []
+    const windows = [1, 2].map((id) => ({ id, hide: () => void shown.set(id, false), show: () => void shown.set(id, true) }))
+    const may = async (ids: number[]) => {
+      const lost = await mayGo(ids, (id) => (given.has(id) ? null : Promise.resolve(typed.get(id) !== '')), async (id) => {
+        questions.push(id)
+        // While they read the question about the second window, they type in the first one.
+        if (id === 2 && shown.get(1)) typed.set(1, 'typed meanwhile')
+        return id === 2 || lose
+      })
+      for (const id of lost ?? []) given.add(id)
+      return lost !== null
+    }
+    assert.equal(await mayGoForGood(windows, may), goes)
+    assert.deepEqual(questions, [2, 1], 'each once')
+    assert.deepEqual([...shown.values()], goes ? [false, false] : [true, true])
+  }
+  // Gone back to at the first question: no window was hidden.
+  const windows = [{ id: 1, hide: () => assert.fail('it stays'), show: () => assert.fail('it was not hidden') }]
+  assert.equal(await mayGoForGood(windows, async () => false), false)
 })
 
 test('a page that does not answer, or is gone, claims no text: its own question is left to it', async () => {

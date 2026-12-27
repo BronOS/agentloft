@@ -500,6 +500,35 @@ async fn others_at_every_step_lose_nothing() {
     }
 }
 
+/// The folder is moved away the moment the file has its place, so it is taken back from there. What a program wrote into it
+/// in between is on the disk nowhere else: it stays, beside the file that was replaced.
+#[tokio::test]
+async fn what_is_written_into_the_new_file_before_it_is_taken_back_stays() {
+    for replace in [false, true] {
+        let r = rig();
+        let me = r.owner();
+        let p = r.project();
+        let away = r.base.join("elsewhere/to");
+        std::fs::create_dir(p.join("to")).unwrap();
+        if replace {
+            std::fs::write(p.join("to/n.md"), "old").unwrap();
+        }
+        let u = r.under(&me, "to", &[("n.md", 4)], replace).await;
+        let done = r.s.transfers.uploads.piece_by(&u.held[0], 0, b"mine", &mut |step| {
+            if step == Step::Placed {
+                std::fs::rename(p.join("to"), &away).unwrap();
+                std::fs::write(away.join("n.md"), "written later").unwrap();
+            }
+        });
+        assert_eq!(done, Err(Why::Moved));
+        r.s.transfers.uploads.end(me.caller.connection, u.id, false);
+        let out = everything(&away);
+        assert!(out.values().any(|text| text == "written later"), "{replace}: {out:?}");
+        assert_eq!(out.get("n.md").map(String::as_str), replace.then_some("old"), "{out:?}");
+        assert!(r.d.temps_left().is_empty());
+    }
+}
+
 /// Somebody replaces the file in the very moment before the two change places, and somebody writes again, in any way, while
 /// the upload has the name: nothing of theirs is lost, and none of it is said to be the upload.
 #[tokio::test]
@@ -544,7 +573,7 @@ async fn others_twice_around_a_replace_lose_nothing_and_are_never_the_upload() {
             assert_eq!(all.values().any(|text| text == "second"), writes, "{say}");
             match &done {
                 Ok(piece) => assert_eq!(all[piece.path.as_deref().unwrap()], "mine", "{say}"),
-                Err(why) => assert!(matches!(why, Why::Failed(_)) && what != "does nothing", "{say}"),
+                Err(why) => assert!(*why == Why::Crossed && what != "does nothing", "{say}"),
             }
             if writes {
                 assert_eq!(all["n.md"], "second", "what was written last has the name: {say}");

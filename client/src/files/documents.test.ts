@@ -280,6 +280,26 @@ describe('the ways out', () => {
     expect(w.view()).toMatchObject({ unsaved: false, conflict: null })
   })
 
+  it('whose file lost its pane and can have none now is kept, and is there when the file opens again', async () => {
+    const o: Parameters<typeof world>[0] = { panes: 'all taken' }
+    const w = world(o)
+    const p = await w.page()
+    p.type('mine')
+    p.edits.end()
+    w.setFiles({})
+    await run(SAVE_AFTER * 5)
+    expect(w.calls.some((c) => c.method === 'files.open')).toBe(true)
+    expect([w.on(), w.kept.get('a.md')?.text]).toEqual(['one', 'mine'])
+    delete o.panes
+    w.setFiles({ 7: pane(7, 'a.md') })
+    const again = await w.page()
+    expect(again.text()).toBe('mine')
+    expect(w.view()).toMatchObject({ unsaved: true, failed: expect.any(String) })
+    again.type('mine and more')
+    await run(SAVE_AFTER)
+    expect(w.on()).toBe('mine and more')
+  })
+
   it('typed in the last moment of a page that is gone, it still counts, unless the next page was typed in', async () => {
     const w = world()
     const old = await w.page()
@@ -1014,6 +1034,48 @@ describe('line ends', () => {
     await run(SAVE_AFTER)
     expect(w.on()).toBe('one\r\ntwo\n')
     expect(w.view()?.conflict).not.toBe(null)
+  })
+
+  it('that the person changed alone are not taken for saved when somebody else makes them all of one kind', async () => {
+    const w = world()
+    w.write('a.md', 'a\r\nb\n')
+    const p = await w.page()
+    p.type('a\nb\r\n')
+    await run()
+    w.write('a.md', 'a\nb\n')
+    w.told('a.md')
+    await run(SAVE_AFTER * 2)
+    expect(w.view()).toMatchObject({ unsaved: true, text: 'a\nb\r\n', conflict: { disk: { text: 'a\nb\n' } } })
+    expect(w.kept.get('a.md')?.text).toBe('a\nb\r\n')
+    // Read once more, it is the same question.
+    w.connect(false)
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(w.view()?.conflict).not.toBe(null)
+    // And in the next window, which has only the draft.
+    w.crash()
+    w.another()
+    await w.page()
+    await run(SAVE_AFTER)
+    expect(w.view()).toMatchObject({ unsaved: true, text: 'a\nb\r\n' })
+    w.connect(false)
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(w.view()?.conflict).not.toBe(null)
+    // The person decides: theirs is then the file's own words, with the line ends the file has.
+    expect(await w.docs.keepMine(w.A, w.view()!.conflict!.disk)).toBe(true)
+    expect([w.on(), w.view()?.conflict, w.kept.size]).toEqual(['a\nb\n', null, 0])
+  })
+
+  it('that somebody else made all of one kind go with the next text that was typed', async () => {
+    const w = world()
+    w.write('a.md', 'a\r\nb\n')
+    const p = await w.page()
+    p.type('a\r\nb\nmine')
+    w.write('a.md', 'a\nb\n')
+    await run(SAVE_AFTER * 2)
+    expect(w.on()).toBe('a\nb\nmine')
+    expect(w.view()).toMatchObject({ unsaved: false, conflict: null })
   })
 
   it('are counted as the daemon counts them', () => {
