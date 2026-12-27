@@ -52,7 +52,7 @@ fn limited(retry_ms: u32) -> HandlerError {
 
 /// The terminal the router resolved: a running (or exited) one; a tab with no process is "not running", and one
 /// removed in between is closed.
-fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
+pub(super) fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
     state
         .terminal(id)
         .ok_or_else(|| HandlerError::failed(if state.is_dormant(id) { "not running" } else { "terminal closed" }))

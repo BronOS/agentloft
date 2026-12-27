@@ -1,6 +1,6 @@
 //! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
-//! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save. Uploads come
-//! to the same route.
+//! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save or a piece of
+//! an upload.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -16,9 +16,11 @@ use crate::ports::{Fanout, FilePanes, SaveTemps};
 use crate::router::ConnectionId;
 
 pub mod download;
+pub mod drops;
 pub mod read;
 pub mod replaced;
 pub mod tokens;
+pub mod upload;
 pub mod write;
 mod zip;
 
@@ -34,6 +36,8 @@ pub struct Transfers {
     reads: Tokens<Reading>,
     writes: Tokens<Writing>,
     pub downloads: download::Downloads,
+    pub uploads: upload::Uploads,
+    pub drops: drops::Drops,
     saves: AtomicU32,
     pub replaced: replaced::Replaced,
 }
@@ -47,6 +51,7 @@ impl Transfers {
     ) -> Transfers {
         let watching = Watching::new(fence.clone(), panes.clone(), fanout);
         let saves = AtomicU32::new(1);
+        let uploads = upload::Uploads::new(fence.clone(), temps.clone());
         Transfers {
             fence,
             panes,
@@ -55,6 +60,8 @@ impl Transfers {
             reads: Tokens::default(),
             writes: Tokens::default(),
             downloads: Default::default(),
+            uploads,
+            drops: Default::default(),
             saves,
             replaced: Default::default(),
         }
@@ -113,7 +120,7 @@ impl Transfers {
         })
     }
 
-    /// Removes what the saves of an earlier run left. Called once, before the first save; it works on its own.
+    /// Removes what the saves and uploads of an earlier run left. Called once, before the first save; it works on its own.
     pub fn sweep_left(&self) {
         let left = self.temps.temps_left();
         if left.is_empty() {
@@ -127,5 +134,6 @@ impl Transfers {
         self.reads.forget(connection);
         self.writes.forget(connection);
         self.downloads.disconnected(connection);
+        self.uploads.disconnected(connection);
     }
 }

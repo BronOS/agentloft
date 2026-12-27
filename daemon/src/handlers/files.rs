@@ -28,7 +28,7 @@ use crate::transfers::write::Writing;
 /// `files.open` from an agent: 10, then one a second.
 const RATE: Rate = Rate { burst: 10, every_ms: 1000 };
 
-fn project(s: &State, id: &ProjectId) -> Result<ProjectRecord, HandlerError> {
+pub(super) fn project(s: &State, id: &ProjectId) -> Result<ProjectRecord, HandlerError> {
     s.model.project(id).ok_or_else(|| HandlerError::bad_params("no such project"))
 }
 
@@ -43,7 +43,7 @@ fn pane(s: &State, id: FileId, generation: u32) -> Result<FileInfo, HandlerError
 }
 
 /// The fence's word, as a person reads it.
-fn refused(why: Refusal) -> WireError {
+pub(super) fn refused(why: Refusal) -> WireError {
     let mut e = why.wire();
     e.message = match why {
         Refusal::BadPath => "that is not a file's path in the project".into(),
@@ -58,7 +58,7 @@ fn refused(why: Refusal) -> WireError {
 }
 
 /// Runs work on the disk off the async workers.
-async fn on_disk<R: Send + 'static>(
+pub(super) async fn on_disk<R: Send + 'static>(
     work: impl FnOnce() -> Result<R, WireError> + Send + 'static,
 ) -> Result<R, HandlerError> {
     let done = tokio::task::spawn_blocking(work).await;

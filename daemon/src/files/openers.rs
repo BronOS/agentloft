@@ -77,5 +77,9 @@ pub fn writes(plugins: &Hub, with: &FileOpener) -> bool {
 
 /// Whether a file is opened with a plugin that is not agentloft's own. Only what comes with agentloft may have such an id.
 pub fn foreign(with: &FileOpener) -> bool {
-    matches!(with, FileOpener::Plugin { plugin, .. } if !plugin.0.starts_with("agentloft."))
+    matches!(with, FileOpener::Plugin { plugin, .. } if is_foreign(plugin))
+}
+
+pub fn is_foreign(plugin: &PluginId) -> bool {
+    !plugin.0.starts_with("agentloft.")
 }

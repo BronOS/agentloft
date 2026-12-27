@@ -1,5 +1,6 @@
 //! The tokens of the byte routes (ADR 0058): each is random, for one file in one direction, made over a signed-in
-//! socket and dead with that connection. In memory only, by their hash. One works once, within [`TTL`].
+//! socket and dead with that connection. In memory only, by their hash. One works once, within [`TTL`]; that of an
+//! upload's file for each piece, [`TTL`] apart at most ([`Tokens::again`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -27,12 +28,16 @@ pub struct Held<T> {
     until: Instant,
 }
 
-/// The tokens not used yet.
-pub struct Tokens<T>(Mutex<HashMap<[u8; 32], Held<T>>>);
+/// The tokens that are good for something yet.
+pub struct Tokens<T> {
+    held: Mutex<HashMap<[u8; 32], Held<T>>>,
+    /// The most of one connection.
+    most: usize,
+}
 
 impl<T> Default for Tokens<T> {
     fn default() -> Self {
-        Tokens(Mutex::default())
+        Tokens::at_most(PER_CONNECTION)
     }
 }
 
@@ -41,15 +46,19 @@ fn place_of(outbox: &Outbox) -> Place {
 }
 
 impl<T> Tokens<T> {
+    pub fn at_most(most: usize) -> Tokens<T> {
+        Tokens { held: Mutex::default(), most }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Held<T>>> {
-        self.0.lock().expect("tokens lock")
+        self.held.lock().expect("tokens lock")
     }
 
     /// A new token for `of`, for the caller on `connection`.
     pub fn mint(&self, connection: ConnectionId, outbox: &Outbox, of: T, now: Instant) -> Result<String, WireError> {
         let mut held = self.lock();
         held.retain(|_, h| h.until > now && !h.outbox.is_closed());
-        if held.values().filter(|h| h.connection == connection).count() >= PER_CONNECTION {
+        if held.values().filter(|h| h.connection == connection).count() >= self.most {
             let mut e = WireError::new(ErrorCode::Limited, "too many files are being read or saved at once");
             e.retry_ms = Some(1000);
             return Err(e);
@@ -68,6 +77,25 @@ impl<T> Tokens<T> {
             return None;
         }
         held.remove(&key).filter(|h| h.until > now && !h.outbox.is_closed())
+    }
+
+    /// What a token is for, as [`Tokens::take`], and it stays good for [`TTL`] more.
+    pub fn again(&self, token: &str, place: Place, now: Instant) -> Option<Held<T>>
+    where
+        T: Clone,
+    {
+        let mut all = self.lock();
+        let held = all.get_mut(&hash(token)).filter(|h| place_of(&h.outbox) == place)?;
+        if held.until <= now || held.outbox.is_closed() {
+            return None;
+        }
+        held.until = now + TTL;
+        Some(held.clone())
+    }
+
+    /// The tokens for `which` die.
+    pub fn end(&self, which: impl Fn(&T) -> bool) {
+        self.lock().retain(|_, h| !which(&h.of));
     }
 
     /// `connection` ended: its tokens die.
@@ -125,6 +153,21 @@ mod tests {
         assert!(tokens.take(&far, Place::Here, now).is_none());
         assert!(tokens.take(&here, Place::Here, now).is_some(), "not spent by the other");
         assert!(tokens.take(&far, Place::Elsewhere, now).is_some());
+    }
+
+    #[test]
+    fn an_upload_s_token_lives_while_it_is_used() {
+        let (tokens, out, now) = (Tokens::at_most(1), outbox(), Instant::now());
+        let one = tokens.mint(ME, &out, 7, now).unwrap();
+        let nearly = TTL - Duration::from_millis(1);
+        assert!(tokens.again(&one, Place::Elsewhere, now).is_none());
+        for n in 0..3 {
+            assert_eq!(tokens.again(&one, Place::Here, now + nearly * n).map(|h| h.of), Some(7));
+        }
+        assert!(tokens.again(&one, Place::Here, now + nearly * 2 + TTL).is_none(), "late");
+        let one = tokens.mint(ME, &out, 7, now + TTL * 9).unwrap();
+        tokens.end(|of| *of == 7);
+        assert!(tokens.again(&one, Place::Here, now + TTL * 9).is_none(), "ended");
     }
 
     #[test]

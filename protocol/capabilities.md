@@ -23,6 +23,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `terminal.detach` | `terminal.read` | Stop watching a terminal. |
 | `terminal.viewport` | `terminal.read` | Report this client's viewport; resizes the terminal only if this connection owns the size. |
 | `terminal.input` | `terminal.write` | A person's keys: written to the terminal; this connection takes the size. |
+| `terminal.drop` | `terminal.manage` | Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is kept for seven days. They go up as those of `files.upload`; then `terminal.typeDrop`. |
+| `terminal.typeDrop` | `terminal.manage` | Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. |
 | `terminal.fit` | `terminal.write` | "Fit to this screen": this connection takes the size; the terminal takes its viewport. |
 | `client.appearance` | `connected` | Report this client's terminal colours, on connect and whenever they change. |
 | `settings.set` | `settings.edit` | Change one setting; answers every setting. |
@@ -68,6 +70,9 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `files.locate` | `file.use` | Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. |
 | `files.download` | `file.use` | A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, without .git, links left out. How it goes comes as `files.download.progress`. |
 | `files.cancelDownload` | `file.use` | End a download this connection asked for. One that has ended already is no error. |
+| `files.upload` | `file.use` | Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 100 files, 2 GB each; 1 GB of the disk stays free. |
+| `files.uploadFile` | `file.use` | A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. |
+| `files.endUpload` | `file.use` | End an upload of this connection, done or not: the files in their places stay, and nothing of the others is left. One that has ended already is no error. |
 | `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
 | `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
 | `files.close` | `file.use` | Close a file's pane. The file itself stays. |
@@ -289,5 +294,5 @@ the connection it was made on lives; ADR 0058).
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
 | `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`. |
-| `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out, or `{ error }` with a status that fits. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
+| `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

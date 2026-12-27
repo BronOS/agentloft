@@ -593,6 +593,16 @@ fn same_name(from: &Opened, a: &OsStr, to: &Opened, b: &OsStr, st: &libc::stat) 
     Ok(!all.names.iter().any(|(name, _)| name == b))
 }
 
+/// Makes the folder `name` in `dir`, never over anything.
+pub(crate) fn make_dir_at(dir: BorrowedFd, name: &OsStr) -> io::Result<()> {
+    let c = CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: a valid descriptor and C string.
+    match unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o755) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 pub(crate) fn unlink_at(dir: BorrowedFd, name: &OsStr, folder: bool) -> Result<(), Refusal> {
     let c = c_name(name)?;
     let flags = if folder { libc::AT_REMOVEDIR } else { 0 };

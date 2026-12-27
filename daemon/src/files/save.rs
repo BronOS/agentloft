@@ -38,7 +38,7 @@ use crate::plugins::files::{
 use crate::plugins::ports::Fence;
 use crate::ports::{DomainError, SaveTemp, SaveTemps};
 
-const DIR: libc::c_int = libc::O_DIRECTORY | libc::O_RDONLY;
+pub(crate) const DIR: libc::c_int = libc::O_DIRECTORY | libc::O_RDONLY;
 const BOM: &str = "\u{feff}";
 /// How often a refused text and what others write meanwhile change places before the save gives up on it.
 const TURNS: usize = 16;
@@ -200,7 +200,7 @@ impl There {
 
 /// Whether the folder held open is still the one its path in the project leads to: one moved out, or a link put in its
 /// place, is not.
-fn in_place(root: &Root, dir: &Opened) -> bool {
+pub(crate) fn in_place(root: &Root, dir: &Opened) -> bool {
     let id = |at: &Opened| fstat(at.fd.as_fd()).map(|st| (st.st_dev, st.st_ino));
     let now = root.open_at(&dir.real, DIR).and_then(|now| Ok((now.real == dir.real, id(&now)?)));
     now.is_ok_and(|(same, now)| same && id(dir) == Ok(now))
@@ -545,7 +545,7 @@ impl<'a> Temp<'a> {
 }
 
 /// Deletes a temporary file, then its record. The record stays while the file does.
-fn forget(temps: &dyn SaveTemps, id: i64, dir: BorrowedFd, name: &OsStr) {
+pub(crate) fn forget(temps: &dyn SaveTemps, id: i64, dir: BorrowedFd, name: &OsStr) {
     if matches!(unlink_at(dir, name, false), Ok(()) | Err(Refusal::NotFound)) {
         temps.temp_done(id);
     }
@@ -573,7 +573,7 @@ fn fill(file: &File, new: &[u8], like: Like, step: &mut dyn FnMut(Step)) -> Resu
     Ok(())
 }
 
-fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+pub(crate) fn set_mode(file: &File, mode: u32) -> io::Result<()> {
     // SAFETY: a valid descriptor.
     match unsafe { libc::fchmod(file.as_raw_fd(), (mode & 0o777) as libc::mode_t) } {
         0 => Ok(()),
@@ -600,7 +600,7 @@ fn keep_owner(file: &File, st: &libc::stat) -> Result<(), Refused> {
 }
 
 /// Swaps two names of one folder in one step; false where the disk cannot.
-fn exchange(dir: BorrowedFd, a: &OsStr, b: &OsStr) -> io::Result<bool> {
+pub(crate) fn exchange(dir: BorrowedFd, a: &OsStr, b: &OsStr) -> io::Result<bool> {
     #[cfg(test)]
     if plain_disk::here() {
         return Ok(false);

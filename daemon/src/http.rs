@@ -204,6 +204,8 @@ pub struct Front {
     transfer_reads: plugin::Reads,
     /// The `/u/` texts taken in at once: each is held whole until it is written.
     saves: Arc<tokio::sync::Semaphore>,
+    /// The `/u/` pieces of uploads taken in at once, held whole as well.
+    pieces: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
@@ -222,6 +224,7 @@ impl Front {
             transfers: None,
             transfer_reads: plugin::Reads::new(),
             saves: Arc::new(tokio::sync::Semaphore::new(transfer::SAVES_AT_ONCE)),
+            pieces: Arc::new(tokio::sync::Semaphore::new(transfer::PIECES_AT_ONCE)),
         }
     }
 

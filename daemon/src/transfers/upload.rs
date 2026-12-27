@@ -1,0 +1,895 @@
+//! Uploads (ADRs 0014, 0058; design 020, section 8): files a window sends, on their way into a folder of a project, or
+//! into a private folder of the daemon's when they were dropped on a terminal ([`super::drops`]).
+//!
+//! A window begins one on its socket with the names and sizes ([`Uploads::begin`]): that looks at the disk and writes
+//! nothing. Then each file gets a token ([`Uploads::file`]) and comes in pieces, in order ([`Uploads::piece`]). They go
+//! to a temporary file beside its place, recorded in the store as a save's is, and the last one puts it there. Nothing
+//! that is there is ever written over, but for the very file the person said Replace of: any other name that is taken,
+//! also one taken a moment ago, gives the new file another name.
+//!
+//! An upload ends with its connection (the device was removed, the window went away), when the person says so, when its
+//! project is gone, and [`IDLE`] after its last piece. Then the files in their places stay, and of the others nothing is
+//! left, nor of a folder made for them. All that touches the disk is blocking: off the async workers.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use agentloft_protocol::{
+    ErrorCode, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX, UPLOAD_PIECE_MAX, UploadBegun,
+    UploadFile, UploadPiece, WireError, is_invisible,
+};
+use tokio::time::Instant;
+
+use super::tokens::{Held, Tokens};
+use crate::auth::front_door::Place;
+use crate::files;
+use crate::files::save::{DIR, exchange, forget, in_place, set_mode};
+use crate::outbox::Outbox;
+use crate::plugins::fence::{Opened, Refusal, RelPath, Root, denied_name, fold, openat};
+use crate::plugins::files::{
+    Kind, fstat, kind_of, lock, lstat_at, make_dir_at, own_temp, rename_at, rename_new_into, temp_name, unlink_at,
+};
+use crate::plugins::ports::Fence;
+use crate::ports::{SaveTemp, SaveTemps};
+use crate::router::ConnectionId;
+
+/// The most bytes of one file.
+pub const FILE_BYTES: u64 = 2 << 30;
+/// What an upload leaves free on the disk.
+pub const KEEP_FREE: u64 = 1 << 30;
+/// How long the next piece may take to come.
+pub const IDLE: Duration = Duration::from_secs(60);
+/// How long the person may think about taken names.
+const ASKING: Duration = Duration::from_secs(30 * 60);
+/// How long the paths of dropped files wait for "Paste the path".
+const HELD: Duration = Duration::from_secs(24 * 60 * 60);
+/// Uploads of one connection at once, ended ones that wait for their paste included.
+pub const PER_CONNECTION: usize = 16;
+/// The most other names tried for a file whose own is taken.
+const NAMES_TRIED: u32 = 1000;
+/// The longest name a disk takes.
+const NAME_BYTES: usize = 255;
+
+/// What an upload is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum For {
+    Project(ProjectId),
+    Drop(DroppedOn),
+}
+
+/// The terminal that files were dropped on, as it was then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DroppedOn {
+    pub terminal: TerminalId,
+    pub run: u32,
+    /// How often a person had typed there ([`crate::viewers::Live::keyed`]).
+    pub keyed: u64,
+}
+
+/// Where an upload goes, and who may still send it.
+pub struct Into {
+    /// The folder the fence opens: the project's, or the drop's own.
+    pub root: PathBuf,
+    /// The folder in it, with no link in its path.
+    pub folder: RelPath,
+    pub what: For,
+    /// A plugin that is not agentloft's own asks: it brings nothing that can make something run.
+    pub foreign: bool,
+    /// Asked again at each file and piece.
+    pub may: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Into {
+    fn is_drop(&self) -> bool {
+        matches!(self.what, For::Drop(_))
+    }
+}
+
+/// Why a file, or a piece of it, did not go up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The piece does not begin where the last one ended: here is where.
+    At(u64),
+    /// More bytes than the file was said to have, or none.
+    Size,
+    /// The upload is over: nobody is told more.
+    Ended,
+    NoSpace,
+    /// Its folder went away, or is another one now.
+    Moved,
+    Failed(String),
+}
+
+impl Why {
+    pub fn wire(self) -> WireError {
+        let failed = |message: &str| WireError::new(ErrorCode::Failed, message);
+        match self {
+            Why::At(_) => failed("the piece begins at another byte").because("offset"),
+            Why::Size => WireError::new(ErrorCode::BadParams, "that is not the size the file was said to have"),
+            Why::Ended => failed("the upload ended").because("ended"),
+            Why::NoSpace => failed("the disk is nearly full: 1 GB of it stays free").because("noSpace"),
+            Why::Moved => failed("its folder was moved or deleted meanwhile").because("moved"),
+            Why::Failed(why) => failed(&why),
+        }
+    }
+}
+
+impl From<Refusal> for Why {
+    fn from(why: Refusal) -> Why {
+        match why {
+            Refusal::NotFound | Refusal::NotDir | Refusal::Stale => Why::Moved,
+            Refusal::Outside | Refusal::Loop => Why::Failed("its folder leads out of the project now".into()),
+            Refusal::Failed | Refusal::Exists => Why::Failed("it could not be written".into()),
+            why => Why::Failed(why.wire().message),
+        }
+    }
+}
+
+impl From<io::Error> for Why {
+    fn from(e: io::Error) -> Why {
+        match e.raw_os_error() {
+            Some(libc::ENOSPC | libc::EDQUOT) => Why::NoSpace,
+            Some(libc::EACCES | libc::EPERM | libc::EROFS) => Why::Failed("agentloft may not write there".into()),
+            Some(libc::ENAMETOOLONG) => Why::Failed("its name is too long for this disk".into()),
+            _ => Refusal::from_io(&e).into(),
+        }
+    }
+}
+
+/// A file that was there when the upload began: enough to tell whether it still is. A rename changes its `ctime`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    id: (u64, u64),
+    size: i64,
+    modified: (i64, i64),
+}
+
+impl Seen {
+    // The widths differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    fn of(st: &libc::stat) -> Seen {
+        Seen {
+            id: (st.st_dev as u64, st.st_ino as u64),
+            size: st.st_size as i64,
+            modified: (st.st_mtime as i64, st.st_mtime_nsec as i64),
+        }
+    }
+}
+
+/// The temporary file of one that comes.
+struct Temp {
+    record: i64,
+    dir: Opened,
+    name: OsString,
+    file: File,
+    received: u64,
+}
+
+impl Temp {
+    /// Beside the file's place, recorded before it is made.
+    fn make(temps: &dyn SaveTemps, root: &Root, dir: Opened, private: bool) -> Result<Temp, Why> {
+        let folder: Option<Vec<&str>> = dir.real.names().iter().map(|n| n.to_str()).collect();
+        let name = temp_name();
+        let folder = folder.ok_or(Refusal::BadPath)?.join("/");
+        let record = SaveTemp { root: root.real().to_path_buf(), folder, name: name.clone(), known: None };
+        let record = temps.add_temp(&record).map_err(|_| Why::Failed("it could not be written".into()))?;
+        let name = OsString::from(name);
+        let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        match openat(dir.fd.as_fd(), &name, flags, if private { 0o600 } else { 0o666 }) {
+            Ok(fd) => Ok(Temp { record, dir, name, file: File::from(fd), received: 0 }),
+            Err(e) => {
+                temps.temp_done(record);
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Whether `name` in `dir` is this very file.
+    fn is(&self, dir: BorrowedFd, name: &OsStr) -> bool {
+        let id = |st: &libc::stat| (st.st_dev, st.st_ino);
+        let mine = fstat(self.file.as_fd()).ok();
+        mine.is_some() && lstat_at(dir, name).ok().flatten().as_ref().map(id) == mine.as_ref().map(id)
+    }
+
+    fn remove(self, temps: &dyn SaveTemps) {
+        // Never a file somebody else put under its name.
+        match self.is(self.dir.fd.as_fd(), &self.name) {
+            true => forget(temps, self.record, self.dir.fd.as_fd(), &self.name),
+            false => temps.temp_done(self.record),
+        }
+    }
+}
+
+enum State {
+    /// Not a byte came yet.
+    New,
+    Coming(Temp),
+    /// In its place, by its names beneath the root.
+    Placed(RelPath),
+    /// It failed, or the upload ended before its end.
+    Gone,
+}
+
+struct Item {
+    /// Its folders and its own name, cleaned. Empty: it does not go up.
+    names: Vec<String>,
+    size: u64,
+    /// The file that had its name when the upload began.
+    seen: Option<Seen>,
+    replace: AtomicBool,
+    state: Mutex<State>,
+}
+
+struct Clock {
+    began: Instant,
+    /// The last piece, or token.
+    touched: Option<Instant>,
+    /// Pieces being written.
+    writing: usize,
+    /// The paths wait for the person.
+    held: bool,
+}
+
+struct Upload {
+    id: u32,
+    connection: ConnectionId,
+    into: Into,
+    items: Vec<Item>,
+    /// The names its folders have on the disk, by their paths as they were asked for.
+    folders: Mutex<HashMap<String, String>>,
+    /// The folders it made.
+    made: Mutex<Vec<RelPath>>,
+    clock: Mutex<Clock>,
+    over: AtomicBool,
+}
+
+/// The moments of a file's way to its place, for the tests: what others do can come at any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The temporary file is there.
+    Made,
+    /// All its bytes are on the disk.
+    Filled,
+    /// Its folder is open.
+    Folder,
+    /// Everything was looked at for the last time.
+    Checked,
+    /// It has changed places with the file it replaces.
+    Swapped,
+    Placed,
+}
+
+#[derive(Default)]
+struct Book {
+    last: u32,
+    uploads: HashMap<u32, Arc<Upload>>,
+}
+
+/// The uploads under way.
+pub struct Uploads(Arc<Inner>);
+
+struct Inner {
+    fence: Arc<dyn Fence>,
+    temps: Arc<dyn SaveTemps>,
+    tokens: Tokens<(u32, u32)>,
+    book: Mutex<Book>,
+    #[cfg(test)]
+    room: Mutex<Option<u64>>,
+}
+
+fn lock_of<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().expect("uploads lock")
+}
+
+impl Uploads {
+    pub fn new(fence: Arc<dyn Fence>, temps: Arc<dyn SaveTemps>) -> Uploads {
+        Uploads(Arc::new(Inner {
+            fence,
+            temps,
+            tokens: Tokens::at_most(PER_CONNECTION * UPLOAD_FILES_MAX as usize),
+            book: Mutex::default(),
+            #[cfg(test)]
+            room: Mutex::default(),
+        }))
+    }
+
+    /// Looks at what is to come, and takes it on. Blocking, on the daemon's runtime.
+    pub fn begin(&self, connection: ConnectionId, into: Into, files: &[UploadFile]) -> Result<UploadBegun, WireError> {
+        let inner = &self.0;
+        if files.is_empty() {
+            return Err(WireError::new(ErrorCode::BadParams, "no files"));
+        }
+        if files.len() > UPLOAD_FILES_MAX as usize {
+            let why = format!("at most {UPLOAD_FILES_MAX} files go up at once, and these are {}", files.len());
+            return Err(WireError::new(ErrorCode::Refused, why).because(Refusal::TooBig.reason()));
+        }
+        let root = files::root(&*inner.fence, &into.root)?;
+        let dir = open_folder(&root, &into).map_err(Why::wire)?;
+        let mut refused = Vec::new();
+        let mut items: Vec<Item> = (0u32..)
+            .zip(files)
+            .map(|(n, file)| {
+                let size = u64::from(file.size);
+                let names = match clean(&file.path, into.foreign) {
+                    Ok(_) if size > FILE_BYTES => Err("a file uploads up to 2 GB"),
+                    names => names,
+                };
+                let names = names.unwrap_or_else(|why| {
+                    refused.push(RefusedFile { file: n, why: why.into() });
+                    Vec::new()
+                });
+                Item { names, size, seen: None, replace: AtomicBool::new(false), state: Mutex::new(State::New) }
+            })
+            .collect();
+        let all: u64 = items.iter().filter(|i| !i.names.is_empty()).map(|i| i.size).sum();
+        if inner.room(dir.fd.as_fd()).is_some_and(|free| free < all.saturating_add(KEEP_FREE)) {
+            return Err(Why::NoSpace.wire());
+        }
+        let taken = taken(&dir, &mut items).map_err(Why::wire)?;
+        let clock = Clock { began: Instant::now(), touched: None, writing: 0, held: false };
+        let id = {
+            let mut book = lock_of(&inner.book);
+            if book.uploads.values().filter(|u| u.connection == connection).count() >= PER_CONNECTION {
+                let why = "that many uploads are under way already: try again when one is done";
+                return Err(WireError::new(ErrorCode::Limited, why));
+            }
+            book.last = book.last.wrapping_add(1);
+            let id = book.last;
+            let upload = Upload {
+                id,
+                connection,
+                into,
+                items,
+                folders: Mutex::default(),
+                made: Mutex::default(),
+                clock: Mutex::new(clock),
+                over: AtomicBool::new(false),
+            };
+            book.uploads.insert(id, Arc::new(upload));
+            id
+        };
+        tokio::spawn(Inner::watch(Arc::downgrade(inner), id));
+        Ok(UploadBegun { upload: id, taken, refused })
+    }
+
+    fn mine(&self, connection: ConnectionId, id: u32) -> Option<Arc<Upload>> {
+        lock_of(&self.0.book).uploads.get(&id).filter(|u| u.connection == connection).cloned()
+    }
+
+    /// A token for one file of an upload of this connection.
+    pub fn file(
+        &self,
+        connection: ConnectionId,
+        outbox: &Outbox,
+        id: u32,
+        file: u32,
+        replace: bool,
+    ) -> Result<String, WireError> {
+        let upload = self.mine(connection, id).filter(|u| u.goes_on()).ok_or_else(|| Why::Ended.wire())?;
+        let item = upload.items.get(file as usize).filter(|i| !i.names.is_empty());
+        let item = item.ok_or_else(|| WireError::new(ErrorCode::BadParams, "no such file in this upload"))?;
+        item.replace.store(replace, Ordering::Relaxed);
+        lock_of(&upload.clock).touched = Some(Instant::now());
+        self.0.tokens.mint(connection, outbox, (id, file), Instant::now())
+    }
+
+    /// What a token brought from `place` is for; it stays good for the next piece.
+    pub fn held(&self, token: &str, place: Place) -> Option<Held<(u32, u32)>> {
+        self.0.tokens.again(token, place, Instant::now())
+    }
+
+    /// Takes in one piece, from the byte `at` on. Blocking.
+    pub fn piece(&self, held: &Held<(u32, u32)>, at: u64, bytes: &[u8]) -> Result<UploadPiece, Why> {
+        self.piece_by(held, at, bytes, &mut |_| {})
+    }
+
+    fn piece_by(
+        &self,
+        held: &Held<(u32, u32)>,
+        at: u64,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<UploadPiece, Why> {
+        let (id, file) = held.of;
+        let upload = self.mine(held.connection, id).ok_or(Why::Ended)?;
+        let item = upload.items.get(file as usize).ok_or(Why::Ended)?;
+        lock_of(&upload.clock).writing += 1;
+        let done = self.0.take_in(&upload, item, held, at, bytes, step);
+        let mut clock = lock_of(&upload.clock);
+        clock.writing -= 1;
+        clock.touched = Some(Instant::now());
+        done
+    }
+
+    /// The connection ends an upload of its own, or it is done with it. Blocking.
+    pub fn end(&self, connection: ConnectionId, id: u32) {
+        if self.mine(connection, id).is_some() {
+            self.0.end(id);
+        }
+    }
+
+    /// Ends each upload `which` says so of, off the async workers.
+    fn end_all(&self, which: impl Fn(&Upload) -> bool) {
+        let ids: Vec<u32> = lock_of(&self.0.book).uploads.values().filter(|u| which(u)).map(|u| u.id).collect();
+        for id in ids {
+            // At once: no piece is taken in any more.
+            if let Some(upload) = lock_of(&self.0.book).uploads.get(&id) {
+                upload.over.store(true, Ordering::Release);
+            }
+            let inner = self.0.clone();
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => drop(rt.spawn_blocking(move || inner.end(id))),
+                Err(_) => inner.end(id),
+            }
+        }
+    }
+
+    pub fn disconnected(&self, connection: ConnectionId) {
+        self.0.tokens.forget(connection);
+        self.end_all(|u| u.connection == connection);
+    }
+
+    /// `project` is gone.
+    pub fn taken_back(&self, project: &ProjectId) {
+        self.end_all(|u| matches!(&u.into.what, For::Project(of) if of == project));
+    }
+
+    /// The files of a drop that are there: whole paths, a folder once for all in it. The upload waits for the person now,
+    /// not for pieces.
+    pub fn dropped(&self, connection: ConnectionId, id: u32) -> Option<(DroppedOn, Vec<PathBuf>)> {
+        let upload = self.mine(connection, id)?;
+        let For::Drop(on) = upload.into.what else { return None };
+        lock_of(&upload.clock).held = true;
+        let mut seen = HashSet::new();
+        let first = |item: &Item| match &*lock_of(&item.state) {
+            State::Placed(at) => at.names().get(upload.into.folder.names().len()).cloned(),
+            _ => None,
+        };
+        let names = upload.items.iter().filter_map(first).filter(|name| seen.insert(name.clone()));
+        Some((on, names.map(|name| upload.into.root.join(name)).collect()))
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        lock_of(&self.0.book).uploads.len()
+    }
+
+    /// For the tests: what the disk has free.
+    #[cfg(test)]
+    pub fn set_room(&self, free: u64) {
+        *lock_of(&self.0.room) = Some(free);
+    }
+}
+
+impl Upload {
+    fn goes_on(&self) -> bool {
+        !self.over.load(Ordering::Acquire) && (self.into.may)()
+    }
+
+    /// When it ends if nothing more comes.
+    fn ends_at(&self) -> Instant {
+        let clock = lock_of(&self.clock);
+        match clock.touched {
+            _ if clock.held => clock.began + HELD,
+            _ if clock.writing > 0 => Instant::now() + IDLE,
+            Some(touched) => touched + IDLE,
+            None => clock.began + ASKING,
+        }
+    }
+}
+
+impl Inner {
+    /// Bytes free on the disk `dir` is on, for a person who is not its administrator. `None`: it does not say.
+    fn room(&self, dir: BorrowedFd) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(free) = *lock_of(&self.room) {
+            return Some(free);
+        }
+        // SAFETY: a valid descriptor, and a struct the call fills.
+        let st = unsafe {
+            let mut st: libc::statvfs = std::mem::zeroed();
+            if libc::fstatvfs(dir.as_raw_fd(), &mut st) != 0 {
+                return None;
+            }
+            st
+        };
+        // The widths differ between systems.
+        #[allow(clippy::unnecessary_cast)]
+        Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+    }
+
+    /// Ends the upload `id` once nothing came for it for too long.
+    async fn watch(inner: Weak<Inner>, id: u32) {
+        loop {
+            let ends = match inner.upgrade().and_then(|i| lock_of(&i.book).uploads.get(&id).cloned()) {
+                Some(upload) => upload.ends_at(),
+                None => return,
+            };
+            if ends > Instant::now() {
+                tokio::time::sleep_until(ends).await;
+                continue;
+            }
+            if let Some(inner) = inner.upgrade() {
+                let _ = tokio::task::spawn_blocking(move || inner.end(id)).await;
+            }
+            return;
+        }
+    }
+
+    /// Nothing of what is not in its place is left when it answers.
+    fn end(&self, id: u32) {
+        let Some(upload) = lock_of(&self.book).uploads.remove(&id) else { return };
+        upload.over.store(true, Ordering::Release);
+        self.tokens.end(|(of, _)| *of == id);
+        for item in &upload.items {
+            // A piece being written is over first.
+            let mut state = lock_of(&item.state);
+            if !matches!(*state, State::Placed(_))
+                && let State::Coming(temp) = std::mem::replace(&mut *state, State::Gone)
+            {
+                temp.remove(&*self.temps);
+            }
+        }
+        // The folders made for them, the deepest first: one that holds something stays.
+        let made = std::mem::take(&mut *lock_of(&upload.made));
+        if made.is_empty() && !upload.into.is_drop() {
+            return;
+        }
+        let Ok(root) = files::root(&*self.fence, &upload.into.root) else { return };
+        for real in made.iter().rev() {
+            if let Some((folder, leaf)) = real.split_leaf()
+                && let Ok(dir) = root.open_at(&folder, DIR)
+                && dir.real == folder
+            {
+                let _ = unlink_at(dir.fd.as_fd(), leaf, true);
+            }
+        }
+        if upload.into.is_drop() {
+            // The drop's own folder, when nothing came of it.
+            let _ = std::fs::remove_dir(root.real());
+        }
+    }
+
+    fn take_in(
+        &self,
+        upload: &Upload,
+        item: &Item,
+        held: &Held<(u32, u32)>,
+        at: u64,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<UploadPiece, Why> {
+        let mut state = lock_of(&item.state);
+        if !upload.goes_on() || held.outbox.is_closed() {
+            return Err(Why::Ended);
+        }
+        let received = match &*state {
+            State::New => 0,
+            State::Coming(temp) => temp.received,
+            // Its last piece came again: the answer to it was lost.
+            State::Placed(real) => return Ok(placed(upload, item, real)),
+            State::Gone => return Err(Why::Ended),
+        };
+        if at != received {
+            return Err(Why::At(received));
+        }
+        let size = bytes.len() as u64;
+        if received + size > item.size || (size == 0 && item.size > 0) || size > u64::from(UPLOAD_PIECE_MAX) {
+            return Err(Why::Size);
+        }
+        // From here on, what fails is the end of this file: nothing of it is left.
+        let temp = match std::mem::replace(&mut *state, State::Gone) {
+            State::Coming(temp) => temp,
+            _ => {
+                let root = files::root(&*self.fence, &upload.into.root).map_err(|e| Why::Failed(e.message))?;
+                let dir = upload.down(&root, item, false)?;
+                if !in_place(&root, &dir) {
+                    return Err(Why::Moved);
+                }
+                Temp::make(&*self.temps, &root, dir, upload.into.is_drop())?
+            }
+        };
+        step(Step::Made);
+        *state = match self.on(upload, item, temp, bytes, step) {
+            Ok(state) => state,
+            Err((why, temp)) => {
+                if let Some(temp) = temp {
+                    temp.remove(&*self.temps);
+                }
+                return Err(why);
+            }
+        };
+        match &*state {
+            State::Placed(real) => Ok(placed(upload, item, real)),
+            State::Coming(temp) => {
+                Ok(UploadPiece { received: u32::try_from(temp.received).unwrap_or(u32::MAX), path: None })
+            }
+            State::New | State::Gone => Err(Why::Ended),
+        }
+    }
+
+    /// Writes a piece, and after the last one puts the file in its place. With an error the temporary file, unless its
+    /// record is settled already.
+    fn on(
+        &self,
+        upload: &Upload,
+        item: &Item,
+        mut temp: Temp,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<State, (Why, Option<Temp>)> {
+        let size = bytes.len() as u64;
+        if self.room(temp.dir.fd.as_fd()).is_some_and(|free| free < size.saturating_add(KEEP_FREE)) {
+            return Err((Why::NoSpace, Some(temp)));
+        }
+        if let Err(e) = temp.file.write_all_at(bytes, temp.received) {
+            return Err((e.into(), Some(temp)));
+        }
+        temp.received += size;
+        if temp.received < item.size {
+            return Ok(State::Coming(temp));
+        }
+        if let Err(e) = temp.file.sync_all() {
+            return Err((e.into(), Some(temp)));
+        }
+        step(Step::Filled);
+        match self.place(upload, item, &temp, step) {
+            Ok(real) => {
+                // Under the temporary name there is nothing now, or the file that was replaced.
+                forget(&*self.temps, temp.record, temp.dir.fd.as_fd(), &temp.name);
+                Ok(State::Placed(real))
+            }
+            Err(why) => Err((why, Some(temp))),
+        }
+    }
+
+    /// Puts a whole file in its place: over the file the person said Replace of, if it is still that one, else under a
+    /// name that is free. Everything is looked at again: the folder it goes to may be another by now, or lead elsewhere.
+    fn place(&self, upload: &Upload, item: &Item, temp: &Temp, step: &mut dyn FnMut(Step)) -> Result<RelPath, Why> {
+        let root = files::root(&*self.fence, &upload.into.root).map_err(|e| Why::Failed(e.message))?;
+        let dir = upload.down(&root, item, true)?;
+        step(Step::Folder);
+        let leaf = OsStr::new(item.names.last().ok_or(Why::Ended)?);
+        let real = dir.real.join(leaf);
+        root.refuse_never(&real)?;
+        let _guard = lock(&root, &real);
+        let stands = |at: &Opened| in_place(&root, at);
+        if !stands(&dir) || !stands(&temp.dir) || !temp.is(temp.dir.fd.as_fd(), &temp.name) {
+            return Err(Why::Moved);
+        }
+        if !upload.goes_on() {
+            return Err(Why::Ended);
+        }
+        step(Step::Checked);
+        let to = dir.fd.as_fd();
+        let replaces = item.seen.filter(|_| item.replace.load(Ordering::Relaxed));
+        let replaced = match replaces {
+            Some(seen) => replace(temp, &dir, leaf, seen, step)?,
+            None => false,
+        };
+        let name = if replaced { leaf.to_os_string() } else { new_name(temp, to, leaf)? };
+        step(Step::Placed);
+        if !stands(&dir) {
+            // The folder was moved away in that moment, perhaps out of the project: the new file does not stay in it.
+            let from = temp.dir.fd.as_fd();
+            let back = || match replaced {
+                true => matches!(exchange(from, &temp.name, leaf), Ok(true)),
+                false => rename_new_into(to, &name, from, &temp.name).is_ok(),
+            };
+            if temp.is(to, &name) && !back() && !replaced {
+                let _ = unlink_at(to, &name, false);
+            }
+            return Err(Why::Moved);
+        }
+        if let Ok(dir) = to.try_clone_to_owned() {
+            // So a power cut does not take back what was said to be there.
+            let _ = File::from(dir).sync_all();
+        }
+        Ok(dir.real.join(&name))
+    }
+}
+
+/// Takes the place of the file `seen` at `leaf`, and its permissions; that one is under the temporary name then. False:
+/// another one is there by now, or none, and nothing was changed. The two change places in one step, so what somebody
+/// writes there in this very moment comes out, and goes back.
+fn replace(temp: &Temp, dir: &Opened, leaf: &OsStr, seen: Seen, step: &mut dyn FnMut(Step)) -> Result<bool, Why> {
+    let (from, to) = (temp.dir.fd.as_fd(), dir.fd.as_fd());
+    let still = |dir, name| lstat_at(dir, name).ok().flatten().filter(|st| Seen::of(st) == seen);
+    let Some(old) = still(to, leaf) else { return Ok(false) };
+    if temp.dir.real != dir.real {
+        return Ok(false);
+    }
+    // `st_mode` is 32 bits on Linux and 16 on macOS. Never set-id.
+    #[allow(clippy::unnecessary_cast)]
+    set_mode(&temp.file, old.st_mode as u32)?;
+    match exchange(from, &temp.name, leaf) {
+        Ok(true) => {}
+        // This disk has no such step: a plain rename, a few microseconds after the last look.
+        Ok(false) => {
+            rename_at(from, &temp.name, to, leaf, false)?;
+            return Ok(true);
+        }
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    step(Step::Swapped);
+    if still(from, &temp.name).is_some() {
+        return Ok(true);
+    }
+    // Somebody else's: back it goes.
+    if matches!(exchange(from, &temp.name, leaf), Ok(true)) {
+        return Ok(false);
+    }
+    // They took the name away as well. What came out has a name again, and the new file has none.
+    new_name(temp, to, leaf)?;
+    Err(Why::Moved)
+}
+
+fn placed(upload: &Upload, item: &Item, real: &RelPath) -> UploadPiece {
+    let path = match upload.into.what {
+        For::Project(_) => real.display(),
+        For::Drop(_) => real.names().iter().fold(upload.into.root.clone(), |p, n| p.join(n)).display().to_string(),
+    };
+    UploadPiece { received: u32::try_from(item.size).unwrap_or(u32::MAX), path: Some(path) }
+}
+
+/// The upload's folder, still the one it was asked for: no link took its place.
+fn open_folder(root: &Root, into: &Into) -> Result<Opened, Why> {
+    let dir = root.open_at(&into.folder, DIR)?;
+    if dir.real != into.folder { Err(Why::Moved) } else { Ok(dir) }
+}
+
+/// The folder `name` of `dir`, itself and not where a link leads.
+fn deeper(root: Option<&Root>, dir: &Opened, name: &OsStr) -> Result<Opened, Why> {
+    let real = dir.real.join(name);
+    if let Some(root) = root {
+        root.refuse_never(&real)?;
+    }
+    let fd = openat(dir.fd.as_fd(), name, DIR | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0)?;
+    Ok(Opened { fd, real })
+}
+
+impl Upload {
+    /// Goes down to the file's folder. `make`: the missing ones are made, and one whose name a file or a link has gets
+    /// another name, the same for all that is in it; otherwise it stops at the deepest one there is.
+    fn down(&self, root: &Root, item: &Item, make: bool) -> Result<Opened, Why> {
+        let mut dir = open_folder(root, &self.into)?;
+        let folders = &item.names[..item.names.len().saturating_sub(1)];
+        // Held until the last one is there: of two files in one new folder, one makes it.
+        let mut known = lock_of(&self.folders);
+        let mut asked = String::new();
+        for name in folders {
+            asked.push('/');
+            asked.push_str(name);
+            let own = known.get(&asked).unwrap_or(name).clone();
+            let there = lstat_at(dir.fd.as_fd(), OsStr::new(&own))?;
+            let is_dir = there.as_ref().is_some_and(|st| kind_of(st) == Kind::Dir);
+            let leaf = if is_dir {
+                own
+            } else if !make {
+                return Ok(dir);
+            } else {
+                let mut tried = 1;
+                loop {
+                    let leaf = if tried == 1 { own.clone() } else { numbered(name, tried, false) };
+                    root.refuse_never(&dir.real.join(OsStr::new(&leaf)))?;
+                    match make_dir_at(dir.fd.as_fd(), OsStr::new(&leaf)) {
+                        Ok(()) => {
+                            lock_of(&self.made).push(dir.real.join(OsStr::new(&leaf)));
+                            break leaf;
+                        }
+                        Err(e) if e.raw_os_error() == Some(libc::EEXIST) && tried < NAMES_TRIED => tried += 1,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            };
+            dir = deeper(Some(root), &dir, OsStr::new(&leaf))?;
+            known.insert(asked.clone(), leaf);
+        }
+        Ok(dir)
+    }
+}
+
+/// The temporary file gets `leaf`, or the next name like it that is free. Never over anything.
+fn new_name(temp: &Temp, to: BorrowedFd, leaf: &OsStr) -> Result<OsString, Why> {
+    let own = leaf.to_string_lossy();
+    for n in 1..=NAMES_TRIED {
+        let name = if n == 1 { leaf.to_os_string() } else { numbered(&own, n, true).into() };
+        match rename_new_into(temp.dir.fd.as_fd(), &temp.name, to, &name) {
+            Ok(()) => return Ok(name),
+            Err(Refusal::Exists) => {}
+            Err(why) => return Err(why.into()),
+        }
+    }
+    Err(Why::Failed("every name like it is taken".into()))
+}
+
+/// What of the upload is on the disk already, each name once; notes the files that can be replaced.
+fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
+    let mut all = Vec::new();
+    let mut told = HashSet::new();
+    for item in items.iter_mut().filter(|i| !i.names.is_empty()) {
+        let mut at = Opened { fd: dir.fd.try_clone()?, real: dir.real.clone() };
+        let last = item.names.len() - 1;
+        for (n, name) in item.names.iter().enumerate() {
+            let Some(st) = lstat_at(at.fd.as_fd(), OsStr::new(name))? else { break };
+            let kind = kind_of(&st);
+            if n < last && kind == Kind::Dir {
+                at = deeper(None, &at, OsStr::new(name))?;
+                continue;
+            }
+            let replace = n == last && kind == Kind::File;
+            if replace {
+                item.seen = Some(Seen::of(&st));
+            }
+            let path = item.names[..=n].join("/");
+            if told.insert(path.clone()) {
+                all.push(TakenName { path, folder: n < last, replace });
+            }
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// The names of an upload's file. They come from anybody's computer, and from a page: what is not seen, or turns the text
+/// around, becomes `_`; what no file may be called here is refused, in words.
+fn clean(path: &str, foreign: bool) -> Result<Vec<String>, &'static str> {
+    let mut names = Vec::new();
+    for name in path.split('/') {
+        if name.is_empty() || name == "." || name == ".." || name.contains('\0') {
+            return Err("that is no name for a file");
+        }
+        let safe: String = name.chars().map(|c| if c.is_control() || is_invisible(c) { '_' } else { c }).collect();
+        if is_git(name) || is_git(&safe) {
+            return Err("the .git folder is not uploaded");
+        }
+        if foreign && (denied_name(OsStr::new(name)) || denied_name(OsStr::new(&safe))) {
+            return Err("a file that can make something run is not uploaded for a plugin");
+        }
+        if own_temp(&safe) {
+            return Err("agentloft calls its own unfinished files so");
+        }
+        if safe.len() > NAME_BYTES {
+            return Err("its name is too long");
+        }
+        names.push(safe);
+    }
+    // As deep as the fence goes.
+    RelPath::parse(&names.join("/")).map_err(|_| "its path is too long")?;
+    Ok(names)
+}
+
+/// As a case-insensitive disk has it.
+fn is_git(name: &str) -> bool {
+    fold(OsStr::new(name)) == ".git"
+}
+
+/// Whether an upload may go into the folder `real`: no `.git` in its path, and for a plugin that is not agentloft's own
+/// none of the folders whose files run.
+pub fn may_go(real: &RelPath, foreign: bool) -> bool {
+    !real.names().iter().any(|n| fold(n) == ".git" || (foreign && denied_name(n)))
+}
+
+/// `name (2).md`, for a folder `name.d (2)`; short enough for the disk.
+fn numbered(name: &str, n: u32, file: bool) -> String {
+    let end = if file { name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len()) } else { name.len() };
+    let (mut stem, ext) = name.split_at(end);
+    let more = format!(" ({n})");
+    while stem.len() + more.len() + ext.len() > NAME_BYTES && !stem.is_empty() {
+        stem = &stem[..stem.floor_char_boundary(stem.len() - 1)];
+    }
+    format!("{stem}{more}{ext}")
+}
+
+#[cfg(test)]
+#[path = "upload_tests.rs"]
+mod tests;

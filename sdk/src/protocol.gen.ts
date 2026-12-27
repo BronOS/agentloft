@@ -3,6 +3,10 @@
 
 export const PROTOCOL_VERSION = 4;
 
+/** The most bytes of one piece of an upload, and the most files of one. */
+export const UPLOAD_PIECE_MAX = 4194304;
+export const UPLOAD_FILES_MAX = 100;
+
 /** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */
 export const CLOSE_ACCESS_REMOVED = 4403;
 /** WebSocket close code: the daemon is exiting. Reconnect with backoff. */
@@ -368,6 +372,25 @@ export type TerminalInputParams = { terminal: TerminalId,
  * The person's keys, as the terminal encodes them.
  */
 data: string, };
+
+export type TerminalDropParams = { terminal: TerminalId, files: Array<UploadFile>, };
+
+export type TerminalTypeDropParams = { terminal: TerminalId, 
+/**
+ * The one `terminal.drop` began, by this connection.
+ */
+upload: number, 
+/**
+ * The person pressed "Paste the path". Without it the paths are typed only if nobody has typed there since the drop
+ * and, for an agent, only while it waits at an empty prompt.
+ */
+clicked?: boolean, };
+
+export type TerminalTypeDropResult = { 
+/**
+ * False: nothing was typed, and the person is to be asked.
+ */
+typed: boolean, };
 
 export type TerminalFitParams = { terminal: TerminalId, };
 
@@ -1347,6 +1370,85 @@ token: string,
 name: string, };
 
 export type FilesCancelDownloadParams = { download: number, };
+
+export type UploadFile = { 
+/**
+ * Its name, after the folders it comes in (`docs/a.md`), whatever the sender's computer allows in one.
+ */
+path: string, 
+/**
+ * In bytes, 2 GB at most.
+ */
+size: number, };
+
+export type FilesUploadParams = { project: ProjectId, 
+/**
+ * The folder they go into, relative to the project; empty for the project's own.
+ */
+folder: string, files: Array<UploadFile>, 
+/**
+ * The view whose page asks for it: its plugin needs the right to write in the project.
+ */
+view?: PlacementId, };
+
+export type TakenName = { 
+/**
+ * As in [`UploadFile`]: the file's own path, or that of a folder it comes in.
+ */
+path: string, 
+/**
+ * It is a folder of the upload: a file or a link has its name there.
+ */
+folder: boolean, 
+/**
+ * What is there can be replaced: a file by a file.
+ */
+replace: boolean, };
+
+export type RefusedFile = { 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * For a person to read.
+ */
+why: string, };
+
+export type UploadBegun = { 
+/**
+ * Its number, for the calls after this.
+ */
+upload: number, taken: Array<TakenName>, refused: Array<RefusedFile>, };
+
+export type FilesUploadFileParams = { upload: number, 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * The person said Replace of the file that has its name. Otherwise a taken name gives the new file another one
+ * (`a (2).md`).
+ */
+replace?: boolean, };
+
+export type FilesUploadFileResult = { 
+/**
+ * For `PUT /u/<token>`, once for each piece of the file, 60 s apart at most, for as long as this connection lives.
+ */
+token: string, };
+
+export type UploadPiece = { 
+/**
+ * The bytes the daemon has: where the next piece begins.
+ */
+received: number, 
+/**
+ * The file is in its place, under this path: relative to the project, or whole for a file dropped on a terminal.
+ */
+path?: string, };
+
+export type FilesEndUploadParams = { upload: number, };
 
 export type DownloadState = "running" | "done" | "cancelled" | "failed";
 
@@ -3280,6 +3382,10 @@ export type Methods = {
   "terminal.viewport": { params: TerminalViewportParams; result: Empty };
   /** A person's keys: written to the terminal; this connection takes the size. Requires `terminal.write`. */
   "terminal.input": { params: TerminalInputParams; result: Empty };
+  /** Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is kept for seven days. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
+  "terminal.drop": { params: TerminalDropParams; result: UploadBegun };
+  /** Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. Requires `terminal.manage`. */
+  "terminal.typeDrop": { params: TerminalTypeDropParams; result: TerminalTypeDropResult };
   /** "Fit to this screen": this connection takes the size; the terminal takes its viewport. Requires `terminal.write`. */
   "terminal.fit": { params: TerminalFitParams; result: TerminalFitResult };
   /** Report this client's terminal colours, on connect and whenever they change. Requires `connected`. */
@@ -3370,6 +3476,12 @@ export type Methods = {
   "files.download": { params: FilesDownloadParams; result: FilesDownloadResult };
   /** End a download this connection asked for. One that has ended already is no error. Requires `file.use`. */
   "files.cancelDownload": { params: FilesCancelDownloadParams; result: Empty };
+  /** Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 100 files, 2 GB each; 1 GB of the disk stays free. Requires `file.use`. */
+  "files.upload": { params: FilesUploadParams; result: UploadBegun };
+  /** A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. Requires `file.use`. */
+  "files.uploadFile": { params: FilesUploadFileParams; result: FilesUploadFileResult };
+  /** End an upload of this connection, done or not: the files in their places stay, and nothing of the others is left. One that has ended already is no error. Requires `file.use`. */
+  "files.endUpload": { params: FilesEndUploadParams; result: Empty };
   /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
   "files.keep": { params: FilesKeepParams; result: FileResult };
   /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */

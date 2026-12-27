@@ -131,6 +131,16 @@ impl Answer {
 }
 
 impl Inner {
+    /// What the terminal shows the gate now.
+    fn gate_view(&self, terminal: &Terminal) -> crate::agents::GateView {
+        crate::agents::GateView {
+            bracketed_paste: terminal.bracketed_paste(),
+            draft: self.draft_now(),
+            submit: self.submit,
+            cleared: self.cleared,
+        }
+    }
+
     /// The draft as it is now: an answer a pause ended, leaving text on the line, is one before the next key says so.
     fn draft_now(&self) -> bool {
         self.draft || self.answer.as_ref().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), false))
@@ -149,6 +159,8 @@ struct Inner {
     keys: crate::agents::Keys,
     /// The agent needs the person; their answer (the first burst of keys) leaves the draft as it was.
     answer: Option<Answer>,
+    /// How often somebody typed here in this run: an input with a key in it, not only a terminal's replies.
+    keyed: u64,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
     /// When the person last pressed Enter or Ctrl-C in this run.
@@ -293,13 +305,7 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
 
 impl crate::agents::Line for Live {
     fn view(&self) -> crate::agents::GateView {
-        let inner = self.lock();
-        crate::agents::GateView {
-            bracketed_paste: self.terminal.bracketed_paste(),
-            draft: inner.draft_now(),
-            submit: inner.submit,
-            cleared: inner.cleared,
-        }
+        self.lock().gate_view(&self.terminal)
     }
 
     fn deliver(
@@ -811,6 +817,17 @@ impl Live {
         data: &[u8],
         colours: Option<Colours>,
     ) -> Result<(), HandlerError> {
+        self.about_to_type(connection, colours)?;
+        self.type_in(|_, _| Some(data.into())).map(drop)
+    }
+
+    /// How often somebody typed here in this run.
+    pub fn keyed(&self) -> u64 {
+        self.lock().keyed
+    }
+
+    /// The size, and the colours, are the typist's: before what they type.
+    pub fn about_to_type(&self, connection: ConnectionId, colours: Option<Colours>) -> Result<(), HandlerError> {
         {
             let inner = self.lock();
             open_to(&inner, connection)?;
@@ -826,6 +843,15 @@ impl Live {
         {
             self.terminal.set_colours(colours);
         }
+        Ok(())
+    }
+
+    /// Writes what `keys` says as a person's keys. It is asked under the lock of the write, with what the terminal shows
+    /// the gate and how often somebody typed here. False: it had nothing to write.
+    pub fn type_in<'a>(
+        &self,
+        keys: impl FnOnce(&crate::agents::GateView, u64) -> Option<std::borrow::Cow<'a, [u8]>>,
+    ) -> Result<bool, HandlerError> {
         // The keys and the draft they make in one step under the lock, as a delivery checks the draft and writes: a
         // key never lands between a delivery's check and its write.
         let changed = {
@@ -833,6 +859,8 @@ impl Live {
             if inner.exited.is_some() {
                 return Err(HandlerError::failed("terminal exited"));
             }
+            let Some(data) = keys(&inner.gate_view(&self.terminal), inner.keyed) else { return Ok(false) };
+            let data = &*data;
             self.terminal.write(data).map_err(|e| match e.kind() {
                 io::ErrorKind::WouldBlock => {
                     HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
@@ -843,6 +871,7 @@ impl Live {
             let before = inner.draft;
             // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
             let fed = inner.keys.feed(data);
+            inner.keyed += u64::from(inner.keys.keyed());
             let now = std::time::Instant::now();
             // An answer a pause ended, with text left on the line, is a draft before this key counts.
             if inner.keys.keyed()
@@ -884,7 +913,7 @@ impl Live {
         if changed {
             self.draft_changed.notify_waiters();
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Whether the person's prompt line holds a draft: keys typed since their last Enter or Ctrl-C.
@@ -905,13 +934,7 @@ impl Live {
         if inner.exited.is_some() || inner.closing {
             return Err(crate::agents::Busy);
         }
-        let view = crate::agents::GateView {
-            bracketed_paste: self.terminal.bracketed_paste(),
-            draft: inner.draft_now(),
-            submit: inner.submit,
-            cleared: inner.cleared,
-        };
-        if !ok(&view) {
+        if !ok(&inner.gate_view(&self.terminal)) {
             return Err(crate::agents::Busy);
         }
         // Queued together under the lock: the terminal's writer waits the pause, so no key lands between the parts

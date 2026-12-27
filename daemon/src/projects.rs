@@ -119,6 +119,7 @@ fn finish_removal(
     crate::handlers::browser::project_gone(state, folder, shown);
     state.transfers.watching.sweep();
     crate::handlers::files::end_downloads(state, project);
+    state.transfers.uploads.taken_back(project);
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
     Ok(())

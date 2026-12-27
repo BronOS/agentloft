@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::files::is_zero;
+use super::files::{UploadBegun, UploadFile, is_zero};
 use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TabAgent, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
@@ -267,6 +267,58 @@ impl Method for TerminalInput {
     type Params = TerminalInputParams;
     type Result = Empty;
     fn target(params: &TerminalInputParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalDropParams {
+    pub terminal: TerminalId,
+    pub files: Vec<UploadFile>,
+}
+
+pub struct TerminalDrop;
+
+impl Method for TerminalDrop {
+    const NAME: &'static str = "terminal.drop";
+    const DOC: &'static str = "Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is \
+                               kept for seven days. They go up as those of `files.upload`; then `terminal.typeDrop`.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalDropParams;
+    type Result = UploadBegun;
+    fn target(params: &TerminalDropParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalTypeDropParams {
+    pub terminal: TerminalId,
+    /// The one `terminal.drop` began, by this connection.
+    pub upload: u32,
+    /// The person pressed "Paste the path". Without it the paths are typed only if nobody has typed there since the drop
+    /// and, for an agent, only while it waits at an empty prompt.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub clicked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TerminalTypeDropResult {
+    /// False: nothing was typed, and the person is to be asked.
+    pub typed: bool,
+}
+
+pub struct TerminalTypeDrop;
+
+impl Method for TerminalTypeDrop {
+    const NAME: &'static str = "terminal.typeDrop";
+    const DOC: &'static str = "Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked \
+                               and typed in one step, as this connection's own keys.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalTypeDropParams;
+    type Result = TerminalTypeDropResult;
+    fn target(params: &TerminalTypeDropParams) -> Target {
         Target::Terminal(params.terminal)
     }
 }

@@ -79,6 +79,14 @@ pub fn rig_with_openers() -> Rig {
 }
 
 fn rig_with(change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state::Ports)) -> Rig {
+    // Programs that only stay.
+    rig_on(crate::terminal::fake::FakeBackend::new(Default::default()), change)
+}
+
+pub fn rig_on(
+    backend: crate::terminal::fake::FakeBackend,
+    change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state::Ports),
+) -> Rig {
     let tmp = tempfile::Builder::new().prefix("files").tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     for (path, text) in [
@@ -97,9 +105,8 @@ fn rig_with(change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state:
     std::os::unix::fs::symlink("../elsewhere/secret", base.join("project/out")).unwrap();
     let d = Arc::new(SqlDomains::memory(Arc::new(crate::ports::SystemClock)).unwrap());
     let p = d.add(base.join("project")).unwrap().id;
-    // Programs that only stay.
     let spawner = crate::state::Spawner {
-        backend: Some(Arc::new(crate::terminal::fake::FakeBackend::new(Default::default()))),
+        backend: Some(Arc::new(backend)),
         grid: Arc::new(|c, r| Box::new(crate::terminal::fake::ReplayGrid::new(c, r))),
         env: Arc::new(Vec::new),
     };
@@ -676,7 +683,7 @@ async fn only_a_file_that_was_read_is_followed() {
 
 /// Two plugins that open files at a click, with these rights and this reach into the project's folder: `edit`, which has
 /// an opener of its own for any text, and `look`, whose view only reads.
-fn rig_with_clickers(rights: &[ProtocolRight], reach: Option<bool>) -> Rig {
+pub fn rig_with_clickers(rights: &[ProtocolRight], reach: Option<bool>) -> Rig {
     use crate::plugins::host_fake::ManyRecords;
     use crate::plugins::ports::PluginRecords as _;
     use crate::ports::Model as _;

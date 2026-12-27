@@ -31,6 +31,7 @@ pub mod handlers {
     pub mod settings;
     pub mod state;
     pub mod terminal;
+    pub mod uploads;
 }
 pub mod http;
 pub mod label;
@@ -175,6 +176,7 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::browser::register(&mut r);
     handlers::folders::register(&mut r, links.clone());
     handlers::files::register(&mut r);
+    handlers::uploads::register(&mut r);
     handlers::network::register(&mut r, links.clone());
     handlers::rooms::register(&mut r);
     handlers::agents::register(&mut r);
@@ -351,8 +353,9 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     handlers::plugin::manage::place_fresh(&state);
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
-    // Before anyone can save: what the saves of an earlier run left beside their files.
+    // Before anyone can save: what the saves and uploads of an earlier run left beside their files.
     state.transfers.sweep_left();
+    tokio::spawn(transfers::drops::keep_swept(Arc::downgrade(&state.transfers)));
     // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
     if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
         eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());

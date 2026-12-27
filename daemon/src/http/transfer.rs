@@ -1,18 +1,28 @@
-//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, below. `GET /d/<token>`: the bytes of one file,
+//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, or a piece
+//! of an upload, below. `GET /d/<token>`: the bytes of one file,
 //! or a download, once. Every refusal is the same empty 204, so it tells a stranger nothing; only a good token's holder
 //! can hear that too many files are read at once (429, and the token is spent). The bytes are anybody's (a web page in
 //! a project, say) on the client's own origin, so they never run there: their headers (`front_door::token_headers`)
 //! make them a download, and only the window's own `fetch` reads them.
 
-use agentloft_protocol::{ErrorCode, FileReadOnly, WireError};
+use std::sync::Arc;
+
+use agentloft_protocol::{ErrorCode, FileReadOnly, UPLOAD_PIECE_MAX, WireError};
+use axum::body::Bytes;
 use axum::extract::Request;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
 use super::{Asker, Front, empty, plugin};
 use crate::files::EDIT_MAX;
+use crate::outbox::Outbox;
+use crate::transfers::Transfers;
 use crate::transfers::download::Sending;
 use crate::transfers::read::guarded;
+use crate::transfers::tokens::Held;
+use crate::transfers::upload::Why;
 use crate::transfers::write::{read_only, refused};
 
 pub(super) async fn get(front: &Front, req: Request) -> Response {
@@ -90,7 +100,7 @@ pub(super) const SAVES_AT_ONCE: usize = 8;
 /// holds a good token, so it learns nothing it may not know.
 pub(super) fn not_saved(error: WireError) -> Response {
     let status = match (error.code, error.reason.as_deref()) {
-        (_, Some("stale" | "kept")) => StatusCode::CONFLICT,
+        (_, Some("stale" | "kept" | "offset" | "moved")) => StatusCode::CONFLICT,
         (_, Some("tooBig")) => StatusCode::PAYLOAD_TOO_LARGE,
         (_, Some("noSpace")) => StatusCode::INSUFFICIENT_STORAGE,
         (ErrorCode::Limited, _) => StatusCode::TOO_MANY_REQUESTS,
@@ -109,28 +119,15 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
         return nothing();
     };
     let token = req.uri().path().strip_prefix("/u/").unwrap_or_default();
+    if let Some(held) = transfers.uploads.held(token, asker.place) {
+        return piece(front, transfers, held, req).await;
+    }
     // Spent in one step, whatever comes of it: of two requests with one token, one saves.
     let Some(held) = transfers.take_write(token, asker.place) else { return nothing() };
-    let length = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    let Some(length) = length else { return empty(StatusCode::LENGTH_REQUIRED) };
-    if length > EDIT_MAX {
-        return not_saved(refused(crate::files::save::Refused::TooBig));
-    }
-    let Ok(slot) = front.saves.clone().try_acquire_owned() else {
-        let mut busy = WireError::new(ErrorCode::Limited, "too many files are being saved at once");
-        busy.retry_ms = Some(1000);
-        return not_saved(busy);
-    };
-    let body = axum::body::to_bytes(req.into_body(), EDIT_MAX as usize);
-    let body = tokio::select! {
-        biased;
-        () = held.outbox.closed() => return nothing(),
-        body = tokio::time::timeout(front.body_deadline, body) => body,
-    };
-    let bytes = match body {
-        Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
-        Ok(Ok(bytes)) if bytes.len() as u64 == length => bytes,
-        Ok(_) => return empty(StatusCode::BAD_REQUEST),
+    let too_big = || not_saved(refused(crate::files::save::Refused::TooBig));
+    let (slot, bytes) = match body(front, &front.saves, &held.outbox, req, EDIT_MAX, too_big).await {
+        Ok(got) => got,
+        Err(answer) => return answer,
     };
     // From here on it ends by itself, also when the window goes away: the file is then the old one or the new one.
     let done = tokio::task::spawn_blocking(move || {
@@ -145,6 +142,70 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
         Ok(Some(Ok(saved))) => axum::Json(saved).into_response(),
         Ok(Some(Err(e))) => not_saved(e),
         Ok(None) => nothing(),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// The body of a `PUT`, whole, with the place it takes among those of `slots`; else the answer.
+async fn body(
+    front: &Front,
+    slots: &Arc<Semaphore>,
+    outbox: &Outbox,
+    req: Request,
+    most: u64,
+    too_big: impl FnOnce() -> Response,
+) -> Result<(OwnedSemaphorePermit, Bytes), Response> {
+    let length = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let Some(length) = length else { return Err(empty(StatusCode::LENGTH_REQUIRED)) };
+    if length > most {
+        return Err(too_big());
+    }
+    let Ok(slot) = slots.clone().try_acquire_owned() else {
+        let mut busy = WireError::new(ErrorCode::Limited, "too many files are coming in at once");
+        busy.retry_ms = Some(1000);
+        return Err(not_saved(busy));
+    };
+    let body = axum::body::to_bytes(req.into_body(), most as usize);
+    let body = tokio::select! {
+        biased;
+        () = outbox.closed() => return Err(empty(StatusCode::NO_CONTENT)),
+        body = tokio::time::timeout(front.body_deadline, body) => body,
+    };
+    match body {
+        Err(_) => Err(empty(StatusCode::REQUEST_TIMEOUT)),
+        Ok(Ok(bytes)) if bytes.len() as u64 == length => Ok((slot, bytes)),
+        Ok(_) => Err(empty(StatusCode::BAD_REQUEST)),
+    }
+}
+
+/// The pieces taken in at once, across every window: 4 MB each at most.
+pub(super) const PIECES_AT_ONCE: usize = 8;
+
+/// `PUT /u/<token>?at=<byte>`: one piece of an upload's file. Each is taken in whole before the disk is touched, so one
+/// cut off half way was never there, and is sent again.
+async fn piece(front: &Front, transfers: Arc<Transfers>, held: Held<(u32, u32)>, req: Request) -> Response {
+    let at = req.uri().query().and_then(|q| q.strip_prefix("at=")?.parse::<u32>().ok());
+    let Some(at) = at else { return empty(StatusCode::BAD_REQUEST) };
+    let too_big = || not_saved(Why::Size.wire());
+    let most = u64::from(UPLOAD_PIECE_MAX);
+    let (slot, bytes) = match body(front, &front.pieces, &held.outbox, req, most, too_big).await {
+        Ok(got) => got,
+        Err(answer) => return answer,
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        transfers.uploads.piece(&held, at.into(), &bytes)
+    });
+    match done.await {
+        Ok(Ok(piece)) => axum::Json(piece).into_response(),
+        // As for a token that is good for nothing any more.
+        Ok(Err(Why::Ended)) => empty(StatusCode::NO_CONTENT),
+        Ok(Err(Why::At(received))) => {
+            let error = Why::At(received).wire();
+            (StatusCode::CONFLICT, axum::Json(serde_json::json!({ "error": error, "received": received })))
+                .into_response()
+        }
+        Ok(Err(why)) => not_saved(why.wire()),
         Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

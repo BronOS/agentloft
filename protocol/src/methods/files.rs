@@ -1,7 +1,7 @@
 //! `files.*`: the files a project has open (ADR 0055). A file is a leaf of the layout, moved with `layout.move`; its
 //! content changes in place under one id. The daemon keeps which file a pane shows and what opens it. A file's bytes go
-//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes; `files.save` answers one for
-//! `PUT /u/<token>` (ADR 0058).
+//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes; `files.save` and `files.uploadFile` answer one
+//! for `PUT /u/<token>` (ADR 0058).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -689,6 +689,137 @@ impl Method for FilesCancelDownload {
     type Params = FilesCancelDownloadParams;
     type Result = Empty;
     fn target(_: &FilesCancelDownloadParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- uploads -----------------------------------------------------------------------------------------------------
+
+/// The most bytes one `PUT /u/<token>` of an upload carries.
+pub const UPLOAD_PIECE_MAX: u32 = 4 << 20;
+/// The most files of one upload.
+pub const UPLOAD_FILES_MAX: u32 = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UploadFile {
+    /// Its name, after the folders it comes in (`docs/a.md`), whatever the sender's computer allows in one.
+    pub path: String,
+    /// In bytes, 2 GB at most.
+    pub size: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesUploadParams {
+    pub project: ProjectId,
+    /// The folder they go into, relative to the project; empty for the project's own.
+    pub folder: String,
+    pub files: Vec<UploadFile>,
+    /// The view whose page asks for it: its plugin needs the right to write in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<PlacementId>,
+}
+
+/// A name of an upload that is on the disk already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TakenName {
+    /// As in [`UploadFile`]: the file's own path, or that of a folder it comes in.
+    pub path: String,
+    /// It is a folder of the upload: a file or a link has its name there.
+    pub folder: bool,
+    /// What is there can be replaced: a file by a file.
+    pub replace: bool,
+}
+
+/// A file of an upload that does not go up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RefusedFile {
+    /// Its place in the list, from 0.
+    pub file: u32,
+    /// For a person to read.
+    pub why: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UploadBegun {
+    /// Its number, for the calls after this.
+    pub upload: u32,
+    pub taken: Vec<TakenName>,
+    pub refused: Vec<RefusedFile>,
+}
+
+pub struct FilesUpload;
+
+impl Method for FilesUpload {
+    const NAME: &'static str = "files.upload";
+    const DOC: &'static str = "Begin an upload into a folder of a project: looks at the names and the room on the disk, and \
+                               writes nothing. Up to 100 files, 2 GB each; 1 GB of the disk stays free.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesUploadParams;
+    type Result = UploadBegun;
+    fn target(params: &FilesUploadParams) -> Target {
+        Target::Project(params.project.clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesUploadFileParams {
+    pub upload: u32,
+    /// Its place in the list, from 0.
+    pub file: u32,
+    /// The person said Replace of the file that has its name. Otherwise a taken name gives the new file another one
+    /// (`a (2).md`).
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub replace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesUploadFileResult {
+    /// For `PUT /u/<token>`, once for each piece of the file, 60 s apart at most, for as long as this connection lives.
+    pub token: String,
+}
+
+pub struct FilesUploadFile;
+
+impl Method for FilesUploadFile {
+    const NAME: &'static str = "files.uploadFile";
+    const DOC: &'static str = "A token for one file of an upload of this connection. Its pieces go in order to a temporary \
+                               file beside its place, and with the last one it is put there.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesUploadFileParams;
+    type Result = FilesUploadFileResult;
+    fn target(_: &FilesUploadFileParams) -> Target {
+        Target::None
+    }
+}
+
+/// What `PUT /u/<token>` answers a piece of an upload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UploadPiece {
+    /// The bytes the daemon has: where the next piece begins.
+    pub received: u32,
+    /// The file is in its place, under this path: relative to the project, or whole for a file dropped on a terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesEndUploadParams {
+    pub upload: u32,
+}
+
+pub struct FilesEndUpload;
+
+impl Method for FilesEndUpload {
+    const NAME: &'static str = "files.endUpload";
+    const DOC: &'static str = "End an upload of this connection, done or not: the files in their places stay, and nothing of \
+                               the others is left. One that has ended already is no error.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesEndUploadParams;
+    type Result = Empty;
+    fn target(_: &FilesEndUploadParams) -> Target {
         Target::None
     }
 }

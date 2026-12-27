@@ -22,7 +22,8 @@ pub enum Auth {
     /// guest and checked live at each request. Not a sign-in secret: it reaches no socket and no other plugin.
     Ticket,
     /// A transfer token in the path (ADR 0058): a capability for one file in one direction, made over a signed-in
-    /// socket and dead with that connection. One works once, within 60 s. Not a sign-in secret either.
+    /// socket and dead with that connection. One works once, within 60 s; that of an upload's
+    /// file lives while its pieces come. Not a sign-in secret either.
     Token,
 }
 
@@ -119,8 +120,10 @@ pub const ROUTES: &[Route] = &[
         method: HttpMethod::Put,
         path: "/u/{token}",
         auth: Auth::Token,
-        doc: "The text of a save, once, for the token `files.save` answered: `FileSaved` out, or `{ error }` with a status \
-              that fits. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`.",
+        doc: "The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for \
+              the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a \
+              status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an \
+              exact Origin); any other token is an empty 204. `no-store`.",
     },
     Route { method: HttpMethod::Get, path: "/ws", auth: Auth::Socket, doc: "The WebSocket; `hello` authenticates." },
 ];

@@ -241,6 +241,16 @@ async fn a_save_s_token_and_text_go_nowhere_else() {
     assert_eq!(put(&tokens[0], &mine).await, 204);
     assert_eq!(put(&tokens[1], &mine).await, 409, "the file is another by now");
     assert_eq!(put(&tokens[2], "http://evil.example").await, 403);
+    // An upload's: one that is used up, one refused, one cut off by the window's end.
+    let sent = json!((0..3).map(|n| json!({"path": format!("up{n}"), "size": 40})).collect::<Vec<_>>());
+    let begun = window.call("files.upload", json!({"project": project, "folder": "", "files": sent})).await;
+    for (file, origin, status) in [(0, mine.as_str(), 200), (1, "http://evil.example", 403), (2, mine.as_str(), 200)] {
+        let of = json!({"upload": begun["result"]["upload"], "file": file});
+        let got = window.call("files.uploadFile", of).await;
+        let token = got["result"]["token"].as_str().unwrap_or_else(|| panic!("{got}")).to_string();
+        assert_eq!(put(&format!("{token}?at=0"), origin).await, status);
+        tokens.push(token);
+    }
     other.drain(Duration::from_millis(300)).await;
     window.drain(Duration::from_millis(100)).await;
     d.stop();
