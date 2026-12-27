@@ -44,12 +44,16 @@ daemon's network settings over plain HTTP, `aloft remote` and `aloft link`, clie
 Settings in two parts, and the desktop app with windows on several computers' daemons; its report is
 `docs/spikes/step-3.6-elsewhere.md`, and `docs/remote.md` is for people.
 Its second half is built too: the desktop app connects over SSH (ADR 0049, `docs/design/018-ssh/`), and installs or
-updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports are
-`docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`.
-Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy, transfers, the desktop app as a Linux package, write guests, and no plugin for people (Step 4). The UX for Step 3 is
-designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
-screen follows it.
+updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports
+are `docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`. Step 3.7, files, is built on the branch `files` (ADRs 0055
+to 0060, `docs/design/020-files/`): opening a file is core's, a file is a kind of pane, plugins declare openers, core
+saves and shows conflicts, `editor.js` is in the SDK; the editor and the tree of files are bundled and on from the
+start; paths in terminals open, a skill tells agents about `aloft file open`, and files download, upload and drop on a
+terminal. Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag. The owner
+has not tried it, nothing is merged or released; its report is `docs/spikes/step-3.7-files.md`, with what is not
+verified. Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, files dropped on the tree, the desktop
+app as a Linux package, write guests, and no plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/`
+(start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3 screen follows it.
 
 ## Layout
 
@@ -74,6 +78,10 @@ screen follows it.
   of its own), `served` (what a page's folder never shows), `framing` (whether a site may be framed).
   `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
   `daemon/skills/browser/` is the skill core gives every agent.
+- `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
+  `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
+  tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
+  pane, its bar, saving, conflicts and transfers, and `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
@@ -121,14 +129,16 @@ screen follows it.
   change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29) and elsewhere (30), in Chromium and WebKit.
-  `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
-  `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
-  the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover), and
-  `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
-- `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones signed in by one-time
-  window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
-  `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH, `installing.ts` and `packages.ts` install there. See its README.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29), elsewhere (30)
+  and files (31, 32), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
+  page from taking the keyboard, ADR 0032); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
+  the agents' parts (the + menu's agents and the start dialog, Settings › Agents, the status marks and tab notices, the
+  Send to agent popover), and `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign
+  on tabs.
+- `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones
+  signed in by one-time window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and
+  quit, the first run. `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH, `installing.ts` and `packages.ts`
+  install there. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
 - `docs/plugins/guide.md`: writing a plugin against the SDK.

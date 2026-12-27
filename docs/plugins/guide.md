@@ -158,9 +158,10 @@ await ctx.transfers.offer('src')
   })
   ```
 
-  One press is one upload, and a press that opens an `<input type="file">` counts until the files are picked; without one
-  agentloft asks the person first. A folder comes with `webkitdirectory` on the input, or as `{ file, path }` with the path
-  each file gets under `folder`. A `.git` folder never goes up.
+  One press is one upload, and a press that opens an `<input type="file">` counts until the files are picked; without
+  one agentloft asks the person first. A folder comes with `webkitdirectory` on the input, or as `{ file, path }` with
+  the path each file gets under `folder`. A `.git` folder never goes up. Dropping files onto the Files tree is not built
+  yet: it waits for the owner's test of a real drag.
 - **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
 - **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
   you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take
@@ -171,6 +172,13 @@ await ctx.transfers.offer('src')
   question and without a way back: do not use it for the person's files).
 - **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
   not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
+
+### Buttons and menu entries for a view
+
+An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` with `"view": "<view id>"` is a button in
+the view's header, and `"place": "tabMenu"` with `"targets": ["view"]` is an entry in its tab's menu. `"place":
+"palette"` is the command palette. The backend hears the click with `ctx.actions.on(id, (target, from) => …)`, and
+`ctx.actions.update(id, { pressed })` shows a toggle's state. `bundled/agentloft.files` uses all of them.
 
 ## Pages
 
@@ -234,7 +242,7 @@ const state = await view.request({ q: 'state' })
 ### Showing files
 
 A view with the host `file` shows one of the project's files in a pane under core's bar. The manifest says which files
-it opens:
+it opens (`contributes.openers`, at most 16 openers of 128 kinds each):
 
 ```jsonc
 "contributes": {
@@ -244,7 +252,7 @@ it opens:
 ```
 
 - **`files`** are endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. The closest one wins
-  (`.d.ts` before `.ts`); of two plugins that name the same kind, the one installed last, unless the person chose. The
+  (`.d.ts` before `.ts`); for one kind, the latest install or choice of the person's wins (Settings › Files). The
   approval says which kinds you take from whom, and they may say no. A kind an update adds opens only files
   nobody else names (your new `.d.ts` takes nothing from who has `.ts`), until the person chooses it.
   `"*"` is every text file: it is offered in "Open with…" and opens what nobody else does. `place` is
@@ -273,6 +281,89 @@ it opens:
 - **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
   opens these views with the file: `ctx.views.open` refuses the host `file`.
 - While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.
+
+### A small viewer
+
+A whole plugin that shows a `.csv` file as a table. Four files:
+
+`plugin.json`
+
+```json
+{
+  "api": 2,
+  "id": "example.csv",
+  "name": "CSV table",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Shows a .csv file as a table.",
+  "icon": "list",
+  "contributes": {
+    "views": [{ "id": "table", "page": "view/index.html", "title": "CSV table", "hosts": ["file"] }],
+    "openers": [{ "id": "csv", "title": "CSV table", "view": "table", "files": [".csv"] }]
+  }
+}
+```
+
+`backend/main.ts` (a plugin must have one, even with nothing to do)
+
+```ts
+import { definePlugin } from 'agentloft:plugin'
+
+export default definePlugin({ activate() {} })
+```
+
+`view/index.html`
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CSV table</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <p id="why" role="alert" hidden></p>
+    <table id="table"></table>
+  </body>
+</html>
+```
+
+`view/page.js`
+
+```js
+import { view, AgentloftError } from '/sdk/1/view.js'
+
+await view.ready
+const table = document.getElementById('table')
+const why = document.getElementById('why')
+
+// Commas only: quoted fields are left out to keep this short. `textContent` never reads the file as HTML.
+function show(text) {
+  why.hidden = true
+  table.replaceChildren()
+  for (const line of text.split(/\r?\n/).filter(Boolean)) {
+    const row = table.insertRow()
+    for (const cell of line.split(',')) row.insertCell().textContent = cell
+  }
+}
+
+// It changed on disk. Heard only after `text()`.
+view.file.onChange(show)
+try {
+  show(await view.file.text())
+} catch (e) {
+  const notText = AgentloftError.is(e) && e.reason === 'notText'
+  why.textContent = notText ? 'This is not a text file.' : 'It could not be read.'
+  why.hidden = false
+}
+```
+
+It asks for no right: its approval says "Reads the files you open with it". `aloft plugin link <folder>` installs it
+from a folder.
 
 ### The editor
 

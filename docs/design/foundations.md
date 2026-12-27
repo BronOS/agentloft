@@ -32,9 +32,9 @@ silos plus services, git-pinned installs, tests with fakes and temp dirs that ne
 - Windows (macOS and Linux only; the engine no longer blocks it, ADR 0022).
 - Streamed web views: no Chromium on the server (the client draws the Browser's pages).
 - A compatibility layer for v1 plugins (clean break, ADR 0001).
-- Concrete plugins: Team, the Inbox family, the editor, Reviewer, Files and Speak are later runs (Latest reply, with
-  Annotate's notes on a reply, is bundled since Step 3.4). The foundation provides the APIs they need, checked by paper
-  ports (Roadmap, step 3.3).
+- Concrete plugins: Team, the Inbox family, Reviewer and Speak are later runs (Latest reply, with Annotate's notes on a
+  reply, is bundled since Step 3.4; Files and the editor since Step 3.7). The foundation provides the APIs they need,
+  checked by paper ports (Roadmap, step 3.3).
 
 ## 1. Processes and topology
 
@@ -176,10 +176,10 @@ what shows in a diff. **Audit:** every widening of access and every refused call
 
 A view is placed in a **host**: a **zone** (left, right or bottom panel), a **slot** (a fixed-height area in the
 shell's chrome, such as the top-bar strip), a **tab** (a pane among terminals; splits and tab groups take it like any
-pane) or an **overlay** (the stack over the window; a toolbar of actions; in a view overlay the page gets Esc first
-and, unhandled, Esc closes it, while a terminal overlay keeps Esc for its program: ADR 0025). A view may also be a
-page of its plugin's settings. A view knows its host only through a `host` field and its size, and can be moved
-between the hosts its manifest lists without a reload.
+pane), a **file** (the body of a file's pane, ADR 0056) or an **overlay** (the stack over the window; a toolbar of
+actions; in a view overlay the page gets Esc first and, unhandled, Esc closes it, while a terminal overlay keeps Esc for
+its program: ADR 0025). A view may also be a page of its plugin's settings. A view knows its host only through a `host`
+field and its size, and can be moved between the hosts its manifest lists without a reload.
 
 **Instances:** every client view gets its own instance of a view. The backend sees each connection with
 `from: { principal, client }`; shared state lives in the backend.
@@ -199,6 +199,16 @@ minors only add, which a test holds (ADRs 0025, 0029).
 tab groups). Clients send small intents naming ids. Per client view: selection, focus, zoom and pane sizes. Nothing
 done elsewhere (another client, a plugin, an exit) moves a client's keyboard to another terminal.
 
+**Files (ADRs 0055 to 0060, `docs/design/020-files/`).** Opening a file is core's: the tree, a path in a terminal,
+`aloft file open` and plugins all ask `files.open`. A file is a kind of pane, and core draws the bar over it. What
+shows it is one of a plugin's opener views, a command of the person's (an ordinary terminal), the system's app (the
+desktop app on the daemon's computer) or core's own card and text. One ordered list of rules decides: the latest usable
+install or choice for the most specific type wins, an update takes no type from anybody, and an agent never starts the
+system's app. An opener's view gets the one file it was opened for, with no file right. The window keeps what is typed
+and saves it, and the daemon writes only over the revision it was read at, so a change made meanwhile is a conflict,
+never overwritten. `/sdk/1/editor.js` is CodeMirror 6 with `createEditor` (ADR 0057). The tree and the editor are two
+bundled plugins on the public API. Guests see that a file is open, never its name or content.
+
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
 through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin features of later runs.
 
@@ -211,7 +221,8 @@ refuses framing. Core gives agents a skill for `aloft browser`.
 **Local files (ADR 0043):** the daemon serves each root (the project folder, or a folder the person allowed) on a
 `localhost` port of its own, behind a key per device. Never served: `.git`, files whose name starts with a dot, and a
 hidden folder no opened page is in. Such a page loads nothing from the internet. A folder outside the project is asked
-for once, and only the person says yes.
+for once, and only the person says yes. That list is core's, for the Browser and Files alike, and says for each
+folder whether it may be shown or also changed (`folders.*`, ADR 0060).
 
 **Proxy reach (ADR 0013), when it exists:** only ports opened by the person or an agent (`aloft browser open`); guests
 only ports shared with them explicitly; loopback only (never the LAN, never the daemon's own port); HTTP and WebSocket
@@ -348,10 +359,10 @@ or JS entry for Deno), `guests` (aware or not, default not), `setup` (steps and 
   write), `run` (programs), each of which may also name a setting of the plugin (below); `oauth` (the hosts it may
   sign the person in to); `protocol` (core rights such as `notify`, `terminals.open`, `links.open`, `agents.read`,
   `agents.open`, `agents.send`, `rooms`);
-- `contributes`: views, actions, `aloft` commands, skills, settings from a closed list of field types (no regexes;
-  secret fields; each setting marks whether it may differ per project, default no), services (versioned `provides`,
-  `uses`, `collects`), overlay types, and `agent` for an adapter (its id, label, mark, extra refused
-  prefixes, isolated mode, replies and home; ADR 0033).
+- `contributes`: views, openers (the kinds of file its views show, ADR 0055), actions, `aloft` commands, skills,
+  settings from a closed list of field types (no regexes; secret fields; each setting marks whether it may differ per
+  project, default no), services (versioned `provides`, `uses`, `collects`), overlay types, and `agent` for an adapter
+  (its id, label, mark, extra refused prefixes, isolated mode, replies and home; ADR 0033).
 
 One Rust type reads it and refuses unknown fields; a field newer than the declared `sdk` is refused at install.
 
@@ -411,8 +422,9 @@ codes.
 **Install (ADR 0030):** a git URL pinned to a tag with its commit checked, the marketplace index (a JSON file in a
 git repo, untrusted: approval reads the fetched commit's manifest), or a linked folder for development. Two steps:
 stage, then approve, bound to the manifest's hash and the source. `agentloft.*` ids are reserved for bundled plugins:
-they ship beside the daemon, use only the public API and are approved the first time they are used.
-Uninstall keeps a plugin's data and sign-ins unless the person ticks otherwise.
+they ship beside the daemon, use only the public API and are approved the first time they are used. Two,
+`agentloft.files` and `agentloft.editor`, come approved and are on in every project until the person turns them off (ADR
+0059). Uninstall keeps a plugin's data and sign-ins unless the person ticks otherwise.
 
 ## 6. State and protocol
 
@@ -452,12 +464,17 @@ the daemon.
 Each connection's outgoing queue is capped: past it, terminal streams pause and resync; a single oversized message is
 dropped and logged.
 
-**Transfers (ADR 0014):** the daemon owns downloads and uploads to the person's device. It owns the routes `/d/<token>`
-and `/u/<token>` (declared in the permission table), the tokens, the temp-then-link writer, the name checks and the
-paste of uploaded paths into a terminal. Plugins ask through `ctx.transfers.offer(path)` and, in
-a page, `view.upload(files)`; a drop on a terminal is the shell's. The desktop app on the daemon's own machine gets no download (Reveal in Finder); on a remote daemon it
-downloads through the save gate for remote windows. The token, writer and gate rules are ADR 0058 and section 8 of
-`docs/design/020-files/design.md`, from the rows of `docs/v1-invariants.md` section 6.
+**Transfers (ADRs 0014, 0058):** all file bytes, a view's read and a save included, go over `/d/<token>` and
+`/u/<token>` (declared in the permission table). A token is made over the signed-in socket, for one path and one
+direction, dies with that connection and is in no log. A folder downloads as a `.zip`. An upload goes to a temporary
+file beside its target and is put in place at the end, over a file only when the person said Replace. Plugins ask
+through `ctx.transfers.offer(path)` and, in a page, `view.upload(files, { folder })`. Files dropped on a terminal
+become quoted paths without Enter; from another computer they are uploaded first, to a private temporary folder of the
+daemon's, and typed for an agent only while it waits for input. Dropping files onto the Files tree is not built yet: it
+waits for the owner's test of a real drag. On the daemon's own computer the desktop app offers Reveal instead of
+download and upload; elsewhere and in browsers it offers both (a window of the app saves a download through the
+system's dialog). Guests have no transfers. The rules are section 8 of `docs/design/020-files/design.md`, from the
+rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a
 desktop app connected to a remote daemon read the protocol version in `hello` and warn on a mismatch (`aloft hook`
@@ -524,8 +541,9 @@ was cancelled twice for lack of a GitHub runner, never reaching our code.)
 5. Messaging and the Browser: rooms' core, the proxy Browser.
 6. Remote: sign-in modes, the SSH and direct picker, packaging (dmg, deb, AppImage), release builds (ADR 0050).
 
-**Step 4: plugin runs.** Team, the Inbox family, the editor with Reviewer and Files, then Speak and the rest. Annotate's
-notes on a reply are in the bundled Latest reply (Step 3.4); Step 4 keeps only what is left of Annotate, if anything.
+**Step 4: plugin runs.** Team, the Inbox family, Reviewer, then Speak and the rest (Files and the editor came in Step
+3.7; the Markdown plugin is next, on `view.file` and `editor.js`). Annotate's notes on a reply are in the bundled Latest
+reply (Step 3.4); Step 4 keeps only what is left of Annotate, if anything.
 
 **Switching over:** once Step 4's must-haves run on agentloft, the owner moves daily work to it. cc-cockpit stays
 installed until then and gets fixes only.

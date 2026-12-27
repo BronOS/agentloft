@@ -1,6 +1,18 @@
-# Handoff: what is next (2026-12-25, 0.2.0 released)
+# Handoff: what is next (2026-12-27, files built on the branch `files`)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
+
+## Next: the owner tries Step 3.7, files
+
+Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060, report
+`docs/spikes/step-3.7-files.md`. Nothing is merged or released, and the owner has not tried it.
+
+1. Before him: the full suites, the bench and CI on the finished branch, and every try-out step done in the running
+   build. The report's "Not verified yet" lists what only a person or Linux can check.
+2. The owner's try-out, then his findings fixed in the same step. Merge into `main` and a release only on his word.
+3. Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag.
+4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it
+   works.
 
 ## 0.2.0, released on 2026-12-25
 
@@ -103,7 +115,7 @@ Merged on 2026-12-24 on Linux's checks, after the owner tried the desktop app wi
 owner, by hand: the Mac (suites, the firewall's question, windows on another computer, the notification), Safari and a
 phone, a second computer, a tunnel.
 
-## Next: Step 3.6, second half
+## Left from Step 3.6, second half
 
 - Connecting over SSH is built (ADR 0049, report `docs/spikes/step-3.6-ssh.md`, with what is not checked yet).
 - Installing and updating agentloft on a Linux server from the app is built (ADR 0051, report
