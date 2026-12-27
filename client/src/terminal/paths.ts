@@ -55,23 +55,36 @@ const PLACES = [/^(.+?):(\d{1,7})(?::\d+)?(?:-\d+(?::\d+)?)?$/, /^(.+?)\((\d{1,7
 const GREP = /^([^:]+):(\d{1,7}):/
 
 const OPENS: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' }
-const count = (s: string, c: string) => s.split(c).length - 1
+const CLOSES: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
 
 /** `text` between `start` and `end` without the punctuation around it, which a sentence or a list has. A bracket that is
  * opened in the word is part of it (`[id].ts`, `a.ts(12)`). */
 function trimmed(text: string, start: number, end: number): [number, number] {
   while (start < end && /["'`“”‘’«»<,;:!?|*]/.test(text[start]!)) start++
-  for (;;) {
-    const s = text.slice(start, end)
-    const last = s.at(-1)
-    const first = s[0]
-    if (last === undefined || first === undefined) return [start, end]
+  // Counted once, then kept up as they come off: a program may print a screen full of brackets, and this runs as the
+  // person types beside it.
+  const left = new Map<string, number>()
+  const many = (c: string) => left.get(c) ?? 0
+  const more = (c: string, by: number) => void left.set(c, many(c) + by)
+  for (let i = start; i < end; i++) if ('()[]{}<>'.includes(text[i]!)) more(text[i]!, 1)
+  while (start < end) {
+    const [first, last] = [text[start]!, text[end - 1]!]
+    const [opens, closes] = [OPENS[last], CLOSES[first]]
     if (/["'`“”‘’«»,;:!?.|*…]/.test(last)) end--
-    else if (OPENS[last] && count(s, last) > count(s, OPENS[last]!)) end--
-    else if ('([{'.includes(first) && count(s, first) > count(s, first === '(' ? ')' : first === '[' ? ']' : '}')) start++
-    else if ('([{'.includes(first) && s.endsWith(first === '(' ? ')' : first === '[' ? ']' : '}') && s.length > 1) [start, end] = [start + 1, end - 1]
-    else return [start, end]
+    else if (opens && many(last) > many(opens)) {
+      more(last, -1)
+      end--
+    } else if (closes && many(first) > many(closes)) {
+      more(first, -1)
+      start++
+    } else if (closes === last) {
+      more(first, -1)
+      more(last, -1)
+      start++
+      end--
+    } else break
   }
+  return [start, end]
 }
 
 /** What the word between `start` and `end` may name, the likeliest first. */

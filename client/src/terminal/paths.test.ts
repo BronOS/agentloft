@@ -92,6 +92,18 @@ describe('a path over two rows', () => {
   })
 })
 
+it('takes off what is around a word, in any order, and only what is not opened in it', () => {
+  for (const [text, path] of [['<[((src/a.ts)))]>,', 'src/a.ts'], ['(((src/a(b).ts))', 'src/a(b).ts'], ['[src/[id].ts].', 'src/[id].ts']] as const) expect(words(text)[0]?.path).toBe(path)
+})
+
+it('stays quick on a screen full of brackets: it runs as the person types beside it', () => {
+  const rows = Array.from({ length: 49 }, (_, y) => row(`${'['.repeat(1000)} `.repeat(10).slice(y * 200, y * 200 + 200), y > 0))
+  candidates(rows, 24)
+  const started = performance.now()
+  for (let i = 0; i < 20; i++) candidates(rows, 24)
+  expect((performance.now() - started) / 20).toBeLessThan(30)
+})
+
 it('stays small and quick on a row of junk', () => {
   const junk = 'a/b.c:1:2('.repeat(400)
   const started = performance.now()

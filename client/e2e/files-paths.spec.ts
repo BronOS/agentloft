@@ -120,6 +120,46 @@ test('a path in a terminal opens at its line, from where the shell is, wrapped o
   await expect(where(page)).toContainText('the-file-itself.ts')
 })
 
+test('one path in two terminals of one pane opens each one’s own file, over tabs and projects', async ({ page }) => {
+  // The same words, each shell in a folder of its own: whatever an earlier terminal's text was found to name is not this one's.
+  const [a, b] = [await project(), await project()]
+  for (const p of [a, b]) {
+    mkdirSync(join(p.folder, 'src', 'src'))
+    writeFileSync(join(p.folder, 'src', 'src', 'app.txt'), 'the inner one')
+  }
+  await open(a.owner, a.id, 'inner', { launch: { kind: 'command', argv: ['/bin/sh', '-c', 'cd src && exec /bin/sh -i'] } })
+  await at(page, a.id)
+  /** Says the path in the terminal shown, once its own text is there: what the pointer finds before is the one's before. */
+  const say = async (who: string) => {
+    await typeLine(page, `clear; echo ${who}':' 'see src/a''pp.txt'`)
+    await expect(screen(page)).toContainText(`${who}: see src/app.txt`)
+  }
+  const names = async (file: string) => {
+    const s = await rest(page, 'src/app.txt')
+    await expect(hint(page)).toHaveAttribute('title', `Open ${file}`)
+    return s
+  }
+  await topTab(page, 'lead').click()
+  await say('one')
+  await names('src/app.txt')
+  await topTab(page, 'inner').click()
+  await say('two')
+  await names('src/src/app.txt')
+  await topTab(page, 'lead').click()
+  await expect(screen(page)).toContainText('one: see src/app.txt')
+  await names('src/app.txt')
+
+  // Another project's terminal, in the same window.
+  await page.getByRole('button', { name: /^Project: / }).click()
+  await page.getByRole('menuitemradio', { name: new RegExp(`paths${n}`) }).click()
+  await expect(page).toHaveURL(new RegExp(`/p/${b.id}`))
+  await say('three')
+  const s = await names('src/app.txt')
+  await page.mouse.click(s.x, s.y)
+  await expect.poll(b.files).toEqual(['src/app.txt'])
+  expect(await a.files()).toEqual([])
+})
+
 test('where the program takes the mouse, only Cmd or Ctrl+click is the person’s', async ({ page }) => {
   const p = await project()
   const got = join(p.folder, 'got')

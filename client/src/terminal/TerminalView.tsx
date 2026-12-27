@@ -10,7 +10,7 @@ import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { focus } from './focus.ts'
 import { createInput, KeyOwner, oneKey, type Input } from './input.ts'
-import { VisibleTerminal, type Target } from './visible.ts'
+import { sameRun, VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
 import { commandLine } from '../main/argv.ts'
@@ -36,8 +36,6 @@ export const focusNow = (): void => {
 
 /** Keys held for a terminal while it is being attached, at most (UTF-16 units): a paste fits; they go in pieces. */
 const HELD_MAX = 1_048_576
-
-const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
 
 /** One input queue per terminal, shared by every pane of the session; a new connection starts them afresh. */
 const inputs = new WeakMap<Session, Input>()
@@ -363,10 +361,9 @@ export function TerminalView({
         ...(owner && onPathRef.current
           ? {
               paths: {
-                look: async (words) => {
-                  const terminal = visible.target?.terminal
-                  return terminal === undefined ? [] : (await session.call('terminal.paths', { terminal, paths: words })).files
-                },
+                asks: session,
+                drawn: () => visible.drawn,
+                look: async (terminal, words) => (await session.call('terminal.paths', { terminal, paths: words })).files,
                 open: (path, line) => onPathRef.current?.(path, line),
               },
             }
