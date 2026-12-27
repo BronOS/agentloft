@@ -269,13 +269,20 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Types a line into the agent's terminal and waits until the stand-in has finished that turn (its next hook that
- * ends a turn: `waiting` for the test adapter, `Stop` as Claude or Codex) and the tab shows it waiting. */
+/** Types a line into the agent's terminal and waits until the stand-in has finished that turn (after its hook that
+ * begins a turn, `busy` for the test adapter and `UserPromptSubmit` as Claude or Codex, the one that ends it, `waiting`
+ * or `Stop`) and the tab shows it waiting. A hook is logged only after it has run, so that of the agent's start may come
+ * into the log when the tab waits already: it ends no turn. */
 export async function turn(client: Client, daemon: Daemon, terminal: TerminalId, session: string, line: string) {
-  const waits = () => standInLog(daemon, session, 'hooks.log').filter((l) => l.event === 'waiting' || l.event === 'Stop').length
-  const before = waits()
+  const events = () => standInLog(daemon, session, 'hooks.log').map((l) => l.event as string)
+  const before = events().length
   await typeLine(client, terminal, line)
-  await expect.poll(waits, { message: `the turn "${line}" ends` }).toBeGreaterThan(before)
+  const ended = () => {
+    const since = events().slice(before)
+    const begun = since.findIndex((e) => e === 'busy' || e === 'UserPromptSubmit')
+    return begun >= 0 && since.slice(begun).some((e) => e === 'waiting' || e === 'Stop')
+  }
+  await expect.poll(ended, { message: `the turn "${line}" ends` }).toBe(true)
   await untilStatus(client, terminal, 'waiting')
 }
 
