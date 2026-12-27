@@ -209,6 +209,42 @@ describe('the question before closing a plugin view, under Always', () => {
   })
 })
 
+describe('the Share dialog', () => {
+  it('closed while its link is being made, shows the link when it opens again', { timeout: 5000 }, async () => {
+    const answers: ((made: unknown) => void)[] = []
+    const win = {
+      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+      layout: LAYOUT,
+      tabs: new Map(),
+      views: new Map(),
+      rooms: new Map(),
+      files: new Map(),
+      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+      guest: false,
+      actions: {},
+      notice: () => {},
+    } as unknown as Win
+    renderInApp(
+      <WinContext.Provider value={win}>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+          <DialogHost />
+        </HereContext.Provider>
+      </WinContext.Provider>,
+      { answer: ((m: string) => (m === 'access.invite' ? new Promise((ok) => answers.push(ok)) : {})) as never },
+    )
+    act(() => askDialog({ kind: 'share' }))
+    fireEvent.change(await screen.findByLabelText('For'), { target: { value: 'Ana' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create link' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => answers[0]!({ invite: 'i1', link: 'https://box.example/join#secret', expiresAt: '2026-12-15T21:00:00Z' }))
+    act(() => askDialog({ kind: 'share' }))
+    expect(screen.getByRole('dialog').textContent).toContain('Link for Ana')
+    expect((screen.getByLabelText('Invite link') as HTMLInputElement).value).toBe('https://box.example/join#secret')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  })
+})
+
 const trashDialog = () => screen.queryByRole('dialog', { name: 'Move notes.md to the Trash?' })
 const goes = (kind: 'dir' | 'file' | 'link', files = 0, more = false) => whatGoes({ kind, files, more })
 

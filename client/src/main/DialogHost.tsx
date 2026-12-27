@@ -70,6 +70,9 @@ export function DialogHost() {
   const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
   const inShells = useInShells(closing)
+  /** Loaded when first asked for, then kept: a link still being made when the dialog closes is there when it opens again. */
+  const [sharing, setSharing] = useState(false)
+  if (asked?.kind === 'share' && !sharing) setSharing(true)
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // Ended or deleted meanwhile, elsewhere: nothing left to ask.
   const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
@@ -191,9 +194,9 @@ export function DialogHost() {
               )
             }}
           />
-          {project && asked?.kind === 'share' ? (
+          {project && sharing ? (
             <Suspense fallback={null}>
-              <InviteDialog project={project} tabs={list} open onClose={done} />
+              <InviteDialog project={project} tabs={list} open={asked?.kind === 'share'} onClose={done} />
             </Suspense>
           ) : null}
         </>
