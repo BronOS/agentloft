@@ -8,9 +8,10 @@ Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060,
 Nothing is merged or released. The owner tried the editor and the tree in a browser on 2026-12-26 and liked both. They
 have not tried paths in terminals, downloads, uploads, drops, or the desktop app.
 
-1. Before that: the whole Playwright suite on the finished branch (it last ran whole at `37482580`), CI, and every
-   try-out step done in the running build. The other suites and the bench passed at `7e3f8785`. The report's "Not
-   verified yet" lists what only a person or Linux can check.
+1. Before that: CI on Linux (it needs a push of the branch, which is the owner's word). Every suite passed on the Mac at
+   `0c0a29da`, but for three desktop tests that need an unlocked screen. The report's "Not verified yet" lists what only
+   a person or Linux can check. Two questions are the owner's: whether a guest sees a file that is open in a terminal
+   command (today: yes), and whether the tree starts narrower, so that an agent's page has room beside the terminal.
 2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
    on their word.
 3. Dropping files onto the Files tree is built, in a commit of its own; the real drag from Finder is not tried yet. The

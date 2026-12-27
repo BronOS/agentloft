@@ -6,7 +6,7 @@ Built from 2026-12-25 to 27 on the owner's Mac, on the branch `files`, by Claude
 downloads, uploads, drops, or the desktop app.
 
 **This report is about what tests prove, and what they do not.** Every suite but Playwright's, and the bench, passed at
-`7e3f8785`; the whole Playwright suite last ran at `37482580`. CI has not run, nothing ran on Linux, and the desktop app
+`7e3f8785`; the whole Playwright suite at `0c0a29da`. CI has not run, nothing ran on Linux, and the desktop app
 was never started.
 
 ## What was built
@@ -177,14 +177,20 @@ The rest ran the same night, on the same Mac, at `7e3f8785`:
 | The tree with 20,000 files, on a quiet Mac, Chromium | open 301 ms, filter 300 ms, no gap over 17 ms in scrolling |
 | The same in WebKit | open 484 ms, filter 335 ms, the longest gap in scrolling 34 ms |
 
-The whole Playwright suite passed at `37482580`: Chromium 505 passed, 8 skipped; WebKit 350 passed, 10 skipped. It has
-not run whole since.
+The whole Playwright suite passed at `0c0a29da` on 2026-12-27, one engine after the other: Chromium 527 passed, 8
+skipped; WebKit 371 passed, 11 skipped. At the same commit `cargo test` (2108), clippy, fmt, the SDK's, client's,
+desktop's and Files plugin's unit suites passed. The desktop app's end-to-end suite: 63 passed, 4 skipped, 3 failed
+(`open-folder.spec.ts` :112 and :142, `titlebar.spec.ts` :19). Those three need a window in front: the Mac's screen was
+locked, and they fail on `main` then too. They are to be run once more with the screen unlocked.
+
+WebKit runs one at a time and without pictures in its traces: on a Mac both leave surfaces behind in WindowServer, which
+ended the owner's login session on 2026-12-27 (`client/playwright.config.ts`).
 
 ## Not verified yet
 
 Only a person, or another system, can check these.
 
-On the Mac, in the desktop app (its end-to-end tests have not run on this branch: they open real windows):
+On the Mac, in the desktop app:
 - [ ] The app as a whole: files in a project window, and in a window on another computer's daemon.
 - [ ] The real Trash: a file, a folder, a link to a folder, and a file on another disk; then Put Back for each. No test
       ever used the real Trash; the system's call was only compiled.
