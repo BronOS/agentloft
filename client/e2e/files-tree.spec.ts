@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
-import { catTo, ctrlKeysEverywhere, freshProject, inStrip, open, topTab } from './goals/layout-helpers.ts'
+import { catTo, ctrlKeysEverywhere, freshProject, inStrip, open, rightPanel, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
 const FILES = 'agentloft.files'
@@ -78,6 +78,25 @@ test('the panel is there in a new project, and a click opens folders and files',
   await expect(topTab(page, 'a.ts'), 'a double click keeps the tab').toBeVisible()
   await page.reload()
   await expect(row(page, 'deep'), 'open folders are open again').toBeVisible()
+})
+
+test('beside the tree, a page that comes by itself has no room in a window of the app’s first size: its icon says so, and shows it', async ({ page }) => {
+  const p = await project()
+  p.write('mock.html', '<title>Mock</title>the mock-up')
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await at(page, p)
+  await p.owner.call('browser.open', { project: p.id, address: 'mock.html', cwd: p.folder, new: true })
+  const icon = inStrip(page, 'right', /mock/i)
+  await expect(icon).toHaveAccessibleName(/, new$/)
+  await expect(rightPanel(page)).toHaveCount(0)
+  const mock = page.locator('.vframe[data-page] iframe').contentFrame().locator('iframe').contentFrame().getByText('the mock-up')
+  await icon.click()
+  await expect(mock).toBeVisible()
+  await expect(icon).not.toHaveAccessibleName(/, new$/)
+  await expect(panel(page)).toBeVisible()
+  await page.setViewportSize({ width: 1900, height: 820 })
+  await expect(rightPanel(page)).not.toHaveClass(/\bover\b/)
+  await expect(mock).toBeVisible()
 })
 
 test('a click on the next file right after one has the keys opens it, without a question', async ({ page }) => {
