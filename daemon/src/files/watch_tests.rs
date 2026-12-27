@@ -155,6 +155,25 @@ async fn a_change_of_an_open_file_is_told_however_it_is_written() {
     r.settled().await;
 }
 
+/// The daemon was still looking at the file before, on a slow disk, when the pane went on to the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_read_of_the_file_before_leaves_the_next_one_followed() {
+    let mut r = rig();
+    let before = r.open(1, "a.md");
+    let now = r.open(1, "src/b.md");
+    r.settled().await;
+    r.read(&before);
+    r.settled().await;
+    fs::write(r.project.join("src/b.md"), "new").unwrap();
+    assert_eq!(r.next().await, (now.id.0, None));
+    r.quiet().await;
+    // Nor does it bring back one whose pane is gone.
+    r.panes.0.lock().unwrap().remove(&now.id);
+    r.w.sweep();
+    r.read(&now);
+    assert_eq!(r.w.followed(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_before_the_watch_is_armed_is_told() {
     let mut r = rig();

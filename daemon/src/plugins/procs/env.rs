@@ -214,7 +214,7 @@ pub fn absolute(path: &Path, fenced: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Whether `path` is one of `folders` or inside one, compared both as given and by real path.
-fn inside(path: &Path, folders: &[PathBuf]) -> bool {
+pub(crate) fn inside(path: &Path, folders: &[PathBuf]) -> bool {
     let real = std::fs::canonicalize(path).ok();
     folders.iter().any(|f| {
         let f_real = std::fs::canonicalize(f).ok();

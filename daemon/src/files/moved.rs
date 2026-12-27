@@ -59,6 +59,23 @@ fn ignores_case(path: &Path) -> bool {
     swapped.is_some_and(|(p, other)| id(p).is_some() && id(p) == id(&other))
 }
 
+/// The way from `folder` down to `path`, empty when they are the same. `one_case`: whether the disk takes both cases of a
+/// letter for one, asked only when it matters.
+fn beneath(path: &Path, folder: &Path, one_case: impl Fn() -> bool) -> Option<PathBuf> {
+    let mut rest = path.components();
+    let mut exact = true;
+    for name in folder.components() {
+        let own = rest.next()?;
+        if own != name {
+            if fold(own.as_os_str()) != fold(name.as_os_str()) {
+                return None;
+            }
+            exact = false;
+        }
+    }
+    (exact || one_case()).then(|| rest.as_path().to_path_buf())
+}
+
 /// [`files::rename`], with the panes of what moves. Refused when a tab has a file of the new name open: that one is gone
 /// from the disk, and may have text nobody saved. Blocking, on the daemon's runtime.
 pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<(), Refusal> {
@@ -77,7 +94,16 @@ pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<()
             };
             open.iter().filter(stays).any(|o| &o.file.project == project && same(&o.file.path))
         };
-        if goes.iter().any(|(o, path)| taken(&o.file.project, path)) {
+        // What is not open itself goes to a name as well: a pane of a file that is gone would show it from then on.
+        let shown = |o: &Open| {
+            let at = o.folder.join(&o.file.path);
+            let one_case = || *one_case.get_or_init(|| ignores_case(&moving.from));
+            beneath(&at, &moving.to, one_case).is_some_and(|rest| {
+                rest.as_os_str().is_empty() || std::fs::symlink_metadata(moving.from.join(rest)).is_ok()
+            })
+        };
+        let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
+        if goes.iter().any(|(o, path)| taken(&o.file.project, path)) || open.iter().filter(stays).any(shown) {
             return Err(Refusal::TabOpen);
         }
         // Nothing is told of them until their panes know the new names.

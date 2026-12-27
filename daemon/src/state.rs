@@ -770,6 +770,9 @@ impl State {
             Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
         // The person's command for a file runs in every project: no project's folder may supply its program.
+        if tab.file.is_some() {
+            crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir)?;
+        }
         let extra = tab.file.is_some().then(|| {
             let env = (self.spawner.env)();
             let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
