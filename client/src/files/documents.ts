@@ -21,7 +21,7 @@ import { held } from './held.ts'
 import { parts } from './names.ts'
 import { saveText } from './saving.ts'
 import {
-  found, fresh, giveUp, keep, landed, lost, missing, offered, refused, same, take, typed, unsaved,
+  found, fresh, giveUp, keep, landed, lineEnds, lost, missing, offered, refused, same, take, typed, unsaved,
   type Conflict, type Typed, type Version,
 } from './typed.ts'
 import { within } from './within.ts'
@@ -87,7 +87,7 @@ interface Link {
   page: PageSide
   writes: boolean
   ended: boolean
-  /** When the person closed the pane, with everything in it saved or given up. */
+  /** When the person closed the pane, with everything in it saved or given up: only for a page that has said so. */
   shut: number
 }
 
@@ -260,7 +260,7 @@ export class Documents {
     if (!doc) return
     doc.asking = false
     if (!close) return this.#changed(doc)
-    this.#shut(doc)
+    this.#shut(this.#links.get(keyOf(doc)))
     // The page has the file's own text again: should the pane stay after all, nothing in it looks kept that is not.
     this.#forget(doc)
   }
@@ -370,7 +370,7 @@ export class Documents {
       const claimed = this.#claim(f).then(async (d) => {
         // Typed in meanwhile, or let go: the next one that opens the file offers it.
         if (d && (unsaved(doc) || this.#docs.get(this.#key(f)) !== doc)) await this.#drafts.leave(d)
-        else if (d && same(d.text, doc.base.text)) await this.#drafts.remove(doc.project, doc.path)
+        else if (d && same(d.text, doc.base.text, doc.base.is)) await this.#drafts.remove(doc.project, doc.path)
         else if (d) this.#offer(doc, d, doc.base)
       })
       // A browser's storage may take seconds: the text does not wait for it.
@@ -383,22 +383,39 @@ export class Documents {
   // ---- for the window ----------------------------------------------------------------------------------------------
 
   /** Before a pane closes: null when nothing is kept of its file, else whether all of it is on the disk now. When it is
-   * not, the pane asks the person. */
+   * not, the pane asks the person. From the first moment on nothing more can be typed in it, unless it stays: what the person
+   * typed later would be neither saved nor asked about. */
   closing(pane: { file: number; generation: number }): Promise<boolean> | null {
     const f = this.#session.getView().model?.files[pane.file]
     if (!f || f.generation !== pane.generation || !this.#docs.has(this.#key(f))) return null
+    const pages = [...(this.#links.get(this.#key(f)) ?? [])]
+    const hold = (on: boolean) => {
+      for (const l of pages) if (!l.ended) l.page.hold(on)
+    }
+    hold(true)
     return (async () => {
-      await this.#handOver(this.#key(f))
-      const doc = this.#docs.get(this.#key(f))
-      if (!doc) return true
-      if (unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
-      if (!unsaved(doc)) {
-        this.#shut(doc)
-        return true
+      const until = Date.now() + CLOSING
+      let said = new Set<Link>()
+      // Twice: a key on its way when the page was held is in it by now.
+      for (let n = 0; n < 2; n++) {
+        // oxlint-disable-next-line no-await-in-loop -- the second time is for what came during the first
+        said = await this.#handOver(this.#key(f))
+        const doc = this.#docs.get(this.#key(f))
+        // oxlint-disable-next-line no-await-in-loop
+        if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), Math.max(0, until - Date.now()))
       }
-      doc.asking = true
-      this.#changed(doc)
-      return false
+      const doc = this.#docs.get(this.#key(f))
+      if (doc && unsaved(doc)) {
+        hold(false)
+        doc.asking = true
+        this.#changed(doc)
+        return false
+      }
+      // What a page that did not answer has still to say was typed before: the file opens again for it.
+      this.#shut(said)
+      // The daemon may not close it after all.
+      setTimeout(() => hold(false), SHUT)
+      return true
     })()
   }
 
@@ -435,9 +452,9 @@ export class Documents {
     )
   }
 
-  /** Whether closing the window now would lose something typed. */
-  loose(): boolean {
-    return [...this.#docs.values()].some((d) => this.#only(d))
+  /** Whether closing the window now would lose something typed. `drafts`: what is stored goes as well. */
+  loose(drafts = false): boolean {
+    return [...this.#docs.values()].some((d) => (drafts ? unsaved(d) : this.#only(d)))
   }
 
   // ---- inside ------------------------------------------------------------------------------------------------------
@@ -565,8 +582,8 @@ export class Documents {
     return [...(this.#links.get(keyOf(doc)) ?? [])].filter((l) => !l.ended)
   }
 
-  #shut(doc: Doc): void {
-    for (const l of this.#links.get(keyOf(doc)) ?? []) l.shut = Date.now()
+  #shut(links: Iterable<Link> = []): void {
+    for (const l of links) l.shut = Date.now()
   }
 
   /** The person just closed the pane this page was in. */
@@ -592,7 +609,7 @@ export class Documents {
   #replace<T>(doc: Doc, by: () => T): T {
     const { text } = doc
     const what = by()
-    if (!same(text, doc.text)) {
+    if (!same(text, doc.text, doc.base.is)) {
       doc.at = ++this.#at
       doc.by = null
       this.#push(doc)
@@ -708,9 +725,12 @@ export class Documents {
     this.#changed(doc)
   }
 
-  /** Each page of a file hands over what is typed in it. */
-  async #handOver(key: string): Promise<void> {
-    await within(Promise.all([...(this.#links.get(key) ?? [])].filter((l) => l.writes && !l.ended).map((l) => l.page.flush())), HAND_OVER)
+  /** Each page of a file hands over what is typed in it; which of them did in time. */
+  async #handOver(key: string): Promise<Set<Link>> {
+    const said = new Set<Link>()
+    const pages = [...(this.#links.get(key) ?? [])].filter((l) => !l.ended)
+    await within(Promise.all(pages.map(async (l) => (l.writes && (await l.page.flush()), said.add(l)))), HAND_OVER)
+    return new Set(said)
   }
 
   #job(doc: Doc, job: () => Promise<void>): Promise<void> {
@@ -871,9 +891,12 @@ export class Documents {
   async #send(doc: Doc, pane: { file: number; generation: number }, pause: (ms: number) => Promise<void>): Promise<Next> {
     const { text, base, anew } = doc
     doc.flying = text
-    const r = await saveText(pane, anew ? null : base.revision, anew ? whole(text, base.is.text) : text, { call: (m, p) => this.#session.call(m, p), ...(this.#d.fetch ? { fetch: this.#d.fetch } : {}) }, (save) => this.#mine.add(save))
+    const goes = anew ? whole(text, base.is.text) : text
+    // Of every other file the daemon keeps them.
+    const ends = base.is.text && (anew || base.is.text.lineEnds === 'mixed') ? { text: { ...base.is.text, lineEnds: lineEnds(goes) } } : {}
+    const r = await saveText(pane, anew ? null : base.revision, goes, { call: (m, p) => this.#session.call(m, p), ...(this.#d.fetch ? { fetch: this.#d.fetch } : {}) }, (save) => this.#mine.add(save))
     if (r.kind === 'saved') {
-      this.#replace(doc, () => landed(doc, { revision: r.revision, text, is: { ...base.is, revision: r.revision, size: r.size } }))
+      this.#replace(doc, () => landed(doc, { revision: r.revision, text, is: { ...base.is, ...ends, revision: r.revision, size: r.size } }))
       doc.failed = null
       if (!unsaved(doc)) this.#settled(doc)
       else {
@@ -923,9 +946,9 @@ export function documentsOf(session: Session): Documents {
   addEventListener('pagehide', () => void docs.leaving())
   // The app waits for the page before a window goes. Then, there as in a browser, the person is asked only when a close
   // would lose a text. An app too old to ask (it has no `onLeaving`) would only keep its window open without a word.
-  appWindow?.onLeaving?.(async () => {
+  appWindow?.onLeaving?.(async (drafts) => {
     await docs.leaving()
-    return docs.loose()
+    return docs.loose(drafts)
   })
   if (!appWindow || appWindow.onLeaving) {
     addEventListener('beforeunload', (e) => {

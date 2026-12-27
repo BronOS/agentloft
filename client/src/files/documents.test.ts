@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draft, nothing, pane, run, world } from '../../test/files-world.ts'
 import { SAVE_AFTER, whole, type Version } from './documents.ts'
+import { lineEnds } from './typed.ts'
 
 const toasts = vi.hoisted(() => [] as string[])
 vi.mock('../ui/toast.tsx', () => ({ toast: (words: string) => void toasts.push(words) }))
@@ -355,6 +356,11 @@ describe('the ways out', () => {
     await offline
     expect(w.kept.get('a.md')?.text).toBe('mine 2')
     expect(w.docs.loose()).toBe(false)
+    // The app forgets the daemon, and the draft goes with its storage.
+    expect(w.docs.loose(true)).toBe(true)
+    w.connect(true)
+    await run(SAVE_AFTER)
+    expect(w.docs.loose(true)).toBe(false)
   })
 
   it('without storage it says that nothing else has the text', async () => {
@@ -631,6 +637,52 @@ describe('closing', () => {
     expect(w.kept.size).toBe(0)
   })
 
+  it('nothing can be typed in it from the first moment on, and what was on its way is saved', async () => {
+    const w = world()
+    const p = await w.page()
+    let go = nothing
+    w.s.next.push(() => new Promise((r) => (go = r)))
+    p.type('mine')
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    expect(p.held()).toBe(true)
+    await run()
+    // The last key came to the page just before it was held, and it has said nothing of it yet.
+    p.late('mine too')
+    go()
+    await run()
+    expect(await may).toBe(true)
+    expect(w.on()).toBe('mine too')
+    expect(p.held()).toBe(true)
+    // It was not closed after all.
+    await run(5000)
+    expect(p.held()).toBe(false)
+  })
+
+  it('that asks the person gives the page back', async () => {
+    const w = world()
+    const p = await w.page()
+    w.connect(false)
+    p.type('mine')
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run(12_000)
+    expect(await may).toBe(false)
+    expect(p.held()).toBe(false)
+  })
+
+  it('a page that did not say what is typed in it: the file opens again for what it says later', async () => {
+    const w = world()
+    const p = await w.page()
+    p.hang()
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run(1000)
+    expect(await may).toBe(true)
+    w.setFiles({})
+    p.type('mine')
+    await run(SAVE_AFTER * 2)
+    expect(w.calls.some((c) => c.method === 'files.open')).toBe(true)
+    expect(w.on()).toBe('mine')
+  })
+
   it('a close that did not happen loses nothing typed later', async () => {
     const w = world()
     const p = await w.page()
@@ -752,7 +804,7 @@ describe('before a window goes', () => {
       const fresh = await import('./documents.ts')
       const docs = fresh.documentsOf(w.session)
       w.connect(false)
-      const edits = docs.open(w.A, true, { change: nothing, flush: async () => {} })
+      const edits = docs.open(w.A, true, { change: nothing, flush: async () => {}, hold: nothing })
       w.connect(true)
       const got = (await docs.text({ id: 3, generation: 1, ...w.A }, true, new AbortController().signal, nothing)) as { at: number }
       w.connect(false)
@@ -921,6 +973,53 @@ describe('a draft an earlier window left', () => {
     w.left.set('a.md', draft())
     await w.docs.gone(w.A)
     expect(w.view()).toMatchObject({ text: 'typed then', unsaved: true, conflict: { disk: 'gone' } })
+  })
+})
+
+describe('line ends', () => {
+  it('changed alone in a file that mixes them are saved, like any edit', async () => {
+    const w = world()
+    w.write('a.md', 'one\r\ntwo\nthree\r\n')
+    const p = await w.page()
+    for (const text of ['one\ntwo\nthree\r\n', 'one\r\ntwo\r\nthree\r\n']) {
+      p.type(text)
+      expect(w.view()?.unsaved).toBe(true)
+      await run(SAVE_AFTER)
+      expect(w.on()).toBe(text)
+      expect(w.view()?.unsaved).toBe(false)
+    }
+    // All are of one kind now, and the file keeps them, whatever the page says.
+    p.type('one\ntwo\nthree\n')
+    expect(w.view()?.unsaved).toBe(false)
+  })
+
+  it('of one kind are the file’s own, whatever the page has', async () => {
+    const w = world()
+    w.write('a.md', 'one\r\ntwo\r\n')
+    const p = await w.page()
+    p.type('one\ntwo\n')
+    expect(w.view()?.unsaved).toBe(false)
+    p.type('one\ntwo\nthree')
+    await run(SAVE_AFTER)
+    expect(w.on()).toBe('one\r\ntwo\r\nthree')
+    expect(w.view()).toMatchObject({ unsaved: false, conflict: null })
+  })
+
+  it('that somebody else mixed under the typed text are not written over', async () => {
+    const w = world()
+    w.write('a.md', 'one\ntwo\n')
+    const p = await w.page()
+    p.type('one\ntwo\nmine')
+    w.write('a.md', 'one\r\ntwo\n')
+    await run(SAVE_AFTER)
+    expect(w.on()).toBe('one\r\ntwo\n')
+    expect(w.view()?.conflict).not.toBe(null)
+  })
+
+  it('are counted as the daemon counts them', () => {
+    for (const [text, ends] of [['', 'lf'], ['a', 'lf'], ['a\nb\n', 'lf'], ['a\r\nb\r\n', 'crlf'], ['a\r\nb', 'crlf'], ['a\r\nb\n', 'mixed'], ['a\rb', 'lf']] as const) {
+      expect(lineEnds(text), JSON.stringify(text)).toBe(ends)
+    }
   })
 })
 

@@ -87,7 +87,7 @@ async function typedIn() {
   })
   const file = r.hosts.file(3)!
   const shown: string[] = []
-  const page = file.open!({ change: (t) => void shown.push(t), flush: async () => {} })
+  const page = file.open!({ change: (t) => void shown.push(t), flush: async () => {}, hold: () => {} })
   const { at } = (await file.read('text', new AbortController().signal)) as { at: number }
   return {
     ...r,
@@ -122,6 +122,28 @@ describe('a file its opener’s page shows', () => {
     cleanup()
     const held = await pane({ views: (g) => view(9, g, { file: { file: 3, generation: g, write: true } }), read: () => ({ ...FACTS, readOnly: 'hardLinks' }) })
     expect(held.hosts.file(3)!.readOnly).toBe(true)
+  })
+
+  it('a file that can be changed now, or no more, tells its page; not over text that is not saved', async () => {
+    let is: Record<string, unknown> = { ...FACTS, readOnly: 'noWrite' }
+    const r = await pane({ views: (g) => view(9, g, { file: { file: 3, generation: g, write: true } }), read: (form) => ({ ...is, ...(form ? { bytes: { token: 't', length: 5, cut: false } } : {}) }) })
+    const now = async (next: Record<string, unknown>) => {
+      is = { ...FACTS, ...next }
+      act(() => r.setClient(null))
+      act(() => r.setClient('new'))
+      await settle()
+      return r.hosts.file(3)!.readOnly
+    }
+    expect(r.hosts.file(3)!.readOnly).toBe(true)
+    expect(await now({ revision: 'r2' })).toBe(false)
+    expect(await now({ revision: 'r3', readOnly: 'noWrite' })).toBe(true)
+    expect(await now({ revision: 'r4' })).toBe(false)
+    const file = r.hosts.file(3)!
+    const page = file.open!({ change: () => {}, flush: async () => {}, hold: () => {} })
+    const { at } = (await file.read('text', new AbortController().signal)) as { at: number }
+    act(() => r.setClient(null))
+    act(() => page.edited('mine', at))
+    expect(await now({ revision: 'r5', readOnly: 'noWrite' })).toBe(false)
   })
 
   it('says that a text is being typed, and offers the person the choice when the file changed meanwhile', async () => {

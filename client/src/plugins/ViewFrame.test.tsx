@@ -601,6 +601,23 @@ describe('a view frame', () => {
     port.close()
   })
 
+  it('a_page_is_opened_anew_when_its_file_can_be_changed_now', async () => {
+    const file: PageFile = { generation: 1, name: 'a.md', readOnly: true, read: async () => ({ text: 'hi' }), drawn: () => {} }
+    const v = await mount({ file })
+    const first = v.iframe()!
+    ;(await handshake(first)).close()
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, revision: 'r2' }} />)
+    await act(async () => {})
+    expect(v.iframe()).toBe(first)
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, readOnly: false }} />)
+    await act(async () => {})
+    expect(v.calls).toContain('detach')
+    expect(v.iframe()).not.toBe(first)
+    const port = await handshake(v.iframe()!)
+    expect(await nextOn(port, 'init')).toMatchObject({ file: { name: 'a.md', readOnly: false } })
+    port.close()
+  })
+
   it('a_page_is_asked_for_what_is_typed_in_it_and_never_waited_for_once_it_is_gone', async () => {
     let side: PageSide | null = null
     const file: PageFile = { generation: 1, name: 'a.md', readOnly: false, read: async () => ({ text: 'hi', at: 1 }), open: (p) => ((side = p), { edited: () => {}, save: () => {}, end: () => {} }), drawn: () => {} }
@@ -613,6 +630,15 @@ describe('a view frame', () => {
     const done = side!.flush()
     port.postMessage({ t: 'flushed', id: (await flush).id })
     await done
+    // Its pane closes: nothing more is typed in it, and the window has the keys.
+    const el = v.iframe()!
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    act(() => side!.hold(true))
+    expect(el.inert).toBe(true)
+    expect(document.activeElement).not.toBe(el)
+    act(() => side!.hold(false))
+    expect(el.inert).toBe(false)
     const last = side!.flush()
     v.unmount()
     await last

@@ -122,7 +122,7 @@ it('a first change there is asked about in its own words, and the text can be ta
   })
   const docs = documentsOf(r.session)
   const shown: string[] = []
-  const page = docs.open(f, true, { change: (t) => void shown.push(t), flush: async () => {} })
+  const page = docs.open(f, true, { change: (t) => void shown.push(t), flush: async () => {}, hold: () => {} })
   const { at } = (await docs.text(f, true, new AbortController().signal, () => {})) as { at: number }
   page.edited('new', at)
   docs.save(f)

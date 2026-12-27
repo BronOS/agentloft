@@ -5,6 +5,7 @@ import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { vi } from 'vitest'
 import { Documents } from '../src/files/documents.ts'
+import { lineEnds } from '../src/files/typed.ts'
 import { renamed, type Draft, type Drafts } from '../src/files/drafts.ts'
 import type { Session } from '../src/session/session.ts'
 
@@ -82,7 +83,7 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
         const token = `r${tokens.size}`
         tokens.set(token, () => new Response(is.text))
         const length = new TextEncoder().encode(is.text).length
-        return { size: length, revision: `v${is.rev}`, text: { utf8: true, lineEnds: 'lf', bom: false }, ...(p.form ? { bytes: { token, length, cut: false } } : {}) }
+        return { size: length, revision: `v${is.rev}`, text: { utf8: true, lineEnds: lineEnds(is.text), bom: false }, ...(p.form ? { bytes: { token, length, cut: false } } : {}) }
       }
       case 'files.save': {
         const { path } = at(p)
@@ -112,7 +113,9 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
             return error('kept', 'somebody wrote at the same moment: the other text is beside it, as .al-kept-a.md')
           }
           written.push({ text, was: is?.text, theirs: is?.theirs ?? false })
-          write(path, text, false)
+          const lines = text.replaceAll('\r\n', '\n')
+          const ends = is && lineEnds(is.text)
+          write(path, ends === 'lf' ? lines : ends === 'crlf' ? lines.replaceAll('\n', '\r\n') : text, false)
           saved.push(text)
           told(path, save)
           if (how === 'cut after') connect(false)
@@ -214,8 +217,10 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
     const f = Object.values(files).find((x) => x.path === path)!
     const shown: { text: string; at: number }[] = []
     let late: (() => void) | null = null
+    let held = false
+    let hangs = false
     const { docs } = win
-    const edits = docs.open(f, writes, { change: (text, n) => void shown.push({ text, at: n }), flush: async () => void (late?.(), (late = null)) })
+    const edits = docs.open(f, writes, { change: (text, n) => void shown.push({ text, at: n }), flush: async () => (hangs ? never : void (late?.(), (late = null))), hold: (on) => void (held = on) })
     const got = await docs.text(f, writes, new AbortController().signal, nothing)
     if (!('text' in got) || 'kind' in got) throw new Error(`no text: ${JSON.stringify(got)}`)
     shown.push({ text: got.text as string, at: got.at! })
@@ -224,6 +229,10 @@ export function world(o: { full?: boolean; slow?: (() => Promise<void>) | undefi
       shown,
       text: () => shown.at(-1)!.text,
       type: (text: string) => edits.edited(text, shown.at(-1)!.at),
+      /** Nothing can be typed in it now. */
+      held: () => held,
+      /** It answers nothing. */
+      hang: () => void (hangs = true),
       /** Typed, and handed over only when the page is asked. */
       late: (text: string) => void (late = () => edits.edited(text, shown.at(-1)!.at)),
     }
