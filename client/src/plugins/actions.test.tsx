@@ -29,6 +29,7 @@ const action = (over: Partial<ActionInfo> & Pick<ActionInfo, 'plugin' | 'action'
 const review = action({ plugin: 'dev.x.review', action: 'review', label: 'Review', icon: 'search', place: 'terminalHover', targets: [{ target: { terminal: 3 } }, { target: { terminal: 4 }, hidden: true }] })
 const again = action({ plugin: 'dev.x.review', action: 'again', label: 'Review again', place: 'tabMenu', targets: [{ target: { terminal: 3 }, busy: true }] })
 const note = action({ plugin: 'dev.x.notes', action: 'note', label: 'Note', place: 'tabMenu', targets: [{ target: { terminal: 3 }, label: 'Note this tab', badge: '2' }] })
+const pull = (badge?: string) => action({ plugin: 'dev.x.review', action: `pull${badge ?? ''}`, label: 'Pull', icon: 'search', place: 'viewFrame', targets: [{ target: { view: 5 }, ...(badge ? { badge } : {}) }] })
 
 describe('which actions a place shows', () => {
   it('a target is one by what it names', () => {
@@ -171,6 +172,12 @@ describe('the plugins’ buttons in core’s places', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await act(async () => {})
     expect(notices).toEqual(['Reviewer: the plugin is stopped'])
+  })
+
+  it('a panel’s header has icons alone, and the badge stays beside its icon', () => {
+    inWindow(<ActionGroups place="viewFrame" target={{ view: 5 }} icons />, { actions: [pull(), pull('3')] })
+    expect(screen.getByRole('button', { name: 'Pull' }).textContent).toBe('')
+    expect(screen.getByRole('button', { name: 'Pull, 3' }).textContent).toBe('3')
   })
 
   it('a guest gets no plugin button anywhere', () => {

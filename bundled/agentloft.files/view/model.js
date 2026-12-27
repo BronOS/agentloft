@@ -43,12 +43,30 @@ export class Tree {
   }
 
   put(dir, rows, total) {
-    this.lists.set(dir, { rows, total, names: new Map(rows.map((r) => [r[0], r[1]])) })
+    const names = new Map(rows.map((r) => [r[0], r[1]]))
+    this.lists.set(dir, { rows, total, names })
+    // What went is read anew when it is back.
+    if (total <= rows.length) for (const d of [...this.lists.keys()]) if (d !== '' && parent(d) === dir && !names.has(base(d))) this.forget(d)
   }
 
   /** The folder went from the disk. It stays open, for when it comes back. */
   forget(dir) {
-    for (const d of this.lists.keys()) if (dir !== '' && under(d, dir)) this.lists.delete(d)
+    for (const d of [...this.lists.keys()]) if (under(d, dir)) this.lists.delete(d)
+  }
+
+  /** The folder could not be read; `why` is for the person, '' when it is not there. */
+  fail(dir, why) {
+    if (!why || dir === '') {
+      this.forget(dir)
+      // Those beneath went with it, and are asked for again when it is back.
+      for (const d of this.open) if (under(d, dir)) this.lists.set(d, { why: '', rows: [], total: 0 })
+    }
+    this.lists.set(dir, { why, rows: [], total: 0 })
+  }
+
+  /** The open folders in this one that could not be read: they may be there now. */
+  failed(dir) {
+    return [...this.open].filter((d) => parent(d) === dir && this.lists.get(d)?.why !== undefined)
   }
 
   /** `true` for a folder, `false` for a file, undefined for what is not there. */
@@ -58,10 +76,25 @@ export class Tree {
     return kind === undefined ? undefined : kind === 1
   }
 
-  /** Whether there is no place any more for the name being typed. */
+  /** Whether there is no place any more for the name being typed. A folder above it that is not read yet does not say so. */
   lost() {
     const { edit } = this
-    return this.isFolder(edit.kind === 'new' ? edit.dir : edit.path) === undefined || this.lists.get(edit.dir)?.why !== undefined
+    if (edit.kind === 'new' && this.lists.get(edit.dir)?.why !== undefined) return true
+    for (let p = edit.kind === 'new' ? edit.dir : edit.path; p; p = parent(p)) {
+      const list = this.lists.get(parent(p))
+      if (list && (list.why !== undefined || (!list.names.has(base(p)) && list.total <= list.rows.length))) return true
+    }
+    return false
+  }
+
+  /** The folder that has to show more, so that the place of the name being typed is in sight; null for none. */
+  short() {
+    const { edit } = this
+    for (let p = edit ? (edit.kind === 'new' ? edit.dir : edit.path) : ''; p; p = parent(p)) {
+      const list = this.lists.get(parent(p))
+      if (list?.names && !list.names.has(base(p)) && list.total > list.rows.length) return parent(p)
+    }
+    return null
   }
 
   /** Opens or closes a folder. */

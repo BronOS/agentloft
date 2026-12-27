@@ -7,6 +7,9 @@ let now = null
 
 export const menuOpen = () => now !== null
 
+// A press outside the page is none that a popover hears of.
+addEventListener('blur', closeMenu)
+
 /** Closes it; the keys go back to what `back` gives them to. */
 export function closeMenu() {
   now?.hidePopover()
@@ -70,7 +73,7 @@ export function openMenu({ x, y, label, items, back }) {
     if (e.newState !== 'closed') return
     if (now === menu) now = null
     // Closed by a press elsewhere, the keys go where that press takes them.
-    if (menu.contains(document.activeElement)) back()
+    if (document.hasFocus() && menu.contains(document.activeElement)) back()
     setTimeout(() => menu.remove(), 200)
   })
   document.body.append(menu)

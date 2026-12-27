@@ -165,7 +165,8 @@ test('a text from the disk leaves the caret, the scroll and the undo', async ({ 
   p.write('long.txt', `${['new 1', 'new 2', ...lines.slice(0, 250), 'changed', ...lines.slice(251)].join('\n')}\n`)
   await expect(saved(page)).toHaveText('Changed on disk just now')
   await expect(frame(page).locator('.cm-activeLine')).toHaveText('line 200 mine')
-  expect(Math.abs((await place()) - before.place)).toBeLessThan(2)
+  // The scroll follows the lines that came above in the next frame.
+  await expect.poll(async () => Math.abs((await place()) - before.place)).toBeLessThan(2)
   expect(await scrolled(page)).toBeCloseTo(before.scroll + 2 * 19, -1)
   await page.keyboard.press('ControlOrMeta+z')
   await expect(frame(page).locator('.cm-activeLine')).toHaveText('line 200')

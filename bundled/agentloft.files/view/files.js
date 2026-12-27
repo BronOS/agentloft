@@ -4,7 +4,7 @@
 import { view } from '/sdk/1/view.js'
 import { icon } from './icons.js'
 import { closeMenu, menuOpen, openMenu } from './menu.js'
-import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, Tree, typed } from './model.js'
+import { base, cleaned, EDIT, FIRST, found, inSight, instead, join, kept, marked, parent, parts, Tree, typed, under } from './model.js'
 
 const at = (id) => document.getElementById(id)
 const box = at('tree')
@@ -40,13 +40,38 @@ let results = null
 const act = (message) => view.post(message).catch((e) => say(e.message))
 
 let told = ''
+/** Folders to be read anew: they went, or could not be read, and may be there now. */
+const again = new Set()
+let late = 0
 /** Says which folders are open, when that changed. */
 function follow(anew = false) {
   const dirs = tree.dirs()
   const now = JSON.stringify(dirs)
-  if (!anew && now === told) return
+  const more = dirs.map(([d]) => d).filter((d) => again.has(d))
+  if (!anew && now === told && !more.length) return
   told = now
-  view.post({ t: 'dirs', dirs }).catch(() => (told = ''))
+  again.clear()
+  view.post({ t: 'dirs', dirs, again: more }).catch(() => {
+    told = ''
+    for (const d of more) again.add(d)
+    clearTimeout(late)
+    late = setTimeout(follow, 2000)
+  })
+}
+
+/** The folders that could not be read, each with how often that was and the wait until it is asked for again. */
+const tries = new Map()
+function tryAgain(dir) {
+  const { n, wait } = tries.get(dir) ?? { n: 0, wait: null }
+  // The one above tells when another folder is back; the project's own has none above it.
+  if (wait !== null || (n === 5 && dir !== '')) return
+  const next = setTimeout(() => {
+    tries.set(dir, { n: Math.min(n + 1, 5), wait: null })
+    if (tree.lists.get(dir)?.why === undefined) return
+    again.add(dir)
+    follow()
+  }, 500 * 2 ** n)
+  tries.set(dir, { n, wait: next })
 }
 
 let quiet = 0
@@ -66,7 +91,10 @@ function change() {
   const had = hasKeys()
   rows = results ? found(results.files, results.more) : tree.rows()
   // Its folder, or the thing itself, went from the disk. (A folder just opened is only not read yet.)
-  if (tree.edit && tree.lost()) tree.edit = null
+  if (tree.edit && tree.lost()) {
+    tree.edit = null
+    waitingEdit = false
+  }
   const top = kept(before, rows, box.scrollTop, ROW)
   box.style.setProperty('--rows', `${rows.length * ROW}px`)
   if (top !== box.scrollTop) box.scrollTop = top
@@ -239,7 +267,9 @@ new ResizeObserver(draw).observe(box)
 
 /** Where something new goes: the chosen folder, or the folder the chosen file is in. */
 function dirNow() {
-  if (chosen === null || tree.isFolder(chosen) === undefined) return ''
+  if (chosen === null) return ''
+  if (results?.files.some(([path]) => path === chosen)) return parent(chosen)
+  if (tree.isFolder(chosen) === undefined) return ''
   return tree.isFolder(chosen) ? chosen : parent(chosen)
 }
 
@@ -251,14 +281,24 @@ function make(dir, asFolder) {
 }
 
 function startEdit(edit) {
+  // Another name was being typed: it is left.
+  const before = drawn.get(EDIT)?.querySelector('input')
+  if (tree.edit && before) leave(before)
   drawn.get(EDIT)?.replaceChildren()
   tree.edit = edit
   change()
   // A folder just opened has no rows yet: the name is asked for once it has.
   if (rows.some((r) => r.key === EDIT)) return showEdit()
   waitingEdit = true
+  seek()
 }
 let waitingEdit = false
+
+/** What is to be named may be past the entries its folder shows. */
+function seek() {
+  const dir = waitingEdit ? tree.short() : null
+  if (dir !== null) more({ dir })
+}
 
 function showEdit() {
   waitingEdit = false
@@ -266,6 +306,31 @@ function showEdit() {
   const input = drawn.get(EDIT)?.querySelector('input')
   if (input) keysTo(input)
 }
+
+/** Until the pointer is up again, and its click was heard. */
+let press = null
+addEventListener(
+  'pointerdown',
+  () => {
+    press = new Promise((up) => {
+      const over = () => {
+        removeEventListener('pointerup', over, true)
+        removeEventListener('pointercancel', over, true)
+        setTimeout(() => {
+          press = null
+          up()
+        })
+      }
+      addEventListener('pointerup', over, true)
+      addEventListener('pointercancel', over, true)
+    })
+  },
+  true,
+)
+
+/** What ends the name in a field, by the field. */
+const enders = new WeakMap()
+const leave = (input) => enders.get(input)?.('left')
 
 function nameInput(r) {
   const input = document.createElement('input')
@@ -275,18 +340,31 @@ function nameInput(r) {
   input.autocapitalize = 'off'
   input.autocomplete = 'off'
   const mine = tree.edit
-  const end = (value, how) => {
+  // As the field has it: it takes no line break, which a name may have.
+  const first = input.value
+  const end = (how) => {
     if (tree.edit !== mine) return
-    void named(mine, value, how)
+    void named(mine, r.value && input.value === first ? null : input.value, how)
   }
-  input.addEventListener('blur', () => end(input.value, 'left'))
+  enders.set(input, end)
+  // Left for something else in this page. When the keys leave the page, the person may be off to copy the rest of the name:
+  // it waits, and has the keys when they are back.
+  const elsewhere = () => document.hasFocus() && document.activeElement !== input
+  input.addEventListener('blur', () =>
+    setTimeout(async () => {
+      if (!elsewhere()) return
+      // The rows stay where they are until the click has met its own.
+      await press
+      if (elsewhere()) end('left')
+    }),
+  )
   input.addEventListener('keydown', (e) => {
     // While an input method composes, its Enter takes a word, not the name.
     if (e.isComposing || e.keyCode === 229) return
     e.stopPropagation()
     if (e.key === 'Enter') {
       e.preventDefault()
-      end(input.value, 'enter')
+      end('enter')
     }
   })
   return input
@@ -298,15 +376,15 @@ async function named(edit, value, how) {
   const old = edit.kind === 'rename' ? edit.path : null
   const path = name === null ? null : join(old === null ? edit.dir : parent(old), name)
   tree.edit = null
-  if (old !== null) active = old
+  if (old !== null && how !== 'left') active = old
   if (path === null || path === old) {
     change()
     if (how !== 'left') go(active)
     return
   }
   own.add(path)
-  // The row stays under its old name, or away, until the disk has the new one.
-  coming = path
+  // The row stays under its old name, or away, until the disk has the new one. Who went on to another row stays there.
+  if (how !== 'left') coming = path
   change()
   if (how !== 'left') go(active)
   const failed = (why) => {
@@ -324,6 +402,7 @@ async function named(edit, value, how) {
       const said = await view.request({ t: 'rename', from: old, to: path })
       if (said.why) return failed(said.why)
       tree.renamed(old, path)
+      if (chosen !== null && under(chosen, old)) chosen = path + chosen.slice(old.length)
       tree.reach(parent(path))
     }
     follow()
@@ -337,12 +416,17 @@ async function named(edit, value, how) {
 
 let asked = 0
 let soon = 0
+/** Whether an answer is on its way, or its question about to go. */
+let busy = false
+let stale = null
 /** Looks for what is typed; what was found before stays until the answer. */
 function look(wait) {
   clearTimeout(soon)
-  const words = filter.value.trim()
-  const mine = ++asked
-  if (!words) {
+  clearTimeout(stale)
+  stale = null
+  asked++
+  busy = filter.value.trim() !== ''
+  if (!busy) {
     if (results) {
       results = null
       box.scrollTop = 0
@@ -352,19 +436,41 @@ function look(wait) {
     at('count').textContent = ''
     return void view.post({ t: 'search', words: '' }).catch(() => {})
   }
-  soon = setTimeout(async () => {
-    try {
-      const said = await view.request({ t: 'search', words })
-      if (mine !== asked || said === null) return
-      const first = results === null || results.words !== words
-      results = { ...said, words }
-      if (first) box.scrollTop = 0
-      change()
-      at('count').textContent = said.files.length ? `${said.files.length}${said.more ? ' or more' : ''} ${said.files.length === 1 ? 'file' : 'files'}` : ''
-    } catch (e) {
-      if (mine === asked) say(e.message)
+  soon = setTimeout(ask, wait)
+}
+
+async function ask() {
+  const words = filter.value.trim()
+  const mine = asked
+  try {
+    const said = await view.request({ t: 'search', words })
+    if (mine !== asked || said === null) return
+    const first = results === null || results.words !== words
+    results = { ...said, words }
+    if (first) {
+      // The best is first, and the keys come to it.
+      box.scrollTop = 0
+      active = null
     }
-  }, wait)
+    change()
+    at('count').textContent = said.files.length ? `${said.files.length}${said.more ? ' or more' : ''} ${said.files.length === 1 ? 'file' : 'files'}` : ''
+  } catch (e) {
+    if (mine === asked) say(e.message)
+  } finally {
+    if (mine === asked) busy = false
+  }
+}
+
+/** The disk changed: what was found is looked for again. The disk may never be at rest, so this puts off no question, and
+ * takes back none that is on its way. */
+function lookAgain() {
+  stale ??= setTimeout(() => {
+    stale = null
+    if (!results) return
+    if (busy) return lookAgain()
+    busy = true
+    void ask()
+  }, 300)
 }
 
 function clear() {
@@ -590,17 +696,22 @@ view.onMessage((m) => {
       if (!m.last) return
       const { rows: all, fresh: names } = pieces
       pieces = null
+      clearTimeout(tries.get(m.dir)?.wait)
+      tries.delete(m.dir)
       tree.put(m.dir, all, m.total)
+      for (const d of tree.failed(m.dir)) again.add(d)
       for (const n of names) came(join(m.dir, n))
-      arrived(m.dir)
-      return
+      return arrived()
     }
     case 'failed':
-      tree.lists.set(m.dir, { why: m.why, rows: [], total: 0 })
-      return arrived(m.dir)
+      tree.fail(m.dir, m.why)
+      tryAgain(m.dir)
+      return arrived()
     case 'gone':
-      tree.forget(m.dir)
-      return arrived(m.dir)
+      // Nobody follows it any more. It may be another one of the same name by now, as after a build: what it had stays in
+      // sight until it was read again.
+      again.add(m.dir)
+      return follow()
     case 'say':
       return say(m.text)
     case 'make':
@@ -625,38 +736,56 @@ function came(path) {
 }
 
 function arrived() {
-  if (!ready) return
+  if (!ready) return start()
   // While a filter is on, the folders beneath are kept up to date and what it found is looked for again.
-  if (results) look(300)
+  if (results) lookAgain()
   change()
   // A folder that came back, or one whose folder was only now read, is open: its rows are asked for.
   follow()
   if (waitingEdit && rows.some((r) => r.key === EDIT)) showEdit()
+  else seek()
 }
 
+/** When the first folders were asked for; null before that. */
+let since = null
 /** The first drawing waits for the folders that were open, a moment at most: they come one after another. */
+function start() {
+  if (ready || since === null || !tree.lists.has('')) return
+  const left = 150 - (performance.now() - since)
+  if (left > 0 && !tree.dirs().every(([d]) => tree.lists.has(d))) return void setTimeout(start, left)
+  ready = true
+  active = rows[0]?.key ?? null
+  change()
+  follow()
+}
+
+/** Ends the wait before the backend is asked again. */
+let wake = () => {}
 async function begin() {
   await view.ready
-  const said = await view.request({ t: 'start' })
+  let said = null
+  for (let wait = 500; !said; wait = Math.min(wait * 2, 8000)) {
+    try {
+      said = await view.request({ t: 'start' })
+    } catch (e) {
+      say(e.message)
+      await new Promise((go) => {
+        wake = go
+        setTimeout(go, wait)
+      })
+    }
+  }
   folder = said.folder
   box.setAttribute('aria-label', said.project ? `Files of ${said.project}` : 'Files')
   tree.open = new Set(said.open)
+  since = performance.now()
   follow(true)
-  const since = performance.now()
-  const wait = () => {
-    if (!tree.lists.has('') || (performance.now() - since < 150 && !tree.dirs().every(([d]) => tree.lists.has(d)))) return setTimeout(wait, 5)
-    ready = true
-    active = rows[0]?.key ?? null
-    change()
-    follow()
-  }
-  wait()
 }
 
 // The backend starts anew with nothing: it is told what is open here.
 view.onReconnect(() => {
-  if (!ready) return
+  if (since === null) return wake()
   follow(true)
   if (results) look(0)
 })
-begin().catch((e) => say(e.message))
+void begin()

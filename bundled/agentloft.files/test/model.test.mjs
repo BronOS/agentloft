@@ -128,3 +128,45 @@ test('names: the ending apart, the filter’s mark, what may be typed', quick, (
   assert.equal(cleaned(' / '), null)
   assert.equal(found([['a/b.ts', 0]], true).at(-1).type, 'note')
 })
+
+test('a name has no place only once a folder that was read does not have it', quick, () => {
+  const t = sample()
+  t.reach('docs/deep')
+  for (const edit of [{ kind: 'rename', path: 'docs/deep/c.ts' }, { kind: 'new', dir: 'docs/x' }]) {
+    t.edit = edit
+    assert.equal(t.lost(), false, 'not read yet')
+  }
+  t.edit = { kind: 'rename', path: 'src/gone.ts' }
+  assert.equal(t.lost(), true)
+  t.put('src', [file('main.ts')], 5000)
+  assert.equal(t.lost(), false, 'it may be among the rest')
+  assert.equal(t.short(), 'src')
+  t.edit = { kind: 'new', dir: 'docs' }
+  t.fail('docs', '')
+  assert.equal(t.lost(), true)
+  t.edit = null
+  assert.equal(t.short(), null)
+})
+
+test('what a folder had goes with it, and it stays open for when it is back', quick, () => {
+  const t = sample()
+  t.put('', [dir('docs'), file('a.md')], 2)
+  assert.equal(t.lists.has('src'), false)
+  assert.equal(t.open.has('src'), true)
+  t.put('', [dir('docs'), dir('src'), file('a.md')], 3)
+  assert.deepEqual(keys(t.rows()), ['docs', 'src', 'a.md'], 'nothing old is shown')
+  t.fail('src', '')
+  assert.deepEqual(t.failed(''), ['src'])
+  assert.deepEqual(keys(t.rows()), ['docs', 'src', 'a.md'])
+  t.put('src', [file('new.ts')], 1)
+  assert.deepEqual(t.failed(''), [])
+  t.fail('', 'The project is not there')
+  assert.deepEqual(t.rows().map((r) => r.text), ['The project is not there'])
+  // Whichever of them is told first: each is asked for once the one above it is back.
+  t.reach('src/deep')
+  t.fail('', 'The project is not there')
+  t.put('', [dir('src')], 1)
+  assert.deepEqual(t.failed(''), ['src'])
+  t.put('src', [dir('deep')], 1)
+  assert.deepEqual(t.failed('src'), ['src/deep'])
+})

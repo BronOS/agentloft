@@ -2,12 +2,12 @@
 // real folder. The Trash is a folder of the test's.
 
 import AxeBuilder from '@axe-core/playwright'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
-import { catTo, ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
+import { catTo, ctrlKeysEverywhere, freshProject, inStrip, open, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
 const FILES = 'agentloft.files'
@@ -173,8 +173,245 @@ test('the Trash asks first, however long the answer takes', async ({ page }) => 
   await page.waitForTimeout(12_000)
   await dialog.getByRole('button', { name: 'Move to Trash' }).click()
   await expect(row(page, 'README.md')).toHaveCount(0)
+  await expect(side(page).getByRole('status').last()).toHaveText('README.md is in the Trash')
   expect(p.has('README.md')).toBe(false)
-  await expect(side(page).getByRole('status').last()).toBeEmpty()
+})
+
+test('a folder that is replaced, as by a build, stays open with what it has now; so does the project’s own', async ({ page }) => {
+  test.setTimeout(90_000)
+  const p = await project(['dist/js/old.js', 'dist/first.txt', 'a.md'])
+  await at(page, p)
+  await row(page, 'dist').click()
+  await row(page, 'js').click()
+  await expect(row(page, 'old.js')).toBeVisible()
+  const dist = join(p.folder, 'dist')
+  // At once, and with a pause that ends before, at and after the moment the watch tells of it.
+  for (const [i, pause] of [0, 0, 20, 60, 100, 150, 250, 700, 0, 100].entries()) {
+    rmSync(dist, { recursive: true })
+    if (pause) await new Promise((go) => setTimeout(go, pause))
+    mkdirSync(dist)
+    p.write(`dist/js/app${i}.js`)
+    p.write(`dist/new${i}.txt`)
+    await expect.poll(() => names(page), `build ${i}, after ${pause} ms`).toEqual(['dist', 'js', `app${i}.js`, `new${i}.txt`, 'a.md'])
+    // And it is followed again.
+    p.write('dist/later.txt')
+    await expect(row(page, 'later.txt')).toBeVisible()
+  }
+  renameSync(p.folder, `${p.folder}-away`)
+  await expect(side(page).getByText('The project’s folder is not there')).toBeVisible()
+  await page.waitForTimeout(1000)
+  renameSync(`${p.folder}-away`, p.folder)
+  await expect(row(page, 'app9.js')).toBeVisible()
+  p.write('back.md')
+  await expect(row(page, 'back.md')).toBeVisible()
+})
+
+test('the rows of a filter: the first has the keys, and each can be renamed, moved to the Trash and have a new file beside it', async ({ page }) => {
+  const many = Array.from({ length: 1500 }, (_, i) => `big/item${i}.json`)
+  const p = await project([...many, 'src/deep/c.ts', 'src/deep/cc.ts', ...Array.from({ length: 12 }, (_, i) => `z${i}.md`)])
+  await at(page, p)
+  await row(page, 'z9.md').click()
+  const filter = side(page).getByRole('searchbox', { name: 'Filter files by path' })
+  await filter.fill('deep c')
+  await expect(row(page, 'cc.ts src/deep')).toBeVisible()
+  const best = (await names(page))[0]!
+  await filter.press('ArrowDown')
+  await expect(row(page, best)).toBeFocused()
+
+  // Its folder was not read before.
+  await row(page, 'c.ts src/deep').click()
+  await page.keyboard.press('F2')
+  const name = side(page).getByRole('textbox', { name: 'New name for c.ts' })
+  await expect(name).toBeFocused()
+  await page.keyboard.type('better')
+  await page.keyboard.press('Enter')
+  await expect(row(page, 'better.ts')).toBeFocused()
+  expect(p.has('src/deep/better.ts')).toBe(true)
+
+  await page.reload()
+  await expect(row(page, 'src')).toBeVisible()
+  await filter.click()
+  await filter.fill('item7.json')
+  await row(page, 'item7.json big').click()
+  await panel(page).getByRole('button', { name: 'New file' }).click()
+  await expect(side(page).getByRole('textbox', { name: 'Name of the new file' })).toBeFocused()
+  await page.keyboard.type('beside.txt')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => p.has('big/beside.txt')).toBe(true)
+
+  // Past the thousand entries that a folder shows at first. The new file takes the keys in some moment, and what is typed
+  // here then with them (in WebKit it does not always: docs/backlog/safari-new-file-without-the-keys.md).
+  await expect(async () => {
+    await filter.click()
+    await filter.fill('item999.json')
+    await expect(filter).toHaveValue('item999.json', { timeout: 500 })
+    await expect(row(page, 'item999.json big')).toBeVisible({ timeout: 2000 })
+  }).toPass()
+  await row(page, 'item999.json big').click()
+  await page.keyboard.press('F2')
+  await expect(side(page).getByRole('textbox', { name: 'New name for item999.json' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(row(page, 'item999.json')).toBeFocused()
+
+  await filter.click()
+  await filter.fill('item5')
+  await row(page, 'item55.json big').click({ button: 'right' })
+  await item(page, 'Move to Trash').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to Trash' }).click()
+  await expect(row(page, 'item55.json big')).toHaveCount(0)
+  await expect(row(page, 'item5.json big')).toBeVisible()
+})
+
+test('more than a thousand entries come when asked for', async ({ page }) => {
+  const p = await project(Array.from({ length: 1200 }, (_, i) => `f${i}.txt`))
+  await at(page, p)
+  await tree(page).focus().catch(() => {})
+  await row(page, 'f0.txt').click()
+  await page.keyboard.press('End')
+  await expect(side(page).getByText('Show more (200 left)')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(side(page).getByText('Show more')).toHaveCount(0)
+  await page.keyboard.press('End')
+  await expect(row(page, 'f1199.txt')).toBeFocused()
+})
+
+test('names: only the case, spaces, markup, right to left, untouched, and into a folder that is not there', async ({ page }) => {
+  const odd = ['<b>x.md', ' pad .md ', 'שלום.md']
+  const p = await project([...odd, 'README.md', 'src/a.ts'])
+  await at(page, p)
+  const all = () => readdirSync(p.folder).filter((f) => f !== '.gitignore').toSorted()
+  expect((await names(page)).toSorted()).toEqual([...odd, 'README.md', 'src'].toSorted())
+  expect(await tree(page).locator('b').count()).toBe(0)
+  const before = all()
+  for (const f of odd) {
+    await tree(page).locator('li', { hasText: f.trim().slice(0, 4) }).click()
+    await page.keyboard.press('F2')
+    await expect(side(page).getByRole('textbox', { name: /^New name for/ })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(side(page).getByRole('textbox', { name: /^New name for/ })).toHaveCount(0)
+  }
+  await page.waitForTimeout(200)
+  expect(all(), 'a name nobody touched stays').toEqual(before)
+  const rename = async (from: string, to: string) => {
+    await row(page, from).click()
+    await page.keyboard.press('F2')
+    await side(page).getByRole('textbox', { name: `New name for ${from}` }).fill(to)
+    await page.keyboard.press('Enter')
+  }
+  await rename('README.md', 'readme.md')
+  await expect(row(page, 'readme.md')).toBeFocused()
+  expect(all()).toContain('readme.md')
+  await rename('readme.md', 'docs/new/readme.md')
+  await expect(row(page, 'readme.md')).toHaveAttribute('aria-level', '3')
+  expect(p.has('docs/new/readme.md')).toBe(true)
+  await rename('src', 'src/in/src')
+  await expect(side(page).getByText('src cannot go into itself')).toBeVisible()
+  expect(p.has('src/a.ts')).toBe(true)
+})
+
+test('a name half typed waits while the keys are elsewhere, and a click on a row ends it and is that row’s', async ({ page }) => {
+  const p = await project()
+  await at(page, p)
+  await row(page, 'README.md').click()
+  await expect(text(page)).toContainText('// README.md')
+  await page.keyboard.press('F2')
+  const name = side(page).getByRole('textbox', { name: 'New name for README.md' })
+  await expect(name).toBeFocused()
+  await page.keyboard.type('half')
+  await page.getByRole('banner').click()
+  await page.waitForTimeout(300)
+  expect(p.has('half.md')).toBe(false)
+  await expect(name).toHaveValue('half.md')
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type('x')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => p.has('half.mdx')).toBe(true)
+
+  // The field is above the row: it goes, and the row moves up, once the click has come.
+  await panel(page).getByRole('button', { name: 'New file' }).click()
+  await expect(side(page).getByRole('textbox', { name: 'Name of the new file' })).toBeFocused()
+  await row(page, 'run.log').click({ delay: 80 })
+  await expect(text(page)).toContainText('// run.log')
+  await expect(side(page).getByRole('textbox', { name: 'Name of the new file' })).toHaveCount(0)
+  await expect(row(page, 'run.log')).toBeFocused()
+
+  await row(page, 'run.log').click({ button: 'right' })
+  await expect(item(page, 'Rename')).toBeVisible()
+  await page.getByRole('banner').click()
+  await expect(item(page, 'Rename'), 'the menu does not wait over the tree').toHaveCount(0)
+})
+
+test('a filter answers while files keep coming', async ({ page }) => {
+  const p = await project(['a.md', 'retry.ts'])
+  await at(page, p)
+  const filter = side(page).getByRole('searchbox', { name: 'Filter files by path' })
+  await filter.click()
+  let i = 0
+  const coming = setInterval(() => p.write(`new${i++}.tmp`), 40)
+  try {
+    await filter.fill('a.md')
+    await expect(row(page, 'a.md')).toBeVisible()
+    await filter.fill('retry')
+    await expect.poll(() => names(page), { timeout: 3000 }).toEqual(['retry.ts'])
+    // And what comes is found.
+    await filter.fill('new')
+    await expect(row(page, `new${i + 20}.tmp`)).toHaveCount(1, { timeout: 8000 })
+  } finally {
+    clearInterval(coming)
+  }
+})
+
+test('two windows, a panel hidden and shown again, and a click in the tree with typed text on show', async ({ page, context }) => {
+  const p = await project()
+  await at(page, p)
+  const other = await context.newPage()
+  await other.goto(`${daemon.url}/p/${p.id}`)
+  await row(other, 'src').click()
+  await expect(row(other, 'a.ts')).toBeVisible()
+  await row(page, 'docs').click()
+  p.write('src/more.ts')
+  p.write('docs/more.md')
+  await expect(row(other, 'more.ts')).toBeVisible()
+  await expect(row(page, 'more.md')).toBeVisible()
+  await other.close()
+
+  const icon = inStrip(page, 'left', /^Files/)
+  await icon.click()
+  await expect(panel(page)).toHaveCount(0)
+  p.write('meanwhile.md')
+  await icon.click()
+  await expect(row(page, 'meanwhile.md')).toBeVisible()
+  await expect(row(page, 'more.md')).toBeVisible()
+
+  await row(page, 'README.md').click()
+  await expect(text(page)).toBeVisible()
+  await text(page).locator('.cm-line').first().click()
+  await page.keyboard.type('mine ')
+  await row(page, 'meanwhile.md').click()
+  await expect(text(page)).toContainText('// meanwhile.md')
+  await expect(topTab(page, 'README.md'), 'what was typed in keeps its tab').toBeVisible()
+  await expect.poll(() => readFileSync(join(p.folder, 'README.md'), 'utf8')).toContain('mine ')
+})
+
+test('a backend that does not answer at first is asked again', async ({ page }) => {
+  const p = await project()
+  await signIn(page, daemon)
+  let lost = 0
+  await page.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      const said = typeof m === 'string' ? (JSON.parse(m) as { id?: number; method?: string; params?: { data?: { t?: string } } }) : {}
+      if (said.method === 'view.post' && ['start', 'dirs'].includes(said.params?.data?.t ?? '') && lost < 3) {
+        lost++
+        return ws.send(JSON.stringify({ type: 'error', id: said.id, error: { code: 'unavailable', message: 'the plugin is starting' } }))
+      }
+      server.send(m)
+    })
+  })
+  await page.goto(`${daemon.url}/p/${p.id}`)
+  await expect(row(page, 'README.md')).toBeVisible({ timeout: 15_000 })
+  expect(lost).toBe(3)
 })
 
 test('the filter finds by words of the path, and Esc goes back to the tree', async ({ page }) => {

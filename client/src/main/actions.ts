@@ -273,7 +273,12 @@ export const closesSent = new Set<number>()
 /** Open files this page sent a close for: the tab that takes the place of one gets the keys. */
 export const filesClosing = new Set<number>()
 
+/** A file asked for again within this many ms has already gone to the system's app. */
+const TWICE = 1000
+
 export function createActions(d: ActionDeps): Actions {
+  /** What went to the system's app last. */
+  let handed = { what: '', at: -Infinity }
   const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
   const layout = () => {
     const p = d.project()
@@ -441,7 +446,14 @@ export function createActions(d: ActionDeps): Actions {
       const it = await d.call('files.open', at)
       if (it.kind === 'terminal') return d.openedCommand(it.terminal)
       // The daemon answers it only to the app's own window here.
-      if (it.kind === 'system') return openInSystem?.(at.project, it.path)
+      if (it.kind === 'system') {
+        // A double click asks twice, and an app started twice may be two windows.
+        const what = `${at.project}\n${it.path}`
+        const now = performance.now()
+        const twice = handed.what === what && now - handed.at < TWICE
+        handed = { what, at: now }
+        return twice ? undefined : openInSystem?.(at.project, it.path)
+      }
       // A plugin's page that only previews keeps the keys: the person goes on from file to file there.
       if (d.project()?.id === at.project) return d.openedFile(it.file.id, at.by === undefined || at.keep !== false)
       const { name } = parts(it.file.path)

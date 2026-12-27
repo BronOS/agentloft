@@ -207,6 +207,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
     if (file.line !== undefined) goToLine(file.line)
     takeKeys()
+    // Hidden until now, the text may not get them yet in WebKit: once more when it has been drawn.
+    requestAnimationFrame(() => requestAnimationFrame(() => signal.aborted || takeKeys()))
     there()
     // The text is there without its colours, also when they cannot come.
     void languageOf(file.name, first)

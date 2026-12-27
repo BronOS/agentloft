@@ -39,6 +39,7 @@
 .cpane:has(.pane:active) .pbtns, .pbtns[data-typing]:not(:focus-within) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .pbtns { transition: none; } }
 .pbtn { height: 28px; padding: 0 9px; gap: 6px; border-radius: 8px; background: var(--al-surface-2); border-color: var(--al-border-strong); box-shadow: 0 4px 14px var(--al-shadow); font-size: var(--al-text-s); }
+.pgrp .al-icon:has(.al-badge) { width: auto; padding: 0 5px; gap: 4px; }
 .pbtn[data-icon] { min-width: 30px; height: 30px; padding: 0 6px; justify-content: center; }
 .pgrp { display: inline-flex; gap: 4px; }
 /* The tab switcher's selected row: its plugin buttons beside it. */

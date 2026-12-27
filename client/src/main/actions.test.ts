@@ -2,11 +2,14 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
 import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
-import { closesSent, createActions, downNotice, openOwn, refusalWords, type Call } from './actions.ts'
+import { closesSent, createActions, downNotice, openOwn, refusalWords, type ActionDeps, type Call } from './actions.ts'
 import { focus } from '../terminal/focus.ts'
+
+const system = vi.hoisted(() => ({ opened: [] as string[] }))
+vi.mock('../files/system.ts', () => ({ openInSystem: async (_: string, path: string) => void system.opened.push(path), reveal: null, REVEAL: '' }))
 
 const tab = (terminal: number): TabInfo => ({
   terminal,
@@ -96,6 +99,23 @@ function sentence(e: unknown): string {
 }
 
 const nothing = () => {}
+/** What a window's actions ask of the window, for one that shows nothing. */
+const deps = (m: Model): Omit<ActionDeps, 'call'> => ({
+  project: () => m.projects[0]!,
+  model: () => m,
+  shown: () => 1,
+  notice: nothing,
+  ask: nothing,
+  panels: () => null,
+  opened: nothing,
+  openedPage: nothing,
+  openedRoom: nothing,
+  openedFile: nothing,
+  openedCommand: nothing,
+  closed: nothing,
+  openProject: nothing,
+  showTab: nothing,
+})
 
 describe('actions', () => {
   it('a file opened another way is shown where it went; the system’s app shows itself', async () => {
@@ -107,24 +127,28 @@ describe('actions', () => {
       { kind: 'system', path: 'a.sh' },
     ]
     const actions = createActions({
+      ...deps(m),
       call: (() => Promise.resolve(answers.shift())) as Call,
-      project: () => m.projects[0]!,
-      model: () => m,
-      shown: () => 1,
-      notice: nothing,
-      ask: nothing,
-      panels: () => null,
-      opened: nothing,
-      openedPage: nothing,
-      openedRoom: nothing,
       openedFile: (file) => shown.push(`file ${file}`),
       openedCommand: (terminal) => shown.push(`terminal ${terminal}`),
-      closed: nothing,
-      openProject: nothing,
-      showTab: nothing,
     })
     for (let i = 0; i < 3; i++) await actions.openFileWith({ project: 'p1', path: 'a.sh' }, { opener: { kind: 'system' }, place: 'tab', always: false })
     expect(shown).toEqual(['file 5', 'terminal 9'])
+  })
+
+  it('a double click starts the system’s app once; a click later on, again', async () => {
+    const at = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    system.opened.length = 0
+    const m = model([])
+    const actions = createActions({ ...deps(m), call: ((_, p) => Promise.resolve({ kind: 'system', path: (p as { path: string }).path })) as Call })
+    const open = (path: string, keep: boolean) => actions.openFile({ project: 'p1', path, keep })
+    await Promise.all([open('a.pdf', false), open('a.pdf', true)])
+    expect(system.opened).toEqual(['a.pdf'])
+    await open('b.pdf', false)
+    at.mockReturnValue(3000)
+    await open('b.pdf', false)
+    expect(system.opened).toEqual(['a.pdf', 'b.pdf', 'b.pdf'])
+    at.mockRestore()
   })
 
   it('docking tells who loses sight', { timeout: 2000 }, async () => {

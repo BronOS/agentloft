@@ -140,3 +140,49 @@ Deno.test('a button acts on the page in the window it was pressed in, and gives 
   equal(r.heard, [{ t: 'make', folder: false }])
   equal(r.asked.at(-1), ['show', { client: 1 }])
 })
+
+Deno.test('a folder that was told already is read anew when the page asks for it', async () => {
+  const r = await rig()
+  await r.say({ t: 'dirs', dirs: [['', 1000], ['out', 1000]] })
+  await wait(20)
+  r.heard.length = 0
+  await r.say({ t: 'dirs', dirs: [['', 1000], ['out', 1000]] })
+  await wait(20)
+  equal(r.heard, [])
+  await r.say({ t: 'dirs', dirs: [['', 1000], ['out', 1000]], again: ['out'] })
+  await wait(20)
+  equal(r.heard.map((m) => m.dir), ['out'])
+})
+
+Deno.test('what went to the Trash is said, and every page looks again; a No says nothing', async () => {
+  const r = await rig()
+  await r.say({ t: 'start' })
+  await r.say({ t: 'trash', path: 'docs/a.md' })
+  await wait(20)
+  equal(r.heard, [{ t: 'say', text: 'a.md is in the Trash' }, { t: 'again' }])
+  const no = await rig({ trash: () => Promise.resolve(false) })
+  await no.say({ t: 'start' })
+  await no.say({ t: 'trash', path: 'docs/a.md' })
+  await wait(20)
+  equal(no.heard, [])
+})
+
+Deno.test('a rename makes the folder it goes to, and blames the right name', async () => {
+  const r = await rig()
+  equal(await r.say({ t: 'rename', from: 'a.ts', to: 'lib/b/a.ts' }), {})
+  equal(r.asked, [['makeFolder', 'lib/b'], ['rename', 'a.ts', 'lib/b/a.ts']])
+  r.asked.length = 0
+  equal(await r.say({ t: 'rename', from: 'lib/a.ts', to: 'lib/c.ts' }), {})
+  equal(r.asked, [['rename', 'lib/a.ts', 'lib/c.ts']], 'its own folder is there')
+  r.asked.length = 0
+  equal(await r.say({ t: 'rename', from: 'lib', to: 'lib/in/lib' }), { why: 'lib cannot go into itself' })
+  equal(r.asked, [])
+  const gone = await rig({ rename: () => Promise.reject(new AgentloftError('failed', 'none', { reason: 'notFound' })) })
+  equal(await gone.say({ t: 'rename', from: 'a.ts', to: 'b.ts' }), { why: 'a.ts is not there any more' })
+  const file = await rig({
+    makeFolder: () => Promise.reject(new AgentloftError('failed', 'there', { reason: 'exists' })),
+    rename: () => Promise.reject(new AgentloftError('failed', 'none', { reason: 'notFound' })),
+    stat: () => Promise.resolve({ kind: 'file' }),
+  })
+  equal(await file.say({ t: 'rename', from: 'a.ts', to: 'b.md/a.ts' }), { why: 'b.md is not a folder' })
+})

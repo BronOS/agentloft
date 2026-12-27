@@ -5,15 +5,15 @@ import { AgentloftError, definePlugin } from 'agentloft:plugin'
 import type { FileEntry, From, Json, PlacementId, ViewInstance } from 'agentloft:plugin'
 import { Folders } from './folders.js'
 import { packed, pieces } from './rows.js'
-import { words } from './words.js'
+import { base, words } from './words.js'
 
 /** One window's tree. `dirs`: the folders it has open, each with how many entries it shows. */
 type Page = { at: ViewInstance; dirs: Map<string, number>; search: AbortController | null; last: Promise<void> }
 
-/** What a page may say. `make` and `rename` are answered with what went wrong, if anything did. */
+/** What a page may say. `again`: folders to read anew, though they were open before. `make` and `rename` are answered with what went wrong, if anything did. */
 type Said =
   | { t: 'start' }
-  | { t: 'dirs'; dirs: [string, number][] }
+  | { t: 'dirs'; dirs: [string, number][]; again?: string[] }
   | { t: 'search'; words: string }
   | { t: 'open'; path: string; keep: boolean; place?: 'overlay' }
   | { t: 'openWith' | 'reveal' | 'trash'; path: string }
@@ -60,7 +60,11 @@ export default definePlugin({
     const show = (page: Page, dir: string) =>
       folders.open(dir).then(
         () => send(page, dir),
-        (e: unknown) => post(page, { t: 'failed', dir, why: e instanceof AgentloftError && e.reason === 'notFound' ? '' : 'This folder cannot be read' }),
+        (e: unknown) => {
+          // `noRoot`: the project's own folder went.
+          const gone = e instanceof AgentloftError && (e.reason === 'notFound' || e.reason === 'noRoot')
+          return post(page, { t: 'failed', dir, why: !gone ? 'This folder cannot be read' : dir ? '' : 'The project’s folder is not there' })
+        },
       )
 
     const pageOf = (at: ViewInstance): Page => {
@@ -84,11 +88,21 @@ export default definePlugin({
       }
     }
 
+    /** Makes a folder, and those above it, unless something has the name. */
+    const folderFor = (dir: string) => ctx.files.makeFolder(dir).catch((e) => e?.reason === 'exists' || Promise.reject(e))
+
+    /** It is said, and no longer shown: also in a folder that is not followed, and in what a filter found. */
+    async function gone(page: Page, path: string) {
+      void post(page, { t: 'say', text: `${base(path)} is in the Trash` })
+      await folders.again(parent(path))
+      for (const p of pages.values()) void post(p, { t: 'again' })
+    }
+
     async function make(path: string, folder: boolean, openIt: boolean): Promise<Json> {
       try {
         if (folder) await ctx.files.makeFolder(path)
         else {
-          if (parent(path)) await ctx.files.makeFolder(parent(path)).catch((e) => e?.reason === 'exists' || Promise.reject(e))
+          if (parent(path)) await folderFor(parent(path))
           await ctx.files.write(path, '', { ifRevision: null })
         }
       } catch (e) {
@@ -100,10 +114,20 @@ export default definePlugin({
       return {}
     }
 
+    /** The folder something goes to is made if it is not there, as for a new file. */
     async function rename(from: string, to: string): Promise<Json> {
+      const dir = parent(to)
+      if (to.startsWith(`${from}/`)) return { why: `${base(from)} cannot go into itself` }
+      try {
+        if (dir && dir !== parent(from)) await folderFor(dir)
+      } catch (e) {
+        return { why: words(dir, e) }
+      }
       try {
         await ctx.files.rename(from, to)
       } catch (e) {
+        const there = dir && dir !== parent(from) ? await ctx.files.stat(dir).catch(() => null) : null
+        if (there && there.kind !== 'dir') return { why: `${base(dir)} is not a folder` }
         const about = e instanceof AgentloftError && e.reason === 'notFound' ? from : to
         return { why: words(about, e) }
       }
@@ -122,7 +146,7 @@ export default definePlugin({
           const had = page.dirs
           page.dirs = new Map(said.dirs)
           follow()
-          for (const [dir, most] of page.dirs) if (had.get(dir) !== most) void show(page, dir)
+          for (const [dir, most] of page.dirs) if (had.get(dir) !== most || said.again?.includes(dir)) void show(page, dir)
           const now = [...page.dirs.keys()].filter((d) => d !== '').slice(0, MOST_KEPT)
           if (now.join('\n') !== kept.join('\n')) keep('open', (kept = now))
           return
@@ -137,7 +161,7 @@ export default definePlugin({
           return void ctx.files.reveal(said.path).catch(tell(said.path))
         // Not waited for: the person may take minutes over agentloft's question, and a message is answered in seconds.
         case 'trash':
-          return void ctx.files.trash(said.path).catch(tell(said.path))
+          return void ctx.files.trash(said.path).then((yes) => (yes ? gone(page, said.path) : undefined)).catch(tell(said.path))
         case 'make':
           return await make(said.path, said.folder, said.open)
         case 'rename':

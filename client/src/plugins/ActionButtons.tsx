@@ -109,11 +109,6 @@ export function PluginMenuItems({ place, target }: { place: ActionPlace; target:
           onSelect={() => press(s)}
         >
           <Inner s={s} />
-          {s.pressed ? (
-            <span className="al-hint">
-              <Icon name="check" />
-            </span>
-          ) : null}
         </MenuItem>
       ))}
     </Fragment>
@@ -133,7 +128,7 @@ export function ActionGroups({ place, target, onPress, icons = false }: { place:
           key={actionHook(s)}
           type="button"
           className={icons && s.icon ? 'al-ghost al-icon al-small' : 'ob al-small'}
-          aria-label={icons && s.icon ? s.label : undefined}
+          aria-label={icons && s.icon ? (s.badge ? `${s.label}, ${s.badge}` : s.label) : undefined}
           {...common(s)}
           onClick={(e) => {
             e.stopPropagation()
@@ -141,7 +136,14 @@ export function ActionGroups({ place, target, onPress, icons = false }: { place:
             onPress?.()
           }}
         >
-          {icons && s.icon ? <Icon name={s.icon} /> : <Inner s={s} />}
+          {icons && s.icon ? (
+            <>
+              <Icon name={s.icon} />
+              {s.badge ? <span className="al-badge al-quiet">{s.badge}</span> : null}
+            </>
+          ) : (
+            <Inner s={s} />
+          )}
         </button>
       ))}
     </span>
