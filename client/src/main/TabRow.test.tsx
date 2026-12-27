@@ -122,6 +122,55 @@ describe('the tab row', () => {
   })
 })
 
+/** The pointer at `x` along the row. */
+const at = (x: number) => ({ pointerId: 1, button: 0, clientX: x, clientY: 15 })
+/** The row of four, the first shown; every tab is 100 px wide. What was moved in front of what. */
+function dragging() {
+  const moves: unknown[] = []
+  const w = window(layoutOf(pane(1), pane(2), pane(3), pane(4)), tabs, {
+    start: 1,
+    actions: { move: async (item, to) => (moves.push([item, to]), null) },
+  })
+  renderInApp(w.wrap(<TabRow />), { projects, tabs })
+  const row = screen.getByRole('tablist')
+  row.getBoundingClientRect = () => new DOMRect(0, 0, 400, 30)
+  for (const [i, el] of [...row.querySelectorAll('.tw')].entries()) el.getBoundingClientRect = () => new DOMRect(i * 100, 0, 100, 30)
+  const notes = screen.getByRole('tab', { name: 'notes' })
+  notes.setPointerCapture = () => {}
+  fireEvent.pointerDown(notes, at(350))
+  return { notes, moves, view: w.view }
+}
+
+describe('a drag of a tab', () => {
+  const FIRST = [[{ kind: 'terminal', terminal: 4 }, { kind: 'tab', before: { kind: 'terminal', terminal: 1 } }]]
+
+  it('let go before the window has drawn it, it still moves the tab and does not pick it', () => {
+    const { notes, moves, view } = dragging()
+    act(() => {
+      fireEvent.pointerMove(notes, at(200))
+      fireEvent.pointerMove(notes, at(10))
+      fireEvent.pointerUp(notes, at(10))
+      fireEvent.click(notes, { detail: 1 })
+    })
+    expect(moves).toEqual(FIRST)
+    expect(view.focused).toBe(1)
+  })
+
+  it('Esc cancels it, drawn or not, and the release after it does nothing; Enter still picks the tab', () => {
+    const { notes, moves, view } = dragging()
+    act(() => {
+      fireEvent.pointerMove(notes, at(10))
+      fireEvent.keyDown(notes, { key: 'Escape' })
+      fireEvent.pointerUp(notes, at(10))
+    })
+    fireEvent.click(notes, { detail: 1 })
+    expect(moves).toEqual([])
+    expect(view.focused).toBe(1)
+    fireEvent.click(notes, { detail: 0 })
+    expect(view.focused).toBe(4)
+  })
+})
+
 /** The desktop app's bridge, with the windows it reports. */
 function bridgeOf(platform: 'mac' | 'linux', wins: OpenWindow[] = []): Bridge {
   return { platform, windows: () => Promise.resolve(wins), onWindows: () => () => {}, openProject: () => Promise.resolve(), quit: () => Promise.resolve() } as unknown as Bridge

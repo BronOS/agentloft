@@ -7,7 +7,7 @@ import { RoomSign, RoomSigns } from '../rooms/RoomSign.tsx'
 import { keyOf, leafKey, panes } from '@agentloft/sdk/layout.ts'
 import type { FileInfo, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { useApp, useHere, useWin } from '../context.ts'
 import { navigate } from '../router.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
@@ -57,7 +57,13 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
   const keys = order.map(keyOf)
 
   const row = useRef<HTMLDivElement>(null)
-  const [drag, setDrag] = useState<Drag | null>(null)
+  const [drag, drawDrag] = useState<Drag | null>(null)
+  /** The drag as the last event left it: on a busy machine a quick one is over before it is drawn. */
+  const held = useRef<Drag | null>(null)
+  const setDrag = useCallback((d: Drag | null) => {
+    held.current = d
+    drawDrag(d)
+  }, [])
   /** A drag just ended: the click its release makes is not a pick. */
   const dragged = useRef(false)
   const [editing, setEditing] = useState<number | null>(null)
@@ -85,18 +91,20 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
     return () => ro.disconnect()
   })
 
-  // Esc cancels a drag.
+  // Esc cancels a drag, and the release after it does nothing.
+  const pressed = drag !== null
   useEffect(() => {
-    if (!drag?.moving) return
+    if (!pressed) return
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || !held.current?.moving) return
       e.preventDefault()
       e.stopPropagation()
+      dragged.current = true
       setDrag(null)
     }
     addEventListener('keydown', onKey, true)
     return () => removeEventListener('keydown', onKey, true)
-  }, [drag?.moving])
+  }, [pressed, setDrag])
 
   /** Where a pointer at (x, y) drops: a place in the row, or null when it is not over the row. */
   const spotAt = (x: number, y: number): number | null => {
@@ -130,21 +138,23 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
             setDrag({ key: keyOf(top), pointer: e.pointerId, x0: e.clientX, moving: false, spot: null })
           },
           onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
-            if (!drag || drag.pointer !== e.pointerId) return
-            const moving = drag.moving || Math.abs(e.clientX - drag.x0) > SLOP
+            const d = held.current
+            if (!d || d.pointer !== e.pointerId) return
+            const moving = d.moving || Math.abs(e.clientX - d.x0) > SLOP
             if (!moving) return
             const at = spotAt(e.clientX, e.clientY)
-            const spot = at !== null && dropMove(keys, drag.key, at) ? at : null
-            if (moving !== drag.moving || spot !== drag.spot) setDrag({ ...drag, moving, spot })
+            const spot = at !== null && dropMove(keys, d.key, at) ? at : null
+            if (moving !== d.moving || spot !== d.spot) setDrag({ ...d, moving, spot })
           },
           onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
-            if (!drag || drag.pointer !== e.pointerId) return
+            const d = held.current
+            if (!d || d.pointer !== e.pointerId) return
             setDrag(null)
-            if (!drag.moving) return
+            if (!d.moving) return
             dragged.current = true
             const at = spotAt(e.clientX, e.clientY)
-            const move = at === null ? null : dropMove(keys, drag.key, at)
-            if (move) reorder(drag.key, move.before)
+            const move = at === null ? null : dropMove(keys, d.key, at)
+            if (move) reorder(d.key, move.before)
           },
           onPointerCancel: () => setDrag(null),
         }
@@ -231,8 +241,9 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   data-terminal={lone?.terminal}
                   title={tooltip(top, r, lone, guest, views, tabs, file)}
                   {...(r.kind === 'split' || r.kind === 'group' ? { 'aria-description': description(top, r) } : file?.preview ? { 'aria-description': PREVIEW } : {})}
-                  onClick={() => {
-                    if (dragged.current) {
+                  onClick={(e) => {
+                    // Enter on a tab is no drag's release (`detail` 0): not every release makes a click.
+                    if (dragged.current && e.detail !== 0) {
                       dragged.current = false
                       return
                     }

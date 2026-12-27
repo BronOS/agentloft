@@ -76,6 +76,7 @@ test('dragging reorders and nothing else', async ({ page }) => {
   await page.keyboard.press('Escape')
   await page.mouse.up()
   await expectNames(page, ['t3', 't1 + t2', 't4'])
+  await expect(topTab(page, 't3')).toHaveAttribute('aria-selected', 'true')
   // Positive control: the same drag without Esc does reorder (so the two above were refused, not slow).
   await lift(page, topTab(page, 't4'), t3.x + 4, t3.y + t3.height / 2)
   await page.mouse.up()
