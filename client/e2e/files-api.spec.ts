@@ -13,6 +13,10 @@ import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-h
 import { linkAndApprove } from './goals/plugin-helpers.ts'
 import { paneOf, signIn } from './pages.ts'
 
+// A trace's snapshots run code in every frame, and in the window whenever a frame comes; Chromium takes that for an act of
+// the person's in it. What a page may do without one is what is tested here, so the traces come without them.
+test.use({ trace: { mode: 'retain-on-failure', snapshots: false } })
+
 let daemon: Daemon
 let trash = ''
 let tree: PluginInfo | null = null

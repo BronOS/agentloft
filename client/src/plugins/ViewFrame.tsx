@@ -2,11 +2,11 @@
 // stopped, the page left, the page asks for a click). The page talks only on its port (`channel.ts`); everything it
 // asks the daemon for goes through `Attached`, the view's instance on the daemon.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
-import { onFrameGrab } from './frameFocus.ts'
+import { grabberGone, onFrameGrab } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
 import { hasKeys, saysHere } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
@@ -122,6 +122,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       if (f === frame.current && ++grabs >= 2) setPaused(true)
     })
   }, [])
+  useLayoutEffect(() => {
+    if (paused) grabberGone()
+  }, [paused])
   // Why the daemon would not attach the view: shown with a way to try again.
   const [failed, setFailed] = useState<string | null>(null)
   // The latest props for the channel's callbacks, which live as long as the instance.

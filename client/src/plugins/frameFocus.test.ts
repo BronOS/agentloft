@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
+import { giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -55,6 +55,23 @@ describe('focus entering a plugin’s frame', () => {
     term.focus()
     pageTakesFocus()
     expect(document.activeElement).toBe(term)
+  })
+
+  it('a page that has them once more as it is taken away leaves them where the person was typing', { timeout: 2000 }, () => {
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    // Before the window's look at it, the page is gone.
+    frame.focus()
+    window.dispatchEvent(new FocusEvent('blur'))
+    frame.remove()
+    grabberGone()
+    expect(document.activeElement).toBe(term)
+    // Where the person has gone meanwhile they stay.
+    const button = document.body.appendChild(document.createElement('button'))
+    button.focus()
+    grabberGone()
+    expect(document.activeElement).toBe(button)
   })
 
   it('a grab it took back is told to whoever pauses that page; a move the person made is not', { timeout: 2000 }, () => {

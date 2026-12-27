@@ -21,6 +21,15 @@ export function onFrameGrab(fn: (frame: HTMLElement) => void): () => void {
   return () => void grabbed.delete(fn)
 }
 
+/** The guard's way back, while there is one. */
+let back: (() => void) | null = null
+
+/** A page paused for taking the focus is out of the window now. It may have taken it once more until then, and with the page
+ * gone the keys would reach nothing: they go back where the person was typing. */
+export function grabberGone(): void {
+  back?.()
+}
+
 /** Who hears of a frame the person pressed in. */
 const pressed = new Set<(frame: HTMLElement) => void>()
 
@@ -168,6 +177,13 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     if (was?.isConnected) was.focus()
     for (const fn of grabbed) fn(a)
   }
+  const wayBack = () => {
+    const a = doc.activeElement
+    if ((a !== null && a !== doc.body) || !was?.isConnected) return
+    win.focus()
+    was.focus()
+  }
+  back = wayBack
   // The focus leaving this document for a frame: the window blurs the first time, and the element that had it always
   // loses it (the window may not blur again while it is already the frame's).
   const onBlur = () => {
@@ -187,6 +203,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   look = looking
   return () => {
     if (look === looking) look = null
+    if (back === wayBack) back = null
     doc.removeEventListener('pointerover', onOver, true)
     doc.removeEventListener('pointerout', onOut, true)
     doc.removeEventListener('keydown', onDown, true)

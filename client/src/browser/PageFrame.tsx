@@ -6,11 +6,21 @@
 
 import { appWindow, bridge } from '@agentloft/sdk/bridge.ts'
 import type { PageId, PageInfo, PageLoad, PagePlace } from '@agentloft/sdk/protocol.gen.ts'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import { allowFolder } from '../main/folders.ts'
-import { onFrameGrab } from '../plugins/frameFocus.ts'
+import { grabberGone, onFrameGrab } from '../plugins/frameFocus.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Menu, MenuItem } from '../ui/menu.tsx'
@@ -118,6 +128,9 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
   // and a browser never frames a plain http page in an https one.
   const mixed = !bridge && location.protocol === 'https:' && load?.kind === 'url' && load.url.startsWith('http:')
   const isPaused = paused === loads && load?.kind === 'url'
+  useLayoutEffect(() => {
+    if (isPaused) grabberGone()
+  }, [isPaused])
   const report = useCallback(
     (r: { url?: string; title?: string; failed?: string }) => void session.call('browser.report', { page, loads, ...r }).catch(() => {}),
     [session, page, loads],
