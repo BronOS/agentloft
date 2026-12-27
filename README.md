@@ -35,8 +35,9 @@ once, for two minutes, in one browser. From there:
 - **Restart:** stop the daemon (Ctrl+C) and start it again: projects, tabs and settings are back. Shells start fresh;
   commands come back stopped, with "Run again". A browser that was signed in stays signed in.
 - **Guests:** Share (or Settings › Access › Invite a guest) makes a one-time link for a guest, who watches
-  the project's tabs, or only the ones you pick, and cannot type. Open it in another window of the same browser to
-  try it. Remove ends the guest's window at once.
+  the project's tabs, or only the ones you pick, and cannot type. A file you open in a terminal program (such as
+  nvim) is never shown to them. Open it in another window of the same browser to try it. Remove ends the guest's
+  window at once.
 - **Layout:** a tab's right-click menu splits it, groups it with another tab or moves it to a panel; the buttons at
   the top right show or hide the panels. `aloft overlay -- <command>`, in a tab, opens a program over the window.
 - **The desktop app:** `pnpm -C desktop start` (see `desktop/README.md`). With no daemon running, its first launch

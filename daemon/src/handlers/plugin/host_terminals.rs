@@ -1,6 +1,7 @@
 //! Terminals a backend opens, lists and reveals (§7 `terminals`). A backend with `terminals.read` sees a project's
 //! terminals by name and state, never what they show: the person's title, else its opener's, else the default (never
-//! one a program set, which often names a path). `open` runs a shell or a command as the person, in a tab, beside or
+//! one a program set, which often names a path); in a guest's act only those that guest may watch, by the title it
+//! sees. `open` runs a shell or a command as the person, in a tab, beside or
 //! into a terminal, or over the project (the overlay places it shares with agents); a `key` answers the terminal it
 //! opened while that lives; its outcome comes on the answered `sub`. `close` closes one it opened, never an agent's.
 //! A `cwd` is a folder inside one of the plugin's grants, through the fence; none: the project's folder.
@@ -10,7 +11,7 @@ use std::collections::BTreeSet;
 use agentloft_protocol::{
     CallFrom, Effect, ErrorCode, Focus, FromPrincipal, HandleOutcome, HostTerminalsClose, HostTerminalsList,
     HostTerminalsListResult, HostTerminalsOpen, HostTerminalsOpenResult, HostTerminalsReveal, HostTerminalsWatch,
-    LayoutItem, ListSignal, MoveTo, Opener, PluginId, ProjectId, RevealTarget, SubResult, TabState, TerminalId,
+    LayoutItem, ListSignal, MoveTo, Opener, PluginId, ProjectId, RevealTarget, SubResult, TabState, Target, TerminalId,
     TerminalPlace, TerminalSummary, WireError, reason,
 };
 use futures_util::FutureExt;
@@ -72,16 +73,21 @@ fn project_of(key: &HostKey, asked: Option<ProjectId>) -> Result<ProjectId, Hand
         .ok_or_else(|| HandlerError(WireError::new(ErrorCode::BadParams, "name a project")))
 }
 
-/// A project's terminals as `plugin` sees them, in tab order.
-fn summaries(s: &State, plugin: &PluginId, project: &ProjectId) -> Vec<TerminalSummary> {
+/// A project's terminals as `plugin` sees them, in tab order; for a `guest`'s act those that guest may watch, as it
+/// sees them.
+fn summaries(s: &State, plugin: &PluginId, project: &ProjectId, guest: bool) -> Vec<TerminalSummary> {
     let records: Vec<_> = s.model.terminal_records().into_iter().filter(|r| &r.project == project).collect();
     let mine: BTreeSet<TerminalId> =
         records.iter().filter(|r| r.opened_by.plugin() == Some(plugin)).map(|r| r.id).collect();
     let tabs = s.model.snapshot(s.live_status().as_ref(), &mut || 0).tabs;
     tabs.into_iter()
         .filter(|t| &t.project == project)
+        .filter(|t| {
+            !guest
+                || s.model.resolve(&Target::Terminal(t.terminal)).is_some_and(|at| crate::access::shown_to_guests(&at))
+        })
         .map(|t| {
-            let record = records.iter().find(|r| r.id == t.terminal);
+            let record = records.iter().find(|r| r.id == t.terminal && !guest);
             let named = |n: &Option<String>| n.clone().filter(|n| !n.is_empty());
             let title = record
                 .and_then(|r| named(&r.title).or_else(|| r.frame.as_ref().and_then(|f| named(&f.title))))
@@ -189,7 +195,8 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostTerminalsList>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;
         let project = project_of(&key, p.project)?;
-        Ok(HostTerminalsListResult { terminals: summaries(s, &key.plugin, &project) })
+        let guest = caller.cause().is_some_and(|c| c.is_guest());
+        Ok(HostTerminalsListResult { terminals: summaries(s, &key.plugin, &project, guest) })
     });
     // The list first, then again after each change to it.
     r.add_later::<HostTerminalsWatch>(Limit::DEFAULT, |s, call, p| {
@@ -204,7 +211,8 @@ pub fn register(r: &mut Router<State>) {
             })?;
             let mut rx = s.model.terminal_changes();
             let mut plugins = s.plugins.registry.changes();
-            let first = summaries(&s, &key.plugin, &project);
+            let guest = call.cause.as_ref().is_some_and(|c| c.is_guest());
+            let first = summaries(&s, &key.plugin, &project, guest);
             let (start, started) = tokio::sync::oneshot::channel::<agentloft_protocol::SubId>();
             let (hosts, k, state, who) = (s.plugins.hosts.clone(), key.clone(), s.clone(), call.identity.clone());
             let task = tokio::spawn(async move {
@@ -224,7 +232,7 @@ pub fn register(r: &mut Router<State>) {
                     // the watch ends.
                     let on =
                         super::host_agents::reach(&state, &who, &k, Some(project.clone()), None).contains(&project);
-                    let now = if on { summaries(&state, &k.plugin, &project) } else { Vec::new() };
+                    let now = if on { summaries(&state, &k.plugin, &project, guest) } else { Vec::new() };
                     if now != last {
                         hosts.signal(&k, sub, signal(&now));
                         last = now;

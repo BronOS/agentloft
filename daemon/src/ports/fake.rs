@@ -356,6 +356,7 @@ impl Model for MemModel {
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
                     place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
+                    file: t.file.is_some(),
                 })
             }
             Target::Layout { project, items } => {
@@ -1245,6 +1246,7 @@ macro_rules! contract {
                     project: p.id.clone(),
                     opener,
                     place: $crate::access::Place::Main,
+                    file: false,
                 });
                 m.delete_terminal(t).unwrap();
                 assert_eq!(m.resolve(&Target::Terminal(t)), tab, "its viewers can still be told its exit");
@@ -1270,7 +1272,8 @@ macro_rules! contract {
                         id: t.id,
                         project: p.id.clone(),
                         opener: Identity::LocalShell,
-                        place: $crate::access::Place::Main
+                        place: $crate::access::Place::Main,
+                        file: false,
                     })
                 );
                 m.retire(&p.id).unwrap();

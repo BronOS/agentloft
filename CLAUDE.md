@@ -256,6 +256,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `agent.hook` is an agent's alone, about its own terminal; a claimed tab with no known origin is isolated and refused
   overlays, frames and commands (`only_an_agent_calls_agent_hook`, `a_claimed_tab_without_origin_is_refused`,
   `daemon/src/access/tests.rs`).
+- A file opened in a terminal program is never a guest's, whatever its scope: not its content, name, place or events
+  (`a_file_opened_in_a_terminal_program_is_never_a_guest_s`, `daemon/src/access/tests.rs`;
+  `a_file_in_a_terminal_program_never_reaches_a_guest`, `daemon/tests/files_commands.rs`).
 - A guest sees an agent tab's agent, label, mark, model and status only (`a_guest_sees_only_the_agent_s_public_fields`).
 - The send gate is a property test against a model: at most one delivery per adapter busy→waiting turn, never one
   outside `waiting`, with paste mode off or a draft, and every send settles exactly once (`delivery_property`,

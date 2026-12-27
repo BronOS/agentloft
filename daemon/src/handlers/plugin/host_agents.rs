@@ -12,7 +12,7 @@ use agentloft_protocol::{
 use futures_util::FutureExt;
 
 use super::files::host_of;
-use crate::access::{Grant, Identity, Resolved};
+use crate::access::{Grant, Identity, Resolved, shown_to_guests};
 use crate::layout::Place;
 use crate::plugins::ports::HostKey;
 use crate::ports::{At, Launch};
@@ -83,9 +83,7 @@ pub(crate) fn agent_reaches(s: &State, cause: Option<&CallFrom>, terminal: agent
 
 /// The agents running in `projects`, in tab order, each with the title the person gave its tab; as a guest sees them when
 /// `guest`: no title,
-/// and only those of the main area
-/// (a panel's or the overlay stack's terminal is the owner's alone, as for watching it). A guest's act comes only from
-/// a view, which a guest may use only when it sees every tab of its project, so its scope narrows nothing more here.
+/// and only those a guest may watch ([`shown_to_guests`]).
 #[cfg(test)]
 fn summaries(s: &State, projects: &BTreeSet<ProjectId>, guest: bool) -> Vec<AgentSummary> {
     summaries_for(s, projects, guest, None)
@@ -106,11 +104,7 @@ fn summaries_for(
         s.model.terminal_records().into_iter().filter_map(|r| Some((r.id, r.title?))).collect()
     };
     let shown = |t: &agentloft_protocol::TabInfo| {
-        !guest
-            || matches!(
-                s.model.resolve(&Target::Terminal(t.terminal)),
-                Some(Resolved::Terminal { place: Place::Main, .. })
-            )
+        !guest || s.model.resolve(&Target::Terminal(t.terminal)).is_some_and(|at| shown_to_guests(&at))
     };
     tabs.into_iter()
         .filter(|t| t.kind == TabKind::Agent && projects.contains(&t.project) && shown(t))
