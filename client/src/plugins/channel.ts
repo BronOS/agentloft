@@ -248,8 +248,11 @@ export interface Inbox {
   removeEventListener(type: 'message', listener: (e: MessageEvent) => void): void
 }
 
-/** How long the browser's word of a press may take from a frame's process to this window's. */
+/** How long the browser's word of a press may take from a frame's process to this window's, and the word of the page that
+ * had the keys before. */
 const PRESS_LATE_MS = 60
+/** How often to look whether it came. */
+const PRESS_LOOK_MS = 4
 /** How long the person may look for the files. */
 const PICK_MS = 15 * 60_000
 
@@ -290,6 +293,17 @@ export function openChannel(o: ChannelOptions): Channel {
   let closed = false
   /** Until when the files that the person is choosing may come without another question. */
   let picking = -Infinity
+  /** What the page sent after a press that this window does not know of yet: it waits for that, in order. */
+  let held: { all: [data: unknown, at: number][]; timer: number } | null = null
+  let hear: ((data: unknown, at: number) => void) | null = null
+  const release = () => {
+    if (held === null) return
+    const { all, timer } = held
+    held = null
+    clearTimeout(timer)
+    // One of them may be another such press, and hold the rest.
+    for (const [data, at] of all) hear?.(data, at)
+  }
 
   const onReady = (e: MessageEvent) => {
     if (handed || closed) return
@@ -302,8 +316,20 @@ export function openChannel(o: ChannelOptions): Channel {
     const focused = o.focused ?? (() => hasKeys(o.frame))
     const ch = new MessageChannel()
     port = ch.port1
-    port.addEventListener('message', (m) => {
-      const msg = readPage(m.data)
+    const known = () => focused() && gesture(o.activation)
+    /** Waits until this window knows of the press that the page told of `at`, or for as long as that may take; then `then`. */
+    const hold = (at: number, then?: () => void) => {
+      const all: [unknown, number][] = []
+      const look = () => {
+        if (!closed && !known() && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
+        then?.()
+        release()
+      }
+      look()
+    }
+    hear = (data, at) => {
+      if (held !== null) return void held.all.push([data, at])
+      const msg = readPage(data)
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page.
       if (msg === null) return
@@ -311,8 +337,8 @@ export function openChannel(o: ChannelOptions): Channel {
       const active = here && gesture(o.activation)
       if (msg.t === 'acted') {
         // Counted now, while the browser still says it.
-        if (active) acts.of(true)
-        else setTimeout(() => focused() && gesture(o.activation) && acts.of(true), PRESS_LATE_MS)
+        if (active) acts.pressed()
+        else hold(at, () => known() && acts.pressed())
         return
       }
       if (msg.t === 'picks') {
@@ -330,7 +356,10 @@ export function openChannel(o: ChannelOptions): Channel {
       const act = msg.t === 'msg' && here ? acts.of(active, o.clickEnds?.()) : undefined
       if (act === undefined) o.onMessage(msg, active)
       else o.onMessage(msg, active, act)
-    })
+      // The keys came with a press, and the page that had them may not have said yet that they left.
+      if (msg.t === 'here' && msg.here && !here) hold(at)
+    }
+    port.addEventListener('message', (m) => hear?.(m.data, performance.now()))
     port.start()
     // The init goes first, queued on the port before the page holds it.
     port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
@@ -348,6 +377,7 @@ export function openChannel(o: ChannelOptions): Channel {
   const close = (lingerMs = 0) => {
     if (closed) return
     closed = true
+    release()
     inbox.removeEventListener('message', onReady)
     o.frame.removeEventListener('load', onLoad)
     const last = port

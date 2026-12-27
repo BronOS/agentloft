@@ -22,6 +22,8 @@ export class Acts {
   #spent = true
   /** The last act that went to something this window does by itself. */
   #taken = 0
+  /** The last act that a page's message went with. */
+  #sent = 0
   /** When a page last sent something while the person was active there. */
   #at = -Infinity
   readonly #nav: Activation | undefined
@@ -39,12 +41,23 @@ export class Acts {
    * that comes of the message asks the browser for the act, so its word is used up here: then two acts that come faster
    * than the daemon answers are two. */
   of(active: boolean, last = false, now = performance.now()): number | undefined {
+    const n = this.#count(active, now)
+    if (n !== undefined) this.#sent = n
+    if (active && last) this.spend()
+    return n
+  }
+
+  /** The person pressed in a page, by the browser's word: what the page sends for it comes when the press ends. */
+  pressed(now = performance.now()): void {
+    this.#count(true, now)
+  }
+
+  #count(active: boolean, now: number): number | undefined {
     const late = now - this.#at > ACTIVE_MS
     if (!active) return late || this.#n === 0 ? undefined : this.#n
     if (this.#spent || late) this.#n++
     this.#spent = false
     this.#at = now
-    if (last) this.spend()
     return this.#n
   }
 
@@ -60,8 +73,9 @@ export class Acts {
   /** Something came of the last act. Not to be said before that is done: the system's own doors (a link, the desktop app) ask
    * the browser for the act as well. */
   came(): void {
-    // Used up already: what the browser says now is of another one, whose message is on its way.
-    if (this.#spent) return
+    // Used up already, or the person pressed again since: what the browser says now is of that other act, whose message is
+    // on its way (a double click's second one).
+    if (this.#spent || this.#sent !== this.#n) return
     this.#taken = this.#n
     this.spend()
   }

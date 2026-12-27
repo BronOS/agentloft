@@ -80,6 +80,28 @@ test('the panel is there in a new project, and a click opens folders and files',
   await expect(row(page, 'deep'), 'open folders are open again').toBeVisible()
 })
 
+test('a click on the next file right after one has the keys opens it, without a question', async ({ page }) => {
+  const p = await project()
+  await at(page, p)
+  await row(page, 'src').click()
+  // The keys leave one page as the click comes from another: whose word is first differs from time to time.
+  for (let i = 0; i < 6; i++) {
+    await row(page, 'a.ts').click()
+    await expect(text(page)).toContainText('// src/a.ts')
+    await page.keyboard.press('Enter')
+    await expect(text(page)).toBeFocused()
+    await row(page, 'README.md').click()
+    await expect(text(page)).toContainText('// README.md')
+    await row(page, 'b.ts').dblclick()
+    await expect(topTab(page, 'b.ts')).toBeVisible()
+    await row(page, 'run.log').click()
+    await expect(text(page)).toContainText('// run.log')
+    await expect(topTab(page, 'b.ts'), 'a double click keeps the tab').toBeVisible()
+    await expect(page.getByText('It asked without a click from you')).toHaveCount(0)
+    for (const name of ['a.ts', 'b.ts']) await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+  }
+})
+
 test('the keyboard does everything, and its keys stay in the tree', async ({ page }) => {
   const p = await project()
   const typed = join(p.folder, '..', `typed-${n}`)

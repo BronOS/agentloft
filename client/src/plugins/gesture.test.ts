@@ -13,6 +13,12 @@ function browser(uses = true) {
     end: () => void (at.isActive = false),
     /** The act a page's message belongs to. */
     message: (last = false) => acts.of(at.isActive, last, now),
+    /** The page says at once that the person pressed; its message comes when they let go. */
+    press: () => {
+      at.isActive = true
+      acts.pressed(now)
+    },
+    active: () => at.isActive,
     take: () => acts.take(at.isActive, now),
     spend: () => acts.spend(),
     came: () => acts.came(),
@@ -42,6 +48,23 @@ it('where nothing else needs the click, the next one is another at once', () => 
   // The file of the first is open now, and the second one's message still on its way.
   b.came()
   expect([b.message(true), b.message(true)]).toEqual([2, 2])
+})
+
+it('what came of one click takes nothing from the next one, pressed and not let go of yet', () => {
+  const b = browser()
+  b.press()
+  expect(b.message(true)).toBe(1)
+  b.press()
+  // The file of the first click opens now.
+  b.came()
+  expect(b.active()).toBe(true)
+  expect(b.message(true)).toBe(2)
+  b.came()
+  // One press is still one act, and what came of it ends it.
+  b.press()
+  expect([b.message(), b.message()]).toEqual([3, 3])
+  b.came()
+  expect([b.active(), b.message()]).toEqual([false, 3])
 })
 
 it('typing banks nothing: all of it is one act until something came of it', () => {

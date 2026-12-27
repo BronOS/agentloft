@@ -15,6 +15,7 @@ const INIT: Init = {
 
 /** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
 function rig(activation = false, focused = true) {
+  const keys = { here: focused }
   const word = { isActive: activation, hasBeenActive: activation }
   const sent: { message: unknown; transfer?: Transferable[] }[] = []
   const win = {
@@ -48,11 +49,11 @@ function rig(activation = false, focused = true) {
     onLeft: () => void left++,
     inbox,
     activation: { userActivation: word as UserActivation },
-    focused: () => focused,
+    focused: () => keys.here,
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
-  return { word, ch, win, sent, got, acts, arrives, ready, load, left: () => left }
+  return { word, keys, ch, win, sent, got, acts, arrives, ready, load, left: () => left }
 }
 
 /** The page's end of the port the rig handed over. */
@@ -236,7 +237,7 @@ async function page() {
     await here
     return r.got.at(-1)!.gesture
   }
-  return { word: r.word, say, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
+  return { word: r.word, keys: r.keys, acts: r.acts, say, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
 }
 
 describe('one act of the person’s, one upload', () => {
@@ -284,6 +285,42 @@ describe('one act of the person’s, one upload', () => {
     expect(await p.upload()).toBe(true)
     p.word.isActive = false
     expect(await p.upload()).toBe(false)
+    p.end()
+  })
+})
+
+describe('a click this window hears of a moment after the page', () => {
+  it('waits for the other page’s word that the keys left it, and what follows waits behind it', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.word.isActive = true
+    p.say({ t: 'here', here: true })
+    p.say({ t: 'msg', data: 'open' })
+    p.say({ t: 'dirty', dirty: true })
+    await later(15)
+    expect(p.got.map(({ m }) => m.t)).toEqual(['here'])
+    p.keys.here = true
+    await vi.waitFor(() => expect(p.got).toHaveLength(3))
+    expect(p.got.slice(1)).toEqual([{ m: { t: 'msg', data: 'open' }, gesture: true }, { m: { t: 'dirty', dirty: true }, gesture: true }])
+    expect(p.acts[1]).toBeTypeOf('number')
+    p.end()
+  })
+
+  it('waits for the browser’s word of the press too, and not for long when none comes', async () => {
+    const p = await page()
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 1 })
+    await later(15)
+    p.word.isActive = true
+    await vi.waitFor(() => expect(p.got).toEqual([{ m: { t: 'msg', data: 1 }, gesture: true }]))
+    p.word.isActive = false
+    // Any number of presses told of at once wait together, and what the page says of them is worth nothing by itself.
+    for (let i = 0; i < 20; i++) p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 2 })
+    const from = performance.now()
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(performance.now() - from).toBeLessThan(400)
+    expect(p.got[1]!.gesture).toBe(false)
     p.end()
   })
 })
