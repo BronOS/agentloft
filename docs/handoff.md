@@ -2,14 +2,17 @@
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
-## Next: the owner tries Step 3.7, files
+## Next: the owner tries the rest of Step 3.7, files
 
-Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060, report
-`docs/spikes/step-3.7-files.md`. Nothing is merged or released, and the owner has not tried it.
+Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md`.
+Nothing is merged or released. The owner tried the editor and the tree in a browser on 2026-12-26 and liked both. They
+have not tried paths in terminals, downloads, uploads, drops, or the desktop app.
 
-1. Before him: the full suites, the bench and CI on the finished branch, and every try-out step done in the running
-   build. The report's "Not verified yet" lists what only a person or Linux can check.
-2. The owner's try-out, then his findings fixed in the same step. Merge into `main` and a release only on his word.
+1. Before that: the whole Playwright suite on the finished branch (it last ran whole at `37482580`), CI, and every
+   try-out step done in the running build. The other suites and the bench passed at `7e3f8785`. The report's "Not
+   verified yet" lists what only a person or Linux can check.
+2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
+   on their word.
 3. Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag.
 4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it
    works.

@@ -50,10 +50,12 @@ to 0060, `docs/design/020-files/`): opening a file is core's, a file is a kind o
 saves and shows conflicts, `editor.js` is in the SDK; the editor and the tree of files are bundled and on from the
 start; paths in terminals open, a skill tells agents about `aloft file open`, and files download, upload and drop on a
 terminal. Dropping files onto the Files tree is not built yet: it waits for the owner's test of a real drag. The owner
-has not tried it, nothing is merged or released; its report is `docs/spikes/step-3.7-files.md`, with what is not
-verified. Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, files dropped on the tree, the desktop
-app as a Linux package, write guests, and no plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/`
-(start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3 screen follows it.
+tried the editor and the tree in a browser on 2026-12-26 and liked both; they have not tried paths in terminals,
+downloads, uploads, drops or the desktop app. Nothing is merged or released; its report is
+`docs/spikes/step-3.7-files.md`, with what is not verified. Open items are in `docs/backlog/`. Not built yet: the
+Browser's proxy, files dropped on the tree, the desktop app as a Linux package, write guests, and no plugin for people
+(Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1
+findings), and every Step 3 screen follows it.
 
 ## Layout
 

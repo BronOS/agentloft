@@ -1,10 +1,13 @@
 # Step 3.7: files, what was built and how it was checked
 
 Built from 2026-12-25 to 27 on the owner's Mac, on the branch `files`, by Claude sessions that worked through
-`docs/plans/20261225-files.md`. The owner approved the brief and the mock-up on 2026-12-25. He has not tried it yet.
+`docs/plans/20261225-files.md`. The owner approved the brief and the mock-up on 2026-12-25. On
+2026-12-26 they tried the editor and the tree in a browser and liked both. They have not tried paths in terminals,
+downloads, uploads, drops, or the desktop app.
 
-**This report is about what tests prove, and what they do not.** The full suites, the bench and CI on the finished
-branch are the plan's next step and are not in it. Nothing ran on Linux, and the desktop app was never started.
+**This report is about what tests prove, and what they do not.** Every suite but Playwright's, and the bench, passed at
+`7e3f8785`; the whole Playwright suite last ran at `37482580`. CI has not run, nothing ran on Linux, and the desktop app
+was never started.
 
 ## What was built
 
@@ -148,6 +151,10 @@ the system's app after "Show this folder", where ADR 0055 says that an agent nev
 - **The whole window went blank** when a command came up over the work in a project with nothing in its tab row. Fixed in
   `b9c5fe54`, with a test. The same code is on `main`, so the quick terminal in an empty project probably does it there
   too; that was not run.
+- **A double click did not keep its tab, or a quick click asked first**, now and then in WebKit. A run of
+  `files-tree.spec.ts` at `7e3f8785` failed once on it. The window lost count of a click when the last one's answer, or
+  the other page's word that the keys had left it, came in between. Fixed in `client/src/plugins/gesture.ts` and
+  `channel.ts`, with tests.
 
 ## Checks made for this report
 
@@ -160,8 +167,18 @@ On the Mac, 2026-12-27, after both fixes.
 | Goals 10 and 30, `files-paths`, `files-commands` (both engines), `overlays` (Chromium) | 52 passed |
 | client unit, typecheck, lint | 1158 passed; clean |
 
-Not run for this report: `cargo test`, the SDK's, desktop's and bundled plugins' own suites, the other specs, the bench.
-The tests above from those suites were only read for it; the tasks before ran them, on older commits.
+The rest ran the same night, on the same Mac, at `7e3f8785`:
+
+| What | Result |
+|---|---|
+| `cargo test`, clippy, fmt | passed |
+| The SDK's, client's and desktop's unit suites, `deno-host`, every bundled plugin's own suite | passed |
+| The bench | passed: idle 18.9 MB, echo p99 3.06 ms, ping p99 in a flood 0.09 ms, plugin host 36.1 MB |
+| The tree with 20,000 files, on a quiet Mac, Chromium | open 301 ms, filter 300 ms, no gap over 17 ms in scrolling |
+| The same in WebKit | open 484 ms, filter 335 ms, the longest gap in scrolling 34 ms |
+
+The whole Playwright suite passed at `37482580`: Chromium 505 passed, 8 skipped; WebKit 350 passed, 10 skipped. It has
+not run whole since.
 
 ## Not verified yet
 
@@ -187,10 +204,10 @@ In browsers and elsewhere:
 - [ ] An older desktop app with a newer daemon.
 - [ ] Two real computers. Goal 32 plays the other one with a proxy on this Mac.
 
-Numbers:
-- [ ] The bench. Nothing says yet that idle memory and echo latency are where they were.
-- [ ] The tree with 20,000 files, on a quiet Mac. Earlier runs, Chromium: open 290 to 503 ms, filter about 300 ms; on a
-      busy machine up to 2.4 s and 1.5 s. Its test allows more on a slow machine, so it does not prove the budget.
+On the finished branch:
+- [ ] The whole Playwright suite, which last ran at `37482580`, and CI.
+- [ ] The tree's budget with 20,000 files on a busy machine. The numbers above are a quiet Mac's; earlier runs on a busy
+      one took up to 2.4 s to open and 1.5 s to filter, and the test allows more there, so it does not prove the budget.
 
 On Linux, nothing on this branch was compiled or run:
 - [ ] The build and every suite.
