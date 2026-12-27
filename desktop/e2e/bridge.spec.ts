@@ -1,5 +1,7 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { running } from './fixture.ts'
+import { recordShell, running, shell, shellDid } from './fixture.ts'
 
 type Bridge = Record<string, (...a: unknown[]) => Promise<unknown>>
 
@@ -12,7 +14,7 @@ test("only the window's own page is answered", async () => {
       node: typeof (window as { require?: unknown }).require,
     }))
     expect(seen).toEqual({
-      verbs: ['appPage', 'chooseFolder', 'clientSettings', 'confirmWiden', 'daemons', 'forgetDaemon', 'fullScreen', 'lastPress', 'loginItem', 'onClientSettings', 'onCommand', 'onDaemons', 'onFullScreen', 'onLeaving', 'onProjectClosed', 'onShow', 'onSwitchUp', 'onWindows', 'openDaemon', 'openLink', 'openProject', 'openWindow', 'platform', 'quit', 'setClientSettings', 'setLoginItem', 'ticket', 'windows'],
+      verbs: ['appPage', 'chooseFolder', 'clientSettings', 'confirmWiden', 'daemons', 'forgetDaemon', 'fullScreen', 'lastPress', 'loginItem', 'onClientSettings', 'onCommand', 'onDaemons', 'onFullScreen', 'onLeaving', 'onProjectClosed', 'onShow', 'onSwitchUp', 'onWindows', 'openDaemon', 'openInSystem', 'openLink', 'openProject', 'openWindow', 'pathOf', 'platform', 'quit', 'reveal', 'setClientSettings', 'setLoginItem', 'ticket', 'windows'],
       firstRun: 'undefined',
       node: 'undefined',
     })
@@ -27,12 +29,43 @@ test("only the window's own page is answered", async () => {
         ['openProject', [5]],
         ['openWindow', ['p 1']],
         ['setLoginItem', ['yes']],
+        ['openInSystem', ['p1', 5]],
+        ['openInSystem', ['p1/x', 'a.txt']],
+        ['reveal', ['p1', 5]],
+        ['reveal', ['p1/x', 'a.txt']],
       ]
       const out: string[] = []
       for (const [verb, args] of tries) out.push(await b[verb]!(...args).then(() => `${verb}: answered`, () => `${verb}: refused`))
       return out
     })
     expect(bad.every((s) => s.endsWith('refused')), bad.join(', ')).toBe(true)
+    // A path out of the project: nothing outside it is opened or shown, though it is there.
+    await recordShell(r.app)
+    const folder = join(r.sb.home, 'harbor')
+    mkdirSync(folder)
+    const outside = join(r.sb.home, 'out.txt')
+    writeFileSync(outside, 'x')
+    const local = await shell(r.sb)
+    const project = (await local.call('project.add', { folder })).id
+    local.close()
+    const out = await r.page.evaluate(
+      async ([id, paths]) => {
+        const b = (window as unknown as { agentloft: Bridge }).agentloft
+        const said: string[] = []
+        for (const verb of ['openInSystem', 'reveal']) for (const path of paths) said.push(await b[verb]!(id, path).then(() => 'answered', (e: Error) => e.message))
+        return said
+      },
+      [project, ['../out.txt', outside]] as const,
+    )
+    const why = ["badParams: that is not a file's path in the project", 'refused: that file is outside the project']
+    expect(out).toEqual([...why, ...why])
+    expect(await shellDid(r.app)).toEqual([])
+    // What is no file, or is on no disk, has no path.
+    const none = await r.page.evaluate((path) => {
+      const b = (window as unknown as { agentloft: { pathOf(f: unknown): string } }).agentloft
+      return [path, 5, null, { name: 'a.txt', path }, new File(['x'], 'a.txt')].map((f) => b.pathOf(f))
+    }, outside)
+    expect(none).toEqual(['', '', '', '', ''])
     // A frame that shares the page's origin would reach the bridge as parent.agentloft: while one exists, the bridge
     // answers nothing, to it or to the page. A sandboxed frame cannot even see the bridge.
     const frames = await r.page.evaluate(async () => {

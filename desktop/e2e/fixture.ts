@@ -197,6 +197,20 @@ export async function opened(app: ElectronApplication): Promise<string[]> {
   return app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])
 }
 
+/** Keeps the system's apps and Finder shut: records what the app would have opened or shown there. */
+export async function recordShell(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as { did?: string[] }
+    g.did = []
+    shell.openPath = async (path) => (g.did!.push(`open ${path}`), '')
+    shell.showItemInFolder = (path) => void g.did!.push(`reveal ${path}`)
+  })
+}
+
+export async function shellDid(app: ElectronApplication): Promise<string[]> {
+  return app.evaluate(() => (globalThis as { did?: string[] }).did ?? [])
+}
+
 /** A sandbox, a daemon on it, and the app showing its first project window. */
 export async function running(): Promise<{
   sb: Sandbox
