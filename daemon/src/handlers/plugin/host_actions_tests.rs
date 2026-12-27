@@ -1,10 +1,14 @@
 //! Actions through the router: a person's press reaches the backend, a backend's watch follows its targets.
 
-use agentloft_protocol::{CallPayload, ErrorCode, PluginId, PluginSource, SubId};
+use agentloft_protocol::{
+    CallFrom, CallId, CallPayload, ErrorCode, FromPrincipal, GuestAccess, PluginId, PluginSource, SubId,
+};
 use serde_json::json;
 
 use crate::handlers::plugin::storage::tests::{Rig, rig, write_manifest};
+use crate::plugins::ports::HostKey;
 use crate::plugins::registry::{Install, read_manifest};
+use crate::router::{Answer, Ask};
 
 /// A project plugin `dev.t.act` with a palette action, on in both projects.
 fn with_action(r: &Rig) -> tempfile::TempDir {
@@ -75,4 +79,32 @@ async fn a_watch_follows_the_targets() {
     let seen = wait(2).await;
     assert_eq!(seen.len(), 2, "a state change is no new target list: {seen:?}");
     assert_eq!(seen[1], json!({ "snapshot": [] }), "turned off in its project");
+}
+
+/// Its list names every terminal of the project, also those a guest is never shown.
+#[tokio::test]
+async fn a_guest_s_act_watches_no_targets() {
+    let r = rig(&[]);
+    let _pkg = with_action(&r);
+    let host = r.caller(&crate::state::plugin("dev.t.act", Some(&r.p1.0)));
+    let key = HostKey { plugin: PluginId("dev.t.act".into()), project: Some(r.p1.clone()) };
+    let from = |principal| CallFrom {
+        principal,
+        client: Some(3),
+        project: Some(r.p1.clone()),
+        chain: Vec::new(),
+        guest: None,
+    };
+    r.hosts.inner.pend(key.clone(), CallId(5), from(FromPrincipal::Owner));
+    r.hosts.inner.pend(key, CallId(6), from(FromPrincipal::Guest { access: GuestAccess::Read }));
+    let watch = async |cause: u32| {
+        let ask = Ask { cause: Some(cause), timeout_ms: None };
+        match r.router.handle(&r.state, &host, "host.actions.watch", json!({ "action": "pal" }), ask).answer {
+            Answer::Now(a) => a,
+            Answer::Later { future, .. } => future.await.0,
+        }
+    };
+    watch(5).await.unwrap();
+    let no = watch(6).await.unwrap_err();
+    assert_eq!((no.code, no.reason.as_deref()), (ErrorCode::Refused, Some("guestCause")));
 }

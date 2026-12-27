@@ -199,6 +199,7 @@ An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` wi
 the view's header, and `"place": "tabMenu"` with `"targets": ["view"]` is an entry in its tab's menu. `"place":
 "palette"` is the command palette. The backend hears the click with `ctx.actions.on(id, (target, from) => …)`, and
 `ctx.actions.update(id, { pressed })` shows a toggle's state. `bundled/agentloft.files` uses all of them.
+`ctx.actions.watch` is refused in a guest's call (`refused`, reason `guestCause`): no action shows to a guest.
 
 ## Pages
 
