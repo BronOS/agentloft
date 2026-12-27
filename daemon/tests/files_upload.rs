@@ -204,6 +204,7 @@ async fn agent_tab(tag: &str) -> (Folder, Daemon, Window, u64) {
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let waiting = agents::tab_when(&d, terminal, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
+    at_its_prompt(&d, terminal).await;
     owner.call("terminal.attach", json!({"terminal": terminal, "cols": 200, "rows": 24})).await;
     (folder, d, owner, terminal)
 }

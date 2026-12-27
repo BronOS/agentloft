@@ -457,8 +457,14 @@ async fn a_relative_folder_in_the_path_supplies_no_program() {
         [json!(["qa-view", "{file}"]), json!(["/usr/bin/env", "qa-view", "{file}"])].into_iter().enumerate()
     {
         w.choose(".sh", json!({"kind": "command", "argv": argv}), "tab").await;
-        w.open("a.sh").await;
+        let opened = w.open("a.sh").await;
         assert_eq!(w.said(n + 1).await, vec!["mine"; n + 1], "{argv}");
+        // It has ended and its tab is gone: while it runs, opening its file again only brings it up.
+        let deadline = Instant::now() + WAIT;
+        while let Some(tab) = w.tab(&opened["terminal"]).await {
+            assert!(Instant::now() < deadline, "{tab}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 

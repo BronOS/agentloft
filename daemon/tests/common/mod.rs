@@ -338,6 +338,26 @@ pub async fn tcp(d: &Daemon) -> Ws<tokio::net::TcpStream> {
     tcp_as(d, &format!("localhost:{}", d.port)).await
 }
 
+/// Waits until the agent's screen in `terminal` has bracketed paste on. It says that it waits from a hook, just before its
+/// prompt: between the two it takes no text.
+pub async fn at_its_prompt(d: &Daemon, terminal: u64) {
+    let mut ws = tcp(d).await;
+    ws.hello(&d.token).await;
+    ws.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    let on = b"\x1b[?2004h";
+    let mut seen: Vec<u8> = Vec::new();
+    let shown = async {
+        while !seen.windows(on.len()).any(|w| w == on) {
+            match ws.ws.next().await {
+                Some(Ok(Message::Binary(b))) => seen.extend_from_slice(&b),
+                Some(Ok(_)) => {}
+                other => panic!("closed before the prompt: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, shown).await.expect("the prompt within 10 s");
+}
+
 /// A connection on loopback that asks for `host`, as through a proxy on this computer.
 pub async fn tcp_as(d: &Daemon, host: &str) -> Ws<tokio::net::TcpStream> {
     tcp_at(&format!("127.0.0.1:{}", d.port), host).await

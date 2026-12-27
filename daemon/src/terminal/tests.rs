@@ -549,9 +549,11 @@ fn parts_go_in_together_and_nothing_between() {
 }
 
 /// The next part waits for the program to show it read the part before (its output), then for that output to stop
-/// for `quiet`: a program that is slow to read, or redraws in bursts, gets the Enter only after it settles.
+/// for `quiet`: a program that is slow to read, or redraws in bursts, gets the Enter only after it settles. The quiet is
+/// long here, so that a burst this test draws late, on a machine with much to do, still comes before it is over.
 #[test]
 fn the_next_part_waits_for_the_program_to_read_and_settle() {
+    const AFTER: AfterOutput = AfterOutput { quiet: Duration::from_millis(800), cap: Duration::from_secs(10) };
     for bursts in [1u32, 6] {
         let (q, log, drainer) = drained();
         q.push_parts(vec![b"paste+line".to_vec(), b"\r".to_vec()], AFTER).unwrap();
