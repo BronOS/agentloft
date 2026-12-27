@@ -60,6 +60,7 @@ function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error 
   return { calls, start, said, lose, how: () => how }
 }
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })))
+const all = (n: number) => act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: `The same for the other ${n}` })))
 const title = () => screen.getByRole('dialog').querySelector('h1')!.textContent
 
 it('files with free names go up without a question', async () => {
@@ -95,6 +96,40 @@ it('one answer is for the others too, but Replace never for what cannot be repla
   await press('Skip')
   expect(way.jobs).toEqual([['a.md', true], ['b.md', true], ['c.md', true]])
   expect(w.how()!.paths).toEqual(['docs/a.md', 'docs/b.md', null, null, 'docs/c.md'])
+})
+
+it('an answer for what cannot be replaced leaves the one for the others, and each counts its own', async () => {
+  const folder = (n: number, path: string) => taken(n, path, { folder: true, replace: false })
+  const w = world({ taken: [taken(0, 'a.md'), folder(1, 'x'), folder(2, 'y'), taken(3, 'b.md'), folder(4, 'z')] })
+  await w.start(items('a.md', 'x/1', 'y/1', 'b.md', 'z/1'))
+  await all(4)
+  await press('Replace')
+  expect(title()).toBe('x is in docs/ already')
+  await all(2)
+  await press('Skip')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(way.jobs).toEqual([['a.md', true], ['b.md', true]])
+})
+
+it('two thousand taken names are one question, and the line stays short', async () => {
+  const names = Array.from({ length: 2000 }, (_, i) => `f${i}`)
+  way.send = waits as never
+  const w = world({ taken: names.map((name, i) => taken(i, name)) })
+  await w.start(items(...names))
+  await act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: 'The same for the other 1,999' })))
+  await press('Replace')
+  expect([way.jobs.length, way.jobs.at(-1)]).toEqual([2000, ['f1999', true]])
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Uploading 2,000 files to docs/')
+  expect(w.said()).toEqual(['Upload cancelled. Nothing half done is left.'])
+})
+
+it('names longer than one message to the daemon are refused in words, and the connection stays', async () => {
+  const w = world()
+  const deep = `${'d'.repeat(200)}/`.repeat(3)
+  await w.start(items(...Array.from({ length: 2000 }, (_, i) => `${deep}${i}`)))
+  expect(w.calls).toEqual([])
+  expect(w.said()).toEqual(['2,000 files did not go up: their names are too long together. Upload the folders one by one'])
 })
 
 it('the answer is for the very file, whatever its name became on the disk', async () => {
@@ -147,11 +182,11 @@ it('git’s own folder stays here, and too many files are refused before anythin
   expect(way.jobs).toEqual([['a.md', false]])
   expect(w.how()!.paths).toEqual([null, 'docs/a.md', null])
   const n = w.calls.length
-  await w.start(items(...Array.from({ length: 101 }, (_, i) => `${i}`)))
+  await w.start(items(...Array.from({ length: 2001 }, (_, i) => `${i}`)))
   await w.start(items('.git/config'))
   expect(w.calls).toHaveLength(n)
   expect(w.said().slice(1)).toEqual([
-    'Up to 100 files go up at once, and there are 101. Upload a smaller folder, or pack it into an archive first.',
+    'Up to 2,000 files go up at once, and there are 2,001. Upload a smaller folder, or pack it into an archive first.',
     'Nothing was uploaded: a .git folder is git’s alone',
   ])
 })

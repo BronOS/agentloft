@@ -39,8 +39,12 @@ export const sizeOf = (file: File) => Math.min(file.size, 0xffff_ffff)
 const FIRST_PIECE = 1 << 20
 const LEAST_PIECE = 64 << 10
 const PIECE_MS = 2000
-/** Two at once: a small file does not wait for a big one, and the terminals keep the line. */
-const AT_ONCE = 2
+/** A file up to this many bytes is a small one. Two files of any size go at once, and two more small ones: the terminals
+ * keep the line, a small file waits for no big one, and with thousands of them it is the way there and back that takes the
+ * time, not the bytes. */
+const SMALL = LEAST_PIECE
+/** A token that was asked for ahead is good for a minute: this old, another one is asked for. */
+const TOKEN_MS = 30_000
 /** How long one piece may take: past it the line is too slow for its size, or the way there is gone and nobody says so. The
  * daemon itself waits a minute. */
 const PIECE_MOST_MS = 30_000
@@ -53,6 +57,12 @@ const BUSY_MS = 60_000
 /** Said this often at most: every line drawn anew puts off what a terminal draws, and on a fast way there are hundreds of
  * pieces a second. */
 const SAY_MS = 500
+
+/** A token asked for ahead, and when. */
+interface Ahead {
+  token: Promise<string>
+  at: number
+}
 
 /** What ends the whole upload, not one file of it. */
 class Over extends Error {}
@@ -72,15 +82,30 @@ export async function sendAll(client: LiveClient, upload: number, jobs: readonly
     say()
   }
   const speed = { piece: FIRST_PIECE }
-  const queue = [...jobs]
+  const big = jobs.filter(({ file }) => file.size > SMALL).toReversed()
+  const small = jobs.filter(({ file }) => file.size <= SMALL).toReversed()
   // One that fails for all of them stops the other too.
   const stop = new AbortController()
   const any = AbortSignal.any([signal, stop.signal])
-  const work = async () => {
-    for (let job = queue.shift(); job && !any.aborted; job = queue.shift()) {
-      const { index, file, replace } = job
+  const asked = ({ index, replace }: Job): Ahead => {
+    const token = client.call('files.uploadFile', { upload, file: index, replace }).then((got) => got.token)
+    // Heard when its turn comes, if it does.
+    token.catch(() => {})
+    return { token, at: performance.now() }
+  }
+  const work = async (next: () => Job | undefined) => {
+    let after: { job: Job; ahead: Ahead } | undefined
+    for (;;) {
+      const ahead: Ahead | undefined = after?.ahead
+      const job: Job | undefined = after?.job ?? next()
+      after = undefined
+      if (!job || any.aborted) return
+      const { index, file } = job
       try {
-        const { token } = await client.call('files.uploadFile', { upload, file: index, replace })
+        const token = await (ahead && performance.now() - ahead.at < TOKEN_MS ? ahead : asked(job)).token
+        // The next one's is on its way meanwhile, so each small file is one way there and back, not two.
+        const follows: Job | undefined = file.size <= SMALL ? next() : undefined
+        if (follows) after = { job: follows, ahead: asked(follows) }
         ended.set(index, { path: await sendOne(token, file, speed, any, (n) => tell(index, n)) })
       } catch (e) {
         if (any.aborted) return
@@ -93,7 +118,9 @@ export async function sendAll(client: LiveClient, upload: number, jobs: readonly
       }
     }
   }
-  await Promise.all(Array.from({ length: AT_ONCE }, work))
+  const either = () => big.pop() ?? small.pop()
+  const works = [either, either, () => small.pop(), () => small.pop()]
+  await Promise.all(works.map(work))
   say()
   return { sent: ended, over }
 }

@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use agentloft_protocol::{
-    ErrorCode, PlacedFile, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX, UPLOAD_PIECE_MAX,
-    UploadBegun, UploadFile, UploadPiece, WireError, is_invisible,
+    DROP_FILES_MAX, ErrorCode, PlacedFile, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX,
+    UPLOAD_PIECE_MAX, UploadBegun, UploadFile, UploadPiece, WireError, is_invisible,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -312,8 +312,9 @@ impl Uploads {
         if files.is_empty() {
             return Err(WireError::new(ErrorCode::BadParams, "no files"));
         }
-        if files.len() > UPLOAD_FILES_MAX as usize {
-            let why = format!("at most {UPLOAD_FILES_MAX} files go up at once, and these are {}", files.len());
+        let most = if into.is_drop() { DROP_FILES_MAX } else { UPLOAD_FILES_MAX };
+        if files.len() > most as usize {
+            let why = format!("at most {most} files go up at once, and these are {}", files.len());
             return Err(WireError::new(ErrorCode::Refused, why).because(Refusal::TooBig.reason()));
         }
         let root = files::root(&*inner.fence, &into.root)?;
@@ -884,6 +885,7 @@ fn new_name(temp: &Temp, to: BorrowedFd, leaf: &OsStr) -> Result<OsString, Why> 
 /// replaced.
 fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
     let mut all: Vec<TakenName> = Vec::new();
+    let mut told: HashMap<String, usize> = HashMap::new();
     for (file, item) in (0u32..).zip(items).filter(|(_, i)| !i.names.is_empty()) {
         let mut at = Opened { fd: dir.fd.try_clone()?, real: dir.real.clone() };
         let last = item.names.len() - 1;
@@ -899,9 +901,12 @@ fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
                 item.seen = Some(Seen::of(&st));
             }
             let path = item.names[..=n].join("/");
-            match all.iter_mut().find(|told| told.path == path) {
-                Some(told) => told.files.push(file),
-                None => all.push(TakenName { files: vec![file], path, folder: n < last, replace }),
+            match told.get(&path) {
+                Some(at) => all[*at].files.push(file),
+                None => {
+                    told.insert(path.clone(), all.len());
+                    all.push(TakenName { files: vec![file], path, folder: n < last, replace });
+                }
             }
             break;
         }

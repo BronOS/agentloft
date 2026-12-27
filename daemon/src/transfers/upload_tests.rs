@@ -297,10 +297,49 @@ async fn hostile_names_are_refused_or_cleaned() {
     let id = begun["upload"].as_u64().unwrap() as u32;
     assert!(r.piece_token(&me, id, 1, false).await.is_err());
     assert!(r.piece_token(&me, id, 2, false).await.is_err());
-    let many = vec![("x", 1); 101];
+    let many = vec![("x", 1); 2001];
     assert_eq!(r.begin(&me, "", &many).await.unwrap_err().reason.as_deref(), Some("tooBig"));
     let big = r.begin(&me, "", &[("x", (2 << 30) + 1)]).await.unwrap();
     assert_eq!(big["refused"][0]["why"], "a file uploads up to 2 GB");
+}
+
+#[tokio::test]
+async fn an_upload_of_two_thousand_files_begins_asks_and_is_cancelled_in_the_middle() {
+    let r = rig();
+    let me = r.owner();
+    let up = &r.s.transfers.uploads;
+    let names: Vec<String> = (0..2000).map(|n| format!("big/{}/{}{n}", n % 50, "n".repeat(200))).collect();
+    let files: Vec<(&str, usize)> = names.iter().map(|n| (n.as_str(), 2)).collect();
+    let end = async |id: u32| r.call(&me, "files.endUpload", json!({"upload": id})).await.unwrap()["files"].clone();
+    // A token for each at once, more than any window asks for.
+    let u = r.under(&me, "", &files, false).await;
+    assert_eq!((&u.taken, u.held.len()), (&json!([]), 2000));
+    for held in &u.held[..30] {
+        path(up.piece(held, 0, b"ab"));
+    }
+    up.piece(&u.held[30], 0, b"a").unwrap();
+    assert_eq!(end(u.id).await.as_array().unwrap().len(), 30);
+    r.settled().await;
+    assert_eq!(r.all().values().filter(|text| *text == "ab").count(), 30);
+    assert!(up.piece(&u.held[31], 0, b"ab").is_err());
+
+    // Each name is taken now, and is told once.
+    for name in &names {
+        std::fs::create_dir_all(r.project().join(name).parent().unwrap()).unwrap();
+        std::fs::write(r.project().join(name), "ab").unwrap();
+    }
+    let u = r.under(&me, "", &files, true).await;
+    let taken = u.taken.as_array().unwrap();
+    assert!(taken.len() == 2000 && taken.iter().enumerate().all(|(n, t)| t["files"] == json!([n])), "{}", taken.len());
+    for held in &u.held[1970..] {
+        path(up.piece(held, 0, b"cd"));
+    }
+    up.piece(&u.held[0], 0, b"c").unwrap();
+    assert_eq!(end(u.id).await.as_array().unwrap().len(), 30);
+    r.settled().await;
+    let all = r.all();
+    let with = |text: &str| all.values().filter(|t| *t == text).count();
+    assert_eq!((with("cd"), with("ab")), (30, 1970));
 }
 
 const NAMES: [&str; 4] = ["a", "b", "c", "d"];

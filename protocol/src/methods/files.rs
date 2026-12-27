@@ -697,8 +697,10 @@ impl Method for FilesCancelDownload {
 
 /// The most bytes one `PUT /u/<token>` of an upload carries.
 pub const UPLOAD_PIECE_MAX: u32 = 4 << 20;
-/// The most files of one upload.
-pub const UPLOAD_FILES_MAX: u32 = 100;
+/// The most files of one upload into a project.
+pub const UPLOAD_FILES_MAX: u32 = 2000;
+/// The most files dropped on a terminal at once: each is a path that is typed there.
+pub const DROP_FILES_MAX: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UploadFile {
@@ -757,7 +759,7 @@ pub struct FilesUpload;
 impl Method for FilesUpload {
     const NAME: &'static str = "files.upload";
     const DOC: &'static str = "Begin an upload into a folder of a project: looks at the names and the room on the disk, and \
-                               writes nothing. Up to 100 files, 2 GB each; 1 GB of the disk stays free.";
+                               writes nothing. Up to 2,000 files, 2 GB each; 1 GB of the disk stays free.";
     const CAPABILITY: Capability = Capability::FileUse;
     type Params = FilesUploadParams;
     type Result = UploadBegun;

@@ -59,7 +59,7 @@ From a browser, or from the desktop app connected to another computer, the Files
 
 - **Download**: right click a file or a folder. A folder comes as one `.zip`, without its `.git` folder and without
   links. At most 2 GB and 20,000 files.
-- **Upload**: "Upload files…" or "Upload a folder…" puts them into a folder of the project. At most 100 at once, 2 GB
+- **Upload**: "Upload files…" or "Upload a folder…" puts them into a folder of the project. At most 2,000 at once, 2 GB
   each. If a name is taken, you choose to keep both, replace or skip.
 - **Drop on a terminal**: the files are copied to a temporary folder on the daemon's computer, kept for seven days, and
   their paths are typed for you, without Enter.

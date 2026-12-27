@@ -37,7 +37,14 @@ export type Uploaded = { paths: (string | null)[]; cancelled?: true; error?: { c
 
 export const LOST = 'the connection to agentloft ended'
 
-const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
+/** The most the names of one upload may be on the socket, in bytes: the daemon takes no longer message. */
+const NAMES_MAX = 1 << 20
+const NAMES_LONG = 'their names are too long together. Upload the folders one by one'
+
+const number = (n: number) => n.toLocaleString('en-US')
+const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${number(n)} ${one}s`)
+/** Why more files than `most` do not go. */
+export const tooMany = (most: number, there: string) => `Up to ${number(most)} files go up at once, and there are ${there}`
 /** "a.md is in docs/", "3 files are in docs/": the files at `there`, by the names they have now. */
 const areIn = (there: readonly string[], to: string, files = 'file') =>
   `${there.length === 1 ? plainName(parts(there[0]!).name) : count(there.length, files)} ${there.length === 1 ? 'is' : 'are'} in ${to}`
@@ -64,7 +71,7 @@ export async function upload(session: Session, up: Upload, told: Told): Promise<
   if (up.files.length === 0) return { paths: [] }
   if (all.length === 0) return failed({ code: 'refused', reason: 'denied', message: 'Nothing was uploaded: a .git folder is git’s alone' })
   if (all.length > UPLOAD_FILES_MAX)
-    return failed({ code: 'limited', reason: 'tooBig', message: `Up to ${UPLOAD_FILES_MAX} files go up at once, and there are ${all.length}. Upload a smaller folder, or pack it into an archive first.` })
+    return failed({ code: 'limited', reason: 'tooBig', message: `${tooMany(UPLOAD_FILES_MAX, number(all.length))}. Upload a smaller folder, or pack it into an archive first.` })
   const what = all.length === 1 ? plainName(parts(all[0]!.path).name) : count(all.length, 'file')
 
   const stop = new AbortController()
@@ -78,10 +85,12 @@ export async function upload(session: Session, up: Upload, told: Told): Promise<
   const paths: (string | null)[] = [...nowhere]
   try {
     const { project, folder, view } = up
+    const files = all.map(({ path, file }) => ({ path, size: sizeOf(file) }))
+    if (new TextEncoder().encode(JSON.stringify(files)).length > NAMES_MAX) throw new Error(NAMES_LONG)
     begun = await client.call('files.upload', {
       project,
       folder,
-      files: all.map(({ path, file }) => ({ path, size: sizeOf(file) })),
+      files,
       ...(view === undefined ? {} : { view }),
     })
     const wrong = new Map(begun.refused.map((r) => [r.file, r.why]))
@@ -130,7 +139,7 @@ export async function upload(session: Session, up: Upload, told: Told): Promise<
     const [first] = wrong
     if (first) {
       const name = plainName(parts(all[first[0]]!.path).name)
-      toast(`${wrong.size === 1 ? `${name} was not uploaded` : `${wrong.size} files were not uploaded, ${name} the first`}: ${first[1]}.${others && ` ${others}`}`, { error: true })
+      toast(`${wrong.size === 1 ? `${name} was not uploaded` : `${number(wrong.size)} files were not uploaded, ${name} the first`}: ${first[1]}.${others && ` ${others}`}`, { error: true })
       if (there.length === 0) return { paths, error: { code: 'failed', message: first[1] } }
     } else if (there.length > 0) toast(areIn(there, to))
     else if (skipped > 0) toast('Nothing was uploaded: you skipped them all')
@@ -170,20 +179,26 @@ export function travel(session: Session, client: LiveClient, text: string, cance
   }
 }
 
+const kind = (name: TakenName) => (name.replace ? 'can' : 'cannot')
+
 /** Asks about each taken name in turn, or about all at once; then what becomes of the files with such a name, by their
  * places in the list. Null: the person wants none of it. */
 async function choices(taken: readonly TakenName[], to: string, signal: AbortSignal): Promise<Map<number, Choice> | null> {
   const said = new Map<number, Choice>()
-  let rest: Choice | null = null
+  /** What was said for the others too: for the names that can be replaced, and for those that cannot. Replace is an answer for
+   * the first alone, and what is said of the second after it leaves it as it is. */
+  const rest: { can: Choice | null; cannot: Choice | null } = { can: null, cannot: null }
   for (const [n, name] of taken.entries()) {
-    let choice: Choice | null = rest
-    // Replace was said of the files that can be replaced: another is asked about by itself.
-    if (choice === null || (choice === 'replace' && !name.replace)) {
-      const more = taken.length - n - 1
+    let choice: Choice | null = rest[kind(name)]
+    if (choice === null) {
+      const more = taken.slice(n + 1).filter((other) => rest[kind(other)] === null).length
       const answer = await asking<{ choice: Choice; all: boolean } | null>((say) => <Taken name={name} to={to} more={more} signal={signal} onAnswer={say} />)
       if (!answer) return null
       choice = answer.choice
-      if (answer.all) rest = choice
+      if (answer.all) {
+        rest.can ??= choice
+        if (choice !== 'replace') rest.cannot ??= choice
+      }
     }
     for (const file of name.files) said.set(file, choice)
   }

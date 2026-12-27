@@ -200,7 +200,7 @@ export interface View {
    */
   readonly canUpload: boolean
   /**
-   * Uploads files the person chose in your page into the project, up to 100 at once and 2 GB each: from an
+   * Uploads files the person chose in your page into the project, up to 2,000 at once and 2 GB each: from an
    * `<input type="file">` (with `webkitdirectory` for a folder; keep the folders' names, they are taken from the files), or
    * with their paths. Your plugin needs the right to write in the project (`files` with `$project`). One upload goes with
    * one act of the person's: the click on the input counts until the files come. Without it agentloft asks them first.

@@ -253,8 +253,9 @@ section 5, so there is one way for file bytes.
   desktop app both kinds of session refuse every download today; each gets one exception, for such an address after a
   recent click, to the system's save dialog, with v1's limits on size, rate and names for a daemon elsewhere.
 - **Upload** goes in pieces to a temporary file beside its target and is put in place at the end, never over a file
-  unless the person said Replace. 2 GB a file, 100 files at once, 1 GB of disk kept free. What was left by a crash is
-  removed at the next start. A cancel leaves nothing. Names are checked; `.git` is refused.
+  unless the person said Replace. 2 GB a file, 2,000 files at once, 1 GB of disk kept free; 100 files dropped on a
+  terminal, where each is a path that is typed. What was left by a crash is removed at the next start. A cancel leaves
+  nothing. Names are checked; `.git` is refused.
 - The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
   tells the page how far it is. It needs the plugin's right to write in the project.
 - **When:** elsewhere, and in any web browser. In the desktop app on the daemon's own computer a drop is a copy, and

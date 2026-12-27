@@ -3,9 +3,10 @@
 
 export const PROTOCOL_VERSION = 4;
 
-/** The most bytes of one piece of an upload, and the most files of one. */
+/** The most bytes of one piece of an upload, the most files of one, and the most dropped on a terminal. */
 export const UPLOAD_PIECE_MAX = 4194304;
-export const UPLOAD_FILES_MAX = 100;
+export const UPLOAD_FILES_MAX = 2000;
+export const DROP_FILES_MAX = 100;
 
 /** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */
 export const CLOSE_ACCESS_REMOVED = 4403;
@@ -3409,7 +3410,7 @@ export type Methods = {
   "terminal.viewport": { params: TerminalViewportParams; result: Empty };
   /** A person's keys: written to the terminal; this connection takes the size. Requires `terminal.write`. */
   "terminal.input": { params: TerminalInputParams; result: Empty };
-  /** Begin an upload of files dropped on a terminal, to a private folder of the daemon's own that is kept for seven days, once all of them are up. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
+  /** Begin an upload of files dropped on a terminal, 100 at most, to a private folder of the daemon's own that is kept for seven days, once all of them are up. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
   "terminal.drop": { params: TerminalDropParams; result: UploadBegun };
   /** Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. Requires `terminal.manage`. */
   "terminal.typeDrop": { params: TerminalTypeDropParams; result: TerminalTypeDropResult };
@@ -3503,7 +3504,7 @@ export type Methods = {
   "files.download": { params: FilesDownloadParams; result: FilesDownloadResult };
   /** End a download this connection asked for. One that has ended already is no error. Requires `file.use`. */
   "files.cancelDownload": { params: FilesCancelDownloadParams; result: Empty };
-  /** Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 100 files, 2 GB each; 1 GB of the disk stays free. Requires `file.use`. */
+  /** Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 2,000 files, 2 GB each; 1 GB of the disk stays free. Requires `file.use`. */
   "files.upload": { params: FilesUploadParams; result: UploadBegun };
   /** A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. Requires `file.use`. */
   "files.uploadFile": { params: FilesUploadFileParams; result: FilesUploadFileResult };

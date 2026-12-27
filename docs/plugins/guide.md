@@ -147,7 +147,7 @@ await ctx.transfers.offer('src')
   without `.git` and links. The click counts as for `open`. In the desktop app on the daemon's own computer, where the file
   already is, the window shows where it is instead: so offer a download where `view.reveal` is `undefined`, and `reveal`
   where it is not. You are told that the window was asked; the window itself says how the download goes.
-- **`view.upload(files, { folder })`**, in your page, uploads files the person chose there into the project: 100 at most,
+- **`view.upload(files, { folder })`**, in your page, uploads files the person chose there into the project: 2,000 at most,
   2 GB each. Your manifest needs `files` with `$project` and `write`. Offer it only where `view.canUpload` is true: in the
   desktop app on the daemon's own computer the files are there already. agentloft asks about names that are taken, shows
   how far it is with a way to cancel, and says how it ended; you get where each file is, `null` for one that is nowhere.

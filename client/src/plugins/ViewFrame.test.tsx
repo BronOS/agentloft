@@ -354,7 +354,7 @@ describe('a view frame', () => {
     expect(said, 'a page by itself does not fill the window with words').toEqual([])
     person.isActive = true
     await ask(2, many)
-    expect(said).toEqual(['Up to 100 files go up at once, and there are more than 20000. Upload a smaller folder, or pack it into an archive first.'])
+    expect(said).toEqual(['Up to 2,000 files go up at once, and there are more than 20,000. Upload a smaller folder, or pack it into an archive first.'])
     person.isActive = false
     for (let id = 3; id < 3 + MAX_UPLOADS; id++) post(id)
     await act(async () => void (await vi.waitFor(() => expect(onUpload).toHaveBeenCalledTimes(MAX_UPLOADS))))

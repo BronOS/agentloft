@@ -145,9 +145,14 @@ pub fn typescript() -> String {
          // Do not edit: change protocol/src and regenerate.\n\n",
     );
     writeln!(out, "export const PROTOCOL_VERSION = {};\n", crate::PROTOCOL_VERSION).unwrap();
-    writeln!(out, "/** The most bytes of one piece of an upload, and the most files of one. */").unwrap();
+    writeln!(
+        out,
+        "/** The most bytes of one piece of an upload, the most files of one, and the most dropped on a terminal. */"
+    )
+    .unwrap();
     writeln!(out, "export const UPLOAD_PIECE_MAX = {};", crate::UPLOAD_PIECE_MAX).unwrap();
-    writeln!(out, "export const UPLOAD_FILES_MAX = {};\n", crate::UPLOAD_FILES_MAX).unwrap();
+    writeln!(out, "export const UPLOAD_FILES_MAX = {};", crate::UPLOAD_FILES_MAX).unwrap();
+    writeln!(out, "export const DROP_FILES_MAX = {};\n", crate::DROP_FILES_MAX).unwrap();
     writeln!(
         out,
         "/** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */"
@@ -355,6 +360,7 @@ mod tests {
                 "PROTOCOL_VERSION",
                 "UPLOAD_PIECE_MAX",
                 "UPLOAD_FILES_MAX",
+                "DROP_FILES_MAX",
                 "MAX_PLUGIN_MESSAGE",
                 "CLOSE_ACCESS_REMOVED",
                 "CLOSE_DAEMON_EXITING",

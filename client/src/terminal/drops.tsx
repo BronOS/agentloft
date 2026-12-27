@@ -4,7 +4,7 @@
 // person presses "Paste the path". Never an Enter.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import { UPLOAD_FILES_MAX } from '@agentloft/sdk/protocol.gen.ts'
+import { DROP_FILES_MAX } from '@agentloft/sdk/protocol.gen.ts'
 import { plainName, why } from '../context.ts'
 import { sendAll, sizeOf } from '../files/send.ts'
 import { endUpload, LOST, travel } from '../files/uploads.tsx'
@@ -34,9 +34,10 @@ const notTyped = (words: string, there: readonly string[]) =>
 export async function dropOn(session: Session, on: On, { files, folders }: Dropped): Promise<void> {
   // An older app has no such thing, and what is dragged out of a browser's page is no file on the disk: those go up too.
   const paths = files.map((f) => bridge?.pathOf?.(f) ?? '')
+  // Each is a path that is typed there, wherever the file comes from.
+  if (files.length > DROP_FILES_MAX) return failed(`Up to ${DROP_FILES_MAX} files are dropped on a terminal at once, and there are ${files.length.toLocaleString('en-US')}`)
   if (paths.every((p) => p !== '')) return on.paste(typed(paths))
   if (folders.size > 0) return failed('A folder cannot be dropped on a terminal here: its files are on another computer. Upload it into the project, or drop its files.')
-  if (files.length > UPLOAD_FILES_MAX) return failed(`Up to ${UPLOAD_FILES_MAX} files go up at once, and there are ${files.length}`)
   const client = session.client
   if (!client) return failed('agentloft is not connected')
   const what = files.length === 1 ? plainName(files[0]!.name) : `${files.length} files`

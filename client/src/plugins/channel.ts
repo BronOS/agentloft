@@ -190,7 +190,7 @@ export function readPage(x: unknown): FromPage | null {
       const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
       if (typeof folder !== 'string' || folder.length > MAX_PATH || !Array.isArray(files)) return bad
       if (files.length > MAX_FILES) {
-        const message = `Up to ${UPLOAD_FILES_MAX} files go up at once, and there are more than ${MAX_FILES}. Upload a smaller folder, or pack it into an archive first.`
+        const message = `Up to ${UPLOAD_FILES_MAX.toLocaleString('en-US')} files go up at once, and there are more than ${MAX_FILES.toLocaleString('en-US')}. Upload a smaller folder, or pack it into an archive first.`
         return { t: 'refused', id, error: { code: 'limited', reason: 'tooBig', message }, upload: true }
       }
       const checked: UploadAsk['files'] = []

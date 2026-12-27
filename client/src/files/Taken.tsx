@@ -67,7 +67,7 @@ export function Taken({
       {more > 0 ? (
         <label className="taken-all">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          <span>{`The same for the other ${more === 1 ? 'one' : more}`}</span>
+          <span>{`The same for the other ${more === 1 ? 'one' : more.toLocaleString('en-US')}`}</span>
         </label>
       ) : null}
     </Dialog>

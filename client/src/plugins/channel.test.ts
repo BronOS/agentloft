@@ -212,7 +212,7 @@ describe('what a page sends', () => {
     const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
     for (const files of [null, 'a', [null], [{ path: 'a' }], [{ path: 1, file }], [{ path: 'x'.repeat(4097), file }], [{ path: 'a', file: { name: 'a', size: 1 } }]]) expect(readPage({ ...ask, files })).toEqual(bad)
     expect(readPage({ ...ask, folder: null })).toEqual(bad)
-    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toMatchObject({ t: 'refused', id: 3, upload: true, error: { code: 'limited', reason: 'tooBig', message: expect.stringMatching(/^Up to 100 files go up at once/) } })
+    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toMatchObject({ t: 'refused', id: 3, upload: true, error: { code: 'limited', reason: 'tooBig', message: expect.stringMatching(/^Up to 2,000 files go up at once/) } })
     expect(readPage({ ...ask, id: 'x' })).toBeNull()
     expect([readPage({ t: 'acted' }), readPage({ t: 'picks' })]).toEqual([{ t: 'acted' }, { t: 'picks' }])
   })

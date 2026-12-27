@@ -106,6 +106,41 @@ it('a piece that takes too long is given up, and goes again smaller', async () =
   expect(d.seen.slice(0, 3)).toEqual([`T0@0+${MB}`, `T0@0+${MB / 2}`, `T0@0+${MB / 4}`])
 })
 
+it('small files wait for no big one, and their tokens come ahead', async () => {
+  const d = daemon()
+  const big = 'x'.repeat(2 * MB)
+  const { sent } = await d.go([big, big, big, ...Array.from({ length: 40 }, () => 'y')])
+  expect(sent.size).toBe(43)
+  // The third big one is the last that begins to wait, and the small ones are done or well on their way by then.
+  const third = d.seen.findIndex((s) => s.startsWith('T2@'))
+  expect(d.seen.slice(0, third).filter((s) => s.endsWith('+1')).length).toBeGreaterThan(2)
+  expect(new Set(d.calls.map((c) => JSON.stringify(c))).size, 'one token for each').toBe(43)
+  expect(d.calls).toHaveLength(43)
+})
+
+it('a file whose token is refused is the only one that fails, and the next goes on', async () => {
+  const d = daemon()
+  const ask = d.client.call as unknown as (m: string, p: { file: number }) => Promise<unknown>
+  d.client.call = (async (m: string, p: { file: number }) => {
+    if (p.file % 3 === 1) throw new ProtocolError('failed', 'not this one')
+    return ask(m, p)
+  }) as never
+  const { sent, over } = await d.go(Array.from({ length: 12 }, () => 'y'))
+  expect(over).toBeNull()
+  expect([...sent].filter(([, s]) => 'why' in s).map(([n]) => n).toSorted((a, b) => a - b)).toEqual([1, 4, 7, 10])
+})
+
+it('a token that waited too long is asked for again', async () => {
+  const at = vi.spyOn(performance, 'now')
+  let now = 0
+  at.mockImplementation(() => (now += 20_000))
+  const d = daemon()
+  const { sent } = await d.go(['a', 'b', 'c', 'd', 'e', 'f'])
+  expect([...sent.values()].every((s) => 'path' in s)).toBe(true)
+  expect(d.calls.length).toBeGreaterThan(6)
+  at.mockRestore()
+})
+
 it('what ends the upload ends all of it; what is wrong with one file is that file’s alone', async () => {
   const full = { status: 507, body: { error: { code: 'failed', message: 'the disk is nearly full', reason: 'noSpace' } } }
   const d = daemon({ 2: () => full })

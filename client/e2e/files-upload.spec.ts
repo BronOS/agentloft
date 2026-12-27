@@ -33,6 +33,11 @@ test.beforeAll(async () => {
   writeFileSync(join(mine, 'site/index.html'), '<h1>')
   writeFileSync(join(mine, 'site/css/a.css'), 'a{}')
   writeFileSync(join(mine, 'site/.git/config'), 'SECRET')
+  for (let i = 0; i < 2000; i++) {
+    const dir = join(mine, `photos/${Math.floor(i / 100)}`)
+    if (i % 100 === 0) mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${i}.txt`), `photo ${i}`)
+  }
   daemon = await startDaemon({ plugins: { bundledRoots: BUNDLED_ROOTS } })
   ctrlKeysEverywhere(daemon)
 })
@@ -181,6 +186,34 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(all(p.folder)).toEqual(before)
   })
 }
+
+test('two thousand files go up; one answer is for all the taken names, and Cancel in the middle keeps what is whole', async ({ page }) => {
+  test.setTimeout(240_000)
+  const p = await at(page)
+  const files = () => all(join(p.folder, 'photos')).filter((f) => f.endsWith('.txt'))
+  await pick(page, 'photos', /^Upload a folder…/)
+  await expect(page.locator('.moveline')).toContainText(`Uploading 2,000 files to up${n}`)
+  await expect(said(page)).toHaveText(`2,000 files are in up${n}`, { timeout: 120_000 })
+  expect(files()).toHaveLength(2000)
+  expect(readFileSync(join(p.folder, 'photos/19/1999.txt'), 'utf8')).toBe('photo 1999')
+
+  for (const f of files()) writeFileSync(join(p.folder, 'photos', f), 'theirs')
+  // The new folder is the chosen one now: beside it, not into it.
+  await pick(page, 'photos', /^Upload a folder…/, 'README.md')
+  const taken = page.getByRole('dialog', { name: /^\d+\.txt is in photos\/\d+\/ already$/ })
+  await taken.getByRole('checkbox', { name: 'The same for the other 1,999' }).check()
+  await taken.getByRole('button', { name: 'Replace' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: `Cancel: Uploading 2,000 files to up${n}` }).click()
+  await expect(said(page)).toHaveText(/^Upload cancelled\. ([\d,]+ files are|\d+\.txt is) in up\d+ already\.$/, { timeout: 30_000 })
+  // Each is the old one or the new one, whole; and nothing else is there.
+  const texts = files().map((f) => readFileSync(join(p.folder, 'photos', f), 'utf8'))
+  const mineNow = texts.filter((t) => /^photo \d+$/.test(t)).length
+  expect(texts.filter((t) => t === 'theirs').length + mineNow).toBe(2000)
+  expect(mineNow).toBeGreaterThan(0)
+  expect(mineNow).toBeLessThan(2000)
+  await expect.poll(() => all(p.folder).filter((f) => f.includes('.al-'))).toEqual([])
+})
 
 test('a piece that is lost goes again; a window closed in the middle leaves nothing', async ({ page }) => {
   test.setTimeout(60_000)

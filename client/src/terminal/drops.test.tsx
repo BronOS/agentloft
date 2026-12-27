@@ -73,6 +73,18 @@ it('here the paths are pasted at once, folders too, and nothing goes up', async 
   expect(w.calls).toEqual([])
 })
 
+it('more than a hundred at once are refused, here and elsewhere: each is a path that is typed', async () => {
+  const names = Array.from({ length: 101 }, (_, i) => `f${i}`)
+  for (const bridge of [{ pathOf: (f: File) => `/tmp/${f.name}` }, {}]) {
+    app.bridge = bridge
+    const w = world()
+    await w.drop(dropped(...names))
+    expect([w.pasted, w.calls]).toEqual([[], []])
+    expect(w.said()).toEqual(['Up to 100 files are dropped on a terminal at once, and there are 101'])
+    cleanup()
+  }
+})
+
 it.each([['an older app', {}], ['a picture dragged out of a page, which is on no disk', { pathOf: () => '' }]])('%s: the file goes up as from anywhere', async (_, bridge) => {
   app.bridge = bridge
   const w = world()
