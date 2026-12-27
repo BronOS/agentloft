@@ -11,8 +11,8 @@ Safari. Not tried by them: clicking paths in terminals, and a drop on the real a
 
 1. Before that: CI on Linux (it needs a push of the branch, which is the owner's word). Every suite passed on the Mac at
    `0c0a29da`, but for three desktop tests that need an unlocked screen. The report's "Not verified yet" lists what only
-   a person or Linux can check. One question is the owner's: whether the tree starts narrower, so that an agent's page
-   has room beside the terminal.
+   a person or Linux can check. The owner decided that the tree starts 260 px wide (done), so that an agent's page has
+   room beside the terminal.
 2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
    on their word.
 3. Dropping files onto the Files tree is built, and the owner's real drag from Finder works, in Safari and in the app. The
