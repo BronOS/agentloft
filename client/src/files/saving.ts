@@ -21,7 +21,7 @@ export type Saving =
   | { kind: 'failed'; why: string }
 
 /** The most bytes a text may have to be saved (the daemon's own cap, asked before a text is sent). */
-export const SAVE_MAX = 5 * 1024 * 1024
+const SAVE_MAX = 5 * 1024 * 1024
 /** How long the daemon may take with one text. */
 const DEADLINE = 60_000
 

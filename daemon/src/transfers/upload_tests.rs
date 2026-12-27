@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
+use agentloft_protocol::is_invisible;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 

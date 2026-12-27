@@ -64,7 +64,7 @@ export function goToRoom(w: Pick<Win, 'project'>, room: number): void {
 }
 
 /** Shows an open file of the tab row as a person's pick, with the keys in it. */
-export function goToFile(w: Pick<Win, 'project' | 'guest'>, file: number): void {
+function goToFile(w: Pick<Win, 'project' | 'guest'>, file: number): void {
   if (!w.project) return
   navigate(w.guest ? { page: 'guest', file } : { page: 'main', project: w.project.id, file })
   focusFile(file)

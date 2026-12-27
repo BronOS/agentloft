@@ -16,15 +16,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentloft_protocol::{
-    DownloadData, DownloadProgress, DownloadState, ErrorCode, ProjectId, WireError, is_invisible,
-};
+use agentloft_protocol::{DownloadData, DownloadProgress, DownloadState, ErrorCode, ProjectId, WireError};
 use axum::body::{Body, Bytes};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::tokens::{TTL, Tokens};
+use super::unseen;
+use super::upload::numbered;
 use super::zip::{Meta, Zip};
 use crate::auth::front_door::Place;
 use crate::files::allowed::Spot;
@@ -32,6 +32,7 @@ use crate::files::{self, Mark};
 use crate::outbox::Outbox;
 use crate::plugins::fence::{Refusal, RelPath, Root, fold};
 use crate::plugins::files::{Kind, Stop, fstat, kind_of, lstat_at, own_temp, read_names};
+use crate::plugins::ignored::is_git;
 use crate::plugins::ports::Fence;
 use crate::router::ConnectionId;
 
@@ -577,7 +578,7 @@ fn walk(
         }
         visit(At::Folder(&name, meta(&st, 0o700)))?;
         let mut deeper = Vec::new();
-        for (leaf, said) in said_all(inside.names.into_iter().map(|(leaf, _)| leaf)) {
+        for (leaf, said) in said_all(inside.names) {
             let known = leaf.to_str().is_some_and(own_temp);
             if is_git(&leaf) || known {
                 continue;
@@ -615,11 +616,6 @@ fn walk(
     Ok(())
 }
 
-/// As a case-insensitive disk has it.
-fn is_git(name: &OsStr) -> bool {
-    fold(name) == ".git"
-}
-
 /// The bytes in the folder `path`, or why it is not downloaded.
 pub fn measure(root: &Root, path: &str, stop: &Stop) -> Result<u64, WireError> {
     let mut size = 0;
@@ -643,7 +639,7 @@ pub fn measure(root: &Root, path: &str, stop: &Stop) -> Result<u64, WireError> {
 /// takes for a path (`C:`) or for another name (Windows drops a dot or a space at the end), and nothing that is not seen
 /// or turns the text around.
 pub fn said(name: &OsStr) -> String {
-    let safe = |c: char| if c.is_control() || is_invisible(c) || matches!(c, '/' | '\\' | ':') { '_' } else { c };
+    let safe = |c: char| if unseen(c) || matches!(c, '/' | '\\' | ':') { '_' } else { c };
     let mut said: String = name.to_string_lossy().chars().map(safe).collect();
     if said.ends_with(['.', ' ']) {
         said.pop();
@@ -654,31 +650,25 @@ pub fn said(name: &OsStr) -> String {
 
 /// The names of one folder in order, each with the one it has in the .zip: no two alike, also on a disk that takes two
 /// cases, or two spellings of one letter, for one name.
-fn said_all(names: impl Iterator<Item = OsString>) -> Vec<(OsString, String)> {
+fn said_all(names: Vec<(OsString, Option<Kind>)>) -> Vec<(OsString, String)> {
     let alike = |said: &str| ComposingNormalizerBorrowed::new_nfc().normalize(&fold(OsStr::new(said))).into_owned();
-    let mut names: Vec<(OsString, String)> = names.map(|n| (said(&n), n)).map(|(said, n)| (n, said)).collect();
-    names.sort();
+    let mut names: Vec<_> = names.into_iter().map(|(n, k)| (said(&n), n, k)).map(|(said, n, k)| (n, said, k)).collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
     let mut used = HashSet::new();
     let (_, others): (Vec<_>, Vec<_>) =
-        names.iter_mut().partition(|(name, said)| name.as_os_str() == OsStr::new(said) && used.insert(alike(said)));
+        names.iter_mut().partition(|(name, said, _)| name.as_os_str() == OsStr::new(said) && used.insert(alike(said)));
     // Where the search goes on for the next one of the same name: thousands may be alike.
     let mut next: HashMap<String, u32> = HashMap::new();
-    for (_, said) in others {
+    for (_, said, kind) in others {
         let n = next.entry(alike(said)).or_insert(1);
         let mut free = said.clone();
         while !used.insert(alike(&free)) {
             *n += 1;
-            free = numbered(said, *n);
+            free = numbered(said, *n, *kind != Some(Kind::Dir));
         }
         *said = free;
     }
-    names
-}
-
-/// `name (2).md`: the ending stays, so the same program opens it.
-fn numbered(name: &str, n: u32) -> String {
-    let end = name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len());
-    format!("{} ({n}){}", &name[..end], &name[end..])
+    names.into_iter().map(|(name, said, _)| (name, said)).collect()
 }
 
 #[cfg(test)]

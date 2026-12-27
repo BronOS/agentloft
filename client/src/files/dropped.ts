@@ -10,7 +10,7 @@ export interface Top {
   entry: FileSystemEntry | null
 }
 
-export const hasFiles = (e: { dataTransfer: DataTransfer | null }): boolean => e.dataTransfer?.types.includes('Files') === true
+export const hasFiles = <E extends { dataTransfer: DataTransfer | null }>(e: E): e is E & { dataTransfer: DataTransfer } => e.dataTransfer?.types.includes('Files') === true
 
 export function topsOf(from: DataTransfer): Top[] {
   const tops: Top[] = []

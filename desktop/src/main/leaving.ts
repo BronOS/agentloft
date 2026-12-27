@@ -7,7 +7,7 @@ import { EVENTS } from './ipc.ts'
 import { within } from './quit.ts'
 
 /** How long a window waits for its page. */
-export const SAVE_MS = 2000
+const SAVE_MS = 2000
 
 /** The part of a window's `webContents` this needs. */
 export interface Page {

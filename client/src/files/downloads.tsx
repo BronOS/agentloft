@@ -10,6 +10,7 @@ import { toast } from '../ui/toast.tsx'
 import { held } from './held.ts'
 import { moving } from './moving.tsx'
 import { parts } from './names.ts'
+import { AWAY, linksOrFiles, LOST } from './words.ts'
 
 /** The token is good for a minute, and a browser may ask the person first. */
 const START_MS = 60_000
@@ -41,7 +42,7 @@ export async function download(session: Session, project: string, path: string, 
   let run: Run | null = null
   try {
     const client = session.client
-    if (!client) throw new Error('agentloft is not connected')
+    if (!client) throw new Error(AWAY)
     const asking = ask(client, project, path, () => cancelled)
     const got = await Promise.race([asking, dropped])
     if (!got) {
@@ -76,7 +77,7 @@ export async function download(session: Session, project: string, path: string, 
     if (how.state === 'cancelled') {
       // Not by us: in the browser, or in the app's save dialog, where the person did it.
       if (cancelled) toast(`The download of ${name} is cancelled`)
-    } else if (how.leftOut > 0) toast(`${name} is without ${how.leftOut === 1 ? 'one link or file' : `${how.leftOut} links or files`} that could not be put in`)
+    } else if (how.leftOut > 0) toast(`${name} is without ${linksOrFiles(how.leftOut)} that could not be put in`)
     // The line said that it runs, so it says that it ended too.
     else if (shown) toast(`${name} is downloaded`)
   } catch (e) {
@@ -142,7 +143,7 @@ function follow(session: Session, client: LiveClient, got: Got, onWay: (d: Downl
     }
     noAnswer = () => fail('the browser did not ask for it')
     const connected = () => {
-      if (session.client !== client) fail('the connection to agentloft ended')
+      if (session.client !== client) fail(LOST)
     }
     const hear = (d: DownloadData | undefined) => {
       if (d?.download !== got.download) return

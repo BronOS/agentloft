@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { FilesOpenParams, PluginInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { side, text } from './goals/files-helpers.ts'
 import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
 import { linkAndApprove } from './goals/plugin-helpers.ts'
 import { paneOf, signIn } from './pages.ts'
@@ -152,9 +153,7 @@ async function project() {
 }
 type Project = Awaited<ReturnType<typeof project>>
 
-const side = (page: Page) => page.locator('.vframe:not([data-file]):not([hidden]) iframe').contentFrame()
 const said = (page: Page) => side(page).getByLabel('Said')
-const text = (page: Page) => page.locator('.vframe[data-file]:not([hidden]) iframe').contentFrame().getByRole('textbox', { name: /: text$/ })
 const state = (page: Page) => page.locator('.file output.saved')
 
 async function at(page: Page, p: Project, file?: number) {

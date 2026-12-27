@@ -84,8 +84,8 @@ pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<()
         let open = open(s);
         let one_case = OnceCell::new();
         let goes: Vec<(&Open, String)> = open.iter().filter_map(|o| Some((o, o.after(moving)?))).collect();
+        let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
         let taken = |project, path: &str| {
-            let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
             // `b.md` and `B.md` are one file on a disk that takes both cases for one.
             let same = |other: &str| {
                 other == path
@@ -102,7 +102,6 @@ pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<()
                 rest.as_os_str().is_empty() || std::fs::symlink_metadata(moving.from.join(rest)).is_ok()
             })
         };
-        let stays = |o: &&Open| !goes.iter().any(|(g, _)| g.file.id == o.file.id);
         if goes.iter().any(|(o, path)| taken(&o.file.project, path)) || open.iter().filter(stays).any(shown) {
             return Err(Refusal::TabOpen);
         }

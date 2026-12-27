@@ -523,12 +523,7 @@ pub fn make_folder(root: &Root, rel: &RelPath) -> Result<(), Refusal> {
     let (parent, leaf) = rel.split_leaf().ok_or(Refusal::Exists)?;
     let dir = ensure_dir(root, &parent, false)?;
     root.check_write(&dir.real.join(leaf))?;
-    let c = c_name(leaf)?;
-    // SAFETY: a valid descriptor and C string.
-    if unsafe { libc::mkdirat(dir.fd.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
-        return Err(io_refusal(io::Error::last_os_error()));
-    }
-    Ok(())
+    make_dir_at(dir.fd.as_fd(), leaf).map_err(io_refusal)
 }
 
 /// A file or a folder that is about to move: whole paths with no link in them, as the disk spells them.

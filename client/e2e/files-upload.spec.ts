@@ -8,6 +8,7 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { approveBundled, BUNDLED_ROOTS, standInLog, standInSessions, untilStatus, openAgent } from './goals/agent-helpers.ts'
+import { all, row, said, side } from './goals/files-helpers.ts'
 import { ctrlKeysEverywhere, freshProject, textOf, topTab } from './goals/layout-helpers.ts'
 import { textTerminals } from './goals/helpers.ts'
 import { joinAsGuest, screen, signIn } from './pages.ts'
@@ -62,10 +63,6 @@ async function at(page: Page, tabs = 0) {
   return { id, folder, owner, shells }
 }
 
-const side = (page: Page) => page.locator('.vframe:not([data-file]):not([hidden]) iframe').contentFrame()
-const row = (page: Page, name: string) => side(page).getByRole('tree').getByRole('treeitem', { name, exact: true })
-const said = (page: Page) => page.locator('.toasts:not(.pnotices)')
-const all = (folder: string) => (readdirSync(folder, { recursive: true }) as string[]).toSorted()
 
 /** Picks `what` in the system's dialog that `verb` of the header's Upload, or of a row's menu, opens. */
 async function pick(page: Page, what: string | string[], verb = /^Upload files…/, on?: string) {

@@ -29,6 +29,12 @@ export const download = app
         () => toast(notLoaded('download'), { error: true }),
       )
 
+function noUpload(paths: null[]): Uploaded {
+  const message = notLoaded('upload')
+  toast(message, { error: true })
+  return { paths, error: { code: 'unavailable', message } }
+}
+
 /** Uploads files into the project, and says itself how that goes. Null where a download is: there the person's files and
  * the project's are on one disk. */
 export const upload = app
@@ -36,11 +42,7 @@ export const upload = app
   : (session: Session, up: Upload, told: Told): Promise<Uploaded> =>
       import('./uploads.tsx').then(
         (m) => m.upload(session, up, told),
-        () => {
-          const message = notLoaded('upload')
-          toast(message, { error: true })
-          return { paths: up.files.map(() => null), error: { code: 'unavailable', message } }
-        },
+        () => noUpload(up.files.map(() => null)),
       )
 
 /** Puts what the person dropped into the project, and says itself how that goes: the app on this computer knows where it is,
@@ -48,9 +50,5 @@ export const upload = app
 export const drop = (session: Session, dropped: Drop, told: Told): Promise<Uploaded> =>
   import('./uploads.tsx').then(
     (m) => m.drop(session, dropped, told),
-    () => {
-      const message = notLoaded('upload')
-      toast(message, { error: true })
-      return { paths: [], error: { code: 'unavailable', message } }
-    },
+    () => noUpload([]),
   )

@@ -201,7 +201,7 @@ impl Found {
         };
         let why = match kind_of(&st) {
             _ if leaf.to_str().is_none() => "its name is no text",
-            _ if is_git(&name) => "the .git folder is not copied",
+            _ if is_git(leaf) => "the .git folder is not copied",
             Kind::File => return self.file(&root, at, name, &st),
             Kind::Dir => return self.folder(&root, at, name, path, stop),
             Kind::Link => "it is a link: drop what it leads to",
@@ -249,7 +249,7 @@ impl Found {
             names.sort();
             let mut deeper = Vec::new();
             for leaf in names {
-                if fold(&leaf) == ".git" || leaf.to_str().is_some_and(own_temp) {
+                if is_git(&leaf) || leaf.to_str().is_some_and(own_temp) {
                     continue;
                 }
                 let st = match lstat_at(dir.fd.as_fd(), &leaf) {
@@ -328,8 +328,7 @@ impl Uploads {
             return Err(WireError::new(ErrorCode::Failed, why));
         }
         let left_out = found.left_out;
-        let safe = |c: char| if c.is_control() || is_invisible(c) { '_' } else { c };
-        let files = found.files.iter().map(|f| f.path.chars().map(safe).collect()).collect();
+        let files = found.files.iter().map(|f| seen(&f.path)).collect();
         let sizes = found.files.iter().map(|f| f64::from(f.size)).collect();
         // Nobody waits for it any more: a Mac's own question whether agentloft may read there was open for longer.
         if stop.now() {

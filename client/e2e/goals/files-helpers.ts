@@ -1,5 +1,8 @@
 // What the goals about files share: the Files panel, its menus, the page that shows a file, and a path in a terminal's text.
 
+import { randomUUID } from 'node:crypto'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect } from './helpers.ts'
 
@@ -12,6 +15,19 @@ export const shown = (page: Page) => page.locator('.vframe[data-file]:not([hidde
 export const text = (page: Page) => shown(page).getByRole('textbox', { name: /: text$/ })
 /** The file in front, core's bar over it included. */
 export const pane = (page: Page) => page.getByRole('main').locator('.file')
+
+/** What the window tells the person in a moment's words. */
+export const said = (page: Page) => page.locator('.toasts:not(.pnotices)')
+/** All that is in a folder of the disk, at any depth. */
+export const all = (folder: string) => (readdirSync(folder, { recursive: true }) as string[]).toSorted()
+
+/** What `start` makes the browser save: its name, and where the copy of it in `folder` is. */
+export async function savedIn(folder: string, page: Page, start: () => Promise<void>): Promise<{ name: string; path: string }> {
+  const [download] = await Promise.all([page.waitForEvent('download'), start()])
+  const path = join(folder, `down-${randomUUID()}`)
+  await download.saveAs(path)
+  return { name: download.suggestedFilename(), path }
+}
 
 /** Does `verb` of the menu a right click on `name` opens, once an earlier menu is gone. */
 export async function choose(page: Page, name: string, verb: string | RegExp) {

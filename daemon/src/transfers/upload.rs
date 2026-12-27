@@ -26,20 +26,22 @@ use std::time::Duration;
 
 use agentloft_protocol::{
     DROP_FILES_MAX, ErrorCode, PlacedFile, ProjectId, RefusedFile, TakenName, TerminalId, UPLOAD_FILES_MAX,
-    UPLOAD_PIECE_MAX, UploadBegun, UploadFile, UploadPiece, WireError, is_invisible,
+    UPLOAD_PIECE_MAX, UploadBegun, UploadFile, UploadPiece, WireError,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::tokens::{self, Held, Tokens};
+use super::unseen;
 use crate::auth::front_door::Place;
 use crate::files;
 use crate::files::save::{DIR, TURNS, as_seen, exchange, forget, in_place, set_mode};
 use crate::outbox::Outbox;
-use crate::plugins::fence::{Opened, Refusal, RelPath, Root, denied_name, fold, openat};
+use crate::plugins::fence::{Opened, Refusal, RelPath, Root, denied_name, openat};
 use crate::plugins::files::{
     Kind, fstat, kind_of, lock, lstat_at, make_dir_at, own_temp, rename_at, rename_new_into, temp_name, unlink_at,
 };
+use crate::plugins::ignored::is_git;
 use crate::plugins::ports::Fence;
 use crate::ports::{SaveTemp, SaveTemps};
 use crate::router::ConnectionId;
@@ -1113,8 +1115,8 @@ fn clean(path: &str, foreign: bool) -> Result<Vec<String>, &'static str> {
         if name.is_empty() || name == "." || name == ".." || name.contains('\0') {
             return Err("that is no name for a file");
         }
-        let safe: String = name.chars().map(|c| if c.is_control() || is_invisible(c) { '_' } else { c }).collect();
-        if is_git(name) || is_git(&safe) {
+        let safe = seen(name);
+        if is_git(OsStr::new(name)) || is_git(OsStr::new(&safe)) {
             return Err("the .git folder is not uploaded");
         }
         if foreign && (denied_name(OsStr::new(name)) || denied_name(OsStr::new(&safe))) {
@@ -1133,19 +1135,19 @@ fn clean(path: &str, foreign: bool) -> Result<Vec<String>, &'static str> {
     Ok(names)
 }
 
-/// As a case-insensitive disk has it.
-fn is_git(name: &str) -> bool {
-    fold(OsStr::new(name)) == ".git"
+/// A name without what is not seen in it: the one it is written under, and the one a window is told.
+fn seen(name: &str) -> String {
+    name.chars().map(|c| if unseen(c) { '_' } else { c }).collect()
 }
 
 /// Whether an upload may go into the folder `real`: no `.git` in its path, and for a plugin that is not agentloft's own
 /// none of the folders whose files run.
 pub fn may_go(real: &RelPath, foreign: bool) -> bool {
-    !real.names().iter().any(|n| fold(n) == ".git" || (foreign && denied_name(n)))
+    !real.names().iter().any(|n| is_git(n) || (foreign && denied_name(n)))
 }
 
-/// `name (2).md`, for a folder `name.d (2)`; short enough for the disk.
-fn numbered(name: &str, n: u32, file: bool) -> String {
+/// `name (2).md`, so the same program opens it, and for a folder `name.d (2)`; short enough for the disk.
+pub(super) fn numbered(name: &str, n: u32, file: bool) -> String {
     let end = if file { name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len()) } else { name.len() };
     let (mut stem, ext) = name.split_at(end);
     let more = format!(" ({n})");

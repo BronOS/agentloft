@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { expect, test, type Download, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { row, said, savedIn, side } from './goals/files-helpers.ts'
 import { ctrlKeysEverywhere, freshProject, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
@@ -49,17 +50,9 @@ async function at(page: Page) {
   return { id, folder, owner }
 }
 
-const side = (page: Page) => page.locator('.vframe:not([data-file]):not([hidden]) iframe').contentFrame()
-const row = (page: Page, name: string) => side(page).getByRole('tree').getByRole('treeitem', { name, exact: true })
-const said = (page: Page) => page.locator('.toasts:not(.pnotices)')
 
-/** What `start` makes the browser save: its name, and where a copy of it is. */
-async function saved(page: Page, start: () => Promise<void>): Promise<{ name: string; path: string }> {
-  const [download] = await Promise.all([page.waitForEvent('download'), start()])
-  const path = join(out, `${n}-${Math.random()}`)
-  await download.saveAs(path)
-  return { name: download.suggestedFilename(), path }
-}
+
+const saved = (page: Page, start: () => Promise<void>) => savedIn(out, page, start)
 
 async function fromTree(page: Page, name: string, verb: string) {
   await row(page, name).click({ button: 'right' })

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireError};
+use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireError, is_invisible};
 use tokio::time::Instant;
 
 use crate::auth::front_door::Place;
@@ -27,6 +27,11 @@ mod zip;
 use read::Reading;
 use tokens::{Held, Tokens};
 use write::Writing;
+
+/// A sign in a name that nobody sees, or that turns the text around it: never shown, written or typed as it is.
+fn unseen(c: char) -> bool {
+    c.is_control() || is_invisible(c)
+}
 
 pub struct Transfers {
     pub fence: Arc<dyn Fence>,

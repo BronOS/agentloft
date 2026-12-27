@@ -65,6 +65,7 @@ async fn names(folder: &Path, want: usize) -> Vec<String> {
 
 #[tokio::test]
 async fn a_file_comes_in_pieces_and_the_offset_is_the_daemon_s() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let (folder, d, mut owner, project) = started("up-pieces").await;
     let whole: Vec<u8> = (0..5 << 20).map(|n: u32| (n % 251) as u8).collect();
     let (id, token) = upload(&mut owner, &project, "to/big.bin", whole.len()).await;
@@ -75,7 +76,16 @@ async fn a_file_comes_in_pieces_and_the_offset_is_the_daemon_s() {
     for bad in [&url[..], &format!("{url}?at=-1"), &format!("{url}?at=x"), &format!("{url}?at=5000000000")] {
         assert_eq!(http().put(bad).header("origin", d.origin()).body("x").send().await.unwrap().status(), 400, "{bad}");
     }
-    assert_eq!(put(&d, &token, 0, whole[..cut + 1].to_vec()).await.0, 400, "a piece is 4 MB at most");
+    // Said by its length, before a byte of it: a client that is sending meanwhile can meet a closed socket and not read it.
+    let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
+    let (port, origin, long) = (d.port, d.origin(), cut + 1);
+    let head = format!(
+        "PUT /u/{token}?at=0 HTTP/1.1\r\nhost: localhost:{port}\r\norigin: {origin}\r\ncontent-length: {long}\r\n\r\n"
+    );
+    raw.write_all(head.as_bytes()).await.unwrap();
+    let mut status = [0; 12];
+    raw.read_exact(&mut status).await.unwrap();
+    assert_eq!(&status, b"HTTP/1.1 400", "a piece is 4 MB at most");
     assert_eq!(put(&d, &token, 0, whole[..cut].to_vec()).await, (200, json!({"received": cut})));
     let (status, again) = put(&d, &token, 0, whole[..cut].to_vec()).await;
     assert_eq!((status, &again["received"], &again["error"]["reason"]), (409, &json!(cut), &json!("offset")));

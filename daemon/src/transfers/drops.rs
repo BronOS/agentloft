@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-use agentloft_protocol::is_invisible;
+use super::unseen;
 
 pub const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How often old ones are looked for.
@@ -90,7 +90,6 @@ pub fn typed(paths: &[PathBuf]) -> String {
 /// for a file dropped here (`client/src/terminal/quote.ts`), with the same tests.
 pub fn quoted(path: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || "/._-+,@%:".contains(c);
-    let unseen = |c: char| c.is_control() || is_invisible(c);
     if !path.is_empty() && !path.starts_with('-') && path.chars().all(|c| plain(c) && !unseen(c)) {
         return path.to_string();
     }
@@ -118,6 +117,8 @@ pub fn quoted(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+
+    use agentloft_protocol::is_invisible;
 
     use super::*;
 

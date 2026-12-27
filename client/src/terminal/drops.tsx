@@ -7,7 +7,8 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import { DROP_FILES_MAX } from '@agentloft/sdk/protocol.gen.ts'
 import { plainName, why } from '../context.ts'
 import { sendAll, sizeOf } from '../files/send.ts'
-import { endUpload, LOST, travel } from '../files/uploads.tsx'
+import { endUpload, travel } from '../files/uploads.tsx'
+import { AWAY, LOST } from '../files/words.ts'
 import type { LiveClient, Session } from '../session/session.ts'
 import { Icon } from '../ui/kit.tsx'
 import { pin, toast } from '../ui/toast.tsx'
@@ -39,7 +40,7 @@ export async function dropOn(session: Session, on: On, { files, folders }: Dropp
   if (paths.every((p) => p !== '')) return on.paste(typed(paths))
   if (folders.size > 0) return failed('A folder cannot be dropped on a terminal here: its files are on another computer. Upload it into the project, or drop its files.')
   const client = session.client
-  if (!client) return failed('agentloft is not connected')
+  if (!client) return failed(AWAY)
   const what = files.length === 1 ? plainName(files[0]!.name) : `${files.length} files`
   const { terminal, title } = on
   const stop = new AbortController()

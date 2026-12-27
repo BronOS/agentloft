@@ -10,7 +10,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { BUNDLED_ROOTS } from './agent-helpers.ts'
 import { forwardProxy, httpsProxy, NAME, signInElsewhere, type Proxy } from './elsewhere.ts'
-import { choose, pane, row, shown, side, text } from './files-helpers.ts'
+import { choose, pane, row, said, savedIn, shown, side, text } from './files-helpers.ts'
 import { expect, test, textTerminals } from './helpers.ts'
 import { ctrlKeysEverywhere, freshProject, open, textOf, topTab } from './layout-helpers.ts'
 
@@ -70,15 +70,8 @@ async function far(browser: Browser, url: string) {
   return { page, blocked, name, folder, read: (path: string) => readFileSync(join(folder, path), 'utf8') }
 }
 
-const said = (page: Page) => page.locator('.toasts:not(.pnotices)')
 
-/** What `start` makes the browser save: its name, and where it is on the person's computer. */
-async function saved(page: Page, start: () => Promise<void>): Promise<{ name: string; path: string }> {
-  const [download] = await Promise.all([page.waitForEvent('download'), start()])
-  const path = join(mine, `down-${n}-${Math.random()}`)
-  await download.saveAs(path)
-  return { name: download.suggestedFilename(), path }
-}
+const saved = (page: Page, start: () => Promise<void>) => savedIn(mine, page, start)
 
 async function pick(page: Page, what: string, start: () => Promise<void>) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), start()])

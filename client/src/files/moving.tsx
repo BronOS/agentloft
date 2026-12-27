@@ -8,7 +8,7 @@ import { sizeWords } from './names.ts'
 import './moving.css'
 
 /** One that is over sooner needs no words. */
-export const SOON_MS = 600
+const SOON_MS = 600
 
 export interface Way {
   text: string

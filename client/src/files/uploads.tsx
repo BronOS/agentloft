@@ -17,6 +17,7 @@ import { parts } from './names.ts'
 import { filesIn, type Top } from './dropped.ts'
 import { sendAll, sizeOf, type Item, type Sending } from './send.ts'
 import { Ask, Taken, type Choice } from './Taken.tsx'
+import { AWAY, linksOrFiles, LOST } from './words.ts'
 
 export interface Upload {
   project: string
@@ -46,8 +47,6 @@ export interface Told {
 /** How it ended for who asked: where each file is, in order; null for one that is nowhere. `cancelled`: by the person. */
 export type Uploaded = { paths: (string | null)[]; cancelled?: true; error?: { code: string; reason?: string; message: string } }
 
-export const LOST = 'the connection to agentloft ended'
-
 /** The most the names of one upload may be on the socket, in bytes: the daemon takes no longer message. */
 const NAMES_MAX = 1 << 20
 const NAMES_LONG = 'their names are too long together. Upload the folders one by one'
@@ -56,7 +55,7 @@ const fits = (names: unknown) => new TextEncoder().encode(JSON.stringify(names))
 const number = (n: number) => n.toLocaleString('en-US')
 const count = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${number(n)} ${one}s`)
 /** Why more files than `most` do not go. */
-export const tooMany = (most: number, there: string) => `Up to ${number(most)} files go up at once, and there are ${there}`
+const tooMany = (most: number, there: string) => `Up to ${number(most)} files go up at once, and there are ${there}`
 /** "a.md is in docs/", "3 files are in docs/": the files at `there`, by the names they have now. */
 const areIn = (there: readonly string[], to: string, files = 'file') =>
   `${there.length === 1 ? plainName(parts(there[0]!).name) : count(there.length, files)} ${there.length === 1 ? 'is' : 'are'} in ${to}`
@@ -104,7 +103,7 @@ const COPYING = { toldAtEnd: true, verb: 'copy', doing: 'Copying', done: 'copied
 
 const whatOf = (paths: readonly string[], one = 'file') => (paths.length === 1 ? plainName(parts(paths[0]!).name) : count(paths.length, one))
 
-const without = (leftOut: number, done: string) => (leftOut === 0 ? '' : `, without ${leftOut === 1 ? 'one link or file' : `${number(leftOut)} links or files`} that could not be ${done}`)
+const without = (leftOut: number, done: string) => (leftOut === 0 ? '' : `, without ${linksOrFiles(leftOut)} that could not be ${done}`)
 
 const refusal = (error: { code: string; reason?: string; message: string }, files: number, words = error.message): Uploaded => {
   toast(words, { error: true })
@@ -146,7 +145,7 @@ export async function drop(session: Session, dropped: Drop, told: Told): Promise
   // The system's own answer for the very file that was dropped. A picture out of a browser's page is on no disk.
   const paths = tops.map(({ file }) => (file && bridge?.pathOf?.(file)) || '')
   if (paths.some((path) => path === '')) {
-    if (!session.client) return refusal(AWAY, 0)
+    if (!session.client) return refusal(NO_CLIENT, 0)
     const names = tops.map(({ file, entry }) => entry?.name ?? file?.name ?? '')
     // The browser hands out a big folder one file at a time: the person sees that it is under way, and can end it.
     const under = begins(session, session.client, `${UPLOADING.doing} ${whatOf(names, 'item')} to ${toOf(to.folder, told)}`, told.signal)
@@ -204,7 +203,7 @@ async function copyAll(client: LiveClient, id: number, going: readonly Going[], 
   }
 }
 
-const AWAY = { code: 'unavailable', message: 'agentloft is not connected' }
+const NO_CLIENT = { code: 'unavailable', message: AWAY }
 
 /** Where the files go, as the person reads it. */
 const toOf = (folder: string, told: Told) => plainName(folder === '' ? told.projectName : `${folder}/`)
@@ -242,7 +241,7 @@ const unless = <T,>(job: Promise<T>, signal: AbortSignal): Promise<T | null> =>
 async function run(session: Session, up: { folder: string }, told: Told, asked: string, means: Means, under?: Under): Promise<Uploaded> {
   const client = under?.client ?? session.client
   const to = toOf(up.folder, told)
-  if (!client) return refusal(AWAY, 0)
+  if (!client) return refusal(NO_CLIENT, 0)
   if (told.asks !== undefined) {
     const signal = told.signal ?? new AbortController().signal
     const yes = await asking<boolean>((answer) => <Ask who={told.asks!} what={asked} to={to} signal={signal} onAnswer={answer} />)

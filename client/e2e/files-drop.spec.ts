@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { all, row, said, side } from './goals/files-helpers.ts'
 import { ctrlKeysEverywhere, freshProject } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
@@ -40,11 +41,7 @@ async function at(page: Page) {
   return { folder, name }
 }
 
-const side = (page: Page) => page.locator('.vframe:not([data-file]):not([hidden]) iframe').contentFrame()
 const tree = (page: Page) => side(page).getByRole('tree')
-const row = (page: Page, name: string) => tree(page).getByRole('treeitem', { name, exact: true })
-const said = (page: Page) => page.locator('.toasts:not(.pnotices)')
-const all = (folder: string) => (readdirSync(folder, { recursive: true }) as string[]).toSorted()
 
 /** What is in the person's hand: files by their names, a folder by its name and a slash. */
 async function carry(page: Page, ...names: string[]): Promise<JSHandle<DataTransfer>> {

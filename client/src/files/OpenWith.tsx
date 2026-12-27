@@ -17,7 +17,7 @@ import { fileCommand, kindWords, openerKey, typedCommand } from './openers.ts'
 import { openInSystem } from './system.ts'
 
 /** The file to open: a pane's, or one by its path (a command's tab). */
-export type OpenWithFile = Pick<FileInfo, 'project' | 'path'> & Partial<Pick<FileInfo, 'id' | 'generation' | 'opener'>>
+type OpenWithFile = Pick<FileInfo, 'project' | 'path'> & Partial<Pick<FileInfo, 'id' | 'generation' | 'opener'>>
 
 /** Where an opener comes from, as the line under its name. */
 const from = (o: OfferedOpener): string =>

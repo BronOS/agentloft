@@ -1,14 +1,14 @@
 // Files dragged from outside onto the page: a terminal takes them, and a file dropped beside a place that takes one never
 // replaces the page (a browser would open it there).
 
+import { hasFiles } from '../files/dropped.ts'
+
 /** What was dropped, read while the browser still says it. */
 export interface Dropped {
   files: File[]
   /** Folders among them: not one the browser reads as a file. */
   folders: Set<File>
 }
-
-const hasFiles = (e: DragEvent): e is DragEvent & { dataTransfer: DataTransfer } => e.dataTransfer?.types.includes('Files') === true
 
 function read(from: DataTransfer): Dropped {
   const files: File[] = []

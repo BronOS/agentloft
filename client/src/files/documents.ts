@@ -39,7 +39,7 @@ const DRAFT_WAIT = 400
 /** How long a text read ahead of its page is kept for it. */
 const AHEAD = 10_000
 /** What a page sent before it went still arrives for this long. */
-export const LINGER = 1000
+const LINGER = 1000
 /** The tries of one save: the pane moved on, the daemon was busy, an answer was lost. */
 const TRIES = 4
 /** How long what a page still sends counts for nothing, once the person closed its pane. */

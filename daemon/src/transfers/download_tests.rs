@@ -499,7 +499,9 @@ fn a_name_holds_nothing_that_deceives() {
 #[test]
 fn no_two_names_of_a_folder_are_alike() {
     let all = |names: &[&str]| -> Vec<(String, String)> {
-        let said = said_all(names.iter().map(OsString::from));
+        // One that ends in `/` is a folder, as far as the disk says so.
+        let kinds = names.iter().map(|n| (n.trim_end_matches('/').into(), n.ends_with('/').then_some(Kind::Dir)));
+        let said = said_all(kinds.collect());
         said.into_iter().map(|(n, s)| (n.into_string().unwrap(), s)).collect()
     };
     let is = |names: &[&str], want: &[(&str, &str)]| {
@@ -511,6 +513,14 @@ fn no_two_names_of_a_folder_are_alike() {
         &["a_b", "a\tb", "a\nb", "a_b (2)", "z"],
         &[("a\tb", "a_b (3)"), ("a\nb", "a_b (4)"), ("a_b", "a_b"), ("a_b (2)", "a_b (2)"), ("z", "z")],
     );
+    // The number of a folder stands after its whole name, and no name is too long for the disk that it is unpacked on.
+    is(
+        &["a.d/", "A.d/", "b.md", "B.md"],
+        &[("A.d", "A.d"), ("B.md", "B.md"), ("a.d", "a.d (2)"), ("b.md", "b (2).md")],
+    );
+    let long = "x".repeat(251);
+    let said = all(&[&format!("{long}.md"), &format!("{}.md", long.to_uppercase())]);
+    assert_eq!(said[1].1, format!("{} (2).md", "x".repeat(248)));
     // Nor on a disk that takes two cases, or two spellings of one letter, for one name.
     is(
         &["readme.md", "README.md", "ReadMe (2).md", ".env", ".ENV"],
@@ -541,7 +551,7 @@ fn a_folder_of_names_that_clean_to_one_takes_no_longer() {
         name.into()
     };
     let begun = std::time::Instant::now();
-    let said = said_all((0..FOLDER_ENTRIES).map(name));
+    let said = said_all((0..FOLDER_ENTRIES).map(|n| (name(n), None)).collect());
     assert!(begun.elapsed() < Duration::from_secs(15), "{:?}", begun.elapsed());
     let alike: HashSet<&str> = said.iter().map(|(_, said)| said.as_str()).collect();
     assert_eq!(alike.len(), FOLDER_ENTRIES);

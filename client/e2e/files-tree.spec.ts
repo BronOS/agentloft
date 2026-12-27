@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { row, side, text } from './goals/files-helpers.ts'
 import { catTo, ctrlKeysEverywhere, freshProject, inStrip, open, rightPanel, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
@@ -30,21 +31,18 @@ async function project(files: string[] = ['docs/guide.md', 'src/deep/c.ts', 'src
   const name = `shop${++n}`
   const { project: id } = await freshProject(on, owner, name, 0)
   const folder = join(on.home, name)
-  const write = (path: string, text = `// ${path}\n`) => {
+  const write = (path: string, data = `// ${path}\n`) => {
     mkdirSync(join(folder, path, '..'), { recursive: true })
-    writeFileSync(join(folder, path), text)
+    writeFileSync(join(folder, path), data)
   }
   for (const f of files) write(f, f === '.gitignore' ? '*.log\n' : undefined)
   return { id, folder, owner, write, has: (path: string) => existsSync(join(folder, path)) }
 }
 type Project = Awaited<ReturnType<typeof project>>
 
-const side = (page: Page) => page.locator('.vframe:not([data-file]):not([hidden]) iframe').contentFrame()
 const tree = (page: Page) => side(page).getByRole('tree')
-const row = (page: Page, name: string) => tree(page).getByRole('treeitem', { name, exact: true })
 const names = (page: Page) => tree(page).getByRole('treeitem').evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')))
 const panel = (page: Page) => page.getByRole('group', { name: 'Files', exact: true }).and(page.locator('.psec'))
-const text = (page: Page) => page.locator('.vframe[data-file]:not([hidden]) iframe').contentFrame().getByRole('textbox', { name: /: text$/ })
 const item = (page: Page, name: string | RegExp) => side(page).getByRole('menuitem', { name })
 
 async function at(page: Page, p: Project, on = daemon) {
