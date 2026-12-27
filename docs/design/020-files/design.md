@@ -90,8 +90,10 @@ Download.
 
 **The person's commands** are kept as argv, split when typed, `{file}` a word of its own, never a shell. The path is
 absolute, so a file named `-x` is no option. They run in the project folder. The program is a name or a whole path,
-never one inside the project: what lies there is not the person's choice. So for these terminals the relative folders
-in the person's PATH (`node_modules/.bin`, `.`) are left out; every other terminal has the PATH as it is. Defining one
+never one inside the project: what lies there is not the person's choice. One command serves every project, so this is
+asked each time it starts, of the project it starts in, also when a link leads there. And for these terminals the
+relative folders in the person's PATH (`node_modules/.bin`, `.`) are left out; every other terminal has the PATH as it
+is. Defining one
 widens nothing (ADR 0023): a window can start any command already. It is the person's alone, in Settings › Files or Open
 with…; no plugin, agent or guest reaches either. A command chosen for every other file opens only text.
 
@@ -160,7 +162,11 @@ on leaving and on Cmd+S. What is not saved yet, or waits in a conflict, is also 
 storage (IndexedDB), since a browser does not let a closing window wait: the next window that opens the file offers it.
 In the app, main first gives each window up to 2 s to save, at close, quit and restart. A page that then still has the
 only copy of a text (no room for the draft either) says so, and main asks the person before the window goes, also for a
-window on another computer's daemon.
+window on another computer's daemon. Removing a daemon from the app deletes its drafts too, so there every text that is
+not saved is asked about, and the question itself says that drafts go.
+
+From the moment a person closes a file until it is gone, its page takes no keys: what is typed in that moment would be
+neither saved nor asked about. When the file stays after all, the page has them back.
 
 **The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes
 into a temporary file beside it, and the two change places in one step of the system; what came out is compared once
@@ -175,10 +181,11 @@ it. The temporary file's name is kept in the store until it is gone, so the next
 somebody else's text is in it: that file stays, and only the daemon's log names it.
 
 The mode, access list and extended attributes are kept as they are, a link is followed to its file. v1's rules stay:
-line ends and the byte order mark as they were; read-only for text that is not UTF-8, for a file with several hard links
-and one that may not be written, also because it belongs to another user. A file that is gone is made again only by a
-save that says so, with the mode it last had if a window had read it since the daemon started; else, and for its access
-list, as any new file in that folder.
+line ends and the byte order mark as they were (in a file that mixes line ends each line has the one the text gives it);
+read-only for text that is not UTF-8, for a file with several hard links and one that may not be written, also because it
+belongs to another user. When that changes, the file's page is opened anew, unless text in it is not saved. A file that
+is gone is made again only by a save that says so, with the mode it last had if a window had read it since the daemon
+started; else, and for its access list, as any new file in that folder.
 
 **A change on disk** comes by watching the folder of each open file a window has read, and is told at most twice a second;
 a save tells of itself, with its number, so a window knows its own. Nothing typed since: the view gets the new text.
@@ -249,12 +256,16 @@ section 5, so there is one way for file bytes.
 - **A token** is made over the signed-in socket: random, for one path and one direction, dead with its connection, in no
   log. One for reading works once, within 60 s; one for an upload lives while its pieces come, 60 s apart at most.
 - **Download** streams. A folder is a `.zip`: 2 GB and 20,000 files at most, without `.git`; links are left out. What is
-  typed there is saved first, and where it cannot be nothing is downloaded and the window says why. In the
+  typed there is saved first, also when a link leads to the file, and where it cannot be nothing is downloaded and the
+  window says why. A file that gets shorter while it goes into a `.zip` breaks the download off, in words. In the
   desktop app both kinds of session refuse every download today; each gets one exception, for such an address after a
   recent click, to the system's save dialog, with v1's limits on size, rate and names for a daemon elsewhere.
 - **Upload** goes in pieces to a temporary file beside its target and is put in place at the end, never over a file
-  unless the person said Replace. 2 GB a file, 100 files at once, 1 GB of disk kept free. What was left by a crash is
-  removed at the next start. A cancel leaves nothing. Names are checked; `.git` is refused.
+  unless the person said Replace. Then only they can read the new text until it is in its place, with the group and mode
+  of the old one, and as in a save the two change places in one step: a text somebody else wrote meanwhile keeps the
+  name, or a name beside it. 2 GB a file, 100 files at once, 1 GB of disk kept free. What was left by a crash is
+  removed at the next start, but for somebody else's text, as for a save. A cancel leaves nothing. Names are checked;
+  `.git` is refused.
 - The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
   tells the page how far it is. It needs the plugin's right to write in the project.
 - **When:** elsewhere, and in any web browser. In the desktop app on the daemon's own computer a drop is a copy, and
