@@ -193,6 +193,8 @@ describe('with little room', () => {
 
   it('tells nobody of a size that changes nothing', () => {
     const p = sized(all, wide)
+    // Until the person sets the left one's width, every size gives it another part of the window.
+    p.resize('left', 0.25)
     let told = 0
     p.subscribe(() => told++)
     for (let width = 1800; width > 1700; width--) p.room({ ...wide, width }, least)
@@ -331,12 +333,41 @@ describe('with little room', () => {
 
   it('a line stops where the centre is at its minimum', () => {
     const p = sized(all, wide)
+    p.resize('left', 0.28)
     p.resize('right', 0)
     expect(where(p)).toEqual(['beside', 'beside', 'beside'])
-    expect((p.state.at.right - 0.28) * 1800 - 16).toBeCloseTo(720)
+    expect((p.state.at.right - p.state.at.left) * 1800 - 16).toBeCloseTo(720)
     p.pin('right', true)
     p.resize('right', 0)
     expect(p.state.at.right).toBe(0.4)
     expect(where(p)).toEqual(['away', 'beside', 'beside'])
+  })
+})
+
+const size = (width: number) => ({ width, height: 900, head: 76 })
+
+describe('the left panel’s width', () => {
+  const least = { on: true, width: 720, height: 300 }
+  const made = (store: KeyStore, width = 1520) => {
+    const p = createPanelStore({ project: 'p1', focused: null, store, size: size(width), least })
+    p.settle(lists({ left: ['v1'] }), 1)
+    return p
+  }
+  it('is the same in every window until the person sets it, and again once they put it back', () => {
+    const store = memory()
+    const p = made(store)
+    expect(p.state.at.left * 1520).toBeCloseTo(304, 6)
+    p.room(size(1900), least)
+    expect(p.state.at.left * 1900).toBeCloseTo(304, 6)
+
+    p.resize('left', 0.3)
+    p.room(size(1520), least)
+    expect(p.state.at.left).toBe(0.3)
+    expect(made(store).state.at.left).toBe(0.3)
+
+    p.resize('left', p.start('left'))
+    p.room(size(1900), least)
+    expect(p.state.at.left * 1900).toBeCloseTo(304, 6)
+    expect(made(store).state.at.left * 1520).toBeCloseTo(304, 6)
   })
 })

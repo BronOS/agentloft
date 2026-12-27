@@ -226,6 +226,9 @@ changes.
 
 ## 7. The tree
 
+The left panel starts 260 px wide beside its strip (28% of a window narrower than about 1,090 px), so that an agent's
+page has room at the right from about 1,450 px on; a width the person sets is kept (the owner, 2026-12-27).
+
 A project plugin with a backend, in the left panel. It uses `ctx.files`, which gains what it needs:
 - `list` says for each entry whether git ignores it. The daemon reads the ignore files itself (the `ignore` crate); it
   never runs `git`, whose settings in a project's folder can start programs. A file that is ignored but tracked is

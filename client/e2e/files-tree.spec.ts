@@ -97,6 +97,18 @@ test('beside the tree, a page that comes by itself has no room in a window of th
   await expect(mock).toBeVisible()
 })
 
+test('beside the tree, a page that comes by itself opens at the right in a MacBook’s window', async ({ page }) => {
+  const p = await project()
+  p.write('mock.html', '<title>Mock</title>the mock-up')
+  await page.setViewportSize({ width: 1512, height: 860 })
+  await at(page, p)
+  expect((await panel(page).boundingBox())!.width).toBeCloseTo(260, 0)
+  await p.owner.call('browser.open', { project: p.id, address: 'mock.html', cwd: p.folder, new: true })
+  await expect(page.locator('.vframe[data-page] iframe').contentFrame().locator('iframe').contentFrame().getByText('the mock-up')).toBeVisible()
+  await expect(rightPanel(page)).not.toHaveClass(/\bover\b/)
+  await expect(panel(page)).toBeVisible()
+})
+
 test('a click on the next file right after one has the keys opens it, without a question', async ({ page }) => {
   const p = await project()
   await at(page, p)

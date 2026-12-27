@@ -1,6 +1,6 @@
 import type { Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { AT, fit, lineAt, type Sizing } from './room.ts'
+import { AT, fit, lineAt, startAt, type Sizing } from './room.ts'
 
 /** Panels with something in each, all shown; the sizes make round numbers. */
 const window = (width: number, o: Partial<Omit<Sizing, 'size' | 'open' | 'pins'>> & { height?: number; open?: Zone[]; pins?: Zone[] } = {}): Sizing => ({
@@ -70,7 +70,19 @@ describe('where a panel is', () => {
   })
 })
 
+const atStart = (width: number) => fit(window(width, { open: ['left', 'right'], at: { ...AT, left: startAt('left', width) } }))
+
 describe('a panel’s line', () => {
+  it('starts at 28% of the window, the left one with at most 260 px beside its strip', () => {
+    expect([startAt('right', 1512), startAt('bottom', 1512)]).toEqual([AT.right, AT.bottom])
+    expect(startAt('left', 1512) * 1512).toBeCloseTo(304, 6)
+    // No wider than it was in a small window, and never under the least part.
+    expect([startAt('left', 1000), startAt('left', 5000)]).toEqual([AT.left, 0.1])
+    // So a page at the right has room beside the tree from this width on.
+    expect(atStart(1450)).toMatchObject({ left: 'beside', right: 'beside' })
+    expect(atStart(1440)).toMatchObject({ left: 'beside', right: 'away' })
+  })
+
   it('takes 10% to 60% of the window', () => {
     const s = window(9000, { height: 9000 })
     expect([lineAt(s, 'left', 0), lineAt(s, 'left', 1)]).toEqual([0.1, 0.6])

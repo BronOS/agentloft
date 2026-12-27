@@ -320,7 +320,7 @@ function PanelSide({ side, moveThing, leaving }: { side: Zone; moveThing: MoveTh
           style={size}
           at={at}
           set={(to) => panelStore?.resize(side, to)}
-          reset={AT[side]}
+          reset={() => panelStore?.start(side) ?? AT[side]}
           label={`Resize the ${side} panel`}
         />
       )}

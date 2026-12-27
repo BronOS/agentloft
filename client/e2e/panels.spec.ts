@@ -383,7 +383,7 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await expect(left).toHaveCount(0)
   await expect(button).toHaveAttribute('aria-pressed', 'false')
 
-  // Shown on the left of the centre, with its splitter at 28% of the window (its strip is part of that).
+  // Shown on the left of the centre, 260 px wide beside its strip, which is 24% of this window.
   await button.click()
   await expect(left.getByText('The left panel is empty')).toBeVisible()
   await expect(bottom).toHaveCount(0)
@@ -392,15 +392,15 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   expect(l.x + l.width).toBeLessThanOrEqual(c.x)
   const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await expect(splitter).toHaveAttribute('aria-orientation', 'vertical')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
 
-  // The keys move it, and a double click puts it back at 28%.
+  // The keys move it, and a double click puts it back.
   await splitter.focus()
   await page.keyboard.press('ArrowRight')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '29')
   await expect.poll(async () => (await left.boundingBox())!.width).toBeGreaterThan(l.width)
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
   await page.keyboard.press('ArrowRight')
 
   // The right and left panels at once leave the centre between them, in a window with room for all three.
@@ -418,7 +418,7 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await page.reload()
   await expect(centre).toBeVisible()
   await button.click()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '29')
 })
 
 const leftPanel = (page: Page) => page.getByRole('complementary', { name: 'Left panel' })
@@ -477,13 +477,13 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   await expect(button).toHaveAttribute('aria-pressed', 'true')
 
   // Dragged wider.
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
   const box = (await splitter.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 5 })
   await page.mouse.up()
-  await expect(splitter).not.toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', '24')
   const size = (await splitter.getAttribute('aria-valuenow'))!
   const width = (await left.boundingBox())!.width
 
@@ -583,7 +583,7 @@ test('the left, right and bottom panels at once do not overlap each other or the
   const leftSplitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await leftSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
-  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '48')
+  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '44')
   const rightSplitter = page.getByRole('separator', { name: 'Resize the right panel' })
   await rightSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')

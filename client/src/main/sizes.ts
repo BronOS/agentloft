@@ -70,6 +70,8 @@ function write(store: KeyStore | null, project: ProjectId, change: (s: Saved) =>
 export interface Sizes {
   get(name: string, fallback: number): number
   set(name: string, at: number): void
+  /** Forgets it: the default again. */
+  clear(name: string): void
 }
 
 export function sizesFor(project: ProjectId, store: KeyStore | null = browserStore()): Sizes {
@@ -79,6 +81,13 @@ export function sizesFor(project: ProjectId, store: KeyStore | null = browserSto
     set(name, at) {
       mine[name] = at
       write(store, project, (s) => ({ ...s, sizes: { ...s.sizes, [name]: at } }))
+    },
+    clear(name) {
+      delete mine[name]
+      write(store, project, (s) => {
+        const { [name]: _, ...sizes } = s.sizes
+        return { ...s, sizes }
+      })
     },
   }
 }
