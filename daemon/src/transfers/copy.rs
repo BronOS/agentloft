@@ -63,10 +63,17 @@ impl Source {
         let opened = self.root.open_at(&self.at, libc::O_RDONLY | libc::O_NONBLOCK).ok();
         let file = File::from(opened.filter(|o| o.real == self.at)?.fd);
         let st = fstat(file.as_fd()).ok().filter(|st| kind_of(st) == Kind::File)?;
-        // Before the first byte, so a change from here on shows.
-        let mark = Mark::of(&file).ok()?;
+        // Of one look, before the first byte: a change from here on shows, one of its permissions too.
         *lock_of(&self.now) = Some((file.try_clone().ok()?, Was::of(&st)));
-        Some((file, mark))
+        Some((file, Mark::told(&st)))
+    }
+
+    /// Whether `file` is still what it was when it was opened: its bytes, and who may read them.
+    fn still(&self, file: &File, mark: &Mark) -> bool {
+        let Ok(st) = fstat(file.as_fd()) else { return false };
+        let now = Was::of(&st);
+        Mark::told(&st).revision == mark.revision
+            && lock_of(&self.now).as_ref().is_some_and(|(_, was)| (was.mode, was.group) == (now.mode, now.group))
     }
 
     fn close(&self) {
@@ -474,7 +481,7 @@ impl Inner {
             let last = at + n == mark.size;
             // The last piece puts it in its place, so before that it is known that this is all of it.
             let read = file.read_exact(bytes);
-            let whole = read.is_ok() && (!last || Mark::of(&file).is_ok_and(|now| now.revision == mark.revision));
+            let whole = read.is_ok() && (!last || from.still(&file, &mark));
             if !whole {
                 self.give_up(item);
                 return match read {

@@ -265,14 +265,42 @@ async fn a_file_that_changes_under_the_copy_is_read_anew_or_left() {
     }
 }
 
+/// Its permissions and its bytes are of one moment: a private text never comes with the ones of an open one before it.
+#[tokio::test]
+async fn a_file_made_private_under_the_copy_is_read_anew() {
+    let r = rig();
+    let me = r.owner().by_ticket();
+    let at = r.put_there(&[("a", "abcdef")]).join("a");
+    chmod(&at, 0o644);
+    let begun = r.drops(&me, "", &[&at]).await.unwrap();
+    let id = begun["upload"].as_u64().unwrap() as u32;
+    let upload = r.s.transfers.uploads.mine(me.caller.connection, id).unwrap();
+    let from = upload.items[0].from.as_ref().unwrap();
+    let (file, mark) = from.open().unwrap();
+    assert!(from.still(&file, &mark));
+    // Also when the disk's clock shows nothing of it.
+    lock_of(&from.now).as_mut().unwrap().1.mode ^= 0o004;
+    assert!(!from.still(&file, &mark));
+    let done =
+        r.s.transfers.uploads.0.copy_one(&upload, &upload.items[0], from, &me.caller.outbox, &mut [0; 2], &mut |got| {
+            if got == 2 && mode_of(&at) != 0o600 {
+                chmod(&at, 0o600);
+                std::fs::write(&at, "SECRET").unwrap();
+            }
+        });
+    assert_eq!((done, r.text("a")), (Ok(()), "SECRET".into()));
+    assert_eq!(mode_of(&r.base.join("project/a")), 0o600);
+}
+
 /// Replace keeps the permissions of the file that is replaced, as an upload does. A copy that gets a name of its own after
 /// all, because that file is another one by then, keeps those it comes with.
 #[tokio::test]
 async fn a_copy_over_a_file_has_its_permissions_and_any_other_its_own() {
     type Act = fn(&Path);
-    let acts: [(&str, Step, Act, &str); 4] = [
+    let acts: [(&str, Step, Act, &str); 5] = [
         ("nothing", Step::Made, |_| {}, "key"),
         ("deleted", Step::Made, |at| std::fs::remove_file(at).unwrap(), "key"),
+        ("deleted at the last moment", Step::Ready, |at| std::fs::remove_file(at).unwrap(), "key"),
         ("saved anew", Step::Made, |at| std::fs::write(at, "theirs, later").unwrap(), "key (2)"),
         (
             "saved anew at the last moment",
@@ -300,6 +328,12 @@ async fn a_copy_over_a_file_has_its_permissions_and_any_other_its_own() {
             item.replace.store(true, Ordering::Relaxed);
             item.from.as_ref().unwrap().open().unwrap();
             let done = uploads.0.take_in(&upload, item, &me.caller.outbox, 0, b"mine", &mut |step| {
+                // Nobody else reads it before it is known whose permissions it gets.
+                if matches!(step, Step::Filled | Step::Checked | Step::Ready) {
+                    for (_, temp) in r.d.temps_left() {
+                        assert_eq!(mode_of(&r.base.join("project").join(&temp.name)) & 0o077, 0, "{what} at {step:?}");
+                    }
+                }
                 if step == when {
                     act(&there);
                 }

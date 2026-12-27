@@ -866,7 +866,7 @@ impl Inner {
         let to = dir.fd.as_fd();
         temp.placed.set(temp.seen());
         let replaced = match item.seen.as_ref().filter(|_| temp.replaces) {
-            Some(was) => replace(&*self.temps, temp, &dir, leaf, was, step)?,
+            Some(was) => replace(&*self.temps, temp, &dir, leaf, was, item.from.is_some(), step)?,
             None => false,
         };
         if let Some(from) = item.from.as_ref().filter(|_| temp.replaces && !replaced) {
@@ -900,22 +900,38 @@ impl Inner {
 /// Takes the place of the file `was` at `leaf`, and its permissions; that one is under the temporary name then. False:
 /// another one is there by now, or none, and nothing was changed there. The two change places in one step, so what somebody
 /// writes there in this very moment comes out, and goes back.
+///
+/// `copy`: under another name it is as its source, which may be private while `was` is not. So it is its owner's alone until
+/// it has the place, and gets the permissions of `was` only there.
 fn replace(
     temps: &dyn SaveTemps,
     temp: &Temp,
     dir: &Opened,
     leaf: &OsStr,
     was: &Was,
+    copy: bool,
     step: &mut dyn FnMut(Step),
 ) -> Result<bool, Why> {
     let (from, to, seen) = (temp.dir.fd.as_fd(), dir.fd.as_fd(), was.seen);
     let old = lstat_at(to, leaf).ok().flatten().filter(|st| Seen::of(st) == seen && temp.dir.real == dir.real);
     let Some(old) = old else {
-        // Under another name an upload is no more open than the file it was meant for. A copy is like its source then.
-        like(&temp.file, was)?;
+        // Under another name an upload is no more open than the file it was meant for.
+        if !copy {
+            like(&temp.file, was)?;
+        }
         return Ok(false);
     };
-    like(&temp.file, &Was::of(&old))?;
+    let old_one = Was::of(&old);
+    if !copy {
+        like(&temp.file, &old_one)?;
+    }
+    let took = || {
+        // Should this fail, it stays its owner's alone: it has the place already.
+        if copy && let Err(why) = like(&temp.file, &old_one) {
+            eprintln!("files.copy: a file keeps no permissions of the one it replaced: {}", why.wire().message);
+        }
+        Ok(true)
+    };
     let new = fstat(temp.file.as_fd())?;
     // From here on the temporary name may hold somebody's file: after a crash it goes only when it is one of these two.
     let known = [as_seen(&new), as_seen(&old)];
@@ -926,14 +942,14 @@ fn replace(
         // This disk has no such step: a plain rename, a few microseconds after the last look.
         Ok(false) => {
             rename_at(from, &temp.name, to, leaf, false)?;
-            return Ok(true);
+            return took();
         }
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
         Err(e) => return Err(e.into()),
     }
     step(Step::Swapped);
     if Seen::at(from, &temp.name) == Some(seen) {
-        return Ok(true);
+        return took();
     }
     put_back(temp, to, leaf, Seen::of(&new), step)
 }

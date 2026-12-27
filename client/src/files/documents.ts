@@ -237,8 +237,6 @@ export class Documents {
     doc.failed = null
     this.#changed(doc)
     await this.#saveNow(doc)
-    // The same text was on the disk already.
-    if (!unsaved(doc)) this.#settled(doc)
     return !unsaved(doc)
   }
 

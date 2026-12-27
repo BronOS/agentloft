@@ -11,6 +11,8 @@ const BLOCK = 200
 /** One line's height in pixels, as files.css has it. */
 const LINE = 19
 
+const oneEnd = (text: string) => text.replace(/\r\n?/g, '\n')
+
 function Side({ title, lines, marked, note, children }: { title: string; lines: readonly string[]; marked: readonly boolean[]; note?: string | undefined; children: ReactNode }): ReactNode {
   const box = useRef<HTMLPreElement>(null)
   // The first line that differs comes in sight.
@@ -56,7 +58,8 @@ export function Compare({ file, mine, disk, keep, take, close }: { file: number;
   const a = useMemo(() => shownText(mine).lines, [mine])
   const b = useMemo(() => shownText(shown.text ?? '').lines, [shown])
   const [inA, inB] = useMemo(() => differing(a, b), [a, b])
-  const alike = !inA.includes(true) && !inB.includes(true)
+  // Not by the marks: of two long texts they do not say that lines changed places.
+  const alike = useMemo(() => oneEnd(mine) === oneEnd(shown.text ?? ''), [mine, shown])
   const newer = disk.revision !== shown.revision
   const box = useKeysStay(file)
   // The keys come here with the two texts, and a screen reader says what is shown.

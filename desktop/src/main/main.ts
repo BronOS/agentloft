@@ -197,8 +197,9 @@ function open(kind: WindowKind): BrowserWindow {
 }
 
 /** These pages save what is typed in them, and the person says of each that has the only copy of a text whether it may go.
- * False: they go back to one. `drafts`: what the pages stored goes with them. */
-async function mayGo(pages: number[], drafts = false): Promise<boolean> {
+ * False: they go back to one. `drafts`: what the pages stored goes with them. `gave` hears of each page whose text they give
+ * up, before the next question. */
+async function mayGo(pages: number[], drafts = false, gave?: (id: number) => void): Promise<boolean> {
   const lost = await askToGo(pages, (id) => (givenUp.has(id) ? null : texts.ask(id, drafts)), (id) => {
     const w = wins.get(id)?.window
     if (!w || w.isDestroyed()) return Promise.resolve(true)
@@ -210,7 +211,7 @@ async function mayGo(pages: number[], drafts = false): Promise<boolean> {
     const answer = dialog.showMessageBox(w, LOSE_TEXT).then((r) => r.response === 1).finally(() => losing.delete(id))
     losing.set(id, answer)
     return answer
-  })
+  }, gave)
   for (const id of lost ?? []) givenUp.add(id)
   // They stay: what is typed there from now on was given up by nobody.
   if (lost === null) for (const id of pages) givenUp.delete(id)

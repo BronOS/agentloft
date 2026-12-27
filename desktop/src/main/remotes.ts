@@ -39,7 +39,7 @@ export interface RemoteDeps {
   leaving: (page: number) => Promise<boolean> | null
   /** The same for each of these, before their windows go. False: the person goes back to the text of one. `drafts`: what the
    * pages stored goes too, so a text with a draft there is asked about as well. */
-  mayGo: (pages: number[], drafts?: boolean) => Promise<boolean>
+  mayGo: (pages: number[], drafts?: boolean, gave?: (id: number) => void) => Promise<boolean>
   /** Something the list of daemons shows has changed. */
   changed: () => void
   newClient: (origin: string, daemon: string, client: { id: string; name: string }) => void
@@ -396,7 +396,7 @@ export function remotes(d: RemoteDeps) {
       hide: () => !w.isDestroyed() && w.hide(),
       show: () => !w.isDestroyed() && !kind.hidden && w.show(),
     }))
-    if (!(await mayGoForGood(windows, (ids) => d.mayGo(ids, true)))) return
+    if (!(await mayGoForGood(windows, (ids, gave) => d.mayGo(ids, true, gave)))) return
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined

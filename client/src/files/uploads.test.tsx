@@ -413,6 +413,19 @@ it('while the browser still hands out a dropped folder there is a line, and Canc
   expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull()
 })
 
+it('Cancel ends it at once also while the browser waits for a disk that does not answer', async () => {
+  const w = world()
+  const session = { client: { call: async (m: string) => (w.calls.push([m, null]), {}) }, onClient: () => () => {} } as unknown as Session
+  const stuck = { isFile: false, isDirectory: true, name: 'far', createReader: () => ({ readEntries: noop }) } as never
+  let how: Uploaded | null = null
+  await act(async () => void drop(session, { project: 'p1', folder: 'docs', tops: [{ file: new File([], 'far'), entry: stuck }] }, { projectName: 'harbor' }).then((h) => (how = h)))
+  await act(() => new Promise((r) => setTimeout(r, 700)))
+  await press('Cancel: Uploading far to docs/')
+  await vi.waitFor(() => expect(how).toEqual({ paths: [], cancelled: true }))
+  expect([w.calls, lastSaid()]).toEqual([[], 'Upload cancelled. Nothing half done is left.'])
+  expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull()
+})
+
 it('in the app what is on no disk, as a picture out of a web page, goes up', async () => {
   app.bridge = { pathOf: () => '' }
   expect(await dropped('a.png')).toEqual({ method: 'files.upload', paths: ['a.png'], said: 'a.png is in docs/' })

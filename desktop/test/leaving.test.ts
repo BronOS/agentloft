@@ -92,13 +92,13 @@ test('what is typed after a page has answered is asked about too, before its sto
     const given = new Set<number>()
     const questions: number[] = []
     const windows = [1, 2].map((id) => ({ id, hide: () => void shown.set(id, false), show: () => void shown.set(id, true) }))
-    const may = async (ids: number[]) => {
+    const may = async (ids: number[], gave: (id: number) => void) => {
       const lost = await mayGo(ids, (id) => (given.has(id) ? null : Promise.resolve(typed.get(id) !== '')), async (id) => {
         questions.push(id)
         // While they read the question about the second window, they type in the first one.
         if (id === 2 && shown.get(1)) typed.set(1, 'typed meanwhile')
         return id === 2 || lose
-      })
+      }, gave)
       for (const id of lost ?? []) given.add(id)
       return lost !== null
     }
@@ -109,6 +109,28 @@ test('what is typed after a page has answered is asked about too, before its sto
   // Gone back to at the first question: no window was hidden.
   const windows = [{ id: 1, hide: () => assert.fail('it stays'), show: () => assert.fail('it was not hidden') }]
   assert.equal(await mayGoForGood(windows, async () => false), false)
+})
+
+test('a text given up is given up as it was: nothing more is typed there while the person is asked about the next one', async () => {
+  for (const second of [true, false]) {
+    const typed = new Map([[1, 'one'], [2, 'two']])
+    const shown = new Map([[1, true], [2, true], [3, true]])
+    const given = new Map<number, string>()
+    const windows = [1, 2, 3].map((id) => ({ id, hide: () => void shown.set(id, false), show: () => void shown.set(id, true) }))
+    const may = async (ids: number[], gave: (id: number) => void) => {
+      const lost = await mayGo(ids, (id) => (given.has(id) ? null : Promise.resolve(typed.has(id))), async (id) => {
+        // While they read the question about the second window, they type on in the first one, if it is there.
+        if (id === 2 && shown.get(1)) typed.set(1, 'one, and typed meanwhile')
+        if (id === 1) given.set(1, typed.get(1)!)
+        return id === 1 || second
+      }, gave)
+      for (const id of lost ?? []) given.set(id, given.get(id) ?? typed.get(id)!)
+      return lost !== null
+    }
+    assert.equal(await mayGoForGood(windows, may), second)
+    assert.equal(given.get(1), typed.get(1), 'what goes is what they were asked about')
+    assert.deepEqual([...shown.values()], [!second, !second, !second], 'all go, or all are there again')
+  }
 })
 
 test('a page that does not answer, or is gone, claims no text: its own question is left to it', async () => {

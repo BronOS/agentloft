@@ -1067,6 +1067,30 @@ describe('line ends', () => {
     expect([w.on(), w.view()?.conflict, w.kept.size]).toEqual(['a\nb\n', null, 0])
   })
 
+  it('are kept over the version that was shown only while the file is still that one', async () => {
+    // `heard`: the window knows of the later text already, and Compare still shows the one before.
+    for (const heard of [true, false]) {
+      const w = world()
+      w.write('a.md', 'a\r\nb\n')
+      const p = await w.page()
+      p.type('a\nb\r\n')
+      await run()
+      w.write('a.md', 'a\nb\n')
+      w.told('a.md')
+      await run(SAVE_AFTER * 2)
+      const shown = w.view()!.conflict!.disk
+      w.write('a.md', 'theirs, later')
+      if (heard) w.told('a.md')
+      await run(SAVE_AFTER)
+      const kept = w.docs.keepMine(w.A, shown)
+      await run(SAVE_AFTER)
+      expect(await kept).toBe(false)
+      expect(w.on()).toBe('theirs, later')
+      expect(w.view()).toMatchObject({ unsaved: true, said: null, text: 'a\nb\r\n', conflict: { disk: { text: 'theirs, later' } } })
+      expect(w.kept.get('a.md')?.text).toBe('a\nb\r\n')
+    }
+  })
+
   it('that somebody else made all of one kind go with the next text that was typed', async () => {
     const w = world()
     w.write('a.md', 'a\r\nb\n')

@@ -151,10 +151,11 @@ export async function drop(session: Session, dropped: Drop, told: Told): Promise
     // The browser hands out a big folder one file at a time: the person sees that it is under way, and can end it.
     const under = begins(session, session.client, `${UPLOADING.doing} ${whatOf(names, 'item')} to ${toOf(to.folder, told)}`, told.signal)
     try {
-      const { files, leftOut } = await filesIn(tops, under.way.signal)
+      // A folder on a disk that does not answer: nobody waits for it once it is over.
+      const found = await unless(filesIn(tops, under.way.signal), under.way.signal)
       if (under.way.lost()) throw new Error(LOST)
-      if (under.way.signal.aborted) return cancelled(UPLOADING)
-      return await upload(session, { ...to, files, dropped: { leftOut } }, told, under)
+      if (found === null || under.way.signal.aborted) return cancelled(UPLOADING)
+      return await upload(session, { ...to, files: found.files, dropped: { leftOut: found.leftOut } }, told, under)
     } catch (e) {
       return refusal({ code: 'failed', message: `Nothing was uploaded: ${why(e)}` }, 0)
     } finally {

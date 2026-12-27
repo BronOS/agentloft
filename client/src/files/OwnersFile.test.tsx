@@ -2,7 +2,7 @@
 // when the plugin cannot.
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import type { FileInfo, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, FilesReadResult, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import { renderInApp } from '../../test/app.tsx'
 import { WinContext, type Win } from '../context.ts'
 import { Hosts } from '../plugins/frames.ts'
 import { HostsContext } from '../plugins/ViewHost.tsx'
+import { Compare } from './Compare.tsx'
 import { FilePane, loadOwners } from './FilePane.tsx'
 import { viewsOfFiles } from './views.ts'
 
@@ -163,6 +164,17 @@ describe('a file its opener’s page shows', () => {
     await settle()
     expect(r.shown.at(-1)).toBe('others\nend')
     expect(screen.queryByText('Not saved')).toBeNull()
+  })
+
+  it('two texts are said to differ in line ends alone only when they do, however long they are', async () => {
+    const lines = Array.from({ length: 2100 }, (_, n) => `line ${n}`)
+    const compare = (disk: string) =>
+      renderInApp(<Compare file={3} mine={lines.join('\n')} disk={{ revision: 'r2', text: disk, is: FACTS as FilesReadResult }} keep={nothing} take={null} close={nothing} />)
+    compare(lines.join('\r\n'))
+    expect(screen.getByText('Only the line ends differ.')).toBeTruthy()
+    cleanup()
+    compare(lines.toReversed().join('\n'))
+    expect(screen.queryByText('Only the line ends differ.')).toBeNull()
   })
 
   it('the keys follow to the two texts, and stay with the file when the conflict ends by itself', async () => {

@@ -58,8 +58,14 @@ export function leaving(ms = SAVE_MS) {
 }
 
 /** Asks these pages to save, then the person about each that has the only copy of a text, one after another. Null: they go
- * back to one, and none goes; else the pages whose text they give up. */
-export async function mayGo(pages: readonly number[], ask: (id: number) => Promise<boolean> | null, lose: (id: number) => Promise<boolean>): Promise<number[] | null> {
+ * back to one, and none goes; else the pages whose text they give up. `gave` hears of each of those at once, while the
+ * person is still to be asked about the next. */
+export async function mayGo(
+  pages: readonly number[],
+  ask: (id: number) => Promise<boolean> | null,
+  lose: (id: number) => Promise<boolean>,
+  gave: (id: number) => void = () => {},
+): Promise<number[] | null> {
   const only = await Promise.all(pages.map((id) => ask(id) ?? false))
   const lost: number[] = []
   for (const [n, id] of pages.entries()) {
@@ -67,6 +73,7 @@ export async function mayGo(pages: readonly number[], ask: (id: number) => Promi
     // One question at a time.
     if (!(await lose(id))) return null
     lost.push(id)
+    gave(id)
   }
   return lost
 }
@@ -80,20 +87,27 @@ export interface Going {
 
 /** Before windows go with all that their pages stored: `may` as {@link mayGo}, and once more when nobody can type in them any
  * more. What was typed after a page had answered, while the person was asked about another one, would be in nobody's
- * question. False: they go back to one, and all are there again. */
-export async function mayGoForGood(windows: readonly Going[], may: (ids: number[]) => Promise<boolean>): Promise<boolean> {
+ * question. One whose text they give up goes out of sight at once: it is not asked again, so nothing more is typed in it.
+ * False: they go back to one, and all are there again. */
+export async function mayGoForGood(windows: readonly Going[], may: (ids: number[], gave: (id: number) => void) => Promise<boolean>): Promise<boolean> {
   const ids = windows.map((w) => w.id)
-  if (!(await may(ids))) return false
-  const hide = () => {
-    for (const w of windows) w.hide()
+  const hidden = new Set<Going>()
+  const hide = (which: readonly Going[]) => {
+    for (const w of which) {
+      hidden.add(w)
+      w.hide()
+    }
   }
-  hide()
-  if (await may(ids)) {
-    // One came up again with its question.
-    hide()
-    return true
+  const gave = (id: number) => hide(windows.filter((w) => w.id === id))
+  if (await may(ids, gave)) {
+    hide(windows)
+    if (await may(ids, gave)) {
+      // One came up again with its question.
+      hide(windows)
+      return true
+    }
   }
-  for (const w of windows) w.show()
+  for (const w of hidden) w.show()
   return false
 }
 

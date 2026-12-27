@@ -128,7 +128,7 @@ impl Mark {
         Ok(Mark::told(&fstat(file.as_fd())?))
     }
 
-    fn told(st: &libc::stat) -> Mark {
+    pub(crate) fn told(st: &libc::stat) -> Mark {
         // The widths differ between systems.
         #[allow(clippy::unnecessary_cast)]
         let (id, names, mode) = ((st.st_dev as u64, st.st_ino as u64), st.st_nlink as u64, st.st_mode as u32 & 0o777);

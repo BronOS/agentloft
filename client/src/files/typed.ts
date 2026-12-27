@@ -88,11 +88,15 @@ export function offered(t: Typed, d: { text: string; revision: string; time: num
   t.conflict = { disk, other: null, draft: d.time }
 }
 
-/** The person's text goes over the version they were shown, or makes the file again. */
+/** The person's text goes over the version they were shown, or makes the file again. One that a save would not change goes
+ * nowhere, but only the file says whether it is still that one: until then the text is not saved, and nothing else that is
+ * there is the person's. */
 export function keep(t: Typed, shown: Conflict['disk']): void {
+  const nothing = shown !== 'gone' && same(t.text, shown.text, shown.is)
   t.anew = shown === 'gone'
   // Whatever is under the name by then is not what they were told of.
-  t.base = shown === 'gone' ? { ...t.base, text: null } : shown
+  t.base = shown === 'gone' ? { ...t.base, text: null } : nothing ? unseen(shown, shown.revision) : shown
+  t.unsure ||= nothing
   t.conflict = null
 }
 

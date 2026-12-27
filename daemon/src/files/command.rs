@@ -2,7 +2,8 @@
 //! the words it was split into when it was typed and started as they are, never by a shell, so nothing in a file's name
 //! is ever read as anything but its name; the path is absolute, so a name that begins with a dash is no option.
 
-use std::os::unix::fs::PermissionsExt;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::FILE_WORD;
@@ -43,10 +44,16 @@ pub fn fill(argv: &[String], path: &str) -> Vec<String> {
 }
 
 /// Why the command may not start for the project in `folder`, as a person reads it: its program lies in there, by its own
-/// path, by where a link leads, or as the first of its name in `path`, the PATH it starts with. What a project holds is not
-/// the person's choice: the next branch has another one. Asked at each start, since the one command is for every project.
+/// path, by where a link leads, or as the first of its name in `path`, the PATH it starts with: the first that the terminal
+/// takes too. What a project holds is not the person's choice: the next branch has another one. Asked at each start, since
+/// the one command is for every project.
 pub fn outside(argv: &[String], folder: &Path, path: &str) -> Result<(), String> {
-    let runs = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    // As portable-pty asks: a program that this user may not run is passed over, whoever else may.
+    let runs = |p: &PathBuf| {
+        let name = CString::new(p.as_os_str().as_bytes());
+        // SAFETY: a C string.
+        !p.is_dir() && name.is_ok_and(|name| unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0)
+    };
     let program = argv.first().map(PathBuf::from).and_then(|p| match p.is_absolute() {
         true => Some(p),
         false => path.split(':').map(|dir| Path::new(dir).join(&p)).find(runs),
@@ -67,6 +74,8 @@ pub fn program(argv: &[String]) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     fn words(words: &[&str]) -> Vec<String> {
@@ -131,6 +140,9 @@ mod tests {
             assert!(!named(dirs), "{dirs:?}");
         }
         assert!(named(&["tools", "project"]) && named(&["nowhere"]));
+        // The first one is for others to run and not for this user: the terminal goes on to the next.
+        std::fs::set_permissions(tools.join("viewer"), std::fs::Permissions::from_mode(0o655)).unwrap();
+        assert!(!named(&["tools", "project"]));
     }
 
     /// Whatever the file is called, it is one word, and no other word changes.
