@@ -35,6 +35,7 @@ const show = (text) => {
 view.file.onChange(show)
 show(await view.file.text())
 t.readOnly = false
+t.dataset.readOnly = view.file.readOnly
 t.addEventListener('input', () => {
   try {
     view.file.edited(t.value)
@@ -376,6 +377,56 @@ test('a file that cannot be written: the bar and the notice say so, and closing 
   await topTab(page, 'a.note').click()
   await expect(field(page)).toHaveValue('theirs\nsecond\n')
   await expect(pane(page).locator('.note')).toHaveCount(0)
+})
+
+test('while a file closes nothing more is typed in it, and what was is saved', async ({ page }) => {
+  const p = await project()
+  let go: (() => void) | null = null
+  await page.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      if (m.toString().includes('"files.close"')) go = () => server.send(m)
+      else server.send(m)
+    })
+  })
+  await at(page, p.id, (await p.file(A, { keep: true })).id)
+  await type(page, 'mine ')
+  const frame = (await page.locator('.vframe[data-file]:not([hidden]) iframe').boundingBox())!
+  await topTab(page, 'a.note').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close file' }).click()
+  await expect.poll(() => go !== null).toBe(true)
+  // The daemon has not closed it yet. A click brings the keys to the page no more.
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2)
+  await page.keyboard.type('late')
+  await page.waitForTimeout(300)
+  await expect(field(page)).toHaveValue('mine a: first\nsecond\n')
+  go!()
+  await expect(topTab(page, 'a.note')).toHaveCount(0)
+  await page.waitForTimeout(1500)
+  await expect(topTab(page, 'a.note')).toHaveCount(0)
+  expect(p.read(A)).toBe('mine a: first\nsecond\n')
+})
+
+test('a file that may be changed now, or no more, tells its page, which keeps the keys', async ({ page }) => {
+  const p = await project()
+  chmodSync(join(p.folder, A), 0o400)
+  await at(page, p.id, (await p.file(A, { keep: true })).id)
+  const note = pane(page).getByText('Read only', { exact: true })
+  await expect(field(page)).toHaveValue('a: first\nsecond\n')
+  await field(page).click()
+  const readOnly = () => field(page).getAttribute('data-read-only')
+  await expect.poll(readOnly).toBe('true')
+  await expect(note).toBeVisible()
+  chmodSync(join(p.folder, A), 0o600)
+  await expect.poll(readOnly).toBe('false')
+  await expect(note).toHaveCount(0)
+  // Without another click.
+  await expect.poll(() => field(page).evaluate(() => document.hasFocus())).toBe(true)
+  await type(page, 'now ')
+  await expect.poll(() => p.read(A)).toBe('now a: first\nsecond\n')
+  chmodSync(join(p.folder, A), 0o400)
+  await expect.poll(readOnly).toBe('true')
+  await expect(field(page)).toHaveValue(p.read(A))
 })
 
 test('without a storage in the browser, the window says that it has the only copy, and a reload asks', async ({ page }) => {

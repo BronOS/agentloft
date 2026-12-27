@@ -40,9 +40,18 @@ export interface Typed {
   sent: string[]
 }
 
-/** Line ends apart: the daemon keeps the file's own. */
-const plain = (s: string) => (s.includes('\r') ? s.replace(/\r\n?/g, '\n') : s)
-export const same = (a: string | null, b: string | null) => a !== null && b !== null && (a === b || plain(a) === plain(b))
+const plain = (s: string) => (s.includes('\r\n') ? s.replaceAll('\r\n', '\n') : s)
+/** Whether two texts are one in the file that is `is`: a save keeps its line ends whatever the text has (`as_it_was` in the
+ * daemon's save.rs), but where they are mixed each line has the end the text gives it. */
+export const same = (a: string | null, b: string | null, is: FilesReadResult) =>
+  a !== null && b !== null && (a === b || (is.text?.lineEnds !== 'mixed' && plain(a) === plain(b)))
+
+/** The line ends of a text, as the daemon says them (text.rs). */
+export function lineEnds(text: string): 'lf' | 'crlf' | 'mixed' {
+  const all = text.split('\n').length
+  const crlf = text.split('\r\n').length
+  return crlf === 1 ? 'lf' : crlf === all ? 'crlf' : 'mixed'
+}
 
 /** A version nobody's text was typed over. */
 const unseen = (v: Version, revision: string): Version => ({ ...v, text: null, revision })
@@ -50,7 +59,7 @@ const unseen = (v: Version, revision: string): Version => ({ ...v, text: null, r
 export const fresh = (base: Version): Typed => ({ text: base.text ?? '', base, conflict: null, anew: false, flying: null, unsure: false, sent: [] })
 
 /** The person's text differs from what they last saw on the disk, or waits for them. */
-const theirs = (t: Typed) => t.conflict !== null || t.anew || !same(t.text, t.base.text)
+const theirs = (t: Typed) => t.conflict !== null || t.anew || !same(t.text, t.base.text, t.base.is)
 
 /** Whether the disk may have another text than the person. */
 export const unsaved = (t: Typed): boolean => theirs(t) || t.unsure || t.flying !== null
@@ -59,7 +68,7 @@ export const unsaved = (t: Typed): boolean => theirs(t) || t.unsure || t.flying 
  * the disk, and the person has not seen it. */
 export function typed(t: Typed, text: string, crossed: boolean): void {
   t.text = text
-  if (!crossed || t.base.text === null || same(text, t.base.text)) return
+  if (!crossed || t.base.text === null || same(text, t.base.text, t.base.is)) return
   t.conflict ??= { disk: t.base, other: null, draft: null }
   t.base = unseen(t.base, '')
 }
@@ -147,13 +156,13 @@ export function found(t: Typed, v: Version, other: string | null): 'same' | 'sav
   t.anew = false
   // The person is told of a second text, whatever is under the name now.
   if (second === null) {
-    if (same(v.text, t.text)) {
+    if (same(v.text, t.text, v.is)) {
       t.base = v
       t.conflict = null
       t.sent = []
       return had ? 'saved' : 'same'
     }
-    if (!c?.draft && (same(v.text, t.base.text) || t.sent.some((s) => same(v.text, s)))) {
+    if (!c?.draft && (same(v.text, t.base.text, v.is) || t.sent.some((s) => same(v.text, s, v.is)))) {
       t.base = v
       t.conflict = null
       return 'over'

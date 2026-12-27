@@ -458,7 +458,7 @@ async fn others_at_every_step_lose_nothing() {
         }),
     ];
     for (what, act) in acts {
-        for at in [Made, Filled, Folder, Checked, Swapped, Placed] {
+        for at in [Made, Filled, Folder, Checked, Ready, Swapped, Placed] {
             for replace in [false, true] {
                 let r = rig();
                 let me = r.owner();
@@ -496,6 +496,157 @@ async fn others_at_every_step_lose_nothing() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Somebody replaces the file in the very moment before the two change places, and somebody writes again, in any way, while
+/// the upload has the name: nothing of theirs is lost, and none of it is said to be the upload.
+#[tokio::test]
+async fn others_twice_around_a_replace_lose_nothing_and_are_never_the_upload() {
+    type Act = fn(&Path);
+    let acts: [(&str, Act, bool); 4] = [
+        (
+            "replaces it",
+            |p| {
+                std::fs::write(p.join("new"), "second").unwrap();
+                std::fs::rename(p.join("new"), p.join("n.md")).unwrap();
+            },
+            true,
+        ),
+        ("writes into it", |p| std::fs::write(p.join("n.md"), "second").unwrap(), true),
+        ("takes it away", |p| std::fs::rename(p.join("n.md"), p.join("away")).unwrap(), false),
+        ("does nothing", |_| {}, false),
+    ];
+    for (what, act, writes) in acts {
+        for at in [Step::Swapped, Step::Back] {
+            let r = rig();
+            let me = r.owner();
+            let p = r.project();
+            std::fs::write(p.join("n.md"), "old").unwrap();
+            let u = r.under(&me, "", &[("n.md", 4)], true).await;
+            let mut acted = false;
+            let done = r.s.transfers.uploads.piece_by(&u.held[0], 0, b"mine", &mut |step| {
+                if step == Step::Ready {
+                    std::fs::write(p.join("theirs"), "first").unwrap();
+                    std::fs::rename(p.join("theirs"), p.join("n.md")).unwrap();
+                } else if step == at && !acted {
+                    acted = true;
+                    act(&p);
+                }
+            });
+            assert!(acted);
+            r.s.transfers.uploads.end(me.caller.connection, u.id, false);
+            let all = r.all();
+            let say = format!("{what} at {at:?}: {done:?} {all:?}");
+            assert!(r.d.temps_left().is_empty(), "{say}");
+            assert!(all.values().any(|text| text == "first"), "{say}");
+            assert_eq!(all.values().any(|text| text == "second"), writes, "{say}");
+            match &done {
+                Ok(piece) => assert_eq!(all[piece.path.as_deref().unwrap()], "mine", "{say}"),
+                Err(why) => assert!(matches!(why, Why::Failed(_)) && what != "does nothing", "{say}"),
+            }
+            if writes {
+                assert_eq!(all["n.md"], "second", "what was written last has the name: {say}");
+            }
+        }
+    }
+}
+
+/// The daemon ends at any moment of a Replace: the next start removes the file the person gave up, or the one that was sent,
+/// and nothing else.
+#[tokio::test]
+async fn a_crash_around_a_replace_loses_nobody_s_file() {
+    use Step::*;
+    for at in [Made, Filled, Folder, Checked, Ready, Swapped, Placed] {
+        for theirs in [false, true] {
+            let r = rig();
+            let me = r.owner();
+            let p = r.project();
+            std::fs::write(p.join("n.md"), "old").unwrap();
+            let u = r.under(&me, "", &[("n.md", 4)], true).await;
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                r.s.transfers.uploads.piece_by(&u.held[0], 0, b"mine", &mut |step| {
+                    if step == Ready && theirs {
+                        std::fs::write(p.join("theirs"), "agent's").unwrap();
+                        std::fs::rename(p.join("theirs"), p.join("n.md")).unwrap();
+                    }
+                    if step == at {
+                        std::panic::resume_unwind(Box::new("the daemon ends"));
+                    }
+                })
+            }));
+            assert!(ended.is_err());
+            crate::files::save::sweep(&*r.s.transfers.fence, &*r.d, r.d.temps_left());
+            assert!(r.d.temps_left().is_empty());
+            let all = everything(&p);
+            let temps: Vec<&String> = all.iter().filter(|(k, _)| k.contains(".al-")).map(|(_, text)| text).collect();
+            let say = format!("{at:?}, theirs {theirs}: {all:?}");
+            let swapped = matches!(at, Swapped | Placed);
+            let agents = theirs && (swapped || at == Ready);
+            assert_eq!(all.values().any(|text| text == "agent's"), agents, "{say}");
+            assert_eq!(temps, if agents && at == Swapped { vec!["agent's"] } else { vec![] }, "{say}");
+            let name = if at == Placed && agents { "n (2).md" } else { "n.md" };
+            assert_eq!(all[name] == "mine", swapped, "{say}");
+        }
+    }
+}
+
+/// What comes in for a private file is as private from its first byte, and stays so under another name.
+#[tokio::test]
+async fn a_private_file_s_new_text_is_private_from_the_first_byte() {
+    // Under a umask that gives everybody the new files; a stricter one, which is the whole process's, would hide a mistake.
+    const UNDER: &str = "AGENTLOFT_TEST_UMASK_SET";
+    if std::env::var_os(UNDER).is_none() {
+        let me = std::env::current_exe().unwrap();
+        let name = std::thread::current().name().unwrap().to_owned();
+        let mut again = std::process::Command::new("/bin/sh");
+        again.args(["-c", "umask 022; exec \"$0\" --exact \"$1\""]).arg(me).arg(name).env(UNDER, "1");
+        let out = again.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mode = |at: PathBuf| at.metadata().unwrap().mode() & 0o777;
+    for changed in [false, true] {
+        let r = rig();
+        let me = r.owner();
+        let up = &r.s.transfers.uploads;
+        let p = r.project();
+        std::fs::write(p.join("key"), "old").unwrap();
+        std::fs::set_permissions(p.join("key"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        let u = r.under(&me, "", &[("key", 4)], true).await;
+        up.piece(&u.held[0], 0, b"mi").unwrap();
+        let temp = everything(&p).into_keys().find(|k| own_temp(k)).unwrap();
+        assert_eq!(mode(p.join(temp)), 0o600);
+        if changed {
+            std::fs::write(p.join("key"), "agent's").unwrap();
+        }
+        let at = path(up.piece(&u.held[0], 2, b"ne"));
+        assert_eq!(at, if changed { "key (2)" } else { "key" });
+        assert_eq!(mode(p.join(at)), 0o600);
+    }
+}
+
+/// A group that cannot be kept gets no more than everybody has.
+#[test]
+fn the_new_file_is_no_more_open_than_the_one_it_replaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = File::create(tmp.path().join("f")).unwrap();
+    let st = fstat(file.as_fd()).unwrap();
+    let was = |mode, group| Was { seen: Seen::of(&st), mode, group };
+    // No group of this user's, who is not the system's administrator.
+    let another = 0x7fff_fff0;
+    for (mode, kept, else_) in
+        [(0o640, 0o640, 0o600), (0o664, 0o664, 0o644), (0o4755, 0o755, 0o755), (0o600, 0o600, 0o600)]
+    {
+        let now = || file.metadata().unwrap().mode() & 0o7777;
+        like(&file, &was(mode, st.st_gid)).unwrap();
+        assert_eq!(now(), kept, "{mode:o}");
+        // SAFETY: no arguments, and no failure.
+        if unsafe { libc::geteuid() } != 0 {
+            like(&file, &was(mode, another)).unwrap();
+            assert_eq!(now(), else_, "{mode:o}");
         }
     }
 }

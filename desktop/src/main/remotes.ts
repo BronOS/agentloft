@@ -36,8 +36,9 @@ export interface RemoteDeps {
   /** The page of this id saves, or keeps, what is typed in it; null when it has nothing, else whether it still has the only
    * copy of a text. */
   leaving: (page: number) => Promise<boolean> | null
-  /** The same for each of these, before their windows go. False: the person goes back to the text of one. */
-  mayGo: (pages: number[]) => Promise<boolean>
+  /** The same for each of these, before their windows go. False: the person goes back to the text of one. `drafts`: what the
+   * pages stored goes too, so a text with a draft there is asked about as well. */
+  mayGo: (pages: number[], drafts?: boolean) => Promise<boolean>
   /** Something the list of daemons shows has changed. */
   changed: () => void
   newClient: (origin: string, daemon: string, client: { id: string; name: string }) => void
@@ -388,7 +389,7 @@ export function remotes(d: RemoteDeps) {
 
   async function leave(origin: string): Promise<void> {
     // Saved there while the app still may: the drafts go with its storage.
-    if (!(await d.mayGo(of(origin).map((w) => w.rec.window.webContents.id)))) return
+    if (!(await d.mayGo(of(origin).map((w) => w.rec.window.webContents.id), true))) return
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined

@@ -265,6 +265,10 @@ impl Watching {
     /// of every other one, also of one that came before the folder was watched. On the daemon's runtime.
     pub fn read(&self, file: &FileInfo, spot: &Spot, mark: Option<&Mark>) {
         let mut files = self.0.files();
+        // A slow look at the file before: the pane is gone, or its next file is followed already.
+        if self.0.panes.file(file.id).is_none_or(|now| now.generation != file.generation) {
+            return;
+        }
         let (told, mode) = (mark.map(|m| m.revision.clone()), mark.map(|m| m.mode));
         if let Some(known) = files.get_mut(&file.id)
             && known.generation == file.generation

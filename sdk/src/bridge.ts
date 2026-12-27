@@ -95,8 +95,9 @@ export interface AppWindow {
   appPage?(page: AppPage): Promise<void>
   /** The page keeps typed text: from now on the app asks it to save before the window goes (closed, quit, or moved to
    * another address), and waits for `save` up to 2 s. It says whether this page has the only copy of a text, so that the
-   * app asks the person first. An older app does not. */
-  onLeaving?(save: () => Promise<boolean>): () => void
+   * app asks the person first. An older app does not. `drafts`: the page's storage goes too, so a draft there is no copy;
+   * an older app does not say it. */
+  onLeaving?(save: (drafts?: boolean) => Promise<boolean>): () => void
 }
 
 /** What only a window on another computer's daemon has. */

@@ -14,6 +14,8 @@ export interface PageSide {
   change(text: string, at: number): void
   /** The page hands over what is typed in it; done once it has. */
   flush(): Promise<void>
+  /** While its pane closes the page cannot be typed in: it gives the keys up, and may have them again when it stays. */
+  hold(on: boolean): void
 }
 
 /** What a page does to its file's text, for as long as it lives. */

@@ -33,7 +33,7 @@ use tokio::time::Instant;
 use super::tokens::{self, Held, Tokens};
 use crate::auth::front_door::Place;
 use crate::files;
-use crate::files::save::{DIR, exchange, forget, in_place, set_mode};
+use crate::files::save::{DIR, TURNS, as_seen, exchange, forget, in_place, set_mode};
 use crate::outbox::Outbox;
 use crate::plugins::fence::{Opened, Refusal, RelPath, Root, denied_name, fold, openat};
 use crate::plugins::files::{
@@ -78,6 +78,14 @@ pub struct DroppedOn {
     pub run: u32,
     /// How often a person had typed there ([`crate::viewers::Live::keyed`]).
     pub keyed: u64,
+}
+
+/// The files of a drop that are up.
+pub struct Dropped {
+    pub on: DroppedOn,
+    pub paths: Vec<PathBuf>,
+    /// Whether their paths are typed.
+    pub typed: Arc<Mutex<bool>>,
 }
 
 /// Where an upload goes, and who may still send it.
@@ -168,6 +176,26 @@ impl Seen {
             modified: (st.st_mtime as i64, st.st_mtime_nsec as i64),
         }
     }
+
+    fn at(dir: BorrowedFd, name: &OsStr) -> Option<Seen> {
+        lstat_at(dir, name).ok().flatten().as_ref().map(Seen::of)
+    }
+}
+
+/// The file the person was asked about.
+struct Was {
+    seen: Seen,
+    mode: u32,
+    group: libc::gid_t,
+}
+
+impl Was {
+    fn of(st: &libc::stat) -> Was {
+        // `st_mode` is 32 bits on Linux and 16 on macOS.
+        #[allow(clippy::unnecessary_cast)]
+        let mode = st.st_mode as u32;
+        Was { seen: Seen::of(st), mode, group: st.st_gid }
+    }
 }
 
 /// The temporary file of one that comes.
@@ -177,11 +205,13 @@ struct Temp {
     name: OsString,
     file: File,
     received: u64,
+    /// The person said Replace, before its first byte: only they read it until it has its place.
+    replaces: bool,
 }
 
 impl Temp {
     /// Beside the file's place, recorded before it is made.
-    fn make(temps: &dyn SaveTemps, root: &Root, dir: Opened, mode: u32) -> Result<Temp, Why> {
+    fn make(temps: &dyn SaveTemps, root: &Root, dir: Opened, mode: u32, replaces: bool) -> Result<Temp, Why> {
         let folder: Option<Vec<&str>> = dir.real.names().iter().map(|n| n.to_str()).collect();
         let name = temp_name();
         let folder = folder.ok_or(Refusal::BadPath)?.join("/");
@@ -190,7 +220,7 @@ impl Temp {
         let name = OsString::from(name);
         let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         match openat(dir.fd.as_fd(), &name, flags, mode as libc::mode_t) {
-            Ok(fd) => Ok(Temp { record, dir, name, file: File::from(fd), received: 0 }),
+            Ok(fd) => Ok(Temp { record, dir, name, file: File::from(fd), received: 0, replaces }),
             Err(e) => {
                 temps.temp_done(record);
                 Err(e.into())
@@ -206,10 +236,14 @@ impl Temp {
     }
 
     fn remove(self, temps: &dyn SaveTemps) {
-        // Never a file somebody else put under its name.
-        match self.is(self.dir.fd.as_fd(), &self.name) {
-            true => forget(temps, self.record, self.dir.fd.as_fd(), &self.name),
-            false => temps.temp_done(self.record),
+        let dir = self.dir.fd.as_fd();
+        if self.is(dir, &self.name) {
+            return forget(temps, self.record, dir, &self.name);
+        }
+        // Never a file somebody else has under its name: it stays, without its record.
+        temps.temp_done(self.record);
+        if !matches!(lstat_at(dir, &self.name), Ok(None)) {
+            eprintln!("files.upload: a file that was there during an upload is kept as {}", self.name.display());
         }
     }
 }
@@ -231,7 +265,7 @@ struct Item {
     from: Option<copy::Source>,
     size: u64,
     /// The file that had its name when the upload began.
-    seen: Option<Seen>,
+    seen: Option<Was>,
     replace: AtomicBool,
     state: Mutex<State>,
 }
@@ -259,6 +293,8 @@ struct Upload {
     /// The folders it made.
     made: Mutex<Vec<RelPath>>,
     clock: Mutex<Clock>,
+    /// The paths of a drop are in its terminal: they go there once. Held while they are typed.
+    typed: Arc<Mutex<bool>>,
     /// It may end sooner than its watch thinks: the person has decided, or it is over.
     sooner: Notify,
     over: AtomicBool,
@@ -275,8 +311,12 @@ enum Step {
     Folder,
     /// Everything was looked at for the last time.
     Checked,
-    /// It has changed places with the file it replaces.
+    /// It is recorded what a crash may leave, and the two are about to change places.
+    Ready,
+    /// They have.
     Swapped,
+    /// What came out is somebody else's, and is about to go back.
+    Back,
     Placed,
 }
 
@@ -388,6 +428,7 @@ impl Uploads {
                 folders: Mutex::default(),
                 made: Mutex::default(),
                 clock: Mutex::new(clock),
+                typed: Arc::default(),
                 sooner: Notify::new(),
                 over: AtomicBool::new(false),
             };
@@ -492,11 +533,12 @@ impl Uploads {
 
     /// The files of a drop, once all of them are there: whole paths, a folder once for all in it. None before that: a line
     /// with a path missing would be read as the whole.
-    pub fn dropped(&self, connection: ConnectionId, id: u32) -> Option<(DroppedOn, Vec<PathBuf>)> {
+    pub fn dropped(&self, connection: ConnectionId, id: u32) -> Option<Dropped> {
         let upload = self.mine(connection, id)?;
         let For::Drop(on) = upload.into.what else { return None };
+        let typed = upload.typed.clone();
         if !upload.all_there() {
-            return Some((on, Vec::new()));
+            return Some(Dropped { on, paths: Vec::new(), typed });
         }
         let mut seen = HashSet::new();
         let first = |item: &Item| match &*lock_of(&item.state) {
@@ -504,7 +546,8 @@ impl Uploads {
             _ => None,
         };
         let names = upload.items.iter().filter_map(first).filter(|name| seen.insert(name.clone()));
-        Some((on, names.map(|name| upload.into.root.join(name)).collect()))
+        let paths = names.map(|name| upload.into.root.join(name)).collect();
+        Some(Dropped { on, paths, typed })
     }
 
     #[cfg(test)]
@@ -690,12 +733,13 @@ impl Inner {
                 if !in_place(&root, &dir) {
                     return Err(Why::Moved);
                 }
+                let replaces = item.seen.is_some() && item.replace.load(Ordering::Relaxed);
                 let mode = match &item.from {
+                    _ if replaces || upload.into.is_drop() => 0o600,
                     Some(from) => from.mode(),
-                    None if upload.into.is_drop() => 0o600,
                     None => 0o666,
                 };
-                Temp::make(&*self.temps, &root, dir, mode)?
+                Temp::make(&*self.temps, &root, dir, mode, replaces)?
             }
         };
         step(Step::Made);
@@ -777,9 +821,8 @@ impl Inner {
         }
         step(Step::Checked);
         let to = dir.fd.as_fd();
-        let replaces = item.seen.filter(|_| item.replace.load(Ordering::Relaxed));
-        let replaced = match replaces {
-            Some(seen) => replace(temp, &dir, leaf, seen, step)?,
+        let replaced = match item.seen.as_ref().filter(|_| temp.replaces) {
+            Some(was) => replace(&*self.temps, temp, &dir, leaf, was, step)?,
             None => false,
         };
         let name = if replaced { leaf.to_os_string() } else { new_name(temp, to, leaf)? };
@@ -806,19 +849,30 @@ impl Inner {
     }
 }
 
-/// Takes the place of the file `seen` at `leaf`, and its permissions; that one is under the temporary name then. False:
-/// another one is there by now, or none, and nothing was changed. The two change places in one step, so what somebody
+/// Takes the place of the file `was` at `leaf`, and its permissions; that one is under the temporary name then. False:
+/// another one is there by now, or none, and nothing was changed there. The two change places in one step, so what somebody
 /// writes there in this very moment comes out, and goes back.
-fn replace(temp: &Temp, dir: &Opened, leaf: &OsStr, seen: Seen, step: &mut dyn FnMut(Step)) -> Result<bool, Why> {
-    let (from, to) = (temp.dir.fd.as_fd(), dir.fd.as_fd());
-    let still = |dir, name| lstat_at(dir, name).ok().flatten().filter(|st| Seen::of(st) == seen);
-    let Some(old) = still(to, leaf) else { return Ok(false) };
-    if temp.dir.real != dir.real {
+fn replace(
+    temps: &dyn SaveTemps,
+    temp: &Temp,
+    dir: &Opened,
+    leaf: &OsStr,
+    was: &Was,
+    step: &mut dyn FnMut(Step),
+) -> Result<bool, Why> {
+    let (from, to, seen) = (temp.dir.fd.as_fd(), dir.fd.as_fd(), was.seen);
+    let old = lstat_at(to, leaf).ok().flatten().filter(|st| Seen::of(st) == seen && temp.dir.real == dir.real);
+    let Some(old) = old else {
+        // Under another name it is no more open than the file it was meant for.
+        like(&temp.file, was)?;
         return Ok(false);
-    }
-    // `st_mode` is 32 bits on Linux and 16 on macOS. Never set-id.
-    #[allow(clippy::unnecessary_cast)]
-    set_mode(&temp.file, old.st_mode as u32)?;
+    };
+    like(&temp.file, &Was::of(&old))?;
+    let new = fstat(temp.file.as_fd())?;
+    // From here on the temporary name may hold somebody's file: after a crash it goes only when it is one of these two.
+    let known = [as_seen(&new), as_seen(&old)];
+    temps.temp_ready(temp.record, &known).map_err(|_| Why::Failed("it could not be written".into()))?;
+    step(Step::Ready);
     match exchange(from, &temp.name, leaf) {
         Ok(true) => {}
         // This disk has no such step: a plain rename, a few microseconds after the last look.
@@ -830,16 +884,46 @@ fn replace(temp: &Temp, dir: &Opened, leaf: &OsStr, seen: Seen, step: &mut dyn F
         Err(e) => return Err(e.into()),
     }
     step(Step::Swapped);
-    if still(from, &temp.name).is_some() {
+    if Seen::at(from, &temp.name) == Some(seen) {
         return Ok(true);
     }
-    // Somebody else's: back it goes.
-    if matches!(exchange(from, &temp.name, leaf), Ok(true)) {
-        return Ok(false);
+    put_back(temp, to, leaf, Seen::of(&new), step)
+}
+
+/// Somebody else's file came out in the exchange, and goes back. False: what is under the temporary name is the upload
+/// again, as it was sent. Else others wrote to the name once more, or took it away, while the upload had it: what they
+/// left there last has the name, what came out before it gets one like it, and the upload is over.
+fn put_back(temp: &Temp, to: BorrowedFd, leaf: &OsStr, ours: Seen, step: &mut dyn FnMut(Step)) -> Result<bool, Why> {
+    let from = temp.dir.fd.as_fd();
+    // What was last put at the name. When it comes out as it went in, nobody wrote after what has just gone back.
+    let mut put = Some(ours);
+    for _ in 0..TURNS {
+        let theirs = Seen::at(from, &temp.name);
+        step(Step::Back);
+        if !matches!(exchange(from, &temp.name, leaf), Ok(true)) {
+            break;
+        }
+        let out = Seen::at(from, &temp.name);
+        if out.is_some() && out == put {
+            if out == Some(ours) {
+                return Ok(false);
+            }
+            break;
+        }
+        put = theirs;
     }
-    // They took the name away as well. What came out has a name again, and the new file has none.
     new_name(temp, to, leaf)?;
-    Err(Why::Moved)
+    Err(Why::Failed("something else wrote to that file at the same moment: upload it again".into()))
+}
+
+/// Gives the new file the group and the permissions of the one it replaces, never set-id. A group this user is not in
+/// cannot be kept: the one it has instead may do no more than everybody.
+fn like(file: &File, was: &Was) -> Result<(), Why> {
+    let kept = fstat(file.as_fd())?.st_gid == was.group
+        // SAFETY: a valid descriptor; -1 leaves the owner as it is.
+        || unsafe { libc::fchown(file.as_raw_fd(), libc::uid_t::MAX, was.group) } == 0;
+    let everybody = (was.mode & 0o007) << 3;
+    Ok(set_mode(file, if kept { was.mode } else { was.mode & (0o707 | everybody) })?)
 }
 
 fn placed(upload: &Upload, item: &Item, real: &RelPath) -> UploadPiece {
@@ -942,7 +1026,7 @@ fn taken(dir: &Opened, items: &mut [Item]) -> Result<Vec<TakenName>, Why> {
             }
             let replace = n == last && kind == Kind::File;
             if replace {
-                item.seen = Some(Seen::of(&st));
+                item.seen = Some(Was::of(&st));
             }
             let path = item.names[..=n].join("/");
             match told.get(&path) {

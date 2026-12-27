@@ -89,7 +89,7 @@ export async function download(session: Session, project: string, path: string, 
 
 /** The token. The daemon reads the disk, so what is typed there and not saved is saved first; a download without it would
  * look whole. */
-async function ask(client: LiveClient, project: string, path: string, cancelled: () => boolean): Promise<Got | null> {
+async function ask(client: LiveClient, project: string, path: string, cancelled: () => boolean, followed = false): Promise<Got | null> {
   const [first, ...more] = (await held.settled?.(project, path)) ?? []
   if (cancelled()) return null
   if (first !== undefined) {
@@ -99,10 +99,11 @@ async function ask(client: LiveClient, project: string, path: string, cancelled:
   // Its folder may be taken back while it is counted: the daemon says so before it answers.
   const told = new Map<number, DownloadData>()
   const off = client.on('files.download.progress', (d) => void told.set(d.download, d))
-  return client
-    .call('files.download', { project, path })
-    .then((got) => ({ ...got, before: told.get(got.download) }))
-    .finally(off)
+  const got = await client.call('files.download', { project, path }).finally(off)
+  if (got.path === path || followed) return { ...got, before: told.get(got.download) }
+  // A link: what is typed in the file it leads to is kept under that one's own name.
+  end(client, got.download)
+  return ask(client, project, got.path, cancelled, true)
 }
 
 function end(client: LiveClient, id: number): void {

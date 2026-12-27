@@ -197,9 +197,9 @@ function open(kind: WindowKind): BrowserWindow {
 }
 
 /** These pages save what is typed in them, and the person says of each that has the only copy of a text whether it may go.
- * False: they go back to one. */
-async function mayGo(pages: number[]): Promise<boolean> {
-  const lost = await askToGo(pages, texts.ask, (id) => {
+ * False: they go back to one. `drafts`: what the pages stored goes with them. */
+async function mayGo(pages: number[], drafts = false): Promise<boolean> {
+  const lost = await askToGo(pages, (id) => texts.ask(id, drafts), (id) => {
     const w = wins.get(id)?.window
     if (!w || w.isDestroyed()) return Promise.resolve(true)
     const under = losing.get(id)
@@ -621,7 +621,7 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
   if (!d) return
   const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
     message: `Remove ${d.name} from this app?`,
-    detail: `This app may then no longer connect to ${d.ssh ? d.ssh.to : d.origin}. Its projects and agents go on. To come back ${d.ssh ? 'you connect again' : 'you need a new link from there'}.`,
+    detail: `This app may then no longer connect to ${d.ssh ? d.ssh.to : d.origin}. Its projects and agents go on. Text you typed in its files and did not save is deleted here. To come back ${d.ssh ? 'you connect again' : 'you need a new link from there'}.`,
     yes: 'Remove',
     no: 'Cancel',
   }, mac)

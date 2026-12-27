@@ -2,7 +2,11 @@
 //! the words it was split into when it was typed and started as they are, never by a shell, so nothing in a file's name
 //! is ever read as anything but its name; the path is absolute, so a name that begins with a dash is no option.
 
+use std::path::Path;
+
 use agentloft_protocol::FILE_WORD;
+
+use crate::plugins::procs::env::inside;
 
 /// More than anybody types, and nothing a program would refuse.
 const WORDS: usize = 64;
@@ -35,6 +39,19 @@ pub fn check(argv: &[String]) -> Result<(), &'static str> {
 /// The command for the file at `path`, which is absolute.
 pub fn fill(argv: &[String], path: &str) -> Vec<String> {
     argv.iter().map(|word| if word == FILE_WORD { path.to_string() } else { word.clone() }).collect()
+}
+
+/// Why the command may not start for the project in `folder`, as a person reads it: its program lies in there, by its own
+/// path or by where a link leads. What a project holds is not the person's choice: the next branch has another one. Asked
+/// at each start, since the one command is for every project.
+pub fn outside(argv: &[String], folder: &Path) -> Result<(), String> {
+    let program = argv.first().map(Path::new).filter(|p| p.is_absolute());
+    match program.filter(|p| inside(p, &[folder.to_path_buf()])) {
+        None => Ok(()),
+        Some(p) => {
+            Err(format!("{} is inside this project, and a command for files runs no program of it", p.display()))
+        }
+    }
 }
 
 /// The program's own name.
@@ -76,6 +93,24 @@ mod tests {
         }
         assert!(check(&[words(&["a", "{file}"]), vec!["x".into(); WORDS]].concat()).is_err());
         assert!(check(&["a".into(), "{file}".into(), "x".repeat(BYTES)]).is_err());
+    }
+
+    #[test]
+    fn no_program_of_the_project_starts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (project, tools) = (tmp.path().join("project"), tmp.path().join("tools"));
+        for dir in [&project, &tools] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("viewer"), "").unwrap();
+        }
+        std::os::unix::fs::symlink(project.join("viewer"), tools.join("link")).unwrap();
+        std::os::unix::fs::symlink(&project, tmp.path().join("same")).unwrap();
+        let starts = |at: &Path| outside(&words(&[at.to_str().unwrap(), "{file}"]), &project).is_ok();
+        for inside in ["project/viewer", "project/not there", "tools/../project/viewer", "same/viewer", "tools/link"] {
+            assert!(!starts(&tmp.path().join(inside)), "{inside}");
+        }
+        assert!(starts(&tools.join("viewer")) && starts(Path::new("nvim")));
+        assert!(starts(&tmp.path().join("project-tools")), "a name that begins alike");
     }
 
     /// Whatever the file is called, it is one word, and no other word changes.

@@ -417,6 +417,29 @@ async fn a_link_swapped_in_later_starts_nothing_outside() {
     }
 }
 
+/// The one command is for every project, so it is asked at the start: a program that lies in this one runs for none of its
+/// files, however it was chosen, and what is refused is nobody's choice.
+#[tokio::test]
+async fn a_program_inside_the_project_opens_none_of_its_files() {
+    let r = rig();
+    let me = r.owner();
+    let command = |at: &str| json!({"kind": "command", "argv": [r.base.join(at), "{file}"]});
+    std::fs::write(r.base.join("project/viewer"), "").unwrap();
+    std::fs::write(r.base.join("elsewhere/viewer"), "").unwrap();
+    let with =
+        |at: &str| json!({"project": r.p.0, "path": "a.md", "opener": command(at), "place": "tab", "always": true});
+    let e = r.call(&me, "files.openWith", with("project/viewer")).await.unwrap_err();
+    assert!(e.message.contains("inside this project"), "{e:?}");
+    assert!(r.d.rules().unwrap().0.iter().all(|rule| rule.by != By::Person));
+    let choice = json!({"kind": ".md", "choice": {"opener": command("project/viewer"), "place": "tab"}});
+    r.call(&me, "files.setType", choice).await.unwrap();
+    let open = json!({"project": r.p.0, "path": "a.md"});
+    assert!(r.call(&me, "files.open", open).await.unwrap_err().message.contains("inside this project"));
+    assert_eq!(r.started(), 0);
+    r.call(&me, "files.openWith", with("elsewhere/viewer")).await.unwrap();
+    assert_eq!(r.started(), 1);
+}
+
 /// The person said yes to the folder the question named. The file there was swapped for a link meanwhile: their own
 /// command for its kind does not get where that leads.
 #[tokio::test]
@@ -834,6 +857,37 @@ async fn a_rename_onto_the_name_of_an_open_file_is_refused() {
     r.call(&me, "files.close", json!({"file": b.id.0, "generation": b.generation})).await.unwrap();
     r.rename("a.md", "b.md").unwrap();
     assert_eq!(r.now(&a).path, "b.md");
+}
+
+/// Also when what is renamed is not open: the tab would show it from then on, with the text of the one that is gone.
+#[tokio::test]
+async fn a_file_that_is_not_open_takes_no_open_file_s_name() {
+    let r = rig();
+    let me = r.owner();
+    let project = r.base.join("project");
+    for dir in ["old", "new"] {
+        std::fs::create_dir(project.join(dir)).unwrap();
+    }
+    std::fs::write(project.join("old/x.md"), "x").unwrap();
+    let (b, x) = (r.kept(&me, "b.md").await, r.kept(&me, "old/x.md").await);
+    let one = project.join("B.md").exists();
+    std::fs::remove_file(project.join("b.md")).unwrap();
+    std::fs::remove_dir_all(project.join("old")).unwrap();
+    assert_eq!(r.rename("a.md", "b.md"), Err(Refusal::TabOpen));
+    if one {
+        assert_eq!(r.rename("a.md", "B.md"), Err(Refusal::TabOpen));
+    }
+    assert!(project.join("a.md").exists());
+    // A folder brings a file of that name, or it does not.
+    std::fs::write(project.join("new/x.md"), "another").unwrap();
+    assert_eq!(r.rename("new", "old"), Err(Refusal::TabOpen));
+    std::fs::rename(project.join("new/x.md"), project.join("new/y.md")).unwrap();
+    r.rename("new", "old").unwrap();
+    assert_eq!((r.now(&b).path.as_str(), r.now(&x).path.as_str()), ("b.md", "old/x.md"));
+    // A name nobody shows is free, and so is this one once its tab is closed.
+    r.rename("a.md", "c.md").unwrap();
+    r.call(&me, "files.close", json!({"file": b.id.0, "generation": b.generation})).await.unwrap();
+    r.rename("c.md", "b.md").unwrap();
 }
 
 /// The same file under another case, where the disk takes both for one; where it does not, they are two files.

@@ -20,7 +20,7 @@ import { documentsOf, type Documents, type DocView, type Version } from './docum
 import { FileBar } from './FileBar.tsx'
 import { FileCard, FileTrouble } from './FileCard.tsx'
 import type { PaneProps } from './FilePane.tsx'
-import { contentDrawn, focusFile } from './keys.ts'
+import { contentDrawn, fileWithKeys, focusFile } from './keys.ts'
 import { openerWords, parts } from './names.ts'
 import { download, openInSystem } from './system.ts'
 import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
@@ -135,7 +135,13 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
   const hosts = useContext(HostsContext)
   const { id, generation, line, path, project } = f
   const known = (facts !== null || kept) && write !== null
-  const readOnly = !write || facts?.readOnly !== undefined
+  const now = !write || facts?.readOnly !== undefined
+  // A page hears this once, as it is opened, so another answer opens it anew (ViewFrame.tsx). Not over text that is not
+  // saved: the person goes on in the page they have, and a save that is refused says why.
+  const [had, setHad] = useState<{ generation: number; readOnly: boolean } | null>(null)
+  const old = had?.generation === generation ? had.readOnly : null
+  if (known && (old === null || (!kept && old !== now))) setHad({ generation, readOnly: now })
+  const readOnly = kept ? (old ?? now) : now
   const revision = facts?.revision
   const file = useMemo<PageFile | null>(
     () =>
@@ -161,7 +167,11 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
     [known, session, docs, id, generation, project, path, line, readOnly, revision, onText],
   )
   useEffect(() => {
-    if (file) hosts.setFile(id, file)
+    if (!file) return
+    const was = hosts.file(id)
+    // The keys go along to the page that takes this one's place.
+    if (was?.generation === file.generation && was.readOnly !== file.readOnly && fileWithKeys() === id) focusFile(id)
+    hosts.setFile(id, file)
   }, [hosts, id, file])
   // A pane drawn anew (its tab shown again) has its page still there: it need not wait for the facts.
   return known || hosts.file(id)?.generation === generation

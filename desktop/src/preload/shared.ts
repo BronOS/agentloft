@@ -67,10 +67,10 @@ export const appWindow = {
   openDaemon: (id: unknown) => call('openDaemon', id, navigator.userActivation.isActive),
   forgetDaemon: (id: unknown) => call('forgetDaemon', id, navigator.userActivation.isActive),
   appPage: (page: unknown) => call('appPage', page, navigator.userActivation.isActive),
-  onLeaving: (save: () => Promise<unknown>) => {
+  onLeaving: (save: (drafts: boolean) => Promise<unknown>) => {
     // An older page says nothing of an only copy.
     const saved = (only: unknown) => void call('textSaved', only === true).catch(() => {})
-    const off = listen<void>('agentloft:leaving')(() => void save().then(saved, () => saved(true)))
+    const off = listen<unknown>('agentloft:leaving')((drafts) => void save(drafts === true).then(saved, () => saved(true)))
     // Main answers nothing while it has no daemon: it hears it once it has one again.
     const stop = untilHeard(() => call('savesText'))
     return () => {

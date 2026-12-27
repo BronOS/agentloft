@@ -109,9 +109,10 @@ export function pageSrc(url: string, nonce: string, theme: { name: string; schem
 }
 
 export function ViewFrame(p: ViewFrameProps): ReactNode {
-  // A Reload is a new instance of the page: a new attach, a new frame.
+  // A Reload is a new instance of the page: a new attach, a new frame. So is a file that can be changed now, or no more:
+  // its page heard which as it was opened.
   const [round, setRound] = useState(0)
-  return <Instance key={round} {...p} reload={() => setRound((n) => n + 1)} />
+  return <Instance key={`${round} ${p.file?.readOnly ?? ''}`} {...p} reload={() => setRound((n) => n + 1)} />
 }
 
 function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
@@ -127,6 +128,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   // The page took the keyboard without the person's click, and the window took it back. Once may be a page focusing
   // its own field as it loads; twice, it is unloaded until the person shows it again.
   const [paused, setPaused] = useState(false)
+  // Its pane is closing: nobody types in what is about to go.
+  const [held, setHeld] = useState(false)
   useEffect(() => {
     let grabs = 0
     return onFrameGrab((f) => {
@@ -375,6 +378,15 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
                 flushes.set(++flushId, done)
                 ch.send({ t: 'flush', id: flushId })
               }),
+            hold: (on) => {
+              if (gone) return
+              // At once, not with the next drawing: a key pressed meanwhile would be typed.
+              el.inert = on
+              setHeld(on)
+              if (!on || document.activeElement !== el) return
+              el.blur()
+              window.focus()
+            },
           }) ?? null
         // Nothing done before the page was there was done in it.
         keys = null
@@ -555,7 +567,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           src={src ?? undefined}
           sandbox="allow-scripts"
           title={`${p.title}, a view from ${p.pluginName}`}
-          inert={state === 'restarting' || state === 'stopped'}
+          inert={state === 'restarting' || state === 'stopped' || held}
           hidden={state === 'loading'}
         />
       ) : null}

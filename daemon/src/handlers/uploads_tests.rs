@@ -147,6 +147,22 @@ async fn what_was_typed_since_the_drop_leaves_it_to_the_person() {
     got(&log, &format!("rm {} ", paths[0])).await;
 }
 
+/// The answer was lost, and it is asked again: the paths are there already.
+#[tokio::test]
+async fn the_paths_of_a_drop_are_typed_once() {
+    let (r, me, log) = dropping().await;
+    for first in [false, true] {
+        let (upload, paths) = drop_all(&r, &me, &["a"]).await;
+        assert!(type_it(&r, &me, &upload, first).await.unwrap());
+        for clicked in [false, true] {
+            assert!(type_it(&r, &me, &upload, clicked).await.unwrap(), "it is typed");
+        }
+        r.call(&me, "terminal.input", json!({"terminal": 1, "data": "#"})).await.unwrap();
+        got(&log, &format!("{} #", paths[0])).await;
+        assert_eq!(String::from_utf8_lossy(&log.writes()).matches(&paths[0]).count(), 1);
+    }
+}
+
 #[tokio::test]
 async fn a_drop_belongs_to_its_window_and_its_terminal() {
     let (r, me, _log) = dropping().await;
