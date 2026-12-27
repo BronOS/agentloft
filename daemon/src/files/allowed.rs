@@ -2,11 +2,11 @@
 //! keeps a path relative to its project, or an absolute one for a file outside it; what that path may be opened through
 //! is asked here at every read, save and look, so a folder taken back is taken back at once.
 
-use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{ErrorCode, WireError};
 
+use super::away::Away;
 use super::{Refusal, Root, find, is_text, root, whole};
 use crate::plugins::ports::Fence;
 
@@ -48,6 +48,16 @@ impl Spot {
             false => Ok(root),
         }
     }
+
+    /// The file as it is there now, for a pane that keeps it as `kept`. Only through the folder: a link that took the
+    /// file's place and leads out of it is refused, also into a folder that is allowed or could be asked about. The
+    /// person said yes to this file here, so a command, the system's app and what shows it all go by this. Blocking.
+    pub fn found(&self, fence: &dyn Fence, kept: &str) -> Result<Found, WireError> {
+        let root = self.root(fence)?;
+        let path = find(&root, &self.folder, &self.path).map_err(Refusal::wire)?;
+        let whole = whole(&root, &path).map_err(Refusal::wire)?;
+        Ok(Found { path: kept.to_string(), whole: Some(whole), text: is_text(&root, &path), asks: None })
+    }
 }
 
 /// Where the file with a pane's `path` is. `None`: outside the project, in no folder that is allowed.
@@ -73,7 +83,8 @@ pub fn asks(allowed: &[Allowed], path: &str) -> Option<String> {
 pub struct Found {
     /// As a pane keeps it.
     pub path: String,
-    /// Absolute, with no link in it: what a program gets. `None`: there is no such file any more.
+    /// Absolute, with no link in it: what a program gets. `None`: there is no such file any more, or its folder has to be
+    /// allowed first, so nothing can be started on it before that.
     pub whole: Option<String>,
     pub text: bool,
     /// The folder the person has to allow first. Nothing of the file was read.
@@ -123,9 +134,11 @@ pub fn named(fence: &dyn Fence, project: &Path, rule: Option<&Rule<'_>>, typed: 
     let root = at.root(fence).map_err(Lost::Wire)?;
     let path = find(&root, &at.folder, real.to_str().ok_or(Refusal::BadPath)?)?;
     let whole = whole(&root, &path)?;
-    let text = !asks && is_text(&root, &path);
-    let asks = asks.then(|| at.folder.display().to_string());
-    Ok(Found { path: whole.clone(), whole: Some(whole), text, asks })
+    if asks {
+        let asks = Some(at.folder.display().to_string());
+        return Ok(Found { path: whole, whole: None, text: false, asks });
+    }
+    Ok(Found { path: whole.clone(), whole: Some(whole), text: is_text(&root, &path), asks: None })
 }
 
 /// The file at `path` without a link in it; a folder, a pipe or a device is none.
@@ -164,9 +177,20 @@ pub fn among(
     project: &Path,
     rule: &Rule<'_>,
 ) -> Vec<Option<String>> {
+    among_on(&Away::now(), words, from, home, project, rule)
+}
+
+fn among_on(
+    away: &Away,
+    words: &[String],
+    from: Option<&Path>,
+    home: Option<&Path>,
+    project: &Path,
+    rule: &Rule<'_>,
+) -> Vec<Option<String>> {
     let own = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
     let kept = |path: &Path| -> Option<String> {
-        let real = regular(path).ok()?;
+        let real = regular(&away.followed(path)?).ok()?;
         let path = match real.strip_prefix(&own) {
             Ok(rest) => rest,
             Err(_) => {
@@ -185,23 +209,9 @@ pub fn among(
             // An absolute word is itself in both.
             None => from.into_iter().chain([project]).map(|folder| folder.join(word)).collect(),
         };
-        at.iter().filter(|path| !mounts(path)).find_map(|path| kept(path))
+        at.iter().find_map(|path| kept(path))
     };
     words.iter().map(one).collect()
-}
-
-/// Whether only looking at `path` may make the system reach another computer: text in a terminal is anybody's, and must
-/// not do that by being pointed at.
-fn mounts(path: &Path) -> bool {
-    let mut names: Vec<&OsStr> = Vec::new();
-    for part in path.components() {
-        match part {
-            Component::Normal(name) => names.push(name),
-            Component::ParentDir => drop(names.pop()),
-            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
-        }
-    }
-    names.first().is_some_and(|name| ["net", "Network"].iter().any(|n| name.eq_ignore_ascii_case(n)))
 }
 
 /// The person has not allowed the folder of an open file, or took it back.

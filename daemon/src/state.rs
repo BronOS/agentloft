@@ -310,6 +310,8 @@ struct PerConnection {
     attaches: AttachBucket,
     /// The words of terminals' text it may ask about ([`State::take_paths`]).
     paths: crate::auth::front_door::Bucket,
+    /// The one lookup of such words it may have going ([`State::paths_slot`]).
+    looking: Arc<Semaphore>,
     /// The client's terminal colours, once it reported them.
     appearance: Option<Colours>,
 }
@@ -320,6 +322,7 @@ impl PerConnection {
             slot: Arc::new(Semaphore::new(1)),
             attaches: AttachBucket::new(tokio::time::Instant::now()),
             paths: crate::auth::front_door::Bucket::new(PATHS_A_SECOND, PATHS_A_SECOND),
+            looking: Arc::new(Semaphore::new(1)),
             appearance: None,
         }
     }
@@ -672,6 +675,11 @@ impl State {
     pub fn take_paths(&self, connection: ConnectionId, words: usize) -> Result<(), u32> {
         let now = tokio::time::Instant::now();
         self.per_connection(connection, |c| c.paths.take_all(words, now))
+    }
+
+    /// The connection's place for one lookup of a terminal's words.
+    pub fn paths_slot(&self, connection: ConnectionId) -> Arc<Semaphore> {
+        self.per_connection(connection, |c| c.looking.clone())
     }
 
     /// What the running terminals are doing, for the model.

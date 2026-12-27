@@ -80,6 +80,7 @@ fn a_file_outside_is_named_and_asked_about() {
     for typed in [w.at("out/x.md"), "link.md".into()] {
         let asked = with(&[], &typed).unwrap();
         assert_eq!((asked.path, asked.asks, asked.text), (w.at("out/x.md"), Some(w.at("out")), false), "{typed}");
+        assert_eq!(asked.whole, None, "no program gets it before the yes");
         let shown = with(&w.allowed(&[("out", false)]), &typed).unwrap();
         assert_eq!((shown.path, shown.asks, shown.text), (w.at("out/x.md"), None, true), "{typed}");
     }
@@ -110,12 +111,18 @@ fn words_are_looked_for_in_front_then_in_the_project() {
     assert_eq!(w.among(Some("p"), &w.allowed(&[("wide", false)]), &["../wide/z.md"]), [found(&w.at("wide/z.md"))]);
 }
 
+/// A link in a repository is anybody's too: it is looked at only where its file is on a disk that is there.
 #[test]
 fn text_never_reaches_another_computer() {
-    for path in ["/net/host/x", "/Network/Servers/x", "/a/../net/host", "/NET/x"] {
-        assert!(mounts(Path::new(path)), "{path}");
-    }
-    for path in ["/home/net/x", "/network.d/x", "/net/../srv/x"] {
-        assert!(!mounts(Path::new(path)), "{path}");
-    }
+    let w = world();
+    fs::create_dir(w.base.join("p/docs")).unwrap();
+    std::os::unix::fs::symlink("../../out/x.md", w.base.join("p/docs/guide.md")).unwrap();
+    let rule = Rule { allowed: &[], never: &w.never() };
+    let on = |away: &Away| {
+        let words = ["docs/guide.md".to_string(), w.at("out/x.md"), "a.rs".into()];
+        among_on(away, &words, None, None, &w.base.join("p"), &rule)
+    };
+    let (there, own) = (Some(w.at("out/x.md")), Some("a.rs".to_string()));
+    assert_eq!(on(&Away::now()), [there.clone(), there, own.clone()]);
+    assert_eq!(on(&Away::of(vec![("/".into(), false), (w.base.join("out"), true)])), [None, None, own]);
 }

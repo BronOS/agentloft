@@ -364,6 +364,87 @@ async fn a_link_swapped_in_later_is_not_followed_out() {
     assert!(held.of.open(&*r.s.transfers.fence).is_none());
 }
 
+impl Rig {
+    /// Puts a link to `to` where the file at `path` was.
+    fn swap(&self, path: &str, to: &str) {
+        std::fs::remove_file(self.base.join(path)).unwrap();
+        std::os::unix::fs::symlink(self.base.join(to), self.base.join(path)).unwrap();
+    }
+    fn started(&self) -> usize {
+        self.s.model.terminal_records().len()
+    }
+}
+
+/// Nor does a command get where it leads, or the system's app, or Reveal: into a folder nobody was asked about, or into
+/// one that may be shown.
+#[tokio::test]
+async fn a_link_swapped_in_later_starts_nothing_outside() {
+    let command = json!({"kind": "command", "argv": ["vim", "{file}"]});
+    for (path, to) in [
+        ("project/a.md", "elsewhere/secret"),
+        ("project/a.md", "allowed/x.md"),
+        ("allowed/x.md", "elsewhere/secret"),
+        ("allowed/x.md", "project/b.md"),
+    ] {
+        let r = rig();
+        let (me, app) = (r.owner().by_ticket(), Conn::new(&r.s, Identity::LocalShell, 9));
+        std::fs::create_dir(r.base.join("allowed")).unwrap();
+        std::fs::write(r.base.join("allowed/x.md"), "x").unwrap();
+        crate::ports::Folders::allow_folder(&*r.d, &r.p, &r.base.join("allowed"), false).unwrap();
+        let file = r.kept(&me, r.base.join(path).to_str().unwrap()).await;
+        assert_eq!(file.asks, None);
+        r.swap(path, to);
+        for opener in [command.clone(), json!({"kind": "system"})] {
+            let with = json!({"file": file.id.0, "generation": file.generation, "opener": opener, "place": "tab", "always": true});
+            let e = r.call(&me, "files.openWith", with).await.unwrap_err();
+            assert_eq!(e.reason.as_deref(), Some("notFound"), "{path} to {to}");
+        }
+        assert_eq!(r.started(), 0, "{path} to {to}");
+        assert!(r.d.rules().unwrap().0.iter().all(|rule| rule.by != By::Person), "and is nobody's choice");
+        for folder in [false, true] {
+            let at = json!({"project": r.p.0, "path": file.path, "folder": folder});
+            r.call(&app, "files.locate", at).await.expect_err("neither the system's app nor Reveal");
+        }
+        // The pane is left as it was, and says itself why it shows nothing.
+        assert_eq!(why(r.read(&me, &file, None).await.unwrap_err()).1.as_deref(), Some("outside"));
+    }
+}
+
+/// The person said yes to the folder the question named. The file there was swapped for a link meanwhile: their own
+/// command for its kind does not get where that leads.
+#[tokio::test]
+async fn a_link_swapped_in_between_the_question_and_the_yes_starts_nothing() {
+    let r = rig();
+    let me = r.owner();
+    let command = json!({"kind": "command", "argv": ["vim", "{file}"]});
+    r.call(&me, "files.setType", json!({"kind": ".md", "choice": {"opener": command, "place": "tab"}})).await.unwrap();
+    std::fs::create_dir(r.base.join("asked")).unwrap();
+    for name in ["x.md", "y.md"] {
+        std::fs::write(r.base.join("asked").join(name), "x").unwrap();
+    }
+    let mut files = Vec::new();
+    for name in ["x.md", "y.md"] {
+        let file = r.kept(&me, r.base.join("asked").join(name).to_str().unwrap()).await;
+        assert!(file.asks.is_some() && r.started() == 0, "a command waits for the yes too");
+        files.push(file);
+    }
+    r.swap("asked/x.md", "elsewhere/secret");
+    let folder = r.base.join("asked");
+    r.call(&me, "folders.allow", json!({"project": r.p.0, "folder": folder, "change": false})).await.unwrap();
+    for (file, starts) in files.iter().zip([false, true]) {
+        let file = r.d.file(file.id).unwrap();
+        assert_eq!(file.asks, None);
+        // As the window goes on after the yes.
+        let at = json!({"file": file.id.0, "generation": file.generation});
+        assert_eq!(r.call(&me, "files.openers", at.clone()).await.unwrap()["now"], command);
+        let mut with = at;
+        with["opener"] = command.clone();
+        with["place"] = json!("tab");
+        let got = r.call(&me, "files.openWith", with).await;
+        assert_eq!((got.is_ok(), r.started()), (starts, usize::from(starts)), "{}: {got:?}", file.path);
+    }
+}
+
 #[tokio::test]
 async fn an_agent_opens_and_does_nothing_else() {
     let r = rig();

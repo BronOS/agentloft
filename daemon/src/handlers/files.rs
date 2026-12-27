@@ -103,17 +103,25 @@ fn spot(s: &State, file: &FileInfo) -> Result<Spot, HandlerError> {
     Ok(spot.filter(|_| file.asks.is_none()).ok_or_else(allowed::not_allowed)?)
 }
 
+/// The pane's file as it is now, by the one way its reads and saves go ([`Spot::found`]).
+async fn found(s: &State, file: &FileInfo, spot: Spot) -> Result<Found, HandlerError> {
+    let (fence, kept) = (s.transfers.fence.clone(), file.path.clone());
+    on_disk(move || spot.found(&*fence, &kept)).await
+}
+
 /// The folder an open file is in was allowed or taken back: its pane asks, or shows the file with what opens such files.
 /// A pane that moved on meanwhile is left alone.
 pub(super) async fn repick(s: &Arc<State>, file: FileInfo) {
-    let asks = allowed::asks(&s.folders.folders_of(&file.project), &file.path);
+    let allowed = s.folders.folders_of(&file.project);
+    let asks = allowed::asks(&allowed, &file.path);
     let opener = match (&asks, &file.asks) {
         (Some(_), _) => FileOpener::Card,
         // It showed the file, and still may: only what was given out for it ends.
         (None, None) => file.opener.clone(),
         (None, Some(_)) => {
             let Some(record) = s.model.project(&file.project) else { return };
-            let text = find(s, &record, file.path.clone(), Outside::Asks).await.is_ok_and(|f| f.text);
+            let Some(spot) = allowed::spot(&record.folder, &allowed, &file.path) else { return };
+            let text = found(s, &file, spot).await.is_ok_and(|f| f.text);
             let offers = openers::offers(&s.plugins, &file.project);
             let rules = s.file_panes.rules().unwrap_or_default();
             rules::pick(&rules, May::plugins(&offers), &file.path, text).0
@@ -168,10 +176,15 @@ struct Run<'a> {
     from: From,
 }
 
+/// What a program gets of the file: nothing while it is not there, or not the person's yes to its folder.
+fn whole(file: &Found) -> Result<&String, HandlerError> {
+    file.whole.as_ref().ok_or_else(|| HandlerError(refused(Refusal::NotFound)))
+}
+
 /// Runs the command in a terminal, or brings up the one that runs it for this file already.
 fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError> {
     command::check(run.argv).map_err(HandlerError::bad_params)?;
-    let whole = run.file.whole.as_ref().ok_or_else(|| HandlerError(refused(Refusal::NotFound)))?;
+    let whole = whole(run.file)?;
     let project = run.project;
     let new = Open {
         project: project.clone(),
@@ -327,12 +340,11 @@ async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<F
     match at {
         FileAt::Pane { file, generation } => {
             let file = pane(s, file, generation)?;
-            spot(s, &file)?;
-            // One that is gone can still be shown by another opener, which says so.
-            let found = match find(s, &project(s, &file.project)?, file.path.clone(), Outside::Asks).await {
-                Ok(found) => Found { path: file.path.clone(), ..found },
-                Err(_) => Found { path: file.path.clone(), whole: None, text: false, asks: None },
-            };
+            let spot = spot(s, &file)?;
+            // One that is gone, or a link out of its folder by now, can still be shown by another opener, which says so.
+            // No program gets it.
+            let gone = Found { path: file.path.clone(), whole: None, text: false, asks: None };
+            let found = found(s, &file, spot).await.unwrap_or(gone);
             Ok((file.project.clone(), found, Some(file)))
         }
         FileAt::Path { project: id, path } => {
@@ -436,6 +448,7 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
             Ok(FilesOpened::Terminal { terminal, path: file.path })
         }
         With::System => {
+            whole(&file)?;
             choose()?;
             Ok(FilesOpened::System { path: file.path })
         }

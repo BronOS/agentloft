@@ -16,6 +16,7 @@ use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
 pub mod allowed;
+mod away;
 pub mod command;
 pub mod moved;
 pub mod openers;
