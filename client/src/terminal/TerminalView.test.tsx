@@ -592,6 +592,30 @@ describe('TerminalView', () => {
     expect(keys.focus).toBe(before + 1)
   })
 
+  it('a view that takes the focus a frame later leaves it on a splitter the person went to meanwhile, until their next act', async () => {
+    const [button, splitter] = [document.createElement('button'), document.createElement('div')]
+    splitter.setAttribute('role', 'separator')
+    splitter.tabIndex = 0
+    document.body.append(button, splitter)
+    let draw!: () => void
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => (draw = cb))
+    view(tab({ terminal: 3 }))
+    await act(async () => {})
+    const before = keys.focus
+    // A click on the tab, then a splitter before the next frame.
+    button.focus()
+    focusTerminal(3)
+    splitter.focus()
+    draw()
+    expect([keys.focus, document.activeElement]).toEqual([before, splitter])
+    // Now the act is made from the splitter: by the tab's key, say.
+    focusTerminal(3)
+    draw()
+    expect(keys.focus).toBe(before + 1)
+    button.remove()
+    splitter.remove()
+  })
+
   it('once a dialog closed, the terminal with the keys has the focus at once; a field that has it keeps it', async () => {
     focusTerminal(3)
     view(tab({ terminal: 3 }))

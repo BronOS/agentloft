@@ -482,11 +482,12 @@ export function TerminalView({
     const c = ctl.current
     // Nothing to give the keys to before the first view is made.
     if (!c || made === 0) return
-    // A field that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
+    // A field that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys),
+    // and so does a splitter.
     const give = () => {
       const x = c.xterm()
       const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
-      if (ctl.current === c && x && focus.terminal === terminal && !field) x.focus()
+      if (ctl.current === c && x && focus.terminal === terminal && !field && !focus.onSplitter) x.focus()
     }
     // Keys follow `focus`: this pane's view takes the browser's focus when its terminal has them, and gives it up
     // when they move elsewhere or go off.

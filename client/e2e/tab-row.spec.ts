@@ -210,6 +210,29 @@ test('two windows share the layout, not the view', async ({ browser }) => {
   await cb.close()
 })
 
+test('the keys stay on a splitter the person goes to before the terminal has taken them', async ({ page }) => {
+  const s = await row('splitter')
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${s.project}/t/${s.t2}`)
+  await pane(page, 't2').locator('.xterm').click()
+  await expect(pane(page, 't2').getByRole('textbox')).toBeFocused()
+  // A tab, then the splitter, with no frame drawn between the two, as on a busy machine.
+  const splitter = page.getByRole('separator', { name: /^Resize/ })
+  const [tab, sep] = [await topTab(page, 't1').elementHandle(), await splitter.elementHandle()]
+  await page.evaluate(
+    ([t, sp]) => {
+      ;(t as HTMLElement).click()
+      ;(sp as HTMLElement).focus()
+      return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    },
+    [tab, sep] as const,
+  )
+  await expect(splitter).toBeFocused()
+  // With no such move the split's terminal has them.
+  await topTab(page, 't1').click()
+  await expect(pane(page, 't2').getByRole('textbox')).toBeFocused()
+})
+
 test('a pane or member chosen in the row becomes the address, and the address wins on a reload', async ({ page }) => {
   const s = await row('address')
   await signIn(page, daemon)

@@ -1,4 +1,4 @@
-import { closeIn, inStrip, menuIn, showIn, shownIn, strip } from './goals/layout-helpers.ts'
+import { closeIn, inStrip, menuIn, showIn, shownIn, strip, topTab } from './goals/layout-helpers.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -591,8 +591,10 @@ test('the left, right and bottom panels at once do not overlap each other or the
   await check()
 })
 
-test('a close answered late leaves the keys where the person has gone meanwhile', async ({ page }) => {
-  // The answer to a close waits until it is let go; what the daemon tells of it does not.
+/** The answer to a close waits until it is let go (`answer`, once it `came`). What the daemon tells of the close does not;
+ * `all`: nothing the daemon says comes before that answer. */
+async function lateCloses(page: Page, all = false) {
+  const behind: (string | Buffer)[] = []
   let closing: number | undefined
   let answer: (() => void) | undefined
   await page.routeWebSocket('**/ws', (ws) => {
@@ -606,10 +608,28 @@ test('a close answered late leaves the keys where the person has gone meanwhile'
     })
     server.onMessage((m) => {
       const msg = typeof m === 'string' ? (JSON.parse(m) as { id?: number; type?: string }) : {}
-      if (msg.type === 'response' && closing !== undefined && msg.id === closing) answer = () => ws.send(m)
+      if (msg.type === 'response' && closing !== undefined && msg.id === closing) {
+        closing = undefined
+        answer = () => {
+          ws.send(m)
+          for (const b of behind.splice(0)) ws.send(b)
+        }
+      } else if (all && (closing !== undefined || answer)) behind.push(m)
       else ws.send(m)
     })
   })
+  return {
+    came: () => expect.poll(() => answer !== undefined).toBe(true),
+    answer: () => {
+      const go = answer!
+      answer = undefined
+      go()
+    },
+  }
+}
+
+test('a close answered late leaves the keys where the person has gone meanwhile', async ({ page }) => {
+  const late = await lateCloses(page)
   await dock(await shell('one'), 'right')
   await dock(await shell('two'), 'right')
   await open(page)
@@ -623,10 +643,9 @@ test('a close answered late leaves the keys where the person has gone meanwhile'
     await buttons.last().focus()
     await page.keyboard.press('Delete')
     await expect(buttons).toHaveCount(left)
-    await expect.poll(() => answer !== undefined).toBe(true)
+    await late.came()
     if (goesOn) await splitter.focus()
-    answer!()
-    answer = undefined
+    late.answer()
     if (!goesOn) {
       await expect(keys).toBeFocused()
       break
@@ -636,6 +655,34 @@ test('a close answered late leaves the keys where the person has gone meanwhile'
     await expect(splitter).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(splitter).toHaveAttribute('aria-valuenow', '77')
+  }
+})
+
+test('the shown tab closed, its answer late: the keys stay where the person has gone, else go to the next tab', async ({ page }) => {
+  // A slow connection: the tab is still the shown one when the answer comes.
+  const late = await lateCloses(page, true)
+  await dock(await shell('side'), 'right')
+  await shell('next')
+  await shell('last')
+  await open(page)
+  const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  for (const [shown, next, goesOn] of [['t1', 'next', true], ['next', 'last', false]] as const) {
+    const centre = page.getByRole('main', { name: shown })
+    await centre.locator('.xterm').click()
+    await expect(centre.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+    await topTab(page, shown).hover()
+    await page.getByRole('button', { name: `Close ${shown}` }).click()
+    await late.came()
+    if (goesOn) await splitter.focus()
+    late.answer()
+    await expect(page.getByRole('main', { name: next })).toBeVisible()
+    if (goesOn) {
+      // Past the frame the terminal would take them in.
+      await page.waitForTimeout(200)
+      await expect(splitter).toBeFocused()
+      await page.keyboard.press('ArrowRight')
+      await expect(splitter).toHaveAttribute('aria-valuenow', '77')
+    } else await expect(page.getByRole('main', { name: next }).getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
   }
 })
 

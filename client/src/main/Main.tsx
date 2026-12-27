@@ -126,21 +126,21 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
 
-  /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it. */
-  const pick = (projectId: string, leaf: Leaf) => {
+  /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it unless they stay where they are. */
+  const pick = (projectId: string, leaf: Leaf, keys = true) => {
     cameFrom.current = null
     // One of a panel is shown there, too.
     const l = now.current.model.layouts[projectId]?.layout
     if (!guest && l && sideOf(listsOf(l, new Map((now.current.model.tabs[projectId] ?? []).map((t) => [t.terminal, t]))), leafKey(leaf))) panelsOf(projectId).show(leafKey(leaf))
     if (typeof leaf === 'number') {
       go(projectId, leaf)
-      focusTerminal(leaf)
+      if (keys) focusTerminal(leaf)
     } else if ('view' in leaf) goView(projectId, leaf.view)
     else if ('page' in leaf) goPage(projectId, leaf.page)
     else if ('room' in leaf) navigate({ page: 'main', project: projectId, room: leaf.room })
     else {
       goFile(projectId, leaf.file)
-      focusFile(leaf.file)
+      if (keys) focusFile(leaf.file)
     }
   }
 
@@ -319,14 +319,15 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     closed: (terminal, next, wentOn) => {
       const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
       // Closed here: the shown tab gives way to the next one, with the keys; closing another tab leaves the keys
-      // with the terminal that had them (in a panel, or a split's pane), else with the shown one, unless the person has
-      // gone on to another control meanwhile.
+      // with the terminal that had them (in a panel, or a split's pane), else with the shown one. A person who has gone on
+      // to another control meanwhile keeps the keys there.
+      if (wentOn && focus.terminal === terminal) focus.off()
       if (terminal !== shown?.terminal) {
         if (wentOn) return
         const had = focus.terminal
         if (had !== null && had !== terminal) focusTerminal(had)
         else if (shown) focusTerminal(shown.terminal)
-      } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next)
+      } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next, !wentOn)
       else goNow(p?.id)
     },
     openProject: (id: ProjectId, newWindow: boolean) => {

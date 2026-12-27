@@ -8,6 +8,9 @@ export interface Focus {
   readonly terminal: number | null
   /** A person's act here gives `terminal` the keys. */
   take(terminal: number): void
+  /** Whether the person has gone to a splitter since that act, whose keys move it: a view that takes the browser's focus
+   * a frame later, or is made only then, leaves it there. Nothing but the person's own move puts the focus on one. */
+  readonly onSplitter: boolean
   off(): void
   /** Marks a close asked here, before it is sent; the answer undoes the mark when the close is refused. */
   closing(terminal: number): () => void
@@ -21,6 +24,8 @@ export interface Focus {
 
 export function createFocus(): Focus {
   let current: number | null = null
+  /** What had the browser's focus at the last act. */
+  let from: Element | null = null
   const marked = new Set<number>()
   const listeners = new Set<() => void>()
   const set = (t: number | null) => {
@@ -31,7 +36,14 @@ export function createFocus(): Focus {
     get terminal() {
       return current
     },
-    take: (t) => set(t),
+    take: (t) => {
+      from = globalThis.document?.activeElement ?? null
+      set(t)
+    },
+    get onSplitter() {
+      const at = globalThis.document?.activeElement ?? null
+      return at !== null && at !== from && at.matches('[role="separator"]')
+    },
     off: () => set(null),
     closing(t) {
       marked.add(t)
