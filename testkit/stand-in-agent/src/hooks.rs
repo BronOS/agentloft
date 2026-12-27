@@ -337,9 +337,16 @@ pub fn run(cmd: &Cmd, input: &[u8], strip_token: bool) -> Ran {
             Err(_) => break None,
         }
     };
-    let _ = writer.join();
-    let stdout = String::from_utf8_lossy(&ro.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&re.join().unwrap_or_default()).into_owned();
+    let text = |of: std::thread::JoinHandle<Vec<u8>>| match timed_out {
+        // What the shell started still has the pipes (Ubuntu's `sh` starts even a lone command as a program of its own):
+        // its end is not waited for, and a hook that was cut has said nothing.
+        true => String::new(),
+        false => String::from_utf8_lossy(&of.join().unwrap_or_default()).into_owned(),
+    };
+    let (stdout, stderr) = (text(ro), text(re));
+    if !timed_out {
+        let _ = writer.join();
+    }
     Ran { code: status.and_then(|s| s.code()), stdout, stderr, timed_out, ms: started.elapsed().as_millis() }
 }
 
@@ -377,9 +384,12 @@ mod tests {
 
     #[test]
     fn a_hook_is_cut_at_its_timeout() {
-        let r = run(&Cmd::Shell { command: "sleep 5".into(), timeout: Some(0.2), matcher: None }, b"", false);
-        assert!(r.timed_out);
-        assert!(r.ms < 3000);
+        // The second has the shell start `sleep` and wait for it, on every system.
+        for command in ["sleep 20", "sleep 20; true"] {
+            let r = run(&Cmd::Shell { command: command.into(), timeout: Some(0.2), matcher: None }, b"", false);
+            assert!(r.timed_out, "{command}");
+            assert!(r.ms < 10_000, "{command}: {} ms", r.ms);
+        }
     }
 
     #[test]

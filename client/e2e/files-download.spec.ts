@@ -78,8 +78,8 @@ test('a file: from its bar, its tab’s menu, its card and the tree, and never a
 
   await row(page, 'docs').click()
   const tree = await saved(page, () => fromTree(page, ODD, 'Download'))
-  // A browser may put another letter for a quote, and WebKit takes the ё apart.
-  expect(tree.name.normalize('NFC')).toMatch(/^Отчёт ["_-]1["_-]\.md$/)
+  // A browser may put another letter for a quote (WebKit on Linux for the space too), and WebKit takes the ё apart.
+  expect(tree.name.normalize('NFC')).toMatch(/^Отчёт[ _]["_-]1["_-]\.md$/)
   expect(readFileSync(tree.path, 'utf8')).toBe('report')
   await expect(said(page)).toBeEmpty()
   await expect(topTab(page, 'page.html'), 'the window is where it was').toBeVisible()

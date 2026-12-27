@@ -5,7 +5,11 @@
 //! tab, while a guest attaches to it again and again and the owner types into it and presses Fit. Nobody waits on the
 //! digest: `state.sync` for another client stays under 50 ms, a key under 100 ms, an attach or a Fit under 50 ms.
 //! Those bounds hold for an optimised build; a debug daemon digests and captures several times slower, so there the
-//! terminal's waits get twenty times as long.
+//! terminal's waits get twenty times as long. `state.sync` waits for no terminal in either.
+//!
+//! On GitHub's machines (`CI` is set) the digest of a debug build keeps the few cores busy, and a `state.sync` or two of
+//! some hundreds come late for that alone (84 to 170 ms). One that waits for the grid comes late again and again, so
+//! there one in fifty may be late. On a person's machine none may.
 
 mod common;
 
@@ -132,14 +136,14 @@ async fn hostile_output_holds_up_no_request() {
     let timed = |name: &'static str, every: u64, mut c: Client, method: &'static str, params: Value| {
         let digesting = digesting.clone();
         tokio::spawn(async move {
-            let (mut worst, mut n) = (Duration::ZERO, 0);
+            let mut all = Vec::new();
             while digesting.load(std::sync::atomic::Ordering::SeqCst) {
                 let (_, took) = c.call(method, params.clone()).await;
-                worst = worst.max(took);
-                n += 1;
+                all.push(took);
                 tokio::time::sleep(Duration::from_millis(every)).await;
             }
-            (name, worst, n)
+            all.sort();
+            (name, all)
         })
     };
     let syncing = Client::connect(&d, &d.token).await;
@@ -166,11 +170,14 @@ async fn hostile_output_holds_up_no_request() {
     digesting.store(false, std::sync::atomic::Ordering::SeqCst);
     let digest = started.elapsed();
     for l in loops {
-        let (name, worst, n) = l.await.unwrap();
-        eprintln!("{name}: worst {worst:?} over {n} during a digest of {digest:?}");
+        let (name, all) = l.await.unwrap();
+        let (n, worst) = (all.len(), all[all.len() - 1]);
         let bound = if name == "a key" { 100 } else { 50 };
-        let slower = if cfg!(debug_assertions) && name != "state.sync" { 20 } else { 1 };
-        let bound = Duration::from_millis(bound * slower);
-        assert!(n > 1 && worst < bound, "{name}: worst {worst:?} over {n}");
+        let late = all.iter().filter(|took| **took >= Duration::from_millis(bound)).count();
+        eprintln!("{name}: worst {worst:?}, {late} late, over {n} during a digest of {digest:?}");
+        let few = cfg!(debug_assertions) && name == "state.sync" && std::env::var_os("CI").is_some();
+        let slower = if cfg!(debug_assertions) && (name != "state.sync" || few) { 20 } else { 1 };
+        assert!(n > 1 && worst < Duration::from_millis(bound * slower), "{name}: worst {worst:?} over {n}");
+        assert!(!few || late * 50 <= n, "{name}: {late} late over {n}");
     }
 }

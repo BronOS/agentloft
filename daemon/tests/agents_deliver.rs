@@ -93,6 +93,7 @@ async fn waiting_agent(folder: &Folder) -> (common::Daemon, common::Ws<tokio::ne
     let terminal = opened["result"]["terminal"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let waiting = tab_when(&d, terminal, |t| t["agent"]["status"] == "waiting").await;
     assert_eq!(waiting["agent"]["status"], "waiting", "{waiting}");
+    common::at_its_prompt(&d, terminal).await;
     (d, owner, terminal, project)
 }
 
@@ -187,7 +188,7 @@ async fn a_typed_line_goes_in_after_the_paste_before_the_enter() {
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert!(sent["result"].get("refused").is_none(), "{sent}");
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    let submit = submitted(&folder, &format!("1. note\n\n{line}"));
+    let submit = submitted(&folder, &format!("1. note\n\n{line}")).await;
     assert_eq!(submit["busy"], false, "{submit}");
     d.stop();
 }
@@ -206,7 +207,7 @@ async fn a_text_right_after_the_person_s_enter_waits_for_their_turn() {
     let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "after the person"})).await;
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    assert_eq!(submitted(&folder, "after the person")["busy"], false, "pasted into the person's turn");
+    assert_eq!(submitted(&folder, "after the person").await["busy"], false, "pasted into the person's turn");
     d.stop();
 }
 
@@ -261,22 +262,18 @@ fn submits(folder: &Folder) -> Vec<Value> {
         .collect()
 }
 
-/// The stand-in's own record of the submit of `text`: whether a turn was running then (`busy`).
-fn submitted(folder: &Folder, text: &str) -> Value {
-    let state = folder.0.join("stand-in-state");
-    let session = std::fs::read_dir(&state)
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| p.join("paste.log").exists())
-        .unwrap_or_else(|| panic!("no paste.log under {}", state.display()));
-    let log = std::fs::read_to_string(session.join("paste.log")).unwrap();
-    let submits: Vec<Value> = log
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v.get("submit").is_some())
-        .collect();
-    submits.into_iter().find(|v| v["submit"] == text).unwrap_or_else(|| panic!("{log}"))
+/// The stand-in's own record of the submit of `text`: whether a turn was running then (`busy`). Waited for: a text is
+/// delivered once it is on its way, and its Enter follows when the program has shown that it read it.
+async fn submitted(folder: &Folder, text: &str) -> Value {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let all = submits(folder);
+        if let Some(one) = all.iter().find(|v| v["submit"] == text) {
+            return one.clone();
+        }
+        assert!(Instant::now() < deadline, "{text:?} within {WAIT:?}: {all:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// The person types a follow-up while the agent is busy: the CLI keeps it and starts it once the turn ends. The end
@@ -307,8 +304,8 @@ async fn a_text_waits_for_the_follow_up_the_person_typed_during_a_turn() {
     let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "gate text"})).await;
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    assert_eq!(submitted(&folder, "sleep 4000")["busy"], true, "the stand-in kept the follow-up");
-    assert_eq!(submitted(&folder, "gate text")["busy"], false, "pasted into the person's follow-up");
+    assert_eq!(submitted(&folder, "sleep 4000").await["busy"], true, "the stand-in kept the follow-up");
+    assert_eq!(submitted(&folder, "gate text").await["busy"], false, "pasted into the person's follow-up");
     d.stop();
 }
 
@@ -329,7 +326,7 @@ async fn a_tool_s_hooks_after_the_person_s_enter_are_not_their_turn() {
     let sent = owner.call("agents.send", json!({"terminal": terminal, "text": "gate text"})).await;
     let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
     assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
-    assert_eq!(submitted(&folder, "gate text")["busy"], false, "pasted into the person's follow-up");
+    assert_eq!(submitted(&folder, "gate text").await["busy"], false, "pasted into the person's follow-up");
     d.stop();
 }
 
