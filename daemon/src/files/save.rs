@@ -41,7 +41,7 @@ use crate::ports::{DomainError, SaveTemp, SaveTemps};
 pub(crate) const DIR: libc::c_int = libc::O_DIRECTORY | libc::O_RDONLY;
 const BOM: &str = "\u{feff}";
 /// How often a refused text and what others write meanwhile change places before the save gives up on it.
-const TURNS: usize = 16;
+pub(crate) const TURNS: usize = 16;
 
 /// Why nothing was saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +233,10 @@ impl Thing {
         }
     }
 
+    fn as_seen(&self) -> String {
+        format!("seen {} {} {}.{}", self.id.1, self.size, self.modified.0, self.modified.1)
+    }
+
     fn at(dir: BorrowedFd, name: &OsStr) -> Result<Option<Thing>, Refusal> {
         let Some(st) = lstat_at(dir, name)? else { return Ok(None) };
         let read = || {
@@ -244,6 +248,13 @@ impl Thing {
         let digest = if st.st_size as u64 <= EDIT_MAX { read() } else { None };
         Ok(Some(Thing::of(&st, digest)))
     }
+}
+
+/// A file's number, size and time as one word, for an upload: a digest of 2 GB takes too long. As one of the words a
+/// temporary file may be deleted with, it stands beside the digests of saves. Its disk's number is no part of it, since that
+/// may be another one after a restart.
+pub(crate) fn as_seen(st: &libc::stat) -> String {
+    Thing::of(st, None).as_seen()
 }
 
 /// The digest of a file's bytes from its start, one more than can be edited at most.
@@ -759,9 +770,10 @@ mod attributes {
     }
 }
 
-/// Removes what the saves of an earlier run left: `left`, the records from before this one's first save. A file is
-/// deleted only under a recorded name, and once its save may have swapped the two, only when it is that save's text or
-/// the one it was based on: any other is somebody's, and stays. A mode given to the old file in the last moment before
+/// Removes what the saves and uploads of an earlier run left: `left`, the records from before this one's first save. A file
+/// is deleted only under a recorded name, and once its save may have swapped the two, only when it is that save's text or
+/// the one it was based on (an upload's: the file sent, or the one the person said Replace of): any other is somebody's,
+/// and stays. A mode given to the old file in the last moment before
 /// such a crash goes with it: only texts are told apart.
 pub fn sweep(fence: &dyn Fence, temps: &dyn SaveTemps, left: Vec<(i64, SaveTemp)>) {
     for (id, temp) in left {
@@ -780,12 +792,14 @@ pub fn sweep(fence: &dyn Fence, temps: &dyn SaveTemps, left: Vec<(i64, SaveTemp)
             (_, Err(_)) => continue,
             (_, Ok(None)) => true,
             (None, Ok(Some(_))) => true,
-            (Some(known), Ok(Some(is))) => is.digest.is_some_and(|d| known.contains(&hex(&d))),
+            (Some(known), Ok(Some(is))) => {
+                known.contains(&is.as_seen()) || is.digest.is_some_and(|d| known.contains(&hex(&d)))
+            }
         };
         if ours && own_temp(&temp.name) {
             forget(temps, id, dir.fd.as_fd(), name);
         } else {
-            eprintln!("files.save: a text written while agentloft was stopped in a save is kept as {}", temp.name);
+            eprintln!("files.save: a file written while agentloft was stopped in a save is kept as {}", temp.name);
             temps.temp_done(id);
         }
     }

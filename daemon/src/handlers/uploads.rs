@@ -1,6 +1,7 @@
 //! `files.upload`, `terminal.drop` and what follows them (ADR 0058; `crate::transfers::upload`): who may send files
 //! where is decided here, and asked again while they come.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use agentloft_protocol::*;
@@ -87,10 +88,25 @@ async fn drop_on(s: Arc<State>, call: Call, p: TerminalDropParams) -> Result<Upl
 }
 
 /// Types the paths of a drop, or answers that the person is to be asked: somebody typed since, the program is another one
-/// by now, or its agent does not wait at an empty prompt. Looked at and typed in one step.
+/// by now, or its agent does not wait at an empty prompt. Looked at and typed in one step, and only once: who asks again
+/// did not hear the answer.
 fn type_drop(s: &State, call: &crate::router::Caller, p: TerminalTypeDropParams) -> Result<bool, HandlerError> {
     let over = || HandlerError::failed("the upload ended");
-    let (on, paths) = s.transfers.uploads.dropped(call.connection, p.upload).ok_or_else(over)?;
+    let dropped = s.transfers.uploads.dropped(call.connection, p.upload).ok_or_else(over)?;
+    let mut typed = dropped.typed.lock().expect("drop lock");
+    if !*typed {
+        *typed = type_paths(s, call, p, dropped.on, &dropped.paths)?;
+    }
+    Ok(*typed)
+}
+
+fn type_paths(
+    s: &State,
+    call: &crate::router::Caller,
+    p: TerminalTypeDropParams,
+    on: DroppedOn,
+    paths: &[PathBuf],
+) -> Result<bool, HandlerError> {
     if on.terminal != p.terminal {
         return Err(HandlerError::bad_params("those files were dropped on another terminal"));
     }
@@ -98,7 +114,7 @@ fn type_drop(s: &State, call: &crate::router::Caller, p: TerminalTypeDropParams)
         return Ok(false);
     }
     let live = live(s, p.terminal)?;
-    let text = drops::typed(&paths);
+    let text = drops::typed(paths);
     let keys = |bracketed: bool| match bracketed {
         true => format!("\x1b[200~{text}\x1b[201~").into_bytes().into(),
         false => text.clone().into_bytes().into(),

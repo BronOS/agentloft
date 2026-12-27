@@ -980,7 +980,8 @@ pub struct SaveTemp {
     pub root: PathBuf,
     pub folder: String,
     pub name: String,
-    /// The digests it may be deleted with; `None` while it is written, when it is nobody's but the save's.
+    /// The digests it may be deleted with (an upload's: `crate::files::save::as_seen`); `None` while it is written, when it is
+    /// nobody's but the save's.
     pub known: Option<Vec<String>>,
 }
 
