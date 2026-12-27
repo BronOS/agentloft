@@ -323,6 +323,11 @@ export default definePlugin({ activate() {} })
     <meta charset="utf-8" />
     <title>CSV table</title>
     <link rel="stylesheet" href="/sdk/1/al.css" />
+    <style>
+      body { padding: 12px 16px; }
+      td { padding: 4px 24px 4px 0; white-space: nowrap; }
+      tr:first-child { font-weight: 600; }
+    </style>
     <script type="module" src="page.js"></script>
   </head>
   <body>
