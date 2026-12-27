@@ -99,7 +99,7 @@ impl Transfers {
     /// Blocking.
     pub fn write(&self, held: &Held<Writing>, text: &str) -> Option<Result<FileSaved, WireError>> {
         self.still(held).then(|| {
-            let path = held.of.folder.join(&held.of.file.path);
+            let path = held.of.spot.folder.join(&held.of.spot.path);
             let before = replaced::id_at(&path);
             let done = held.of.write(&*self.fence, &*self.temps, &self.watching, text);
             if let (Ok(_), Some(before), Some(after)) = (&done, before, replaced::id_at(&path)) {

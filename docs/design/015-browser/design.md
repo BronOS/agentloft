@@ -66,9 +66,10 @@ a guest, are built in Step 3.6, where there is another machine to test them from
 ## 5. Folders outside the project
 
 A file outside the project makes the page show the question, in the page's place, never as a dialog over the
-person's typing. Saying yes calls `browser.allowFolder`, a widening method: from the desktop app it needs the system's
+person's typing. Saying yes calls `folders.allow`, a widening method: from the desktop app it needs the system's
 dialog (ADR 0023); an agent, a plugin and a guest can never call it. The grant is the file's own folder with what is
-below it, per project, kept until taken back in the Browser's ⋯ menu.
+below it, per project, kept until taken back in the Browser's ⋯ menu or in Settings › Projects.
+The list is core's since ADR 0060: an open file may be in such a folder too, and changing files there is a yes of its own.
 
 Refused with a reason and no question, because each holds far more than a mock-up: `/`, the home folder itself, `/tmp`
 itself, agentloft's data folder, and any hidden folder outside the project. The way out is to put the page in a folder

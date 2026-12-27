@@ -85,6 +85,8 @@ pub struct Ports {
     pub layouts: Arc<dyn Layouts>,
     /// The Browser's pages.
     pub pages: Arc<dyn crate::ports::Pages>,
+    /// The folders outside a project the person allowed.
+    pub folders: Arc<dyn crate::ports::Folders>,
     pub rooms: Arc<dyn crate::ports::Rooms>,
     /// The open files' panes.
     pub file_panes: Arc<dyn crate::ports::FilePanes>,
@@ -111,6 +113,7 @@ impl Ports {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: model,
             pages: not_built.clone(),
+            folders: not_built.clone(),
             rooms: not_built.clone(),
             file_panes: not_built.clone(),
             save_temps: not_built.clone(),
@@ -133,6 +136,8 @@ pub struct State {
     pub layouts: Arc<dyn Layouts>,
     /// The Browser's pages, and the file server behind local ones.
     pub pages: Arc<dyn crate::ports::Pages>,
+    /// The folders outside a project the person allowed.
+    pub folders: Arc<dyn crate::ports::Folders>,
     pub files: crate::browser::files::Files,
     pub rooms: Arc<dyn crate::ports::Rooms>,
     /// The open files' panes, and their bytes over HTTP.
@@ -295,10 +300,16 @@ fn settle(ended: &Mutex<Ended>, id: TerminalId, committed: bool) {
     }
 }
 
+/// How many words of a terminal's text a connection may ask about each second: more than a person points at, and few
+/// enough that a loop costs the disk little.
+pub const PATHS_A_SECOND: u32 = 200;
+
 /// A connection's attach tokens and snapshot build slot.
 struct PerConnection {
     slot: Arc<Semaphore>,
     attaches: AttachBucket,
+    /// The words of terminals' text it may ask about ([`State::take_paths`]).
+    paths: crate::auth::front_door::Bucket,
     /// The client's terminal colours, once it reported them.
     appearance: Option<Colours>,
 }
@@ -308,6 +319,7 @@ impl PerConnection {
         PerConnection {
             slot: Arc::new(Semaphore::new(1)),
             attaches: AttachBucket::new(tokio::time::Instant::now()),
+            paths: crate::auth::front_door::Bucket::new(PATHS_A_SECOND, PATHS_A_SECOND),
             appearance: None,
         }
     }
@@ -383,6 +395,7 @@ impl State {
             clock,
             layouts,
             pages,
+            folders,
             rooms,
             file_panes,
             save_temps,
@@ -411,6 +424,7 @@ impl State {
             clock,
             layouts,
             pages,
+            folders,
             rooms,
             file_panes,
             transfers,
@@ -652,6 +666,12 @@ impl State {
     /// Takes one of the connection's attach tokens, or answers the milliseconds until the next.
     pub fn take_attach(&self, connection: ConnectionId) -> Result<(), u32> {
         self.per_connection(connection, |c| c.attaches.take(tokio::time::Instant::now()))
+    }
+
+    /// Counts `words` more of a terminal's text that a connection asks about, or answers the milliseconds until it may.
+    pub fn take_paths(&self, connection: ConnectionId, words: usize) -> Result<(), u32> {
+        let now = tokio::time::Instant::now();
+        self.per_connection(connection, |c| c.paths.take_all(words, now))
     }
 
     /// What the running terminals are doing, for the model.

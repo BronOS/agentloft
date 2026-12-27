@@ -4,13 +4,15 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, Side, TerminalAttach, TerminalClose, TerminalDetach,
-    TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId, TerminalInput,
-    TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart,
-    TerminalViewport, WireError, Zone,
+    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, PATHS_MAX, Side, TerminalAttach, TerminalClose,
+    TerminalDetach, TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId,
+    TerminalInput, TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalPaths,
+    TerminalPathsResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
 };
 
 use crate::access::Identity;
+use crate::files::allowed::{Rule, among};
+use crate::handlers::browser::{home, too_wide};
 use crate::handlers::overlay::{launch_ok, opener};
 use crate::ports::At;
 use std::sync::Arc;
@@ -66,6 +68,34 @@ fn is_agent_launch(launch: &crate::ports::Launch) -> bool {
 /// An agent's tab, through its adapter: whose work it is comes from the caller and what caused the call.
 async fn open_agent(state: Arc<State>, call: &Call, open: Open) -> Result<(TerminalId, bool), HandlerError> {
     Ok(crate::agents::start::open(state, &call.identity, call.cause.as_ref(), open).await?)
+}
+
+/// Which of `words` are files: looked for in the folder of the program in front, then in the project.
+async fn paths(
+    state: Arc<State>,
+    call: &Call,
+    terminal: TerminalId,
+    words: Vec<String>,
+) -> Result<TerminalPathsResult, HandlerError> {
+    if words.len() > PATHS_MAX {
+        return Err(HandlerError::bad_params(format!("at most {PATHS_MAX} paths at once")));
+    }
+    state.take_paths(call.connection, words.len()).map_err(|retry_ms| {
+        let mut e = WireError::new(ErrorCode::Limited, format!("too many paths, retry in {retry_ms} ms"));
+        e.retry_ms = Some(retry_ms);
+        HandlerError::from(e)
+    })?;
+    let closed = || HandlerError::failed("terminal closed");
+    let project = state.tab(terminal).and_then(|t| state.model.project(&t.project)).ok_or_else(closed)?;
+    let look = move || {
+        let from = state.terminal(terminal).and_then(|live| live.terminal.front_folder());
+        let allowed = state.folders.folders_of(&project.id);
+        let never = |folder: &std::path::Path| too_wide(&state, folder, "file");
+        let rule = Rule { allowed: &allowed, never: &never };
+        among(&words, from.as_deref(), home().as_deref(), &project.folder, &rule)
+    };
+    let files = tokio::task::spawn_blocking(look).await.map_err(|_| HandlerError::failed("nothing could be read"))?;
+    Ok(TerminalPathsResult { files })
 }
 
 pub fn register(r: &mut Router<State>) {
@@ -181,6 +211,11 @@ pub fn register(r: &mut Router<State>) {
         // A tab whose program ended runs nothing.
         let front = state.terminal(p.terminal).and_then(|live| live.terminal.foreground());
         Ok(TerminalForegroundResult { running: front.is_some(), program: front.and_then(|f| f.program) })
+    });
+    // The grant left only the person here: what a terminal's text names is nobody else's to learn.
+    r.add_later::<TerminalPaths>(Limit::DEFAULT, |state, call, p| {
+        let state = state.clone();
+        async move { paths(state, &call, p.terminal, p.paths).await }.boxed()
     });
     // An agent's tab starts again through its adapter (its session resumed, or a new one when `fresh`).
     r.add_either::<TerminalRestart>(OPEN_WAIT, |state: &State, caller, p| {

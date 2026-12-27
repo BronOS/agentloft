@@ -10,7 +10,8 @@ use agentloft_protocol::{
 };
 use rusqlite::{Connection, params};
 
-use super::{Mem, SqlDomains, layouts};
+use super::{Mem, SqlDomains, folders, layouts};
+use crate::files::allowed;
 use crate::files::rules::{By, Rule, Rules};
 use crate::layout::{self, Place};
 use crate::ports::{DomainError, FilePanes, LayoutError, NewFile, OpenWith, SaveTemp, SaveTemps};
@@ -22,14 +23,16 @@ mod tests;
 /// The most files a project has open.
 pub const MAX_FILES: usize = 32;
 
-pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<FileId, FileInfo>> {
+pub(super) fn load(c: &Connection, known: &folders::Known) -> rusqlite::Result<BTreeMap<FileId, FileInfo>> {
     let mut stmt = c.prepare("SELECT file, project, path, opener, line, preview, opened_by, generation FROM files")?;
     stmt.query_map([], |r| {
         let id = FileId(r.get(0)?);
+        let (project, path) = (ProjectId(r.get(1)?), r.get::<_, String>(2)?);
+        let asks = allowed::asks(&folders::allowed_in(known, &project), &path);
         let file = FileInfo {
             id,
-            project: ProjectId(r.get(1)?),
-            path: r.get(2)?,
+            project,
+            path,
             // One this daemon cannot read starts nothing: core's card.
             opener: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or(FileOpener::Card),
             line: r.get(4)?,
@@ -39,6 +42,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<FileId, FileInfo
             // Not stored: it only tells the windows that are open.
             agent_opens: 0,
             typed_in: None,
+            asks,
         };
         Ok((id, file))
     })?
@@ -207,7 +211,7 @@ impl SqlDomains {
 
 impl FilePanes for SqlDomains {
     fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
-        let NewFile { project, path, opener, line, place, preview, opened_by, typed, by } = new;
+        let NewFile { project, path, opener, line, place, preview, opened_by, typed, by, asks } = new;
         // What an agent shows stays, and so does what covers the window.
         let preview = preview && opened_by.is_none() && place == FilePlace::Tab;
         let line = line.filter(|n| *n > 0);
@@ -239,6 +243,7 @@ impl FilePanes for SqlDomains {
                         generation,
                         agent_opens: agent,
                         typed_in,
+                        asks,
                     },
                     before,
                 )
@@ -264,6 +269,7 @@ impl FilePanes for SqlDomains {
                         generation: 1,
                         agent_opens: agent,
                         typed_in,
+                        asks,
                     },
                     after,
                 )
@@ -328,6 +334,27 @@ impl FilePanes for SqlDomains {
             |tx: &Connection| change_rules(tx, |rules| rules.choose(kind, with.opener.clone(), with.place))
         });
         self.commit_file_and(&file, after, choose.as_ref().map(|f| f as _))?;
+        Ok(file)
+    }
+
+    fn ask_folder(
+        &self,
+        id: FileId,
+        generation: u32,
+        asks: Option<String>,
+        opener: FileOpener,
+    ) -> Result<FileInfo, DomainError> {
+        let _emit = self.emitting();
+        let (mut file, layout) = {
+            let m = self.read();
+            let file = m.files.get(&id).ok_or(DomainError::NotFound)?.clone();
+            still(&file, generation)?;
+            let layout = m.layout_now(&file.project);
+            (file, layout)
+        };
+        (file.asks, file.opener) = (asks, opener);
+        file.generation = file.generation.wrapping_add(1);
+        self.commit_file(&file, layout)?;
         Ok(file)
     }
 

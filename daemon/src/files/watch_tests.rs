@@ -72,6 +72,7 @@ impl Rig {
             opened_by: None,
             agent_opens: 0,
             typed_in: None,
+            asks: None,
             generation: known.map_or(1, |f| f.generation + 1),
         };
         self.panes.0.lock().unwrap().insert(file.id, file.clone());
@@ -80,7 +81,7 @@ impl Rig {
         file
     }
     fn read(&self, file: &FileInfo) {
-        self.w.read(file, &self.project, self.mark(&file.path).as_ref());
+        self.w.read(file, &Spot::inside(&self.project, &file.path), self.mark(&file.path).as_ref());
     }
     fn mark(&self, path: &str) -> Option<Mark> {
         Some(Mark::of(&File::open(self.project.join(path)).ok()?).unwrap())
@@ -167,7 +168,7 @@ async fn a_change_before_the_watch_is_armed_is_told() {
         let file = r.open(1, path);
         r.panes.0.lock().unwrap().insert(file.id, FileInfo { generation: 9, ..file.clone() });
         r.w.sweep();
-        r.w.read(&FileInfo { generation: 9, ..file }, &r.project, mark.as_ref());
+        r.w.read(&FileInfo { generation: 9, ..file }, &Spot::inside(&r.project, path), mark.as_ref());
         assert_eq!(r.next().await, (1, None), "{i}");
         r.told(Duration::from_millis(100)).await;
     }
@@ -337,7 +338,7 @@ async fn a_file_that_moves_is_followed_where_it_went() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let moved = FileInfo { path: "other/new.md".into(), ..file };
     r.panes.0.lock().unwrap().insert(moved.id, moved.clone());
-    r.w.moved(&moved, &r.project);
+    r.w.moved(&moved, Spot::inside(&r.project, &moved.path));
     drop(saving);
     assert_eq!(r.next().await, (1, None), "its revision is another one");
     r.quiet().await;

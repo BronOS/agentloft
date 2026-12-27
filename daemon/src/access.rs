@@ -583,7 +583,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             | R::File { .. } => false,
         },
         // Folders outside a project: the owner's. Widening also needs a window's approval (the handler).
-        Capability::BrowserFolders => match target {
+        Capability::FoldersAllow => match target {
             R::Project(_) => owner(who),
             R::None
             | R::Terminal { .. }
@@ -1153,6 +1153,7 @@ fn guest_file(file: &FileInfo) -> FileInfo {
         generation: _,
         agent_opens: _,
         typed_in: _,
+        asks: _,
     } = file;
     FileInfo {
         id: *id,
@@ -1165,6 +1166,7 @@ fn guest_file(file: &FileInfo) -> FileInfo {
         generation: 0,
         agent_opens: 0,
         typed_in: None,
+        asks: None,
     }
 }
 

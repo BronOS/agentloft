@@ -265,6 +265,12 @@ export class Documents {
     this.#forget(doc)
   }
 
+  /** The person takes back what they typed: the pages show the file's own text again. */
+  undo(f: Where): void {
+    const doc = this.#docs.get(this.#key(f))
+    if (doc) this.#forget(doc)
+  }
+
   /** The file is not there: whether an earlier window left a text for it, which the pane then offers. */
   async gone(f: Where): Promise<void> {
     if (this.#docs.has(this.#key(f))) return

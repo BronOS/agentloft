@@ -62,8 +62,8 @@ async function started(where: ProjectId, title: string, agent = 'qa') {
   return { t, session: standInSessions(daemon).at(-1)! }
 }
 
-/** Core's own skill, in every agent's session. */
-const CORE = ['agentloft.browser', 'agentloft.rooms']
+/** Core's own skills, in every agent's session. */
+const CORE = ['agentloft.browser', 'agentloft.files', 'agentloft.rooms']
 
 /** The folder the agent was given its skills in (`--skills`). */
 function skillsDir(session: string): string {
@@ -115,7 +115,7 @@ test('a skill with a file that is not text, or with a link, is left out whole; f
   // What the agent got holds no link and only the skill's own files.
   const listed = tree(skillsDir(session))
   expect(listed.filter((l) => l.endsWith(' link'))).toEqual([])
-  expect(listed.filter((l) => l.endsWith(' file')).map((l) => l.split('/').at(-1))).toEqual(['SKILL.md file', 'SKILL.md file', 'SKILL.md file'])
+  expect(listed.filter((l) => l.endsWith(' file')).map((l) => l.split('/').at(-1))).toEqual([...CORE, 'the probe'].map(() => 'SKILL.md file'))
 })
 
 test('a plugin that is off in the project brings no skill there', async () => {

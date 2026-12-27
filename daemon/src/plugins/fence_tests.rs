@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use proptest::prelude::*;
 
 use super::*;
+use crate::files::allowed::{Rule, among};
 
 const READ: c_int = libc::O_RDONLY | libc::O_NONBLOCK;
 
@@ -514,7 +515,15 @@ proptest! {
                         prop_assert_eq!(fs::read_to_string(&real).unwrap(), "in");
                     }
                 }
+                // What a terminal's text names is looked for with no folder allowed or asked about: the same bounds.
+                let rule = Rule { allowed: &[], never: &|_| Some(String::new()) };
                 for typed in [path.display(), w.root().join(path.display()).display().to_string()] {
+                    let words = [typed.clone(), format!("../root/{typed}"), format!("../outside/{typed}")];
+                    for found in among(&words, Some(&w.root()), None, &w.root(), &rule).into_iter().flatten() {
+                        let real = fs::canonicalize(w.root().join(&found)).unwrap();
+                        prop_assert_eq!(&real, &w.root().join(&found), "{} is a real path", typed);
+                        prop_assert!(real.starts_with(w.root()) && real.is_file(), "{typed} is {real:?}");
+                    }
                     let Ok(found) = crate::files::find(&root, &w.root(), &typed) else { continue };
                     let real = fs::canonicalize(w.root().join(&found)).unwrap();
                     prop_assert_eq!(&real, &w.root().join(&found), "{} is a real path", typed);

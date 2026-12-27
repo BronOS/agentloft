@@ -64,11 +64,13 @@ export interface Actions {
   closePage(page: number): void
   /** Moves an open file to a tab of its own or an overlay; it is kept then. */
   placeFile(file: number, place: FilePlace): Promise<void>
-  /** Opens a file, a pane's or by its path, with another opener: its pane is kept then, and a command's terminal takes
-   * the pane's place. Whoever asked says why it could not. */
   /** Opens a file of a project with what the person chose for it. `by`: a plugin whose page the person clicked in, which
    * gains nothing by it. */
   openFile(at: Methods['files.open']['params']): Promise<void>
+  /** Opens a file the person clicked in a terminal, over it when the terminal is an overlay itself. It stays open. */
+  openPath(project: string, path: string, line?: number, over?: boolean): void
+  /** Opens a file, a pane's or by its path, with another opener: its pane is kept then, and a command's terminal takes
+   * the pane's place. Whoever asked says why it could not. */
   openFileWith(at: FileAt, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
   /** Keeps the preview: the next file looked at does not take its place. */
   keepFile(file: number): void
@@ -458,6 +460,9 @@ export function createActions(d: ActionDeps): Actions {
       if (d.project()?.id === at.project) return d.openedFile(it.file.id, at.by === undefined || at.keep !== false)
       const { name } = parts(it.file.path)
       d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === at.project)?.name ?? 'its project'}`)
+    },
+    openPath(project, path, line, over = false) {
+      this.openFile({ project, path, keep: true, ...(line ? { line } : {}), ...(over ? { place: 'overlay' as const } : {}) }).catch(fail('The file did not open.'))
     },
     async openFileWith(at, how) {
       const it = await d.call('files.openWith', { ...at, ...how })

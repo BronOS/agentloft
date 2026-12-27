@@ -696,6 +696,7 @@ export function Overlays(): ReactNode {
               folder={project.folder ?? null}
               active
               onClose={(t) => w.actions.close([t.terminal])}
+              onPath={(path, line) => w.actions.openPath(topTab.project, path, line, true)}
             />
           </div>
         </>

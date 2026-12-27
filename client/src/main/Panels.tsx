@@ -443,6 +443,7 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
               folder={project?.folder ?? null}
               active
               onClose={(t) => actions.close([t.terminal])}
+              onPath={(path, line) => tab && actions.openPath(tab.project, path, line)}
             />
           </>
         ) : typeof leaf === 'object' && 'page' in leaf ? (

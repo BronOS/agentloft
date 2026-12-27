@@ -50,6 +50,7 @@ use agentloft_protocol::{
 pub use agentloft_protocol::{Launch, TabState};
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::files::allowed::Allowed;
 use crate::files::rules::Rules;
 use crate::outbox::Outbox;
 use crate::rooms::book::{Do, Member};
@@ -836,8 +837,8 @@ pub enum PageChange {
     },
 }
 
-/// The Browser's pages, the folders outside a project they may show, and the ports those are served on. Each change
-/// commits, updates memory, then emits, under the emit mutex.
+/// The Browser's pages, and the ports their folders are served on. Each change commits, updates memory, then emits, under
+/// the emit mutex.
 pub trait Pages: Send + Sync {
     fn open_page(&self, new: NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError>;
     /// Moves a page to `place`, unless it is there; an overlay comes to the top.
@@ -855,16 +856,29 @@ pub trait Pages: Send + Sync {
     fn close_page(&self, id: agentloft_protocol::PageId) -> Result<(), DomainError>;
     fn page(&self, id: agentloft_protocol::PageId) -> Option<agentloft_protocol::PageInfo>;
     fn pages_of(&self, project: &ProjectId) -> Vec<agentloft_protocol::PageInfo>;
-    /// `folder` is canonical.
-    fn allow_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
-    fn forget_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
-    fn folders_of(&self, project: &ProjectId) -> Vec<PathBuf>;
-    /// The projects that may show `folder`.
-    fn showing(&self, folder: &Path) -> Vec<ProjectId>;
     /// The settings a new page opens by: where, and what an empty one shows.
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String);
     fn page_port(&self, folder: &Path) -> Option<u16>;
     fn keep_page_port(&self, folder: &Path, port: u16);
+}
+
+/// The folders outside a project the person allowed, for showing files or also for changing them (ADR 0060). The defaults
+/// are a daemon with none.
+pub trait Folders: Send + Sync {
+    /// `folder` is canonical. One allowed for changing stays so.
+    fn allow_folder(&self, _: &ProjectId, _folder: &Path, _change: bool) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn forget_folder(&self, _: &ProjectId, _folder: &Path) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn folders_of(&self, _: &ProjectId) -> Vec<Allowed> {
+        Vec::new()
+    }
+    /// The projects that may show `folder`: it is allowed there, or their own.
+    fn showing(&self, _folder: &Path) -> Vec<ProjectId> {
+        Vec::new()
+    }
 }
 
 /// A file to open.
@@ -884,6 +898,8 @@ pub struct NewFile {
     /// `opened_by` is the person's shell, and they typed it there.
     pub typed: bool,
     pub by: Opener,
+    /// The folder the person has to allow before it is shown.
+    pub asks: Option<String>,
 }
 
 /// How the person wants an open file shown.
@@ -916,6 +932,18 @@ pub trait FilePanes: Send + Sync {
     /// `keep_file`.
     fn open_with(&self, _: FileId, _generation: u32, _: OpenWith) -> Result<FileInfo, LayoutError> {
         Err(DomainError::NotFound.into())
+    }
+    /// The person allowed the folder an open file is in, or took it back: `asks` is what its pane asks from now on, and
+    /// `opener` what shows it. A new generation, so nothing meant for the pane before does anything. Refused as
+    /// `keep_file`.
+    fn ask_folder(
+        &self,
+        _: FileId,
+        _generation: u32,
+        _asks: Option<String>,
+        _: FileOpener,
+    ) -> Result<FileInfo, DomainError> {
+        Err(DomainError::NotFound)
     }
     /// Who opens which kind of file, in every project.
     fn rules(&self) -> Result<Rules, DomainError> {

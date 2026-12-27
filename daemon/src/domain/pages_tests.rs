@@ -3,7 +3,8 @@ use std::sync::Arc;
 use agentloft_protocol::{LayoutRefusal, Leaf};
 
 use super::*;
-use crate::ports::{Layouts as _, Projects as _};
+use crate::files::allowed::Allowed;
+use crate::ports::{Folders as _, Layouts as _, Projects as _};
 
 fn new(project: &ProjectId, address: &str, place: PagePlace, by: Option<u32>) -> NewPage {
     let opened_by = by.map(TerminalId);
@@ -28,7 +29,7 @@ fn a_page_and_its_place_survive_a_restart_and_its_load_does_not() {
     let again = d.change_page(panel.id, PageChange::Reload).unwrap();
     assert_eq!((again.loads, again.state.clone()), (2, PageState::Waiting));
     assert_eq!(d.change_page(panel.id, went(1)).unwrap(), again, "an earlier load's report changes nothing");
-    d.allow_folder(&p, Path::new("/tmp/m")).unwrap();
+    d.allow_folder(&p, Path::new("/tmp/m"), false).unwrap();
     d.keep_page_port(Path::new("/tmp/m"), 4000);
     d.close_page(tab.id).unwrap();
     drop(d);
@@ -39,7 +40,7 @@ fn a_page_and_its_place_survive_a_restart_and_its_load_does_not() {
     assert_eq!((kept[0].id, kept[0].address.as_str(), kept[0].title.as_str()), (panel.id, "mock/a.html", "A"));
     assert_eq!((&kept[0].state, kept[0].opened_by), (&PageState::Waiting, Some(TerminalId(3))));
     assert_eq!(d.layout(&p).unwrap().1.right, vec![Docked::Page { page: panel.id }]);
-    assert_eq!(d.folders_of(&p), vec![PathBuf::from("/tmp/m")]);
+    assert_eq!(d.folders_of(&p), vec![Allowed { folder: "/tmp/m".into(), change: false }]);
     assert_eq!(d.page_port(Path::new("/tmp/m")), Some(4000));
     assert_ne!(d.open_page(new(&p, "", PagePlace::Tab, None)).unwrap().id, tab.id, "an id is never used again");
 }

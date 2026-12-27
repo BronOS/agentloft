@@ -16,6 +16,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |
 | `terminal.close` | `terminal.manage` | Close a terminal and its tab: its process group is killed. |
 | `terminal.foreground` | `terminal.manage` | Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. |
+| `terminal.paths` | `terminal.manage` | Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and no folder is asked about. |
 | `terminal.restart` | `terminal.manage` | "Run again": start an exited or stopped terminal's program again in the same tab. |
 | `terminal.rename` | `terminal.manage` | Give a tab a person's title. |
 | `terminal.attach` | `terminal.read` | Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs. |
@@ -53,9 +54,9 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.place` | `browser.use` | Move a page to the right panel, a tab of its own or an overlay; one already there stays. |
 | `browser.close` | `browser.edit` | Close a page. |
 | `browser.list` | `browser.open` | A project's pages; an agent gets the ones it opened. |
-| `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
-| `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
-| `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
+| `folders.allowed` | `folders.allow` | The folders outside a project it may show files from, and which of them it may change. |
+| `folders.allow` | `folders.allow` | The person lets a project show files from a folder outside it, or also change them. |
+| `folders.forget` | `folders.allow` | Take back a folder outside a project, for showing and for changing. |
 | `files.open` | `file.open` | Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
 | `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |

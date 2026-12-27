@@ -197,6 +197,7 @@ export function TerminalView({
   hostName = 'The host',
   active,
   onClose,
+  onPath,
 }: {
   session: Session
   tab: TabInfo | null
@@ -208,6 +209,9 @@ export function TerminalView({
   active: boolean
   /** Closes a tab the way the tab list does; without it, the notice's Close tab closes it directly. */
   onClose?: (tab: TabInfo) => void
+  /** Opens a file the person clicked in the text, by its path as `files.open` takes it. Without it, and for a guest, the
+   * text has no links. */
+  onPath?: (path: string, line?: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -236,9 +240,11 @@ export function TerminalView({
   const project = tab?.project ?? null
   const projectRef = useRef(project)
   const activeRef = useRef(active)
+  const onPathRef = useRef(onPath)
   useEffect(() => {
     projectRef.current = project
     activeRef.current = active
+    onPathRef.current = onPath
   })
   const { termFont, termSize: base, cursorBlink } = useOwn()
   // The window's zoom step over the setting.
@@ -354,6 +360,17 @@ export function TerminalView({
           const p = projectRef.current
           if (p !== null) zoom[c](p)
         },
+        ...(owner && onPathRef.current
+          ? {
+              paths: {
+                look: async (words) => {
+                  const terminal = visible.target?.terminal
+                  return terminal === undefined ? [] : (await session.call('terminal.paths', { terminal, paths: words })).files
+                },
+                open: (path, line) => onPathRef.current?.(path, line),
+              },
+            }
+          : {}),
       })
       x.onKey((e) => {
         if (e.type === 'keydown') keys.down(focus.terminal, visible.target)

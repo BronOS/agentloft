@@ -8,7 +8,7 @@ import { Notice, type NoticeAction } from '../ui/kit.tsx'
 import type { Documents, DocView } from './documents.ts'
 import { focusFile } from './keys.ts'
 import { parts, sizeWords } from './names.ts'
-import { whyNot } from './saving.ts'
+import { SHOW_ONLY, whyNot } from './saving.ts'
 
 /** The bar's word. */
 export function stateWords(doc: DocView | null, live: boolean): string {
@@ -42,7 +42,7 @@ function Note({ file, children }: { file: number; children: ReactNode }): ReactN
   )
 }
 
-export function FileNotice({ f, doc, docs, live, compare, close }: { f: FileInfo; doc: DocView; docs: Documents; live: boolean; compare: () => void; close: () => void }): ReactNode {
+export function FileNotice({ f, doc, docs, live, compare, close, project, allow }: { f: FileInfo; doc: DocView; docs: Documents; live: boolean; compare: () => void; close: () => void; project: string; allow: (folder: string) => void }): ReactNode {
   const c = doc.conflict
   const loose = doc.loose ? LOOSE : null
   const say = (tone: 'warn' | 'error', title: string, text: readonly (string | null)[], actions: NoticeAction[]) => (
@@ -58,6 +58,14 @@ export function FileNotice({ f, doc, docs, live, compare, close }: { f: FileInfo
     focusFile(f.id)
   }
   if (c === null) {
+    if (doc.unsaved && doc.failed === SHOW_ONLY) {
+      // Asked the first time the person types in a file from there, in words of its own.
+      const folder = doc.base.is.showOnly ?? f.path.slice(0, f.path.lastIndexOf('/'))
+      return say('warn', `Let ${project} change files in ${folder}?`, [`You allowed it to show files from there, not to change them. ${loose ?? 'Your text is kept here until you choose.'}`], [
+        { label: 'Allow changes', primary: true, onClick: () => allow(folder) },
+        { label: 'Undo my changes', onClick: then(() => docs.undo(f)) },
+      ])
+    }
     if (doc.unsaved && doc.failed) {
       return say('error', 'Your text is not saved', [doc.failed, loose ?? 'It is kept here.'], [
         { label: 'Try again', primary: true, onClick: then(() => docs.save(f)) },

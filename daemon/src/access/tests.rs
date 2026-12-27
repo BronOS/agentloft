@@ -265,7 +265,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Capability::Connected => {
             vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room, On::File]
         }
-        Capability::BrowserOpen | Capability::BrowserFolders | Capability::FileOpen => vec![On::Project],
+        Capability::BrowserOpen | Capability::FoldersAllow | Capability::FileOpen => vec![On::Project],
         Capability::FileUse => vec![On::Nothing, On::Project, On::File],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::RoomRead => vec![On::Project, On::Room],
@@ -849,6 +849,7 @@ fn file_info(id: u32, project: &str) -> agentloft_protocol::FileInfo {
         generation: 7,
         agent_opens: 4,
         typed_in: Some(TerminalId(1)),
+        asks: Some(FOLDER.into()),
     }
 }
 
@@ -1050,6 +1051,7 @@ proptest! {
                 generation: 0,
                 agent_opens: 0,
                 typed_in: None,
+                asks: None,
             })
             .collect();
         prop_assert_eq!(&seen.files, &files);

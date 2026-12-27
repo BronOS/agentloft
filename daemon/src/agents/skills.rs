@@ -113,7 +113,7 @@ fn inside(dir: &str) -> bool {
     !dir.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// Core's own skills: the Browser (`aloft browser`) and rooms (`aloft room`). No plugin's can have their names: theirs
+/// Core's own skills: the Browser (`aloft browser`), files (`aloft file`) and rooms (`aloft room`). No plugin's can have their names: theirs
 /// are `<id>.<skill>`, and an id has a dot of its own.
 fn core() -> Vec<Skill> {
     let skill = |name: &str, text: &str| Skill {
@@ -122,6 +122,7 @@ fn core() -> Vec<Skill> {
     };
     vec![
         skill("browser", include_str!("../../skills/browser/SKILL.md")),
+        skill("files", include_str!("../../skills/files/SKILL.md")),
         skill("rooms", include_str!("../../skills/rooms/SKILL.md")),
     ]
 }

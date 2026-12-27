@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use agentloft_protocol::{Axis, LayoutItem, Leaf, PluginId, Side, StateSnapshot, Top};
@@ -6,7 +7,7 @@ use super::*;
 use crate::access::Identity;
 use crate::domain::AllRunning;
 use crate::domain::tests::{events, wired};
-use crate::ports::{LayoutChange, Layouts as _, Model as _, Projects as _};
+use crate::ports::{Folders as _, LayoutChange, Layouts as _, Model as _, Projects as _};
 
 struct World {
     data: tempfile::TempDir,
@@ -42,6 +43,7 @@ impl World {
             opened_by: None,
             typed: false,
             by: Opener::Shell,
+            asks: None,
         }
     }
 
@@ -296,14 +298,21 @@ fn a_project_has_at_most_32() {
 fn files_survive_a_restart() {
     let w = world();
     let tab = w.d.open_file(NewFile { line: Some(7), opened_by: Some(TerminalId(3)), ..w.ask("src/a.rs") }).unwrap();
-    let over = w.d.open_file(NewFile { place: FilePlace::Overlay, opener: pdf(), ..w.ask("/tmp/b.pdf") }).unwrap();
+    let over = w.d.open_file(NewFile { place: FilePlace::Overlay, opener: pdf(), ..w.ask("/srv/pdf/b.pdf") }).unwrap();
     w.look("c.rs");
     let look = w.look("d.rs");
     let closed = w.keep("closed.rs");
     w.d.close_file(closed.id, closed.generation).unwrap();
     let before = w.layout();
+    // One outside the project asks, unless its folder is allowed.
+    w.d.allow_folder(&w.p, Path::new("/srv/pdf"), false).unwrap();
+    let asks = w.d.open_file(NewFile { asks: Some("/srv/x".into()), ..w.ask("/srv/x/y") }).unwrap();
+    let before_asks = w.layout();
 
     let w = w.restart();
+    assert_eq!(w.d.file(asks.id).as_ref(), Some(&asks));
+    assert_eq!(w.layout(), before_asks);
+    w.d.close_file(asks.id, asks.generation).unwrap();
     // The count of an agent's opens is not stored.
     assert_eq!(w.d.files_of(&w.p), [FileInfo { agent_opens: 0, ..tab }, over, look.clone()]);
     assert_eq!(w.layout(), before);

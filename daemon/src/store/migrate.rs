@@ -45,6 +45,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 19, sql: include_str!("../../migrations/0019_save_temps.sql"), then: None },
     Migration { version: 20, sql: include_str!("../../migrations/0020_from_the_start.sql"), then: None },
     Migration { version: 21, sql: include_str!("../../migrations/0021_terminal_file.sql"), then: None },
+    Migration { version: 22, sql: include_str!("../../migrations/0022_allowed_folders.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -602,6 +603,7 @@ mod tests {
         let expected = [
             "agent_detect",
             "agents",
+            "allowed_folders",
             "devices",
             "file_rules",
             "files",
@@ -611,7 +613,6 @@ mod tests {
             "layouts",
             "meta",
             "network",
-            "page_folders",
             "page_ports",
             "pages",
             "plugin_guests",
@@ -646,6 +647,28 @@ mod tests {
         let rows: i64 = reopened.read(|c| c.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))).unwrap();
         assert_eq!(rows, 1, "a store at the newest version is opened as it is");
         assert!(backups(dir.path()).is_empty(), "no backup when nothing is pending");
+    }
+
+    /// What the person allowed the Browser in an earlier version was asked for showing: it stays, and never becomes a
+    /// right to change files.
+    #[test]
+    fn folders_allowed_before_are_for_showing_only() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Store::open_with(dir.path(), &MIGRATIONS[..21]).unwrap());
+        {
+            let raw = Connection::open(dir.path().join(DB_FILE)).unwrap();
+            raw.execute_batch(
+                "INSERT INTO projects (id, name, folder, color, open, position, created_at)
+                     VALUES ('p1', 'harbor', '/srv/harbor', 'blue', 1, 0, 0);
+                 INSERT INTO page_folders (project, folder) VALUES ('p1', '/srv/mocks');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(dir.path()).unwrap();
+        let row = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        let kept: (String, String, bool) =
+            store.read(|c| c.query_row("SELECT project, folder, change FROM allowed_folders", [], row)).unwrap();
+        assert_eq!(kept, ("p1".into(), "/srv/mocks".into(), false));
     }
 
     #[test]

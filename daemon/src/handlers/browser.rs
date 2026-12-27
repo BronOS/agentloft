@@ -1,5 +1,4 @@
-//! `browser.*` (ADRs 0041 to 0043): opening, loading and closing a project's pages, and the folders outside it they may
-//! show. What a page's address means is decided here once, for an open and for every window's load.
+//! `browser.*` (ADRs 0041 to 0043): opening, loading and closing a project's pages. What a page's address means is decided here once, for an open and for every window's load.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,7 +7,6 @@ use agentloft_protocol::*;
 
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
-use crate::auth::Links;
 use crate::browser::address::{self, Address};
 use crate::browser::files::NoFile;
 use crate::browser::framing;
@@ -27,11 +25,11 @@ fn project(s: &State, id: &ProjectId) -> Result<ProjectRecord, HandlerError> {
     s.model.project(id).ok_or_else(|| HandlerError::bad_params("no such project"))
 }
 
-fn home() -> Option<PathBuf> {
+pub(super) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-fn real(path: &Path) -> PathBuf {
+pub(super) fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -58,14 +56,14 @@ fn file(s: &State, project: &ProjectRecord, kept: &str, who: &Identity) -> PageL
     let path = folder.join(kept);
     let root = match path.starts_with(&folder) {
         true => Some(folder),
-        false => s.pages.folders_of(&project.id).into_iter().find(|f| path.starts_with(f)),
+        false => s.folders.folders_of(&project.id).into_iter().map(|a| a.folder).find(|f| path.starts_with(f)),
     };
     if !path.is_file() {
         return refused(format!("There is no file {}.", path.display()));
     }
     let Some(root) = root else {
         let parent = path.parent().unwrap_or(&path).to_path_buf();
-        return match too_wide(s, &parent) {
+        return match too_wide(s, &parent, "page") {
             Some(why) => refused(why),
             None => PageLoad::AskFolder { folder: parent.display().to_string() },
         };
@@ -88,11 +86,11 @@ fn file(s: &State, project: &ProjectRecord, kept: &str, who: &Identity) -> PageL
     }
 }
 
-/// Why a folder outside the project is never asked about.
-fn too_wide(s: &State, folder: &Path) -> Option<String> {
+/// Why a folder outside the project is never asked about, for `what` is in it: a page or a file.
+pub(super) fn too_wide(s: &State, folder: &Path, what: &str) -> Option<String> {
     let home = home().map(|h| real(&h));
     let temp = [real(Path::new("/tmp")), real(Path::new("/var/tmp")), real(&std::env::temp_dir())];
-    address::too_wide(&real(folder), home.as_deref(), &temp, s.files.data().map(real).as_deref())
+    address::too_wide(&real(folder), home.as_deref(), &temp, s.files.data().map(real).as_deref(), what)
 }
 
 /// What a window loads for `page`. `ask` also asks a site about frames, and this machine whether anything answers.
@@ -197,14 +195,14 @@ fn text(t: String) -> String {
 pub fn project_gone(s: &State, own: Option<PathBuf>, folders: Vec<PathBuf>) {
     for folder in own.map(|f| real(&f)).into_iter().chain(folders) {
         s.files.forget_folder(&folder);
-        for project in s.pages.showing(&folder) {
+        for project in s.folders.showing(&folder) {
             again(s, &project, &folder);
         }
     }
 }
 
 /// Every page of the project that shows, or asks about, something in `folder` loads again.
-fn again(s: &State, project: &ProjectId, folder: &Path) {
+pub(super) fn again(s: &State, project: &ProjectId, folder: &Path) {
     let Some(own) = s.model.project(project).map(|p| real(&p.folder)) else { return };
     for p in s.pages.pages_of(project) {
         if matches!(address::kept(&p.address, &own), Address::File(f) if f.starts_with(folder)) {
@@ -213,7 +211,7 @@ fn again(s: &State, project: &ProjectId, folder: &Path) {
     }
 }
 
-pub fn register(r: &mut Router<State>, links: Arc<Links>) {
+pub fn register(r: &mut Router<State>) {
     r.add_later::<BrowserOpen>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
         Box::pin(async move {
@@ -313,36 +311,6 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             pages.retain(|page| page.opened_by == Some(terminal));
         }
         Ok(BrowserListResult { pages })
-    });
-    r.add::<BrowserAllowFolder>(move |s: &State, caller, p| {
-        let folder = PathBuf::from(&p.folder);
-        // Only a folder as `browser.load` names it: canonical, there, and not one that holds too much.
-        if !folder.is_dir() || real(&folder) != folder {
-            return Err(HandlerError::bad_params("no such folder"));
-        }
-        if let Some(why) = too_wide(s, &folder) {
-            return Err(HandlerError::failed(why));
-        }
-        let what = Approve::BrowserFolder { project: p.project.clone(), folder: p.folder.clone() };
-        super::access::approved::<BrowserAllowFolder>(&links, s, caller, what, p.approval.as_deref())?;
-        s.pages.allow_folder(&p.project, &folder)?;
-        again(s, &p.project, &folder);
-        Ok(Empty {})
-    });
-    r.add::<BrowserForgetFolder>(|s: &State, _, p| {
-        let folder = PathBuf::from(&p.folder);
-        let showing = s.pages.showing(&folder);
-        s.pages.forget_folder(&p.project, &folder)?;
-        // Its keys and its port go, for the other projects that show it too: their pages load again.
-        s.files.forget_folder(&folder);
-        for project in showing {
-            again(s, &project, &folder);
-        }
-        Ok(Empty {})
-    });
-    r.add::<BrowserFolders>(|s: &State, _, p| {
-        let folders = s.pages.folders_of(&p.project).iter().map(|f| f.display().to_string()).collect();
-        Ok(BrowserFoldersResult { folders })
     });
 }
 

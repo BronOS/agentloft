@@ -1,0 +1,192 @@
+// Files a terminal's text names, and files outside the project: a line under what is there, a click that opens it at its
+// line, a program that takes the mouse, and a folder asked about for showing, then for changing.
+
+import AxeBuilder from '@axe-core/playwright'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Page } from '@playwright/test'
+import type { ProjectId, StateSnapshot } from '@agentloft/sdk/protocol.gen.ts'
+import { startDaemon, type Daemon } from './fixture.ts'
+import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
+import { expect, screen, test, typeLine } from './goals/helpers.ts'
+import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
+import { signIn } from './pages.ts'
+
+let daemon: Daemon
+test.beforeAll(async () => {
+  daemon = await startDaemon({ plugins: { bundledRoots: BUNDLED_ROOTS } })
+  ctrlKeysEverywhere(daemon)
+})
+test.afterAll(() => daemon?.stop())
+
+const LONG = 'src/a-long-folder-name/another-long-folder-name/and-one-more-long-folder-name/yet-another-folder/the-file-itself.ts'
+
+let n = 0
+async function project() {
+  const owner = await daemon.owner()
+  const name = `paths${++n}`
+  const { project: id } = await freshProject(daemon, owner, name, 0)
+  const folder = join(daemon.home, name)
+  const outside = join(daemon.home, `${name}-notes`)
+  mkdirSync(join(folder, LONG, '..'), { recursive: true })
+  mkdirSync(outside)
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n')
+  for (const f of ['src/app.txt', 'src/my notes.txt', LONG]) writeFileSync(join(folder, f), lines)
+  writeFileSync(join(outside, 'plan.txt'), 'the plan\nsecond\n')
+  await open(owner, id, 'lead', { launch: { kind: 'command', argv: ['/bin/sh', '-i'] } })
+  const files = async () => ((await owner.call('state.sync', {})) as StateSnapshot).files.filter((f) => f.project === id).map((f) => `${f.path}${f.line ? `:${f.line}` : ''}`)
+  return { id, folder, outside, owner, files }
+}
+
+async function at(page: Page, id: ProjectId) {
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${id}`)
+  await expect(screen(page)).toBeVisible()
+}
+
+/** Where `text` is drawn, on the last row that has it. What is typed in these tests never has it itself: that line goes
+ * with `clear`, under the pointer. */
+async function spot(page: Page, text: string): Promise<{ x: number; y: number }> {
+  const find = () =>
+    page.evaluate((what) => {
+      for (const row of [...document.querySelectorAll('main .xterm-rows > div')].toReversed()) {
+        const first = (row.textContent ?? '').lastIndexOf(what)
+        if (first < 0) continue
+        const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+        let left = first + Math.floor(what.length / 2)
+        for (let t = walk.nextNode() as Text | null; t; t = walk.nextNode() as Text | null) {
+          if (left < t.length) {
+            const r = document.createRange()
+            r.setStart(t, left)
+            r.setEnd(t, left + 1)
+            const b = r.getBoundingClientRect()
+            return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+          }
+          left -= t.length
+        }
+      }
+      return null
+    }, text)
+  await expect.poll(find).not.toBeNull()
+  return (await find())!
+}
+
+const hint = (page: Page) => page.getByRole('main').locator('[title^="Open "], [title*="opens "]')
+
+/** The pointer goes to `text`, from elsewhere, and rests. */
+async function rest(page: Page, text: string) {
+  const s = await spot(page, text)
+  await page.mouse.move(s.x, s.y + 200)
+  await page.mouse.move(s.x, s.y, { steps: 3 })
+  return s
+}
+
+async function click(page: Page, text: string, opens: string) {
+  const s = await rest(page, text)
+  await expect(hint(page)).toHaveAttribute('title', `Open ${opens}`)
+  await page.mouse.click(s.x, s.y)
+}
+
+const back = (page: Page) => topTab(page, 'lead').click()
+const text = (page: Page) => page.locator('.vframe[data-file]:not([hidden]) iframe').contentFrame().locator('.cm-content')
+const where = (page: Page) => page.locator('.file .where')
+
+test('a path in a terminal opens at its line, from where the shell is, wrapped or with spaces', async ({ page }) => {
+  const p = await project()
+  await at(page, p.id)
+  await typeLine(page, "clear; printf 'error in src/%s:%s:7, or no/such.txt\\n' app.txt 41")
+  await click(page, 'src/app.txt:41', 'src/app.txt:41')
+  await expect(where(page)).toHaveText('src/app.txt')
+  await expect(text(page)).toContainText('line 41')
+  expect(await p.files()).toEqual(['src/app.txt:41'])
+  await expect(topTab(page, 'app.txt')).not.toHaveClass(/preview/)
+
+  // What is not there has no line under it and opens nothing.
+  await back(page)
+  const none = await rest(page, 'no/such.txt')
+  await page.waitForTimeout(400)
+  await expect(hint(page)).toHaveCount(0)
+  await page.mouse.click(none.x, none.y)
+  expect(await p.files()).toEqual(['src/app.txt:41'])
+
+  await typeLine(page, "cd src && clear && printf 'Read(%s)\\n' 'my no''tes.txt'")
+  await click(page, 'my notes.txt', 'src/my notes.txt')
+  await expect(where(page)).toHaveText('src/my notes.txt')
+
+  await back(page)
+  await page.setViewportSize({ width: 700, height: 600 })
+  await typeLine(page, `clear; printf '%s:9\\n' ${LONG.replace('file-itself', "fi''le-itself")}`)
+  await click(page, 'the-file-itself', `${LONG}:9`)
+  await expect(where(page)).toContainText('the-file-itself.ts')
+})
+
+test('where the program takes the mouse, only Cmd or Ctrl+click is the person’s', async ({ page }) => {
+  const p = await project()
+  const got = join(p.folder, 'got')
+  await at(page, p.id)
+  // Mouse reports on; what the program is sent goes to a file.
+  await typeLine(page, `clear; stty raw -echo; printf 'see src/%s\\033[?1000h\\033[?1006h' app.txt; cat > '${got}'`)
+  const s = await rest(page, 'src/app.txt')
+  // As the client reads it: the Chromium project says it is on Windows everywhere.
+  const mac = await page.evaluate(() => /Mac/.test(navigator.userAgent))
+  await expect(hint(page)).toHaveAttribute('title', `${mac ? '⌘-click' : 'Ctrl+click'} opens src/app.txt`)
+  await page.mouse.click(s.x, s.y)
+  const reports = () => readFileSync(got, 'latin1').split('\x1b[<').length - 1
+  await expect.poll(reports).toBe(2)
+  expect(await p.files()).toEqual([])
+  const key = mac ? 'Meta' : 'Control'
+  await page.keyboard.down(key)
+  await page.mouse.click(s.x, s.y)
+  await page.keyboard.up(key)
+  await expect(where(page)).toHaveText('src/app.txt')
+  expect(reports()).toBe(2)
+})
+
+test('a file outside is asked about before it is shown, and again before it is changed', async ({ page }, info) => {
+  const p = await project()
+  const plan = join(p.outside, 'plan.txt')
+  await at(page, p.id)
+  await typeLine(page, `clear; echo 'wrote ${p.outside}/'pl''an.txt`)
+  const s = await rest(page, 'plan.txt')
+  await expect(hint(page)).toHaveCount(1)
+  await page.screenshot({ path: info.outputPath('link.png') })
+  expect(await p.files()).toEqual([])
+  await page.mouse.click(s.x, s.y)
+  const pane = page.locator('.file')
+  await expect(pane.getByText(/^Show files from .*-notes in paths\d+\?$/)).toBeVisible()
+  await expect(page.getByText('the plan')).toHaveCount(0)
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.screenshot({ path: info.outputPath(`asks-${scheme}.png`) })
+    expect((await new AxeBuilder({ page }).include('.file').analyze()).violations.map((v) => v.id)).toEqual([])
+  }
+  await pane.getByRole('button', { name: 'Show this folder' }).click()
+
+  await expect(text(page)).toContainText('the plan')
+  await text(page).click()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.type('mine ')
+  await expect(pane.getByText(/^Let paths\d+ change files in .*-notes\?$/)).toBeVisible()
+  await page.waitForTimeout(1500)
+  expect(readFileSync(plan, 'utf8')).toBe('the plan\nsecond\n')
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.screenshot({ path: info.outputPath(`change-${scheme}.png`) })
+  }
+  await pane.getByRole('button', { name: 'Allow changes' }).click()
+  await expect.poll(() => readFileSync(plan, 'utf8')).toContain('mine ')
+
+  // Settings has the same list; taken back, the open file asks again.
+  await page.goto(`${daemon.url}/settings/projects`)
+  await page.getByRole('button', { name: `Folders paths${n} may show` }).click()
+  const list = page.getByRole('dialog')
+  await expect(list.getByText('Shows and changes files')).toBeVisible()
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.screenshot({ path: info.outputPath(`list-${scheme}.png`) })
+  }
+  await list.getByRole('button', { name: /^Take back/ }).click()
+  await expect(list.getByText('No other folder.')).toBeVisible()
+  const [file] = ((await p.owner.call('state.sync', {})) as StateSnapshot).files.filter((f) => f.project === p.id)
+  expect(file!.asks).toBeTruthy()
+})

@@ -9,7 +9,8 @@
 //! `{"terminal": n, "path": "…"}` when the person's own command runs for it, which hears of no line; the path is the
 //! file's in the project either way. A file already open is brought up. At a shell the file stays open. Typed in a shell
 //! of agentloft's it comes in front of that shell while the person is still there; an agent's opens beside what the
-//! person has in front.
+//! person has in front. For a file outside the project, in a folder the person has not allowed yet, `open` prints a
+//! second line, `{"waiting": "…", "folder": "…"}`: its pane asks them.
 //!
 //! Inside a tab (`AGENTLOFT_TOKEN`) the project is the tab's own, and `--project` is a usage error.
 //!
@@ -128,6 +129,10 @@ async fn execute(cmd: Cmd, socket: &Path, token: &str, out: &mut dyn FnMut(&str)
         None => json!({"file": file["id"], "path": file["path"]}),
     };
     out(&said.to_string());
+    if let Some(folder) = file["asks"].as_str() {
+        out(&json!({"waiting": "the person is asked whether files from this folder may be shown", "folder": folder})
+            .to_string());
+    }
     Ok(())
 }
 

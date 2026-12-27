@@ -6,18 +6,20 @@
 
 import { appWindow, bridge } from '@agentloft/sdk/bridge.ts'
 import type { PageId, PageInfo, PageLoad, PagePlace } from '@agentloft/sdk/protocol.gen.ts'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
+import { allowFolder } from '../main/folders.ts'
 import { onFrameGrab } from '../plugins/frameFocus.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
-import { Folders } from './Folders.tsx'
 import { ADDRESS_ICON, addressKind, follow, pageName, refusal, type Trail } from './names.ts'
 import { WebFrame } from './WebFrame.tsx'
 import { WebView, type WebViewHandle } from './WebView.tsx'
+
+const Folders = lazy(() => import('./Folders.tsx').then((m) => ({ default: m.Folders })))
 
 /** How often a page asks again for a server that did not answer, while it is in sight. */
 const RETRY_MS = 3000
@@ -152,10 +154,7 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
   const allow = async (folder: string) => {
     if (!project) return
     try {
-      const what = { project: project.id, folder }
-      const approval = bridge ? await bridge.confirmWiden({ kind: 'browserFolder', ...what }) : undefined
-      if (approval === null) return
-      await session.call('browser.allowFolder', { ...what, ...(approval === undefined ? {} : { approval }) })
+      if (!(await allowFolder(session, project.id, folder, false))) return
       toast(`Showing files from ${folder}`)
     } catch (e) {
       fail(e)
@@ -210,7 +209,7 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
                 { label: 'Don’t show', ghost: true, onClick: () => go('') },
               ]}
             >
-              {by ? `${by.title} wants to show you ${file} from there. ` : `${file} is there. `}Pages in {where} can then load any file in that folder, until you take it back.
+              {by ? `${by.title} wants to show you ${file} from there. ` : `${file} is there. `}{where} can then show any file in that folder, until you take it back.
             </Notice>
           </div>
         )
@@ -346,7 +345,11 @@ function OwnersPage({ p, shown }: { p: PageInfo; shown: boolean }): ReactNode {
           )
         ) : null}
       </div>
-      {folders && project ? <Folders project={project} onClose={() => setFolders(false)} /> : null}
+      {folders && project ? (
+        <Suspense fallback={null}>
+          <Folders project={project} onClose={() => setFolders(false)} />
+        </Suspense>
+      ) : null}
     </div>
   )
 }

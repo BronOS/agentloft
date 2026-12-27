@@ -9,6 +9,7 @@
 mod access;
 pub(crate) mod agents;
 pub mod files;
+mod folders;
 pub(crate) mod layouts;
 mod network;
 pub mod pages;
@@ -213,8 +214,8 @@ pub(crate) struct Mem {
     /// Rooms, by id, and the next room id.
     rooms: BTreeMap<agentloft_protocol::RoomId, rooms::Room>,
     next_room: u64,
-    /// The folders outside a project its pages may show.
-    page_folders: BTreeSet<(ProjectId, std::path::PathBuf)>,
+    /// The folders outside a project the person allowed.
+    allowed_folders: folders::Known,
     /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
     next_placement: u64,
     /// Agent tabs' rows, by terminal (`agents`).
@@ -542,6 +543,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
         .parse()
         .unwrap_or(u64::from(u32::MAX) + 1);
+    let allowed_folders = folders::load(c)?;
+    let files = files::load(c, &allowed_folders)?;
     let mut m = Mem {
         agents: agents::load(c)?,
         detected: agents::load_detected(c)?,
@@ -565,11 +568,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         views: views::load(c)?,
         pages: pages::load(c)?,
         next_page,
-        files: files::load(c)?,
+        files,
         next_file,
         rooms: BTreeMap::new(),
         next_room,
-        page_folders: pages::load_folders(c)?,
+        allowed_folders,
         next_placement,
     };
 

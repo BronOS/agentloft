@@ -85,6 +85,10 @@ pub trait PtyProcess: Send {
     fn foreground(&self) -> Option<Foreground> {
         None
     }
+    /// The folder that what is in front works in now: what the program put there, else the program itself.
+    fn front_folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// What runs in front in a terminal, besides its own program.
@@ -322,6 +326,14 @@ impl Terminal {
             return None;
         }
         self.process.lock().unwrap_or_else(|e| e.into_inner()).foreground()
+    }
+
+    /// The folder the program in front works in, which `cd` changes; `None` once the terminal's own program ended.
+    pub fn front_folder(&self) -> Option<PathBuf> {
+        if self.exit.borrow().is_some() {
+            return None;
+        }
+        self.process.lock().unwrap_or_else(|e| e.into_inner()).front_folder()
     }
 
     /// Whether the program has bracketed paste on now.

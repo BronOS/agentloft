@@ -679,7 +679,7 @@ async function widen(e: IpcMainInvokeEvent, what: Approve): Promise<string | nul
   // The words come from main's own model: the project's name and its tabs' titles, never the page's.
   // What main cannot read is a failure the window shows; null is only the person's no.
   let seen: ProjectSeen | null = null
-  if (what.kind === 'invite' || what.kind === 'browserFolder') {
+  if (what.kind === 'invite' || what.kind === 'folder') {
     const p = await readForDialog('the project', () => model.projects.find((q) => q.id === what.project) ?? null)
     const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
     seen = { name: p.name, tabs }

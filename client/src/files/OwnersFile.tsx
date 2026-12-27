@@ -7,9 +7,11 @@ import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
+import { allowFolder } from '../main/folders.ts'
 import type { FileAnswer, PageFile } from '../plugins/pageFile.ts'
 import { HostsContext, ViewPlace } from '../plugins/ViewHost.tsx'
 import { focus } from '../terminal/focus.ts'
+import { Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileAsk, type FileRead } from './bytes.ts'
 import { Compare } from './Compare.tsx'
@@ -19,6 +21,7 @@ import { FileCard, FileTrouble } from './FileCard.tsx'
 import type { PaneProps } from './FilePane.tsx'
 import { contentDrawn, focusFile } from './keys.ts'
 import { openerWords, parts } from './names.ts'
+import { openInSystem } from './system.ts'
 import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
@@ -163,7 +166,11 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
   return known || hosts.file(id)?.generation === generation
 }
 
-export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo } & Omit<PaneProps, 'file'>): ReactNode {
+export function OwnersFile(p: { f: FileInfo } & Omit<PaneProps, 'file'>): ReactNode {
+  return p.f.asks === undefined ? <ShownFile {...p} /> : <AsksFolder key={p.f.generation} {...p} folder={p.f.asks} />
+}
+
+function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo } & Omit<PaneProps, 'file'>): ReactNode {
   const { model, session } = useApp()
   const { actions } = useWin()
   const docs = documentsOf(session)
@@ -193,6 +200,16 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
     // The button goes with the notice; the pane keeps the keys.
     box.current?.focus({ preventScroll: true })
     again()
+  }
+  const projectName = model.projects.find((x) => x.id === f.project)?.name ?? 'this project'
+  const allow = async (folder: string) => {
+    try {
+      if (!(await allowFolder(session, f.project, folder, true))) return
+      docs.save(f)
+      focusFile(f.id)
+    } catch (e) {
+      toast(refusalWords(e), { error: true })
+    }
   }
   const close = () => {
     onClose?.()
@@ -239,7 +256,7 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
         </Suspense>
       ) : null}
       {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
-      {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} /> : null}
+      {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} project={projectName} allow={(folder) => void allow(folder)} /> : null}
       {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
       {compare.shown ? (
         compare.shown
@@ -259,6 +276,72 @@ export function OwnersFile({ f, held = 'tab', titleId, extra, onClose }: { f: Fi
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** A file outside the project, in a folder the person was not asked about yet (ADR 0060): core asks, in the file's place,
+ * and nothing of the file is read before the yes. */
+function AsksFolder({ f, folder, held = 'tab', titleId, extra, onClose }: { f: FileInfo; folder: string } & Omit<PaneProps, 'file'>): ReactNode {
+  const { model, session } = useApp()
+  const { actions, tabs } = useWin()
+  const docs = documentsOf(session)
+  const doc = useSyncExternalStore(docs.subscribe, () => docs.view(f))
+  const [busy, setBusy] = useState(false)
+  const { name } = parts(f.path)
+  const { id } = f
+  useEffect(() => contentDrawn(id), [id])
+  const close = () => {
+    onClose?.()
+    actions.closeFile(id)
+  }
+  const show = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (!(await allowFolder(session, f.project, folder, false))) return
+      toast(`Showing files from ${folder}`)
+      focusFile(id)
+      // The daemon gave the pane a view of its opener by now. What the person's rules open in a program of its own goes
+      // there, as it would have at once.
+      const now = session.getView().model?.files[id]
+      if (!now || now.path !== f.path || now.asks !== undefined) return
+      const at = { file: id, generation: now.generation }
+      const by = (await session.call('files.openers', at)).now
+      if (by.kind === 'command') await actions.openFileWith(at, { opener: by, place: held === 'over' ? 'overlay' : 'tab', always: false })
+      else if (by.kind === 'system' && openInSystem) {
+        await openInSystem(f.project, f.path)
+        close()
+      }
+    } catch (e) {
+      toast(refusalWords(e), { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const where = model.projects.find((x) => x.id === f.project)?.name ?? 'this project'
+  const by = f.openedBy === undefined || f.typedIn !== undefined ? undefined : tabs.get(f.openedBy)
+  return (
+    // Keys that come into the file, by any way, are no terminal's.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the keys only pass here
+    <div className="file" data-file={id} onFocus={() => focus.off()}>
+      <FileBar f={f} state={stateWords(doc, true)} aloud={false} is={null} cut={null} by={null} cannot={false} held={held} titleId={titleId} extra={extra} onClose={onClose} />
+      {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
+      <div className="fbody" tabIndex={-1}>
+        <div className="fsay">
+          <Notice
+            icon="folder"
+            title={`Show files from ${folder} in ${where}?`}
+            actions={[
+              { label: 'Show this folder', primary: true, onClick: () => void show() },
+              { label: 'Close it', ghost: true, onClick: close },
+            ]}
+          >
+            {by ? `${by.title} wants to show you ${name} from there. ` : `${name} is there. `}
+            {where} can then show any file in that folder, until you take it back. Changing one asks you again.
+          </Notice>
+        </div>
+      </div>
     </div>
   )
 }

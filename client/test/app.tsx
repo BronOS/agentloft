@@ -76,5 +76,5 @@ export function renderInApp(
   )
   /** A new model, as an event would bring it. */
   const update = (f: (m: Model) => Model) => act(() => setModel(f(model)))
-  return { ...r, calls, model, setClient, update }
+  return { ...r, calls, model, session, setClient, update }
 }

@@ -70,6 +70,11 @@ pub struct FileInfo {
     pub typed_in: Option<TerminalId>,
     /// Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
     pub generation: u32,
+    /// The file is outside the project, and the person has not said yet whether it may show files from this folder
+    /// (`folders.allow`). Until then nothing of it is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asks: Option<String>,
 }
 
 pub(super) fn is_zero(n: &u32) -> bool {
@@ -82,7 +87,8 @@ pub(super) fn is_zero(n: &u32) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct FilesOpenParams {
     pub project: ProjectId,
-    /// Relative to the project, or absolute in it.
+    /// Relative to the project, or absolute. One outside it opens too, and its pane asks the person about its folder
+    /// first ([`FileInfo::asks`]); a folder that holds far too much is refused, as in the Browser.
     pub path: String,
     /// From 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +240,11 @@ pub struct FilesReadResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read_only: Option<FileReadOnly>,
+    /// The folder outside the project it is in, which the person allowed for showing only: a save is refused
+    /// (`showOnly`) until they allow changes there as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub show_only: Option<String>,
     /// The bytes of this very revision, when a `form` was asked for. Once the file no longer has them, the answer to
     /// their request is empty or breaks off.
     #[serde(default, skip_serializing_if = "Option::is_none")]

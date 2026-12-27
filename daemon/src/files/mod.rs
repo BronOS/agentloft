@@ -1,7 +1,7 @@
 //! Files opened in a project's windows (ADRs 0055, 0056): which file a path names, what the daemon says of it, how it
 //! is saved ([`save`]), what opens it ([`rules`]) and how a change on the disk is noticed ([`watch`]).
-//! Every lookup goes through the fence, so nothing outside the project's folder is opened. Blocking: off the async
-//! workers.
+//! Every lookup goes through the fence, so nothing outside the project's folder is opened, or outside one the person
+//! allowed ([`allowed`]). Blocking: off the async workers.
 
 use std::fs::File;
 use std::io::Read;
@@ -15,6 +15,7 @@ use crate::plugins::fence::{Refusal, RelPath, Root, may_write};
 use crate::plugins::files::{fstat, revision};
 use crate::plugins::ports::{Fence, Granted};
 
+pub mod allowed;
 pub mod command;
 pub mod moved;
 pub mod openers;

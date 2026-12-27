@@ -1,9 +1,8 @@
 //! A save on its way from a window: what a token for writing stands for, and the write.
 
-use std::path::PathBuf;
-
 use agentloft_protocol::{ErrorCode, FileInfo, FileReadOnly, FileSaved, WireError};
 
+use crate::files::allowed::Spot;
 use crate::files::save::{Refused, Save, save};
 use crate::files::watch::Watching;
 use crate::files::{self, EDIT_MAX};
@@ -16,8 +15,8 @@ use crate::ports::SaveTemps;
 pub struct Writing {
     /// The pane as it was then: once it shows another file, this is written no more.
     pub file: FileInfo,
-    /// The project's folder.
-    pub folder: PathBuf,
+    /// Where its path is.
+    pub spot: Spot,
     /// The revision the text is based on; `None`: there is no file any more.
     pub base: Option<String>,
     /// What opens the file is a plugin that is not agentloft's own.
@@ -29,8 +28,8 @@ pub struct Writing {
 impl Writing {
     /// Refuses a save that has no chance: the file is not the version named, or cannot be edited.
     pub fn may_begin(&self, fence: &dyn Fence) -> Result<(), WireError> {
-        let root = files::root(fence, &self.folder)?;
-        let look = match files::look(&root, &self.file.path, None, self.foreign) {
+        let root = self.spot.root(fence)?;
+        let look = match files::look(&root, &self.spot.path, None, self.foreign) {
             Ok(look) => Some(look),
             Err(Refusal::NotFound | Refusal::NotDir) => None,
             Err(Refusal::Stale) => return Err(refused(Refused::Changed)),
@@ -43,7 +42,7 @@ impl Writing {
         }
         let Some(why) = why else { return Ok(()) };
         // Some of it is asked by the file's name, which may be gone by now or another file's.
-        let again = files::look(&root, &self.file.path, None, self.foreign).ok();
+        let again = files::look(&root, &self.spot.path, None, self.foreign).ok();
         Err(if revision(again) == self.base { read_only(why) } else { refused(Refused::Changed) })
     }
 
@@ -55,11 +54,11 @@ impl Writing {
         watching: &Watching,
         text: &str,
     ) -> Result<FileSaved, WireError> {
-        let root = files::root(fence, &self.folder)?;
+        let root = self.spot.root(fence)?;
         let under_way = watching.saving(&self.file);
         let what = Save {
             root: &root,
-            path: &self.file.path,
+            path: &self.spot.path,
             base: self.base.as_deref(),
             text,
             mode: watching.mode(&self.file),

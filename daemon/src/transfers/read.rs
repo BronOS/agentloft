@@ -2,12 +2,12 @@
 
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
 
 use agentloft_protocol::FileId;
 use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
 
+use crate::files::allowed::Spot;
 use crate::files::{self, Digest, Mark};
 use crate::outbox::Outbox;
 use crate::plugins::ports::Fence;
@@ -18,9 +18,9 @@ pub struct Reading {
     pub file: FileId,
     /// The pane's: once it shows another file, this is read no more.
     pub generation: u32,
-    /// The project's folder, and the file's path in it.
-    pub folder: PathBuf,
+    /// Its path, as the pane has it, and where that is.
     pub path: String,
+    pub spot: Spot,
     pub mark: Mark,
     /// How many bytes, from the start.
     pub length: u64,
@@ -32,8 +32,8 @@ impl Reading {
     /// Opens the file, through the fence as at every lookup. `None` when it cannot be read or is not what was told of
     /// it any more, as far as its mark says; its bytes are checked as they are sent ([`guarded`]). Blocking.
     pub fn open(&self, fence: &dyn Fence) -> Option<File> {
-        let root = files::root(fence, &self.folder).ok()?;
-        let file = files::open(&root, &self.path).ok()?;
+        let root = self.spot.root(fence).ok()?;
+        let file = files::open(&root, &self.spot.path).ok()?;
         self.mark.holds(&Mark::of(&file).ok()?).then_some(file)
     }
 }
@@ -88,8 +88,8 @@ mod tests {
         let mut told = Digest::default();
         told.feed(b"onetwo");
         let (length, digest) = (mark.size, told.without(0));
-        let reading =
-            Reading { file: FileId(1), generation: 1, folder: "/".into(), path: "a".into(), mark, length, digest };
+        let spot = Spot::inside("/".as_ref(), "a");
+        let reading = Reading { file: FileId(1), generation: 1, path: "a".into(), spot, mark, length, digest };
         let body = Body::from_stream(futures_util::stream::iter(chunks.map(|c| Ok::<_, io::Error>(Bytes::from(c)))));
         (disk, guarded(body, file, reading, out.clone()).into_data_stream())
     }

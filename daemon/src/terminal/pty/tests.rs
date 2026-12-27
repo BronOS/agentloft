@@ -1,6 +1,6 @@
 //! The real pty, with real processes (`sh`, `sleep`): no program of the person's is run.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::PortablePtyBackend;
@@ -79,6 +79,35 @@ async fn a_shell_says_what_runs_in_front() {
     terminal.write(b"sleep 300 & echo back-$((40+2))\r").expect("write");
     read_until(&terminal, "back-42").await;
     until(None).await;
+    terminal.close();
+}
+
+/// The folder of what is in front: the shell's own, after a `cd` too, and that of the program it runs.
+#[tokio::test]
+async fn a_terminal_says_the_folder_in_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(base.join("one/two")).unwrap();
+    let mut shell = spec("");
+    shell.argv = Some(vec!["/bin/sh".into(), "-i".into()]);
+    shell.cwd = base.clone();
+    shell.env.push(("PS1".into(), "ready> ".into()));
+    let terminal = Terminal::spawn(&PortablePtyBackend, Box::new(AlacrittyGrid::new(80, 24)), shell).expect("spawn");
+    let until = async |want: PathBuf| {
+        let deadline = Instant::now() + WAIT;
+        while terminal.front_folder().as_ref() != Some(&want) {
+            assert!(Instant::now() < deadline, "never {want:?}: {:?}", terminal.front_folder());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    read_until(&terminal, "ready> ").await;
+    until(base.clone()).await;
+    terminal.write(b"cd one\r").expect("write");
+    until(base.join("one")).await;
+    terminal.write(b"(cd two && exec sleep 300)\r").expect("write");
+    until(base.join("one/two")).await;
+    terminal.write(b"\x03").expect("write");
+    until(base.join("one")).await;
     terminal.close();
 }
 

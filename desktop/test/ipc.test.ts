@@ -74,6 +74,11 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
+  // A folder outside a project, for showing or also for changing: which of the two is always said.
+  const folder = { kind: 'folder', project: 'p1', folder: '/srv/notes', change: false }
+  for (const ok of [folder, { ...folder, change: true }]) assert.deepEqual(approveOf(ok), ok)
+  const { change: _, ...unsaid } = folder
+  for (const bad of [unsaid, { ...folder, change: 1 }, { ...folder, folder: 'srv' }, { ...folder, also: 1 }, { ...folder, kind: 'browserFolder' }]) assert.equal(approveOf(bad), null, JSON.stringify(bad))
   // A plugin's approvals: exactly their shape, ids as the daemon mints them.
   const install = { kind: 'install', stage: 'st_1', manifestHash: 'f'.repeat(64) }
   const grant = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: '/usr/bin/gopls' }

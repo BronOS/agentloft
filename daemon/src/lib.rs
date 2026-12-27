@@ -21,6 +21,7 @@ pub mod handlers {
     pub mod client;
     pub mod daemon;
     pub mod files;
+    pub mod folders;
     pub mod frame;
     pub mod layout;
     pub mod network;
@@ -171,7 +172,8 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
-    handlers::browser::register(&mut r, links.clone());
+    handlers::browser::register(&mut r);
+    handlers::folders::register(&mut r, links.clone());
     handlers::files::register(&mut r);
     handlers::network::register(&mut r, links.clone());
     handlers::rooms::register(&mut r);
@@ -322,6 +324,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         clock: clock.clone(),
         layouts: domains.clone(),
         pages: domains.clone(),
+        folders: domains.clone(),
         rooms: domains.clone(),
         file_panes: domains.clone(),
         save_temps: domains.clone(),

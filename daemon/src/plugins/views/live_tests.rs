@@ -706,6 +706,7 @@ fn file(w: &World, path: &str) -> agentloft_protocol::FileInfo {
         opened_by: None,
         typed: false,
         by: agentloft_protocol::Opener::Shell,
+        asks: None,
     };
     w.d.open_file(new).unwrap()
 }

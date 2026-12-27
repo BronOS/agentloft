@@ -147,6 +147,38 @@ impl Method for TerminalForeground {
     }
 }
 
+/// The most paths one `terminal.paths` asks about.
+pub const PATHS_MAX: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalPathsParams {
+    pub terminal: TerminalId,
+    /// What may be paths in the text under the person's pointer, at most [`PATHS_MAX`]: absolute, from the home folder
+    /// (`~/`), or relative to the folder of the program in front or, where nothing is there, to the project.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalPathsResult {
+    /// For each, in order: the file it names, as `files.open` takes it. `null` where there is none, for a folder, and
+    /// for a file that `files.open` would refuse for where it is.
+    pub files: Vec<Option<String>>,
+}
+
+pub struct TerminalPaths;
+
+impl Method for TerminalPaths {
+    const NAME: &'static str = "terminal.paths";
+    const DOC: &'static str = "Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and \
+                               no folder is asked about.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalPathsParams;
+    type Result = TerminalPathsResult;
+    fn target(params: &TerminalPathsParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TerminalAttachParams {
     pub terminal: TerminalId,

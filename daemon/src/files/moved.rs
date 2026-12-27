@@ -8,32 +8,42 @@ use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{FileId, FileInfo};
 
+use super::allowed::{self, Allowed};
 use crate::plugins::fence::{Refusal, RelPath, Root, fold};
 use crate::plugins::files::{self, Moving};
 use crate::state::State;
 
-/// An open file, and where its project's folder really is.
+/// An open file, where its project's folder really is, and the folders outside it that are allowed there.
 struct Open {
     file: FileInfo,
     folder: PathBuf,
+    allowed: Vec<Allowed>,
 }
 
 /// Every open file, of every project: one folder can be in two of them.
 fn open(s: &State) -> Vec<Open> {
     let mut all: Vec<Open> = Vec::new();
     for file in s.file_panes.every_file() {
-        let known = all.iter().find(|o| o.file.project == file.project).map(|o| o.folder.clone());
-        let folder = known.or_else(|| s.model.project(&file.project)?.folder.canonicalize().ok());
-        all.extend(folder.map(|folder| Open { file, folder }));
+        let known = all.iter().find(|o| o.file.project == file.project).map(|o| (o.folder.clone(), o.allowed.clone()));
+        let folder = known.or_else(|| {
+            let folder = s.model.project(&file.project)?.folder.canonicalize().ok()?;
+            Some((folder, s.folders.folders_of(&file.project)))
+        });
+        all.extend(folder.map(|(folder, allowed)| Open { file, folder, allowed }));
     }
     all
 }
 
 impl Open {
-    /// Its path once `moving` is done; `None`: it stays, or leaves its project's folder.
+    /// Its path once `moving` is done; `None`: it stays, or leaves its project's folder. One outside the project follows
+    /// within the folders allowed there.
     fn after(&self, moving: &Moving) -> Option<String> {
         let beneath = self.folder.join(&self.file.path).strip_prefix(&moving.from).ok()?.to_path_buf();
         let to = if beneath.as_os_str().is_empty() { moving.to.clone() } else { moving.to.join(beneath) };
+        if Path::new(&self.file.path).is_absolute() {
+            let to = to.to_str()?;
+            return allowed::spot(&self.folder, &self.allowed, to).map(|_| to.to_string());
+        }
         to.strip_prefix(&self.folder).ok().filter(|p| *p != Path::new(""))?.to_str().map(str::to_string)
     }
 }
@@ -80,8 +90,10 @@ pub fn rename(s: &State, root: &Root, from: &RelPath, to: &RelPath) -> Result<()
         // The disk has it already. A pane that cannot follow says that its file is gone.
         if let Ok(files) = s.file_panes.move_files(&now) {
             for file in &files {
-                if let Some(project) = s.model.project(&file.project) {
-                    s.transfers.watching.moved(file, &project.folder);
+                if let Some(project) = s.model.project(&file.project)
+                    && let Some(spot) = allowed::spot(&project.folder, &s.folders.folders_of(&project.id), &file.path)
+                {
+                    s.transfers.watching.moved(file, spot);
                 }
             }
         }

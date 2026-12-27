@@ -77,7 +77,7 @@ export const DAEMON_PAGES: SettingsPage[] = [
     render: ({ from }) => <Access from={from} />,
     finds: ['Clients', 'Allow a client', 'Guests', 'Invite a guest'],
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Folders a project may show', 'Ask before closing a tab in a project'] },
   {
     id: 'new-tab',
     label: 'New tab menu',

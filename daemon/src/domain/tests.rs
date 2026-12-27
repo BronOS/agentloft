@@ -85,6 +85,7 @@ pub(crate) fn state_on(d: &Arc<SqlDomains>, spawner: Spawner, change: impl FnOnc
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
         pages: d.clone(),
+        folders: d.clone(),
         rooms: d.clone(),
         file_panes: d.clone(),
         save_temps: d.clone(),

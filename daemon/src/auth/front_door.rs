@@ -422,12 +422,18 @@ impl Bucket {
 
     /// Takes one token, or answers how many milliseconds until one is there.
     pub fn take(&mut self, now: Instant) -> Result<(), u32> {
+        self.take_all(1, now)
+    }
+
+    /// Takes `n` tokens (at most the capacity) or none, and then answers how many milliseconds until they are there.
+    pub fn take_all(&mut self, n: usize, now: Instant) -> Result<(), u32> {
         self.refill(now);
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
+        let n = n as f64;
+        if self.tokens >= n {
+            self.tokens -= n;
             Ok(())
         } else {
-            let wait = (1.0 - self.tokens) / self.per_second * 1000.0;
+            let wait = (n - self.tokens) / self.per_second * 1000.0;
             Err(wait.ceil().clamp(1.0, f64::from(u32::MAX)) as u32)
         }
     }

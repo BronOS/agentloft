@@ -1085,6 +1085,8 @@ impl crate::ports::FilePanes for NotBuilt {}
 
 impl crate::ports::SaveTemps for NotBuilt {}
 
+impl crate::ports::Folders for NotBuilt {}
+
 impl crate::ports::Pages for NotBuilt {
     fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {
         Err(DomainError::NotFound.into())
@@ -1111,18 +1113,6 @@ impl crate::ports::Pages for NotBuilt {
         None
     }
     fn pages_of(&self, _: &ProjectId) -> Vec<agentloft_protocol::PageInfo> {
-        Vec::new()
-    }
-    fn allow_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
-        Err(DomainError::NotFound)
-    }
-    fn forget_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
-        Err(DomainError::NotFound)
-    }
-    fn folders_of(&self, _: &ProjectId) -> Vec<PathBuf> {
-        Vec::new()
-    }
-    fn showing(&self, _: &std::path::Path) -> Vec<ProjectId> {
         Vec::new()
     }
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String) {

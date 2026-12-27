@@ -132,7 +132,7 @@ async fn an_agent_reaches_only_the_pages_it_opened() {
         let answer = ag.call(method, params).await;
         assert!(refused(&answer), "{method}: {answer}");
     }
-    let folder = ag.call("browser.allowFolder", json!({"project": w.a, "folder": "/srv/x"})).await;
+    let folder = ag.call("folders.allow", json!({"project": w.a, "folder": "/srv/x"})).await;
     assert!(refused(&folder), "{folder}");
     for method in ["browser.reload", "browser.close"] {
         assert!(refused(&ag.call(method, json!({"page": w.page})).await), "{method} on the person's");
@@ -167,8 +167,8 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "browser.place" => json!({"page": w.page, "place": "tab"}),
         "browser.load" | "browser.reload" | "browser.close" => json!({"page": w.page}),
         "browser.report" => json!({"page": w.page, "loads": 1}),
-        "browser.folders" => json!({"project": a}),
-        "browser.allowFolder" | "browser.forgetFolder" => json!({"project": a, "folder": "/srv/x"}),
+        "folders.allowed" => json!({"project": a}),
+        "folders.allow" | "folders.forget" => json!({"project": a, "folder": "/srv/x"}),
         "files.open" => json!({"project": w.b, "path": "a"}),
         "files.read" | "files.view" | "files.openers" | "files.keep" | "files.close" => {
             json!({"file": w.file, "generation": 1})
@@ -185,6 +185,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "project.update" => json!({"project": a, "name": "x"}),
         "project.remove" => json!({"project": a}),
         "terminal.open" => json!({"project": a, "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+        "terminal.paths" => json!({"terminal": t, "paths": ["a"]}),
         "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
             json!({"terminal": t})
         }

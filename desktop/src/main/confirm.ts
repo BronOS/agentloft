@@ -36,7 +36,7 @@ export function permissionLine(p: Permission): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
 }
 
-function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browserFolder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
+function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
   if (what.kind === 'install') {
     const st = seen.staged
     // The approval binds to the manifest the daemon staged: a page naming another one gets nothing asked.
@@ -142,11 +142,17 @@ export function widenWords(what: Approve, project: ProjectSeen | null, plugin: P
         'projects, and type in your terminals. Allow it only if you just chose “Allow a client”.',
     }
   }
-  if (what.kind === 'browserFolder') {
+  if (what.kind === 'folder') {
     if (project === null) return null
+    if (what.change) {
+      return {
+        message: `Allow agentloft to change files in “${clean(what.folder, '?', 160)}”?`,
+        detail: `What you type in a file from this folder is saved there, in any file you open from it in ${clean(project.name)}. Allow it only if you just chose “Allow changes”.`,
+      }
+    }
     return {
       message: `Allow agentloft to show files from “${clean(what.folder, '?', 160)}” in ${clean(project.name)}?`,
-      detail: `Pages opened in ${clean(project.name)} can load any file in this folder. Allow it only if you just chose “Show this folder”.`,
+      detail: `Pages and files opened in ${clean(project.name)} can show any file in this folder, and change none. Allow it only if you just chose “Show this folder”.`,
     }
   }
   // A plugin's install, a granting setting and guests' sight of a plugin: worded from what main read from the daemon.

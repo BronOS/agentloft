@@ -48,8 +48,8 @@ pub enum Capability {
     BrowserEdit,
     /// Show a page in a window: load it, type an address, report how it went. The owner's.
     BrowserUse,
-    /// The folders outside a project its pages may show. The owner's.
-    BrowserFolders,
+    /// The folders outside a project it may show files from, or change them in. The owner's.
+    FoldersAllow,
     /// Open a file of a project in its windows. An owner, or an unbound agent in its own project.
     FileOpen,
     /// An open file's pane in a window: read the file, keep, move or close the pane. The owner's.
@@ -145,7 +145,7 @@ impl Capability {
         Capability::BrowserOpen,
         Capability::BrowserEdit,
         Capability::BrowserUse,
-        Capability::BrowserFolders,
+        Capability::FoldersAllow,
         Capability::FileOpen,
         Capability::FileUse,
         Capability::RoomRead,
@@ -204,7 +204,7 @@ impl Capability {
             Capability::BrowserOpen => "browser.open",
             Capability::BrowserEdit => "browser.edit",
             Capability::BrowserUse => "browser.use",
-            Capability::BrowserFolders => "browser.folders",
+            Capability::FoldersAllow => "folders.allow",
             Capability::FileOpen => "file.open",
             Capability::FileUse => "file.use",
             Capability::RoomRead => "room.read",

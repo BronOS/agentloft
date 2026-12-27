@@ -296,8 +296,8 @@ pub enum Approve {
         key: String,
         value: serde_json::Value,
     },
-    /// Letting a project's pages show files from this folder outside it.
-    BrowserFolder { project: ProjectId, folder: String },
+    /// Letting a project show files from this folder outside it, or (`change`) also change them.
+    Folder { project: ProjectId, folder: String, change: bool },
     /// Changing the daemon's network settings from `was` to exactly `settings`: none once somebody changed them between.
     Network { was: super::NetworkSettings, settings: super::NetworkSettings },
     /// Letting a project's guests see a plugin.

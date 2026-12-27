@@ -10,22 +10,22 @@ use crate::router::Answer;
 use crate::transfers::tokens::PER_CONNECTION;
 use crate::viewers::testing::Conn;
 
-struct Rig {
+pub struct Rig {
     _tmp: tempfile::TempDir,
-    base: PathBuf,
-    d: Arc<SqlDomains>,
-    s: Arc<State>,
+    pub base: PathBuf,
+    pub d: Arc<SqlDomains>,
+    pub s: Arc<State>,
     r: Router<State>,
-    p: ProjectId,
+    pub p: ProjectId,
 }
 
-fn rig() -> Rig {
+pub fn rig() -> Rig {
     rig_with(|_, _, _| {})
 }
 
 /// Plugins on in the project: `edit` for any text and for .md, `pics` for .png in an overlay, `down`, whose backend
 /// failed, for .txt, and `off`, for .csv, which is on nowhere.
-fn rig_with_openers() -> Rig {
+pub fn rig_with_openers() -> Rig {
     use crate::plugins::fake::RecordingHosts;
     use crate::plugins::host_fake::ManyRecords;
     use crate::plugins::ports::{PluginRecords as _, Registry as _};
@@ -111,35 +111,35 @@ fn rig_with(change: impl FnOnce(&Arc<SqlDomains>, &ProjectId, &mut crate::state:
 }
 
 impl Rig {
-    async fn call(&self, c: &Conn, method: &str, params: Value) -> Result<Value, WireError> {
+    pub async fn call(&self, c: &Conn, method: &str, params: Value) -> Result<Value, WireError> {
         match self.r.handle(&self.s, &c.caller, method, params, Default::default()).answer {
             Answer::Now(answer) => answer,
             Answer::Later { future, .. } => future.await.0,
         }
     }
-    async fn open(&self, c: &Conn, path: &str) -> Result<FileInfo, WireError> {
+    pub async fn open(&self, c: &Conn, path: &str) -> Result<FileInfo, WireError> {
         let got = self.call(c, "files.open", json!({"project": self.p.0, "path": path})).await?;
         Ok(serde_json::from_value(got["file"].clone()).unwrap())
     }
-    async fn kept(&self, c: &Conn, path: &str) -> FileInfo {
+    pub async fn kept(&self, c: &Conn, path: &str) -> FileInfo {
         let params = json!({"project": self.p.0, "path": path, "keep": true});
         serde_json::from_value(self.call(c, "files.open", params).await.unwrap()["file"].clone()).unwrap()
     }
-    async fn read(&self, c: &Conn, file: &FileInfo, form: Option<&str>) -> Result<FilesReadResult, WireError> {
+    pub async fn read(&self, c: &Conn, file: &FileInfo, form: Option<&str>) -> Result<FilesReadResult, WireError> {
         let mut params = json!({"file": file.id.0, "generation": file.generation});
         if let Some(form) = form {
             params["form"] = json!(form);
         }
         Ok(serde_json::from_value(self.call(c, "files.read", params).await?).unwrap())
     }
-    async fn token(&self, c: &Conn, file: &FileInfo) -> String {
+    pub async fn token(&self, c: &Conn, file: &FileInfo) -> String {
         self.read(c, file, Some("bytes")).await.unwrap().bytes.unwrap().token
     }
-    fn owner(&self) -> Conn {
+    pub fn owner(&self) -> Conn {
         Conn::new(&self.s, crate::state::owner(), 1)
     }
     /// An agent in a terminal of the project.
-    fn agent(&self, connection: u32) -> Conn {
+    pub fn agent(&self, connection: u32) -> Conn {
         use crate::ports::CreateTab as _;
         let shell = crate::ports::Launch::Shell;
         let t = self.d.create_tab(&self.p, shell, None, &Identity::LocalShell).unwrap().id;
@@ -147,7 +147,7 @@ impl Rig {
     }
 }
 
-fn why(e: WireError) -> (ErrorCode, Option<String>) {
+pub fn why(e: WireError) -> (ErrorCode, Option<String>) {
     (e.code, e.reason)
 }
 
@@ -324,19 +324,29 @@ async fn the_largest_view_is_64_mb_and_the_longest_text_16() {
 }
 
 #[tokio::test]
-async fn a_file_outside_the_project_is_refused() {
+async fn a_file_outside_the_project_is_refused_where_nobody_is_asked() {
     let r = rig();
     let (me, agent) = (r.owner(), r.agent(2));
-    let secret = r.base.join("elsewhere/secret").display().to_string();
+    let at = |path: &str| r.base.join(path).display().to_string();
+    let (secret, hidden, data) = (at("elsewhere/secret"), at(".ssh/key"), at("data/x"));
+    std::fs::create_dir(r.base.join(".ssh")).unwrap();
+    std::fs::write(&hidden, "KEY").unwrap();
     for who in [&me, &agent] {
-        for path in [secret.as_str(), "out", "/etc/hosts"] {
+        // Folders nobody is asked about: they hold too much.
+        for path in ["/etc/../secret", hidden.as_str(), data.as_str()] {
             let e = r.open(who, path).await.unwrap_err();
-            assert_eq!(why(e), (ErrorCode::Refused, Some("outside".into())), "{path}");
+            assert!(matches!(e.reason.as_deref(), Some("outside" | "badPath" | "notFound")), "{path}: {e:?}");
         }
+        assert_eq!(why(r.open(who, &hidden).await.unwrap_err()), (ErrorCode::Refused, Some("outside".into())));
         assert_eq!(r.open(who, "../elsewhere/secret").await.unwrap_err().code, ErrorCode::BadParams);
         assert_eq!(why(r.open(who, "missing").await.unwrap_err()).1.as_deref(), Some("notFound"));
     }
     assert!(r.d.files_of(&r.p).is_empty());
+    // "Open with..." of a path is about the project's files alone.
+    for path in [secret.as_str(), "out"] {
+        let e = r.call(&me, "files.openers", json!({"project": r.p.0, "path": path})).await.unwrap_err();
+        assert_eq!(why(e), (ErrorCode::Refused, Some("outside".into())), "{path}");
+    }
 }
 
 /// A link swapped in under an open pane leads nowhere: every read goes through the fence again.
@@ -451,7 +461,7 @@ async fn a_connection_asks_for_so_many_tokens() {
 }
 
 impl Rig {
-    async fn save(&self, c: &Conn, file: &FileInfo, revision: Option<&str>) -> Result<FilesSaveResult, WireError> {
+    pub async fn save(&self, c: &Conn, file: &FileInfo, revision: Option<&str>) -> Result<FilesSaveResult, WireError> {
         let mut params = json!({"file": file.id.0, "generation": file.generation});
         if let Some(revision) = revision {
             params["revision"] = json!(revision);

@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::Mark;
+use super::allowed::Spot;
 use crate::plugins::fence::{RelPath, Root, fold};
 use crate::plugins::ports::Fence;
 use crate::plugins::watch::{self, Signal};
@@ -43,7 +44,7 @@ struct Inner {
     panes: Arc<dyn FilePanes>,
     fanout: Arc<dyn Fanout>,
     files: Mutex<HashMap<FileId, Followed>>,
-    /// The folders watched, by the project's folder and the path in it.
+    /// The folders watched, by the folder they are opened through and the path in it.
     folders: Mutex<HashMap<(PathBuf, String), Weak<Folder>>>,
 }
 
@@ -176,17 +177,17 @@ impl Inner {
 
     /// Looks at the file, through the fence, and at what is watched for it: its folder, and where a link has taken its
     /// place, the folder that one leads to as well. Watched first, then looked at, so no change falls between.
-    fn glance(&self, folder: &Path, path: &str, ears: &mut Vec<Ear>, wake: &Arc<Notify>) -> Glance {
+    fn glance(&self, spot: &Spot, ears: &mut Vec<Ear>, wake: &Arc<Notify>) -> Glance {
         ears.retain(|e| !e.folder.gone.load(Ordering::SeqCst));
         let nothing = Glance { mark: None, watched: false };
-        let Ok(root) = super::root(&*self.fence, folder) else { return nothing };
-        let Ok(rel) = RelPath::parse(path) else { return nothing };
+        let Ok(root) = spot.root(&*self.fence) else { return nothing };
+        let Ok(rel) = RelPath::parse(&spot.path) else { return nothing };
         let mut need = vec![rel.clone()];
         for _ in 0..3 {
             ears.retain(|e| need.iter().any(|n| n.display() == e.path));
             for path in &need {
                 if !ears.iter().any(|e| e.path == path.display()) {
-                    ears.extend(self.listen(&root, folder, path, wake));
+                    ears.extend(self.listen(&root, &spot.folder, path, wake));
                 }
             }
             let watched = ears.len() == need.len();
@@ -224,7 +225,7 @@ impl Inner {
 }
 
 /// Follows one file until its pane is gone or shows another.
-async fn follow(inner: Weak<Inner>, file: FileInfo, folder: PathBuf, wake: Arc<Notify>) {
+async fn follow(inner: Weak<Inner>, file: FileInfo, spot: Spot, wake: Arc<Notify>) {
     let mut ears = Vec::new();
     loop {
         let Some(me) = inner.upgrade() else { return };
@@ -233,10 +234,10 @@ async fn follow(inner: Weak<Inner>, file: FileInfo, folder: PathBuf, wake: Arc<N
             return;
         }
         let saves = me.files().get(&file.id).map(|f| f.saves);
-        let (look, at, path, ear) = (me.clone(), folder.clone(), file.path.clone(), wake.clone());
+        let (look, at, ear) = (me.clone(), spot.clone(), wake.clone());
         let looked = tokio::task::spawn_blocking(move || {
             let mut ears = ears;
-            let found = look.glance(&at, &path, &mut ears, &ear);
+            let found = look.glance(&at, &mut ears, &ear);
             (ears, found)
         });
         let Ok((back, found)) = looked.await else { return };
@@ -260,9 +261,9 @@ impl Watching {
         Watching(Arc::new(Inner { fence, panes, fanout, files: Mutex::default(), folders: Mutex::default() }))
     }
 
-    /// A window has read `file`, in the project at `folder`, with this mark, or found no such file. From here on it hears
+    /// A window has read `file`, which is at `spot`, with this mark, or found no such file. From here on it hears
     /// of every other one, also of one that came before the folder was watched. On the daemon's runtime.
-    pub fn read(&self, file: &FileInfo, folder: &Path, mark: Option<&Mark>) {
+    pub fn read(&self, file: &FileInfo, spot: &Spot, mark: Option<&Mark>) {
         let mut files = self.0.files();
         let (told, mode) = (mark.map(|m| m.revision.clone()), mark.map(|m| m.mode));
         if let Some(known) = files.get_mut(&file.id)
@@ -275,19 +276,19 @@ impl Watching {
             return;
         }
         let wake = Arc::new(Notify::new());
-        let task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), folder.to_path_buf(), wake.clone()));
+        let task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), spot.clone(), wake.clone()));
         let new = Followed { generation: file.generation, told, mode, behind: false, saving: 0, saves: 0, wake, task };
         files.insert(file.id, new);
     }
 
-    /// agentloft renamed the file or moved it; `file` has the new path, in the project at `folder`. It is followed there from
-    /// now on, and the windows hear of it: its revision is another one. On the daemon's runtime.
-    pub fn moved(&self, file: &FileInfo, folder: &Path) {
+    /// agentloft renamed the file or moved it; `file` has the new path, which is at `spot`. It is followed there from now
+    /// on, and the windows hear of it: its revision is another one. On the daemon's runtime.
+    pub fn moved(&self, file: &FileInfo, spot: Spot) {
         let mut files = self.0.files();
         let Some(known) = files.get_mut(&file.id).filter(|f| f.generation == file.generation) else { return };
         known.behind = true;
         known.task.abort();
-        known.task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), folder.into(), known.wake.clone()));
+        known.task = tokio::spawn(follow(Arc::downgrade(&self.0), file.clone(), spot, known.wake.clone()));
     }
 
     /// The mode `file` had when it was last seen, if it is followed.

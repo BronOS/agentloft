@@ -348,7 +348,7 @@ function Pane({
       look={look}
       folder={project?.folder ?? null}
       active
-      {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]) })}
+      {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]), onPath: (path: string, line?: number) => actions.openPath(tab.project, path, line) })}
     />
   )
   const buttons = guest ? null : <HoverButtons terminal={terminal} title={label(tab)} />

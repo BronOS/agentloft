@@ -194,3 +194,12 @@ test('the network dialog lists what changes, from what main read, and asks nothi
   const stale = { ...now, allow: '10.0.0.0/8' }
   assert.equal(widenWords({ kind: 'network', was: stale, settings: { ...now, port: 1 } }, null, null, now), null, 'they changed since the page read them')
 })
+
+test('a folder is asked about for showing and for changing in different words', () => {
+  const folder = (change: boolean) => widenWords({ kind: 'folder', project: 'p1', folder: '/srv/notes', change }, harbor)!
+  assert.match(folder(false).message, /show files from “\/srv\/notes” in harbor-api\?/)
+  assert.match(folder(false).detail, /change none.*“Show this folder”/s)
+  assert.match(folder(true).message, /change files in “\/srv\/notes”\?/)
+  assert.match(folder(true).detail, /saved there.*harbor-api.*“Allow changes”/s)
+  assert.equal(widenWords({ kind: 'folder', project: 'p9', folder: '/srv', change: true }, null), null, 'a project main does not know')
+})

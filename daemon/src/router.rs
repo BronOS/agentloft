@@ -650,12 +650,12 @@ mod tests {
             | "daemon.stop"
             | "access.windowTicket" => json!({}),
             "browser.open" => json!({"project": "p1", "address": ""}),
-            "browser.list" | "browser.folders" => json!({"project": "p1"}),
+            "browser.list" | "folders.allowed" => json!({"project": "p1"}),
             "browser.go" => json!({"page": 1, "address": ""}),
             "browser.load" | "browser.reload" | "browser.close" => json!({"page": 1}),
             "browser.place" => json!({"page": 1, "place": "tab"}),
             "browser.report" => json!({"page": 1, "loads": 1}),
-            "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
+            "folders.allow" | "folders.forget" => json!({"project": "p1", "folder": "/usr/share"}),
             "files.open" => json!({"project": "p1", "path": "a"}),
             "files.read" | "files.view" | "files.openers" | "files.keep" | "files.close" => {
                 json!({"file": 1, "generation": 1})
@@ -703,6 +703,7 @@ mod tests {
             "agents.cancel" => json!({"send": "s1"}),
             "agents.clear" | "agents.queue" => json!({"terminal": 1}),
             "agent.hook" => json!({"event": "Stop"}),
+            "terminal.paths" => json!({"terminal": 1, "paths": ["a"]}),
             "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
                 json!({"terminal": 1})
             }
@@ -969,7 +970,7 @@ mod tests {
             })
             .map(|m| m.name)
             // A plugin's grant and guests' sight widen with an approval of their own.
-            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility", "browser.allowFolder"])
+            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility", "folders.allow"])
             .collect();
         assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
         for method in widening {

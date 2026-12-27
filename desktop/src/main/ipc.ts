@@ -109,9 +109,9 @@ export function approveOf(v: unknown): Approve | null {
     if ((scope === 'all') !== (sorted.length === 0)) return null
     return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
   }
-  if (v.kind === 'browserFolder' && exactKeys(v, ['kind', 'project', 'folder']) && projectId(v.project)) {
-    const { folder } = v
-    return typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'browserFolder', project: v.project, folder } : null
+  if (v.kind === 'folder' && exactKeys(v, ['kind', 'project', 'folder', 'change']) && projectId(v.project)) {
+    const { folder, change } = v
+    return typeof change === 'boolean' && typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'folder', project: v.project, folder, change } : null
   }
   if (v.kind === 'network' && exactKeys(v, ['kind', 'was', 'settings'])) {
     const [was, settings] = [networkSettings(v.was), networkSettings(v.settings)]

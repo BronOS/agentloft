@@ -13,6 +13,7 @@ mod agents;
 mod browser;
 mod client;
 mod files;
+mod folders;
 mod layout;
 mod network;
 mod overlay;
@@ -28,6 +29,7 @@ pub use agents::*;
 pub use browser::*;
 pub use client::*;
 pub use files::*;
+pub use folders::*;
 pub use layout::*;
 pub use network::*;
 pub use overlay::*;
@@ -110,6 +112,7 @@ registry! {
         TerminalOpenEntry,
         TerminalClose,
         TerminalForeground,
+        TerminalPaths,
         TerminalRestart,
         TerminalRename,
         TerminalAttach,
@@ -147,9 +150,9 @@ registry! {
         BrowserPlace,
         BrowserClose,
         BrowserList,
-        BrowserAllowFolder,
-        BrowserForgetFolder,
-        BrowserFolders,
+        FoldersAllowed,
+        FoldersAllow,
+        FoldersForget,
         FilesOpen,
         FilesRead,
         FilesSave,
@@ -392,6 +395,8 @@ registry! {
         TerminalCloseParams,
         TerminalForegroundParams,
         TerminalForegroundResult,
+        TerminalPathsParams,
+        TerminalPathsResult,
         TerminalRestartParams,
         TerminalRenameParams,
         TerminalAttachParams,
@@ -481,9 +486,11 @@ registry! {
         BrowserPlaceParams,
         BrowserProjectParams,
         BrowserListResult,
-        BrowserAllowFolderParams,
-        BrowserForgetFolderParams,
-        BrowserFoldersResult,
+        AllowedFolder,
+        FoldersAllowedParams,
+        FoldersAllowedResult,
+        FoldersAllowParams,
+        FoldersForgetParams,
         PageChangedData,
         PageClosedData,
         RoomPause,

@@ -82,7 +82,14 @@ async fn file(folder: &Folder, cwd: &str, args: &[&str]) -> (Option<i32>, String
 async fn started() -> (Folder, PathBuf, aloft::Ws, String) {
     let folder = Folder::new();
     std::fs::create_dir_all(folder.0.join("p/src")).unwrap();
-    for (name, text) in [("p/src/a.rs", "fn a() {}\n"), ("p/log:12", "x"), ("p/b.md", "# b\n"), ("secret", "S")] {
+    std::fs::create_dir(folder.0.join("beside")).unwrap();
+    for (name, text) in [
+        ("p/src/a.rs", "fn a() {}\n"),
+        ("p/log:12", "x"),
+        ("p/b.md", "# b\n"),
+        ("secret", "S"),
+        ("beside/plan.md", "P"),
+    ] {
         std::fs::write(folder.0.join(name), text).unwrap();
     }
     let socket = start_daemon(&folder.0.join("data")).await;
@@ -118,7 +125,8 @@ async fn a_shell_opens_a_file_at_its_line() {
     assert_eq!(files(&mut shell).await.len(), 3);
 
     for (args, exit, why) in [
-        (&["open", "../secret"][..], 1, "outside the project"),
+        // Beside agentloft's own data: a folder nobody is asked about.
+        (&["open", "../secret"][..], 1, "agentloft never shows its own data folder"),
         (&["open", "gone.md:3"], 1, "no such file"),
         (&["open", "src"], 1, "not a file"),
         (&["open"], 2, "usage"),
@@ -129,6 +137,20 @@ async fn a_shell_opens_a_file_at_its_line() {
         assert!(err.contains(why), "{args:?}: {err}");
     }
     assert_eq!(files(&mut shell).await.len(), 3);
+}
+
+/// A file outside the project opens a pane that asks the person, and the command says that it waits for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_outside_waits_for_the_person() {
+    let (folder, _, mut shell, _) = started().await;
+    let beside = folder.0.canonicalize().unwrap().join("beside");
+    let (code, said, err) = file(&folder, "p", &["open", "../beside/plan.md"]).await;
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let said: Vec<Value> = said.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let open = files(&mut shell).await;
+    assert_eq!(said[0], json!({"file": open[0]["id"], "path": beside.join("plan.md")}));
+    assert_eq!((said.len(), &said[1]["folder"], said[1]["waiting"].is_string()), (2, &json!(beside), true));
+    assert_eq!(open[0]["asks"], json!(beside));
 }
 
 /// Whatever opens it, the answer names the file by its path in the project.

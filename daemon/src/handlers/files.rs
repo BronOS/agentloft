@@ -1,14 +1,16 @@
 //! `files.*` (ADRs 0055, 0058): opening a project's files, reading them in a window, and their panes. Which file a path
 //! names is decided here, once, through the fence.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use agentloft_protocol::*;
 
-use super::browser::layout_refused;
+use super::browser::{layout_refused, too_wide};
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
 use crate::domain::files::MAX_FILES;
+use crate::files::allowed::{self, Found, Lost, Rule, Spot};
 use crate::files::openers::Offer;
 use crate::files::rules::{By, May, With};
 use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
@@ -69,25 +71,55 @@ fn typed(s: &State, terminal: TerminalId) -> bool {
         && front().as_deref() == Some("aloft")
 }
 
-/// Where a file is, and whether it is text.
-struct Found {
-    /// As a pane keeps it.
-    path: String,
-    /// Absolute, with no link in it: what a program gets. `None`: there is no such file any more.
-    whole: Option<String>,
-    text: bool,
+/// Where else than in the project a file may be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outside {
+    Never,
+    /// In a folder the person allowed, or may be asked about.
+    Asks,
 }
 
-/// Which of the project's files `typed` names, through the fence.
-async fn find(s: &State, project: &ProjectRecord, typed: String) -> Result<Found, HandlerError> {
-    let (fence, folder) = (s.transfers.fence.clone(), project.folder.clone());
+/// Which file `typed` names, through the fence.
+async fn find(s: &Arc<State>, project: &ProjectRecord, typed: String, outside: Outside) -> Result<Found, HandlerError> {
+    let (s, id, folder) = (s.clone(), project.id.clone(), project.folder.clone());
     on_disk(move || {
-        let root = files::root(&*fence, &folder)?;
-        let path = files::find(&root, &folder, &typed).map_err(refused)?;
-        let text = files::is_text(&root, &path);
-        Ok(Found { whole: Some(files::whole(&root, &path).map_err(refused)?), path, text })
+        let allowed = s.folders.folders_of(&id);
+        let never = |folder: &Path| too_wide(&s, folder, "file");
+        let rule = Rule { allowed: &allowed, never: &never };
+        let rule = (outside == Outside::Asks).then_some(&rule);
+        allowed::named(&*s.transfers.fence, &folder, rule, &typed).map_err(|lost| match lost {
+            Lost::Fence(why) => refused(why),
+            Lost::Never(why) => WireError::new(ErrorCode::Refused, why).because(Refusal::Outside.reason()),
+            Lost::Wire(e) => e,
+        })
     })
     .await
+}
+
+/// Where the pane's file is; refused while the person has not allowed its folder.
+fn spot(s: &State, file: &FileInfo) -> Result<Spot, HandlerError> {
+    let folder = project(s, &file.project)?.folder;
+    let spot = allowed::spot(&folder, &s.folders.folders_of(&file.project), &file.path);
+    Ok(spot.filter(|_| file.asks.is_none()).ok_or_else(allowed::not_allowed)?)
+}
+
+/// The folder an open file is in was allowed or taken back: its pane asks, or shows the file with what opens such files.
+/// A pane that moved on meanwhile is left alone.
+pub(super) async fn repick(s: &Arc<State>, file: FileInfo) {
+    let asks = allowed::asks(&s.folders.folders_of(&file.project), &file.path);
+    let opener = match (&asks, &file.asks) {
+        (Some(_), _) => FileOpener::Card,
+        // It showed the file, and still may: only what was given out for it ends.
+        (None, None) => file.opener.clone(),
+        (None, Some(_)) => {
+            let Some(record) = s.model.project(&file.project) else { return };
+            let text = find(s, &record, file.path.clone(), Outside::Asks).await.is_ok_and(|f| f.text);
+            let offers = openers::offers(&s.plugins, &file.project);
+            let rules = s.file_panes.rules().unwrap_or_default();
+            rules::pick(&rules, May::plugins(&offers), &file.path, text).0
+        }
+    };
+    let _ = s.file_panes.ask_folder(file.id, file.generation, asks, opener);
 }
 
 /// What may open a file for this caller: the person's commands for the person and for an agent, which only names the file;
@@ -237,7 +269,9 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     let starts = by.as_ref().is_none_or(|(_, by)| by.starts);
     // Asked while `aloft` waits for the answer: it is in front until then.
     let from: From = agent.map(|t| (t, typed(&s, t)));
-    let file = find(&s, &project(&s, &p.project)?, p.path).await?;
+    // A plugin learns nothing of what is outside the project, also not that it is there.
+    let outside = if by.is_some() { Outside::Never } else { Outside::Asks };
+    let file = find(&s, &project(&s, &p.project)?, p.path, outside).await?;
     let (rules, mut offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &p.project));
     if let Some((plugin, by)) = &by {
         offers.retain(|offer| by.takes(plugin, offer));
@@ -246,7 +280,8 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     // something else, and the window where they have not brings it up.
     let place = |own: FilePlace| if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(own) };
     // One that is open comes up as it is, whatever would open it now.
-    if !p.pane && !s.file_panes.files_of(&p.project).iter().any(|f| f.path == file.path) {
+    // One that asks about its folder opens in a pane, which asks.
+    if !p.pane && file.asks.is_none() && !s.file_panes.files_of(&p.project).iter().any(|f| f.path == file.path) {
         let for_it =
             |t: &TerminalRecord| t.project == p.project && t.file.as_ref().is_some_and(|f| f.path == file.path);
         let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(&s, t.id));
@@ -265,7 +300,10 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
             (FileOpener::Card | FileOpener::Plugin { .. }, _) => {}
         }
     }
-    let (with, own) = rules::pick(&rules, May::plugins(&offers), &file.path, file.text);
+    let (with, own) = match file.asks {
+        Some(_) => (FileOpener::Card, FilePlace::Tab),
+        None => rules::pick(&rules, May::plugins(&offers), &file.path, file.text),
+    };
     let new = NewFile {
         project: p.project,
         path: file.path,
@@ -276,6 +314,7 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
         opened_by: agent,
         typed: from.is_some_and(|(_, typed)| typed),
         by: opener(&call.identity, call.connection),
+        asks: file.asks,
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     // The preview shows another file: the view of the one before goes.
@@ -284,19 +323,20 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
 }
 
 /// The file "Open with..." is about, and its pane if it has one.
-async fn asked(s: &State, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
+async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
     match at {
         FileAt::Pane { file, generation } => {
             let file = pane(s, file, generation)?;
+            spot(s, &file)?;
             // One that is gone can still be shown by another opener, which says so.
-            let found = match find(s, &project(s, &file.project)?, file.path.clone()).await {
+            let found = match find(s, &project(s, &file.project)?, file.path.clone(), Outside::Asks).await {
                 Ok(found) => Found { path: file.path.clone(), ..found },
-                Err(_) => Found { path: file.path.clone(), whole: None, text: false },
+                Err(_) => Found { path: file.path.clone(), whole: None, text: false, asks: None },
             };
             Ok((file.project.clone(), found, Some(file)))
         }
         FileAt::Path { project: id, path } => {
-            let found = find(s, &project(s, &id)?, path).await?;
+            let found = find(s, &project(s, &id)?, path, Outside::Never).await?;
             let pane = s.file_panes.files_of(&id).into_iter().find(|f| f.path == found.path);
             Ok((id, found, pane))
         }
@@ -374,6 +414,7 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
                         opened_by: None,
                         typed: false,
                         by,
+                        asks: None,
                     };
                     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
                     choose()?;
@@ -406,9 +447,16 @@ async fn locate(s: Arc<State>, call: Call, p: FilesLocateParams) -> Result<Files
     if call.identity != Identity::LocalShell {
         return Err(HandlerError::refused::<FilesLocate>());
     }
-    let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
+    let (fence, mut folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
+    let allowed = s.folders.folders_of(&p.project);
     on_disk(move || {
-        let root = files::root(&*fence, &folder)?;
+        let mut root = files::root(&*fence, &folder)?;
+        if files::named(&root, &folder, &p.path).is_err_and(|why| why == Refusal::Outside) {
+            // An open file outside the project, by its pane's path.
+            let spot = allowed::spot(&folder, &allowed, &p.path).filter(|_| Path::new(&p.path).is_absolute());
+            let spot = spot.ok_or_else(|| refused(Refusal::Outside))?;
+            (root, folder) = (spot.root(&*fence)?, spot.folder);
+        }
         let (path, own_app) = if p.folder {
             // Only shown where it is: nothing opens it.
             (files::named(&root, &folder, &p.path).map_err(refused)?.0, false)
@@ -489,20 +537,21 @@ fn wanted(look: &Look, form: FileForm) -> Result<u64, WireError> {
 
 async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesReadResult, HandlerError> {
     let file = pane(&s, p.file, p.generation)?;
-    let folder = project(&s, &file.project)?.folder;
-    let (fence, from, path) = (s.transfers.fence.clone(), folder.clone(), file.path.clone());
+    let spot = spot(&s, &file)?;
+    let (fence, at) = (s.transfers.fence.clone(), spot.clone());
     let foreign = openers::foreign(&file.opener);
     let look = on_disk(move || {
-        let root = files::root(&*fence, &from)?;
-        Ok::<_, WireError>(files::look(&root, &path, p.form, foreign))
+        let root = at.root(&*fence)?;
+        Ok::<_, WireError>(files::look(&root, &at.path, p.form, foreign))
     })
     .await?;
     let mark = look.as_ref().map(|l| &l.mark);
     if matches!(mark, Ok(_) | Err(Refusal::NotFound)) {
         // One that is gone may come back.
-        s.transfers.watching.read(&file, &folder, mark.ok());
+        s.transfers.watching.read(&file, &spot, mark.ok());
     }
     let look = look.map_err(refused)?;
+    let show_only = spot.show_only().map(|folder| folder.display().to_string());
     let bytes = match p.form {
         None => None,
         Some(form) => {
@@ -510,8 +559,8 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
             let reading = Reading {
                 file: file.id,
                 generation: file.generation,
-                folder,
                 path: file.path,
+                spot,
                 mark: look.mark.clone(),
                 length,
                 digest: look.digest,
@@ -526,6 +575,7 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
         revision: look.revision(),
         text: look.text,
         read_only: look.read_only,
+        show_only,
         bytes,
     })
 }
@@ -538,15 +588,19 @@ pub(crate) fn panes_changed(s: &State) {
 
 async fn save(s: Arc<State>, call: Call, p: FilesSaveParams) -> Result<FilesSaveResult, HandlerError> {
     let file = pane(&s, p.file, p.generation)?;
-    let folder = project(&s, &file.project)?.folder;
+    let spot = spot(&s, &file)?;
     // The windows see to it that a page without `write` saves nothing; this is the same rule, whatever they do.
     if !openers::writes(&s.plugins, &file.opener) {
         let e = WireError::new(ErrorCode::Refused, "what opens this file here only shows it").because("viewOnly");
         return Err(e.into());
     }
+    if spot.show_only().is_some() {
+        let e = WireError::new(ErrorCode::Refused, "the person allowed files there to be shown, not changed");
+        return Err(e.because("showOnly").into());
+    }
     let writing = Writing {
         foreign: openers::foreign(&file.opener),
-        folder,
+        spot,
         base: p.revision,
         save: s.transfers.next_save(),
         file,
@@ -595,4 +649,4 @@ pub fn register(r: &mut Router<State>) {
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
-mod tests;
+pub(super) mod tests;

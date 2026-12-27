@@ -26,6 +26,8 @@ export const SAVE_MAX = 5 * 1024 * 1024
 const DEADLINE = 60_000
 
 const TOO_BIG = 'The text is over 5 MB, the most that can be saved here.'
+/** The person allowed files there to be shown, and not yet to be changed. */
+export const SHOW_ONLY = 'Files in that folder may only be shown so far.'
 const WHY: Record<string, string> = {
   notText: 'The file is not text any more.',
   notUtf8: 'The file is not UTF-8, and a save would change letters nobody typed.',
@@ -37,6 +39,7 @@ const WHY: Record<string, string> = {
   noSpace: 'The disk is full.',
   notFile: 'There is something else under this name now, not a file.',
   outside: 'The file is outside the project now.',
+  showOnly: SHOW_ONLY,
 }
 
 /** Why a file cannot be changed, in words; null for a reason this window does not know. */

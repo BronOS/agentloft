@@ -104,7 +104,7 @@ fn finish_removal(
     stopped: crate::handlers::plugin::manage::RemovalStops,
 ) -> Result<(), HandlerError> {
     let folder = state.model.project(project).map(|p| p.folder);
-    let shown = state.pages.folders_of(project);
+    let shown = state.folders.folders_of(project).into_iter().map(|a| a.folder).collect();
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -235,6 +235,7 @@ mod tests {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
             pages: d.clone(),
+            folders: d.clone(),
             rooms: d.clone(),
             file_panes: d.clone(),
             save_temps: d.clone(),

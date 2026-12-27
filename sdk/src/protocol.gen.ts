@@ -313,6 +313,20 @@ running: boolean,
  */
 program?: string, };
 
+export type TerminalPathsParams = { terminal: TerminalId, 
+/**
+ * What may be paths in the text under the person's pointer, at most [`PATHS_MAX`]: absolute, from the home folder
+ * (`~/`), or relative to the folder of the program in front or, where nothing is there, to the project.
+ */
+paths: Array<string>, };
+
+export type TerminalPathsResult = { 
+/**
+ * For each, in order: the file it names, as `files.open` takes it. `null` where there is none, for a folder, and
+ * for a file that `files.open` would refuse for where it is.
+ */
+files: Array<string | null>, };
+
 export type TerminalRestartParams = { terminal: TerminalId, 
 /**
  * An agent's tab: start a new session rather than resume the one it had. Ignored for other tabs.
@@ -572,7 +586,7 @@ export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectI
 /**
  * `false`: it takes over no kind of file. Absent, the dialog said which ones it does.
  */
-openTypes?: boolean, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+openTypes?: boolean, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "folder", project: ProjectId, folder: string, change: boolean, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -825,19 +839,36 @@ export type BrowserListResult = {
  */
 pages: Array<PageInfo>, };
 
-export type BrowserAllowFolderParams = { project: ProjectId, 
+export type AllowedFolder = { 
 /**
- * The folder `browser.load` asked about.
+ * Absolute, with no link in it.
  */
 folder: string, 
+/**
+ * Files there may be changed too, not only shown.
+ */
+change: boolean, };
+
+export type FoldersAllowedParams = { project: ProjectId, };
+
+export type FoldersAllowedResult = { folders: Array<AllowedFolder>, };
+
+export type FoldersAllowParams = { project: ProjectId, 
+/**
+ * The folder that was asked about: `browser.load`'s, a [`FileInfo::asks`](super::FileInfo::asks) or a
+ * [`FilesReadResult::show_only`](super::FilesReadResult::show_only).
+ */
+folder: string, 
+/**
+ * Also for changing files, which is asked in its own words. Without it a folder allowed for changing stays so.
+ */
+change?: boolean, 
 /**
  * From `access.approve`: what a desktop window sends after the system's dialog.
  */
 approval?: string, };
 
-export type BrowserForgetFolderParams = { project: ProjectId, folder: string, };
-
-export type BrowserFoldersResult = { folders: Array<string>, };
+export type FoldersForgetParams = { project: ProjectId, folder: string, };
 
 export type PageChangedData = { page: PageInfo, };
 
@@ -1021,11 +1052,17 @@ typedIn?: TerminalId,
 /**
  * Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
  */
-generation: number, };
+generation: number, 
+/**
+ * The file is outside the project, and the person has not said yet whether it may show files from this folder
+ * (`folders.allow`). Until then nothing of it is read.
+ */
+asks?: string, };
 
 export type FilesOpenParams = { project: ProjectId, 
 /**
- * Relative to the project, or absolute in it.
+ * Relative to the project, or absolute. One outside it opens too, and its pane asks the person about its folder
+ * first ([`FileInfo::asks`]); a folder that holds far too much is refused, as in the Browser.
  */
 path: string, 
 /**
@@ -1119,6 +1156,11 @@ text?: FileText,
  * Absent: it can be edited.
  */
 readOnly?: FileReadOnly, 
+/**
+ * The folder outside the project it is in, which the person allowed for showing only: a save is refused
+ * (`showOnly`) until they allow changes there as well.
+ */
+showOnly?: string, 
 /**
  * The bytes of this very revision, when a `form` was asked for. Once the file no longer has them, the answer to
  * their request is empty or breaks off.
@@ -3194,6 +3236,8 @@ export type Methods = {
   "terminal.close": { params: TerminalCloseParams; result: Empty };
   /** Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. Requires `terminal.manage`. */
   "terminal.foreground": { params: TerminalForegroundParams; result: TerminalForegroundResult };
+  /** Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and no folder is asked about. Requires `terminal.manage`. */
+  "terminal.paths": { params: TerminalPathsParams; result: TerminalPathsResult };
   /** "Run again": start an exited or stopped terminal's program again in the same tab. Requires `terminal.manage`. */
   "terminal.restart": { params: TerminalRestartParams; result: TabInfo };
   /** Give a tab a person's title. Requires `terminal.manage`. */
@@ -3268,12 +3312,12 @@ export type Methods = {
   "browser.close": { params: PageParams; result: Empty };
   /** A project's pages; an agent gets the ones it opened. Requires `browser.open`. */
   "browser.list": { params: BrowserProjectParams; result: BrowserListResult };
-  /** The person lets a project's pages show files from a folder outside it. Requires `browser.folders`. */
-  "browser.allowFolder": { params: BrowserAllowFolderParams; result: Empty };
-  /** Take back a folder a project's pages may show. Requires `browser.folders`. */
-  "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
-  /** The folders outside a project its pages may show. Requires `browser.folders`. */
-  "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
+  /** The folders outside a project it may show files from, and which of them it may change. Requires `folders.allow`. */
+  "folders.allowed": { params: FoldersAllowedParams; result: FoldersAllowedResult };
+  /** The person lets a project show files from a folder outside it, or also change them. Requires `folders.allow`. */
+  "folders.allow": { params: FoldersAllowParams; result: Empty };
+  /** Take back a folder outside a project, for showing and for changing. Requires `folders.allow`. */
+  "folders.forget": { params: FoldersForgetParams; result: Empty };
   /** Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. Requires `file.open`. */
   "files.open": { params: FilesOpenParams; result: FilesOpened };
   /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
