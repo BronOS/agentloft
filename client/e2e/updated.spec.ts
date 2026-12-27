@@ -55,3 +55,20 @@ test('after a restart the page says agentloft was updated only when the daemon s
   await expect.poll(() => welcomes).toBeGreaterThanOrEqual(4)
   await expect(bar).toHaveCount(0)
 })
+
+test('a dialog whose part no longer comes says so, and the window goes on', async ({ page }, info) => {
+  const seeded = await daemon.seed(1)
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${seeded.project}`)
+  await page.route('**/assets/InviteDialog-*', (r) => r.abort())
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'This could not be loaded' })
+  await expect(dialog).toBeVisible()
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.screenshot({ path: info.outputPath(`not-loaded-${scheme}.png`) })
+  }
+  await dialog.getByRole('button', { name: 'Close' }).last().click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('main')).toBeVisible()
+})

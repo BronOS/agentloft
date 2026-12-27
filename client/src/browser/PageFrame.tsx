@@ -7,7 +7,6 @@
 import { appWindow, bridge } from '@agentloft/sdk/bridge.ts'
 import type { PageId, PageInfo, PageLoad, PagePlace } from '@agentloft/sdk/protocol.gen.ts'
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -23,13 +22,14 @@ import { allowFolder } from '../main/folders.ts'
 import { grabberGone, onFrameGrab } from '../plugins/frameFocus.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { ADDRESS_ICON, addressKind, follow, pageName, refusal, type Trail } from './names.ts'
 import { WebFrame } from './WebFrame.tsx'
 import { WebView, type WebViewHandle } from './WebView.tsx'
 
-const Folders = lazy(() => import('./Folders.tsx').then((m) => ({ default: m.Folders })))
+const Folders = lazyDialog(() => import('./Folders.tsx').then((m) => m.Folders))
 
 /** How often a page asks again for a server that did not answer, while it is in sight. */
 const RETRY_MS = 3000

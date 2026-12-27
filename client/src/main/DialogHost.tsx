@@ -1,8 +1,8 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { Layout, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import type { Layout, ProjectId, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
@@ -11,6 +11,7 @@ import { TrashQuestion } from '../files/Trash.tsx'
 import { CloseRoom } from '../rooms/CloseRoom.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { filesOf, topOfFile, topOfView } from '@agentloft/sdk/layout.ts'
@@ -19,8 +20,8 @@ import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, Re
 import { Switcher } from './Switcher.tsx'
 import { isLone, programName } from './tabs.ts'
 
-const OpenWith = lazy(() => import('../files/OpenWith.tsx'))
-const InviteDialog = lazy(() => import('../settings/InviteDialog.tsx').then((m) => ({ default: m.InviteDialog })))
+const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
+const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
 
 let current: Ask | null = null
 const listeners = new Set<() => void>()
@@ -67,12 +68,12 @@ export function DialogHost() {
   }
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
-  const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
   const inShells = useInShells(closing)
-  /** Loaded when first asked for, then kept: a link still being made when the dialog closes is there when it opens again. */
-  const [sharing, setSharing] = useState(false)
-  if (asked?.kind === 'share' && !sharing) setSharing(true)
+  /** The projects Share was asked for. Each has a dialog of its own, loaded when first asked for, then kept: a link still
+   * being made when it closes is there when it opens again, and never under another project's name. */
+  const [sharing, setSharing] = useState<readonly ProjectId[]>([])
+  if (asked?.kind === 'share' && project && !sharing.includes(project.id)) setSharing([...sharing, project.id])
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // Ended or deleted meanwhile, elsewhere: nothing left to ask.
   const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
@@ -194,11 +195,13 @@ export function DialogHost() {
               )
             }}
           />
-          {project && sharing ? (
-            <Suspense fallback={null}>
-              <InviteDialog project={project} tabs={list} open={asked?.kind === 'share'} onClose={done} />
-            </Suspense>
-          ) : null}
+          {model.projects
+            .filter((p) => sharing.includes(p.id))
+            .map((p) => (
+              <Suspense key={p.id} fallback={null}>
+                <InviteDialog project={p} tabs={model.tabs[p.id] ?? []} open={asked?.kind === 'share' && p.id === project?.id} onClose={done} />
+              </Suspense>
+            ))}
         </>
       )}
     </>

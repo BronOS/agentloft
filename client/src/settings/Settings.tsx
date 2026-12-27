@@ -8,7 +8,7 @@ import { useApp } from '../context.ts'
 import { projectColour } from '../main/entries.ts'
 import { selection } from '../main/tabs.ts'
 import { lastMainRoute, navigate } from '../router.ts'
-import { Icon } from '../ui/kit.tsx'
+import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
 import { AgentsSection, AgentsTail } from '../agents/AgentsSection.tsx'
@@ -24,7 +24,8 @@ import { Appearance, Projects } from './pages.tsx'
 import { Whose } from './parts.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
 
-const Files = lazy(() => import('./Files.tsx'))
+/** A daemon stopped or updated meanwhile does not serve it. */
+const Files = lazy(() => import('./Files.tsx').catch(() => ({ default: FilesGone })))
 
 /** What a page is drawn with: its sub-page, and the project Settings was opened from. */
 type PageArgs = { sub: string | undefined; from: ProjectInfo | null }
@@ -265,5 +266,13 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
       </main>
       <Toasts />
     </div>
+  )
+}
+
+function FilesGone() {
+  return (
+    <Notice tone="warn" title="This page could not be loaded" actions={[{ label: 'Reload', primary: true, onClick: () => location.reload() }]}>
+      agentloft was updated or stopped while this page was open.
+    </Notice>
   )
 }

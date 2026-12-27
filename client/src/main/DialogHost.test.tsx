@@ -1,6 +1,7 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { Layout, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
@@ -209,38 +210,68 @@ describe('the question before closing a plugin view, under Always', () => {
   })
 })
 
+const share = () => act(() => askDialog({ kind: 'share' }))
+
+/** Asks for a link for Ana, and closes the dialog before the answer. */
+const leave = async () => {
+  share()
+  fireEvent.change(await screen.findByLabelText('For'), { target: { value: 'Ana' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create link' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+}
+
 describe('the Share dialog', () => {
-  it('closed while its link is being made, shows the link when it opens again', { timeout: 5000 }, async () => {
+  const PROJECTS = [
+    { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: '/tmp/harbor' },
+    { id: 'p2', name: 'quarry', color: 'blue', open: true, folder: '/tmp/quarry' },
+  ] as const
+  /** A window that shows p1, then what `show` says; the invites are answered by hand. */
+  function sharing() {
     const answers: ((made: unknown) => void)[] = []
-    const win = {
-      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
-      layout: LAYOUT,
-      tabs: new Map(),
-      views: new Map(),
-      rooms: new Map(),
-      files: new Map(),
-      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
-      guest: false,
-      actions: {},
-      notice: () => {},
-    } as unknown as Win
-    renderInApp(
-      <WinContext.Provider value={win}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
-          <DialogHost />
-        </HereContext.Provider>
-      </WinContext.Provider>,
-      { answer: ((m: string) => (m === 'access.invite' ? new Promise((ok) => answers.push(ok)) : {})) as never },
-    )
-    act(() => askDialog({ kind: 'share' }))
-    fireEvent.change(await screen.findByLabelText('For'), { target: { value: 'Ana' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Create link' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    await act(async () => answers[0]!({ invite: 'i1', link: 'https://box.example/join#secret', expiresAt: '2026-12-15T21:00:00Z' }))
-    act(() => askDialog({ kind: 'share' }))
+    let show!: (project: number) => void
+    const view = { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} }
+    function Window() {
+      const [at, setAt] = useState(0)
+      show = (n) => act(() => setAt(n))
+      const win = { project: PROJECTS[at], layout: LAYOUT, tabs: new Map(), views: new Map(), rooms: new Map(), files: new Map(), view, guest: false, actions: {}, notice: () => {} } as unknown as Win
+      return (
+        <WinContext.Provider value={win}>
+          <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+            <DialogHost />
+          </HereContext.Provider>
+        </WinContext.Provider>
+      )
+    }
+    renderInApp(<Window />, { projects: [...PROJECTS], answer: ((m: string) => (m === 'access.invite' ? new Promise((ok) => answers.push(ok)) : {})) as never })
+    const answer = () => act(async () => answers[0]!({ invite: 'i1', link: 'https://box.example/join#secret', expiresAt: '2026-12-15T21:00:00Z' }))
+    return { answer, show: (n: number) => show(n) }
+  }
+
+  it('closed while its link is being made, shows the link when it opens again', { timeout: 5000 }, async () => {
+    const w = sharing()
+    await leave()
+    await w.answer()
+    share()
     expect(screen.getByRole('dialog').textContent).toContain('Link for Ana')
     expect((screen.getByLabelText('Invite link') as HTMLInputElement).value).toBe('https://box.example/join#secret')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  })
+
+  it.each(['before', 'after'])('a link that came %s the window went to another project is only in its own project’s dialog', { timeout: 5000 }, async (when) => {
+    const w = sharing()
+    await leave()
+    if (when === 'before') await w.answer()
+    w.show(1)
+    if (when === 'after') await w.answer()
+    share()
+    const other = await screen.findByRole('dialog', { name: 'Share quarry' })
+    expect(other.textContent).not.toContain('Ana')
+    expect(screen.queryByLabelText('Invite link')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    w.show(0)
+    share()
+    expect(screen.getByRole('dialog', { name: 'Share harbor' }).textContent).toContain('Link for Ana')
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
   })
 })

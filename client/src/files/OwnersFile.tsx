@@ -4,7 +4,7 @@
 
 import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import { allowFolder } from '../main/folders.ts'
@@ -12,6 +12,7 @@ import type { FileAnswer, PageFile } from '../plugins/pageFile.ts'
 import { HostsContext, ViewPlace } from '../plugins/ViewHost.tsx'
 import { focus } from '../terminal/focus.ts'
 import { Notice } from '../ui/kit.tsx'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileAsk, type FileRead } from './bytes.ts'
 import { Compare } from './Compare.tsx'
@@ -27,7 +28,7 @@ import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
 
-const OpenWith = lazy(() => import('./OpenWith.tsx'))
+const OpenWith = lazyDialog(() => import('./OpenWith.tsx').then((m) => m.default))
 
 /** The file as it was last read for this generation of the pane; null until then. It is read again on a new connection and
  * when somebody else changed it, and what is on show stays meanwhile. */
