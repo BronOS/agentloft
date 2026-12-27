@@ -6,8 +6,8 @@ Built from 2026-12-25 to 27 on the owner's Mac, on the branch `files`, by Claude
 downloads, uploads, drops, or the desktop app.
 
 **This report is about what tests prove, and what they do not.** Every suite but Playwright's, and the bench, passed at
-`7e3f8785`; the whole Playwright suite at `0c0a29da`. CI has not run, nothing ran on Linux, and the desktop app
-was never started.
+`7e3f8785`; the whole Playwright suite at `0c0a29da`. CI has not run and nothing
+ran on Linux. The desktop app ran only in its end-to-end tests, never in a person's hands.
 
 ## What was built
 
