@@ -247,12 +247,14 @@ pub fn principal_kind(who: &Identity, grant: &Grant) -> PrincipalKind {
 pub enum Resolved {
     None,
     Project(ProjectId),
-    /// A terminal, who opened it, and where it is in its project's layout now.
+    /// A terminal, who opened it, where it is in its project's layout now, and whether it is the person's program for a
+    /// file (ADR 0055), which its record says from the start and for its life.
     Terminal {
         id: TerminalId,
         project: ProjectId,
         opener: Identity,
         place: Place,
+        file: bool,
     },
     /// An installed plugin.
     Plugin(PluginId),
@@ -361,6 +363,13 @@ fn not_for_a_guest(p: &PluginGrant) -> bool {
     p.cause != Cause::Guest
 }
 
+/// Whether a guest of `scope` may see a terminal of its project at all, wherever it is: never one that is a program for a
+/// `file`, whatever the scope. A file open in the editor shows a guest no name or content, and one open in nvim must not
+/// either. A shell in which the person starts nvim is a shell. The grant rule and every projection ask here.
+fn guest_sees_terminal(scope: &Scope, id: TerminalId, file: bool) -> bool {
+    scope.contains(id) && !file
+}
+
 use Resolved as R;
 
 /// The grant rule: may `who` use `capability` on `target`? Exhaustive over capabilities and resolved targets, and
@@ -414,12 +423,12 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             R::None | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } | R::File { .. } => false,
         },
         // Watching: any owner, or a guest for a terminal of its own project within its scope, while it is in the main
-        // area (a panel's or the stack's terminal is the owner's alone, whatever the scope). Never a plugin: its
-        // `terminals.read` is names and state, never content.
+        // area (a panel's or the stack's terminal, and a file's program, are the owner's alone, whatever the scope).
+        // Never a plugin: its `terminals.read` is names and state, never content.
         Capability::TerminalRead => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
-            (Grant::Guest { project: mine, scope, .. }, R::Terminal { id, project, place, .. }) => {
-                mine == project && scope.contains(*id) && *place == Place::Main
+            (Grant::Guest { project: mine, scope, .. }, R::Terminal { id, project, place, file, .. }) => {
+                mine == project && guest_sees_terminal(scope, *id, *file) && *place == Place::Main
             }
             (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
             (
@@ -861,6 +870,15 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
     }
 }
 
+/// Whether a guest of every tab may watch this terminal: all that a plugin is told of while it acts for a guest. A guest
+/// of some tabs causes no call (it uses no view), so no scope narrows this.
+pub fn shown_to_guests(terminal: &Resolved) -> bool {
+    let Resolved::Terminal { project, .. } = terminal else { return false };
+    let (plugins, views) = (BTreeSet::new(), BTreeSet::new());
+    let guest = Grant::Guest { project: project.clone(), scope: Scope::All, plugins, views };
+    allows(&guest, Capability::TerminalRead, terminal)
+}
+
 /// An event's projection for a grant: what part of it that grant may see. A connection is sent an event only when
 /// [`allows`] passes on its target, and then only what `view` returns (`None`: nothing). `Outbox::send_event` takes
 /// only `Visible` events, so an event without a projection does not compile.
@@ -967,7 +985,8 @@ impl Visible for ProjectRemoved {
     }
 }
 
-/// A guest's tabs of its project: those its layout shows (in its scope, in the main area), as a guest sees them.
+/// A guest's tabs of its project: those its layout shows (in its scope, in the main area, no file's program), as a guest
+/// sees them.
 fn guest_tabs(tabs: &[TabInfo], project: &ProjectId, shown: &ProjectLayout) -> Vec<TabInfo> {
     let visible: BTreeSet<TerminalId> = crate::layout::terminals(&shown.layout).into_iter().collect();
     tabs.iter().filter(|t| &t.project == project && visible.contains(&t.terminal)).map(guest_tab).collect()
@@ -992,7 +1011,7 @@ impl Visible for LayoutChanged {
                     layout: data.layout.clone(),
                     repaired: Vec::new(),
                 };
-                let shown = guest_layout(&full, scope, views);
+                let shown = guest_layout(&full, &data.tabs, scope, views);
                 let tabs = guest_tabs(&data.tabs, project, &shown);
                 LayoutChangedData { project: project.clone(), rev: 0, layout: shown.layout, tabs }
             }),
@@ -1024,9 +1043,9 @@ impl Visible for TerminalChanged {
     fn view(who: &Grant, data: &Self::Data) -> Option<Self::Data> {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
-            Grant::Guest { project, scope, .. } => {
-                (project == &data.project && scope.contains(data.terminal)).then(|| guest_tab(data))
-            }
+            Grant::Guest { project, scope, .. } => (project == &data.project
+                && guest_sees_terminal(scope, data.terminal, data.file.is_some()))
+            .then(|| guest_tab(data)),
             Grant::Agent { .. } | Grant::Plugin(_) => None,
         }
     }
@@ -1372,8 +1391,12 @@ pub fn view_snapshot(who: &Grant, full: &StateSnapshot) -> StateSnapshot {
         Grant::Owner { .. } | Grant::LocalShell => full.clone(),
         Grant::Guest { project, scope, plugins, views } => {
             // No layout for its project: no tabs (fail closed).
-            let layouts: Vec<ProjectLayout> =
-                full.layouts.iter().filter(|l| &l.project == project).map(|l| guest_layout(l, scope, views)).collect();
+            let layouts: Vec<ProjectLayout> = full
+                .layouts
+                .iter()
+                .filter(|l| &l.project == project)
+                .map(|l| guest_layout(l, &full.tabs, scope, views))
+                .collect();
             let tabs = layouts.first().map(|shown| guest_tabs(&full.tabs, project, shown)).unwrap_or_default();
             // Those its layout shows: a page or a file in a panel or the stack is the owner's alone.
             let shown: BTreeSet<Leaf> = layouts.iter().flat_map(|l| crate::layout::leaves(&l.layout)).collect();

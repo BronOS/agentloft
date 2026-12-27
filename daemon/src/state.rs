@@ -1522,7 +1522,10 @@ mod tests {
         assert_eq!(s.resolve(&Target::Project(p1())), Some(Resolved::Project(p1())));
         let opener = owner();
         let place = crate::access::Place::Main;
-        assert_eq!(s.resolve(&Target::Terminal(id)), Some(Resolved::Terminal { id, project: p1(), opener, place }));
+        assert_eq!(
+            s.resolve(&Target::Terminal(id)),
+            Some(Resolved::Terminal { id, project: p1(), opener, place, file: false })
+        );
     }
 
     #[tokio::test]

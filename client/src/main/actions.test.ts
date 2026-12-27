@@ -5,7 +5,7 @@ import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
-import { closesSent, createActions, downNotice, openOwn, refusalWords, type ActionDeps, type Call } from './actions.ts'
+import { closesSent, createActions, downNotice, lostSight, openOwn, refusalWords, type ActionDeps, type Call } from './actions.ts'
 import { focus } from '../terminal/focus.ts'
 
 const system = vi.hoisted(() => ({ opened: [] as string[] }))
@@ -175,6 +175,12 @@ describe('actions', () => {
     const alone = win([guest('Ann', { online: false })])
     await alone.actions.move({ kind: 'terminal', terminal: 1 }, { kind: 'dock', where: 'bottom' })
     expect(alone.notices).toEqual([])
+  })
+
+  it('nobody loses sight of a file opened in a terminal program: no guest saw it', () => {
+    const m: Model = { ...model([guest('Sam')]), tabs: { p1: [{ ...tab(1), file: { path: 'notes.md' } }, tab(2)] } }
+    expect(lostSight(m, 'p1', [1])).toBeNull()
+    expect(lostSight(m, 'p1', [1, 2])).toBe('Sam no longer sees it.')
   })
 
   it('a stop has its own words', () => {

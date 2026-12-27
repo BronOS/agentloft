@@ -11,8 +11,8 @@ Safari. Not tried by them: clicking paths in terminals, and a drop on the real a
 
 1. Before that: CI on Linux (it needs a push of the branch, which is the owner's word). Every suite passed on the Mac at
    `0c0a29da`, but for three desktop tests that need an unlocked screen. The report's "Not verified yet" lists what only
-   a person or Linux can check. Two questions are the owner's: whether a guest sees a file that is open in a terminal
-   command (today: yes), and whether the tree starts narrower, so that an agent's page has room beside the terminal.
+   a person or Linux can check. One question is the owner's: whether the tree starts narrower, so that an agent's page
+   has room beside the terminal.
 2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
    on their word.
 3. Dropping files onto the Files tree is built, and the owner's real drag from Finder works, in Safari and in the app. The
@@ -97,7 +97,6 @@ Run these before relying on the parts they cover. Until then they are the step's
 Backlog items filed in Step 3.4:
 - `daemon-stop-inside-the-enter-wait.md`: a daemon stop while a delivery's Enter waits leaves the text unsubmitted.
 - `isolated-agents-drive-their-own-children.md`: an isolated agent cannot drive the agents it opened.
-- `a-guest-s-act-lists-every-terminal.md`: a guest-aware plugin answering a guest lists every terminal (worth: soon).
 - `linux-subreaper-for-the-peer-rule.md`: on Linux, a double fork escapes the peer rule to the local shell.
 - `codex-sandbox-reaches-aloft.md`: in Codex's default sandbox a command cannot reach `aloft`. It is a known limit in
   the plugin guide.

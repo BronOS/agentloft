@@ -1915,7 +1915,7 @@ mod tests {
             use crate::access::{Place, Resolved};
             match self.state.resolve(target)? {
                 Resolved::Terminal { id, project, opener, .. } if self.docked.load(Ordering::SeqCst) => {
-                    Some(Resolved::Terminal { id, project, opener, place: Place::Panel })
+                    Some(Resolved::Terminal { id, project, opener, place: Place::Panel, file: false })
                 }
                 other => Some(other),
             }

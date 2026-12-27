@@ -15,12 +15,18 @@ fn project(id: &str) -> Resolved {
 }
 
 fn terminal(id: u32, project: &str) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener: Identity::LocalShell, place: Place::Main }
+    placed(id, project, Place::Main, Identity::LocalShell)
 }
 
 /// A terminal somewhere else than the main area, or opened by someone else than the local shell.
 fn placed(id: u32, project: &str, place: Place, opener: Identity) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place }
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place, file: false }
+}
+
+/// The person's program for a file, in a terminal in the main area.
+fn file_terminal(id: u32, project: &str) -> Resolved {
+    let opener = Identity::LocalShell;
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place: Place::Main, file: true }
 }
 
 /// An agent the owner started: it may reach out of its terminal.
@@ -162,6 +168,8 @@ fn every_target() -> Vec<Resolved> {
         placed(5, "p1", Place::Main, by_plugin("a")),
         placed(6, "p2", Place::Main, by_plugin("a")),
         placed(7, "p1", Place::Main, by_plugin("b")),
+        file_terminal(1, "p1"),
+        file_terminal(3, "p2"),
         Resolved::Plugin(pid("a")),
         Resolved::Plugin(pid("b")),
         view(1, "a", Some("p1"), Place::Main),
@@ -325,7 +333,11 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             Capability::Connected => true,
             Capability::ProjectRead => target_project == Some(project),
             Capability::TerminalRead => {
-                target_project == Some(project) && id.is_some_and(|id| scope.contains(id)) && place == Some(Place::Main)
+                let a_file_s = matches!(target, Resolved::Terminal { file: true, .. });
+                target_project == Some(project)
+                    && id.is_some_and(|id| scope.contains(id))
+                    && place == Some(Place::Main)
+                    && !a_file_s
             }
             Capability::ViewUse => match target {
                 Resolved::View { plugin, .. } => {
@@ -503,8 +515,15 @@ fn any_target() -> impl Strategy<Value = Resolved> {
     prop_oneof![
         Just(Resolved::None),
         prop_oneof![Just("p1"), Just("p2"), Just("p3")].prop_map(project),
-        (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener)
-            .prop_map(|(t, proj, place, opener)| placed(t, proj, place, opener)),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener, any::<bool>()).prop_map(
+            |(t, proj, place, opener, file)| Resolved::Terminal {
+                id: TerminalId(t),
+                project: p(proj),
+                opener,
+                place,
+                file
+            }
+        ),
         prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(|id| Resolved::Plugin(pid(id))),
         (
             1u32..6,
@@ -682,6 +701,23 @@ fn a_guest_watches_only_the_main_area() {
     }
 }
 
+/// A file opened in a terminal program is watched by no guest, whatever its scope: not as a stream, and not in
+/// `terminal.changed`. An ordinary terminal with the same number is.
+#[test]
+fn a_file_opened_in_a_terminal_program_is_never_a_guest_s() {
+    for scope in [Scope::All, only(&[1])] {
+        let who = guest("p1", scope);
+        assert!(allows(&who, Capability::TerminalRead, &terminal(1, "p1")));
+        assert!(!allows(&who, Capability::TerminalRead, &file_terminal(1, "p1")));
+        assert!(TerminalChanged::view(&who, &tab(1, "p1")).is_some());
+        assert_eq!(TerminalChanged::view(&who, &file_tab(1, "p1")), None);
+    }
+    assert!(allows(&Grant::Owner { trusted: false }, Capability::TerminalRead, &file_terminal(1, "p1")));
+    assert!(shown_to_guests(&terminal(1, "p1")), "what a plugin is told of for a guest: the same");
+    assert!(!shown_to_guests(&file_terminal(1, "p1")));
+    assert!(!shown_to_guests(&placed(1, "p1", Place::Panel, Identity::LocalShell)));
+}
+
 // ---- projections ------------------------------------------------------------------------------------------------
 
 const FOLDER: &str = "/Users/someone/secret-folder";
@@ -705,6 +741,12 @@ fn tab(id: u32, project: &str) -> TabInfo {
         file: None,
         guest_title: format!("tab {id}"),
     }
+}
+
+/// A terminal with the person's program for a file.
+fn file_tab(id: u32, project: &str) -> TabInfo {
+    let file = agentloft_protocol::TabFile { path: format!("{FOLDER}/FILE-notes.md"), agent_opens: 1, typed_in: None };
+    TabInfo { file: Some(file), guest_title: "FILE-notes.md".into(), ..tab(id, project) }
 }
 
 fn layout(project: &str, ids: &[u32]) -> ProjectLayout {
@@ -920,12 +962,14 @@ fn layout_changed_is_projected_to_scope() {
 }
 
 /// Snapshots whose layouts hold docked and overlay terminals as well as tabs and splits, with a tab for every
-/// terminal in them, and some tabs no layout places.
+/// terminal in them (any of them a program for a file), and some tabs no layout places.
 fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
     let projects = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 0..=3);
     let layouts = proptest::collection::vec(any_full_layout(), 3);
     let stray = proptest::collection::vec((20u32..40, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..4);
-    (projects, layouts, stray, any::<u32>(), any::<bool>()).prop_map(|(projects, layouts, stray, seq, open)| {
+    let rest = (any::<u32>(), any::<bool>(), any::<u64>());
+    (projects, layouts, stray, rest).prop_map(|(projects, layouts, stray, (seq, open, for_files))| {
+        let tab = |id: u32, of: &str| if for_files >> (id % 64) & 1 == 1 { file_tab(id, of) } else { tab(id, of) };
         let mut full = full_snapshot();
         full.seq = seq;
         full.projects = projects.into_iter().map(|id| ProjectInfo { open, ..info(id) }).collect();
@@ -1003,9 +1047,12 @@ proptest! {
             .tabs
             .iter()
             .filter(|t| &t.project == project && scope.contains(t.terminal) && shown.contains(&t.terminal))
+            .filter(|t| t.file.is_none())
             .map(|t| t.terminal)
             .collect();
-        prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected);
+        prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected.clone());
+        let placed: Vec<TerminalId> = seen.layouts.iter().flat_map(|l| crate::layout::terminals(&l.layout)).collect();
+        prop_assert_eq!(placed, expected, "and its layout holds the same");
         prop_assert!(seen.tabs.iter().all(|t| t.argv.is_none() && t.frame.is_none()));
         prop_assert!(seen.layouts.iter().all(|l| &l.project == project && l.rev == 0 && l.repaired.is_empty()));
         prop_assert_eq!(seen.layouts.len(), seen.projects.len());
@@ -1302,9 +1349,15 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     out
 }
 
+/// A tab for every terminal of a layout of p1: those in `for_files` a program for a file, the others not.
+fn tabs_of(l: &Layout, for_files: &BTreeSet<u32>) -> Vec<TabInfo> {
+    let tab = |t: TerminalId| if for_files.contains(&t.0) { file_tab(t.0, "p1") } else { tab(t.0, "p1") };
+    crate::layout::terminals(l).into_iter().map(tab).collect()
+}
+
 proptest! {
-    /// Over any layout and scope: the guest's layout holds only main-area terminals of its scope (all of them), no
-    /// panel, overlay, entry, size or opener, no node name unless it was invited to all tabs, rev 0 and nothing
+    /// Over any layout and scope: the guest's layout holds only main-area terminals of its scope (all of them but
+    /// a file's program), no panel, overlay, entry, size or opener, no node name unless it was invited to all tabs, rev 0 and nothing
     /// repaired.
     /// Searched as the JSON text the guest would read.
     #[test]
@@ -1313,9 +1366,10 @@ proptest! {
         scope in any_scope(),
         rev in any::<u32>(),
         views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+        for_files in proptest::collection::btree_set(1u32..30, 0..12),
     ) {
         let project = ProjectLayout { project: p("p1"), rev, layout: full.clone(), repaired: vec![TerminalId(1)] };
-        let seen = guest_layout(&project, &scope, &views);
+        let seen = guest_layout(&project, &tabs_of(&full, &for_files), &scope, &views);
         prop_assert_eq!(seen.rev, 0);
         prop_assert!(seen.repaired.is_empty());
         prop_assert!(seen.layout.left.is_empty() && seen.layout.right.is_empty() && seen.layout.bottom.is_empty());
@@ -1328,7 +1382,10 @@ proptest! {
             .collect();
         prop_assert_eq!(crate::layout::placements(&seen.layout), shown.clone());
         let main_of_full: Vec<TerminalId> = crate::layout::terminals(&main_only);
-        let expected: Vec<TerminalId> = main_of_full.into_iter().filter(|t| scope.contains(*t)).collect();
+        let expected: Vec<TerminalId> = main_of_full
+            .into_iter()
+            .filter(|t| scope.contains(*t) && !for_files.contains(&t.0))
+            .collect();
         prop_assert_eq!(crate::layout::terminals(&seen.layout), expected);
         // That a file is open in the main area, to a guest of every tab: its id alone.
         let files = |l: &Layout| -> Vec<_> {
@@ -1356,20 +1413,25 @@ proptest! {
         }
     }
 
-    /// A view a guest cannot see changes nothing it is shown: the same projection with every such view taken out
-    /// first. No one-way channel from a plugin to a guest through where its views sit.
+    /// A view a guest cannot see, or a file opened in a terminal program, changes nothing it is shown: the same
+    /// projection with every such one taken out first. No one-way channel from a plugin to a guest through where its
+    /// views sit, and no sign of when such a file is opened.
     #[test]
     fn a_hidden_view_changes_nothing_a_guest_sees(
         full in any_full_layout(),
         scope in any_scope(),
         views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+        for_files in proptest::collection::btree_set(1u32..30, 0..12),
     ) {
+        let tabs = tabs_of(&full, &for_files);
         let without = crate::layout::placements(&full)
             .into_iter()
             .filter(|v| !views.contains(v) || scope != Scope::All)
             .fold(full.clone(), |l, view| crate::layout::remove(&l, agentloft_protocol::Leaf::View { view }));
+        let without = for_files.iter().fold(without, |l, t| crate::layout::remove(&l, TerminalId(*t)));
         let at = |layout: Layout| {
-            guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope, &views)
+            let full = ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] };
+            guest_layout(&full, &tabs, &scope, &views)
         };
         prop_assert_eq!(at(full), at(without));
     }

@@ -562,6 +562,7 @@ mod tests {
                     project: ProjectId("p1".into()),
                     opener: Identity::LocalShell,
                     place: crate::access::Place::Main,
+                    file: false,
                 }),
                 Target::None => Some(Resolved::None),
                 _ => None,
@@ -597,6 +598,7 @@ mod tests {
                         project: ProjectId("p1".into()),
                         opener: Identity::LocalShell,
                         place: crate::access::Place::Main,
+                        file: false,
                     }),
                     _ => None,
                 }
@@ -1029,7 +1031,7 @@ mod tests {
                     _ => return None,
                 };
                 let place = crate::access::Place::Overlay;
-                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place })
+                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place, file: false })
             }
         }
         let outbox = |who: Identity| Outbox::new(who, Arc::new(Frames), Limits::default());

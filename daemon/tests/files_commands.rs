@@ -497,3 +497,153 @@ async fn a_choice_is_made_and_taken_back() {
     let back = w.owner.call("files.setType", json!({"kind": ".sh"})).await["result"].clone();
     assert_eq!(back["types"], json!([]));
 }
+
+/// A window, a guest's or the owner's: every text frame it got (`ws.seen`), and what any binary frame held.
+struct Watched {
+    ws: Window,
+    screens: Vec<u8>,
+}
+
+impl Watched {
+    async fn join(w: &World, credential: &str) -> Watched {
+        let mut ws = tcp(&w.d).await;
+        assert_eq!(ws.hello(credential).await["type"], "welcome");
+        let mut guest = Watched { ws, screens: Vec::new() };
+        guest.listen().await;
+        guest
+    }
+
+    /// How many frames came in the next moment, of either kind.
+    async fn listen(&mut self) -> usize {
+        use futures_util::StreamExt as _;
+        use tokio_tungstenite::tungstenite::Message;
+        let mut n = 0;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(Duration::from_millis(400), self.ws.ws.next()).await {
+            match frame {
+                Message::Text(t) => self.ws.seen.push(t.as_str().to_string()),
+                Message::Binary(b) => self.screens.extend_from_slice(&b),
+                _ => continue,
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// The terminals of its snapshot: its tabs, and its layout's main area as text.
+    async fn sees(&mut self) -> (Vec<Value>, String) {
+        let state = self.ws.call("state.sync", json!({})).await["result"].clone();
+        let tabs = state["tabs"].as_array().unwrap().iter().map(|t| t["terminal"].clone()).collect();
+        (tabs, state["layouts"][0]["layout"].to_string())
+    }
+
+    async fn may_not_watch(&mut self, terminal: &Value) {
+        let watch = json!({"terminal": terminal, "cols": 80, "rows": 24});
+        let answer = self.ws.call("terminal.attach", watch).await;
+        assert_eq!(answer["error"]["code"], "refused", "{answer}");
+    }
+
+    fn holds(&self, word: &str) -> bool {
+        self.ws.seen.iter().any(|t| t.contains(word)) || String::from_utf8_lossy(&self.screens).contains(word)
+    }
+}
+
+/// A file opened in a terminal program is the owner's alone: neither a guest of every tab, there before it was opened,
+/// nor one invited to that very tab is sent its content, path, name or number, whatever happens to its terminal. A
+/// shell in which the owner shows the same file by hand stays visible.
+#[tokio::test]
+async fn a_file_in_a_terminal_program_never_reaches_a_guest() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut w = started("cmd-guest").await;
+    let page = w.folder.0.join("page");
+    std::fs::write(&page, "#!/bin/sh\ncat \"$1\"\nprintf '\\033]0;SECRET-title\\007'\nexec sleep 300\n").unwrap();
+    std::fs::set_permissions(&page, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(w.folder.0.join("project/SECRET-name.md"), "SECRET-content\n").unwrap();
+    let pager = json!({"kind": "command", "argv": [w.program("page"), "{file}"]});
+    w.choose(".md", pager, "tab").await;
+    let shell = json!({"project": w.project, "launch": {"kind": "shell"}, "cols": 80, "rows": 24});
+    let shell = w.owner.call("terminal.open", shell).await["result"]["terminal"].clone();
+
+    let project = w.project.clone();
+    let every = json!({"project": project, "name": "All", "scope": "all", "tabs": [], "expires": "hour"});
+    let link = w.owner.call("access.invite", every).await["result"]["link"].as_str().unwrap().to_string();
+    let all = credential(&redeem(&w.d, "invite", &secret(&link)).await);
+    let mut everything = Watched::join(&w, &all).await;
+    let before = everything.sees().await;
+    assert_eq!(before.0, std::slice::from_ref(&shell));
+    everything.listen().await;
+
+    let opened = w.open("SECRET-name.md").await;
+    let file = opened["terminal"].clone();
+    // The owner sees the content, so there was something to send.
+    let watch = json!({"terminal": file, "cols": 80, "rows": 24});
+    assert!(w.owner.call("terminal.attach", watch).await.get("result").is_some());
+    let mut owner = Watched { ws: w.owner, screens: Vec::new() };
+    let deadline = Instant::now() + WAIT;
+    while !String::from_utf8_lossy(&owner.screens).contains("SECRET-content") {
+        assert!(Instant::now() < deadline, "the program ran");
+        owner.listen().await;
+    }
+    w.owner = owner.ws;
+    assert_eq!(everything.listen().await, 0, "not even that something opened: {:?}", everything.ws.seen);
+
+    // An invitation that names it is taken, as one that names a panel's terminal is, and shows nothing.
+    let one = json!({"project": project, "name": "One", "scope": "only", "tabs": [file], "expires": "hour"});
+    let link = w.owner.call("access.invite", one).await["result"]["link"].as_str().unwrap().to_string();
+    let only = credential(&redeem(&w.d, "invite", &secret(&link)).await);
+    let mut that_one = Watched::join(&w, &only).await;
+
+    let item = json!({"kind": "terminal", "terminal": file});
+    let to = |to: Value| ("layout.move", json!({"project": project, "item": item, "to": to}));
+    let steps = [
+        ("terminal.rename", json!({"terminal": file, "title": "SECRET-title-of-mine"})),
+        to(json!({"kind": "beside", "pane": shell, "side": "right"})),
+        to(json!({"kind": "dock", "where": "bottom"})),
+        to(json!({"kind": "tab"})),
+        ("files.open", json!({"project": project, "path": "SECRET-name.md"})),
+    ];
+    for (method, params) in steps {
+        let done = w.owner.call(method, params).await;
+        assert!(done.get("result").is_some(), "{method}: {done}");
+    }
+    for guest in [&mut everything, &mut that_one] {
+        assert_eq!(guest.listen().await, 0, "{:?}", guest.ws.seen);
+        guest.may_not_watch(&file).await;
+    }
+    assert_eq!(everything.sees().await, before);
+    assert_eq!(that_one.sees().await.0, Vec::<Value>::new());
+    assert!(!that_one.sees().await.1.contains("\"terminal\""));
+
+    // After a restart it is stopped, and still the file's; run again too. Its end and its close say nothing either.
+    let mut seen = vec![everything, that_one];
+    w.d.stop();
+    w.d = Daemon::start(&w.folder.0);
+    w.owner = tcp(&w.d).await;
+    w.owner.hello(&w.d.token).await;
+    let (mut everything, mut that_one) = (Watched::join(&w, &all).await, Watched::join(&w, &only).await);
+    assert_eq!(everything.sees().await, before);
+    for method in ["terminal.restart", "terminal.close"] {
+        for guest in [&mut everything, &mut that_one] {
+            guest.may_not_watch(&file).await;
+            guest.listen().await;
+        }
+        let done = w.owner.call(method, json!({"terminal": file})).await;
+        assert!(done.get("result").is_some(), "{method}: {done}");
+        for guest in [&mut everything, &mut that_one] {
+            assert_eq!(guest.listen().await, 0, "{method}: {:?}", guest.ws.seen);
+        }
+    }
+
+    // The control: the same file shown by hand in the shell is there for whoever may watch the shell.
+    let shown = json!({"kind": "command", "argv": ["cat", "SECRET-name.md"]});
+    let shown = json!({"project": project, "launch": shown, "cols": 80, "rows": 24});
+    let shown = w.owner.call("terminal.open", shown).await["result"]["terminal"].clone();
+    seen.push(that_one);
+    for guest in seen.iter().chain([&everything]) {
+        assert!(!guest.holds("SECRET"), "{:?}", guest.ws.seen);
+        assert!(!guest.holds(&format!("\"terminal\":{file}")), "{:?}", guest.ws.seen);
+    }
+    let watched = json!({"terminal": shown, "cols": 80, "rows": 24});
+    assert!(everything.ws.call("terminal.attach", watched).await.get("result").is_some());
+    everything.listen().await;
+    assert!(everything.holds("SECRET-content"));
+}

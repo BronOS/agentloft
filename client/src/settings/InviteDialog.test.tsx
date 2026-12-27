@@ -82,9 +82,19 @@ describe('InviteDialog', () => {
     expect(calls.at(-1)).toEqual({ method: 'access.revokeInvite', params: { invite: 'i1' } })
   })
 
-  it('says that terminals in a panel or an overlay are never shared', () => {
+  it('says what is never shared', () => {
     open()
-    expect(screen.getByText(/Terminals in a panel or an overlay are never shared\./)).toBeTruthy()
+    expect(
+      screen.getByText(/Terminals in a panel or an overlay, and files opened in a terminal program, are never shared\./),
+    ).toBeTruthy()
+  })
+
+  it('does not offer a file opened in a terminal program', () => {
+    const some = [tab(1, 'zsh'), tab(2, 'notes.md', { kind: 'command', file: { path: 'notes.md' } })]
+    renderInApp(<InviteDialog project={project} tabs={some} open onClose={() => {}} />, { tabs: some })
+    fireEvent.click(screen.getByLabelText('Only these tabs'))
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.queryByText('notes.md')).toBeNull()
   })
 })
 

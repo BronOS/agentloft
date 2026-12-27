@@ -156,12 +156,15 @@ function terminalsOf(l: Layout, item: LayoutItem): number[] {
 }
 
 /**
- * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only. The online guests of the
- * project whose scope covers any of them; null when nobody is watching.
+ * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only, and there no file opened in a
+ * terminal program. The online guests of the project whose scope covers any of them; null when nobody is watching.
  */
 export function lostSight(m: Model, project: ProjectId, terminals: readonly number[]): string | null {
+  const files = new Set((m.tabs[project] ?? []).filter((t) => t.file).map((t) => t.terminal))
+  const seen = terminals.filter((t) => !files.has(t))
+  if (seen.length === 0) return null
   const names = (m.access?.guests ?? [])
-    .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => terminals.includes(t))))
+    .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => seen.includes(t))))
     .map((g) => g.name)
   if (names.length === 0) return null
   if (names.length === 1) return `${names[0]} no longer sees it.`

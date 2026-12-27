@@ -115,8 +115,13 @@ to bring back a file it has typed text for, whatever opens its kind now):
 | The person, `aloft` typed in an agentloft terminal | path and line. In front, with the keys, while that terminal has them; else as an agent's |
 | An agent in its project | path and line: by the rules, but never the system's app. In the background, tab marked new |
 | A plugin with the right `files.open` | path and line, one file for one click; with the two limits below |
-| An isolated agent, a guest or their agents | no; a guest sees that a file is open, never its name or content |
+| An isolated agent, a guest or their agents | no; what a guest sees is below |
 
+- **What a guest sees.** Of a file in a pane, to a guest of every tab: that one is open, never its name or content. Of a file
+  opened in a terminal program: nothing, whatever the guest was invited to (the owner's decision, 2026-12-27). Its terminal
+  is left out as a panel's is, for its whole life: no tab, no place in the layout, no event, and it cannot be watched. The
+  Share dialog does not offer it; an invitation that names it is taken and shows nothing. A plugin acting for a guest is
+  not told of it. A shell in which the person starts the same program by hand is a shell, and is seen as one.
 - **A plugin gains nothing by it.** Its call never lands in a view of its own, unless its file right covers that path
   anyway: else a click in its page would hand it `.env`. And it never starts the person's command or the system's app,
   unless it may open terminals: else it could write a file and have it run. The next opener below is taken.

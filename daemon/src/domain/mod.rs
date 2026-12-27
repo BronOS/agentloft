@@ -156,8 +156,13 @@ fn an_unreadable_opener_grants_nothing() {
     for bad in ["", "not json", r#"{"kind":"agent"}"#, r#"{"kind":"owner"}"#, r#"{"kind":"someone"}"#] {
         let opener = opener_from(1, bad);
         assert_ne!(opener, Identity::LocalShell, "{bad}");
-        let target =
-            Resolved::Terminal { id: TerminalId(1), project: ProjectId("p".into()), opener, place: Place::Overlay };
+        let target = Resolved::Terminal {
+            id: TerminalId(1),
+            project: ProjectId("p".into()),
+            opener,
+            place: Place::Overlay,
+            file: false,
+        };
         for terminal in [0, 2, u32::MAX] {
             let agent = Grant::agent(TerminalId(terminal), ProjectId("p".into()), false, &Identity::LocalShell);
             assert!(!allows(&agent, Capability::FrameEdit, &target), "{bad}");
@@ -899,6 +904,7 @@ impl Model for SqlDomains {
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
                     place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
+                    file: t.file.is_some(),
                 })
             }
             Target::Layout { project, items } => {
