@@ -5,6 +5,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Client } from '@agentloft/sdk/client.ts'
+import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { signIn } from '../pages.ts'
@@ -271,6 +272,30 @@ test('▾ picks another agent', async ({ page }) => {
   await expect.poll(() => standInLog(daemon, second, 'paste.log').some((l) => String(l.paste ?? '').includes('Is this right?'))).toBe(true)
 })
 
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`the bar, the list and the fields are accessible, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme })
+    await at(page)
+    await note(page, 'return true', 'And log it')
+    const check = async (what: string) => {
+      const found = await new AxeBuilder({ page }).include('dialog.ovl').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((x) => x.target.join(' ')).join(', ')}`), what).toEqual([])
+    }
+    await select(page, 'return false')
+    await expect(addNote(page)).toBeVisible()
+    await check('selected')
+    await addNote(page).click()
+    await expect(box(page)).toBeVisible()
+    await shot(page, `writing-${colorScheme}`)
+    await check('writing')
+    await page.keyboard.press('Escape')
+    await expect(shown(page).locator('.cm-content')).toBeFocused()
+    await over(page).getByRole('button', { name: 'Choose where to send' }).click()
+    await page.waitForTimeout(1200)
+    await check('the picker')
+  })
+}
+
 test('what is typed and cannot be saved holds the notes back, and the notice says so', async ({ page }) => {
   test.setTimeout(60_000)
   const p = await at(page)
@@ -302,9 +327,12 @@ test('narrow: the notes go under the text, and what else there is goes into a me
   await at(page)
   await page.setViewportSize({ width: 620, height: 800 })
   await note(page, 'return true', 'And log it')
-  const at1 = (await shown(page).locator('.cm-scroller').boundingBox())!
-  const at2 = (await notes(page).boundingBox())!
-  expect(at2.y).toBeGreaterThanOrEqual(at1.y + at1.height - 1)
+  await expect(async () => {
+    const above = (await shown(page).locator('.cm-scroller').boundingBox())!
+    const under = (await notes(page).boundingBox())!
+    expect(under.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
+    expect((await notes(page).locator('.card').boundingBox())!.width).toBeGreaterThan(under.width * 0.9)
+  }).toPass()
   await shot(page, 'narrow')
   await over(page).getByRole('button', { name: 'More for retry.ts' }).click()
   await over(page).getByRole('menuitem', { name: 'Move to a tab' }).click()

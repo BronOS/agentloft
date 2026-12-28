@@ -32,7 +32,8 @@ const look = EditorView.theme({
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: tint('status-needs-you', 25), outline: `2px solid ${v('focus')}` },
   '.cm-searchMatch, .cm-searchMatch *': { color: `${v('term-fg')} !important` },
   // A noted passage: a tint, a line under it, and its number beside the line.
-  '.al-note': { backgroundColor: tint('accent', 24), borderBottom: `2px solid ${v('accent')}` },
+  // No tint: it would take the code's colours below 4.5:1, most of all on the line of the caret, which has its own.
+  '.al-note': { borderBottom: `2px solid ${v('accent')}` },
   '.al-note.al-writing': { borderBottomStyle: 'dashed' },
   '.al-note.al-flash': { outline: `2px solid ${v('focus')}`, outlineOffset: '1px' },
   '.al-notes': { minWidth: '24px' },
