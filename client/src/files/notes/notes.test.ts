@@ -99,6 +99,34 @@ describe('what is kept', () => {
     expect(store.get({ project: 'p1', path: 'b' })).toEqual({ notes: [], whole: '' })
   })
 
+  it('what 0.4.0 kept is still there, and is kept the same, byte for byte', () => {
+    // As 0.4.0 wrote it: a note on a later line written first, whose text is gone since, one that moved, and a comment.
+    const key = 'agentloft.notes.p1:src/a.ts'
+    const kept = String.raw`{"notes":[{"id":41,"text":"one\ntwo","on":{"line":3,"column":0,"endLine":3,"endColumn":6,"quote":"line 2"},"gone":false},{"id":7,"text":"Почему \"так\"?","on":{"line":9,"column":0,"endLine":10,"endColumn":2,"quote":"а «b»\n\tc"},"gone":true}],"whole":" All of it "}`
+    const s = storage()
+    s.m.set(key, kept)
+    const d = new Desk(new NotesStore(s), AT)
+    expect(d.notes()).toEqual({ notes: [note(41, 3, 'one\ntwo', { on: on(3, 'line 2') }), note(7, 9, 'Почему "так"?', { on: on(9, 'а «b»\n\tc', { endLine: 10, endColumn: 2 }), gone: true })], whole: ' All of it ' })
+    d.setWhole(d.notes().whole)
+    expect([...s.m]).toEqual([[key, kept]])
+
+    // The same acts leave the same here.
+    s.m.clear()
+    const ids = vi.spyOn(crypto, 'getRandomValues').mockImplementationOnce((x) => ((x as Uint32Array)[0] = 6, x)).mockImplementationOnce((x) => ((x as Uint32Array)[0] = 40, x))
+    const now = new Desk(new NotesStore(s), AT)
+    const page = now.open({ show: () => {}, reveal: () => {} })
+    page.takes(true)
+    for (const [at, text] of [[on(9, 'а «b»\n\tc', { endLine: 10, endColumn: 2 }), 'Почему "так"?'], [on(2), 'one\ntwo']] as const) {
+      page.selected(at, null)
+      now.write()
+      now.add(text)
+    }
+    page.moved([{ id: 7, gone: true }, { id: 41, ...on(3, 'line 2') }])
+    now.setWhole(' All of it ')
+    ids.mockRestore()
+    expect([...s.m]).toEqual([[key, kept]])
+  })
+
   it('two windows change what is there now, not what each saw last; a rename that both make moves them once', () => {
     const s = storage()
     const [a, b] = [new NotesStore(s), new NotesStore(s)]
