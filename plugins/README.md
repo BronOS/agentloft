@@ -6,7 +6,7 @@ them: they are QA's, and they test the runtime from the outside.
 
 | Folder | Scope | What it is for |
 |---|---|---|
-| `test.runtime/` | project | Every runtime path: the views in each host (`panel`, and `file`, the same page as an overlay of the core type `file`), an opener (`probe`: `.probe` files and `Probefile`, in the view `opened`), actions in every place, settings with grants, storage, secrets, files through the daemon, processes, services, holds, the stop hook. |
+| `test.runtime/` | project | Every runtime path: the views in each host (`panel`, and `file`, the same page as an overlay of the core type `file`), an opener (`probe`: `.probe` files and `Probefile`, in the view `opened`), a made-up mail that takes the person's notes (`item`), actions in every place, settings with grants, storage, secrets, files through the daemon, processes, services, holds, the stop hook. |
 | `test.provider/` | app | Provides the `test-echo` service, so a project plugin calls across scopes: `echo`, `whoami`, and with a click handed on (ADR 0063) `front` (its page to the front) and `signIn` (at `provider.test`; `provider-probe seen signIn` tells how it ended). Guest-aware, so ADR 0015's closure can show `test.runtime` to a guest. `daemon/tests/plugins_keep_running.rs` runs a copy with `keepRunning` (ADR 0064). |
 | `test.hidden/` | project | A copy of `test.runtime` that does not declare itself guest-aware: a guest must never see any of it. Its command is `probe-hidden`; it uses no service, so it does not join test.provider's group for guests (goal 19 makes a copy that does). |
 
@@ -49,6 +49,7 @@ error), any other code is the daemon's `AgentloftError`.
 | `setting [key]` | `ctx.settings` (for `token`, only whether it is set) |
 | `service [method] [json] [to=<plugin>] [hand=true]`, `service-available` | `test-echo` through `ctx.services`; `to` names the provider, `hand` hands the click on (a command has none) |
 | `open-view <host> [key] [title=..] [params={..}] [focus=..] [overlay={..}]` | `ctx.views.open`; answers the placement |
+| `item <key> <json>` | what the made-up mail of that key says and how it is given: `text`, `waitMs`, `fail`. Open it with `open-view overlay <key> view=item params={"key":"<key>"}` |
 | `close-view <key>`, `set-view <key> [title=..] [badge=..]` | the handle of a view opened by `open-view` |
 | `list-views` | the placements the daemon holds for this backend (`ctx.views.list()`): found again after a restart |
 | `post <json> [instance=<id>]` | a message to the connected pages (`{"t":"open-now","url":..}` and `{"t":"copy-now"}` make the page try an effect without a click) |
@@ -70,6 +71,12 @@ reconnects, the last key, the theme) and has buttons a test clicks: Count (a cou
 backend, Open link and Copy text (gestures), Provider to the front and Provider that does nothing with it (the click
 handed on to `test.provider`), Load a 5 MiB blob, Upload a blob, Probe the sandbox (each line says `open` or `blocked`), Leave this page (a second load of the
 frame), Unsaved changes, and Open in-page dialog (Esc closes it first). A nested sandboxed `srcdoc` frame shows a `data:` image.
+
+## The made-up mail
+
+`test.runtime`'s view `item` has `notes` in the manifest: the person's notes on its text, through `takeTextNotes`. Its
+buttons draw it again, report words that are not in it (as a page that lies would), and ask to send, which such a view may
+not. `probe seen itemText` lists each time its text was asked for; `sendText` and `sendOutcome` must stay empty.
 
 ## The page for a file
 

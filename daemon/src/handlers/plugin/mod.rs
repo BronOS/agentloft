@@ -171,7 +171,7 @@ mod tests {
         use serde_json::json;
         Some(match name {
             "agents.check" => json!({}),
-            "agents.sendText" => json!({"placement": 1}),
+            "agents.sendText" | "agents.itemText" => json!({"placement": 1}),
             "agents.send" => json!({"terminal": 1, "text": "x"}),
             "agents.cancel" => json!({"send": "s1"}),
             "agents.clear" | "agents.queue" => json!({"terminal": 1}),

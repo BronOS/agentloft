@@ -376,6 +376,30 @@ test("on_send_text_answers_text_or_text_and_a_line", async () => {
   }
 });
 
+test("on_item_text_gets_the_item_s_key", async () => {
+  const h = ctxHost();
+  const seen: string[] = [];
+  const item = h.ctx.views.onItemText("mail", (r) => (seen.push(r.key), "the \ud83d mail"));
+  // The placement need not be known here: a backend that started again hears of it first by this.
+  const ask = () => h.reply(h.call("itemText", { placement: 12, view: "mail", key: "thread-7" }));
+  assertEquals([(await ask()).result, seen], [{ text: "the \ufffd mail" }, ["thread-7"]]);
+  item.dispose();
+  assertEquals(((await ask()).error as { reason: string }).reason, "noHandler");
+});
+
+test("on_item_text_answers_a_string_of_a_length_the_daemon_reads", async () => {
+  const h = ctxHost();
+  const answers: unknown[] = ["\u{1f4e7}".repeat(100_000), { text: "x" }, null, 7];
+  let i = 0;
+  h.ctx.views.onItemText("mail", () => answers[i++] as string);
+  const ask = () => h.reply(h.call("itemText", { placement: 12, view: "mail", key: "k" }));
+  const { text } = (await ask()).result as { text: string };
+  assertEquals([text.length, text.isWellFormed()], [64 * 1024, true]);
+  for (const _ of answers.slice(1)) {
+    assertEquals(((await ask()).error as { code: string }).code, "badParams");
+  }
+});
+
 test("a_backend_s_send_types_no_line", async () => {
   const h = ctxHost();
   let code = "";

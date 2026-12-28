@@ -982,6 +982,10 @@
             "type": "string"
           }
         },
+        "notes": {
+          "description": "The person may write notes for an agent on what it shows, and send it with them (ADR 0065): core keeps the notes,\ndraws them and sends. Only with the hosts `tab` and `overlay`; `title` is then also the word for what it shows\n(\"Mail\"), and each is opened with a `key`, its item's own.",
+          "type": "boolean"
+        },
         "overlayType": {
           "description": "The overlay type this view shows, when it opens as a typed overlay.",
           "type": [

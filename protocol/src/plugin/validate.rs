@@ -310,6 +310,12 @@ impl Manifest {
             if v.overlay_type.is_some() && !hosts.contains(&ViewHost::Overlay) {
                 return err(at, "overlayType without the overlay host");
             }
+            if v.notes {
+                if hosts.iter().any(|h| !matches!(h, ViewHost::Tab | ViewHost::Overlay)) {
+                    return err(at, "notes: only with the hosts tab and overlay");
+                }
+                used.note("contributes.views[].notes");
+            }
             for k in &v.keys {
                 if !chord(k) {
                     return err(&at, format!("{k} is not a chord as Ctrl+Shift+KeyD"));

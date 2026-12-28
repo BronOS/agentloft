@@ -1,7 +1,7 @@
 {
   "version": "1.0.0-dev",
   "editor": {
-    "first": 467441,
+    "first": 467417,
     "languages": {
       "css": 55697,
       "dockerfile": 4342,
@@ -21,9 +21,9 @@
   },
   "files": {
     "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
-    "api.json": "4f3078760c22bbe5c425aeadde6ae4cb48e4d981ac9bc6692ca80f614d01c5c7",
+    "api.json": "8f4bdf9f652a02ccb786ffca076d1c7016d6cca55f648022b11fa5f7cfbfa4a1",
     "editor.d.ts": "a60241d95b7cf9f88607a6fe32c0fb74ab90d834ab6d2525e1db564a7e0d1c45",
-    "editor.js": "a00165b130066382da1686f83896ddcef40195f6d06a703f5f39a502f5e19cb0",
+    "editor.js": "f1ff55fe7dd1596cbd68a4f753917145b186ba17c6ecb640c8fd0c9a7e58d158",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
     "editor/chunk-5AMDVQAS.js": "14256562c316914329f67002c69e59f11d273c5374cc5a69e6b89f59ae61ada3",
     "editor/chunk-6YDYFZBX.js": "c49f17d2bb665bb92ab76b089c425ce89ca62c102a2e431f177a67c3e10ee5ef",
@@ -58,10 +58,10 @@
     "editor/types/view.d.ts": "18d28a481715f94f6f0fc544f659c8befd3badce8704c91c977dd6745876a40f",
     "editor/yaml-5OBVB6C3.js": "9f1e24f94f0d14664e1b68cd23add2dc02d9f7491a24b0e4d016af72cfb0ab80",
     "frame-links.js": "e574240f2958bd373686a7909662b39b276d340eeda218814292b97a71bf902b",
-    "manifest.schema.json": "fc2220bb397e5587eaec368fdd6bfa6615834c57323fbd352d54ac1ceb04f246",
-    "plugin.d.ts": "776152fb9fd1881f0e2e044b013c8542ce13bc2f7255161e6e4cd93b3756f365",
-    "since.json": "84087c4fc3934a4a46cfba8b52153a91e1ba4bc1dad661a14febe400e8e91d8d",
-    "view.d.ts": "3984147064b6d081249d6b650f44680b33fc1b5b9a1fd3f9976f2bbe32ee7dd9",
-    "view.js": "251e20d5d7ed2b002e4c356c4f690c385d66cd4fe7d14e0470efc2f6b48c5d2c"
+    "manifest.schema.json": "de3e39e79aa553b84ecfc125c3367950c2d28eded316b26b6b33fa65db39dc2f",
+    "plugin.d.ts": "ea577801dc8ed341c90d03e2878c22bf68ae4abf545687bba9443fa6a0e4eb95",
+    "since.json": "5b29e50fc8939c4efaa8e802a4d1f23dbd97ba8ae56f061794131c97d2d74cc2",
+    "view.d.ts": "0eb6b9ff7bdcb134e31710e5b37bde5598906d12f895bf0c2d6afa8fdc7f74ad",
+    "view.js": "f949780d0c08218e54f46e6c7fd0117c851682be488791e180911aafc1cc3be6"
   }
 }

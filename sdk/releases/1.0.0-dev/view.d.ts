@@ -161,34 +161,49 @@ export interface FileNote extends FilePassage {
     /** What the person knows it by, from 1: show it beside its line. 0: they are writing it now. */
     readonly number: number;
 }
+/** A passage of the text a page shows, when that is not a file. */
+export interface TextPassage {
+    /** How many characters of the page's text are before it, by the page's own count: notes are put in order by it. */
+    readonly start: number;
+    readonly end: number;
+    /** Its text, each line end as `\n`; of a longer one the first 4,000 characters. */
+    readonly quote: string;
+}
+/** A note of the person's on such a text, for the page to mark. The page never has what they wrote in it. */
+export interface TextNote extends TextPassage {
+    /** The same for as long as the note exists. */
+    readonly id: number;
+    /** What the person knows it by, from 1: show it beside its text. 0: they are writing it now. */
+    readonly number: number;
+}
 /** Where something is in the page's own viewport, in CSS pixels. It may reach out of sight. */
 export interface PageBox {
     readonly left: number;
     readonly top: number;
     readonly bottom: number;
 }
-/** What a page does for the person's notes on its file ({@link OpenFile.takeNotes}). */
-export interface NoteTaker {
+/** What a page does for the person's notes on its file ({@link OpenFile.takeNotes}) or its item ({@link View.takeNotes}). */
+export interface NoteTaker<N = FileNote> {
     /**
      * All the notes there are now, in place of those given before; `null`: the person writes none here, so mark nothing and
-     * tell nothing. A note you have already stays where you moved it. Look for the text of a new one at its line, then
-     * nearest to it: the file may have changed since.
+     * tell nothing. A note you have already stays where you moved it. Look for the text of a new one at its place, then
+     * nearest to it: what you show may have changed since.
      */
-    show(notes: readonly FileNote[] | null): void;
+    show(notes: readonly N[] | null): void;
     /** The person wants to see this note's text: scroll to it. */
     reveal(id: number): void;
 }
 /** What a page that takes notes tells the window. */
-export interface NoteReports extends Registration {
+export interface NoteReports<P = FilePassage> extends Registration {
     /**
      * What the person has selected, and where it is; `null` when nothing is. While they write a note (`number` 0) it is that
      * note's passage. Tell it again when it moves, by a scroll too: core's own button and field stand beside it.
      */
-    selected(passage: FilePassage | null, at?: PageBox): void;
+    selected(passage: P | null, at?: PageBox): void;
     /** Where the notes are now that the text changed, or that a note's text is gone. The last call within 100 ms counts. */
     moved(notes: readonly (({
         readonly id: number;
-    } & FilePassage) | {
+    } & P) | {
         readonly id: number;
         readonly gone: true;
     })[]): void;
@@ -259,6 +274,14 @@ export interface View {
     readonly backend: BackendState;
     /** The file this view was opened for: `undefined` unless the host is `file`. Read it after `await view.ready`. */
     readonly file: OpenFile | undefined;
+    /**
+     * The page takes the person's notes on the item it shows: for a view whose manifest says `notes`, in a tab or an
+     * overlay. They write them in core's own fields and send them to an agent, with the item's text from your backend
+     * (`ctx.views.onItemText`). The page tells what is selected and marks the notes; what they say, and sending them, stays
+     * with core. Everywhere else, and in a guest's window, `show` is given `null`. A page of plain HTML has
+     * {@link takeTextNotes}, which does all of this.
+     */
+    takeNotes(page: NoteTaker<TextNote>): NoteReports<TextPassage>;
     /**
      * What this window calls `ctx.files.reveal` ("Reveal in Finder", "Show in file manager"), for your button or menu;
      * `undefined` where it cannot be done: in a web browser, and on another computer than the daemon's. Offer a download
@@ -365,3 +388,10 @@ export interface BlobPutOptions {
 }
 
 export declare const view: View;
+/**
+ * Takes the person's notes on the text under `root`, in a page of plain HTML ({@link View.takeNotes}): it tells what is
+ * selected there, marks the notes and puts a number beside each. Leave 36 px free at the text's left for the numbers. The
+ * page may change what is under `root` at any time; `root` itself stays. A note in a closed `<details>` opens it when the
+ * person asks for it.
+ */
+export declare function takeTextNotes(root: Element): Registration;

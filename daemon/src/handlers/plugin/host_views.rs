@@ -6,7 +6,7 @@
 use agentloft_protocol::{
     AgentId, CallFrom, Effect, Empty, ErrorCode, Focus, FromPrincipal, HostViewsClose, HostViewsList,
     HostViewsListResult, HostViewsOpen, HostViewsPost, HostViewsRaise, HostViewsReveal, HostViewsSet, HostViewsWatch,
-    ListSignal, ProjectId, ProtocolRight, RevealTarget, SendTarget, SendTo, SubResult, Target, TerminalId,
+    ListSignal, PluginId, ProjectId, ProtocolRight, RevealTarget, SendTarget, SendTo, SubResult, Target, TerminalId,
     ViewInstanceInfo, WireError, reason,
 };
 
@@ -28,7 +28,7 @@ pub fn register(r: &mut Router<State>) {
         if let Some(to) = &p.send_to {
             let project = p.project.as_ref().or(key.project.as_ref());
             let project = project.ok_or_else(|| HandlerError(bad("an app plugin names the project")))?;
-            send_to_ok(s, &key, project, to).map_err(HandlerError)?;
+            send_to_ok(s, &key, project, takes_notes(s, &key.plugin, &p.view), to).map_err(HandlerError)?;
         }
         let (focus, asked) = (p.focus, p.client);
         let opened = s.plugins.views.open(&key, p).map_err(HandlerError)?;
@@ -75,7 +75,9 @@ pub fn register(r: &mut Router<State>) {
                 }
                 _ => return Err(HandlerError(WireError::new(ErrorCode::Refused, "no such placement"))),
             };
-            send_to_ok(s, &key, &project, to).map_err(HandlerError)?;
+            let view = s.plugins.views.infos().into_iter().find(|i| i.placement == p.placement).map(|i| i.view);
+            let notes = view.is_some_and(|view| takes_notes(s, &key.plugin, &view));
+            send_to_ok(s, &key, &project, notes, to).map_err(HandlerError)?;
         }
         s.plugins.views.set(p).map(|()| Empty {}).map_err(HandlerError)
     });
@@ -147,8 +149,14 @@ fn bad(why: impl Into<String>) -> WireError {
 /// The longest line a view declares for its send button, in characters.
 const MAX_DECLARED: usize = 100;
 
+/// Whether the plugin's manifest says `notes` of this view (ADR 0065).
+pub(crate) fn takes_notes(s: &State, plugin: &PluginId, view: &str) -> bool {
+    let record = s.plugins.registry.record(plugin);
+    record.is_some_and(|r| r.manifest.contributes.views.iter().any(|d| d.id == view && d.notes))
+}
+
 /// [`check_send_to`] over the daemon's state: the backend's plugin, the tabs, the adapters on in `project`.
-fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, to: &SendTo) -> Result<(), WireError> {
+fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, notes: bool, to: &SendTo) -> Result<(), WireError> {
     let may_send =
         s.plugins.registry.record(&key.plugin).is_some_and(|r| r.rights.protocol.contains(&ProtocolRight::AgentsSend));
     let agent_tab = |t: TerminalId| s.tab(t).filter(|t| t.agent.is_some()).map(|t| t.project);
@@ -161,22 +169,27 @@ fn send_to_ok(s: &State, key: &HostKey, project: &ProjectId, to: &SendTo) -> Res
             crate::agents::detect::choice(detected.as_ref(), Some(model), None).is_ok()
         })
     };
-    check_send_to(to, may_send, project, agent_tab, offered, listed)
+    check_send_to(to, notes, may_send, project, agent_tab, offered, listed)
 }
 
 /// A view's send default names only what its plugin may send to: the plugin holds `agents.send`, and the default is an
 /// agent tab in the view's project, or a new tab of an agent an adapter on there offers, with a model its adapter lists
 /// (so a press never fails on it). Checked when it is set, never again: a tab that closes later stays named, and the
-/// window offers the picker instead.
+/// window offers the picker instead. With `notes` core sends what the view shows, by the person's press and with its own
+/// line (ADR 0065): a new tab needs no right then, and a line is never the view's.
 pub(crate) fn check_send_to(
     to: &SendTo,
+    notes: bool,
     may_send: bool,
     project: &ProjectId,
     agent_tab: impl Fn(TerminalId) -> Option<ProjectId>,
     offered: impl Fn(&str) -> bool,
     listed: impl Fn(&str, &str) -> bool,
 ) -> Result<(), WireError> {
-    if !may_send {
+    if notes && to.typed.is_some() {
+        return Err(bad("a view with notes declares no line: agentloft types its own"));
+    }
+    if !may_send && !(notes && matches!(to.target, SendTarget::NewTab { .. })) {
         return Err(bad("a send default needs the agents.send right"));
     }
     // The line a direct press types, on the rules every agent's send holds to (the adapter's own run at the send).

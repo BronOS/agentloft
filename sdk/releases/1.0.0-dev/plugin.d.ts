@@ -553,7 +553,10 @@ export interface ViewOpenOptions extends ProjectOptions {
     readonly view: string;
     /** One of the hosts the manifest lists for it; never `file`, whose views core opens with the file. */
     readonly host: ViewHost;
-    /** The same key in the same project answers the open view instead of a second one. */
+    /**
+     * The same key in the same project answers the open view instead of a second one. A view with `notes` needs one, of at
+     * most 200 characters: its item's own, the same wherever the item is open, for the notes are kept by it.
+     */
     readonly key?: string;
     /** Given to the person's windows, never to a guest's. */
     readonly params?: Json;
@@ -565,7 +568,10 @@ export interface ViewOpenOptions extends ProjectOptions {
     readonly overlay?: ViewOverlay;
     /** An overlay's size, in percent of the window. */
     readonly size?: number;
-    /** Where the view's notes go by default: its header's send button sends there. Needs `agents.send`. */
+    /**
+     * Where the view's notes go by default: its header's send button sends there. Needs `agents.send`; a view with `notes`
+     * needs no right for a `newTab`, and takes no `typed`.
+     */
     readonly sendTo?: SendTo;
 }
 /**
@@ -598,6 +604,13 @@ export interface SendTextAnswer {
      * otherwise); the agent's adapter may refuse more starts, which the send's outcome says.
      */
     readonly typed?: string;
+}
+/** A request for the text of the item a view with `notes` shows. */
+export interface ItemTextRequest {
+    /** The item's key, as the view was opened with it. */
+    readonly key: string;
+    readonly placement: PlacementId;
+    readonly from: From;
 }
 /**
  * What became of a sent text.
@@ -647,6 +660,12 @@ export interface Views {
      * after it.
      */
     onSendText(view: string, handler: (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>): Registration;
+    /**
+     * The text of the item a view with `notes` in its manifest shows, as the person sends it to an agent: asked for each
+     * time, for 10 s at most. It goes as other people's words, between two marks, with the person's notes after it; of
+     * more than 40 KiB of UTF-8 only the beginning goes. The plugin hears neither the notes nor what became of the send.
+     */
+    onItemText(view: string, handler: (request: ItemTextRequest) => string | Promise<string>): Registration;
     /** What became of a text this view's "Send to agent" sent. */
     onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration;
 }

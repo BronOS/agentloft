@@ -91,6 +91,13 @@ function opts(args: string[]): Record<string, unknown> {
   return o
 }
 
+const MAIL = [
+  'Hello,',
+  'The deploy of the shop is off until Monday. Can you look at the retry of the payments before that?',
+  'Напишите, пожалуйста, когда посмотрите.',
+  'Anna',
+].join('\n\n')
+
 export default definePlugin({
   activate(ctx: Ctx) {
     dataFolder = ctx.plugin.dataDir
@@ -123,6 +130,20 @@ export default definePlugin({
         saw('views.watch', null, list.map((i) => ({ instance: i.instance, shown: i.shown, from: i.from })))
       })
       .catch((e) => saw('views.watch', null, fail(e)))
+    // A made-up mail, for the person's notes on a page: what `item` set for its key, else the one below.
+    const items = new Map<string, { text?: string; waitMs?: number; fail?: boolean }>()
+    const itemText = (key: string) => items.get(key)?.text ?? `${MAIL}\n\nThis is ${key}.`
+    ctx.views.onMessage('item', (message: Json) => json({ text: itemText(String((message as { key?: Json } | null)?.key)) }))
+    ctx.views.onItemText('item', async ({ key, placement, from }) => {
+      saw('itemText', from, { key, placement })
+      const { waitMs = 0, fail = false } = items.get(key) ?? {}
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+      if (fail) throw new AgentloftError('failed', 'this mail cannot be read')
+      return itemText(key)
+    })
+    // Never asked for: a view with notes has no send of its own.
+    ctx.views.onSendText('item', () => (saw('sendText', null, {}), 'not this'))
+    ctx.views.onSendOutcome('item', (o) => saw('sendOutcome', null, o))
     // A file's page: it says what it was given, and hears it back.
     ctx.views.onMessage('opened', (message: Json, instance: ViewInstance) => {
       saw('view.message', instance.from, message)
@@ -443,6 +464,11 @@ export default definePlugin({
         } catch (e) {
           return fail(e)
         }
+      },
+      // item <key> {"text"?, "waitMs"?, "fail"?}: what the made-up mail of that key is, and how it is given.
+      async item(a) {
+        items.set(a[0], JSON.parse(a[1] ?? '{}'))
+        return { ok: true }
       },
       async 'close-view'(a) {
         const h = handles.get(a[0])

@@ -1120,6 +1120,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         keys,
         send_to: _,
         file: _,
+        notes: _,
     } = view;
     ViewInfo {
         placement: *placement,
@@ -1140,6 +1141,7 @@ fn guest_view(view: &ViewInfo) -> ViewInfo {
         keys: keys.clone(),
         send_to: None,
         file: None,
+        notes: None,
     }
 }
 

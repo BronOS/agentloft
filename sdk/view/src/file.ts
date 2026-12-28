@@ -6,17 +6,13 @@
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import { Listeners } from './listeners.ts'
-import type { FileNote, FilePassage, NoteReports, NoteTaker, OpenFile, PageBox, RequestOptions } from './types.ts'
+import { MAX_QUOTE, notesSide, type NotesOut } from './taker.ts'
+import type { FileNote, FilePassage, OpenFile, RequestOptions } from './types.ts'
 
 /** How long after an edit the page hands its text over: with every edit after the first in that time. */
 export const HAND_OVER = 100
 /** The longest text the window takes, in characters: the most of a file that is shown. It saves 5 MiB. */
 export const MAX_TEXT = 16 * 1024 * 1024
-
-/** The longest quote of a passage, in characters. */
-export const MAX_QUOTE = 4000
-
-type Moved = Parameters<NoteReports['moved']>[0]
 
 /** What the page sends about its file, reads apart. */
 export type FileOut =
@@ -26,11 +22,7 @@ export type FileOut =
   | { t: 'save'; asked: boolean }
   /** Everything typed until now is handed over: the answer to `flush`. */
   | { t: 'flushed'; id: number }
-  /** Whether the page takes notes. */
-  | { t: 'takesNotes'; on: boolean }
-  | { t: 'selected'; passage: FilePassage | null; at?: PageBox }
-  | { t: 'moved'; notes: Moved }
-  | { t: 'pressed'; id: number }
+  | NotesOut<FilePassage>
 
 export interface FileSide {
   readonly file: OpenFile
@@ -75,22 +67,7 @@ export function fileSide(d: FileDeps): FileSide {
   const lines = new Listeners<[number]>()
   const changes = new Listeners<[string]>()
   const bytes = new Listeners<[]>()
-  let taker: NoteTaker | undefined
-  let notes: readonly FileNote[] | null = null
-  let moved: Moved | undefined
-  let movedTimer: ReturnType<typeof setTimeout> | undefined
-
-  const tellMoved = () => {
-    clearTimeout(movedTimer)
-    movedTimer = undefined
-    if (moved === undefined) return
-    d.send({ t: 'moved', notes: moved })
-    moved = undefined
-  }
-  const cut = (p: FilePassage): FilePassage => {
-    const { line, column, endLine, endColumn, quote } = p
-    return { line, column, endLine, endColumn, quote: quote.slice(0, MAX_QUOTE) }
-  }
+  const notes = notesSide<FilePassage, FileNote>(d.send, ({ line, column, endLine, endColumn, quote }) => ({ line, column, endLine, endColumn, quote: quote.slice(0, MAX_QUOTE) }))
 
   const handOver = () => {
     clearTimeout(timer)
@@ -140,35 +117,7 @@ export function fileSide(d: FileDeps): FileSide {
       typed = text
       timer ??= setTimeout(handOver, HAND_OVER)
     },
-    takeNotes(page) {
-      taker = page
-      d.send({ t: 'takesNotes', on: true })
-      page.show(notes)
-      // One that is replaced, or done, has nothing more to tell.
-      const mine = () => taker === page && notes !== null
-      const dispose = () => {
-        if (taker !== page) return
-        tellMoved()
-        taker = undefined
-        d.send({ t: 'takesNotes', on: false })
-      }
-      return {
-        selected(passage, at) {
-          if (!mine()) return
-          d.send({ t: 'selected', passage: passage && cut(passage), ...(passage && at ? { at: { left: at.left, top: at.top, bottom: at.bottom } } : {}) })
-        },
-        moved(list) {
-          if (!mine()) return
-          moved = list.map((n) => ('gone' in n ? { id: n.id, gone: true } : { id: n.id, ...cut(n) }))
-          movedTimer ??= setTimeout(tellMoved, HAND_OVER)
-        },
-        pressed(id) {
-          if (mine()) d.send({ t: 'pressed', id })
-        },
-        dispose,
-        [Symbol.dispose]: dispose,
-      }
-    },
+    takeNotes: notes.take,
   }
 
   return {
@@ -194,21 +143,16 @@ export function fileSide(d: FileDeps): FileSide {
       changes.emit(text)
     },
     bytesChanged: () => bytes.emit(),
-    notes(list) {
-      // Of an older list: what it says of the notes is told before the new one is shown.
-      tellMoved()
-      notes = list
-      taker?.show(list)
-    },
-    reveal: (id) => taker?.reveal(id),
+    notes: notes.notes,
+    reveal: notes.reveal,
     flush(id) {
       handOver()
-      tellMoved()
+      notes.tell()
       d.send({ t: 'flushed', id })
     },
     leave() {
       handOver()
-      tellMoved()
+      notes.tell()
       if (unsaved) saveNow(false)
     },
     save() {

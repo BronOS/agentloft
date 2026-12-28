@@ -2585,6 +2585,32 @@
       "type": "number & { readonly __brand: \"InstanceId\" }",
       "open": false
     },
+    "ItemTextRequest": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "From"
+        },
+        "key": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        }
+      }
+    },
     "Json": {
       "kind": "type",
       "typeParams": "",
@@ -6358,6 +6384,30 @@
             }
           ]
         },
+        "onItemText": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (request: ItemTextRequest) => string | Promise<string>",
+                  "type": "(request: ItemTextRequest) => string | Promise<string>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
         "onMessage": {
           "kind": "method",
           "optional": false,
@@ -6917,7 +6967,7 @@
     },
     "NoteReports": {
       "kind": "interface",
-      "typeParams": "",
+      "typeParams": "<P = FilePassage>",
       "extends": [
         "Registration"
       ],
@@ -6931,8 +6981,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "notes: readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
-                  "type": "readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
+                  "text": "notes: readonly (({ readonly id: number } & P) | { readonly id: number; readonly gone: true })[]",
+                  "type": "readonly (({ readonly id: number } & P) | { readonly id: number; readonly gone: true })[]",
                   "optional": false,
                   "rest": false
                 }
@@ -6967,8 +7017,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "passage: FilePassage | null",
-                  "type": "FilePassage | null",
+                  "text": "passage: P | null",
+                  "type": "P | null",
                   "optional": false,
                   "rest": false
                 },
@@ -6987,7 +7037,7 @@
     },
     "NoteTaker": {
       "kind": "interface",
-      "typeParams": "",
+      "typeParams": "<N = FileNote>",
       "extends": [],
       "input": false,
       "members": {
@@ -7017,8 +7067,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "notes: readonly FileNote[] | null",
-                  "type": "readonly FileNote[] | null",
+                  "text": "notes: readonly N[] | null",
+                  "type": "readonly N[] | null",
                   "optional": false,
                   "rest": false
                 }
@@ -7312,6 +7362,54 @@
           "optional": true,
           "readonly": true,
           "type": "string"
+        }
+      }
+    },
+    "TextNote": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "TextPassage"
+      ],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "number": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "TextPassage": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "end": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "quote": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "start": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
         }
       }
     },
@@ -7905,6 +8003,24 @@
             }
           ]
         },
+        "takeNotes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "page: NoteTaker<TextNote>",
+                  "type": "NoteTaker<TextNote>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "NoteReports<TextPassage>"
+            }
+          ]
+        },
         "theme": {
           "kind": "property",
           "optional": false,
@@ -8002,6 +8118,23 @@
           "type": "\"light\" | \"dark\""
         }
       }
+    },
+    "takeTextNotes": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "root: Element",
+              "type": "Element",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Registration"
+        }
+      ]
     },
     "view": {
       "kind": "const",

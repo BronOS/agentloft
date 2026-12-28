@@ -331,7 +331,7 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
     let listed = |_: &str, m: &str| m == "qa-model-b" || m == "default";
     let tab = |n| SendTo::terminal(TerminalId(n));
     let new = |a: &str, m: Option<&str>| SendTo::new_tab(a, m.map(String::from));
-    let check = |to: &SendTo, may: bool| check_send_to(to, may, &p1, agent_tab, offered, listed);
+    let check = |to: &SendTo, may: bool| check_send_to(to, false, may, &p1, agent_tab, offered, listed);
     let typed = |to: SendTo, line: &str| SendTo { typed: Some(line.into()), ..to };
     let line = "These are my notes on the reply above; please address each one.";
     for ok in [
@@ -369,6 +369,24 @@ fn a_send_default_names_only_what_its_plugin_may_send_to() {
         let e = check(&to, may).expect_err(why);
         assert_eq!(e.code, ErrorCode::BadParams, "{to:?}");
         assert!(e.message.contains(why), "{to:?}: {}", e.message);
+    }
+
+    // A view with `notes`: core sends, with a line of its own. A new tab needs no right then, another tab still does, and
+    // no line is the view's, right or not.
+    let notes = |to: &SendTo, may: bool| check_send_to(to, true, may, &p1, agent_tab, offered, listed);
+    for (to, may) in [(new("qa", None), false), (new("qa", Some("qa-model-b")), false), (tab(1), true)] {
+        assert!(notes(&to, may).is_ok(), "{to:?}");
+    }
+    for (to, may, why) in [
+        (tab(1), false, "agents.send"),
+        (typed(new("qa", None), line), false, "declares no line"),
+        (typed(new("qa", None), line), true, "declares no line"),
+        (typed(tab(1), line), true, "declares no line"),
+        (new("other", None), false, "no adapter"),
+        (new("qa", Some("qa-model-z")), false, "does not list the model"),
+    ] {
+        let e = notes(&to, may).expect_err(why);
+        assert!(e.code == ErrorCode::BadParams && e.message.contains(why), "{to:?}: {}", e.message);
     }
 }
 

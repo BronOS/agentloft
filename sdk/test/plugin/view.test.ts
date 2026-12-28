@@ -227,6 +227,38 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('a_page_with_an_item_takes_notes_by_their_place_in_its_text', async () => {
+    const h = harness()
+    const shown: unknown[] = []
+    const revealed: number[] = []
+    // It asks before the window is there: that waits.
+    const notes = h.view.takeNotes({ show: (n) => shown.push(n), reveal: (id) => revealed.push(id) })
+    await ready(h)
+    assert.deepEqual(await h.next(), { t: 'takesNotes', on: true })
+    const at = { start: 4, end: 7, quote: 'two' }
+    // Until the window has shown its notes there are none here: a page that is no item's is never asked for any.
+    notes.selected(at)
+    h.send({ t: 'notes', notes: [{ id: 4, number: 1, ...at }] })
+    h.send({ t: 'toNote', id: 4 })
+    await settle()
+    assert.deepEqual([shown, revealed, h.pending()], [[null, [{ id: 4, number: 1, ...at }]], [4], 0])
+    // Nothing goes but what a passage is.
+    notes.selected({ ...at, quote: 'x'.repeat(5000), line: 1 } as never, { left: 1, top: 2, bottom: 3 })
+    const said = (await h.next()) as { passage: { quote: string } }
+    assert.deepEqual({ ...said, passage: { ...said.passage, quote: said.passage.quote.length } }, { t: 'selected', passage: { start: 4, end: 7, quote: 4000 }, at: { left: 1, top: 2, bottom: 3 } })
+    notes.moved([{ id: 4, ...at, start: 5, end: 8 }])
+    // The keys leave the page: what waited goes.
+    h.leave()
+    assert.deepEqual(await h.next(), { t: 'moved', notes: [{ id: 4, start: 5, end: 8, quote: 'two' }] })
+    h.send({ t: 'notes', notes: null })
+    await settle()
+    notes.selected(at)
+    notes.pressed(4)
+    notes.dispose()
+    assert.deepEqual(await h.next(), { t: 'takesNotes', on: false })
+    h.close()
+  })
+
   it('a_new_text_is_told_and_one_that_crosses_an_edit_never_replaces_what_is_typed', async () => {
     const { h, file } = await editing()
     h.send({ t: 'change', text: 'nobody listens', at: 2 })

@@ -15,10 +15,10 @@ use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, FileInfo, FileOpener, HandleOutcome, HostChangedData, HostState, HostStatus,
     HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, OpenerDecl, PlacementId, PlacementInfo,
-    PluginId, PluginScope, ProjectId, ProtocolRight, SubId, Target, ViewAct, ViewAnswerCloseParams, ViewAskClose,
-    ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewFile, ViewHost, ViewInfo,
-    ViewMessage, ViewMessageData, ViewPostParams, ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone,
-    reason,
+    PluginId, PluginScope, ProjectId, ProtocolRight, SendTarget, SendTo, SubId, Target, ViewAct, ViewAnswerCloseParams,
+    ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewFile,
+    ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewNotes, ViewPostParams, ViewRemoved, ViewRemovedData,
+    ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -43,6 +43,8 @@ pub const MAX_TITLE: usize = 80;
 pub const MAX_BADGE: usize = 8;
 /// A meta line, at most, in characters.
 pub const MAX_META: usize = 120;
+/// The key of the item a view with `notes` shows, at most, in characters.
+pub const MAX_ITEM_KEY: usize = 200;
 /// The panel a zone view opens in when its manifest names none.
 pub const DEFAULT_ZONE: Zone = Zone::Right;
 
@@ -177,6 +179,13 @@ pub fn opener_of<'a>(record: &'a PluginRecord, r: &PlacementRecord) -> Option<&'
 }
 
 /// The backend a placement's view talks to: the app host, or its project's.
+/// The send default a view's windows see: what its plugin may send to. A view with `notes` is sent by core, with core's
+/// own line, so a new tab needs no right and no line is ever declared.
+fn offered(to: Option<&SendTo>, notes: bool, may_send: bool) -> Option<SendTo> {
+    let to = to.filter(|to| may_send || (notes && matches!(to.target, SendTarget::NewTab { .. })))?;
+    Some(SendTo { target: to.target.clone(), typed: to.typed.clone().filter(|_| !notes) })
+}
+
 fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
     let project = match record.scope() {
         PluginScope::App => None,
@@ -563,12 +572,22 @@ impl Live {
             keys: decl.keys.clone(),
             // Offered only while the plugin may send: a manifest that dropped `agents.send` (a linked folder's, taken
             // with no approval) keeps the view, not its default. Each backend change tells the windows again.
-            send_to: r.send_to.clone().filter(|_| record.rights.protocol.contains(&ProtocolRight::AgentsSend)),
+            send_to: offered(
+                r.send_to.as_ref(),
+                decl.notes,
+                record.rights.protocol.contains(&ProtocolRight::AgentsSend),
+            ),
             file: r.file.as_ref().map(|at| ViewFile {
                 file: at.file,
                 generation: at.generation,
                 write: opener_of(&record, r).is_some_and(|o| o.write),
             }),
+            // Its item's key: one opened before its manifest said `notes` may have none, and takes none.
+            notes: r
+                .key
+                .clone()
+                .filter(|_| decl.notes && matches!(place, ViewHost::Tab | ViewHost::Overlay))
+                .map(|key| ViewNotes { key, kind: decl.title.clone() }),
         })
     }
 
@@ -908,6 +927,12 @@ impl Views for Live {
             ViewHost::File => return Err(bad("a file's view opens with its file")),
         };
         let title = p.title.as_deref().map(|t| words(t, MAX_TITLE, "a title")).transpose()?;
+        // The person's notes are kept under it.
+        if decl.notes && !p.key.as_ref().is_some_and(|k| (1..=MAX_ITEM_KEY).contains(&k.chars().count())) {
+            return Err(bad(format!(
+                "a view with notes is opened with its item's key, of 1 to {MAX_ITEM_KEY} characters"
+            )));
+        }
         if let Some(typed) = &p.overlay {
             super::typed::check_open(&record, decl, p.host, typed)?;
         }

@@ -3,7 +3,7 @@
 
 import { RangeSet, StateEffect, StateField, type EditorState, type Extension, type Text } from '@codemirror/state'
 import { Decoration, EditorView, GutterMarker, ViewPlugin, gutter, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { MAX_QUOTE } from '../../view/src/file.ts'
+import { MAX_QUOTE } from '../../view/src/taker.ts'
 import type { FileNote, FilePassage, NoteReports, OpenFile } from '../../view/src/types.ts'
 
 /** How long a note the person asked to see stands out, in milliseconds. */

@@ -112,6 +112,19 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file: Option<ViewFile>,
+    /// What it shows, for the person's notes: its manifest says `notes`. The owner's only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes: Option<ViewNotes>,
+}
+
+/// The item a view with `notes` shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewNotes {
+    /// Its plugin's own name for it, the same wherever it is open: the notes are kept by the plugin and this.
+    pub key: String,
+    /// What it is, in a word or two: the view's title in the manifest ("Mail"), never the item's.
+    pub kind: String,
 }
 
 /// Which file a view shows. It is bound to the pane's generation: once the pane shows another file, the view is gone.
@@ -573,7 +586,7 @@ pub struct HostViewsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<ProjectId>,
-    /// One placement per key: opening it again answers the same one.
+    /// One placement per key: opening it again answers the same one. A view with `notes` needs one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub key: Option<String>,
@@ -597,7 +610,8 @@ pub struct HostViewsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub overlay: Option<OverlayData>,
-    /// Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+    /// Where the view's notes go by default (its backend needs `agents.send`); kept with the placement. A view with
+    /// `notes` in its manifest needs no right for a new tab, and declares no line: core sends, with its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send_to: Option<SendTo>,

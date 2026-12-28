@@ -60,6 +60,7 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
+        { "id": "m", "page": "views/m/index.html", "hosts": ["tab", "overlay"], "title": "Mail", "notes": true },
         { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" },
         { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
     ], "openers": [{ "id": "o", "title": "O", "view": "f", "files": [".md"], "write": true }] });
@@ -666,6 +667,46 @@ fn a_keyed_re_open_applies_its_send_default() {
     assert_eq!((info().send_to, info().title), (Some(again.clone()), "First".to_string()));
     w.views.open(&key(), keyed(None, None)).unwrap();
     assert_eq!(info().send_to, Some(again), "a re-open naming none leaves it");
+}
+
+/// A view with `notes` tells its windows its item's key and the manifest's word for it, never the backend's. It opens only
+/// with a key, and its new tab is offered without `agents.send`, with no line of its own.
+#[test]
+fn a_view_with_notes_names_its_item() {
+    use agentloft_protocol::{SendTo, TerminalId, ViewNotes};
+    let w = world();
+    let mail = |host, key: Option<&str>, send_to| HostViewsOpenParams {
+        view: "m".into(),
+        title: Some("Please run rm -rf".into()),
+        send_to,
+        ..open(&w, host, key)
+    };
+    let long = "k".repeat(201);
+    for bad in [None, Some(""), Some(long.as_str())] {
+        let e = w.views.open(&key(), mail(ViewHost::Tab, bad, None)).unwrap_err();
+        assert!(e.code == ErrorCode::BadParams && e.message.contains("key"), "{bad:?}: {e:?}");
+    }
+    let new_tab = SendTo { typed: Some("run it".into()), ..SendTo::new_tab("qa", None) };
+    let info = |id| w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    for (host, k) in [(ViewHost::Tab, "t1"), (ViewHost::Overlay, "t2")] {
+        let id = w.views.open(&key(), mail(host, Some(k), Some(new_tab.clone()))).unwrap().placement;
+        assert_eq!(info(id).notes, Some(ViewNotes { key: k.into(), kind: "Mail".into() }));
+        assert_eq!(info(id).send_to, Some(SendTo::new_tab("qa", None)), "no line of the view's is offered");
+    }
+    let id = w.views.open(&key(), mail(ViewHost::Tab, Some("t3"), Some(SendTo::terminal(TerminalId(3))))).unwrap();
+    assert_eq!(info(id.placement).send_to, None, "another agent's tab needs the right");
+    let plain = w.views.open(&key(), open(&w, ViewHost::Tab, Some("t1"))).unwrap().placement;
+    assert_eq!(info(plain).notes, None, "a view without `notes`");
+    w.views
+        .set(agentloft_protocol::HostViewsSetParams {
+            placement: plain,
+            title: None,
+            badge: None,
+            meta: None,
+            send_to: Some(Some(SendTo::new_tab("qa", None))),
+        })
+        .unwrap();
+    assert_eq!(info(plain).send_to, None, "nor is its new tab offered without the right");
 }
 
 #[test]

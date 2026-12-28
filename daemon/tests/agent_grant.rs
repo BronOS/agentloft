@@ -208,6 +208,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "access.removeDevice" | "access.deviceSeen" => json!({"device": "d1"}),
         "agents.check" => json!({}),
         "agents.sendText" => json!({"placement": 1}),
+        "agents.itemText" => json!({"placement": 1}),
         "agents.send" => json!({"terminal": t, "text": "x"}),
         "network.get" | "network.test" | "network.reset" => json!({}),
         "network.check" | "network.set" => {

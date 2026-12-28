@@ -4,7 +4,8 @@
 import { createView, type KeyEventLike, type PortLike } from './channel.ts'
 import { guardDrops } from './drops.ts'
 import type { KeyLike } from './keys.ts'
-import type { View } from './types.ts'
+import { textNotes } from './notes.ts'
+import type { Registration, View } from './types.ts'
 
 const NO_ACT: ReadonlySet<string> = new Set(['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
 
@@ -97,3 +98,13 @@ export const view: View = createView({
     else document.addEventListener('DOMContentLoaded', watch, { once: true })
   },
 })
+
+/**
+ * Takes the person's notes on the text under `root`, in a page of plain HTML ({@link View.takeNotes}): it tells what is
+ * selected there, marks the notes and puts a number beside each. Leave 36 px free at the text's left for the numbers. The
+ * page may change what is under `root` at any time; `root` itself stays. A note in a closed `<details>` opens it when the
+ * person asks for it.
+ */
+export function takeTextNotes(root: Element): Registration {
+  return textNotes(view, root)
+}

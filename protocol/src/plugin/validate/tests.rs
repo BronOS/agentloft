@@ -395,6 +395,22 @@ fn keep_running_needs_app_scope() {
 }
 
 #[test]
+fn a_view_with_notes_is_a_tab_or_an_overlay() {
+    let view = |hosts: Value| {
+        let view = json!({ "id": "mail", "page": "mail.html", "hosts": hosts, "title": "Mail", "notes": true });
+        with(minimal(), &["contributes"], json!({ "views": [view] }))
+    };
+    for good in [json!(["tab"]), json!(["overlay"]), json!(["overlay", "tab"])] {
+        assert!(check(view(good)).unwrap().contributes.views[0].notes);
+    }
+    for bad in ["zone", "slot", "settings"] {
+        let e = refused(view(json!(["tab", bad])));
+        assert_eq!(e.field, "contributes.views[0]", "{bad}: {e}");
+        assert!(e.message.contains("notes"), "{bad}: {e}");
+    }
+}
+
+#[test]
 fn an_agent_entry_needs_app_scope() {
     check(adapter()).unwrap();
     let e = refused(with(adapter(), &["scope"], json!("project")));

@@ -65,6 +65,7 @@ pub const SINCE: &[(&str, &str)] = &[
     ("contributes.views[].hosts[]=tab", "1.0"),
     ("contributes.views[].hosts[]=zone", "1.0"),
     ("contributes.views[].keys", "1.0"),
+    ("contributes.views[].notes", "1.0"),
     ("contributes.views[].overlayType", "1.0"),
     ("contributes.views[].zone", "1.0"),
     ("description", "1.0"),

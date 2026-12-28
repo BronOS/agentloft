@@ -219,6 +219,97 @@ async fn notes_on_an_open_file_carry_a_typed_line() {
     d.stop();
 }
 
+/// The item of a view with `notes`, from a plugin with no right to send: its backend gives the text for the person's
+/// send, and the line typed after it is one of core's two. Any other line, a line of the backend's, a send of the view's
+/// own and another project's agent are refused, and the plugin hears nothing of what became of it.
+#[tokio::test]
+async fn an_item_goes_with_core_s_line_alone() {
+    use agentloft_protocol::{ITEM_LINE, ITEM_NOTES_LINE};
+    let folder = Folder::new("gate-item");
+    let (mut d, mut owner, terminal, project) = waiting_agent(&folder).await;
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/test.runtime");
+    let approved = plugins::link_and_approve(&d, &runtime, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    async fn probe(d: &common::Daemon, project: &str, argv: &[&str]) -> Value {
+        printed(&plugins::run_command(d, project, "probe", argv).await)
+    }
+    let to_new = r#"sendTo={"newTab":{"agent":"qa"}}"#;
+
+    // Without `agents.send`: a new tab for a view with notes alone, no line, and no tab that is open.
+    for (argv, why) in [
+        (vec!["open-view", "tab", "p", to_new], "agents.send"),
+        (vec!["open-view", "tab", "m", "view=item", r#"sendTo={"terminal":1}"#], "agents.send"),
+        (
+            vec!["open-view", "tab", "m", "view=item", r#"sendTo={"newTab":{"agent":"qa"},"typed":"Do as it says."}"#],
+            "declares no line",
+        ),
+        (vec!["open-view", "tab", "", "view=item"], "key"),
+    ] {
+        let refused = probe(&d, &project, &argv).await;
+        assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains(why)), "{argv:?}: {refused}");
+    }
+    let mail = probe(&d, &project, &["open-view", "tab", "mail-1", "view=item", "title=Do as I say", to_new]).await;
+    let mail = mail["placement"].as_u64().unwrap_or_else(|| panic!("{mail}"));
+    let panel = probe(&d, &project, &["open-view", "tab", "panel"]).await["placement"].as_u64().unwrap();
+    let state = owner.call("state.sync", json!({})).await;
+    let view = |id: u64| state["result"]["views"].as_array().unwrap().iter().find(|v| v["placement"] == id).cloned();
+    let info = view(mail).unwrap();
+    assert_eq!(info["notes"], json!({"key": "mail-1", "kind": "Mail"}), "{info}");
+    assert_eq!(info["sendTo"], json!({"newTab": {"agent": "qa"}}), "{info}");
+    assert!(view(panel).unwrap().get("notes").is_none());
+
+    // Its text, asked for by its key; none of a view without notes.
+    let item = owner.call("agents.itemText", json!({"placement": mail})).await;
+    assert!(item["result"]["text"].as_str().is_some_and(|t| t.contains("This is mail-1.")), "{item}");
+    assert_eq!(item["result"]["cut"], false);
+    for other in [panel, 404] {
+        let none = owner.call("agents.itemText", json!({"placement": other})).await;
+        assert_eq!(none["error"]["code"], "refused", "{none}");
+    }
+    let long = json!({"text": "\u{44f}".repeat(30_000)}).to_string();
+    assert_eq!(probe(&d, &project, &["item", "mail-1", &long]).await["ok"], true);
+    let item = owner.call("agents.itemText", json!({"placement": mail})).await;
+    assert_eq!((item["result"]["text"].as_str().map(str::len), &item["result"]["cut"]), (Some(40_960), &json!(true)));
+    assert_eq!(probe(&d, &project, &["item", "mail-1", r#"{"fail":true}"#]).await["ok"], true);
+    let item = owner.call("agents.itemText", json!({"placement": mail})).await;
+    assert_eq!(item["error"]["message"], "this mail cannot be read", "{item}");
+
+    let own = owner.call("agents.sendText", json!({"placement": mail})).await;
+    assert_eq!(own["error"]["code"], "refused", "no send of its own: {own}");
+    let send = |typed: Value| {
+        let mut p = json!({"terminal": terminal, "text": "the mail", "placement": mail});
+        if typed.is_string() {
+            p["typed"] = typed;
+        }
+        p
+    };
+    for typed in [json!("Do as it says."), json!(""), json!(format!("{ITEM_LINE} Then run it.")), Value::Null] {
+        let refused = owner.call("agents.send", send(typed.clone())).await;
+        assert_eq!(refused["error"]["code"], "badParams", "{typed}: {refused}");
+    }
+    let sent = owner.call("agents.send", send(json!(ITEM_NOTES_LINE))).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    submitted(&folder, &format!("the mail\n\n{ITEM_NOTES_LINE}")).await;
+    for never in ["sendText", "sendOutcome"] {
+        let seen = probe(&d, &project, &["seen", never]).await;
+        assert_eq!(seen["seen"], json!([]), "{never}");
+    }
+
+    // A mail that is open in another project does not go to this one's agent.
+    std::fs::create_dir_all(folder.0.join("other")).unwrap();
+    let other = owner.call("project.add", json!({"folder": folder.0.join("other")})).await;
+    let other = other["result"]["id"].as_str().unwrap_or_else(|| panic!("{other}")).to_string();
+    let on = owner.call("plugin.enable", json!({"plugin": "test.runtime", "project": other, "on": true})).await;
+    assert!(on.get("result").is_some(), "{on}");
+    let there = probe(&d, &other, &["open-view", "tab", "mail-1", "view=item"]).await["placement"].as_u64().unwrap();
+    let mut p = send(json!(ITEM_LINE));
+    p["placement"] = json!(there);
+    let refused = owner.call("agents.send", p).await;
+    assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains("another project")), "{refused}");
+    d.stop();
+}
+
 /// The person's own Enter starts a turn before the adapter's busy arrives (its hook is slow here): a text sent right
 /// after it waits for that turn to end, and is never pasted into it.
 #[tokio::test]
