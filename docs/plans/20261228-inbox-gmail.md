@@ -109,6 +109,10 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - [ ] the approval says it: "Runs all the time while it is on"; a plugin that gains it in an update is asked about again
 - [ ] a crash is handled as for any backend with a hold; the daemon's start does not wait for it
 - [ ] tests: start, switching on and off, two projects, a crash, the words, a plugin without it still stopping when idle
+- [ ] ➕ left from task 1, each with a test: `clickEnds` (`client/src/plugins/ViewHost.tsx`) is false for a plugin with
+      `oauth` too, whose own sign-in page a browser would block; when a handed click leads to nothing (`elsewhere`, `busy`),
+      the window hears that it was used, so the person's next press is a new one; a page that hands its click on cannot
+      also use the same press for `view.openUrl`
 - [ ] the ADR, the guide, the generated files
 - [ ] suites green
 
