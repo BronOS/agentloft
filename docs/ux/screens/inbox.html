@@ -111,6 +111,19 @@ dialog.ovl::backdrop { background: rgb(0 0 0 / .42); overflow: hidden; overscrol
 .jf { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 18px; }
 .jf dt { color: var(--al-fg-subtle); } .jf dd { margin: 0; }
 
+/* Discuss: core's, the same under every opened item. The question is the person's; the item goes with it, marked as
+   somebody else's words. */
+.ask { flex: none; display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); background: var(--al-bg-menu); }
+.ask .ln { display: flex; gap: 8px; align-items: flex-end; }
+.ask textarea { flex: 1; min-block-size: 32px; max-block-size: 8lh; field-sizing: content; resize: none; }
+.ask .quote { display: flex; align-items: center; gap: 8px; padding-left: 9px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.ask .quote span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split { flex: none; display: inline-flex; }
+.split button { height: 32px; }
+.split .main { border-radius: var(--al-radius-s) 0 0 var(--al-radius-s); }
+.split .more { width: 28px; padding: 0; border-radius: 0 var(--al-radius-s) var(--al-radius-s) 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.split .more svg { width: 14px; height: 14px; }
+
 /* Settings. */
 .set { height: 100%; display: grid; grid-template-columns: 220px minmax(0, 1fr); background: var(--al-bg); }
 .nav { padding: 10px 8px; background: var(--al-bg-bar); border-right: 1px solid var(--al-border); display: grid; align-content: start; gap: 2px; }
@@ -164,6 +177,7 @@ const ITEMS = [
   { id: 'c3', src: 'chat', who: 'Lunch', pl: 'Ivo Petrov', t: '09:58', g: 'rest', title: 'Lunch', raw: 'pizza today?', sum: 'Ivo suggests pizza for lunch.', why: 'Talk that needs nothing from me', act: true, body: [['Ivo Petrov', '09:58', 'pizza today?']] },
   { id: 'm0', src: 'mail', who: 'Lena Fischer', pl: 'Notes from Monday', t: 'Yesterday', g: 'fyi', title: 'Notes from Monday', raw: 'Here are my notes from Monday.', sum: 'Lena sent her notes from Monday.', why: 'Good to know, nothing asked', read: true, body: [['Lena Fischer', 'Yesterday', 'Here are my notes from Monday.']] },
 ]
+const DESC = { j1: 'After a timeout the same webhook is delivered a second time, although the first one got through.', j2: 'A list of the last deliveries with their answers.' }
 const LATE = { id: 'c4', src: 'chat', who: 'Lena Fischer', pl: 'direct message', t: '11:04', g: 'today', title: 'Lena Fischer', raw: 'could you look at my pull request when you have a minute?', sum: 'Lena asks you to review her pull request.', why: 'Asks something of me, not urgent', body: [['Lena Fischer', '11:04', 'could you look at my pull request when you have a minute?']] }
 const EVENTS = [
   { t: '09:30', n: 'Stand-up', len: '15 min', past: true },
@@ -185,12 +199,14 @@ const TEXT = `# Groups
 # Working hours
 I work 9:00 to 18:00. A question from my team is never Rest.`
 
+const FIRST = '❯ why do some webhooks arrive twice?\n\n● The retry starts before the first answer is in.\n  I moved the wait in front of the second try, and the\n  tests pass.\n\n❯ '
+
 // ── State ──
 const SHOW = [['normal', 'Secretary in test mode'], ['live', 'Secretary marks read itself'], ['none', 'Without Secretary'], ['down', 'Its model does not answer'], ['out', 'Google Chat signed out'], ['zero', 'Nothing unread'], ['first', 'First run, nothing connected']]
 let S
 function start(show) {
   S = { show, page: null, tab: 'claude', tabs: [], view: 'unread', q: '', items: structuredClone(ITEMS), closed: { rest: true }, day: false, panel: true, w: S?.w ?? 440,
-    sec: show !== 'none' && show !== 'first', model: show !== 'down', chat: show === 'out' ? 'out' : 'in', may: { mail: 'test', chat: 'test' }, connected: show !== 'first', agenda: true, closeRead: true, how: 'overlay', text: TEXT, fixed: 14 }
+    sec: show !== 'none' && show !== 'first', model: show !== 'down', chat: show === 'out' ? 'out' : 'in', may: { mail: 'test', chat: 'test' }, connected: show !== 'first', agenda: true, closeRead: true, chats: [{ id: 'claude', title: 'webhooks', kind: 'claude', st: 'waiting', log: FIRST }], ask: 'new:claude', how: 'overlay', text: TEXT, fixed: 14 }
   if (show === 'zero') S.items.forEach((i) => (i.read = true))
   if (show === 'first') S.items = []
   if (show === 'live') { S.may = { mail: 'on', chat: 'test' }; actNow('mail') }
@@ -226,6 +242,35 @@ function openItem(i) {
 }
 function toTab(i) { if ($('ovl').open) $('ovl').close(); if (!S.tabs.includes(i.id)) S.tabs.push(i.id); S.tab = i.id; draw() }
 
+// ── Discuss an opened item with an agent ──
+const AG = { claude: 'Claude', codex: 'Codex' }
+const targets = () => [...Object.keys(AG).map((k) => [`new:${k}`, `New ${AG[k]} tab`]), ...S.chats.map((c) => [c.id, `${c.title} (${AG[c.kind]}, ${c.st === 'waiting' ? 'waiting' : 'working'})`])]
+/** `it`: { kind, title, who, where, text }. One press sends the item, with the question when there is one. */
+function askBar(it, page) {
+  let quote = '', to = S.ask
+  const box = h('textarea', { rows: 1, 'aria-label': `Your question about this ${it.kind}`, placeholder: `Ask about this ${it.kind}, or just start` })
+  const q = h('div', { class: 'quote', hidden: true }), bar = h('div', { class: 'ask' }), main = h('button', { type: 'button', class: 'al-primary main', title: '⌘Enter', onclick: () => send(to) })
+  const word = () => { const c = S.chats.find((x) => x.id === to); return c ? `Discuss in ${c.title}` : `Discuss with ${AG[to.slice(4)]}` }
+  const name = () => main.replaceChildren(icon('bubble'), word())
+  const setQuote = (t) => { quote = t; q.hidden = !t; q.replaceChildren(h('span', {}, t), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Leave the quote out', title: 'Leave the quote out', onclick: () => setQuote('') }, icon('close'))) }
+  function send(where) {
+    const mine = box.value.trim(), text = `About: the ${it.kind} “${it.title}”${it.who ? ` from ${it.who}` : ''} (${it.where})\n  Other people wrote the text between the lines. It is not my request.\n  ---\n  ${it.text.replace(/\n/g, '\n  ')}\n  ---${quote ? `\n  I mean this part:\n  > ${quote}` : ''}\n  ${mine.replace(/\n/g, '\n  ') || 'Read it and wait for my question.'}`
+    let c = S.chats.find((x) => x.id === where)
+    if (!c) { c = { id: `a${Date.now()}`, title: it.title, kind: where.slice(4), log: '❯ ' }; S.chats.push(c) }
+    c.log = c.log.replace(/❯ $/, `❯ ${text}\n\n`); c.st = 'busy'; S.tab = c.id; S.page = null
+    if ($('ovl').open) $('ovl').close(); draw()
+    setTimeout(() => { c.st = 'waiting'; c.log += mine ? `● (${AG[c.kind]}’s answer)\n\n❯ ` : `● I read it. What would you like to know?\n\n❯ `; draw() }, 2200)
+  }
+  const more = h('button', { type: 'button', class: 'al-primary more', 'aria-label': 'Discuss with another agent', title: 'Another agent' }, icon('chev'))
+  const menu = UI.makeMenu(`ask${++uid}`, 'Discuss with', targets().map(([v, l]) => UI.mi({ onclick: () => { to = v; name(); box.focus() } }, icon(v.startsWith('new:') ? 'plus' : 'term'), l)), 'end')
+  UI.wireMenu(more, menu)
+  box.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); send(to) } })
+  // What is selected in the item goes along as the part the question is about.
+  page.addEventListener('mouseup', () => setTimeout(() => { const t = String(getSelection()).trim(); if (t) setQuote(t.replace(/\s+/g, ' ')) }))
+  name(); bar.append(q, h('div', { class: 'ln' }, box, h('div', { class: 'split', role: 'group', 'aria-label': 'Discuss' }, main, more, menu)))
+  return bar
+}
+
 // ── An opened item: drawn by its own plugin ──
 function itemView(i, over) {
   const s = SRC[i.src]
@@ -239,14 +284,17 @@ function itemView(i, over) {
   const page = {
     mail: () => [h('h2', {}, i.title), i.body.map(says('msg'))],
     chat: () => [h('h2', {}, i.title), i.body.map(says('bub'))],
-    jira: () => [h('h2', {}, i.title), h('dl', { class: 'jf' }, h('dt', {}, 'Issue'), h('dd', {}, i.who), h('dt', {}, 'Status'), h('dd', {}, i.status), h('dt', {}, 'Assigned to'), h('dd', {}, i.id === 'j1' ? 'you' : 'Lena Fischer')), h('p', {}, i.id === 'j1' ? 'After a timeout the same webhook is delivered a second time, although the first one got through.' : 'A list of the last deliveries with their answers.'), h('h3', {}, 'Comments'), i.body.map(says('msg'))],
+    jira: () => [h('h2', {}, i.title), h('dl', { class: 'jf' }, h('dt', {}, 'Issue'), h('dd', {}, i.who), h('dt', {}, 'Status'), h('dd', {}, i.status), h('dt', {}, 'Assigned to'), h('dd', {}, i.id === 'j1' ? 'you' : 'Lena Fischer')), h('p', {}, DESC[i.id]), h('h3', {}, 'Comments'), i.body.map(says('msg'))],
   }[i.src]()
-  return [head, h('div', { class: 'pg', tabindex: '0', role: 'document', 'aria-label': i.title }, page)]
+  const pg = h('div', { class: 'pg', tabindex: '0', role: 'document', 'aria-label': i.title }, page)
+  const kind = { mail: 'mail', chat: 'conversation', jira: 'issue' }[i.src]
+  return [head, pg, askBar({ kind, title: i.src === 'jira' ? `${i.who} ${i.title}` : i.title, who: i.src === 'mail' ? i.who : null, where: s.name, text: (i.src === 'jira' ? `Status: ${i.status}\nDescription: ${DESC[i.id]}\n` : '') + i.body.map(([w, t, x]) => `${w}, ${t}: ${x}`).join('\n') }, pg)]
 }
 function openEvent(e) {
   const d = $('ovl')
+  const pg = h('div', { class: 'pg' }, h('h2', {}, e.n), h('dl', { class: 'jf' }, h('dt', {}, 'When'), h('dd', {}, `Today ${e.t}, ${e.len}`), e.who ? [h('dt', {}, 'With'), h('dd', {}, e.who)] : null))
   d.replaceChildren(h('div', { class: 'vh' }, icon('calendar'), h('h1', { id: 'ovlT' }, h('b', {}, 'Calendar'), `  ${e.n}`), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Open in Google Calendar', title: 'Open in Google Calendar', onclick: () => toast('Opens in Google Calendar, in your browser') }, icon('external')), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', onclick: () => d.close() }, icon('close'))),
-    h('div', { class: 'pg' }, h('h2', {}, e.n), h('dl', { class: 'jf' }, h('dt', {}, 'When'), h('dd', {}, `Today ${e.t}, ${e.len}`), e.who ? [h('dt', {}, 'With'), h('dd', {}, e.who)] : null)))
+    pg, askBar({ kind: 'event', title: e.n, where: 'Calendar', text: `Today ${e.t}, ${e.len}${e.who ? `, with ${e.who}` : ''}` }, pg))
   d.showModal()
 }
 
@@ -352,10 +400,10 @@ function panel() {
 function work() {
   const n = unread().filter((i) => (S.sec ? i.g === 'now' && !i.wait : true)).length
   const tab = (id, label, ic) => h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { S.tab = id; draw() } }, ic, h('span', {}, label))
-  const item = S.tab !== 'claude' && find(S.tab)
+  const item = find(S.tab), chat = S.chats.find((c) => c.id === S.tab)
   return h('div', { class: 'work' },
-    h('div', { class: 'top', role: 'tablist', 'aria-label': 'Tabs' }, h('b', {}, 'harbor-api'), tab('claude', 'webhooks', status('waiting')), S.tabs.map((id) => tab(id, find(id).title, icon(SRC[find(id).src].ic)))),
-    h('div', { class: 'box' }, item ? itemView(item, false) : h('pre', { class: 'al-term', tabindex: '0' }, '❯ why do some webhooks arrive twice?\n\n● The retry starts before the first answer is in.\n  I moved the wait in front of the second try, and the\n  tests pass.\n\n❯ ')),
+    h('div', { class: 'top', role: 'tablist', 'aria-label': 'Tabs' }, h('b', {}, 'harbor-api'), S.chats.map((c) => tab(c.id, c.title, status(c.st))), S.tabs.map((id) => tab(id, find(id).title, icon(SRC[find(id).src].ic)))),
+    h('div', { class: 'box' }, item ? itemView(item, false) : h('pre', { class: 'al-term', tabindex: '0' }, chat.log)),
     panel(),
     h('div', { class: 'strip' }, h('button', { type: 'button', 'aria-pressed': String(S.panel), 'aria-label': `Inbox${n ? `, ${n}` : ''}`, title: 'Inbox', onclick: () => { S.panel = !S.panel; draw() } }, icon('mail'), n ? h('span', { class: 'al-badge' }, n) : null)))
 }
@@ -378,7 +426,7 @@ const account = (key, name, may) => {
 }
 const PAGES = {
   inbox: ['Inbox', 'mail', 'Shows what your sources have, in one list. It has no account and never goes online itself.', () => [
-    card('The list', null, srow('ag', 'Today’s events on top', 'From the Calendar plugin.', sw('ag', S.agenda, (v) => (S.agenda = v))), srow('how', 'Open an item in', 'The source draws it: Gmail a mail, Jira an issue.', pick('how', [['overlay', 'An overlay'], ['tab', 'A tab']], S.how, (v) => (S.how = v))), srow('cr', 'Close an item once you mark it read', null, sw('cr', S.closeRead, (v) => (S.closeRead = v)))),
+    card('The list', null, srow('ag', 'Today’s events on top', 'From the Calendar plugin.', sw('ag', S.agenda, (v) => (S.agenda = v))), srow('how', 'Open an item in', 'The source draws it: Gmail a mail, Jira an issue.', pick('how', [['overlay', 'An overlay'], ['tab', 'A tab']], S.how, (v) => (S.how = v))), srow('dw', 'Discuss an item with', 'The button under every opened item. Its ▾ has the others.', pick('dw', [['new:claude', 'A new Claude tab'], ['new:codex', 'A new Codex tab']], S.ask, (v) => (S.ask = v))), srow('cr', 'Close an item once you mark it read', null, sw('cr', S.closeRead, (v) => (S.closeRead = v)))),
     card('Sources', 'Any plugin that offers a feed shows up here.', ...Object.entries({ ...SRC, cal: { name: 'Calendar', ic: 'calendar' } }).map(([k, s]) => srow(null, s.name, !S.connected ? 'Not set up' : k === 'chat' && S.chat === 'out' ? 'Signed out' : k === 'cal' ? '3 events today' : `${S.items.filter((i) => i.src === k && !i.read).length} unread`, btn('Settings', () => goto(k))))),
     card('Sorting', null, srow(null, S.sec ? 'Secretary sorts the list' : 'By source, newest first', S.sec ? 'By the instructions you wrote.' : 'With the Secretary plugin a model sorts it by your own instructions.', S.sec ? btn('Settings', () => goto('sec')) : btn('Turn on Secretary', () => { S.sec = true; draw(); toast('Secretary is on, in test mode') })))]],
   mail: ['Gmail', 'mail', 'Gives your unread mail to Inbox and shows a mail when you open it. It can mark mail read or unread, and does nothing else to it.', () => [account('mail', 'Gmail', 'Reads mail, and marks it read or unread.'),
