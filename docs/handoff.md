@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-28, files are in `main`, version 0.3.0)
+# Handoff: what is next (2026-12-28, 0.3.0 with files is released)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -14,6 +14,11 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 Design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md` with what is not verified.
 The owner tried the editor, the tree, drops, the Trash, Reveal and downloads on 2026-12-26 and 27, and left the merge
 and the release to Claude on 2026-12-27.
+
+Released in the night of 2026-12-28, on GitHub and Homebrew. The release job checked the packages on seven Linux systems
+for each processor type, and the app with a real install and update on GitHub's Mac. By hand on the owner's Mac: the
+0.2.0 daemon's data, without a project in it, opened by 0.3.0. GitHub had few Macs free that night: a job cancelled
+after 15 minutes without one is started again with `gh run rerun <run> --failed`.
 
 The suites on the night of the merge:
 - on the Mac: every suite but Playwright's passed (`cargo test` 2,114); Playwright: WebKit 374 passed, Chromium 529
