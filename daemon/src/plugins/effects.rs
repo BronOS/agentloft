@@ -4,7 +4,8 @@
 //! - a link is `http` or `https`, with a host and no `user:pass@`; clipboard text is at most 1 MiB;
 //! - links and the clipboard together: 3 per 10 s per plugin, a refusal counting none;
 //! - a gesture in that connection within 2 s makes it act at once (`click`); without one the client shows a
-//!   one-click notice instead, so a plugin never acts in a person's browser on its own;
+//!   one-click notice instead, so a plugin never acts in a person's browser on its own. A gesture whose act the plugin
+//!   handed on to another (ADR 0063) counts no more;
 //! - a file opened or shown takes the [`Click`] of the very act the call answers, and uses it up: one file for one click.
 //!   Without one it counts as a link does, and the notice asks. Finder and the file manager are only in the desktop
 //!   app's windows on this computer;
@@ -46,10 +47,23 @@ pub struct Limiter {
     inner: Mutex<Inner>,
 }
 
+struct Gesture {
+    at: Time,
+    /// The act it is of, where that is known.
+    act: Option<Arc<Click>>,
+}
+
+impl Gesture {
+    /// At most [`GESTURE_MS`] old, and not handed on to another plugin.
+    fn is_good(&self, now: Time) -> bool {
+        (0..=GESTURE_MS).contains(&(now.0 - self.at.0)) && !self.act.as_ref().is_some_and(|act| act.is_handed_on())
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     /// The last gesture in each connection, by the plugin whose page or button it was in.
-    gestures: HashMap<(ConnectionId, PluginId), Time>,
+    gestures: HashMap<(ConnectionId, PluginId), Gesture>,
     /// When each plugin's recent links and clipboard writes went out.
     sent: HashMap<PluginId, VecDeque<Time>>,
 }
@@ -166,7 +180,6 @@ impl Limiter {
         let key = (connection, by.clone());
         let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
-            let recent = |t: &Time| (0..=GESTURE_MS).contains(&(now.0 - t.0));
             let what = once(&effect);
             let asks = what.is_some();
             let click = match (act, what) {
@@ -175,7 +188,7 @@ impl Limiter {
                 (Act::Handed(_), _) => return Err(click::no_click()),
                 (Act::Own(act), Some(what)) => act.take(now, what),
                 (Act::None, Some(_)) => false,
-                (_, None) => inner.gestures.get(&key).is_some_and(recent),
+                (_, None) => inner.gestures.get(&key).is_some_and(|g| g.is_good(now)),
             };
             let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. }) || (asks && !click);
             if capped && let Err(wait) = self.take(&mut inner, by, now) {
@@ -257,11 +270,11 @@ impl Effects for Limiter {
         self.send_for(connection, effect, by, None, Act::Handed(act))
     }
 
-    fn gesture(&self, connection: ConnectionId, plugin: &PluginId) {
+    fn gesture(&self, connection: ConnectionId, plugin: &PluginId, act: Option<&Arc<Click>>) {
         let now = self.clock.now();
         let mut inner = self.inner.lock().expect("effects lock");
-        inner.gestures.retain(|_, t| now.0 - t.0 <= GESTURE_MS);
-        inner.gestures.insert((connection, plugin.clone()), now);
+        inner.gestures.retain(|_, g| now.0 - g.at.0 <= GESTURE_MS);
+        inner.gestures.insert((connection, plugin.clone()), Gesture { at: now, act: act.cloned() });
     }
 }
 

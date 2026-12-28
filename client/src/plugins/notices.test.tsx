@@ -209,6 +209,26 @@ describe('a backend’s effects in this client', () => {
     expect(order).toEqual(['open', 'came'])
   })
 
+  it('a click on core’s own button that was handed on is not left to the page that comes to the front', async () => {
+    const word = { isActive: false, hasBeenActive: true }
+    vi.stubGlobal('navigator', { userActivation: word })
+    const picker = HTMLInputElement.prototype.showPicker
+    HTMLInputElement.prototype.showPicker = () => void (word.isActive = false)
+    try {
+      // No page's act is left over.
+      acts.spend()
+      word.isActive = true
+      acts.own()
+      const left: boolean[] = []
+      const reveal: Reveal = { name: () => 'the mail', show: () => void left.push(word.isActive) }
+      await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 7 } }, click: true, handed: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+      expect(left).toEqual([false])
+    } finally {
+      HTMLInputElement.prototype.showPicker = picker
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('says why a file did not open, since the plugin does not hear', async () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)

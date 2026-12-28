@@ -13,6 +13,7 @@ use super::Live;
 use crate::access::Identity;
 use crate::domain::SqlDomains;
 use crate::outbox::Outbox;
+use crate::plugins::click::Click;
 use crate::plugins::fake::RecordingHosts;
 use crate::plugins::ports::{Actions, Effects, HostKey, PluginRecords};
 use crate::plugins::record::test_record;
@@ -32,9 +33,9 @@ impl Fanout for Offered {
     fn of(&self, _who: &Identity, _f: &mut dyn FnMut(&Outbox)) {}
 }
 
-/// The gestures seen, in order with the backend's calls.
+/// The gestures seen, in order with the backend's calls, and the act of the last.
 #[derive(Default)]
-struct Gestures(Mutex<Vec<u32>>);
+struct Gestures(Mutex<Vec<u32>>, Mutex<Option<Arc<Click>>>);
 
 impl Effects for Gestures {
     fn send(
@@ -45,8 +46,9 @@ impl Effects for Gestures {
     ) -> Result<(), agentloft_protocol::WireError> {
         Ok(())
     }
-    fn gesture(&self, connection: ConnectionId, _: &PluginId) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId, act: Option<&Arc<Click>>) {
         self.0.lock().unwrap().push(connection.0);
+        *self.1.lock().unwrap() = act.cloned();
     }
 }
 
@@ -246,7 +248,9 @@ fn a_press_of_a_hidden_button_is_refused() {
     assert!(press(&w, "hover", &w.p, other).is_err(), "hidden everywhere");
     assert!(w.hosts.calls.lock().unwrap().len() == 1, "only the shown press reached the backend");
     assert_eq!(*w.gestures.0.lock().unwrap(), vec![7], "a refused press is no gesture");
-    assert!(w.hosts.acts.lock().unwrap().last().unwrap().is_some(), "its handler has the click");
+    let click = w.hosts.acts.lock().unwrap().last().cloned().unwrap().expect("its handler has the click");
+    let gesture = w.gestures.1.lock().unwrap().clone().expect("the gesture is of an act");
+    assert!(Arc::ptr_eq(&gesture, &click), "one act: what uses the click up is known to the gesture");
 }
 
 #[test]

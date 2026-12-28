@@ -218,6 +218,7 @@ ctx.views.onMessage('inbox', async () => {
 
 - Only the person's own click in their window, once, and at most 2 s after the press. Otherwise the call is refused with
   the reason `noClick`, and the provider is not called. A call that never reached the provider leaves you the click.
+- After it you have none: a file, a link or a view of your own that you ask for in the same handler is asked about first.
 - The provider sees you in `from.principal`, and the click's window in `from.handed`. For that call it may do one thing:
   `oauth.authorize`, `views.open` with `focus: 'take'`, or `reveal` of its own view with `{ client: from.handed }`. Not a
   file, the Trash, a link or a terminal, and it cannot hand the click on. The 2 s still run from the press: a click that

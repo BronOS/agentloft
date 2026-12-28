@@ -101,7 +101,7 @@ export async function runEffect(
   if (fx.kind === 'open' || fx.kind === 'copy') {
     const act: EffectAct = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
-    // After it: the browser opens the page for the person's act.
+    // After it: the browser opens the page for the person's act, wherever they pressed.
     if (e.handed) acts.came()
     return
   }

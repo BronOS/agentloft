@@ -429,8 +429,9 @@ pub trait Effects: Send + Sync {
         self.send(connection, effect, by)
     }
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
-    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
-    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
+    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17). `act`: the one it is of,
+    /// where that is known; handed on to another plugin (ADR 0063), it lets nothing act at once here any more.
+    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId, _act: Option<&Arc<Click>>) {}
     /// [`Effects::send`] for what is done once for each act of the person's (a file opened or shown): `act` is the one
     /// the call answers, and is used up. Without one the window asks first.
     fn send_once(

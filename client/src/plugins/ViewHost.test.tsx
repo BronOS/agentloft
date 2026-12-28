@@ -1,4 +1,4 @@
-import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -12,7 +12,7 @@ import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
@@ -158,6 +158,19 @@ describe('which views a layer draws', () => {
   it('a page’s blobs are beside its ticket', () => {
     expect(blobBase('/v/tk1/dev.x.review@1.0.0/views/review/index.html')).toBe('/v/tk1/blob')
     expect(blobBase('/elsewhere')).toBe('')
+  })
+})
+
+const may = (...keys: string[]) => clickEnds({ permissions: keys.map((key) => ({ key, tone: 'other', text: [] })) } as unknown as PluginInfo)
+
+describe('whether a click in a page ends with its message', () => {
+  it('it does for a plugin that opens files; not for one that opens links, or may hand the click on to a service', () => {
+    expect(may('p:files.open')).toBe(true)
+    expect(may('p:files.open', 'sp:mail')).toBe(true)
+    expect(may('p:files.open', 'p:links.open')).toBe(false)
+    expect(may('p:files.open', 'su:inbox-source')).toBe(false)
+    expect(may()).toBe(false)
+    expect(clickEnds(undefined)).toBe(false)
   })
 })
 

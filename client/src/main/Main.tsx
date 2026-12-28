@@ -649,7 +649,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
 
   // A plugin's palette row: a press in this project; a refusal is a notice.
   const pressAction = (s: Shown) => {
-    if (project) session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
+    if (!project) return
+    acts.own()
+    session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
   }
   // The app's keys, from the command table; only those the window has act yet, the rest go on to the terminal.
   useEffect(() => {

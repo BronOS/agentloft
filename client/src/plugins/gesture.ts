@@ -26,6 +26,8 @@ export class Acts {
   #sent = 0
   /** When a page last sent something while the person was active there. */
   #at = -Infinity
+  /** The person's last press was on core's own control: the act that the browser speaks of then is no page's. */
+  #own = false
   readonly #nav: Activation | undefined
 
   constructor(nav?: Activation) {
@@ -52,9 +54,15 @@ export class Acts {
     this.#count(true, now)
   }
 
+  /** The person pressed a control of core's that goes to a plugin (its button, its row in the palette): no page counts it. */
+  own(): void {
+    this.#own = true
+  }
+
   #count(active: boolean, now: number): number | undefined {
     const late = now - this.#at > ACTIVE_MS
     if (!active) return late || this.#n === 0 ? undefined : this.#n
+    this.#own = false
     if (this.#spent || late) this.#n++
     this.#spent = false
     this.#at = now
@@ -74,8 +82,9 @@ export class Acts {
    * the browser for the act as well. */
   came(): void {
     // Used up already, or the person pressed again since: what the browser says now is of that other act, whose message is
-    // on its way (a double click's second one).
-    if (this.#spent || this.#sent !== this.#n) return
+    // on its way (a double click's second one). Where the last press was on core's own control, it is that one's.
+    if (!this.#own && (this.#spent || this.#sent !== this.#n)) return
+    this.#own = false
     this.#taken = this.#n
     this.spend()
   }

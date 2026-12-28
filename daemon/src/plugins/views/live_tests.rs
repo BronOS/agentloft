@@ -11,6 +11,7 @@ use agentloft_protocol::{
 use super::Live;
 use crate::access::Identity;
 use crate::domain::SqlDomains;
+use crate::plugins::click::Click;
 use crate::plugins::fake::{RecordingHosts, kind_of};
 use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
@@ -92,7 +93,7 @@ impl crate::plugins::ports::Effects for SeenEffects {
         Ok(())
     }
 
-    fn gesture(&self, connection: ConnectionId, _: &PluginId) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId, _: Option<&Arc<Click>>) {
         self.0.lock().unwrap().push(format!("gesture {}", connection.0));
     }
 }

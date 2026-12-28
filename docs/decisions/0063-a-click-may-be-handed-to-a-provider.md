@@ -14,8 +14,9 @@ A service call may carry the click behind it (`{ hand: true }`).
 - Only the owner's own, from the very window, at most 2 s after the press's last message. A guest's act, an agent's, a
   shell's, a timer's and another plugin's never. Without a good click the call is refused (`noClick`) and the provider is
   not called.
-- It is used up: one click, one provider, one act there. The provider cannot hand it on. Its 2 s are still counted from
-  the press, so a provider that starts slowly may get it too late. A call that never reached the provider gives it back.
+- It is used up: one click, one provider, one act there. The caller's backend has nothing left of it: a link or a view it
+  asks for after that is asked about first. The provider cannot hand it on. Its 2 s are still counted from the press, so a
+  provider that starts slowly may get it too late. A call that never reached the provider gives it back.
 - It allows two things: the provider's own sign-in page (`oauth.authorize`), and its own view to the front (`views.open`
   with focus, `views.reveal`). No file, Trash, link, clipboard or terminal. They happen at once or not at all: no notice
   asks in their place.

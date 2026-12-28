@@ -104,6 +104,11 @@ impl Click {
         Some(Arc::new(Click::of(there, true)))
     }
 
+    /// Whether the person's act went to another plugin: then nothing more comes of it here, a link neither.
+    pub fn is_handed_on(&self) -> bool {
+        self.lock().used == Some(Use::HandOn)
+    }
+
     /// The call that carries it is at its backend: what it was made from stays used, whatever comes of it there.
     pub fn arrived(&self) {
         self.lock().origin = None;

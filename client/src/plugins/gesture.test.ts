@@ -22,6 +22,11 @@ function browser(uses = true) {
     take: () => acts.take(at.isActive, now),
     spend: () => acts.spend(),
     came: () => acts.came(),
+    /** The person presses one of core's own controls that goes to a plugin. */
+    own: () => {
+      at.isActive = true
+      acts.own()
+    },
   }
 }
 
@@ -65,6 +70,30 @@ it('what came of one click takes nothing from the next one, pressed and not let 
   expect([b.message(), b.message()]).toEqual([3, 3])
   b.came()
   expect([b.active(), b.message()]).toEqual([false, 3])
+})
+
+it('what came of a press on core’s own control uses that press up, and no page’s that is newer', () => {
+  const b = browser()
+  // No page has had an act yet.
+  b.own()
+  b.came()
+  expect([b.active(), b.message()]).toEqual([false, undefined])
+  // A page's last press brought nothing there.
+  b.press()
+  b.own()
+  b.came()
+  expect(b.active()).toBe(false)
+  // The person pressed in a page after it, and has not let go yet.
+  b.own()
+  b.press()
+  b.came()
+  expect(b.active()).toBe(true)
+  // Once: what comes later of an older act takes nothing from a page.
+  b.own()
+  b.came()
+  b.act()
+  b.came()
+  expect(b.active()).toBe(true)
 })
 
 it('typing banks nothing: all of it is one act until something came of it', () => {

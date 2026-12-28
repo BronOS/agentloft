@@ -84,11 +84,17 @@ impl World {
         self.command("probe", argv).await
     }
 
-    /// The page sends its backend a request, as part of the person's act `act` (none: without one); its number.
+    /// The page asks its backend for a call of the provider with the click handed on, as part of the person's act `act`
+    /// (none: without one); its number.
     async fn ask(&mut self, method: &str, act: Option<u32>) -> u32 {
+        self.say(json!({"t": "service", "method": method, "hand": true, "timeoutMs": CALL_MS}), act).await
+    }
+
+    /// The page sends its backend a request; its number.
+    async fn say(&mut self, data: Value, act: Option<u32>) -> u32 {
         self.requests += 1;
         let mut params = json!({"placement": self.placement, "instance": self.instance, "gesture": act.is_some(),
-            "data": {"t": "service", "method": method, "hand": true, "timeoutMs": CALL_MS}, "req": self.requests});
+            "data": data, "req": self.requests});
         if let Some(act) = act {
             params["act"] = json!(act);
         }
@@ -232,6 +238,22 @@ async fn a_double_click_is_handed_on_once() {
     assert_eq!(w.answer(two).await.unwrap()["how"], "revealed");
     assert_eq!(w.effect(1).await["effect"], shown["effect"], "the same page");
     assert_eq!(w.effects().len(), 2);
+}
+
+/// A click handed on is no click of the plugin's own any more: a link its backend opens for the same act asks first, and
+/// one for the next press opens at once.
+#[tokio::test]
+async fn after_a_click_is_handed_on_the_plugins_own_link_asks() {
+    let mut w = World::new().await;
+    let req = w.ask("front", Some(1)).await;
+    w.answer(req).await.unwrap();
+    assert_eq!(w.effect(0).await["handed"], true);
+    for (act, at_once) in [(1, false), (2, true)] {
+        w.say(json!({"t": "link", "url": "https://example.com/"}), Some(act)).await;
+        let link = w.effect(act as usize).await;
+        assert_eq!((&link["plugin"], &link["effect"]["kind"]), (&"test.runtime".into(), &"open".into()), "{link}");
+        assert_eq!(link["click"], at_once, "act {act}");
+    }
 }
 
 /// Without the owner's click in a window nothing is handed on, and the provider is not even started.
