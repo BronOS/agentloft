@@ -262,8 +262,9 @@ export interface Inbox {
 }
 
 /** How long the browser's word of a press may take from a frame's process to this window's, and the word of the page that
- * had the keys before. */
-const PRESS_LATE_MS = 60
+ * had the keys before. In WebKit that one came up to 111 ms late on a Mac with little to do, and 257 ms on a busy one
+ * (2026-12-27). A press no word comes for is rare: a page tells of no key that is no act by itself. */
+const PRESS_LATE_MS = 500
 /** How often to look whether it came. */
 const PRESS_LOOK_MS = 4
 /** How long the person may look for the files. */
@@ -341,8 +342,9 @@ export function openChannel(o: ChannelOptions): Channel {
       look()
     }
     hear = (data, at) => {
-      if (held !== null) return void held.all.push([data, at])
       const msg = readPage(data)
+      // Where the keys are is what the others wait for.
+      if (held !== null) return msg?.t === 'here' ? o.onMessage(msg, false) : void held.all.push([data, at])
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page.
       if (msg === null) return

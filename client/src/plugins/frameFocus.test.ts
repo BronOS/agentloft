@@ -34,6 +34,7 @@ describe('whose click it is', () => {
     // As WebKit: the frame's own window does not take them.
     giveFrameFocus(frame)
     expect(document.activeElement).toBe(frame)
+    saysHere(frame, true)
     over(other)
     // Resting there is not enough: the person types in the first.
     expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
@@ -47,6 +48,24 @@ describe('whose click it is', () => {
     term.focus()
     expect([hasKeys(frame), hasKeys(other)]).toEqual([false, false])
   })
+})
+
+it('a page still loading cannot say that the keys left it: the word of the page under the pointer is enough until it speaks', () => {
+  const other = document.createElement('iframe')
+  frame.parentElement!.append(other)
+  giveFrameFocus(frame)
+  // Not under the pointer: no.
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  over(other)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([false, true])
+  // It has loaded, and has them.
+  saysHere(frame, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
 })
 
 describe('focus entering a plugin’s frame', () => {

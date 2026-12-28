@@ -6,6 +6,8 @@ import { guardDrops } from './drops.ts'
 import type { KeyLike } from './keys.ts'
 import type { View } from './types.ts'
 
+const NO_ACT: ReadonlySet<string> = new Set(['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
+
 export { AgentloftError } from '../../src/plugin/errors.ts'
 export type { AgentloftErrorInit, ErrorCode } from '../../src/plugin/errors.ts'
 export type * from './types.ts'
@@ -29,7 +31,9 @@ export const view: View = createView({
     return false
   },
   onPress: (listener) => {
-    for (const press of ['pointerdown', 'keydown'] as const) window.addEventListener(press, (e) => e.isTrusted && listener(false), { capture: true })
+    window.addEventListener('pointerdown', (e) => e.isTrusted && listener(false), { capture: true })
+    // To the browser Escape is no act, nor need a modifier alone be: the window would wait in vain for its word.
+    window.addEventListener('keydown', (e) => e.isTrusted && !NO_ACT.has(e.key) && listener(false), { capture: true })
     window.addEventListener(
       'click',
       (e) => {
@@ -52,6 +56,7 @@ export const view: View = createView({
     window.addEventListener('focus', () => listener(true))
     window.addEventListener('blur', () => listener(false))
   },
+  hasKeys: () => document.hasFocus(),
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body

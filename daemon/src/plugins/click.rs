@@ -3,7 +3,7 @@
 //! ([`Hosts::click_of`](super::ports::Hosts::click_of)), so nothing is saved up: what a handler has not used is gone
 //! when it returns. The window counts the acts (`client/src/plugins/gesture.ts`).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::ProjectId;
 
@@ -25,9 +25,20 @@ pub struct Click(Mutex<Inner>);
 struct Inner {
     at: Time,
     used: Option<Use>,
+    /// The act before this one in the same window.
+    before: Option<Arc<Click>>,
 }
 
 impl Inner {
+    /// The second half of a double click: the act before opened this very file a moment ago. That is still the one file, and
+    /// uses up nothing: where the browser told the window of fewer presses than there were, this act is the next click's.
+    fn is_twice(&self, now: Time, what: &Use) -> bool {
+        self.before.as_ref().is_some_and(|before| {
+            let before = before.0.lock().expect("click lock");
+            before.used.as_ref() == Some(what) && before.is_good(now, what)
+        })
+    }
+
     fn is_good(&self, now: Time, what: &Use) -> bool {
         let free = match &self.used {
             None => true,
@@ -39,7 +50,14 @@ impl Inner {
 
 impl Click {
     pub fn new(at: Time) -> Click {
-        Click(Mutex::new(Inner { at, used: None }))
+        Click(Mutex::new(Inner { at, used: None, before: None }))
+    }
+
+    /// The act after `before` in the same window.
+    pub fn after(before: Arc<Click>, at: Time) -> Click {
+        // Only the one before counts, so no more are kept.
+        before.0.lock().expect("click lock").before = None;
+        Click(Mutex::new(Inner { at, used: None, before: Some(before) }))
     }
 
     /// The person is still at it: another message of the same act, or of one the window cannot tell from it.
@@ -56,7 +74,7 @@ impl Click {
     pub fn take(&self, now: Time, what: Use) -> bool {
         let mut inner = self.0.lock().expect("click lock");
         let good = inner.is_good(now, &what);
-        if good {
+        if good && !inner.is_twice(now, &what) {
             inner.used = Some(what);
         }
         good
@@ -87,6 +105,30 @@ mod tests {
         assert!(!asked.take(Time(0), Use::Other) && !asked.take(Time(0), file("a")));
         asked.give_back();
         assert!(asked.is_good(Time(0), &file("a")));
+    }
+
+    #[test]
+    fn the_second_half_of_a_double_click_uses_up_nothing() {
+        let next = |used: Use| {
+            let first = Arc::new(Click::new(Time(0)));
+            assert!(first.take(Time(1), used));
+            Click::after(first, Time(100))
+        };
+        let second = next(file("b"));
+        assert!(second.take(Time(101), file("b")) && second.take(Time(102), file("b")));
+        assert!(second.take(Time(200), file("c")), "the next click's file");
+        assert!(!second.take(Time(201), file("d")), "one file more, and no other");
+        // Another file, a question, or the same file a while later: the click is for that.
+        let other = next(file("b"));
+        assert!(other.take(Time(101), file("c")) && !other.take(Time(102), file("d")));
+        let asked = next(Use::Other);
+        assert!(asked.take(Time(101), Use::Other) && !asked.take(Time(102), file("c")));
+        let late = next(file("b"));
+        late.again(Time(GESTURE_MS + 1));
+        assert!(late.take(Time(GESTURE_MS + 1), file("b")) && !late.take(Time(GESTURE_MS + 2), file("c")));
+        // Nothing is saved up over several acts.
+        let third = Click::after(Arc::new(next(file("b"))), Time(150));
+        assert!(third.take(Time(151), file("b")) && !third.take(Time(152), file("c")));
     }
 
     #[test]

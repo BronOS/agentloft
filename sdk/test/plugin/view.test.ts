@@ -151,6 +151,7 @@ describe('the page module', () => {
     const h = harness()
     h.keys(true)
     await ready(h)
+    assert.deepEqual(await h.next(), { t: 'here', here: true }, 'they came while it loaded')
     h.keys(false)
     assert.deepEqual(await h.next(), { t: 'here', here: false })
     h.keys(true)

@@ -304,12 +304,27 @@ describe('a click this window hears of a moment after the page', () => {
     p.say({ t: 'here', here: true })
     p.say({ t: 'msg', data: 'open' })
     p.say({ t: 'dirty', dirty: true })
-    await later(15)
+    // As late as WebKit was seen to be on a busy machine.
+    await later(300)
     expect(p.got.map(({ m }) => m.t)).toEqual(['here'])
     p.keys.here = true
     await vi.waitFor(() => expect(p.got).toHaveLength(3))
     expect(p.got.slice(1)).toEqual([{ m: { t: 'msg', data: 'open' }, gesture: true }, { m: { t: 'dirty', dirty: true }, gesture: true }])
     expect(p.acts[1]).toBeTypeOf('number')
+    p.end()
+  })
+
+  it('hears at once where the keys are, also from a page whose press it waits for', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.word.isActive = true
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 'open' })
+    p.say({ t: 'here', here: true })
+    await vi.waitFor(() => expect(p.got.map(({ m }) => m.t)).toEqual(['here']))
+    p.keys.here = true
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(p.got[1]).toEqual({ m: { t: 'msg', data: 'open' }, gesture: true })
     p.end()
   })
 
@@ -326,7 +341,7 @@ describe('a click this window hears of a moment after the page', () => {
     p.say({ t: 'msg', data: 2 })
     const from = performance.now()
     await vi.waitFor(() => expect(p.got).toHaveLength(2))
-    expect(performance.now() - from).toBeLessThan(400)
+    expect(performance.now() - from).toBeLessThan(900)
     expect(p.got[1]!.gesture).toBe(false)
     p.end()
   })

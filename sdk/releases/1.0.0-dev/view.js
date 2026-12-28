@@ -357,6 +357,7 @@ function createView(env) {
         backend = i.backend;
         side.begin(i.file?.line);
         if (env.root !== null) apply(env.root, i.theme);
+        if (env.hasKeys()) send({ t: "here", here: true });
         for (const q of queue.drain()) send(q);
         if (i.host === "settings") env.watchContentHeight(reportHeight);
         ready();
@@ -810,6 +811,7 @@ function guardDrops(w, taken = () => false) {
 }
 
 // view/src/index.ts
+var NO_ACT = /* @__PURE__ */ new Set(["Escape", "Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 var view = createView({
   hash: location.hash,
   parent: window.parent,
@@ -828,7 +830,8 @@ var view = createView({
     return false;
   },
   onPress: (listener) => {
-    for (const press of ["pointerdown", "keydown"]) window.addEventListener(press, (e) => e.isTrusted && listener(false), { capture: true });
+    window.addEventListener("pointerdown", (e) => e.isTrusted && listener(false), { capture: true });
+    window.addEventListener("keydown", (e) => e.isTrusted && !NO_ACT.has(e.key) && listener(false), { capture: true });
     window.addEventListener(
       "click",
       (e) => {
@@ -851,6 +854,7 @@ var view = createView({
     window.addEventListener("focus", () => listener(true));
     window.addEventListener("blur", () => listener(false));
   },
+  hasKeys: () => document.hasFocus(),
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body;

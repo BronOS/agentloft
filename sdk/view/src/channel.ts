@@ -86,6 +86,8 @@ export interface Env {
   onLeave(listener: () => void): void
   /** The keys came to the page, or left it. */
   onKeys(listener: (here: boolean) => void): void
+  /** Whether the page has the keys now. */
+  hasKeys(): boolean
 }
 
 export interface KeyEventLike {
@@ -270,6 +272,8 @@ export function createView(env: Env): View {
         backend = i.backend
         side.begin(i.file?.line)
         if (env.root !== null) apply(env.root, i.theme)
+        // They may have come while the page loaded.
+        if (env.hasKeys()) send({ t: 'here', here: true })
         for (const q of queue.drain()) send(q)
         if (i.host === 'settings') env.watchContentHeight(reportHeight)
         ready()

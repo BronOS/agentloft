@@ -45,6 +45,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   let onHeight: ((px: number) => void) | null = null
   const ownFrame = { nested: true }
   let active = false
+  let withKeys = false
   const attrs: Record<string, string> = {}
   const props: Record<string, string> = {}
   const fetched: Fetched[] = []
@@ -66,6 +67,7 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     onDrag: (l) => void (onDrag = l),
     onLeave: (l) => void (onLeave = l),
     onKeys: (l) => void (onKeys = l),
+    hasKeys: () => withKeys,
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -102,7 +104,10 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
       active = on
     },
     /** The keys come to the page, or go. */
-    keys: (here: boolean) => onKeys!(here),
+    keys(here: boolean) {
+      withKeys = here
+      onKeys!(here)
+    },
     /** The person presses something in the page, or, `picks`, what opens the system's dialog for files. */
     press: (picks = false) => onPress!(picks),
     /** Files from outside are held over the page; whether somebody takes them. */

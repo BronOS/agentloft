@@ -757,7 +757,8 @@ impl Live {
             }
             _ if !now => None,
             _ => {
-                let click = Arc::new(Click::new(at));
+                let before = inner.acts.remove(&connection).map(|(_, click)| click);
+                let click = Arc::new(before.map_or_else(|| Click::new(at), |before| Click::after(before, at)));
                 inner.acts.insert(connection, (n, click.clone()));
                 Some(click)
             }

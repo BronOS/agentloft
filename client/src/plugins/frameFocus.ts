@@ -64,24 +64,32 @@ export function giveFrameFocus(frame: HTMLElement): void {
   if (frame.ownerDocument.activeElement === frame) return
   // WebKit refuses the other way for a page that the person has not touched yet.
   frame.focus()
-  marked = { frame, left: false }
+  marked = { frame, said: false, left: false }
 }
 
 /** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
- * `left`: its page has said since that the keys are gone. */
-let marked: { frame: HTMLElement; left: boolean } | null = null
+ * `said`: its page has spoken of the keys since. `left`: they are gone from it. */
+let marked: { frame: HTMLElement; said: boolean; left: boolean } | null = null
 /** What the pointer came over last, as the guard sees it. */
 let over: EventTarget | null = null
 
 /** A page's word that the keys came to it or left it. */
 export function saysHere(frame: HTMLElement, here: boolean): void {
-  if (marked?.frame === frame) marked.left = !here
+  if (!marked) return
+  if (marked.frame === frame) {
+    marked.said = true
+    marked.left = !here
+  } else if (here && !marked.said && over === frame) {
+    // A page still loading cannot say that the keys left it: so the word of the one under the pointer is enough.
+    marked.left = true
+  }
 }
 
 /**
  * Whether what the person does now is done in this frame. The document knows, but for a frame given the keys by its element:
  * once that one's page has said that they are gone, they are in the page under the pointer. Neither page alone can take a
- * click from another: the one that has the keys would have to give them up, and the pointer has to be over the other.
+ * click from another: the one that has the keys would have to give them up, or not have loaded yet, and the pointer has to
+ * be over the other.
  */
 export function hasKeys(frame: unknown): boolean {
   const active = globalThis.document?.activeElement
