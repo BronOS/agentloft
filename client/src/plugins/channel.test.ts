@@ -15,7 +15,7 @@ const INIT: Init = {
 
 /** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
 function rig(activation = false, focused = true) {
-  const keys = { here: focused }
+  const keys = { here: focused, crossed: false }
   const word = { isActive: activation, hasBeenActive: activation }
   const sent: { message: unknown; transfer?: Transferable[] }[] = []
   const win = {
@@ -50,6 +50,11 @@ function rig(activation = false, focused = true) {
     inbox,
     activation: { userActivation: word as UserActivation },
     focused: () => keys.here,
+    crossed: () => {
+      if (!keys.crossed) return false
+      keys.crossed = false
+      return (keys.here = true)
+    },
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
@@ -312,6 +317,29 @@ describe('a click this window hears of a moment after the page', () => {
     expect(p.got.slice(1)).toEqual([{ m: { t: 'msg', data: 'open' }, gesture: true }, { m: { t: 'dirty', dirty: true }, gesture: true }])
     expect(p.acts[1]).toBeTypeOf('number')
     p.end()
+  })
+
+  it('counts for its page when it crossed with the window’s own move of the keys, but never without the browser’s word', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.keys.crossed = true
+    p.word.isActive = true
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 'open' })
+    await vi.waitFor(() => expect(p.got).toHaveLength(1))
+    expect(p.got[0]).toEqual({ m: { t: 'msg', data: 'open' }, gesture: true })
+    expect(p.acts[0]).toBeTypeOf('number')
+    p.end()
+
+    const q = await page()
+    q.keys.here = false
+    q.keys.crossed = true
+    q.word.isActive = false
+    q.say({ t: 'msg', data: 'open' })
+    await vi.waitFor(() => expect(q.got).toHaveLength(1))
+    expect(q.got[0]!.gesture).toBe(false)
+    expect(q.keys.crossed, 'the keys stay where they went').toBe(true)
+    q.end()
   })
 
   it('hears at once where the keys are, also from a page whose press it waits for', async () => {

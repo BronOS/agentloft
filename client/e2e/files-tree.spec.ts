@@ -131,6 +131,23 @@ test('a click on the next file right after one has the keys opens it, without a 
   }
 })
 
+test('a click in the tree just as a double click’s file gets the keys opens the next file, without a question', async ({ page }) => {
+  const p = await project()
+  await at(page, p)
+  await row(page, 'src').click()
+  await expect(row(page, 'b.ts')).toBeVisible()
+  const next = (await row(page, 'run.log').boundingBox())!
+  // The window gives the file the keys a moment after it opened: somewhere here the click comes at that same moment.
+  for (const ms of [0, 40, 80, 120, 160, 200, 250, 300, 400]) {
+    await row(page, 'b.ts').dblclick()
+    await page.waitForTimeout(ms)
+    await page.mouse.click(next.x + 40, next.y + next.height / 2)
+    await expect(text(page), `${ms} ms after`).toContainText('// run.log')
+    await expect(page.getByText('It asked without a click from you')).toHaveCount(0)
+    for (const name of ['run.log', 'b.ts']) await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+  }
+})
+
 test('the keyboard does everything, and its keys stay in the tree', async ({ page }) => {
   const p = await project()
   const typed = join(p.folder, '..', `typed-${n}`)

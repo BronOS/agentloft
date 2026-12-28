@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
+import { crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -66,6 +66,27 @@ it('a page still loading cannot say that the keys left it: the word of the page 
   expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
   saysHere(other, true)
   expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+})
+
+it('a press that crossed with this window’s own move of the keys gets them back, once, and only under the pointer', () => {
+  const opened = document.createElement('iframe')
+  frame.parentElement!.append(opened)
+  giveFrameFocus(frame)
+  // Nothing was taken from it.
+  over(frame)
+  expect(crossed(frame, performance.now())).toBe(false)
+  giveFrameFocus(opened)
+  expect([hasKeys(frame), hasKeys(opened)]).toEqual([false, true])
+  over(opened)
+  expect(crossed(frame, performance.now()), 'the pointer is elsewhere').toBe(false)
+  over(frame)
+  expect(crossed(opened, performance.now()), 'not the page they were taken from').toBe(false)
+  expect(crossed(frame, performance.now() + 600), 'long after').toBe(false)
+  expect(crossed(frame, performance.now())).toBe(true)
+  expect([hasKeys(frame), hasKeys(opened)]).toEqual([true, false])
+  over(opened)
+  expect(crossed(opened, performance.now()), 'the page that lost them again takes nothing').toBe(false)
+  expect(crossed(frame, performance.now())).toBe(false)
 })
 
 describe('focus entering a plugin’s frame', () => {

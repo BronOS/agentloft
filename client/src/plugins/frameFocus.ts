@@ -56,6 +56,8 @@ let given: HTMLElement | null = null
 
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
+  const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
+  taken = from ? { from, at: performance.now() } : null
   given = frame
   // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
   // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
@@ -70,6 +72,23 @@ export function giveFrameFocus(frame: HTMLElement): void {
 /** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
  * `said`: its page has spoken of the keys since. `left`: they are gone from it. */
 let marked: { frame: HTMLElement; said: boolean; left: boolean } | null = null
+/** The page this window itself took the keys from last, for another. */
+let taken: { from: HTMLElement; at: number } | null = null
+/** For how long after that a press may still turn out to have been made in the page that had them. */
+const CROSSED_MS = 500
+
+/**
+ * The person pressed in this page (the caller has the browser's word that they pressed) just as this window moved the keys
+ * from it to another: an opened file's page gets them a moment after it was asked for. The press is the later wish, so the
+ * keys go back, once. Whether they did.
+ */
+export function crossed(frame: unknown, at: number): boolean {
+  if (taken === null || taken.from !== frame || over !== frame || at - taken.at > CROSSED_MS) return false
+  giveFrameFocus(taken.from)
+  taken = null
+  return true
+}
+
 /** What the pointer came over last, as the guard sees it. */
 let over: EventTarget | null = null
 

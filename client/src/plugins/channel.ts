@@ -7,7 +7,7 @@
 
 import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
-import { hasKeys } from './frameFocus.ts'
+import { crossed, hasKeys } from './frameFocus.ts'
 import type { FileAnswer, FileForm } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
@@ -289,6 +289,8 @@ export interface ChannelOptions {
   /** Whether the frame has the focus: a click in the page focuses its frame, one on core's chrome does not. By default,
    * as `hasKeys` finds it. */
   focused?: () => boolean
+  /** Whether a press told of `at` crossed with this window's own move of the keys, and they are back (`crossed`). */
+  crossed?: (at: number) => boolean
 }
 
 export interface Channel {
@@ -330,12 +332,13 @@ export function openChannel(o: ChannelOptions): Channel {
     const focused = o.focused ?? (() => hasKeys(o.frame))
     const ch = new MessageChannel()
     port = ch.port1
-    const known = () => focused() && gesture(o.activation)
+    const back = o.crossed ?? ((at: number) => crossed(o.frame, at))
+    const known = (at: number) => gesture(o.activation) && (focused() || back(at))
     /** Waits until this window knows of the press that the page told of `at`, or for as long as that may take; then `then`. */
     const hold = (at: number, then?: () => void) => {
       const all: [unknown, number][] = []
       const look = () => {
-        if (!closed && !known() && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
+        if (!closed && !known(at) && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
         then?.()
         release()
       }
@@ -348,12 +351,12 @@ export function openChannel(o: ChannelOptions): Channel {
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page.
       if (msg === null) return
-      const here = focused()
+      const here = focused() || ((msg.t === 'acted' || msg.t === 'msg') && known(at))
       const active = here && gesture(o.activation)
       if (msg.t === 'acted') {
         // Counted now, while the browser still says it.
         if (active) acts.pressed()
-        else hold(at, () => known() && acts.pressed())
+        else hold(at, () => known(at) && acts.pressed())
         return
       }
       if (msg.t === 'picks') {
