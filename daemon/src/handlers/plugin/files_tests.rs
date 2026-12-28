@@ -1290,6 +1290,20 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
 }
 
+/// The call waits longer than the sign-in in it, so what the plugin hears is why the sign-in ended, never a bare `timeout`.
+#[tokio::test]
+async fn a_sign_in_call_outlives_the_sign_in() {
+    let r = rig();
+    let provider =
+        json!({"authUrl": "https://a.example/a", "tokenUrl": "https://a.example/t", "clientId": "c", "scopes": []});
+    let ask = Ask { cause: None, timeout_ms: None };
+    let started = tokio::time::Instant::now();
+    let asked = r.router.handle(&r.state, &r.caller(), "host.oauth.authorize", json!({"provider": provider}), ask);
+    let Answer::Later { deadline, .. } = asked.answer else { panic!("it waits for the person") };
+    let exchange = std::time::Duration::from_secs(30);
+    assert!(deadline > started + crate::plugins::oauth::SIGN_IN_DEADLINE + exchange);
+}
+
 /// The person's click in another plugin's page, handed on, starts this plugin's sign-in in the window of that click: once,
 /// within its 2 s, and only there.
 #[tokio::test]

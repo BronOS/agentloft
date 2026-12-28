@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 
 use super::files::host_of;
 use super::net::client;
-use crate::plugins::oauth::{Grant, Grants, OAuth, OAuthRefusal, Provider, Reach};
+use crate::plugins::oauth::{Grant, Grants, OAuth, OAuthRefusal, Provider, Reach, SIGN_IN_CALL};
 use crate::plugins::ports::{HoldKind, SecretKey, SecretStore};
 use crate::router::{ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
@@ -26,7 +26,7 @@ use crate::state::State;
 static PENDING: LazyLock<Arc<Mutex<HashSet<String>>>> = LazyLock::new(Arc::default);
 
 pub fn register(r: &mut Router<State>) {
-    r.add_later::<HostOAuthAuthorize>(Limit::taking(300), |s, call, p| {
+    r.add_later::<HostOAuthAuthorize>(Limit::taking(SIGN_IN_CALL.as_secs()), |s, call, p| {
         let s = s.clone();
         // Now: the handler may answer before this has got to the page, and its click goes with it.
         let handed = super::links::handed(&s, &call.identity, call.cause.as_ref(), call.cause_call, p.client);
