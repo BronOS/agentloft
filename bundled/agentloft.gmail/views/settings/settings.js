@@ -2,50 +2,37 @@
 // backend says (account.js) and asks for one thing at a time. No token, secret or client ID ever comes here.
 
 import { view } from '/sdk/1/view.js'
+import { shown } from './shown.js'
 
 const $ = (id) => document.getElementById(id)
-const MAY = 'Reads mail, and marks it read or unread.'
 
 /** The address of a page of Google's that the problem shown leads to. */
 let page
 let drawn = false
 
-function draw({ state, email, hasClient, problem }) {
-  const signedIn = state === 'signedIn'
-  const waiting = state === 'waiting'
-  $('who').textContent = waiting ? 'Waiting for Google' : signedIn ? (email ?? 'Your Google account') : 'Not signed in'
-  $('what').textContent = waiting
-    ? 'Finish the sign-in in your browser. If Google shows an error there, press Cancel and check the client ID, and that the client’s type is “Desktop app”.'
-    : signedIn
-      ? `Signed in. ${MAY}`
-      : hasClient
-        ? `Opens Google in your browser. ${MAY}`
-        : 'First make your Google app: the steps are below.'
-
+function draw(account) {
+  const now = shown(account)
   const had = document.activeElement
-  $('sign-in').hidden = signedIn || waiting
-  $('sign-in').className = hasClient ? 'al-primary' : ''
-  $('cancel').hidden = !waiting
-  $('sign-out').hidden = !signedIn
+  $('who').textContent = now.who
+  $('what').textContent = now.what
+  $('sign-in').className = account.hasClient ? 'al-primary' : ''
+  $('problem').hidden = !now.problem
+  if (now.problem) {
+    $('problem').dataset.tone = now.problem.tone
+    $('problem-title').textContent = now.problem.title
+    $('problem-text').textContent = now.problem.text
+  }
+  page = now.page?.url
+  $('problem-page').textContent = now.page?.label ?? ''
+
+  for (const [id, there] of Object.entries(now.buttons)) $(id).hidden = !there
   // The keys stay on what took the place of the button pressed.
-  if (had instanceof HTMLButtonElement && had.closest('.al-set-control') && had.hidden) {
+  if (had instanceof HTMLButtonElement && had.closest('.al-set-control, #problem') && had.hidden) {
     document.querySelector('.al-set-control button:not([hidden])')?.focus()
   }
 
-  $('problem').hidden = !problem
-  if (problem) {
-    $('problem').dataset.tone = problem.tone
-    $('problem-title').textContent = problem.title
-    $('problem-text').textContent = problem.text
-    $('problem-sign-in').hidden = !(problem.signIn && signedIn)
-    $('problem-again').hidden = !problem.again
-    $('problem-page').hidden = !problem.page
-    page = problem.page?.url
-    $('problem-page').textContent = problem.page?.label ?? ''
-  }
-
   // Open for the one who has not made the app yet; after that as the person leaves it.
-  if (!drawn) $('steps').open = !hasClient && !signedIn
+  if (!drawn) $('steps').open = !account.hasClient && account.state === 'signedOut'
   drawn = true
   $('account').hidden = false
   $('off').hidden = true

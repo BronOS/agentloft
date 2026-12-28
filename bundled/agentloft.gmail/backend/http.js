@@ -135,7 +135,7 @@ function refusal(res, text) {
   const status = res.status
   const is = (...names) => reasonsOf(text).some((r) => names.includes(r))
   if (status === 401) return new GmailError('auth', 'Gmail does not take the sign-in.', { status })
-  if (status === 429 || status >= 500 || (status === 403 && is('rateLimitExceeded', 'userRateLimitExceeded'))) {
+  if (status === 429 || status >= 500 || (status === 403 && is('rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded'))) {
     const seconds = Number(res.headers.get('retry-after') ?? NaN)
     return new GmailError('busy', 'Gmail asks to wait.', { status, retryMs: seconds >= 0 ? seconds * 1000 : undefined })
   }

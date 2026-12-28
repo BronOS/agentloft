@@ -177,6 +177,9 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - [x] ➕ the daemon tells a wrong client apart: `invalidClient`, beside `invalidGrant` (protocol, daemon, SDK)
 - [x] ➕ Settings does what a plugin asks of the window, a link, a copy or a notice: only the main window did, so no sign-in
       opened from a settings page (`client/src/settings/plugins/Asked.tsx`)
+- [x] ➕ from the review: a button for every state (`test/states.test.mjs` has them all); Cancel and Sign out win over a sign-in
+      or a call on its way, and a sign-out with the store locked is finished later; a call never goes on with another
+      account's token (task 6: it then fails as `cancelled`); the sign-in's own 5 min decide, not the call's
 - [x] suites green
 
 ### Task 6: Gmail: the feed [model: opus]

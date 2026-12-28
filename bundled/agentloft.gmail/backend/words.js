@@ -9,10 +9,9 @@ export const PAGES = {
 }
 
 /**
- * `again`: a look at Gmail may find it fixed, so the page has Check again. `signIn`: it takes a new sign-in, also when
- * one is there.
- * @type {Record<string, { title: string, text: string, tone: 'warn' | 'error', page?: keyof typeof PAGES, again?: true,
- *   signIn?: true }>}
+ * `again`: a look at Gmail may find it fixed, so the page has Check again. Anything else takes a new sign-in, and the page
+ * has Sign in, also when an earlier one is there. A text names no other button of ours (test/states.test.mjs).
+ * @type {Record<string, { title: string, text: string, tone: 'warn' | 'error', page?: keyof typeof PAGES, again?: true }>}
  */
 const WORDS = {
   noClient: {
@@ -40,7 +39,6 @@ const WORDS = {
     tone: 'warn',
     title: 'You changed the client ID',
     text: 'Gmail still uses the sign-in of the earlier one. Sign in again to use the new one.',
-    signIn: true,
   },
   // Why a refresh token stops: https://developers.google.com/identity/protocols/oauth2#expiration
   ended: {
@@ -50,13 +48,19 @@ const WORDS = {
     page: 'audience',
   },
   lost: { tone: 'warn', title: 'The sign-in is gone', text: 'It is no longer kept on this computer. Sign in again.' },
-  denied: { tone: 'warn', title: 'The sign-in was refused at Google', text: 'Nothing was changed. To use Gmail, sign in again and allow it there.' },
-  // A person may leave a permission out: https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions
+  // No on Google's page, or `admin_policy_enforced` where the sign-in is exchanged for a token.
+  denied: {
+    tone: 'warn',
+    title: 'The sign-in was refused at Google',
+    text: 'Nothing was changed. To use Gmail, sign in again and allow it there. With a work or school account, its administrator may have to allow your app first.',
+  },
+  // No box is named: Google has none on its page for an app that asks for one thing, which is allowed or refused whole
+  // (https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions). So this should not happen, but
+  // Google says there to look at what was granted all the same.
   noAccess: {
     tone: 'warn',
     title: 'Google gave no access to your mail',
-    text: 'The box for Gmail was not ticked on Google’s page. Sign in again and tick it.',
-    signIn: true,
+    text: 'Sign in again, and allow what Google’s page asks for.',
   },
   apiOff: {
     tone: 'error',
@@ -65,7 +69,8 @@ const WORDS = {
     page: 'gmailApi',
     again: true,
   },
-  // 403 `domainPolicy`: https://developers.google.com/workspace/gmail/api/guides/handle-errors
+  // 403 `domainPolicy`: https://developers.google.com/workspace/gmail/api/guides/handle-errors, and `admin_policy_enforced`
+  // when a sign-in is renewed: https://developers.google.com/identity/protocols/oauth2#expiration
   refused: {
     tone: 'error',
     title: 'Google refuses access to this mailbox',
@@ -75,7 +80,7 @@ const WORDS = {
   timeout: {
     tone: 'warn',
     title: 'The sign-in was not finished',
-    text: 'agentloft waited 5 minutes for Google’s page. Sign in again. If Google shows an error there, check the client ID, and that the client’s type is “Desktop app”.',
+    text: 'agentloft waited 5 minutes for Google’s page. Sign in again. If Google shows an error there, check the client ID, that the client’s type is “Desktop app”, and that you picked the right Google account.',
   },
   elsewhere: {
     tone: 'warn',
@@ -92,15 +97,35 @@ const WORDS = {
     text: 'The sign-in is kept there, and cannot be read or saved until it opens again. Settings › Plugins says why.',
     again: true,
   },
+  leaving: {
+    tone: 'error',
+    title: 'The sign-out is not finished',
+    text: 'Gmail is no longer read, but the sign-in is still in agentloft’s secret store, which is locked. Press Check again once it opens. Settings › Plugins says why it is locked.',
+    again: true,
+  },
   failed: { tone: 'error', title: 'Google did not finish the sign-in', text: 'Check your connection, wait a minute, and sign in again.' },
   network: { tone: 'warn', title: 'Gmail cannot be reached', text: 'Check your connection, then press Check again. You are still signed in.', again: true },
-  wait: { tone: 'warn', title: 'Gmail asks to wait', text: 'It has a problem, or was asked too often. Press Check again in a few minutes. You are still signed in.', again: true },
+  // Too many at once, a fault of Google's, or the project's limit for a day (403 `dailyLimitExceeded`).
+  wait: {
+    tone: 'warn',
+    title: 'Gmail asks to wait',
+    text: 'It has a problem, or was asked too often. Press Check again in a few minutes. If it still says so, your Google app may have used up its limit for today. You are still signed in.',
+    again: true,
+  },
+  // An account without Gmail is said to get 400 "Mail service not enabled". Google does not document it
+  // (https://developers.google.com/workspace/gmail/api/guides/handle-errors), so this only says that it may be so.
+  odd: {
+    tone: 'warn',
+    title: 'agentloft cannot use Gmail’s answer',
+    text: 'Press Check again in a few minutes. If it stays, this Google account may have no Gmail. You are still signed in.',
+    again: true,
+  },
 }
 export const WHYS = Object.keys(WORDS)
 
 /** The words for a reason: { why, title, text, tone, again, signIn, page? }; null for none. */
 export function say(why) {
   if (!why) return null
-  const { page, again = false, signIn = false, ...words } = WORDS[why] ?? WORDS.failed
-  return { why, ...words, again, signIn, ...(page ? { page: PAGES[page] } : {}) }
+  const { page, again = false, ...words } = WORDS[why] ?? WORDS.failed
+  return { why, ...words, again, signIn: !again, ...(page ? { page: PAGES[page] } : {}) }
 }

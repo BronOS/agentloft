@@ -4,7 +4,7 @@
 // only this daemon's socket in the temp data folder can answer.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -105,6 +105,8 @@ export type Daemon = {
   url: string
   /** The data folder; HOME is `home` beside it, never inside: the daemon grants nothing beneath its data folder. */
   dataDir: string
+  /** All it wrote to stderr so far, when the test asked to keep it. */
+  stderr(): string
   /** HOME for the daemon's shells: a place for test projects. */
   home: string
   /** The daemon's temp folder. */
@@ -144,10 +146,10 @@ function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<strin
   })
 }
 
-function launch(env: NodeJS.ProcessEnv, port: number, extra: string[]): Promise<{ child: ChildProcess; port: number }> {
+function launch(env: NodeJS.ProcessEnv, port: number, extra: string[], stderr: number | 'inherit'): Promise<{ child: ChildProcess; port: number }> {
   const child = spawn(join(BIN, 'agentloft-daemon'), ['--exit-with-stdin', '--port', String(port), ...extra], {
     env,
-    stdio: ['pipe', 'pipe', 'inherit'],
+    stdio: ['pipe', 'pipe', stderr],
   })
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -230,8 +232,9 @@ export type PluginKnobs = {
   trash?: string
 }
 
-/** `fakes`: folders of a test's own fake programs, put first on the daemon's PATH (before the shims). */
-export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs; fakes?: string[] } = {}): Promise<Daemon> {
+/** `fakes`: folders of a test's own fake programs, put first on the daemon's PATH (before the shims). `keepStderr`: stderr
+ * goes to a file, for the test to read, not to the runner's. */
+export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs; fakes?: string[]; keepStderr?: boolean } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
   if (!opts.dataDir) sweepStale()
   // The run's folder holds the data folder `d` and HOME side by side; a given data folder gets its HOME beside it.
@@ -269,7 +272,17 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
     })
   }
   const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...plugins })]
-  let { child, port } = await launch(env, 0, extra)
+  const errFile = join(root, 'stderr.log')
+  const start = async (at: number) => {
+    if (!opts.keepStderr) return launch(env, at, extra, 'inherit')
+    const fd = openSync(errFile, 'a')
+    try {
+      return await launch(env, at, extra, fd)
+    } finally {
+      closeSync(fd)
+    }
+  }
+  let { child, port } = await start(0)
   const url = `http://localhost:${port}`
   const clients: Client[] = []
   const folder = (name: string) => {
@@ -326,6 +339,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   return {
     url,
     dataDir,
+    stderr: () => readFileSync(errFile, 'utf8'),
     home,
     temp,
     ownerLink,
@@ -366,7 +380,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
       ownerClient = null
       trustedClient = null
       await exited(child)
-      ;({ child } = await launch(env, port, extra))
+      ;({ child } = await start(port))
     },
     async crash() {
       for (const c of clients.splice(0)) c.close()
@@ -377,7 +391,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
         child.kill('SIGKILL')
         await gone
       }
-      ;({ child } = await launch(env, port, extra))
+      ;({ child } = await start(port))
     },
     path,
     standInState: join(root, 'stand-in'),

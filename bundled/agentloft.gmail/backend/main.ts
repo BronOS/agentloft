@@ -13,6 +13,7 @@ export default definePlugin({
     const account = new Account({
       oauth: ctx.oauth,
       secrets: ctx.secrets,
+      storage: ctx.storage.app,
       settings: ctx.settings,
       changed: () => {
         for (const p of pages) p.post({ account: account.status() }).catch(() => {})

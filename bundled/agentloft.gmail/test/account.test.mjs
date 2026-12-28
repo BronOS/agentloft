@@ -1,81 +1,11 @@
 // The account against a host that is played here: what is kept, what the person is told, and what is never said.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Account, SCOPE } from '../backend/account.js'
 import { GmailError } from '../backend/http.js'
 import { PAGES, say, WHYS } from '../backend/words.js'
+import { ID, refusal, rig, SECRET, settle, why } from './rig.mjs'
 
-const ID = '4821-harbor.apps.googleusercontent.com'
-const SECRET = 'GOCSPX-SECRET'
 const limit = { timeout: 3000 }
-const settle = () => new Promise((go) => setTimeout(go, 5))
-const refusal = (reason, code = 'failed') => Object.assign(new Error('the daemon’s words'), { code, reason })
-
-/** @param {{ kept?: object | null, clientId?: string, secret?: string | null }} [o] */
-function rig({ kept = null, clientId = ID, secret = SECRET } = {}) {
-  const r = {
-    values: { clientId },
-    secret,
-    kept: kept && JSON.stringify(kept),
-    locked: false,
-    now: Date.parse('2026-12-28T12:00:00Z'),
-    /** Sign-ins asked of the daemon: { provider, signal, yes(token), no(reason) }. */
-    asked: [],
-    refreshed: [],
-    forgotten: [],
-    called: [],
-    waited: [],
-    said: [],
-    /** What a renewal and a call to Gmail answer. */
-    refresh: async () => r.token('AT-2'),
-    gmail: async () => ({ emailAddress: 'sam@harbor.example' }),
-    token: (accessToken, more = {}) => ({
-      grant: 'G-1',
-      accessToken,
-      expiresAt: new Date(r.now + 3_600_000).toISOString(),
-      grantedScopes: [SCOPE],
-      ...more,
-    }),
-  }
-  const store = (work) => async (...args) => {
-    if (r.locked) throw refusal('locked')
-    return work(...args)
-  }
-  r.account = new Account({
-    settings: { get: async () => r.values, secret: async () => r.secret },
-    secrets: {
-      get: store(() => r.kept),
-      set: store((_, v) => void (r.kept = v)),
-      delete: store(() => void (r.kept = null)),
-    },
-    oauth: {
-      authorize: (provider, { signal }) =>
-        new Promise((yes, no) => {
-          signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { code: 'cancelled' })))
-          r.asked.push({ provider, signal, yes, no: (reason, code) => no(refusal(reason, code)) })
-        }),
-      refresh: (grant) => (r.refreshed.push(grant), r.refresh(grant)),
-      forget: async (grant) => void r.forgotten.push(grant),
-    },
-    changed: () => r.said.push(r.account.status()),
-    call: (name, args, o) => (r.called.push({ name, args, token: o.token }), r.gmail(o.token)),
-    now: () => r.now,
-    wait: async (ms) => void r.waited.push(ms),
-  })
-  r.status = () => r.account.status()
-  r.begin = async () => {
-    r.account.settings(r.values)
-    await r.account.start()
-    await r.account.check()
-  }
-  r.signIn = async (more) => {
-    await r.account.signIn()
-    r.asked.at(-1).yes(r.token('AT-1', more))
-    await settle()
-  }
-  return r
-}
-const why = (r) => r.status().problem?.why ?? null
 
 test('a sign-in: what Google is asked for, who it is, and what is kept', limit, async () => {
   const r = rig()
@@ -153,7 +83,7 @@ test('what Google or the daemon refuses is said, and nothing is kept', limit, as
   assert.equal(why(r), 'limited')
 })
 
-test('a box left out at Google: the sign-in is given back, and an earlier one stays', limit, async () => {
+test('less than was asked for: the sign-in is given back, and an earlier one stays', limit, async () => {
   const r = rig()
   await r.begin()
   await r.signIn({ grantedScopes: ['openid'] })
@@ -186,7 +116,7 @@ test('a sign-in that ran out is forgotten, and why is kept over a restart', limi
 
 test('Google out of reach, or a locked store, ends no sign-in', limit, async () => {
   const r = rig({ kept: { clientId: ID, grant: 'G-1', email: 'sam@harbor.example' } })
-  for (const [reason, want] of [['badResponse', 'network'], ['timeout', 'network'], ['locked', 'locked']]) {
+  for (const [reason, want] of [['badResponse', 'network'], ['timeout', 'network'], ['denied', 'refused'], ['locked', 'locked']]) {
     r.refresh = async () => {
       throw refusal(reason)
     }
@@ -213,7 +143,7 @@ test('a sign-in that cannot be kept is none', limit, async () => {
   r.locked = true
   r.asked[0].yes(r.token('AT-1'))
   await settle()
-  assert.deepEqual([r.status().state, why(r), r.forgotten], ['signedOut', 'locked', ['G-1']])
+  assert.deepEqual([r.status().state, why(r), r.toForget, r.kept], ['signedOut', 'locked', ['G-1'], null])
 })
 
 test('a token is renewed a minute early, once for all, and when Gmail does not take it', limit, async () => {
@@ -247,7 +177,7 @@ test('what Gmail refuses is said until it answers again; a missing mail is no pr
   const r = rig()
   await r.begin()
   await r.signIn()
-  for (const [kind, want] of [['apiOff', 'apiOff'], ['scope', 'noAccess'], ['refused', 'refused'], ['busy', 'wait'], ['bad', 'wait'], ['network', 'network'], ['notFound', null], ['cancelled', null]]) {
+  for (const [kind, want] of [['apiOff', 'apiOff'], ['scope', 'noAccess'], ['refused', 'refused'], ['busy', 'wait'], ['bad', 'odd'], ['network', 'network'], ['notFound', null], ['cancelled', null]]) {
     r.gmail = async () => {
       throw new GmailError(kind, 'no')
     }
@@ -282,7 +212,7 @@ test('Sign out forgets it here, also one that is just coming', limit, async () =
   await r.signIn()
   await r.account.signOut()
   assert.deepEqual(r.status(), { state: 'signedOut', email: null, hasClient: true, problem: null })
-  assert.deepEqual([r.forgotten, r.kept], [['G-1'], null])
+  assert.deepEqual([r.forgotten, r.kept, r.marks.size], [['G-1'], null, 0])
   await assert.rejects(r.account.call('profile', {}), { why: null })
 
   await r.account.signIn()
@@ -305,6 +235,249 @@ test('another client ID: the sign-in stays until there is a new one, which takes
   await r.signIn({ grant: 'G-2' })
   assert.deepEqual([r.status().state, why(r), r.forgotten], ['signedIn', null, ['G-1']])
   assert.deepEqual(JSON.parse(r.kept).clientId, `9${ID}`)
+})
+
+test('a sign-out with the store locked is not undone: by Check again, by Sign in, or by a restart', limit, async () => {
+  const left = async () => {
+    const r = rig({ kept: { clientId: ID, grant: 'G-1', email: 'sam@harbor.example' } })
+    await r.begin()
+    r.locked = true
+    await r.account.signOut()
+    assert.deepEqual([r.status().state, why(r), r.forgotten], ['signedOut', 'leaving', []])
+    // Nothing of the account is in the mark.
+    assert.deepEqual([...r.marks], [['signedOut', true]])
+    await r.account.check()
+    assert.equal(why(r), 'leaving')
+    return r
+  }
+  const over = (r) => assert.deepEqual([r.status().state, why(r), r.forgotten, r.kept, r.marks.size], ['signedOut', null, ['G-1'], null, 0])
+
+  const r = await left()
+  r.locked = false
+  await r.account.check()
+  over(r)
+
+  const later = (await left()).again()
+  later.locked = true
+  await later.begin()
+  assert.deepEqual([later.status().state, why(later)], ['signedOut', 'leaving'])
+  later.locked = false
+  await later.account.check()
+  over(later)
+  assert.deepEqual(later.called, [])
+
+  const next = (await left()).again()
+  await next.begin()
+  over(next)
+
+  const anew = await left()
+  await anew.account.signIn()
+  assert.deepEqual([why(anew), anew.asked.length], ['leaving', 0])
+  anew.locked = false
+  await anew.signIn({ grant: 'G-2' })
+  assert.deepEqual([anew.status().state, why(anew), anew.forgotten, anew.marks.size], ['signedIn', null, ['G-1'], 0])
+  assert.equal(JSON.parse(anew.kept).grant, 'G-2')
+  const kept = anew.again()
+  await kept.begin()
+  assert.equal(kept.status().state, 'signedIn')
+})
+
+/** A promise to be settled by hand. */
+const gate = () => {
+  const g = {}
+  g.done = new Promise((yes, no) => Object.assign(g, { yes, no }))
+  return g
+}
+
+test('an earlier sign-in is forgotten only once the new one is known and kept', limit, async () => {
+  const r = rig({ kept: { clientId: ID, grant: 'G-0', email: 'sam@harbor.example' } })
+  await r.begin()
+  r.did.length = 0
+  r.gmail = async () => (assert.deepEqual(r.did, []), { emailAddress: 'mira@harbor.example' })
+  await r.signIn({ grant: 'G-9' })
+  assert.deepEqual([r.did, r.status().email], [['keep G-9', 'forget G-0'], 'mira@harbor.example'])
+})
+
+test('Cancel and Sign out win at every step after Google’s answer', limit, async () => {
+  for (const end of ['cancel', 'signOut']) {
+    for (const step of ['profile', 'keep']) {
+      const r = rig({ kept: { clientId: ID, grant: 'G-0', email: 'sam@harbor.example' } })
+      await r.begin()
+      await r.account.signIn()
+      const held = gate()
+      let signal
+      if (step === 'profile') r.gmail = (_, __, s) => ((signal = s), held.done)
+      else r.holdKeep = held.done
+      r.asked[0].yes(r.token('AT-9', { grant: 'G-9' }))
+      await settle()
+      assert.equal(r.status().state, 'waiting', step)
+      const ended = r.account[end]()
+      if (signal) assert.equal(signal.aborted, true, 'the look at Gmail is given up')
+      held.yes({ emailAddress: 'mira@harbor.example' })
+      await ended
+      await settle()
+      const what = `${end} at ${step}`
+      if (end === 'cancel') {
+        assert.deepEqual([r.status().state, r.status().email, why(r)], ['signedIn', 'sam@harbor.example', null], what)
+        assert.deepEqual([JSON.parse(r.kept).grant, r.forgotten], ['G-0', ['G-9']], what)
+      } else {
+        assert.deepEqual([r.status().state, why(r), r.kept, r.marks.size], ['signedOut', null, null, 0], what)
+        assert.deepEqual(r.forgotten.toSorted(), ['G-0', 'G-9'], what)
+      }
+      assert.equal(r.account.status().state, r.status().state)
+    }
+  }
+})
+
+test('Sign out finds the earlier sign-in to forget, whatever else waits to be written', limit, async () => {
+  const r = rig({ kept: { clientId: ID, grant: 'G-0' } })
+  await r.account.start()
+  await r.account.signIn()
+  const held = gate()
+  r.holdKeep = held.done
+  r.asked[0].yes(r.token('AT-9', { grant: 'G-9' }))
+  await settle()
+  // The old account's address comes now, and waits its turn to be written.
+  void r.account.check()
+  await settle()
+  const out = r.account.signOut()
+  held.yes()
+  await out
+  await settle()
+  assert.deepEqual([r.forgotten.toSorted(), r.kept, r.status().state], [['G-0', 'G-9'], null, 'signedOut'])
+})
+
+test('a call belongs to the account it began with', limit, async () => {
+  const mark = { thread: '18f0a1', unread: false }
+  // Refused with the old token while the person signs in as somebody else: not tried again with the new one.
+  const r = rig({ kept: { clientId: ID, grant: 'G-0' } })
+  await r.begin()
+  const held = gate()
+  r.gmail = (_, name) => (name === 'setUnread' ? held.done : { emailAddress: 'mira@harbor.example' })
+  const marking = assert.rejects(r.account.call('setUnread', mark), { kind: 'cancelled' })
+  await r.signIn({ grant: 'G-9' })
+  held.no(new GmailError('auth', 'no'))
+  await marking
+  assert.equal(r.called.filter((c) => c.name === 'setUnread').length, 1)
+  assert.deepEqual([r.status().state, why(r)], ['signedIn', null])
+
+  // Signed out while the token is renewed: nothing is sent any more, and the renewal is given up.
+  const out = rig({ kept: { clientId: ID, grant: 'G-0' } })
+  await out.account.start()
+  const renewed = gate()
+  out.refresh = () => renewed.done
+  const late = assert.rejects(out.account.call('setUnread', mark), { kind: 'cancelled' })
+  await settle()
+  await out.account.signOut()
+  assert.equal(out.refreshSignal.aborted, true)
+  renewed.yes(out.token('AT-2'))
+  await late
+  assert.deepEqual([out.called, out.status().state], [[], 'signedOut'])
+
+  // Signed out while it is on its way: it is given up, and its answer is nobody's.
+  const going = rig()
+  await going.begin()
+  await going.signIn()
+  const answer = gate()
+  let signal
+  going.gmail = (_, __, s) => ((signal = s), answer.done)
+  const read = assert.rejects(going.account.call('profile', {}), { kind: 'cancelled' })
+  await settle()
+  await going.account.signOut()
+  assert.equal(signal.aborted, true)
+  answer.yes({ emailAddress: 'sam@harbor.example' })
+  await read
+})
+
+test('a look that began before a new sign-in does not stand in for one after it', limit, async () => {
+  const r = rig({ kept: { clientId: ID, grant: 'G-0' } })
+  await r.account.start()
+  const held = gate()
+  r.gmail = (token) => (token === 'AT-2' ? held.done : { emailAddress: 'mira@harbor.example' })
+  const old = r.account.check()
+  await settle()
+  await r.signIn({ grant: 'G-9' })
+  await r.account.check()
+  assert.equal(r.status().email, 'mira@harbor.example')
+  held.yes({ emailAddress: 'sam@harbor.example' })
+  await old
+  assert.equal(r.status().email, 'mira@harbor.example')
+})
+
+test('a sign-in Gmail cannot be asked about yet is kept; one that opens nothing is not', limit, async () => {
+  for (const [kind, want] of [['apiOff', 'apiOff'], ['refused', 'refused'], ['network', 'network'], ['bad', 'odd']]) {
+    const r = rig()
+    await r.begin()
+    r.gmail = async () => {
+      throw new GmailError(kind, 'no')
+    }
+    await r.signIn()
+    assert.deepEqual([r.status().state, r.status().email, why(r), r.forgotten], ['signedIn', null, want, []], kind)
+  }
+  for (const [kind, want] of [['auth', 'failed'], ['scope', 'noAccess']]) {
+    const r = rig({ kept: { clientId: ID, grant: 'G-0', email: 'sam@harbor.example' } })
+    await r.begin()
+    r.gmail = async () => {
+      throw new GmailError(kind, 'no')
+    }
+    await r.signIn()
+    assert.deepEqual([r.status().email, why(r), r.forgotten, JSON.parse(r.kept).grant], ['sam@harbor.example', want, ['G-1'], 'G-0'], kind)
+  }
+})
+
+test('mail that goes on does not hide why a sign-in failed; a person who looks again ends it', limit, async () => {
+  const r = rig({ kept: { clientId: ID, grant: 'G-0' } })
+  await r.begin()
+  await r.account.signIn()
+  r.asked[0].no('denied')
+  await settle()
+  await r.account.call('profile', {})
+  assert.equal(why(r), 'denied')
+  await r.account.check()
+  assert.equal(why(r), null)
+})
+
+test('a client Google did not take is told of until the person changes its ID or its secret', limit, async () => {
+  const refused = async () => {
+    const r = rig({ kept: { clientId: ID, grant: 'G-1' } })
+    r.refresh = async () => {
+      throw refusal('invalidClient')
+    }
+    await r.begin()
+    assert.equal(why(r), 'wrongClient')
+    return r
+  }
+  const change = async (r, id, secret) => {
+    r.values = { clientId: id }
+    r.secret = secret
+    r.account.settings(r.values)
+    await r.account.look()
+  }
+  const same = await refused()
+  await same.account.look()
+  assert.equal(why(same), 'wrongClient')
+  await change(same, ID, 'GOCSPX-NEW')
+  assert.deepEqual([why(same), same.kept], [null, null])
+
+  const other = await refused()
+  await change(other, `9${ID}`, SECRET)
+  assert.equal(why(other), null)
+  const bad = await refused()
+  await change(bad, 'harbor', SECRET)
+  assert.equal(why(bad), 'badId')
+
+  // Changed while the plugin was off.
+  const off = await refused()
+  off.values = { clientId: `9${ID}` }
+  const later = off.again()
+  await later.begin()
+  assert.equal(why(later), null)
+  // A locked store says nothing about the secret.
+  const locked = await refused()
+  locked.secret = SECRET
+  locked.noSettings = true
+  await locked.account.look()
+  assert.deepEqual([why(locked), locked.status().hasClient], ['wrongClient', true])
 })
 
 test('every problem has words that say what to do, and leads only to Google’s console', () => {

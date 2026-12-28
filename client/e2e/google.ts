@@ -37,6 +37,7 @@ export async function googleDaemon(): Promise<GoogleDaemon> {
   let daemon: Daemon
   try {
     daemon = await startDaemon({
+      keepStderr: true,
       plugins: { ...KNOBS, bundledRoots: [root], netAllow: [google.at], netNames: { 'accounts.google.com:80': google.at, 'oauth2.googleapis.com:80': google.at } },
     })
   } catch (e) {

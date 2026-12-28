@@ -30,6 +30,7 @@ async function started(kept: Record<string, string> = {}) {
   const on: Record<string, Handler> = {}
   const posted: unknown[] = []
   const secrets = new Map(Object.entries(kept))
+  const marks = new Map<string, unknown>()
   const asked: { provider: { authUrl: string }; done: (t: unknown) => void }[] = []
   const reg = { dispose() {} }
   const ctx = {
@@ -37,6 +38,13 @@ async function started(kept: Record<string, string> = {}) {
       get: (k: string) => Promise.resolve(secrets.get(k) ?? null),
       set: (k: string, v: string) => (secrets.set(k, v), Promise.resolve()),
       delete: (k: string) => (secrets.delete(k), Promise.resolve()),
+    },
+    storage: {
+      app: {
+        get: (k: string) => Promise.resolve(marks.has(k) ? { value: marks.get(k), revision: 1 } : null),
+        set: (k: string, v: unknown) => (marks.set(k, v), Promise.resolve()),
+        delete: (k: string) => (marks.delete(k), Promise.resolve()),
+      },
     },
     settings: {
       get: () => Promise.resolve({ clientId: ID }),

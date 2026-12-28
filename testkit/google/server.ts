@@ -1,6 +1,11 @@
 // Google's sign-in, played on this machine for tests: the consent page, which a browser is given in the place of
 // accounts.google.com, and the token address, which a test daemon is sent to for oauth2.googleapis.com. It checks what
 // Google checks: the client, its secret, the code (once), PKCE. The client, the person and the tokens are made up.
+//
+// The consent page is no picture of Google's, which nobody here has seen for such an app. What it does is what Google writes:
+// an app that asks for one thing is allowed or refused whole, "there is no checkbox in the consent screen"
+// (https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions), and an error there does not go
+// back to the program.
 
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -15,8 +20,12 @@ const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 export class GoogleSignIn {
   /** How long an access token lives. Under a minute the plugin renews it at each call. */
   expiresIn = 3600
+  /** The clients it knows, by ID, with their secrets. */
+  readonly clients = new Map([[CLIENT.id, CLIENT.secret]])
   /** Every token given, to look for where none may be. */
   readonly tokens: string[] = []
+  /** Every code given to the browser, for the same. */
+  readonly codes: string[] = []
   /** What each request to the token address asked, and what it was told. */
   readonly asked: { grant: string; answer: string }[] = []
   /** The last consent page's query. */
@@ -67,23 +76,18 @@ export class GoogleSignIn {
     this.last = q
     const page = (title: string, body: string) => `<!doctype html><title>${title}</title><h1>${title}</h1>${body}`
     // As Google's own: an error here never goes back to the program.
-    if (q.get('client_id') !== CLIENT.id) return { status: 401, html: page('Access blocked', '<p>Error 401: invalid_client</p>') }
-    const code = (scope: string) => {
-      const c = `code-${++this.#n}`
-      this.#codes.set(c, { challenge: q.get('code_challenge') ?? '', scope, redirect: q.get('redirect_uri') ?? '' })
-      return c
-    }
+    if (!this.clients.has(q.get('client_id') ?? '')) return { status: 401, html: page('Access blocked', '<p>Error 401: invalid_client</p>') }
+    const code = `made-up-code-${++this.#n}`
+    this.codes.push(code)
+    this.#codes.set(code, { challenge: q.get('code_challenge') ?? '', scope: q.get('scope') ?? '', redirect: q.get('redirect_uri') ?? '' })
     const back = (more: Record<string, string>) =>
       escape(`${q.get('redirect_uri')}?${new URLSearchParams({ state: q.get('state') ?? '', ...more })}`)
-    const yes = back({ code: code(q.get('scope') ?? '') })
-    const without = back({ code: code('') })
     return {
       status: 200,
       html: page(
         'Harbor mail wants access to your Google Account',
-        `<p><label><input type="checkbox" id="box" checked> Read, compose, and send emails from your Gmail account</label></p>
-        <p><a id="go" href="${yes}" data-without="${without}">Continue</a> <a href="${back({ error: 'access_denied' })}">Cancel</a></p>
-        <script>box.onchange = () => { const to = go.href; go.href = go.dataset.without; go.dataset.without = to }</script>`,
+        `<p>Read, compose, and send emails from your Gmail account</p>
+        <p><a href="${back({ code })}">Continue</a> <a href="${back({ error: 'access_denied' })}">Cancel</a></p>`,
       ),
     }
   }
@@ -94,7 +98,8 @@ export class GoogleSignIn {
       this.asked.push({ grant, answer: error })
       return { status, answer: { error } }
     }
-    if (q.get('client_id') !== CLIENT.id || q.get('client_secret') !== CLIENT.secret) return no(401, 'invalid_client')
+    const secret = this.clients.get(q.get('client_id') ?? '')
+    if (secret === undefined || q.get('client_secret') !== secret) return no(401, 'invalid_client')
     let scope: string | undefined
     const answer: Record<string, unknown> = { token_type: 'Bearer', expires_in: this.expiresIn }
     if (grant === 'authorization_code') {

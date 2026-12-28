@@ -52,13 +52,17 @@ async function saveClient(page: Page, { id = CLIENT.id, secret = CLIENT.secret }
   const idField = page.getByRole('textbox', { name: 'Your Google app' })
   await idField.fill(id)
   await idField.press('Enter')
+  await saveSecret(page, secret)
+  // As a person comes to the card, which is told of no secret.
+  await card(page).locator('#who').hover()
+  await expect(card(page).locator('#what')).toContainText('Opens Google in your browser.')
+}
+
+async function saveSecret(page: Page, secret: string) {
   const field = page.getByLabel('Its secret', { exact: true })
   await field.fill(secret)
   await page.locator('.al-set-row', { has: field }).getByRole('button', { name: 'Save' }).click()
   await expect(field).toHaveAttribute('placeholder', 'Saved')
-  // As a person comes to the card, which is told of no secret.
-  await card(page).locator('#who').hover()
-  await expect(card(page).locator('#what')).toContainText('Opens Google in your browser.')
 }
 
 /** Presses Sign in; answers Google's page. */
@@ -95,6 +99,8 @@ test('off until approved; then the page has the steps, and the sign-in is kept u
   expect(violations).toEqual([])
   await button(page, 'Sign in').click()
   await expect(problem(page)).toContainText('Your Google app is missing')
+  // One way to make the app, right for any account.
+  await expect(card(page).locator('#steps')).toContainText('Personal cannot be changed later')
   const linked = context.waitForEvent('page')
   await card(page).getByRole('link', { name: 'Audience' }).click()
   await (await linked).close()
@@ -134,14 +140,17 @@ test('off until approved; then the page has the steps, and the sign-in is kept u
   await page.reload()
   await expect(who(page)).toHaveText('sam@harbor.example')
 
-  // Nothing private is where it could be read: the files, the plugin's log, the page and its console.
-  const secrets = [CLIENT.secret, 'sam@harbor.example', ...g.google.tokens]
-  expect(g.google.tokens.length).toBe(3)
+  // Nothing private is where it could be read: the files, the plugin's log, the daemon's stderr, the page and its console.
+  const given = [CLIENT.secret, ...g.google.tokens, ...g.google.codes]
+  const secrets = ['sam@harbor.example', ...given]
+  expect([g.google.tokens.length, g.google.codes.length]).toEqual([3, 1])
   const files = g.written()
   expect(files.some(([f]) => f.endsWith('agentloft.db'))).toBe(true)
   for (const s of secrets) expect(files.filter(([, text]) => text.includes(s)).map(([f]) => f), 'a file has something private').toEqual([])
+  const said = g.daemon.stderr()
+  for (const s of secrets) expect(said.includes(s), 'the daemon wrote something private to stderr').toBe(false)
   const shown = [lines.join('\n'), await page.content(), await card(page).locator('html').innerHTML()].join('\n')
-  for (const s of [CLIENT.secret, ...g.google.tokens]) expect(shown.includes(s), 'the page has something private').toBe(false)
+  for (const s of given) expect(shown.includes(s), 'the page has something private').toBe(false)
 
   // With the keyboard, after a click in the page: the keys stay on the button that comes in its place.
   await who(page).click()
@@ -152,19 +161,40 @@ test('off until approved; then the page has the steps, and the sign-in is kept u
   await expect(who(page)).toHaveText('Not signed in')
 })
 
-test('No at Google, and a box left out', async ({ context, page }) => {
+test('No at Google', async ({ context, page }) => {
   await start(context, page)
   await saveClient(page)
-  let popup = await google(context, page)
+  const popup = await google(context, page)
   await popup.getByRole('link', { name: 'Cancel' }).click()
   await expect(problem(page)).toContainText('The sign-in was refused at Google')
-  await popup.close()
-
-  popup = await google(context, page)
-  await popup.getByRole('checkbox').uncheck()
-  await allow(popup)
-  await expect(problem(page)).toContainText('Google gave no access to your mail')
   await expect(who(page)).toHaveText('Not signed in')
+  await popup.close()
+})
+
+test('a new sign-in that fails leaves the earlier one, and has its own Sign in', async ({ context, page }) => {
+  await start(context, page)
+  await signedIn(context, page)
+  // The person takes up another client, with a slip in its secret.
+  const other = `7${CLIENT.id}`
+  g.google.clients.set(other, 'GOCSPX-the-other-one')
+  const idField = page.getByRole('textbox', { name: 'Your Google app' })
+  await idField.fill(other)
+  await idField.press('Enter')
+  await expect(problem(page)).toContainText('You changed the client ID')
+  await allow(await google(context, page))
+  await expect(problem(page)).toContainText('Google does not accept your client ID and secret')
+  await expect(who(page)).toHaveText('sam@harbor.example')
+  await expect(button(page, 'Sign in')).toHaveCount(1)
+  await expect(button(page, 'Sign out')).toBeVisible()
+  await shots(page, 'failed-beside-an-earlier-one')
+
+  // The secret put right, the button is still there, and is all it takes.
+  await saveSecret(page, 'GOCSPX-the-other-one')
+  await who(page).hover()
+  await expect(problem(page)).toContainText('You changed the client ID')
+  await allow(await google(context, page))
+  await expect(card(page).locator('#problem')).toBeHidden()
+  await expect(who(page)).toHaveText('sam@harbor.example')
 })
 
 test('a sign-in given up: Google’s page closed, Cancel, and another', async ({ context, page }) => {

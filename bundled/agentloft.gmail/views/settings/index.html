@@ -36,7 +36,10 @@
       <!-- The names on Google's pages, as of December 2026: https://support.google.com/cloud/answer/15544987 (the app),
            .../15549945 (audience, "Testing" and "In production"), .../15549257 (the client and its secret),
            .../13464323 (no verification for an app of fewer than 100 people), and
-           https://developers.google.com/nest/device-access/authorize (the way past the warning). -->
+           https://developers.google.com/nest/device-access/authorize (the way past the warning). Nobody has followed the steps
+           with a real account yet: only Google can show that its pages still look so.
+           The steps have one way, which is right for any account. Personal, beside External in step 3 (.../15549945), would save
+           some of them, but lets in only the account that made the app, and for good. -->
       <details id="steps">
         <summary>How to make your Google app</summary>
         <p>
@@ -54,7 +57,8 @@
           </li>
           <li>
             <b>Register the app.</b> Press Get started. Give it a name without “Google” or “Gmail” in it, and your email address.
-            As the audience choose External.
+            As the audience choose External: then any Google account can sign in with it. Internal and Personal, where Google
+            offers them, let in fewer, and Personal cannot be changed later.
             <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>
           </li>
           <li>
@@ -72,15 +76,6 @@
             and its name. Then allow it to use Gmail.
           </li>
         </ol>
-        <p>
-          With a work or school account you can choose Internal in step 3, if Google offers it: then there is no step 4 and no
-          warning.
-        </p>
-        <p>
-          Google also has a <a href="https://console.cloud.google.com/auth/overview/personal">Personal mode</a>, for an app that
-          only the Google account that made it can use. It takes the place of steps 1, 3, 4 and 5, with no 7 days and no warning:
-          choose Desktop app there, copy the client ID and the secret, and turn on the Gmail API in its project.
-        </p>
       </details>
     </main>
     <p id="off" class="off" hidden></p>

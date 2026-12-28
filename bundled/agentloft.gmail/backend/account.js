@@ -2,10 +2,17 @@
 //
 // The daemon signs in and keeps the refresh token (ADR 0026); here there is only its grant's id. The access token is in
 // memory alone, and is renewed a minute before it ends. What has to outlive a stop (the grant, whose mailbox it is, which
-// client ID it came from, why it ended) is one record in the secret store, never in `ctx.storage`. No token, secret or
-// address is in an error or in the log.
+// client ID it came from, why it ended) is one record in the secret store. `ctx.storage` only ever has one mark: that the
+// person signed out while that store was locked. No token, secret or address is in an error or in the log.
+//
+// The order of things, whatever else is running:
+// - The store is read once. After that this file knows best, and the store is written from it, one write at a time.
+// - Cancel, Sign out and a new Sign in end a sign-in on its way at any point (`#turn`), and it gives its grant back. The
+//   account that was there stays until the new one is known at Gmail and kept; only then is its own grant forgotten.
+// - A call to Gmail belongs to the account it began with (`#over`): once that one is gone, nothing more is sent for it, and
+//   nobody gets its answer.
 
-import { call } from './http.js'
+import { call, GmailError } from './http.js'
 import { AUTH_URL, TOKEN_URL } from './google.js'
 import { say } from './words.js'
 
@@ -15,6 +22,8 @@ import { say } from './words.js'
  */
 export const SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 const RECORD = 'account'
+/** In `ctx.storage`, and says nothing but this: the record in the secret store is of somebody who signed out. */
+const LEFT = 'signedOut'
 /** A token is renewed this long before it ends. */
 const EARLY_MS = 60_000
 /** How long the daemon gets to let go of a sign-in given up, before the next one. */
@@ -32,13 +41,13 @@ const AT_SIGN_IN = {
   noClient: 'noClick',
   noGesture: 'noClick',
 }
-const AT_REFRESH = { invalidGrant: 'ended', invalidClient: 'wrongClient', notFound: 'lost', locked: 'locked' }
+const AT_REFRESH = { invalidGrant: 'ended', invalidClient: 'wrongClient', notFound: 'lost', locked: 'locked', denied: 'refused' }
 /** With these the grant is of no more use. */
 const ENDS = new Set(['ended', 'wrongClient', 'lost'])
 /** Why a call to Gmail failed, when the person should know. */
-const AT_GMAIL = { auth: 'ended', apiOff: 'apiOff', scope: 'noAccess', refused: 'refused', busy: 'wait', network: 'network', bad: 'wait' }
-/** These are over once the person changed the client. */
-const OF_CLIENT = new Set(['noClient', 'badId', 'wrongClient'])
+const AT_GMAIL = { auth: 'ended', apiOff: 'apiOff', scope: 'noAccess', refused: 'refused', busy: 'wait', network: 'network', bad: 'odd' }
+/** An answer of Gmail's shows that these are over. How a sign-in went is not among them. */
+const OVER_BY_ANSWER = new Set(['apiOff', 'noAccess', 'refused', 'wait', 'network', 'odd', 'locked'])
 
 /** There is no token to call Gmail with; `why` is one of words.js. */
 export class AccountError extends Error {
@@ -52,10 +61,18 @@ export class AccountError extends Error {
 /** Google's client IDs all end so: a wrong one shows an error on Google's own page, which never comes back here. */
 const isClientId = (id) => /^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)
 const text = (v) => (typeof v === 'string' ? v.trim() : '')
+/** Whose mailbox a `profile` is, when it says so. */
+const emailOf = (profile) => {
+  const email = text(profile?.emailAddress)
+  return email.length <= 320 ? email : ''
+}
+const accessOf = (token) => ({ token: token.accessToken, until: Date.parse(token.expiresAt) })
 
 export class Account {
   /** { clientId, grant?, email?, ended? }: as kept in the secret store. */
   #record = null
+  /** Aborted when `#record` is no longer the account. */
+  #over = new AbortController()
   #access = null
   #renewing = null
   /** The sign-in that waits, to give it up. */
@@ -64,14 +81,20 @@ export class Account {
   #turn = 0
   #problem = null
   #checking = null
-  #saving = Promise.resolve()
+  /** What the secret store still needs: to be read once, a sign-out to be finished, the record to be written. */
+  #unread = true
+  #leaving = false
+  #unsaved = false
+  #line = Promise.resolve()
   #clientId = ''
   #hasClient = false
+  /** The client Google, or a look at it, did not take: another one is worth a new try. */
+  #tried = null
   #o
 
   /**
-   * @param {{ oauth: object, secrets: object, settings: object, changed: () => void, call?: typeof call, now?: () => number,
-   *   wait?: (ms: number) => Promise<void> }} o
+   * @param {{ oauth: object, secrets: object, storage: object, settings: object, changed: () => void, call?: typeof call,
+   *   now?: () => number, wait?: (ms: number) => Promise<void> }} o
    */
   constructor(o) {
     this.#o = { call, now: Date.now, wait: (ms) => new Promise((go) => setTimeout(go, ms)), ...o }
@@ -94,13 +117,47 @@ export class Account {
 
   /** Reads what is kept. */
   async start() {
-    try {
-      this.#record = recordOf(await this.#o.secrets.get(RECORD))
-      if (this.#problem === 'locked') this.#problem = null
-    } catch {
-      this.#problem = 'locked'
-    }
+    await this.#open()
     await this.look()
+  }
+
+  /** Does what the secret store still needs. Answers whether it could. */
+  #open() {
+    return this.#inLine(async () => {
+      const { secrets, storage } = this.#o
+      try {
+        if (this.#unread) this.#leaving ||= Boolean(await storage.get(LEFT))
+        if (this.#leaving) await this.#leave()
+        else if (this.#unread) this.#become(recordOf(await secrets.get(RECORD)))
+        else if (this.#unsaved && !(await this.#write())) throw new Error('not written')
+        this.#unread = false
+        if (this.#problem === 'locked' || this.#problem === 'leaving') this.#problem = null
+        return true
+      } catch {
+        this.#problem = this.#leaving ? 'leaving' : 'locked'
+        return false
+      }
+    })
+  }
+
+  get #settled() {
+    return !this.#unread && !this.#leaving && !this.#unsaved
+  }
+
+  /** Removes the sign-in from the store. The mark comes first, so that no stop on the way brings the sign-in back. */
+  async #leave() {
+    const { oauth, secrets, storage } = this.#o
+    await storage.set(LEFT, true).catch(() => {})
+    const grant = recordOf(await secrets.get(RECORD))?.grant
+    if (grant) {
+      await oauth.forget(grant).catch((e) => {
+        if (e?.reason !== 'notFound') throw e
+      })
+    }
+    await secrets.delete(RECORD)
+    await storage.delete(LEFT)
+    this.#leaving = false
+    this.#unsaved = false
   }
 
   /** The settings, now and after each change. */
@@ -108,16 +165,34 @@ export class Account {
     const id = text(values?.clientId)
     if (id === this.#clientId) return
     this.#clientId = id
-    if (OF_CLIENT.has(this.#problem)) this.#problem = null
     void this.look()
   }
 
   /** Whether the client is filled in: a saved secret tells nobody, so this is asked for when somebody looks. */
   async look() {
-    const { id, secret } = await this.#client().catch(() => ({ id: '', secret: '' }))
-    this.#hasClient = id !== '' && secret !== ''
-    if (this.#problem === 'noClient' && this.#hasClient) this.#problem = null
+    const client = await this.#client().catch(() => null)
+    // With the store locked nobody knows whether there is a secret.
+    this.#hasClient = client ? client.id !== '' && client.secret !== '' : this.#clientId !== ''
+    if (client) this.#seen(client)
     this.#o.changed()
+  }
+
+  /** What was wrong with the client is over once the person changed it. */
+  #seen(client) {
+    const ended = this.#record?.ended === 'wrongClient'
+    if (this.#problem === 'noClient' && this.#hasClient) this.#problem = null
+    if (!ended && this.#problem !== 'badId' && this.#problem !== 'wrongClient') return
+    const was = this.#tried ?? (ended ? { id: this.#record.clientId, secret: client.secret } : client)
+    if (was.id === client.id && was.secret === client.secret) {
+      this.#tried = client
+      return
+    }
+    this.#tried = null
+    if (this.#problem === 'badId' || this.#problem === 'wrongClient') this.#problem = null
+    if (ended) {
+      this.#become(null)
+      void this.#inLine(() => this.#write())
+    }
   }
 
   async #client() {
@@ -134,14 +209,16 @@ export class Account {
     const earlier = this.#waiting
     let client, why
     try {
+      if (!this.#settled && !(await this.#open())) why = this.#problem
       client = await this.#client()
-      why = !client.id || !client.secret ? 'noClient' : isClientId(client.id) ? null : 'badId'
+      why ??= !client.id || !client.secret ? 'noClient' : isClientId(client.id) ? null : 'badId'
     } catch {
-      why = 'locked'
+      why ??= 'locked'
     }
     if (turn !== this.#turn) return { started: false }
     earlier?.abort()
     this.#waiting = null
+    this.#tried = client ?? null
     if (why) {
       this.#fail(why)
       return { started: false }
@@ -158,55 +235,76 @@ export class Account {
       clientId: client.id,
       clientSecret: client.secret,
       scopes: [SCOPE],
-      // `offline` for a token that can be renewed, and `consent` so that a box left out last time is asked for again:
+      // `offline` for a token that can be renewed, and `consent` so that Google asks each time, and gives one each time:
       // https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient
       params: { access_type: 'offline', prompt: 'consent' },
     }
-    void this.#finish(turn, client.id, this.#o.oauth.authorize(provider, { signal: mine.signal }))
+    void this.#finish(turn, client.id, mine.signal, this.#o.oauth.authorize(provider, { signal: mine.signal }))
     this.#o.changed()
     return { started: true }
   }
 
-  async #finish(turn, clientId, signingIn) {
+  /** From Google's answer to the account. Until it is kept, Cancel and Sign out leave nothing of it. */
+  async #finish(turn, clientId, signal, signingIn) {
     let token
     try {
       token = await signingIn
     } catch (e) {
-      if (turn !== this.#turn) return
-      this.#waiting = null
-      this.#fail(AT_SIGN_IN[e?.reason] ?? (e?.code === 'limited' ? 'limited' : 'failed'))
-      return
+      return this.#stop(turn, AT_SIGN_IN[e?.reason] ?? (e?.code === 'limited' ? 'limited' : 'failed'))
     }
-    // The person signed out, or began again, while this one was on its way.
     if (turn !== this.#turn) return this.#forget(token.grant)
-    if (!token.grantedScopes.includes(SCOPE)) {
-      this.#waiting = null
-      this.#fail('noAccess')
+    const record = { clientId, grant: token.grant }
+    let problem = null
+    if (token.grantedScopes.includes(SCOPE)) {
+      try {
+        const email = emailOf(await this.#o.call('profile', {}, { token: token.accessToken, signal }))
+        if (email) record.email = email
+      } catch (e) {
+        problem = AT_GMAIL[e?.kind] ?? 'odd'
+      }
+    } else problem = 'noAccess'
+    // A new token that opens nothing is no sign-in. With any other problem it is one, and Check again may find it over.
+    if (problem === 'noAccess' || problem === 'ended') {
+      this.#stop(turn, problem === 'ended' ? 'failed' : problem)
       return this.#forget(token.grant)
     }
-    const earlier = this.#record
-    const record = { clientId, grant: token.grant }
-    this.#record = record
-    this.#access = { token: token.accessToken, until: Date.parse(token.expiresAt) }
-    const saved = await this.#save()
-    // Signed out meanwhile: that has forgotten the grant.
-    if (this.#record !== record) return
-    if (!saved) {
-      this.#record = earlier
-      this.#access = null
-      await this.#forget(token.grant)
-      if (turn !== this.#turn) return
+    if (await this.#keep(turn, record, accessOf(token), problem)) return
+    this.#stop(turn, 'locked')
+    await this.#forget(token.grant)
+  }
+
+  /** Puts a new account in the place of the one there. Answers false when it could not be kept, or is no longer wanted. */
+  async #keep(turn, record, access, problem) {
+    const { secrets } = this.#o
+    let earlier
+    const kept = await this.#inLine(async () => {
+      if (turn !== this.#turn) return false
+      earlier = this.#record
+      try {
+        await secrets.set(RECORD, JSON.stringify(record))
+      } catch {
+        return false
+      }
+      if (turn !== this.#turn) {
+        // Given up meanwhile: back to what was there, which a sign-out still has to find.
+        await (earlier ? secrets.set(RECORD, JSON.stringify(earlier)) : secrets.delete(RECORD)).catch(() => (this.#unsaved = true))
+        return false
+      }
+      this.#become(record, access)
       this.#waiting = null
-      this.#fail('locked')
-      return
-    }
-    if (earlier?.grant) await this.#forget(earlier.grant)
-    // Shown as signed in once it is known who that is.
-    await this.#checking
-    await this.check()
+      this.#problem = problem
+      this.#o.changed()
+      return true
+    })
+    if (kept && earlier?.grant) await this.#forget(earlier.grant)
+    return kept
+  }
+
+  /** The sign-in of this turn ended without an account. */
+  #stop(turn, why) {
     if (turn !== this.#turn) return
     this.#waiting = null
-    this.#o.changed()
+    this.#fail(why)
   }
 
   /** Gives up the sign-in that waits. */
@@ -223,32 +321,38 @@ export class Account {
     this.#turn++
     this.#waiting?.abort()
     this.#waiting = null
-    const grant = this.#record?.grant
-    this.#record = null
-    this.#access = null
     this.#problem = null
-    if (grant) await this.#forget(grant)
-    if (!(await this.#save())) this.#problem = 'locked'
+    this.#leaving = true
+    this.#become(null)
+    await this.#open()
     this.#o.changed()
   }
 
   /** Asks Gmail whose mailbox it is: whether all works, and what is wrong when it does not. Never rejects. */
   check() {
-    this.#checking ??= this.#check().finally(() => (this.#checking = null))
-    return this.#checking
+    const { signal } = this.#over
+    if (this.#checking?.signal !== signal) {
+      const mine = { signal, done: this.#check().finally(() => this.#checking === mine && (this.#checking = null)) }
+      this.#checking = mine
+    }
+    return this.#checking.done
   }
 
   async #check() {
-    if (this.#problem === 'locked') await this.start()
+    if (!this.#settled) {
+      await this.start()
+      if (!this.#settled) return
+    }
     const record = this.#record
+    const problem = this.#problem
     if (!record?.grant) return
     try {
-      const profile = await this.call('profile', {})
-      if (this.#record !== record) return
-      const email = text(profile?.emailAddress)
-      if (email !== '' && email.length <= 320 && email !== record.email) {
+      const email = emailOf(await this.call('profile', {}))
+      // Somebody looks, and it works: how the last sign-in went is old news.
+      if (this.#problem === problem) this.#problem = null
+      if (email && email !== record.email) {
         record.email = email
-        await this.#save()
+        await this.#inLine(() => this.#write())
       }
       this.#o.changed()
     } catch {
@@ -258,20 +362,23 @@ export class Account {
 
   /**
    * Calls Gmail (http.js) with a live token, once more with a new one when Gmail does not take it. A failure the person
-   * should know of becomes the account's problem, and is thrown all the same; an answer ends the problem.
+   * should know of becomes the account's problem, and is thrown all the same; an answer ends the problem. When the account
+   * changes meanwhile it fails as `cancelled`: nothing is sent with the new one's token.
    */
   async call(name, args, options = {}) {
-    const record = this.#record
+    const account = { record: this.#record, signal: this.#over.signal }
     try {
-      const answer = await this.#ask(name, args, options)
-      if (this.#problem && this.#record === record) {
+      const answer = await this.#ask(account, name, args, options)
+      stillThere(account.signal)
+      if (OVER_BY_ANSWER.has(this.#problem)) {
         this.#problem = null
         this.#o.changed()
       }
       return answer
     } catch (e) {
+      stillThere(account.signal)
       const why = e instanceof AccountError ? e.why : AT_GMAIL[e?.kind]
-      if (why && record?.grant && this.#record === record) {
+      if (why && account.record?.grant) {
         if (ENDS.has(why)) await this.#end(why)
         else this.#fail(why)
       }
@@ -279,48 +386,64 @@ export class Account {
     }
   }
 
-  async #ask(name, args, options) {
-    const token = await this.#token()
+  async #ask(account, name, args, options) {
+    const signal = options.signal ? AbortSignal.any([options.signal, account.signal]) : account.signal
+    const send = async (token) => {
+      stillThere(account.signal)
+      return await this.#o.call(name, args, { ...options, token, signal })
+    }
+    const token = await this.#token(account)
     try {
-      return await this.#o.call(name, args, { ...options, token })
+      return await send(token)
     } catch (e) {
+      stillThere(account.signal)
       if (e?.kind !== 'auth') throw e
       if (this.#access?.token === token) this.#access = null
-      return await this.#o.call(name, args, { ...options, token: await this.#token() })
+      return await send(await this.#token(account))
     }
   }
 
-  async #token() {
-    const grant = this.#record?.grant
-    if (!grant) throw new AccountError(this.#record?.ended ?? null)
+  async #token({ record, signal }) {
+    if (!record?.grant) throw new AccountError(record?.ended ?? null)
     if (this.#access && this.#access.until - this.#o.now() > EARLY_MS) return this.#access.token
     // One renewal for all that wait.
-    if (this.#renewing?.grant !== grant) {
-      const renewing = { grant, token: this.#renew(grant).finally(() => this.#renewing === renewing && (this.#renewing = null)) }
+    if (!this.#renewing) {
+      const renewing = this.#renew(record.grant, signal).finally(() => this.#renewing === renewing && (this.#renewing = null))
       this.#renewing = renewing
     }
-    return await this.#renewing.token
+    return await this.#renewing
   }
 
-  async #renew(grant) {
+  async #renew(grant, signal) {
     let fresh
     try {
-      fresh = await this.#o.oauth.refresh(grant)
+      fresh = await this.#o.oauth.refresh(grant, { signal })
     } catch (e) {
       throw new AccountError(AT_REFRESH[e?.reason] ?? 'network')
     }
-    if (this.#record?.grant === grant) this.#access = { token: fresh.accessToken, until: Date.parse(fresh.expiresAt) }
+    if (!signal.aborted) this.#access = accessOf(fresh)
     return fresh.accessToken
   }
 
   /** Google, or the store, no longer has the sign-in: only why is kept, for after a restart too. */
   async #end(why) {
     const { grant, clientId } = this.#record
-    this.#record = { clientId, ended: why }
-    this.#access = null
+    this.#become({ clientId, ended: why })
     this.#problem = null
     this.#o.changed()
-    await Promise.all([this.#forget(grant), this.#save()])
+    await Promise.all([this.#forget(grant), this.#inLine(() => this.#write())])
+    if (why !== 'wrongClient') return
+    this.#tried = null
+    await this.look()
+  }
+
+  /** Another account, or none: what still runs for the one before is given up. */
+  #become(record, access = null) {
+    this.#over.abort()
+    this.#over = new AbortController()
+    this.#record = record
+    this.#access = access
+    this.#renewing = null
   }
 
   #fail(why) {
@@ -328,25 +451,36 @@ export class Account {
     this.#o.changed()
   }
 
-  /** Writes the record as it is when its turn comes, so the last state is what is kept. Answers whether it could. */
-  #save() {
+  /** One at a time, in the order asked for: what reads or writes the record. */
+  #inLine(work) {
+    const done = this.#line.then(work)
+    this.#line = done.catch(() => {})
+    return done
+  }
+
+  /** Writes the record as it is now. Answers whether it could. */
+  async #write() {
+    // A sign-out needs the one in the store: it names the grant to forget.
+    if (this.#leaving) return false
     const { secrets } = this.#o
-    const saved = this.#saving.then(async () => {
-      try {
-        await (this.#record ? secrets.set(RECORD, JSON.stringify(this.#record)) : secrets.delete(RECORD))
-        return true
-      } catch {
-        return false
-      }
-    })
-    this.#saving = saved
-    return saved
+    try {
+      await (this.#record ? secrets.set(RECORD, JSON.stringify(this.#record)) : secrets.delete(RECORD))
+      this.#unsaved = false
+    } catch {
+      this.#unsaved = true
+    }
+    return !this.#unsaved
   }
 
   async #forget(grant) {
     // Nothing more can be done about one the store does not let go of.
     await this.#o.oauth.forget(grant).catch(() => {})
   }
+}
+
+/** Throws once the account of a call is gone. */
+function stillThere(signal) {
+  if (signal.aborted) throw new GmailError('cancelled', 'The account changed meanwhile.')
 }
 
 /** What is kept, when it can be read. */
