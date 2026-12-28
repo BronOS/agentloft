@@ -97,7 +97,10 @@ async fn a_tab_with_nothing_queued_lists_none_and_clears_quietly() {
     let folder = Folder::new("gate-queue");
     let d = Daemon::start(&folder.0);
     let (mut owner, shell) = owner_with_a_shell(&d, &folder).await;
-    assert_eq!(owner.call("agents.queue", json!({"terminal": shell})).await["result"], json!({"queued": []}));
+    assert_eq!(
+        owner.call("agents.queue", json!({"terminal": shell})).await["result"],
+        json!({"queued": [], "settled": []})
+    );
     assert_eq!(owner.call("agents.clear", json!({"terminal": shell})).await["result"], json!({}));
     assert_eq!(owner.call("agents.cancel", json!({"send": "send-404"})).await["result"], json!({}));
 }

@@ -130,8 +130,10 @@ export function refuseWords(reason: string, text: string, title: string): { head
 const clock = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 export interface SendPanelProps {
-  /** The plugin whose view asks. */
+  /** The plugin whose view asks, or what else the text is from. */
   plugin: string
+  /** Said over the text in place of the plugin's asking: the person asked themselves. */
+  own?: string
   project: string
   /** The text, read only; null while the plugin's backend is asked for it. */
   text: string | null
@@ -371,7 +373,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   } else if (!p.targets.length && !kinds.length) {
     body = (
       <>
-        {head(`${p.plugin} asks to send a text.`)}
+        {head(p.own ?? `${p.plugin} asks to send a text.`)}
         {text}
         <div className="sp-out">
           <b>No agent in {p.project} to send it to</b>
@@ -392,7 +394,7 @@ export function SendPanel(p: SendPanelProps): ReactNode {
   } else {
     body = (
       <>
-        {head(`${p.plugin} asks to send this text. Nothing goes until you press Send.`)}
+        {head(`${p.own ?? `${p.plugin} asks to send this text.`} Nothing goes until you press Send.`)}
         {text}
         <fieldset className="sp-to">
           {/* The groups' own headings show; the list's name stays for screen readers, not as a second heading. */}

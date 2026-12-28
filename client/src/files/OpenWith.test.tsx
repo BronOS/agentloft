@@ -106,7 +106,7 @@ describe('Open with…', () => {
 
   it('cancelled while the text is still being saved, it opens nothing', async () => {
     const saving: { done?: () => void } = {}
-    const passing = vi.spyOn(Documents.prototype, 'passing').mockImplementation(() => new Promise<void>((r) => void (saving.done = r)))
+    const passing = vi.spyOn(Documents.prototype, 'passing').mockImplementation(() => new Promise<boolean>((r) => void (saving.done = () => r(true))))
     try {
       const r = await dialog()
       fireEvent.click(radio(/^Editor/))

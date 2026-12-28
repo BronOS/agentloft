@@ -425,7 +425,7 @@ describe('the theme a page is given', () => {
 })
 
 describe('a view’s Send to button', () => {
-  const split: SplitSend = { targets: [{ terminal: 1, title: 'webhooks', mark: 'C', status: 'waiting' }], kinds: [], press: async () => {}, pick: () => {} }
+  const split: SplitSend = { targets: [{ terminal: 1, title: 'webhooks', mark: 'C', status: 'waiting' }], kinds: [], press: async () => {}, pick: () => {}, last: () => null, sentTo: () => {}, openTab: () => Promise.reject(new Error('no tab')) }
   const ui = (
     <SendSplit.Provider value={split}>
       <ViewHost placement={5} />

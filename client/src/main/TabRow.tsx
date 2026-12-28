@@ -17,7 +17,7 @@ import { createPending, dropMove, dropSpot, type Pending } from './drag.ts'
 import { MemberList } from './MemberList.tsx'
 import { TitleEditor } from './rename.tsx'
 import { askGroup, itemOf, LeafMark, TabMenu } from './TabMenu.tsx'
-import { commandLine } from './argv.ts'
+import { ranLine } from './argv.ts'
 import { focusedPane, isLone, leafOf, leaves, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
 import { IsoShield } from '../agents/IsoMark.tsx'
 import { openedByWords, TabMarks } from './TabMarks.tsx'
@@ -365,7 +365,7 @@ function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean
   }
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.
-  const line = !lone ? '' : lone.argv && !guest ? ` · ${commandLine(lone.argv)}` : ` · ${lone.kind}`
+  const line = !lone ? '' : lone.argv && !guest ? ` · ${ranLine(lone.argv)}` : ` · ${lone.kind}`
   // An agent another agent opened says so: its mark is drawn only.
   const by = lone ? openedByWords(lone, (t) => tabs.get(t)) : null
   return `${r.text}${line}.${by ? ` ${by}.` : ''}${more}`

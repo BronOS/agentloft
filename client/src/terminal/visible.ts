@@ -52,6 +52,11 @@ export class VisibleTerminal {
     return this.#stream !== null && sameRun(this.#shown, this.#target) ? this.#target : null
   }
 
+  /** The terminal whose own screen has come: the text and the modes (the mouse's too) are its program's. */
+  get ready(): Target | null {
+    return this.#stream?.drawn ? this.drawn : null
+  }
+
   setClient(client: LiveClient | null): void {
     if (client === this.#client) return
     // The old connection's attachments ended with it: nothing to detach.

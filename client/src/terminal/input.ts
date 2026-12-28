@@ -144,6 +144,18 @@ export function createInput(deps: InputDeps): Input {
   }
 }
 
+/** Mouse reports, in the encodings xterm.js sends: `\x1b[<35;1;10M` and `\x1b[M` with three bytes. */
+// oxlint-disable-next-line no-control-regex
+const MOUSE = /^(?:\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M[\s\S]{3})+$/
+/** What the wheel becomes for a full-screen program that takes no mouse: arrows. */
+// oxlint-disable-next-line no-control-regex
+const ARROWS = /^(?:\x1b[[O][AB])+$/
+
+/** Input that the mouse made: it is about the text that is drawn, and nobody else's. `noKey`: no key is down. */
+export function byMouse(data: string, noKey: boolean): boolean {
+  return MOUSE.test(data) || (noKey && ARROWS.test(data))
+}
+
 export interface Target {
   terminal: number
   run: number
@@ -178,6 +190,11 @@ export class KeyOwner {
 
   up(): void {
     this.#at = undefined
+  }
+
+  /** No key is down. */
+  get none(): boolean {
+    return this.#at === undefined
   }
 
   /** Where input that arrives now goes, with the pane showing `shown`; null: nowhere. */

@@ -45,6 +45,7 @@ pub mod restore;
 pub mod rooms;
 pub mod router;
 pub mod server;
+pub mod shell_line;
 pub mod state;
 pub mod store;
 pub mod terminal;

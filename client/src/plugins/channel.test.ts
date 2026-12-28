@@ -188,6 +188,24 @@ describe('what a page sends', () => {
     for (const bad of [{ t: 'read', id: 4 }, { t: 'read', id: 4, form: 'facts' }, { t: 'read', id: -1, form: 'text' }, { t: 'read', form: 'text' }]) expect(readPage(bad)).toBeNull()
   })
 
+  it('reads where notes are and what is selected, each a whole passage, and drops the rest', () => {
+    const p = { line: 2, column: 0, endLine: 3, endColumn: 4, quote: 'ab\ncd' }
+    const at = { left: 10, top: -5, bottom: 20.5 }
+    expect(readPage({ t: 'takesNotes', on: true })).toEqual({ t: 'takesNotes', on: true })
+    expect(readPage({ t: 'selected', passage: { ...p, more: 1 }, at })).toEqual({ t: 'selected', passage: p, at })
+    expect(readPage({ t: 'selected', passage: null })).toEqual({ t: 'selected', passage: null, at: null })
+    expect(readPage({ t: 'selected', passage: p, at: { ...at, top: Infinity } })).toEqual({ t: 'selected', passage: p, at: null })
+    expect(readPage({ t: 'moved', notes: [{ id: 1, gone: true, quote: 7 }, { id: 2, ...p }] })).toEqual({ t: 'moved', notes: [{ id: 1, gone: true }, { id: 2, ...p }] })
+    expect(readPage({ t: 'pressed', id: 4 })).toEqual({ t: 'pressed', id: 4 })
+    for (const wrong of [{ line: 0 }, { line: 1.5 }, { endLine: 1 }, { endLine: 2, endColumn: 0 }, { quote: '' }, { quote: 'x'.repeat(4001) }, { quote: null }]) {
+      expect(readPage({ t: 'selected', passage: { ...p, ...wrong } })).toBeNull()
+      expect(readPage({ t: 'moved', notes: [{ id: 2, ...p, ...wrong }] })).toBeNull()
+    }
+    expect(readPage({ t: 'moved', notes: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, gone: true })) })).toBeNull()
+    expect(readPage({ t: 'takesNotes', on: 1 })).toBeNull()
+    expect(readPage({ t: 'pressed', id: '4' })).toBeNull()
+  })
+
   it('drops what it does not know', () => {
     expect(readPage({ t: 'press', action: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })

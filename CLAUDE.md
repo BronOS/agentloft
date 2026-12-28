@@ -51,7 +51,9 @@ saves and shows conflicts, `editor.js` is in the SDK; the editor and the tree of
 start; paths in terminals open, a skill tells agents about `aloft file open`, and files download, upload, and drop on
 the tree and on a terminal. The owner tried the editor and the tree on 2026-12-26, and drops, the Trash, Reveal and
 downloads on 2026-12-27, in Safari and in the desktop app: all work; on 2026-12-28, in the installed 0.3.0,
-a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Open items
+a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Notes on a file in an overlay, sent to an
+agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the person's login shell (ADR 0062) are in
+0.4.0; the owner tried both on 2026-12-28. Open items
 are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and no
 plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
@@ -82,7 +84,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
   `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
   tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
-  pane, its bar, saving, conflicts and transfers, and `client/src/terminal/` has paths and drops.
+  pane, its bar, saving, conflicts and transfers, its `notes/` the person's notes for an
+  agent (ADR 0061), and `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
@@ -131,7 +134,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
   goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29), elsewhere (30)
-  and files (31, 32), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
+  files (31, 32) and notes on a file (33), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
   page from taking the keyboard, ADR 0032); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
   the agents' parts (the + menu's agents and the start dialog, Settings › Agents, the status marks and tab notices, the
   Send to agent popover), and `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign
@@ -230,6 +233,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - The grant matrix is a property test (`daemon/src/access/tests.rs`): `allows` against an oracle for every grant,
   capability and target; a guest never holds write or manage.
 - A guest's view is one projection, property-tested: one project, no folder, no argv, no settings or access.
+- A command of the + menu is a line for the person's login shell, the only thing a shell ever reads (ADR 0062,
+  `daemon/src/shell_line.rs`); a guest sees at most its program's name (`a_line_s_name_is_its_program_and_no_more`).
+- The mouse over the tab before types nothing in the tab that comes (`client/e2e/terminal.spec.ts`).
 - An unknown or missing target is refused, even for the owner (`router.rs` tests); missing or ended is nobody.
 - No secret in stderr, `access.log` or the store (`daemon/tests/no_secret_anywhere.rs`).
 - A removed guest's socket gets only the 4403 close, even mid-flood (`daemon/tests/goals_wire.rs`).
@@ -270,6 +276,10 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`a_file_page_s_key_goes_only_to_the_window_that_loads_it`, `daemon/tests/no_secret_anywhere.rs`).
 - The window's CSP frames only its own origin, so a plugin's page cannot leave with what it shows; only `/page-frame`
   may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
+- What a note on a file says never goes to the page that shows the file: it hears where the note is
+  (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
+  only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,
+  `daemon/tests/agents_deliver.rs`).
 - A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click

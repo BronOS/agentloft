@@ -19,10 +19,14 @@ export function focusFile(file: FileId): void {
   // No terminal has them now: one drawn anew, as when another window closes this file, must not take them.
   focus.off()
   const mine = { file, tried: false }
+  const had = document.activeElement
   waiting = mine
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (waiting !== mine) return
+      // The person went to its notes meanwhile: they type there.
+      const at = document.activeElement
+      if (at !== had && at?.closest('.notes, .notebox')) return void (waiting = null)
       mine.tried = true
       give(file)
     }),
@@ -32,7 +36,7 @@ export function focusFile(file: FileId): void {
 function give(file: FileId): void {
   const page = document.querySelector<HTMLIFrameElement>(`.vframe[data-file="${file}"]:not([hidden]) iframe:not([hidden])`)
   if (page) giveFrameFocus(page)
-  else document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody`)?.focus({ preventScroll: true })
+  else document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody, .file[data-file="${file}"] > .fwith > .fbody`)?.focus({ preventScroll: true })
 }
 
 /** A file's content is drawn now: the keys on their way to it go there, unless the person took them elsewhere since. */
@@ -42,6 +46,9 @@ export function contentDrawn(file: FileId): void {
   const at = document.activeElement
   if (at === null || at === document.body || at.matches('dialog.ovl') || fileWithKeys() === file) give(file)
 }
+
+/** The key for a note on a file, once what keeps the notes is here (notes/desk.ts, fetched with the first file). */
+export const notesKey = { press: null as ((file: FileId) => void) | null }
 
 /** Whether the person types in this terminal here: it has the window's keys, and nothing else on the page took them. */
 export function typesIn(terminal: TerminalId): boolean {

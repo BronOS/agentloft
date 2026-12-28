@@ -43,7 +43,7 @@ import { Hosts } from '../plugins/frames.ts'
 import { acts } from '../plugins/gesture.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark, showTopFile } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -235,6 +235,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       else goFile(p.id, file)
     } else if (side) panelStore.current?.show(`f${file}`)
     else if (!l.overlays.some((o) => filesOf(o).includes(file))) return
+    else if (keys) showTopFile(file)
     waitingFile.current = null
     if (side && keys) focusFile(file)
   }
@@ -743,6 +744,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
 
 /** Every command off: a window turns on those it has. */
 const NONE: CommandHandlers = {
+  fileNotes: null,
   newTab: null,
   newTabMenu: null,
   closeTab: null,

@@ -1,4 +1,4 @@
-// "Command…": a line typed by a person, split into argv by the shell's quoting rules and nothing else. The program
+// The command that opens a file: a line typed by a person, split into argv by the shell's quoting rules and nothing else. The program
 // is run directly, never through a shell, so nothing is expanded: `$HOME`, `*`, `~` and `;` are plain characters.
 //
 // Outside quotes a backslash keeps the next character as it is. Single quotes keep everything up to the next single
@@ -68,6 +68,24 @@ export function splitArgv(line: string): Split {
 export function quoteWord(w: string): string {
   return w !== '' && /^[\w@%+=:,./~-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`
 }
+
+/** The line the person's login shell runs in this command, when it is one (`shell_line.rs`). */
+export function shellLine(argv: readonly string[]): string | null {
+  const [i, c, line] = argv.slice(-3)
+  return (argv.length === 4 || argv.length === 5) && i === '-i' && c === '-c' ? line! : null
+}
+
+/** What a line is called: its first word when that is plainly a program, so a guest never sees more (`shell_line.rs`). */
+export function lineName(line: string): string {
+  const first = line.trim().split(/\s+/)[0]!
+  return (/^[\p{L}\p{N}._+\-/~@]+$/u.test(first) && first.split('/').at(-1)) || 'command'
+}
+
+/** What a tab runs, as the person wrote it. */
+export const ranLine = (argv: readonly string[]): string => shellLine(argv) ?? commandLine(argv)
+
+/** A line may be sent as it is: the person's shell reads it. */
+export const lineOk = (line: string): boolean => line.trim() !== '' && line.length <= 4096
 
 /** A command as a person would type it: `sh -c 'echo hi; sleep 600'`, not its words run together. */
 export function commandLine(argv: readonly string[]): string {

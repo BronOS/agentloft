@@ -22,7 +22,8 @@ Status: designed (brainstorm of 2026-12-15, `docs/brainstorm-2026-12-15.md`); th
   only what cannot.
 - **Fail closed.** Unknown, missing or unreadable means refuse or hide.
 - **Every wait is bounded.** Each request, hook and CLI call has a deadline.
-- **Exec is argv-only.** Never through a shell; untrusted text travels as one argument or on stdin.
+- **Exec is argv-only.** Never through a shell; untrusted text travels as one argument or on stdin. The one exception is
+  a line the person wrote for the + menu, which their own login shell runs (ADR 0062).
  Kept from v1 unchanged in spirit: the send gate (with a draft bit in place of the `typed` rule, ADR 0036), plugin data
 silos plus services, git-pinned installs, tests with fakes and temp dirs that never touch the person's real data,
 `~/.claude` or `~/.codex`.
@@ -209,8 +210,13 @@ and saves it, and the daemon writes only over the revision it was read at, so a 
 never overwritten. `/sdk/1/editor.js` is CodeMirror 6 with `createEditor` (ADR 0057). The tree and the editor are two
 bundled plugins on the public API. Guests see that a file is open, never its name or content.
 
+**Notes on a file (ADR 0061, `docs/design/021-file-notes/`).** A file in an overlay can be discussed with an agent: notes on
+passages and one on the whole file go to it through the send gate as the person's own request, and the overlay closes. The
+notes, their panel and Send are core's; the page that shows the file only says what is selected and marks the text. They
+stay in the browser until they are sent.
+
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
-through the send gate (§4). Notes, Ask and the Reviewer's extras are plugin features of later runs.
+through the send gate (§4). Notes on anything but a file, Ask and the Reviewer's extras are plugin features of later runs.
 
 **The Browser (ADRs 0002, 0041):** a page is a pane of the layout. While every client is on the daemon's machine, web
 sites and `localhost` ports load at their own address; the proxy for ports comes with remote access (Step 3.6). The

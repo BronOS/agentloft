@@ -38,6 +38,8 @@ pub const TICK: Duration = Duration::from_secs(1);
 const FRONT_TRIES: usize = 4;
 /// The characters of a queued text the queue's list shows.
 pub const PREVIEW: usize = 80;
+/// How many outcomes of persons' sends are kept, for windows whose connection was away.
+const SETTLED: usize = 64;
 /// First signs core refuses for every agent: a CLI's commands, shell escapes, comments, background runs.
 pub const CORE_PREFIXES: [char; 4] = ['/', '!', '#', '&'];
 /// Ids minted for a view's text, waiting for the person's Send.
@@ -642,6 +644,8 @@ struct Inner {
     held: Mutex<HashMap<TerminalId, AgentNote>>,
     /// The tabs whose agent did not start on a delivery: a leaf lock, like the counts.
     stalled: Mutex<HashSet<TerminalId>>,
+    /// What became of the persons' last sends, oldest first: a leaf lock, like the counts.
+    settled: Mutex<VecDeque<AgentsOutcomeData>>,
     ports: OnceLock<Arc<dyn GatePorts>>,
 }
 
@@ -700,9 +704,9 @@ impl Gate {
         if is_blank(&s.text) {
             return Err(BadSend::Blank);
         }
-        match (&s.typed, s.placement) {
-            (Some(_), None) => return Err(BadSend::TypedWithoutView),
-            (Some(line), Some(_)) if line.is_empty() => return Err(BadSend::BlankTyped),
+        match (&s.typed, s.placement.is_some() || s.notes) {
+            (Some(_), false) => return Err(BadSend::TypedWithoutView),
+            (Some(line), true) if line.is_empty() => return Err(BadSend::BlankTyped),
             _ => {}
         }
         let Some(ports) = self.ports() else { return Err(BadSend::UnknownSend) };
@@ -710,7 +714,7 @@ impl Gate {
         let cap = ports.sends_per_minute();
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
-        let SendRequest { terminal, text, origin, send, placement, typed } = s;
+        let SendRequest { terminal, text, origin, send, placement, typed, notes: _ } = s;
         if send.is_some() {
             self.expire_minted(&ports, now);
         }
@@ -1277,6 +1281,11 @@ impl Gate {
         lock(&self.inner.counts).get(&id).copied().unwrap_or(0)
     }
 
+    /// What became of the persons' last sends to terminal `id`, oldest first.
+    pub fn settled(&self, id: TerminalId) -> Vec<AgentsOutcomeData> {
+        lock(&self.inner.settled).iter().filter(|d| d.terminal == id).cloned().collect()
+    }
+
     /// The texts waiting for terminal `id`, oldest first, with their senders.
     pub fn queue(&self, id: TerminalId) -> Vec<QueuedSend> {
         let Some(tab) = self.tab(id) else { return Vec::new() };
@@ -1320,7 +1329,15 @@ impl Gate {
                         SendOrigin::Room if reason == Some(SendReason::Dropped(DropReason::Closed)) => {}
                         SendOrigin::Room => ports.room_line(terminal, outcome == SendOutcomeKind::Delivered),
                         SendOrigin::Person { conn } => {
-                            ports.to_person(conn, AgentsOutcomeData { send: id.clone(), terminal, outcome, reason });
+                            let data = AgentsOutcomeData { send: id.clone(), terminal, outcome, reason };
+                            {
+                                let mut settled = lock(&self.inner.settled);
+                                if settled.len() == SETTLED {
+                                    settled.pop_front();
+                                }
+                                settled.push_back(data.clone());
+                            }
+                            ports.to_person(conn, data);
                             if let Some((key, view)) = view {
                                 let data = SendOutcomeData {
                                     id,

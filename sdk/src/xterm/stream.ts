@@ -70,6 +70,11 @@ export class TerminalStream {
     return this.#disposed
   }
 
+  /** Its screen has come, and is not being fetched anew. */
+  get drawn(): boolean {
+    return this.#lastChunk !== null
+  }
+
   /** Attaches (again, for a fresh snapshot). Refused with `limited`, it waits the time the daemon names and tries
    * once more. */
   async attach(): Promise<TerminalAttachResult> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandLine, splitArgv } from './argv.ts'
+import { commandLine, lineName, lineOk, ranLine, splitArgv } from './argv.ts'
 
 const argv = (line: string) => {
   const r = splitArgv(line)
@@ -7,7 +7,7 @@ const argv = (line: string) => {
   return r.argv
 }
 
-describe('Command… is split into argv, never run through a shell', () => {
+describe('the command for a file is split into argv, never run through a shell', () => {
   it('splits on spaces and tabs', () => {
     expect(argv('  pnpm   run\tdev ')).toEqual(['pnpm', 'run', 'dev'])
   })
@@ -39,5 +39,20 @@ describe('commandLine', () => {
     expect(commandLine(['echo', "it's", ''])).toBe("echo 'it'\\''s' ''")
     const words = ['sh', '-c', "printf '%s' \"$HOME\"", 'a b']
     expect(splitArgv(commandLine(words))).toEqual({ ok: true, argv: words })
+  })
+})
+
+describe('a line for the login shell', () => {
+  it('is shown as the person wrote it, not with the shell around it', () => {
+    expect(ranLine(['/bin/zsh', '-l', '-i', '-c', 'brew update && buu'])).toBe('brew update && buu')
+    expect(ranLine(['/bin/tcsh', '-i', '-c', 'buu'])).toBe('buu')
+    expect(ranLine(['sh', '-c', 'echo hi'])).toBe("sh -c 'echo hi'")
+  })
+  it('is called by its program, and by nothing that may be a secret', () => {
+    expect(['buu', ' /bin/sleep 9', '~/bin/x y', './scripts/run.sh'].map(lineName)).toEqual(['buu', 'sleep', 'x', 'run.sh'])
+    expect(['TOKEN=x cmd', '(cd /secret)', '"a b" c', '/'].map(lineName)).toEqual(Array(4).fill('command'))
+  })
+  it('needs words', () => {
+    expect([lineOk('buu'), lineOk('  '), lineOk('x'.repeat(4097))]).toEqual([true, false, false])
   })
 })

@@ -299,6 +299,14 @@ it opens (`contributes.openers`, at most 16 openers of 128 kinds each):
   area.readOnly = view.file.readOnly
   area.addEventListener('input', () => view.file.edited(area.value))
   ```
+- **Notes on it.** While the file is in an overlay the person can write notes on its text and send them to an agent. Core
+  draws all of that; your page says what is selected and marks the noted text. Give `view.file.takeNotes(page)` an object
+  with `show(notes)`, all the notes there are, each with its `id`, its `number`, its place and `quote` (`null`: mark
+  nothing and tell nothing), and `reveal(id)`, the person wants to see that one. It answers `selected(passage, at)`, to
+  call when the selection changes or moves on the screen, `moved(notes)`, when an edit moved a note's text or took it
+  away, and `pressed(id)`, for a click on a note's number. Lines are from 1 and columns from 0. `number` 0 is the note the
+  person is writing: mark it, and tell `selected` its place instead. Your page never gets what the notes say. Without
+  `takeNotes` the person can only say something about the whole file.
 - **`readOnly` never changes under your page.** When the file may be changed from now on, or no more, your page is closed and
   a new one opens for it, unless what is typed there is not saved yet. So read it once, at the start.
 - **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
@@ -409,6 +417,8 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
   with the caret, the scroll and the undo where they were, goes to `view.file.line`, and cannot be typed in when
   `readOnly` is set. Do not call `view.file.edited` beside it. Line ends stay as they were, also in a file that mixes
   them; a moved line takes its own along.
+- **It takes the person's notes** in an overlay (`view.file.takeNotes`): their marks, which move with the text, and a number
+  beside each noted line.
 - **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
   theme by themselves, with or without `al.css`.
 - **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several

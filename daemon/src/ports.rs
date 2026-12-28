@@ -290,9 +290,13 @@ fn default_title(record: &TerminalRecord) -> String {
     match &record.launch {
         Launch::Shell => "Shell".into(),
         Launch::Command { argv } => {
+            if let Some(line) = crate::shell_line::line_of(argv) {
+                return crate::shell_line::name(line).to_string();
+            }
             let first = argv.first().map(String::as_str).unwrap_or("command");
             first.rsplit('/').next().unwrap_or(first).to_string()
         }
+        Launch::Line { line } => crate::shell_line::name(line).to_string(),
         Launch::Agent { agent, .. } => agent.0.clone(),
     }
 }
@@ -303,6 +307,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
     let (kind, argv) = match &record.launch {
         Launch::Shell => (TabKind::Shell, None),
         Launch::Command { argv } => (TabKind::Command, Some(argv.clone())),
+        Launch::Line { line } => (TabKind::Command, Some(vec![line.clone()])),
         // The adapter's command line is never kept or shown.
         Launch::Agent { .. } => (TabKind::Agent, None),
     };

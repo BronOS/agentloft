@@ -57,6 +57,11 @@ export interface SplitSend {
   press: (placement: number, plugin: string, to: SendTo) => Promise<void>
   /** Opens the picker for the view, its default checked; nothing checked when that tab is gone. */
   pick: (placement: number, plugin: string, dflt: SendTo) => void
+  /** The agent this window sent to last: core's own sends share it. */
+  last: () => number | null
+  sentTo: (terminal: number) => void
+  /** Opens a new agent tab for a text. */
+  openTab: (to: NewTab) => Promise<number>
 }
 
 /** Null where there is no popover (a guest's window, Settings). */
@@ -94,7 +99,7 @@ function watchFrames(onChange: () => void): () => void {
 
 const within = (host: Element | null, node: ReactNode): ReactNode => (host ? createPortal(node, host) : node)
 
-const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
+export const outcomeOf = (d: { outcome: string; reason?: string }): SendOutcome =>
   d.outcome === 'delivered' ? { kind: 'delivered', at: new Date() } : d.outcome === 'refused' ? { kind: 'refused', reason: d.reason ?? '' } : { kind: 'dropped', reason: d.reason ?? '' }
 
 /** A button's send, by id, until its outcome: told in a toast. */
@@ -485,7 +490,7 @@ export function SendHost({
 
   const split: SplitSend | null = off
     ? null
-    : { targets, kinds, press, pick: (placement, plugin, dflt) => void ask(placement, plugin, { dflt, own: true }) }
+    : { targets, kinds, press, last: () => lastTo.current, sentTo: (terminal) => void (lastTo.current = terminal), openTab, pick: (placement, plugin, dflt) => void ask(placement, plugin, { dflt, own: true }) }
 
   const onClose = () => {
     const a = now.current

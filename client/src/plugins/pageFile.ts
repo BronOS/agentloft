@@ -27,6 +27,45 @@ export interface PageEdits {
   end(): void
 }
 
+/** A passage of the file's text as its page tells it: lines from 1, columns from 0, the end just after its last character. */
+export interface Passage {
+  line: number
+  column: number
+  endLine: number
+  endColumn: number
+  /** Of a longer one the first `MAX_QUOTE` characters. */
+  quote: string
+}
+
+/** A note as the page marks it: never what it says. `number` 0: the person is writing it. */
+export interface NoteMark extends Passage {
+  id: number
+  number: number
+}
+
+/** Where something is in the page's own viewport, in CSS pixels. */
+export interface PageBox {
+  left: number
+  top: number
+  bottom: number
+}
+
+/** A page, as the keeper of the file's notes reaches it. */
+export interface NotesPage {
+  /** All notes there are; null: none are written here. */
+  show(notes: NoteMark[] | null): void
+  reveal(id: number): void
+}
+
+/** What a page tells of the notes, for as long as it lives. */
+export interface PageNotes {
+  takes(on: boolean): void
+  selected(passage: Passage | null, at: PageBox | null): void
+  moved(notes: readonly (({ id: number } & Passage) | { id: number; gone: true })[]): void
+  pressed(id: number): void
+  end(): void
+}
+
 export interface PageFile {
   /** The pane's generation it belongs to: a view of another one never gets it. */
   readonly generation: number
@@ -38,6 +77,8 @@ export interface PageFile {
   read(form: FileForm, signal: AbortSignal): Promise<FileAnswer>
   /** A page of its opener is there, the only way in for typed text. */
   open?(page: PageSide): PageEdits
+  /** A page of it is there, and may mark the person's notes. */
+  notes?(page: NotesPage): PageNotes
   /** Its page is on show. */
   drawn(): void
 }

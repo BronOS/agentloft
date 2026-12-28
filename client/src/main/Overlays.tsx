@@ -35,7 +35,7 @@ import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageH
 import { pageName, type Pages } from '../browser/names.ts'
 import { roomName, type Rooms } from '../rooms/names.ts'
 import { FilePane } from '../files/FilePane.tsx'
-import { focusFile } from '../files/keys.ts'
+import { focusFile, notesKey } from '../files/keys.ts'
 import { fileName, type Files } from '../files/names.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
@@ -111,7 +111,13 @@ export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: read
   return raise(o && overlayId(o), (call) => call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }))
 }
 
-/** The same for the terminal of the person's command for a file, also when they opened it from this window. */
+/** The person opened a file here that is the top overlay already: the stack does not change for it, so it is shown now if
+ * it was out of sight. */
+export function showTopFile(file: number): void {
+  if (!state.stack.shown && state.stack.top !== null && fileOfId(state.stack.top) === file) showStack()
+}
+
+/** `raiseFile` for the terminal of the person's command for a file, also when they opened it from this window. */
 export function raiseCommand(t: Pick<TabInfo, 'terminal' | 'project' | 'file'>, overlays: readonly Overlay[]): boolean {
   const o = overlays.find((x) => 'terminal' in x && x.terminal === t.terminal)
   // A file that is open in a command comes up there, whatever opens its kind now.
@@ -195,7 +201,7 @@ async function openOverlay(w: Win, entry: EntryId): Promise<void> {
 
 /** The overlay key, and the move-focus keys over an overlay without the keys (they give it the keys). */
 export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> & Partial<Pick<CommandHandlers, FocusCommand>> {
-  if (w.guest || !w.project) return { overlays: null }
+  if (w.guest || !w.project) return { overlays: null, fileNotes: null }
   const overlays = () => {
     const what = pressKey(state.stack)
     if (what === 'hide') hideStack(state.shown)
@@ -203,8 +209,18 @@ export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> &
     else void openOverlay(w, 'quick')
   }
   const s = state.stack
-  if (!s.shown || s.keys || s.top === null) return { overlays }
-  return { overlays, focusLeft: showStack, focusRight: showStack, focusUp: showStack, focusDown: showStack }
+  const file = s.shown && s.top !== null ? fileOfId(s.top) : null
+  const fileNotes =
+    file === null
+      ? null
+      : () => {
+          if (s.keys) return notesKey.press?.(file)
+          // It opened without the keys: they are its own first, and go on to the note then.
+          showStack()
+          setTimeout(() => notesKey.press?.(file))
+        }
+  if (!s.shown || s.keys || s.top === null) return { overlays, fileNotes }
+  return { overlays, fileNotes, focusLeft: showStack, focusRight: showStack, focusUp: showStack, focusDown: showStack }
 }
 
 /**
@@ -418,8 +434,8 @@ export function Overlays(): ReactNode {
   )
 
   // The keys read the stack: over an overlay only its own keys and the terminal's act.
-  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless' }), [stack])
-  useEffect(() => () => setWhere({ overlay: 'none' }), [])
+  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless', file: stack.shown && stack.top !== null && fileOfId(stack.top) !== null }), [stack])
+  useEffect(() => () => setWhere({ overlay: 'none', file: false }), [])
 
   const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => overlayId(o) === stack.top) ?? null) : null
   const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
@@ -456,6 +472,9 @@ export function Overlays(): ReactNode {
       focusNow()
     }
     if (!open || stack.top === null) return
+    // A note the person was writing on a file: they go on with it.
+    const note = d.querySelector<HTMLElement>('.notebox textarea')
+    if (note) return note.focus()
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
     if (view) view.focus()
     else d.focus()

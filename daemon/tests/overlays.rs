@@ -444,3 +444,54 @@ async fn a_panel_entry_opens_in_its_panel() {
     drop(a);
     d.stop();
 }
+
+/// Puts one entry in the menu and opens it; answers its tab.
+async fn run_entry(s: &mut Setup, launch: Value) -> Value {
+    let mut menu = sync(&mut s.a).await["settings"]["newTabMenu"].as_array().expect("a menu").clone();
+    menu.retain(|e| e["id"] != "mine");
+    menu.push(json!({"id": "mine", "label": "mine", "launch": launch, "scope": "all", "place": "tab"}));
+    result(&s.a.call("settings.set", json!({"key": "newTabMenu", "value": menu})).await, "settings.set");
+    let open = json!({"project": s.p, "entry": "mine", "cols": 80, "rows": 24});
+    result(&s.a.call("terminal.openEntry", open).await, "terminal.openEntry")
+}
+
+async fn written(s: &Setup, name: &str) -> String {
+    let (file, until) = (s.dir.0.join(name), Instant::now() + Duration::from_secs(10));
+    loop {
+        match std::fs::read_to_string(&file) {
+            Ok(text) if text.ends_with('\n') => return text,
+            _ if Instant::now() > until => panic!("{name} was never written"),
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_menu_command_knows_the_person_s_aliases() {
+    let mut s = setup("entry-line").await;
+    // The daemon's HOME is the test's folder, its SHELL /bin/sh.
+    std::fs::write(s.dir.0.join(".profile"), "alias buu='echo by-alias >>'\nmine() { echo by-function >> $1; }\n")
+        .unwrap();
+    run_entry(&mut s, json!({"kind": "line", "line": "buu one && mine one"})).await;
+    let mut text = written(&s, "one").await;
+    for _ in 0..100 {
+        if text.lines().count() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        text = written(&s, "one").await;
+    }
+    assert_eq!(text, "by-alias\nby-function\n");
+    // An entry kept as words by an earlier version is the same line.
+    run_entry(&mut s, json!({"kind": "command", "argv": ["buu", "two"]})).await;
+    assert_eq!(written(&s, "two").await, "by-alias\n");
+}
+
+#[tokio::test]
+async fn a_line_must_be_one_line() {
+    let mut s = setup("line-refused").await;
+    for line in ["", "   ", "a\nb"] {
+        let open = json!({"project": s.p, "launch": {"kind": "line", "line": line}, "cols": 80, "rows": 24});
+        refused(&s.a.call("terminal.open", open).await, "badParams", line);
+    }
+}

@@ -96,6 +96,59 @@ export interface SendToAgentOptions {
 }
 
 /**
+ * A passage of a file's text. Lines are from 1; a column is the number of characters before it on its line, so the first
+ * one is 0. The end is just after the last character.
+ */
+export interface FilePassage {
+  readonly line: number
+  readonly column: number
+  readonly endLine: number
+  readonly endColumn: number
+  /** Its text, each line end as `\n`; of a longer one the first 4,000 characters. */
+  readonly quote: string
+}
+
+/** A note of the person's, for the page to mark. The page never has what they wrote in it. */
+export interface FileNote extends FilePassage {
+  /** The same for as long as the note exists. */
+  readonly id: number
+  /** What the person knows it by, from 1: show it beside its line. 0: they are writing it now. */
+  readonly number: number
+}
+
+/** Where something is in the page's own viewport, in CSS pixels. It may reach out of sight. */
+export interface PageBox {
+  readonly left: number
+  readonly top: number
+  readonly bottom: number
+}
+
+/** What a page does for the person's notes on its file ({@link OpenFile.takeNotes}). */
+export interface NoteTaker {
+  /**
+   * All the notes there are now, in place of those given before; `null`: the person writes none here, so mark nothing and
+   * tell nothing. A note you have already stays where you moved it. Look for the text of a new one at its line, then
+   * nearest to it: the file may have changed since.
+   */
+  show(notes: readonly FileNote[] | null): void
+  /** The person wants to see this note's text: scroll to it. */
+  reveal(id: number): void
+}
+
+/** What a page that takes notes tells the window. */
+export interface NoteReports extends Registration {
+  /**
+   * What the person has selected, and where it is; `null` when nothing is. While they write a note (`number` 0) it is that
+   * note's passage. Tell it again when it moves, by a scroll too: core's own button and field stand beside it.
+   */
+  selected(passage: FilePassage | null, at?: PageBox): void
+  /** Where the notes are now that the text changed, or that a note's text is gone. The last call within 100 ms counts. */
+  moved(notes: readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]): void
+  /** The person pressed a note's number. */
+  pressed(id: number): void
+}
+
+/**
  * The one file a view with the host `file` was opened for. The window reads it for the page, so the plugin needs no
  * right to files. When the pane goes on to another file, the page is closed and a new one opens for that file.
  */
@@ -135,6 +188,13 @@ export interface OpenFile {
    * (`tooBig`) past 16 MiB; above 5 MiB the window keeps the text but cannot save it.
    */
   edited(text: string): void
+  /**
+   * The page takes the person's notes on the file, which they write in core's own fields and send to an agent. It tells
+   * what is selected and marks the notes; what they say, and sending them, stays with core. Notes are written only while
+   * the file is in an overlay: elsewhere `show` is given `null`. `createEditor` does all of this by itself. Without it the
+   * person can still say something about the whole file.
+   */
+  takeNotes(page: NoteTaker): NoteReports
 }
 
 /**

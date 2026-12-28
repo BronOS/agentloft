@@ -13,7 +13,7 @@ import { fileWithKeys } from '../files/keys.ts'
 import { navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import { paneCommands } from './Centre.tsx'
-import { entriesFor } from './entries.ts'
+import { entriesFor, entryLaunch } from './entries.ts'
 import { openEntryByKey } from './Overlays.tsx'
 import { OverlayMark } from './OverlayMark.tsx'
 import { PanelButtons } from './Panels.tsx'
@@ -129,7 +129,7 @@ export function Bar() {
               )}
               onOpen={(e) => {
                 // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
-                if (e.place === 'tab') void w.actions.open(e.launch, e.launch.kind === 'shell' ? {} : { title: e.label })
+                if (e.place === 'tab') void w.actions.open(entryLaunch(e), e.launch.kind === 'shell' ? {} : { title: e.label })
                 else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
               }}
               onLaunch={(launch, title) => void w.actions.open(launch, { title })}

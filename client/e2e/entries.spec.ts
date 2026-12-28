@@ -1,6 +1,8 @@
 // New tab menu entries by their own keys, in a real window: each opens where it says, in sight, without ending what
 // runs in the overlays; editing an entry never moves what already runs from it.
 
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { MenuEntry, ProjectId, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
@@ -164,4 +166,25 @@ test('Settings rows line up: the New tab menu’s columns, the project colours, 
   expect(await chip.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getClientRects().length === 1)).toBe(true)
   await expect(page.locator('[data-entry="quick"] small.why')).toHaveText(/^Programs in the terminal no longer get Ctrl\+` \(in a shell it /)
   await expect(page.getByText('agentloft never uses a held Space, so dictation in Claude Code keeps working.')).toBeVisible()
+})
+
+test('an entry kept as words by an earlier version knows the person’s aliases, from every + menu', async ({ page }) => {
+  // The daemon's shell is /bin/sh: a login one reads this.
+  writeFileSync(join(daemon.home, '.profile'), `alias mine='echo by-alias; exec cat'\n`)
+  await menu({ id: 'mine', label: 'mine', launch: { kind: 'command', argv: ['mine'] }, scope: 'all', place: 'tab' })
+  await open(page)
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^mine/ }).click()
+  await expect(page.getByRole('main', { name: 'mine' })).toContainText('by-alias')
+  await page.getByRole('button', { name: 'Bottom panel', exact: true }).click()
+  // An empty panel offers the entries itself, one with something in it by its +.
+  const plus = page.getByRole('button', { name: 'New terminal here' })
+  const offered = page.getByRole('region', { name: 'Bottom panel' }).getByRole('button', { name: /^mine/ })
+  await expect(plus.or(offered).first()).toBeVisible()
+  if (await offered.isVisible()) await offered.click()
+  else {
+    await plus.click()
+    await page.getByRole('menuitem', { name: /^mine/ }).click()
+  }
+  await expect.poll(async () => (await (await daemon.owner()).call('state.sync', {})).tabs.filter((t) => t.title === 'mine').map((t) => t.argv?.at(-1))).toEqual(['mine', 'mine'])
 })

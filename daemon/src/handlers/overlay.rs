@@ -147,12 +147,17 @@ pub fn buttons_ok(buttons: Option<Vec<Button>>) -> Result<Option<Vec<Button>>, H
     Ok(Some(out))
 }
 
-/// A command's argv names a program.
+/// A command's argv names a program, and a line has one.
 pub fn launch_ok(launch: &Launch) -> Result<(), HandlerError> {
     if let Launch::Command { argv } = launch
         && argv.first().is_none_or(|program| program.is_empty())
     {
         return Err(HandlerError::bad_params("a command's argv names a program"));
+    }
+    if let Launch::Line { line } = launch
+        && !crate::shell_line::ok(line)
+    {
+        return Err(HandlerError::bad_params("a line is one line of 1 to 4096 characters"));
     }
     Ok(())
 }

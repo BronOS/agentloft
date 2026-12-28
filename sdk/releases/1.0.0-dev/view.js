@@ -84,6 +84,7 @@ var Listeners = class {
 // view/src/file.ts
 var HAND_OVER = 100;
 var MAX_TEXT = 16 * 1024 * 1024;
+var MAX_QUOTE = 4e3;
 function fileSide(d) {
   let line;
   let at;
@@ -94,6 +95,21 @@ function fileSide(d) {
   const lines = new Listeners();
   const changes = new Listeners();
   const bytes = new Listeners();
+  let taker;
+  let notes = null;
+  let moved;
+  let movedTimer;
+  const tellMoved = () => {
+    clearTimeout(movedTimer);
+    movedTimer = void 0;
+    if (moved === void 0) return;
+    d.send({ t: "moved", notes: moved });
+    moved = void 0;
+  };
+  const cut = (p) => {
+    const { line: line2, column, endLine, endColumn, quote } = p;
+    return { line: line2, column, endLine, endColumn, quote: quote.slice(0, MAX_QUOTE) };
+  };
   const handOver = () => {
     clearTimeout(timer);
     timer = void 0;
@@ -139,6 +155,34 @@ function fileSide(d) {
       if (typed === void 0 && text === known) return;
       typed = text;
       timer ??= setTimeout(handOver, HAND_OVER);
+    },
+    takeNotes(page) {
+      taker = page;
+      d.send({ t: "takesNotes", on: true });
+      page.show(notes);
+      const mine = () => taker === page && notes !== null;
+      const dispose = () => {
+        if (taker !== page) return;
+        tellMoved();
+        taker = void 0;
+        d.send({ t: "takesNotes", on: false });
+      };
+      return {
+        selected(passage, at2) {
+          if (!mine()) return;
+          d.send({ t: "selected", passage: passage && cut(passage), ...passage && at2 ? { at: { left: at2.left, top: at2.top, bottom: at2.bottom } } : {} });
+        },
+        moved(list) {
+          if (!mine()) return;
+          moved = list.map((n) => "gone" in n ? { id: n.id, gone: true } : { id: n.id, ...cut(n) });
+          movedTimer ??= setTimeout(tellMoved, HAND_OVER);
+        },
+        pressed(id) {
+          if (mine()) d.send({ t: "pressed", id });
+        },
+        dispose,
+        [Symbol.dispose]: dispose
+      };
     }
   };
   return {
@@ -162,12 +206,20 @@ function fileSide(d) {
       changes.emit(text);
     },
     bytesChanged: () => bytes.emit(),
+    notes(list) {
+      tellMoved();
+      notes = list;
+      taker?.show(list);
+    },
+    reveal: (id) => taker?.reveal(id),
     flush(id) {
       handOver();
+      tellMoved();
       d.send({ t: "flushed", id });
     },
     leave() {
       handOver();
+      tellMoved();
       if (unsaved) saveNow(false);
     },
     save() {
@@ -433,6 +485,15 @@ function createView(env) {
       }
       case "flush": {
         if (typeof m["id"] === "number") side.flush(m["id"]);
+        return;
+      }
+      case "notes": {
+        const { notes } = m;
+        side.notes(Array.isArray(notes) ? notes : null);
+        return;
+      }
+      case "toNote": {
+        if (typeof m["id"] === "number") side.reveal(m["id"]);
         return;
       }
       case "read": {

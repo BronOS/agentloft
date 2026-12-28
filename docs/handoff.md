@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-28, 0.3.0 with files is released)
+# Handoff: what is next (2026-12-28, 0.4.0 with notes on a file)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -6,8 +6,23 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 1. The owner runs 0.3.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
    (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
-2. Next is the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
+2. Whether files open in an overlay by default the owner decides later.
+3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
    it works.
+
+## 0.4.0: notes on a file, and two fixes in terminals
+
+The owner asked for all of it on 2026-12-28, tried it the same day in a throwaway copy with the stand-in, and approved
+the release.
+- Notes on a file in an overlay, sent to an agent: ADR 0061, `docs/design/021-file-notes/`, goal 33.
+- A command of the + menu is a line for the person's login shell, with their aliases: ADR 0062.
+- The mouse moved while an agent's tab gives way to a new shell typed `35;1;10M` there. It types nothing now.
+
+Not verified: any of it with the real Claude Code, and `buu`, the owner's own alias, which upgrades his Homebrew packages.
+The desktop app's window tests were not run for it: nothing in `desktop/` changed but the version.
+
+The suites on the Mac before the merge, all green: `cargo test` 2,122; the client 1,235; the SDK and the desktop's own;
+Playwright: Chromium 544, WebKit 386.
 
 ## 0.3.0: files (Step 3.7)
 

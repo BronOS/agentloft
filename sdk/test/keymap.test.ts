@@ -8,6 +8,7 @@ import { COMMAND_IDS, COMMANDS, type CommandId, type Preset, type Shortcut } fro
 import {
   TAKEN,
   accelerator,
+  appKeys,
   chord,
   conflicts,
   keyOf,
@@ -34,6 +35,9 @@ function where(o: Partial<Where> = {}): Where {
     ...o,
   }
 }
+
+/** Where a command acts: the one for notes only over a file. */
+const over = (id: CommandId, w: Where): Where => (id === 'fileNotes' ? { ...w, overlay: 'keys', file: true } : w)
 
 type Ev = Parameters<typeof resolve>[0]
 
@@ -84,6 +88,7 @@ const MOCKUP: Record<Exclude<CommandId, 'overlays'>, Row> = {
   focusRight: { k: ['A+M+→', 'C+A+→', 'C+A+→'], bMac: ['C+A+M+→'] },
   focusUp: { k: ['A+M+↑', 'C+A+↑', 'C+A+↑'], bMac: ['C+A+M+↑'] },
   focusDown: { k: ['A+M+↓', 'C+A+↓', 'C+A+↓'], bMac: ['C+A+M+↓'] },
+  fileNotes: { k: ['A+M+M', 'C+A+M', 'C+A+M'] },
   leftPanel: { k: ['M+B', 'C+S+B', 'C+S+B'] },
   bottomPanel: { k: ['M+J', 'C+J', 'C+S+J'] },
   rightPanel: { k: ['A+M+B', 'C+A+B', 'C+A+S+B'] },
@@ -152,7 +157,7 @@ describe('the command table', () => {
             if (k === null || id === 'overlays') continue
             const c = COMMANDS[id]
             const own = (desktop ? c.keys[preset] : ((mac ? c.browserMac?.[preset] : undefined) ?? c.browser?.[preset] ?? c.keys[preset]))!
-            assert.deepEqual(resolve(press(own), w), cmd(id), `${id} ${preset} mac=${mac} desktop=${desktop}`)
+            assert.deepEqual(resolve(press(own), over(id, w)), cmd(id), `${id} ${preset} mac=${mac} desktop=${desktop}`)
           }
         }
       }
@@ -207,7 +212,7 @@ describe('which key it is', () => {
           const k = COMMANDS[id].keys[preset]
           if (!k) continue
           const ru = /Key[A-Z]$/.test(k) ? 'ф' : 'ё'
-          assert.deepEqual(resolve(press(k, ru), w), cmd(id), `${id} ${preset}`)
+          assert.deepEqual(resolve(press(k, ru), over(id, w)), cmd(id), `${id} ${preset}`)
         }
       }
     }
@@ -257,6 +262,14 @@ describe('which key it is', () => {
     assert.deepEqual(resolve(press('Ctrl+Alt+KeyG'), shown), { kind: 'entry', entry: 'lazygit' })
     assert.deepEqual(resolve(press('Ctrl+Shift+KeyC', 'C'), shown), cmd('copy'))
     assert.deepEqual(resolve(press('Ctrl+Equal', '='), shown), cmd('bigger'))
+    // The key for notes is the program's, but over a file.
+    assert.equal(resolve(press('Ctrl+Alt+KeyM'), shown), null)
+    assert.equal(resolve(press('Ctrl+Alt+KeyM'), where({ file: true })), null)
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyM'), { ...shown, file: true }), cmd('fileNotes'))
+    assert.equal(terminalKey(press('Ctrl+Alt+KeyM'), shown), null)
+    const m = write(sc('Ctrl+Alt+KeyM'))
+    assert.equal(appKeys(shown).some((k) => write(k) === m), false)
+    assert.equal(appKeys({ ...shown, file: true }).some((k) => write(k) === m), true)
     // Over one without the keys, moving the focus gives it the keys.
     const keyless = { ...shown, overlay: 'keyless' as const }
     assert.deepEqual(resolve(press('Ctrl+Alt+ArrowLeft'), keyless), cmd('focusLeft'))

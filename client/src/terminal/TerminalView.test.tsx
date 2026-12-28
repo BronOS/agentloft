@@ -321,6 +321,29 @@ describe('TerminalView', () => {
     expect(inputs()).toEqual([{ terminal: 4, data: 'ls' }, { terminal: 4, data: '\r' }])
   })
 
+  it('a mouse moved over the tab before is no input of the tab that comes', async () => {
+    const { f, rerender } = view(tab({ terminal: 3 }))
+    await act(async () => {})
+    const inputs = () => f.calls.filter((c) => c.method === 'terminal.input').map((c) => c.params)
+    vi.useFakeTimers()
+    try {
+      rerender(tab({ terminal: 4, title: 'zsh' }))
+      // Its program still has the mouse on the text that is drawn.
+      keys.send('\x1b[<35;1;10M')
+      keys.send('l')
+      keys.send('\x1b[<35;2;10M')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      // Attached, and its screen has not come: what is drawn is not its program's yet.
+      keys.send('\x1b[<35;3;10M')
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(async () => {})
+    expect(inputs()).toEqual([{ terminal: 4, data: 'l' }])
+  })
+
   it('keys typed right after Run again wait for the new run, not the old one the daemon let go', async () => {
     const { f, rerender } = view(tab({ terminal: 3, run: 1 }))
     await act(async () => {})

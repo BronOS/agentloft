@@ -135,6 +135,9 @@ pub(crate) fn menu_ok(
             Launch::Command { argv } if argv.first().is_none_or(|p| p.is_empty()) => {
                 return invalid(format!("the entry {} needs a program", e.label));
             }
+            Launch::Line { line } if !crate::shell_line::ok(line) => {
+                return invalid(format!("the entry {} needs a command of one line, at most 4096 characters", e.label));
+            }
             Launch::Agent { agent, .. } if agent.0.is_empty() || agent.0.chars().count() > MAX_AGENT_ID => {
                 return invalid(format!("an agent's id is 1 to {MAX_AGENT_ID} characters"));
             }

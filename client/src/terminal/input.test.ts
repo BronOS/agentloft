@@ -1,6 +1,6 @@
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { describe, expect, it } from 'vitest'
-import { createInput, INPUT_MAX, KeyOwner, PATIENCE_MS } from './input.ts'
+import { byMouse, createInput, INPUT_MAX, KeyOwner, PATIENCE_MS } from './input.ts'
 
 /** A daemon that answers each `terminal.input` as the test says, and a clock the test moves. */
 function rig(answer: (terminal: number, data: string) => Promise<unknown>) {
@@ -88,7 +88,7 @@ describe('input', () => {
     press(2, t1, t1, 'd')
     press(null, t1, t1, 'e')
     press(1, null, null, 'f')
-    // Input with no key (a paste from the menu, a mouse report) goes to what the pane shows.
+    // Input with no key (a paste from the menu) goes to what the pane shows.
     const pasted = keys.route(t2)
     if (pasted) r.input.send(pasted.terminal, 'g')
     await r.advance(0)
@@ -134,5 +134,13 @@ describe('input', () => {
     release()
     await r.advance(0)
     expect(r.to(1)).toEqual(['a', 'c'])
+  })
+})
+
+describe('byMouse', () => {
+  it('knows a mouse report, and the arrows of a wheel, from what is typed', () => {
+    for (const report of ['\x1b[<35;1;10M', '\x1b[<0;5;5M\x1b[<0;5;5m', '\x1b[M#!!']) expect(byMouse(report, false)).toBe(true)
+    expect([byMouse('\x1b[A\x1b[A', true), byMouse('\x1bOB', true), byMouse('\x1b[A', false)]).toEqual([true, true, false])
+    for (const typed of ['a', '35;1;10M', '\r', '\x1b[200~hi\x1b[201~', '']) expect(byMouse(typed, true)).toBe(false)
   })
 })

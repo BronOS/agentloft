@@ -12,6 +12,7 @@ import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec }
 import { EDITOR_MODULES, RELEASES, SDK, releaseFolders, sortVersions } from '../../scripts/release.mjs'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from '../../editor/src/breaks.ts'
 import { LANGUAGES, languageOf } from '../../editor/src/languages.ts'
+import { anchor, marks, passageOf, trimmed } from '../../editor/src/notes.ts'
 import { found } from '../../editor/src/search.ts'
 import { changesTo, indentOf } from '../../editor/src/text.ts'
 
@@ -246,6 +247,84 @@ describe('the find bar', () => {
       assert.equal(said(EditorState.create({ doc }), q('cat')), '3 found')
     }
     assert.equal(said(EditorState.create({ doc: 'aa'.repeat(400) + '.'.repeat(600_000) }), q('aaa')), '266 found')
+  })
+})
+
+describe('notes', () => {
+  const doc = (s: string) => Text.of(s.split('\n'))
+  const note = (d: Text, quote: string, line: number) => {
+    const from = d.toString().split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0)
+    return { id: 1, number: 1, ...passageOf(d, from, from + quote.length), quote }
+  }
+  const text = (d: Text, m: { from: number; to: number }) => d.sliceString(m.from, m.to, '\n')
+
+  it('a note is where it was, else at the same words nearest to there, else gone', () => {
+    const was = doc('one\ntwo\nthree\ntwo\nend')
+    const n = note(was, 'two', 4)
+    assert.deepEqual({ ...n, id: 0, number: 0 }, { id: 0, number: 0, line: 4, column: 0, endLine: 4, endColumn: 3, quote: 'two' })
+    assert.equal(anchor(was, n).from, 14)
+    const more = doc('a\none\ntwo\nthree and four\ntwo\nend')
+    assert.equal(more.lineAt(anchor(more, n).from).number, 3, 'the nearer of the two')
+    const cut = doc('one\nTWO\nthree')
+    assert.equal(anchor(cut, n).gone, true)
+    assert.equal(anchor(doc(''), n).gone, true)
+  })
+
+  it('a quote that is not whole keeps the lines it spans', () => {
+    const long = Array.from({ length: 400 }, (_, i) => `line ${i} of a long passage`)
+    const d = doc(long.join('\n'))
+    const p = passageOf(d, 0, d.length)
+    assert.equal(p.quote.length, 4000)
+    const moved = doc(['new', ...long].join('\n'))
+    const m = anchor(moved, { id: 1, number: 1, ...p })
+    assert.deepEqual([m.from, m.to], [4, moved.length])
+  })
+
+  it('a long quote within one line is as long wherever the line begins now', () => {
+    const long = 'x'.repeat(3996) + 'end of it'
+    const p = passageOf(doc(`before ${long} after`), 7, 7 + long.length)
+    assert.equal(p.quote.length, 4000)
+    const now = doc(`${long} after`)
+    const m = anchor(now, { id: 1, number: 1, ...p })
+    assert.equal(text(now, m), long)
+  })
+
+  it('an undo brings back the whole mark of a long passage', () => {
+    const long = Array.from({ length: 400 }, (_, i) => `line ${i} of a long passage`).join('\n')
+    const d = doc(`one\n${long}\nend`)
+    let state = EditorState.create({ doc: d, extensions: [marks.init(() => ({ list: [anchor(d, { id: 1, number: 1, ...passageOf(d, 4, 4 + long.length) })], flash: null, drawn: undefined as never })), history()] })
+    state = state.update({ changes: { from: 2, to: 5 + long.length }, userEvent: 'delete' }).state
+    assert.equal(state.field(marks).list[0]!.gone, true)
+    assert.ok(undo({ state, dispatch: (tr) => void (state = tr.state) }))
+    assert.equal(text(state.doc, state.field(marks).list[0]!), long)
+  })
+
+  it('the spaces around a selection are no part of it', () => {
+    const d = doc('  one\n  two  \n')
+    assert.equal(text(d, trimmed(d, 0, d.length)!), 'one\n  two')
+    assert.equal(trimmed(d, 0, 2), null)
+  })
+
+  it('a mark moves with its text, takes in what is typed inside, and comes back with an undo', () => {
+    const d = doc('one\ntwo words\nend')
+    let state = EditorState.create({ doc: d, extensions: [marks.init(() => ({ list: [{ ...anchor(d, note(d, 'two words', 2)) }], flash: null, drawn: undefined as never })), history({ newGroupDelay: 0 })] })
+    const now = () => state.field(marks).list[0]!
+    const change = (from: number, to: number, insert: string) => (state = state.update({ changes: { from, to, insert }, userEvent: 'input' }).state)
+    change(0, 0, 'zero\n')
+    assert.equal(text(state.doc, now()), 'two words')
+    change(now().to, now().to, '!')
+    change(now().from, now().from, '>')
+    assert.equal(text(state.doc, now()), 'two words', 'beside it is not in it')
+    change(now().from + 3, now().from + 4, ' more ')
+    assert.equal(now().quote, 'two more words')
+    state = state.update({ changes: { from: now().from - 1, to: now().to + 1 }, annotations: Transaction.userEvent.of('delete') }).state
+    assert.equal(now().gone, true)
+    assert.equal(now().quote, 'two more words', 'what it was on is kept')
+    change(0, 0, 'top\n')
+    assert.ok(undo({ state, dispatch: (tr) => void (state = tr.state) }))
+    while (now().gone && undo({ state, dispatch: (tr) => void (state = tr.state) }));
+    assert.equal(now().gone, false)
+    assert.equal(text(state.doc, now()), 'two more words')
   })
 })
 

@@ -2,7 +2,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { FileInfo, Layout, Overlay } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Win } from '../context.ts'
-import { dockedNow, endedOf, noteExits, openEntryByKey, raiseFile, testState } from './Overlays.tsx'
+import { dockedNow, endedOf, noteExits, openEntryByKey, raiseFile, showTopFile, testState } from './Overlays.tsx'
 
 const running = (terminal: number) => ({ terminal, state: { kind: 'running' } }) as unknown as TabInfo
 const exited = (terminal: number, closed: boolean) => ({ terminal, state: { kind: 'exited', code: 0, closed } }) as unknown as TabInfo
@@ -96,6 +96,14 @@ describe('a file opened from the shell the person types in', () => {
     testState.stack = { shown: false, top: null, keys: false }
     testState.mine.clear()
     testState.call = null
+  })
+
+  it('the top one that is out of sight comes up again when it is opened, and no other', () => {
+    testState.stack = { shown: false, top: 2 ** 34 + 5, keys: false }
+    showTopFile(6)
+    expect(testState.stack.shown).toBe(false)
+    showTopFile(5)
+    expect(testState.stack).toEqual({ shown: true, top: 2 ** 34 + 5, keys: true })
   })
 
   it('an overlay itself comes over the stack, as the person’s; else the stack goes out of its way', () => {

@@ -230,7 +230,7 @@ export type ProjectRemoveParams = { project: ProjectId, };
 
 export type ProjectRemovedData = { project: ProjectId, };
 
-export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
+export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "line", line: string, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
 
 export type TabKind = "shell" | "command" | "agent";
 
@@ -1708,13 +1708,18 @@ export type AgentsSendParams = { terminal: TerminalId, text: string,
  */
 placement?: PlacementId, 
 /**
+ * The open file whose notes these are, of the agent's own project (else bad params): not with `placement` or
+ * `send`. No plugin hears the outcome.
+ */
+file?: FileId, 
+/**
  * The id `agents.sendText` minted for this text.
  */
 send?: SendId, 
 /**
  * One line typed after the text, before its Enter: the owner's client's own words, set by the popover or a press
  * (the view's line, as the person saw it). Only with
- * `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
+ * `placement` or `file` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
  * not starting with a space or a refused sign: else the send is refused, its text with it. With `send` it is the
  * line `agents.sendText` gave under that id, or absent when it gave none: else bad params.
  */
@@ -1734,7 +1739,12 @@ export type QueuedSend = { send: SendId, from: QueuedFrom,
  */
 preview: string, };
 
-export type AgentsQueueResult = { queued: Array<QueuedSend>, };
+export type AgentsQueueResult = { queued: Array<QueuedSend>, 
+/**
+ * What became of the person's last sends to this agent, oldest first: a window whose connection was away did not
+ * hear it. The daemon keeps a few, until it ends.
+ */
+settled: Array<AgentsOutcomeData>, };
 
 export type AgentHookParams = { 
 /**
