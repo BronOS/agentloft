@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* Inbox is the one screen. Gmail, Google Chat, Jira and Calendar only give it items and draw an item once it is opened;
+   Secretary, a plugin of its own, says which group an item belongs to and why. Nobody but the person's instructions sorts. */
+body { overflow: hidden; }
+.win { height: calc(100vh - var(--review-h)); background: var(--al-bg-bar); }
+.work { height: 100%; display: grid; grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr) auto 44px; }
+.top { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; padding: 0 12px; min-width: 0; }
+.top > b { margin-right: 10px; }
+.top .tb { gap: 7px; height: 28px; padding: 0 10px; border: 0; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); max-width: 26ch; }
+.top .tb[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.top .tb span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.box { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); margin: 0 0 8px 8px; }
+.box .al-term { flex: 1; padding: 14px 16px; white-space: pre-wrap; overflow: auto; }
+.strip { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.strip button { position: relative; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); }
+.strip button[aria-pressed='true'] { color: var(--al-fg); background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+.strip button[aria-pressed='true']::after { content: ''; position: absolute; inset: 9px 0 7px auto; width: 3px; border-radius: 2px; background: var(--al-accent); }
+.strip .al-badge { position: absolute; top: -2px; right: -2px; }
+.side { position: relative; width: var(--w, 440px); container-type: inline-size; }
+.side[hidden] { display: none; }
+.grab { position: absolute; inset: 0 auto 0 0; width: 7px; cursor: col-resize; touch-action: none; z-index: 2; }
+.grab:is(:hover, :focus-visible) { background: var(--al-accent); outline: none; }
+
+/* The panel. */
+.ph { flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); }
+.ph h2 { font-size: var(--al-text-m); }
+.ph .mode { flex: 1; min-width: 0; padding: 0 6px; justify-content: flex-start; color: var(--al-fg-subtle); }
+.ph .mode span { overflow: hidden; text-overflow: ellipsis; }
+.find { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
+.find input { flex: 1; }
+.over { flex: none; display: grid; gap: 8px; padding: 0 12px 8px; }
+.over:empty { display: none; }
+.scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 24px; }
+
+/* Calendar's events: facts from the feed, drawn by Inbox. Never sorted, never read or unread. */
+.day { flex: none; margin: 0 12px 6px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
+.day summary { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; cursor: default; list-style: none; }
+.day summary::-webkit-details-marker { display: none; }
+.day summary > svg:last-child, .grp summary > svg { width: 13px; height: 13px; color: var(--al-fg-subtle); }
+.day[open] summary > svg:last-child, .grp[open] summary > svg { rotate: 90deg; }
+.day summary .next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day ul { list-style: none; margin: 0; padding: 0 4px 4px; }
+.ev { display: grid; grid-template-columns: 44px 3px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; height: auto; min-height: 30px; padding: 4px 6px; border: 0; background: none; text-align: left; font-weight: 400; }
+.ev::before { content: ''; grid-column: 2; grid-row: 1; align-self: stretch; border-radius: 2px; background: var(--al-accent); }
+.ev time { grid-column: 1; grid-row: 1; font-variant-numeric: tabular-nums; color: var(--al-fg-muted); }
+.ev .n { overflow: hidden; text-overflow: ellipsis; }
+.ev small { color: var(--al-fg-subtle); }
+.ev.past { opacity: .62; } .ev.past::before { background: var(--al-border-strong); }
+
+/* The groups and their rows. */
+.grp > summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 6px; background: var(--al-bg); cursor: default; list-style: none; font-weight: 650; }
+.grp > summary::-webkit-details-marker { display: none; }
+.grp > summary small { font-weight: 400; color: var(--al-fg-subtle); font-variant-numeric: tabular-nums; }
+.grp ul { list-style: none; margin: 0 0 8px; padding: 0; }
+.it { position: relative; border-radius: var(--al-radius-m); }
+.it:is(:hover, :focus-within) { background: color-mix(in srgb, var(--al-fg) 5%, transparent); }
+.it > .open { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 9px; width: 100%; height: auto; padding: 8px; border: 0; background: none; text-align: left; font-weight: 400; line-height: 1.4; white-space: normal; justify-content: stretch; align-items: start; }
+.it > .open > svg { margin-top: 1px; color: var(--al-fg-subtle); }
+.it .l1 { display: flex; gap: 6px; min-width: 0; }
+.it .who { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it .pl { flex: 1 1 0; min-width: 0; color: var(--al-fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.it time { color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; line-height: 18px; }
+.it .tx { grid-column: 2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.it .l3 { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.it .l3 .al-chip { height: 18px; padding: 0 7px; }
+.it.isread .who { font-weight: 500; }
+.it .acts { position: absolute; top: 4px; right: 6px; display: flex; gap: 2px; padding: 1px; border-radius: var(--al-radius-s); background: var(--al-bg-menu); box-shadow: 0 0 0 1px var(--al-border-strong); opacity: 0; pointer-events: none; }
+.it:is(:hover, :focus-within, :has(:popover-open)) .acts { opacity: 1; pointer-events: auto; }
+.it .acts svg { width: 14px; height: 14px; }
+@media (hover: none) { .it .acts { position: static; opacity: 1; pointer-events: auto; margin: 0 8px 6px 35px; width: max-content; } }
+@container (min-width: 620px) { .it > .open { padding-block: 9px; } .it .tx { -webkit-line-clamp: 1; } }
+@container (max-width: 340px) { .find .al-seg label { padding: 0 7px; } .ph .mode { visibility: hidden; } }
+
+/* Wrong? */
+.wrong { width: min(320px, calc(100vw - 16px)); padding: 12px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow); }
+.wrong:popover-open { display: grid; gap: 10px; }
+.wrong h3 { font-size: var(--al-text-m); }
+.wrong p { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.wrong fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+.wrong legend { padding: 0 0 5px; font-weight: 600; }
+.wrong label { display: flex; align-items: center; gap: 8px; }
+.wrong textarea { width: 100%; }
+.wrong .ft { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* An opened item: core draws the header, the item's own plugin everything under it. */
+dialog.ovl { width: min(860px, 92vw); height: min(680px, 86vh); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); box-shadow: 0 24px 64px var(--al-shadow); overflow: hidden; overscroll-behavior: contain; }
+dialog.ovl[open] { display: flex; flex-direction: column; }
+dialog.ovl::backdrop { background: rgb(0 0 0 / .42); overflow: hidden; overscroll-behavior: contain; }
+.vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); }
+.vh h1 { flex: 1; min-width: 0; font-size: var(--al-text-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vh h1 b { font-weight: 650; }
+.pg { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 40px; font-size: 14px; line-height: 1.55; }
+.pg > * { max-width: 72ch; }
+.pg h2 { font-size: var(--al-text-xl); line-height: 1.3; margin-bottom: 14px; }
+.pg p { margin: 0 0 12px; }
+.msg { padding: 12px 0; border-top: 1px solid var(--al-border); }
+.msg header, .bub header { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+.msg header span, .bub header span { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.bub { width: fit-content; margin: 0 0 12px; padding: 9px 13px; border-radius: 4px 12px 12px; background: var(--al-surface-1); border: 1px solid var(--al-border); }
+.bub.me { margin-left: auto; border-radius: 12px 4px 12px 12px; background: var(--al-accent-soft); }
+.bub p { margin: 0; }
+.jf { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 18px; }
+.jf dt { color: var(--al-fg-subtle); } .jf dd { margin: 0; }
+
+/* Settings. */
+.set { height: 100%; display: grid; grid-template-columns: 220px minmax(0, 1fr); background: var(--al-bg); }
+.nav { padding: 10px 8px; background: var(--al-bg-bar); border-right: 1px solid var(--al-border); display: grid; align-content: start; gap: 2px; }
+.nav button { justify-content: flex-start; gap: 9px; height: 30px; padding: 0 10px; border: 0; background: none; color: var(--al-fg-muted); }
+.nav button[aria-current='page'] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); }
+.nav button .al-st { margin-left: auto; }
+.nav hr { width: 100%; border: 0; border-top: 1px solid var(--al-border); margin: 8px 0; }
+.main { overflow: auto; }
+.content { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+.content > h1 { font-size: var(--al-text-xl); }
+.content > p { margin: 4px 0 22px; color: var(--al-fg-muted); max-width: 70ch; }
+.content .al-notice { margin-bottom: 20px; }
+.al-set-row.tall { display: grid; gap: 8px; }
+.al-set-row textarea { width: 100%; min-height: 290px; font: 12.5px/1.55 var(--al-font-mono); }
+.right { display: flex; justify-content: flex-end; gap: 8px; }
+.log { list-style: none; margin: 0; padding: 0; }
+.review select { font: inherit; }
+@media (max-width: 760px) { .work { grid-template-columns: 0 minmax(0, 1fr) 44px; } .work > .box:not(.side) { visibility: hidden; margin: 0; border: 0; } .side { width: auto; } .set { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .nav { grid-auto-flow: column; overflow: auto; } .nav hr { display: none; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win" id="win"></div>
+<dialog class="ovl" id="ovl" aria-labelledby="ovlT" closedby="any"></dialog>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, toast, notice, reviewStrip, params } = UI
+const $ = (id) => document.getElementById(id)
+
+// ── Made-up data ──
+const SRC = {
+  mail: { name: 'Gmail', ic: 'mail', where: 'Gmail', reads: true },
+  chat: { name: 'Google Chat', ic: 'bubble', where: 'Chat', reads: true },
+  jira: { name: 'Jira', ic: 'bolt', where: 'Jira', reads: false },
+}
+const ITEMS = [
+  { id: 'c1', src: 'chat', who: 'Dana Wells', pl: 'direct message', t: '10:58', g: 'now', title: 'Dana Wells', raw: 'hey, the customer call is at 11:30, can you check whether the retry fix is on staging?', sum: 'Dana asks whether the retry fix is on staging.', why: 'Someone is waiting for my answer', due: 'before the 11:30 call',
+    body: [['Dana Wells', '10:55', 'morning! quick one'], ['Dana Wells', '10:58', 'hey, the customer call is at 11:30, can you check whether the retry fix is on staging?']] },
+  { id: 'm1', src: 'mail', who: 'Priya Nair', pl: 'Security review: two open points', t: '10:21', g: 'now', title: 'Security review: two open points', raw: 'Hi, two points are still open before I can sign off the release. Could you answer both by the end of today?', sum: 'Priya needs two answers from you before she signs off the release.', why: 'Blocks a release', due: 'by the end of today',
+    body: [['Priya Nair', '10:21', 'Hi,\n\nTwo points are still open before I can sign off the release:\n\n1. How long do we keep a failed delivery?\n2. Who can read the payload while it is kept?\n\nCould you answer both by the end of today?\n\nThanks,\nPriya']] },
+  { id: 'j1', src: 'jira', who: 'HARB-212', pl: 'In progress', t: '09:47', g: 'today', title: 'Webhooks arrive twice after a timeout', raw: 'Marek Novak commented: I can reproduce it with a 30 s timeout, logs attached.', sum: 'Marek reproduced the double webhook with a 30 s timeout and attached logs.', why: 'Assigned to me, new information',
+    status: 'In progress', body: [['Marek Novak', '09:47', 'I can reproduce it with a 30 s timeout, logs attached. The second delivery starts before the first answer is in.']] },
+  { id: 'm2', src: 'mail', who: 'Tom Hale', pl: 'Agenda for Thursday', t: '09:15', g: 'today', title: 'Agenda for Thursday', raw: 'Please add your topics to the document before Wednesday evening.', sum: 'Tom asks you to add your topics for Thursday.', why: 'Asks something of me this week', due: 'before Wednesday evening',
+    body: [['Tom Hale', '09:15', 'Hi all,\n\nPlease add your topics to the document before Wednesday evening.\n\nTom']] },
+  { id: 'c2', src: 'chat', who: 'Backend', pl: 'Marek Novak', t: '10:40', g: 'fyi', title: 'Backend', raw: 'staging is back, it was the certificate again', sum: 'Staging is back; it was the certificate.', why: 'Good to know, nothing asked',
+    body: [['Lena Fischer', '10:12', 'is staging down for anyone else?'], ['Marek Novak', '10:40', 'staging is back, it was the certificate again']] },
+  { id: 'j2', src: 'jira', who: 'HARB-198', pl: 'Done', t: '08:52', g: 'fyi', title: 'Show the delivery log in the console', raw: 'Lena Fischer changed the status to Done.', sum: 'Lena finished the delivery log you reported.', why: 'I reported it, now done', status: 'Done', body: [['Lena Fischer', '08:52', 'Merged and on staging.']] },
+  { id: 'm3', src: 'mail', who: 'Build server', pl: 'Build 1841 passed', t: '08:30', g: 'rest', title: 'Build 1841 passed', raw: 'All 412 tests passed on main.', sum: 'Build 1841 on main passed.', why: 'Automatic mail about something that went well', act: true, body: [['Build server', '08:30', 'Build 1841 on main: all 412 tests passed.']] },
+  { id: 'm4', src: 'mail', who: 'Cloud Weekly', pl: 'What is new this week', t: '07:00', g: 'rest', title: 'What is new this week', raw: 'Five stories you should not miss.', sum: 'A newsletter about cloud services.', why: 'Newsletters may be marked read', act: true, body: [['Cloud Weekly', '07:00', 'Five stories you should not miss this week.']] },
+  { id: 'c3', src: 'chat', who: 'Lunch', pl: 'Ivo Petrov', t: '09:58', g: 'rest', title: 'Lunch', raw: 'pizza today?', sum: 'Ivo suggests pizza for lunch.', why: 'Talk that needs nothing from me', act: true, body: [['Ivo Petrov', '09:58', 'pizza today?']] },
+  { id: 'm0', src: 'mail', who: 'Lena Fischer', pl: 'Notes from Monday', t: 'Yesterday', g: 'fyi', title: 'Notes from Monday', raw: 'Here are my notes from Monday.', sum: 'Lena sent her notes from Monday.', why: 'Good to know, nothing asked', read: true, body: [['Lena Fischer', 'Yesterday', 'Here are my notes from Monday.']] },
+]
+const LATE = { id: 'c4', src: 'chat', who: 'Lena Fischer', pl: 'direct message', t: '11:04', g: 'today', title: 'Lena Fischer', raw: 'could you look at my pull request when you have a minute?', sum: 'Lena asks you to review her pull request.', why: 'Asks something of me, not urgent', body: [['Lena Fischer', '11:04', 'could you look at my pull request when you have a minute?']] }
+const EVENTS = [
+  { t: '09:30', n: 'Stand-up', len: '15 min', past: true },
+  { t: '11:30', n: 'Customer call: webhooks', len: '45 min', in: 'in 25 min', who: 'Dana Wells, Tom Hale, 2 from the customer' },
+  { t: '15:00', n: 'One to one with Priya', len: '30 min', who: 'Priya Nair' },
+]
+const GROUPS = [['now', 'Now'], ['today', 'Today'], ['fyi', 'FYI'], ['rest', 'Rest']]
+const TEXT = `# Groups
+- Now: someone waits for my answer, or it blocks a release
+- Today: asks something of me this week, or an issue assigned to me has news
+- FYI: good to know, nothing asked of me
+- Rest: everything else
+
+# What may be marked read
+- newsletters
+- automatic mail about something that went well
+- chat that needs nothing from me
+
+# Working hours
+I work 9:00 to 18:00. A question from my team is never Rest.`
+
+// ── State ──
+const SHOW = [['normal', 'Secretary in test mode'], ['live', 'Secretary marks read itself'], ['none', 'Without Secretary'], ['down', 'Its model does not answer'], ['out', 'Google Chat signed out'], ['zero', 'Nothing unread'], ['first', 'First run, nothing connected']]
+let S
+function start(show) {
+  S = { show, page: null, tab: 'claude', tabs: [], view: 'unread', q: '', items: structuredClone(ITEMS), closed: { rest: true }, day: false, panel: true, w: S?.w ?? 440,
+    sec: show !== 'none' && show !== 'first', model: show !== 'down', chat: show === 'out' ? 'out' : 'in', may: { mail: 'test', chat: 'test' }, connected: show !== 'first', agenda: true, closeRead: true, how: 'overlay', text: TEXT, fixed: 14 }
+  if (show === 'zero') S.items.forEach((i) => (i.read = true))
+  if (show === 'first') S.items = []
+  if (show === 'live') { S.may = { mail: 'on', chat: 'test' }; actNow('mail') }
+  if (show === 'down') S.items.filter((i) => ['c1', 'c2'].includes(i.id)).forEach((i) => (i.wait = true))
+  if (show === 'out') S.items = S.items.filter((i) => i.id !== 'c1')
+}
+const actNow = (src) => S.items.forEach((i) => { if (i.act && i.src === src && !i.read) { i.read = true; i.by = true } })
+const find = (id) => S.items.find((i) => i.id === id)
+const unread = () => S.items.filter((i) => !i.read && !i.snooze)
+
+// ── What a person does ──
+function setRead(i, on, quiet) {
+  i.read = on; i.by = false
+  if (quiet) return
+  if (on && S.closeRead && $('ovl').open) $('ovl').close()
+  draw()
+  toast(on ? `Marked read, in ${SRC[i.src].where} too` : `Unread again, in ${SRC[i.src].where} too`, [{ label: 'Undo', onclick: () => { i.read = !on; draw() } }])
+}
+function snooze(i, words) { i.snooze = words; if ($('ovl').open) $('ovl').close(); draw(); toast(`Snoozed ${words}`, [{ label: 'Undo', onclick: () => { delete i.snooze; draw() } }]) }
+function signIn(btn) {
+  btn.disabled = true; btn.textContent = 'Waiting for your browser…'
+  setTimeout(() => {
+    S.chat = 'in'
+    const late = structuredClone(LATE); late.wait = S.sec; if (!find('c4')) S.items.push(late)
+    if (!find('c1')) S.items.unshift(structuredClone(ITEMS[0]))
+    draw(); toast('Signed in to Google Chat: 2 new messages')
+    setTimeout(() => { if (find('c4')) { find('c4').wait = false; draw() } }, 2600)
+  }, 1500)
+}
+function openItem(i) {
+  if (S.how === 'tab') return toTab(i)
+  const d = $('ovl'); d.replaceChildren(...itemView(i, true)); d.showModal()
+}
+function toTab(i) { if ($('ovl').open) $('ovl').close(); if (!S.tabs.includes(i.id)) S.tabs.push(i.id); S.tab = i.id; draw() }
+
+// ── An opened item: drawn by its own plugin ──
+function itemView(i, over) {
+  const s = SRC[i.src]
+  const ib = (ic, label, onclick) => h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, onclick }, icon(ic))
+  const head = h('div', { class: 'vh' }, icon(s.ic), h('h1', { id: over ? 'ovlT' : null }, h('b', {}, s.name), `  ${i.who}`),
+    i.src !== 'jira' ? h('button', { type: 'button', class: 'al-small', onclick: () => { setRead(i, !i.read); if (over && $('ovl').open) $('ovl').replaceChildren(...itemView(i, true)) } }, icon('check'), i.read ? 'Mark unread' : 'Mark read') : null,
+    ib('external', `Open in ${s.where}`, () => toast(`Opens in ${s.where}, in your browser`)),
+    over ? ib('window', 'Move to a tab', () => toTab(i)) : null,
+    over ? ib('close', 'Close', () => $('ovl').close()) : null)
+  const says = (cls) => ([who, t, text]) => h('div', { class: cls }, h('header', {}, h('b', {}, who), h('span', {}, t)), text.split('\n\n').map((p) => h('p', { style: { whiteSpace: 'pre-line' } }, p)))
+  const page = {
+    mail: () => [h('h2', {}, i.title), i.body.map(says('msg'))],
+    chat: () => [h('h2', {}, i.title), i.body.map(says('bub'))],
+    jira: () => [h('h2', {}, i.title), h('dl', { class: 'jf' }, h('dt', {}, 'Issue'), h('dd', {}, i.who), h('dt', {}, 'Status'), h('dd', {}, i.status), h('dt', {}, 'Assigned to'), h('dd', {}, i.id === 'j1' ? 'you' : 'Lena Fischer')), h('p', {}, i.id === 'j1' ? 'After a timeout the same webhook is delivered a second time, although the first one got through.' : 'A list of the last deliveries with their answers.'), h('h3', {}, 'Comments'), i.body.map(says('msg'))],
+  }[i.src]()
+  return [head, h('div', { class: 'pg', tabindex: '0', role: 'document', 'aria-label': i.title }, page)]
+}
+function openEvent(e) {
+  const d = $('ovl')
+  d.replaceChildren(h('div', { class: 'vh' }, icon('calendar'), h('h1', { id: 'ovlT' }, h('b', {}, 'Calendar'), `  ${e.n}`), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Open in Google Calendar', title: 'Open in Google Calendar', onclick: () => toast('Opens in Google Calendar, in your browser') }, icon('external')), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', onclick: () => d.close() }, icon('close'))),
+    h('div', { class: 'pg' }, h('h2', {}, e.n), h('dl', { class: 'jf' }, h('dt', {}, 'When'), h('dd', {}, `Today ${e.t}, ${e.len}`), e.who ? [h('dt', {}, 'With'), h('dd', {}, e.who)] : null)))
+  d.showModal()
+}
+
+// ── The panel ──
+let uid = 0
+function row(i) {
+  const s = SRC[i.src], sorted = S.sec && !i.wait, may = S.may[i.src]
+  const text = sorted ? i.sum : i.raw
+  const l3 = []
+  if (i.wait) l3.push(S.model ? 'Secretary is reading it…' : 'Waits for Secretary')
+  else if (sorted && !i.read) l3.push(i.fixed ? 'You moved it here' : i.why)
+  if (i.by) l3.push('Marked read by Secretary: ' + i.why.toLowerCase())
+  if (sorted && i.due && !i.read) l3.push(h('span', { class: 'al-chip', 'data-tone': 'warn' }, i.due))
+  if (sorted && i.act && !i.read && may === 'test') l3.push(h('span', { class: 'al-chip' }, 'would mark read'))
+  const k = ++uid, act = (ic, label, attrs) => h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': `${label}: ${i.title}`, title: label, ...attrs }, icon(ic))
+  const sn = act('bell', 'Snooze', {}), menu = UI.makeMenu(`sn${k}`, 'Snooze', [['1 hour', 'for 1 hour'], ['Until 14:00', 'until 14:00'], ['Until tomorrow 09:00', 'until tomorrow 09:00'], ['Until something new comes', 'until something new comes']].map(([l, w]) => UI.mi({ onclick: () => snooze(i, w) }, l)), 'end')
+  UI.wireMenu(sn, menu)
+  return h('li', { class: `it${i.read ? ' isread' : ''}` },
+    h('button', { type: 'button', class: 'open', onclick: () => openItem(i) }, icon(s.ic, s.name),
+      h('span', { class: 'l1' }, h('span', { class: 'who' }, i.who), h('span', { class: 'pl' }, i.pl), h('time', {}, i.t)),
+      h('span', { class: 'tx' }, i.src === 'jira' && !sorted ? `${i.title}. ${text}` : text), l3.length ? h('span', { class: 'l3' }, l3) : null),
+    h('div', { class: 'acts' },
+      i.by ? h('button', { type: 'button', class: 'al-small', onclick: () => { i.read = false; i.by = false; i.act = false; draw(); toast(`Unread again, in ${s.where} too. Secretary leaves it alone now`) } }, 'Undo') : null,
+      s.reads && !i.by ? act('check', i.read ? 'Mark unread' : 'Mark read', { onclick: () => setRead(i, !i.read) }) : null,
+      i.read ? null : [sn, menu],
+      sorted && !i.read ? wrongBtn(i, `w${k}`) : null))
+}
+function wrongBtn(i, id) {
+  const f = wrong(i, id)
+  const b = h('button', { type: 'button', class: 'al-ghost al-small', 'aria-label': `Wrong? ${i.title}`, 'aria-haspopup': 'dialog', title: 'It belongs somewhere else', onclick: () => {
+    f.showPopover(); const at = b.getBoundingClientRect(), box = f.getBoundingClientRect()
+    Object.assign(f.style, { position: 'fixed', margin: 0, inset: 'auto', left: `${Math.max(8, at.right - box.width)}px`, top: `${Math.max(8, Math.min(at.bottom + 6, innerHeight - box.height - 8))}px` })
+  } }, 'Wrong?')
+  return [b, f]
+}
+function wrong(i, id) {
+  const f = h('form', { class: 'wrong', id, popover: 'auto', role: 'dialog', 'aria-label': 'Wrong?', onsubmit: (e) => {
+    e.preventDefault(); const d = new FormData(f), was = i.g; f.hidePopover()
+    i.g = d.get('g') || i.g; i.fixed = i.g !== was; if (d.get('noact')) i.act = false; S.fixed++; draw()
+    toast(i.fixed ? `Moved to ${GROUPS.find(([g]) => g === i.g)[1]}. Saved as a correction` : 'Saved as a correction', [{ label: 'Undo', onclick: () => { i.g = was; i.fixed = false; S.fixed--; draw() } }])
+  } }, h('h3', {}, 'Where does it belong?'), h('p', {}, `Secretary said: ${i.why}.`),
+    h('fieldset', {}, h('legend', { class: 'al-sr' }, 'Group'), GROUPS.map(([g, n]) => h('label', {}, h('input', { type: 'radio', name: 'g', value: g, checked: g === i.g }), n))),
+    i.act ? h('label', {}, h('input', { type: 'checkbox', name: 'noact' }), 'It should not be marked read') : null,
+    h('div', { class: 'al-field' }, h('label', { for: `${id}n` }, 'Why (optional)'), h('textarea', { id: `${id}n`, name: 'note', rows: 2 })),
+    h('div', { class: 'ft' }, h('button', { type: 'button', class: 'al-ghost', onclick: () => f.hidePopover() }, 'Cancel'), h('button', { class: 'al-primary' }, 'Save')))
+  return f
+}
+function group(id, name, list) {
+  if (!list.length) return null
+  const d = h('details', { class: 'grp', open: !S.closed[id] || !!S.q }, h('summary', {}, icon('chevr'), name, h('small', {}, list.length)), h('ul', {}, list.map(row)))
+  d.addEventListener('toggle', () => { if (!S.q) S.closed[id] = !d.open })
+  return d
+}
+function list() {
+  const q = S.q.toLowerCase(), hit = (i) => !q || [i.who, i.pl, i.title, i.raw, i.sum].some((x) => x.toLowerCase().includes(q))
+  const open = unread().filter(hit), read = S.items.filter((i) => i.read && hit(i)), late = S.items.filter((i) => i.snooze && hit(i))
+  if (S.view === 'read' && !q) return read.length || late.length ? [group('late', 'Snoozed', late), group('read', 'Read', read)] : [h('div', { class: 'al-empty' }, h('b', {}, 'Nothing read yet'))]
+  if (!S.connected) return [h('div', { class: 'al-empty' }, icon('mail'), h('b', {}, 'Nothing is connected yet'), h('span', {}, 'Sign in to a source, and its new items show here.'), Object.keys(SRC).map((k) => h('button', { type: 'button', onclick: () => goto(k) }, icon(SRC[k].ic), `Set up ${SRC[k].name}`)))]
+  const out = S.sec
+    ? [group('wait', 'Not sorted yet', open.filter((i) => i.wait)), ...GROUPS.map(([g, n]) => group(g, n, open.filter((i) => !i.wait && i.g === g)))]
+    : ['chat', 'mail', 'jira'].map((k) => group(`s-${k}`, SRC[k].name, open.filter((i) => i.src === k).sort((a, b) => b.t.localeCompare(a.t))))
+  if (q && read.length) out.push(group('read', 'Read', read))
+  if (!out.some(Boolean)) return [h('div', { class: 'al-empty' }, icon('check'), h('b', {}, q ? 'Nothing found' : 'Nothing needs you'), q ? null : h('span', {}, 'New mail, chats and issues show up here.'))]
+  return out
+}
+const top3 = () => {
+  const out = []
+  if (S.chat === 'out') out.push(notice({ tone: 'warn', title: 'Google Chat is signed out', text: 'You see its messages up to 10:40.', actions: [{ label: 'Sign in', primary: true, onclick: (e) => signIn(e.currentTarget) }] }))
+  if (S.sec && !S.model) out.push(notice({ tone: 'warn', title: 'Secretary’s model does not answer', text: 'New items wait in “Not sorted yet”. It tries again every minute.', actions: [{ label: 'Try now', onclick: () => { S.model = true; S.items.forEach((i) => (i.wait = false)); draw(); toast('The model answers again') } }, { label: 'Settings', ghost: true, onclick: () => goto('sec') }] }))
+  return out
+}
+function mode() {
+  if (!S.sec || !S.model) return h('span', { style: { flex: 1 } })
+  const would = unread().filter((i) => i.act && S.may[i.src] === 'test').length, did = S.items.filter((i) => i.by).length
+  const words = [did ? `marked ${did} read today` : null, would ? `would mark ${would} read` : null].filter(Boolean).join(', ') || 'on'
+  return h('button', { type: 'button', class: 'al-ghost al-small mode', title: 'Secretary’s settings', onclick: () => goto('sec') }, h('span', {}, `Secretary: ${words}`))
+}
+function agenda() {
+  if (!S.agenda || !S.connected) return null
+  const n = EVENTS.find((e) => e.in)
+  const d = h('details', { class: 'day', open: S.day }, h('summary', {}, icon('calendar'), h('span', { class: 'next' }, `${n.t} ${n.n}, `, h('span', { class: 'al-muted' }, n.in)), icon('chevr')),
+    h('ul', {}, EVENTS.map((e) => h('li', {}, h('button', { type: 'button', class: `ev${e.past ? ' past' : ''}`, onclick: () => openEvent(e) }, h('time', {}, e.t), h('span', { class: 'n' }, e.n), h('small', {}, e.len))))))
+  d.addEventListener('toggle', () => (S.day = d.open))
+  return d
+}
+function panel() {
+  const scroll = h('div', { class: 'scroll', id: 'scroll' }, list())
+  scroll.addEventListener('keydown', (e) => {
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key) || !e.target.matches('.open, summary')) return
+    e.preventDefault(); const all = [...scroll.querySelectorAll('summary, details[open] .open')]; all[all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+  })
+  const q = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search the inbox', value: S.q, oninput: (e) => { S.q = e.target.value; scroll.replaceChildren(...list().filter(Boolean)) } })
+  const seg = h('fieldset', { class: 'al-seg', onchange: (e) => { S.view = e.target.value; draw() } }, h('legend', { class: 'al-sr' }, 'Show'), [['unread', 'Unread'], ['read', 'Read']].map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'view', value: v, checked: S.view === v }), l)))
+  const grab = h('div', { class: 'grab', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': 'Width of the panel', 'aria-valuenow': S.w })
+  const size = (w) => { S.w = Math.max(300, Math.min(w, innerWidth - 420)); side.style.setProperty('--w', `${S.w}px`) }
+  grab.addEventListener('pointerdown', (e) => { grab.setPointerCapture(e.pointerId); const x = e.clientX, w = S.w; grab.onpointermove = (m) => size(w + x - m.clientX); grab.onpointerup = () => (grab.onpointermove = null) })
+  grab.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') size(S.w + 20); if (e.key === 'ArrowRight') size(S.w - 20) })
+  const side = h('section', { class: 'box side', 'aria-label': 'Inbox', hidden: !S.panel, style: { '--w': `${S.w}px` } }, grab,
+    h('div', { class: 'ph' }, icon('mail'), h('h2', {}, 'Inbox'), mode(), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Inbox settings', title: 'Inbox settings', onclick: () => goto('inbox') }, icon('gear'))),
+    h('div', { class: 'find' }, q, seg), h('div', { class: 'over' }, top3()), agenda(), scroll)
+  return side
+}
+function work() {
+  const n = unread().filter((i) => (S.sec ? i.g === 'now' && !i.wait : true)).length
+  const tab = (id, label, ic) => h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { S.tab = id; draw() } }, ic, h('span', {}, label))
+  const item = S.tab !== 'claude' && find(S.tab)
+  return h('div', { class: 'work' },
+    h('div', { class: 'top', role: 'tablist', 'aria-label': 'Tabs' }, h('b', {}, 'harbor-api'), tab('claude', 'webhooks', status('waiting')), S.tabs.map((id) => tab(id, find(id).title, icon(SRC[find(id).src].ic)))),
+    h('div', { class: 'box' }, item ? itemView(item, false) : h('pre', { class: 'al-term', tabindex: '0' }, '❯ why do some webhooks arrive twice?\n\n● The retry starts before the first answer is in.\n  I moved the wait in front of the second try, and the\n  tests pass.\n\n❯ ')),
+    panel(),
+    h('div', { class: 'strip' }, h('button', { type: 'button', 'aria-pressed': String(S.panel), 'aria-label': `Inbox${n ? `, ${n}` : ''}`, title: 'Inbox', onclick: () => { S.panel = !S.panel; draw() } }, icon('mail'), n ? h('span', { class: 'al-badge' }, n) : null)))
+}
+
+// ── Settings: every plugin's own page. Sign-in lives here; Inbox only offers it again when it ran out. ──
+const goto = (p) => { S.page = p; draw() }
+const sw = (id, on, set) => h('input', { id, type: 'checkbox', switch: true, role: 'switch', checked: on, onchange: (e) => set?.(e.target.checked) })
+const srow = (id, label, help, control) => h('div', { class: 'al-set-row' }, h('div', { class: 'al-set-text' }, id ? h('label', { for: id }, label) : h('span', { class: 'al-set-label' }, label), help ? h('small', {}, help) : null), h('div', { class: 'al-set-control' }, control))
+const card = (title, help, ...rows) => h('section', { class: 'al-set-group' }, h('div', { class: 'al-set-head' }, h('div', {}, h('h2', {}, title), help ? h('p', {}, help) : null)), h('div', { class: 'al-set-card' }, rows))
+const pick = (id, opts, now, set) => h('select', { id, onchange: (e) => set?.(e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: v === now }, l)))
+const btn = (label, onclick, cls = '') => h('button', { type: 'button', class: cls, onclick }, label)
+const connect = (name) => { S.connected = true; if (!S.items.length) S.items = structuredClone(ITEMS); draw(); toast(`Signed in to ${name}`) }
+const account = (key, name, may) => {
+  const out = key === 'chat' && S.chat === 'out'
+  return card('Account', null, !S.connected || out
+    ? srow(null, 'Not signed in', out ? 'Google ended the sign-in. Your settings are kept.' : `Opens Google in your browser. ${may}`, btn('Sign in', (e) => (out ? signIn(e.currentTarget) : connect(name)), 'al-primary'))
+    : srow(null, 'sam@harbor.example', `Signed in. ${may}`, btn('Sign out', () => toast('Signs out here. Nothing changes in your Google account'))),
+    srow('cid', 'Your Google app', 'The client ID of the app you made in Google’s console.', h('input', { id: 'cid', value: '4821-harbor.apps.example' })),
+    srow('csec', 'Its secret', 'Kept sealed on this computer.', h('input', { id: 'csec', type: 'password', value: 'made-up-value' })))
+}
+const PAGES = {
+  inbox: ['Inbox', 'mail', 'Shows what your sources have, in one list. It has no account and never goes online itself.', () => [
+    card('The list', null, srow('ag', 'Today’s events on top', 'From the Calendar plugin.', sw('ag', S.agenda, (v) => (S.agenda = v))), srow('how', 'Open an item in', 'The source draws it: Gmail a mail, Jira an issue.', pick('how', [['overlay', 'An overlay'], ['tab', 'A tab']], S.how, (v) => (S.how = v))), srow('cr', 'Close an item once you mark it read', null, sw('cr', S.closeRead, (v) => (S.closeRead = v)))),
+    card('Sources', 'Any plugin that offers a feed shows up here.', ...Object.entries({ ...SRC, cal: { name: 'Calendar', ic: 'calendar' } }).map(([k, s]) => srow(null, s.name, !S.connected ? 'Not set up' : k === 'chat' && S.chat === 'out' ? 'Signed out' : k === 'cal' ? '3 events today' : `${S.items.filter((i) => i.src === k && !i.read).length} unread`, btn('Settings', () => goto(k))))),
+    card('Sorting', null, srow(null, S.sec ? 'Secretary sorts the list' : 'By source, newest first', S.sec ? 'By the instructions you wrote.' : 'With the Secretary plugin a model sorts it by your own instructions.', S.sec ? btn('Settings', () => goto('sec')) : btn('Turn on Secretary', () => { S.sec = true; draw(); toast('Secretary is on, in test mode') })))]],
+  mail: ['Gmail', 'mail', 'Gives your unread mail to Inbox and shows a mail when you open it. It can mark mail read or unread, and does nothing else to it.', () => [account('mail', 'Gmail', 'Reads mail, and marks it read or unread.'),
+    card('Which mail', null, srow('lb', 'From', null, pick('lb', [['i', 'Inbox'], ['p', 'Inbox, Primary only'], ['l', 'A label…']], 'i')), srow('dy', 'How far back', null, pick('dy', [['3', '3 days'], ['7', '7 days'], ['30', '30 days']], '7')))]],
+  chat: ['Google Chat', 'bubble', 'Gives your unread messages to Inbox and shows the conversation when you open one. It can mark a conversation read or unread, and cannot write in it.', () => [account('chat', 'Google Chat', 'Reads messages, and marks them read or unread.'),
+    card('Which messages', null, srow('dm', 'Direct messages', null, sw('dm', true)), srow('me', 'Messages that mention me', 'In every space.', sw('me', true)), srow('sp', 'All messages in these spaces', 'Backend, Lunch', btn('Choose spaces…', () => toast('A list of your spaces, each with a switch'))))]],
+  jira: ['Jira', 'bolt', 'Gives Inbox the issues that have news for you and shows an issue when you open it. It changes nothing in Jira.', () => [
+    card('Account', null, srow('ur', 'Site', null, h('input', { id: 'ur', value: 'harbor.example' })), srow('em', 'Your email', null, h('input', { id: 'em', type: 'email', value: 'sam@harbor.example' })), srow('tk', 'API token', S.connected ? 'Works until 14 March. Kept sealed on this computer.' : 'Made on your Atlassian account page.', [h('input', { id: 'tk', type: 'password', value: S.connected ? 'made-up-value' : '' }), btn(S.connected ? 'Check' : 'Sign in', () => (S.connected ? toast('The token works') : connect('Jira')))])),
+    card('Which issues', null, srow('as', 'Assigned to me', null, sw('as', true)), srow('mn', 'Mention me', null, sw('mn', true)), srow('rp', 'Reported by me', null, sw('rp', true)), srow('wt', 'I watch', null, sw('wt', false)))]],
+  cal: ['Calendar', 'calendar', 'Gives today’s events to Inbox and shows an event when you open it. It changes nothing in your calendar.', () => [account('cal', 'Calendar', 'Reads your events.'),
+    card('Which calendars', null, srow('c1', 'Work', null, sw('c1', true)), srow('c2', 'Family', null, sw('c2', false)), srow('c3', 'Holidays', null, sw('c3', false)))]],
+  sec: ['Secretary', 'note', 'Reads each item and sorts it by your instructions: the group, one line about it, and why. It can ask a source to mark an item read, and nothing else.', () => [
+    !S.sec ? notice({ tone: 'off', title: 'Secretary is off', text: 'Inbox shows your items by source, newest first.', actions: [{ label: 'Turn on', primary: true, onclick: () => { S.sec = true; draw() } }] }) : null,
+    card('Your instructions', 'In your own words. The groups you list are the groups in Inbox.', h('div', { class: 'al-set-row tall' }, h('textarea', { 'aria-label': 'Your instructions', oninput: (e) => (S.text = e.target.value) }, S.text), h('div', { class: 'right' }, btn('Earlier versions', () => toast('Every saved version, with a way back'), 'al-ghost'), btn('Save', () => toast('Saved. Your corrections are checked against it'), 'al-primary')))),
+    card('Mark read by itself', 'Only what your instructions allow. Test shows “would mark read” and changes nothing. Every one has Undo.', ...['mail', 'chat'].map((k) => srow(`m-${k}`, SRC[k].name, null, pick(`m-${k}`, [['off', 'Off'], ['test', 'Test'], ['on', 'On']], S.may[k], (v) => { S.may[k] = v; if (v === 'on') { const n = S.items.filter((i) => i.act && i.src === k && !i.read).length; toast(`From now on it marks ${SRC[k].name} read by itself`); if (n) setTimeout(() => { actNow(k); draw(); toast(`Secretary marked ${n} read, in ${SRC[k].where} too`) }, 1600) } }))), srow('lim', 'At most each day', 'Then it stops until tomorrow and tells you.', h('input', { id: 'lim', type: 'number', min: 1, value: 100 }))),
+    card('Your corrections', 'Each “Wrong?” you saved, asked again whenever the instructions change.', srow(null, `${S.fixed - 1} of ${S.fixed} are still right`, 'Last checked today, 10:12.', btn('Check again', () => toast('Checking: about a minute')))),
+    card('Model', 'It reads the full text of your items.', srow('mu', 'Server', 'In your own network, so your mail does not leave it.', h('input', { id: 'mu', value: 'http://studio.local:8080/v1' })), srow('mn2', 'Model', S.model ? 'Answers in about 2 seconds.' : 'Does not answer since 10:35.', [h('input', { id: 'mn2', value: 'qwen4-35b' }), btn('Test', () => toast(S.model ? 'It works: a made-up mail went to Today' : 'No answer from studio.local'))]), srow('bk', 'Use Claude when it does not answer', 'Then those items go to Anthropic.', sw('bk', false)))]],
+}
+function settings() {
+  const [title, , about, body] = PAGES[S.page]
+  const nav = (k) => h('button', { type: 'button', 'aria-current': S.page === k ? 'page' : null, onclick: () => goto(k) }, icon(PAGES[k][1]), PAGES[k][0], k === 'chat' && S.chat === 'out' ? status('needs-you') : null)
+  return h('div', { class: 'set' }, h('nav', { class: 'nav', 'aria-label': 'Settings' }, h('button', { type: 'button', onclick: () => goto(null) }, icon('back'), 'Back to harbor-api'), h('hr'), ['inbox', 'sec'].map(nav), h('hr'), ['mail', 'chat', 'jira', 'cal'].map(nav)),
+    h('div', { class: 'main' }, h('div', { class: 'content' }, h('h1', {}, title), h('p', {}, about), body())))
+}
+
+function draw() {
+  const at = $('scroll')?.scrollTop ?? 0
+  $('win').replaceChildren(S.page ? settings() : work())
+  if ($('scroll')) $('scroll').scrollTop = at
+}
+if (!('closedBy' in HTMLDialogElement.prototype)) $('ovl').addEventListener('click', (e) => { const r = $('ovl').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('ovl').close() })
+const show0 = SHOW.some(([v]) => v === params.get('show')) ? params.get('show') : 'normal'
+start(show0); if (PAGES[params.get('page')]) S.page = params.get('page')
+$('review').append(reviewStrip({ page: 'Inbox', note: '', extra: h('label', {}, 'Show: ', h('select', { onchange: (e) => { if ($('ovl').open) $('ovl').close(); start(e.target.value); draw() } }, SHOW.map(([v, l]) => h('option', { value: v, selected: v === show0 }, l)))) }))
+draw()
+</script>
+</body>
+</html>
