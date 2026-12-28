@@ -11,6 +11,7 @@ import type { Actions } from './actions.ts'
 import { ProjectMenu } from './ProjectMenu.tsx'
 import { TabRow } from './TabRow.tsx'
 import { Bar } from './Bar.tsx'
+import { Centre } from './Centre.tsx'
 import { NO_PANEL_STATE } from './panelStore.ts'
 
 afterEach(cleanup)
@@ -41,7 +42,7 @@ const group = (id: string, ...ts: number[]) => ({ kind: 'group' as const, id, me
 const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })
 
 /** A window over a layout that a test changes, with a real view; nothing it does reaches a daemon. */
-function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; files?: FileInfo[]; news?: string[]; actions?: Partial<Actions> } = {}) {
+function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; phone?: boolean; views?: ViewInfo[]; files?: FileInfo[]; news?: string[]; actions?: Partial<Actions> } = {}) {
   let layout = start
   const listeners = new Set<() => void>()
   const view = createView({ layout: () => layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: o.start ?? null, moved: () => {} })
@@ -55,7 +56,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     news: new Set(o.news),
     view,
     guest: o.guest ?? false,
-    panels: NO_PANEL_STATE,
+    panels: { ...NO_PANEL_STATE, phone: o.phone ?? false },
     panelStore: null,
     actions: (o.actions ?? {}) as Actions,
     ask: () => {},
@@ -217,29 +218,45 @@ describe('Split ›', () => {
   })
 })
 
-describe('the bar', () => {
-  it('two rows: the project, Share and the panels above, the tabs and + below', () => {
-    const w = window(layoutOf(pane(1), pane(4)), tabs, { start: 1 })
-    const { container } = renderInApp(w.wrap(<Bar />), { projects, tabs })
-    const title = container.querySelector<HTMLElement>('.bar > .titlerow')!
-    const below = container.querySelector<HTMLElement>('.bar > .titlerow + .tabline')!
+const buttons = (el: HTMLElement) => [...el.querySelectorAll('button')].map((b) => b.textContent)
+
+describe('the bar and the head of the centre’s card', () => {
+  const pad = { placement: 6, plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'tab', title: 'Pad', backend: 'up', dirty: false, hosts: ['tab'] } as ViewInfo
+  const shown = (o: { guest?: boolean; phone?: boolean } = {}) => {
+    const w = window(layoutOf(pane(1), { kind: 'view', placement: 6 }), tabs, { views: [pad], ...o })
+    w.view.showView(6)
+    const { container } = renderInApp(w.wrap(<><Bar /><Centre /></>), { projects, tabs })
+    return { title: container.querySelector<HTMLElement>('.bar > .titlerow')!, bar: container.querySelector<HTMLElement>('.bar')!, card: container.querySelector<HTMLElement>('main.centre')! }
+  }
+
+  it('the bar is one row: the project, Share and the panels; the tabs and + are the head of the card, before what they show', () => {
+    const { title, bar, card } = shown()
+    expect([...bar.children].filter((c) => c.tagName === 'DIV')).toEqual([title])
     expect(title.querySelector('.proj')).toBeTruthy()
-    expect([...title.querySelectorAll('button')].some((b) => b.textContent === 'Share')).toBe(true)
-    expect(title.querySelector('[role="tab"], .plus')).toBeNull()
-    expect(below.querySelectorAll('[role="tab"]').length).toBe(2)
-    expect(below.querySelector('.plus')).toBeTruthy()
+    expect(buttons(title)).toContain('Share')
+    expect(bar.querySelector('[role="tab"], .plus')).toBeNull()
+    const head = card.firstElementChild as HTMLElement
+    expect(head.className).toBe('tabline')
+    expect(head.querySelectorAll('[role="tab"]').length).toBe(2)
+    expect(head.querySelector('.plus')).toBeTruthy()
+    expect(head.nextElementSibling?.getAttribute('role')).toBe('tabpanel')
     // Nothing of the title row is left in the tab row.
-    expect(below.querySelector('.proj')).toBeNull()
+    expect(head.querySelector('.proj')).toBeNull()
   })
 
-  it('a guest’s bar: the project and its chip above, the shared tabs below; no +, no Share', () => {
-    const w = window(layoutOf(pane(1)), tabs, { start: 1, guest: true })
-    const { container } = renderInApp(w.wrap(<Bar />), { projects, tabs })
-    const title = container.querySelector<HTMLElement>('.titlerow')!
+  it('on a phone the tabs stay a row of the bar, over the card', () => {
+    const { title, card } = shown({ phone: true })
+    const row = title.nextElementSibling as HTMLElement
+    expect([row.className, row.querySelectorAll('[role="tab"]').length]).toEqual(['tabline', 2])
+    expect(card.querySelector('.tabline, [role="tab"]')).toBeNull()
+  })
+
+  it('a guest’s: the project and its chip in the bar, the shared tabs in the card; no +, no Share', () => {
+    const { title, card } = shown({ guest: true })
     expect(title.textContent).toContain('Guest · read only')
-    expect([...title.querySelectorAll('button')].some((b) => b.textContent === 'Share')).toBe(false)
-    expect(container.querySelectorAll('.tabline [role="tab"]').length).toBe(1)
-    expect(container.querySelector('.tabline .plus')).toBeNull()
+    expect(buttons(title)).not.toContain('Share')
+    expect(card.querySelectorAll('.tabline [role="tab"]').length).toBe(2)
+    expect(card.querySelector('.tabline .plus')).toBeNull()
   })
 })
 

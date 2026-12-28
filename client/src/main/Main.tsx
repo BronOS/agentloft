@@ -99,8 +99,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const panelsOf = (id: string, focused: number | null = null): PanelStore => {
     const had = stores.get(id)
     if (had) return had
-    // Until it is measured (below), as large as the page, with its title and tab rows.
-    const size = { width: innerWidth, height: innerHeight, head: 76 }
+    // Until it is measured (below), as large as the page, with its title row and its tabs.
+    const size = { width: innerWidth, height: innerHeight, head: 74 }
     const made = createPanelStore({ project: id, focused: focused === null ? null : `t${focused}`, size, least: leastOf(own()) })
     stores.set(id, made)
     return made
@@ -482,10 +482,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   useLayoutEffect(() => {
     const el = box.current
     const bar = el?.querySelector(':scope > .bar')
+    // The tabs are in the centre's card, and take nothing of what the centre keeps for its content.
+    const tabLine = () => el?.querySelector('.centre > .tabline')?.getBoundingClientRect().height ?? 0
     if (!store || !el || !bar) return
     const measure = () => {
       const r = el.getBoundingClientRect()
-      if (r.width > 0) store.room({ width: r.width, height: r.height, head: bar.getBoundingClientRect().height }, { on, width, height })
+      if (r.width > 0) store.room({ width: r.width, height: r.height, head: bar.getBoundingClientRect().height + tabLine() }, { on, width, height })
     }
     measure()
     const ro = new ResizeObserver(measure)

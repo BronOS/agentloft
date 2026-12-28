@@ -1,5 +1,5 @@
-// The centre card: the selected tab of the row, drawn as one terminal, a split of panes, or a group's shown member
-// alone; or what to do when there is none. A lone terminal has no header (its tab is its title); each pane of a split
+// The centre card: its head is the row of tabs (TabLine.tsx), and under it the selected one, drawn as one terminal, a split
+// of panes, or a group's shown member alone; or what to do when there is none. A lone terminal has no header (its tab is its title); each pane of a split
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
@@ -18,6 +18,7 @@ import { Frame } from './Frame.tsx'
 import { sizesFor, type Sizes } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
+import { TabLine } from './TabLine.tsx'
 import { tabId, useViewState } from './TabRow.tsx'
 import { isLone, itemName, label, viewName } from './tabs.ts'
 import { focusWebPage, PageHost } from '../browser/PageHost.tsx'
@@ -140,7 +141,7 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view, panels } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
@@ -186,6 +187,7 @@ export function Centre() {
 
   return (
     <main className="card centre" aria-label={mainLabel}>
+      {panels.phone ? null : <TabLine />}
       {status.kind === 'reconnecting' ? (
         <div className="reconnecting">
           <Notice

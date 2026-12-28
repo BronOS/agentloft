@@ -10,7 +10,7 @@ import { contrast } from './colour.ts'
 import type { Themes } from './theme-css.ts'
 
 const themes = (data as { themes: Themes }).themes
-const SURFACES = ['bg', 'bg-bar', 'bg-menu', 'surface-1', 'surface-2', 'surface-3']
+const SURFACES = ['bg', 'bg-bar', 'bg-menu', 'surface-1', 'surface-2', 'surface-3', 'term-bg']
 // status-exited is text too: al.css draws danger buttons and menu items in it.
 const TEXT = ['fg', 'fg-muted', 'fg-subtle', 'status-exited']
 const MARKS = [

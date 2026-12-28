@@ -1,6 +1,7 @@
 # 0054. Panels make room for the agent
 
 Status: accepted (2026-12-25; Oleg approved the mock-up, `docs/ux/screens/panels-room.html`). Builds on ADR 0053.
+The panel over the agent starts under its tabs since ADR 0066.
 
 ## Context
 The agent is the central place to work, and the panels are around it. In a small window they leave it too few columns.

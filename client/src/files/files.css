@@ -1,6 +1,7 @@
-/* An open file, from docs/ux/screens/files.html: core's bar, and under it what shows the file. */
+/* An open file, from docs/ux/screens/files.html: core's bar, and under it what shows the file. The bar has the file's ground,
+   not the one of a card's head: under the tabs, or a panel's head, it is the file's. */
 .file { container-type: inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); }
-.fbar { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); min-width: 0; }
+.fbar { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-term-bg); min-width: 0; }
 /* The name stays in sight: the folder gives way first. */
 .fbar .where { flex: 0 1 auto; min-width: 0; display: flex; white-space: nowrap; color: var(--al-fg-muted); }
 .fbar .where > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

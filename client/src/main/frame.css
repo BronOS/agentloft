@@ -26,16 +26,21 @@
 .window:has(> .pstrip.bottom) > .panel.bottom { margin-bottom: 0; }
 
 /* Over the centre, for want of room beside it: out of the grid's flow, so the centre keeps its size, beside the panel's
-   strip, and never over all of the centre. Its line goes along; its pages (`.vframe.over`, plugins.css) lie over it. */
+   strip, and never over all of the centre. It starts under the centre's tabs, which stay in reach (`--tabs`: their row and
+   the card's edge). Its line goes along; its pages (`.vframe.over`, plugins.css) lie over it. */
 .window > .panel.over { position: absolute; z-index: 5; }
 .window > .panel.over:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 1px; border-radius: var(--al-radius-l); }
 .window > .panel.over > .psec { border-color: var(--al-border-strong); box-shadow: 0 6px 18px var(--al-shadow); }
-.window > :is(.panel.over, .sep.over) { --at: min(var(--size), 100% - 40px); }
+.window > :is(.panel.over, .sep.over) { --tabs: calc(var(--head) + 1px); --at: min(var(--size), 100% - 40px); }
+.window > :is(.panel.bottom, .sep[data-side='bottom']).over { --at: min(var(--size), 100% - 40px - var(--tabs)); }
 .window > :is(.panel.left, .sep[data-side='left']).over { grid-area: 2 / 2 / 3 / 4; }
 .window > :is(.panel.right, .sep[data-side='right']).over { grid-area: 2 / 3 / 3 / 5; }
 .window > :is(.panel.bottom, .sep[data-side='bottom']).over { grid-area: 2 / 3 / 3 / 4; }
-.window > .panel.left.over { inset: 0 auto 0 0; width: var(--at); }
-.window > .panel.right.over { inset: 0 0 0 auto; width: var(--at); }
+/* Where it meets the edge of the centre's card under the tabs, the card has no round corner, and so neither has it. */
+.window:not([data-phone]) > .panel.left.over > .psec:first-child { border-top-left-radius: 0; }
+.window:not([data-phone]) > .panel.right.over > .psec:first-child { border-top-right-radius: 0; }
+.window > .panel.left.over { inset: var(--tabs) auto 0 0; width: var(--at); }
+.window > .panel.right.over { inset: var(--tabs) 0 0 auto; width: var(--at); }
 .window > .panel.bottom.over { inset: auto 0 0; height: var(--at); margin-inline: var(--gap); }
 .window:has(> .pstrip.left):not(:has(> .panel.left:not(.over))) > .panel.bottom.over { margin-left: 0; }
 .window:has(> .pstrip.right):not(:has(> .panel.right:not(.over))) > .panel.bottom.over { margin-right: 0; }
@@ -48,7 +53,7 @@
 .psec > .ch > svg.al-i { flex: none; width: 14px; height: 14px; color: var(--al-fg-subtle); }
 .psec > .ch h2 { flex: 0 1 auto; min-width: 3ch; margin: 0; font-size: var(--al-text-m); font-weight: 650; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psec .pin[aria-pressed='true'] { color: var(--al-accent); }
-.psec > .fh { height: 34px; padding-right: 6px; }
+.psec > .fh { height: var(--head); padding-right: 6px; }
 .psec > .fh.vh:has(> .by[data-alone]) { padding-left: 12px; gap: 2px; background: none; }
 .psec > .fh.vh > .by[data-alone] { display: none; }
 .psec > .fh.vh > .by[data-alone] + .t { font-size: var(--al-text-m); font-weight: 650; }
@@ -173,16 +178,16 @@
 :is(.window, .panel) > .sep:is(:hover, :focus-visible, .drag)::after { background: var(--al-accent); }
 /* A panel's over the centre: in the same places beside it. */
 .window > .sep.over { position: absolute; z-index: 7; margin: 0; }
-.window > .sep[data-side='left'].over { inset: 0 auto 0 var(--at); }
-.window > .sep[data-side='right'].over { inset: 0 var(--at) 0 auto; }
+.window > .sep[data-side='left'].over { inset: var(--tabs) auto 0 var(--at); }
+.window > .sep[data-side='right'].over { inset: var(--tabs) var(--at) 0 auto; }
 .window > .sep[data-side='bottom'].over { inset: auto 0 var(--at); }
 body.resizing { -webkit-user-select: none; user-select: none; }
 body.resizing.h { cursor: col-resize; }
 body.resizing.v { cursor: row-resize; }
 
-/* ── A phone (room.ts says when): the centre has the window, the strips are one row under it, and what a person opens covers
-   the centre. ── */
-.window[data-phone] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
+/* ── A phone (room.ts says when): the tabs are a row of the bar, the centre has the window, the strips are one row under it,
+   and what a person opens covers the centre. ── */
+.window[data-phone] { --al-head-h: calc(var(--al-bar-h) + var(--head)); grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
 .window[data-phone] > .centre { grid-area: 2 / 1; margin: 0 6px; }
 .window[data-phone]:not(:has(.pstrip)) > .centre { margin-bottom: 6px; }
 .strips { grid-area: 3 / 1; min-width: 0; height: 48px; display: flex; align-items: center; justify-content: safe center; overflow: auto hidden; padding: 0 4px; scrollbar-width: none; }
