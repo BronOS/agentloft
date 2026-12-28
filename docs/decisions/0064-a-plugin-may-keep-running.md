@@ -16,7 +16,7 @@ holds in memory between two of them is gone.
 - Only for app scope: a project-scoped plugin has a backend for each project, and would keep all of them.
 - The approval says it: "Runs all the time while it is on". An update that begins to ask for it is asked about again.
 - It is a hold like the others. A crash is handled as for any backend that something holds: again after 1, 5 and 30 s, and
-  the fourth within 5 minutes is `failed` until the person starts it. The plugin's page names the hold.
+  the fourth within 5 minutes is `failed` until the person starts it. `aloft plugin status` names the hold.
 - The daemon's start does not wait for it. Every other start goes on as before, and once the daemon begins to exit no
   backend starts any more.
 

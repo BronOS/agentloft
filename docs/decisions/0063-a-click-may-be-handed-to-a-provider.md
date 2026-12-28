@@ -16,7 +16,8 @@ A service call may carry the click behind it (`{ hand: true }`).
   not called.
 - It is used up: one click, one provider, one act there. The caller's backend has nothing left of it: a link or a view it
   asks for after that is asked about first, and so is a link its page opens for the same press. A press that opened a link
-  is not handed on. The provider cannot hand it on. Its 2 s are still counted from the press, so a
+  is not handed on: the provider may open a page too, and one press opens one page. Text the plugin put on the clipboard,
+  or a view of its own it brought to the front, before the hand-over opens none, and does not stop it. The provider cannot hand it on. Its 2 s are still counted from the press, so a
   provider that starts slowly may get it too late. A call that never reached the provider gives it back.
 - It allows two things: the provider's own sign-in page (`oauth.authorize`), and its own view to the front (`views.open`
   with focus, `views.reveal`). No file, Trash, link, clipboard or terminal. They happen at once or not at all: no notice

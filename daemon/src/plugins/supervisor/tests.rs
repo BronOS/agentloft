@@ -1049,6 +1049,28 @@ async fn its_crashes_wait_as_any_others() {
     until(&r, HostState::Ready).await;
 }
 
+/// A call that starts it inside a wait, and a crash again: the first wait's end does not end the second one's.
+#[tokio::test(start_paused = true)]
+async fn an_older_wait_does_not_end_a_newer_one() {
+    let script = Script::on(|_, c| match c.what {
+        CallPayload::Action { .. } => Act::Exit(1),
+        _ => Act::Reply(Ok(json!({}))),
+    });
+    let (r, many) = keeping(script, &["p1"], true);
+    until(&r, HostState::Ready).await;
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    let t = tokio::time::Instant::now();
+    assert_eq!(starts(&r), 2, "the call started it, and it crashed again");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    many.add(kept_record(&["p1"], true));
+    until(&r, HostState::Ready).await;
+    assert_eq!((t.elapsed().as_secs(), starts(&r)), (5, 3));
+}
+
 /// A first start that fails is tried again with the same waits, and nobody has to call it.
 #[tokio::test(start_paused = true)]
 async fn a_failed_first_start_is_tried_again() {

@@ -182,6 +182,7 @@ struct Inner {
     idle_epoch: u64,
     /// Stops begun, so a call that waited knows one came (and maybe went) meanwhile.
     stops: u64,
+    /// The current run's crash is waited out. Only that run's timer ends it, or the next start.
     restart_scheduled: bool,
     /// The stop under way: one task a run, owned here, which every caller awaits (a dropped caller drops only its
     /// wait).
@@ -537,7 +538,11 @@ impl Supervisor {
                 let Some(me) = me.upgrade() else { return };
                 {
                     let mut inner = host.lock();
-                    if inner.run != run || inner.state() != HostState::Absent || inner.holds.is_empty() {
+                    if inner.run != run {
+                        // A call started it meanwhile. Has that run crashed too, the wait under way is its own.
+                        return;
+                    }
+                    if inner.state() != HostState::Absent || inner.holds.is_empty() {
                         inner.restart_scheduled = false;
                         return;
                     }
@@ -545,7 +550,9 @@ impl Supervisor {
                 }
                 if let Err(e) = me.start_fresh(&host, "restarted after a crash", true).await {
                     let mut inner = host.lock();
-                    inner.restart_scheduled = false;
+                    if inner.run == run {
+                        inner.restart_scheduled = false;
+                    }
                     if e.code == ErrorCode::Refused {
                         // Refused (being turned off, no longer on): no crash, and no more tries; the next call
                         // starts it, when it may.

@@ -261,7 +261,9 @@ fn a_press_that_opened_a_link_is_not_handed_on() {
     let click = press();
     w.effects.gesture(OWNER, &a(), Some(&click));
     w.effects.send(OWNER, Effect::Copy { text: "x".into() }, &a()).unwrap();
-    assert!(!click.is_handed_on() && click.hand_on(now).is_some(), "a copy leaves it (and the call gave it back)");
+    w.effects.send(OWNER, Effect::Reveal { target: RevealTarget::Placement(PlacementId(7)) }, &a()).unwrap();
+    assert!(effects_in(&w.owner).iter().all(|e| e["click"] == true), "both at once");
+    assert!(click.hand_on(now).is_some(), "a copy and a view of its own leave it (and the call gave it back)");
     w.effects.send_in(OWNER, link(1), &a(), Some(PlacementId(7))).unwrap();
     assert!(click.hand_on(now).is_none(), "it opened a link");
     assert_eq!(effects_in(&w.owner).last().unwrap()["click"], true);
