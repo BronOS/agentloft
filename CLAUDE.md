@@ -52,7 +52,8 @@ start; paths in terminals open, a skill tells agents about `aloft file open`, an
 the tree and on a terminal. The owner tried the editor and the tree on 2026-12-26, and drops, the Trash, Reveal and
 downloads on 2026-12-27, in Safari and in the desktop app: all work; on 2026-12-28, in the installed 0.3.0,
 a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Notes on a file in an overlay, sent to an
-agent (ADR 0061, `docs/design/021-file-notes/`), are built on the branch `file-notes`, not tried by the owner yet. Open items
+agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the person's login shell (ADR 0062) are in
+0.4.0; the owner tried both on 2026-12-28. Open items
 are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and no
 plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
