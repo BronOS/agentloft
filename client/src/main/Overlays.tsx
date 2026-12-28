@@ -472,6 +472,9 @@ export function Overlays(): ReactNode {
       focusNow()
     }
     if (!open || stack.top === null) return
+    // A note the person was writing on a file: they go on with it.
+    const note = d.querySelector<HTMLElement>('.notebox textarea')
+    if (note) return note.focus()
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
     if (view) view.focus()
     else d.focus()

@@ -1,7 +1,7 @@
 // Notes sent from this window that their agent has not taken yet. One it never takes gives its notes back to the file:
 // they were gone from there once they were sent.
 
-import type { AgentsOutcomeData } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentsOutcomeData, AgentsQueueResult } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../../session/session.ts'
 import { dropWords, refuseWords, type SendOutcome } from '../../agents/SendPanel.tsx'
 import { keepEarly, outcomeOf } from '../../agents/SendHost.tsx'
@@ -9,10 +9,14 @@ import { toast } from '../../ui/toast.tsx'
 import { parts } from '../names.ts'
 import type { FileNotes, NotesStore, Where } from './store.ts'
 
+/** How long a send may be on its way from the queue to its outcome, in milliseconds. */
+const SETTLES_MS = 500
+
 interface Waits {
   terminal: number
   title: string
-  at: Where
+  /** The file by the name it has now. */
+  at: () => Where
   notes: FileNotes
   text: string
 }
@@ -23,6 +27,11 @@ export class Waiting {
   readonly #sends = new Map<string, Waits>()
   /** Outcomes that came before their send was known here. */
   readonly #early = new Map<string, SendOutcome>()
+  /** Those that a connection before this one sent, which the daemon tells no outcome any more, with how many texts waited
+   * for their agent when it was last asked. */
+  readonly #away = new Map<string, number | null>()
+
+  #looking = false
 
   constructor(session: Session, store: NotesStore) {
     this.#session = session
@@ -33,8 +42,21 @@ export class Waiting {
       off = c ? c.on('agents.outcome', (d) => this.#heard(d)) : null
       if (c) void this.#lookAgain()
     }
-    session.onClient(live)
+    session.onClient((c) => {
+      if (c) for (const send of this.#sends.keys()) this.#away.set(send, null)
+      live(c)
+    })
     live(session.client)
+    // One of those has gone in, or never will, once fewer or more texts wait for its agent.
+    session.subscribe(() => {
+      if ([...this.#away].some(([send, n]) => n !== null && n !== this.#queued(this.#sends.get(send)?.terminal))) void this.#lookAgain()
+    })
+  }
+
+  /** How many texts wait for a terminal's agent, as the window has it. */
+  #queued(terminal: number | undefined): number {
+    const tabs = Object.values(this.#session.getView().model?.tabs ?? {}).flat()
+    return tabs.find((t) => t.terminal === terminal)?.agent?.queued ?? 0
   }
 
   /** What became of a send so far, and it is no longer looked for. */
@@ -59,31 +81,66 @@ export class Waiting {
     const w = this.#sends.get(send)
     if (!w) return
     this.#sends.delete(send)
+    this.#away.delete(send)
     if (o.kind === 'delivered' || o.kind === 'waiting') return
     this.#back(w, o.kind === 'dropped' ? dropWords(o.reason, w.title) : `${refuseWords(o.reason, w.text, w.title).head}.`)
   }
 
   #back(w: Waits, why: string): void {
-    this.#store.back(w.at, w.notes)
-    toast(`Not sent: ${why} Your notes are back on ${parts(w.at.path).name}`, { error: true })
+    const at = w.at()
+    this.#store.back(at, w.notes)
+    toast(`Not sent: ${why} Your notes are back on ${parts(at.path).name}`, { error: true })
   }
 
-  /** After the connection was away its outcomes are not told again. A text that waits no more was taken or lost, and
-   * nothing says which: its notes come back, for the person to see. */
+  /** After the connection was away its outcomes are not told again: the daemon is asked. One it does not know (it started
+   * anew) was taken or lost, and nothing says which: its notes come back, for the person to see. */
   async #lookAgain(): Promise<void> {
-    for (const terminal of new Set([...this.#sends.values()].map((w) => w.terminal))) {
-      // oxlint-disable-next-line no-await-in-loop -- one or two, and each may end the next
-      const queued = await this.#session.call('agents.queue', { terminal }).then(
-        (r) => r.queued,
-        () => null,
-      )
-      if (!this.#session.client) return
-      for (const [send, w] of this.#sends) {
-        if (w.terminal !== terminal || queued?.some((q) => q.send === send)) continue
-        this.#sends.delete(send)
-        this.#store.back(w.at, w.notes)
-        toast(`The connection was away: agentloft can’t tell whether ${w.title} got your notes. They are back on ${parts(w.at.path).name}`, { error: true })
+    if (this.#looking) return
+    this.#looking = true
+    try {
+      for (const terminal of new Set([...this.#away.keys()].map((send) => this.#sends.get(send)!.terminal))) {
+        const waited = this.#queued(terminal)
+        // oxlint-disable-next-line no-await-in-loop -- one or two, and each may end the next
+        const got = await this.#ask(terminal)
+        if (!this.#session.client) return
+        const lost: string[] = []
+        for (const send of this.#away.keys()) {
+          if (this.#sends.get(send)!.terminal !== terminal) continue
+          const o = got?.settled.find((d) => d.send === send)
+          if (o) this.#ended(send, outcomeOf(o))
+          else if (got?.queued.some((q) => q.send === send)) this.#away.set(send, waited)
+          else lost.push(send)
+        }
+        // Between the queue and its outcome a send is in neither for a moment.
+        // oxlint-disable-next-line no-await-in-loop
+        if (lost.length) await this.#lost(terminal, lost)
       }
+    } finally {
+      this.#looking = false
+    }
+  }
+
+  #ask(terminal: number): Promise<AgentsQueueResult | null> {
+    return this.#session.call('agents.queue', { terminal }).catch(() => null)
+  }
+
+  async #lost(terminal: number, sends: readonly string[]): Promise<void> {
+    await new Promise((r) => setTimeout(r, SETTLES_MS))
+    const got = await this.#ask(terminal)
+    if (!this.#session.client) return
+    for (const send of sends) {
+      const w = this.#sends.get(send)
+      if (!w) continue
+      const o = got?.settled.find((d) => d.send === send)
+      if (o) {
+        this.#ended(send, outcomeOf(o))
+        continue
+      }
+      this.#sends.delete(send)
+      this.#away.delete(send)
+      const at = w.at()
+      this.#store.back(at, w.notes)
+      toast(`The connection was away: agentloft can’t tell whether ${w.title} got your notes. They are back on ${parts(at.path).name}`, { error: true })
     }
   }
 }

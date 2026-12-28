@@ -57,6 +57,8 @@ export class NotesStore {
   readonly #storage: Storage | null
   /** What this window has read or written: also what the storage did not take. */
   readonly #all = new Map<string, FileNotes>()
+  /** What the storage did not take: only this window has it. */
+  readonly #own = new Set<string>()
   readonly #listeners = new Set<() => void>()
 
   constructor(storage: Storage | null) {
@@ -66,8 +68,13 @@ export class NotesStore {
   /** Another window wrote a file's notes. */
   heard(key: string | null): void {
     if (key !== null && !key.startsWith(PREFIX)) return
-    if (key === null) this.#all.clear()
-    else this.#all.delete(key.slice(PREFIX.length))
+    if (key === null) {
+      this.#all.clear()
+      this.#own.clear()
+    } else {
+      this.#all.delete(key.slice(PREFIX.length))
+      this.#own.delete(key.slice(PREFIX.length))
+    }
     this.#changed()
   }
 
@@ -86,6 +93,20 @@ export class NotesStore {
     return n
   }
 
+  /** The file's notes as every window left them: another one's last word may not have been heard here yet. */
+  now(at: Where): FileNotes {
+    const key = keyOf(at)
+    if (this.#storage && !this.#own.has(key)) this.#all.delete(key)
+    return this.get(at)
+  }
+
+  /** Changes what is there now, not what this window saw last. */
+  change(at: Where, how: (now: FileNotes) => FileNotes): void {
+    const now = this.now(at)
+    const next = how(now)
+    if (next !== now) this.set(at, next)
+  }
+
   set(at: Where, next: FileNotes): void {
     const key = keyOf(at)
     const kept = { notes: next.notes.toSorted(after), whole: next.whole }
@@ -93,7 +114,9 @@ export class NotesStore {
     try {
       if (count(kept) === 0) this.#storage?.removeItem(PREFIX + key)
       else this.#storage?.setItem(PREFIX + key, JSON.stringify(kept))
+      this.#own.delete(key)
     } catch {
+      this.#own.add(key)
       // Full, or none: they live as long as this window.
     }
     this.#changed()
@@ -101,17 +124,18 @@ export class NotesStore {
 
   /** Puts notes back that were taken to be sent, with those written since. */
   back(at: Where, was: FileNotes): void {
-    const now = this.get(at)
-    const have = new Set(now.notes.map((n) => n.id))
-    this.set(at, {
-      notes: [...now.notes, ...was.notes.filter((n) => !have.has(n.id))],
-      whole: [was.whole, now.whole].filter((x) => x.trim()).join('\n\n'),
+    this.change(at, (now) => {
+      const have = new Set(now.notes.map((n) => n.id))
+      return {
+        notes: [...now.notes, ...was.notes.filter((n) => !have.has(n.id))],
+        whole: [was.whole, now.whole].filter((x) => x.trim()).join('\n\n'),
+      }
     })
   }
 
   /** Files have other names now: their notes go along. All are taken out first, for two may have changed names. */
   follow(project: string, moves: readonly { was: string; path: string }[]): void {
-    const taken = moves.map((m) => ({ to: { project, path: m.path }, from: { project, path: m.was }, notes: this.get({ project, path: m.was }) })).filter((t) => count(t.notes) > 0)
+    const taken = moves.map((m) => ({ to: { project, path: m.path }, from: { project, path: m.was }, notes: this.now({ project, path: m.was }) })).filter((t) => count(t.notes) > 0)
     for (const t of taken) this.set(t.from, NONE)
     for (const t of taken) this.back(t.to, t.notes)
   }

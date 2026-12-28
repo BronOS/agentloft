@@ -40,6 +40,8 @@ export function NotesBar({ desk, listId, sending }: { desk: Desk; listId: string
   const n = count(useNotes(desk))
   const key = keyOf('fileNotes', where())
   const { to } = sending
+  /** Whom the button named as it was pressed down: that may change before it is let go. */
+  const seen = useRef<number | null | undefined>(undefined)
   const words = to ? `Send to ${sending.name(to)}` : 'Send to…'
   return (
     <>
@@ -57,7 +59,7 @@ export function NotesBar({ desk, listId, sending }: { desk: Desk; listId: string
       </button>
       {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two buttons that act as one, not a form's fieldset */}
       <div className="splitb" role="group" aria-label="Send the notes">
-        <button type="button" className="al-primary main" title={n ? words : 'Write a note first'} aria-disabled={n && !sending.busy ? undefined : true} onClick={sending.press}>
+        <button type="button" className="al-primary main" title={n ? words : 'Write a note first'} aria-disabled={n && !sending.busy ? undefined : true} onPointerDown={() => (seen.current = to?.terminal ?? null)} onClick={(e) => sending.press(e.detail ? seen.current : undefined)}>
           <Icon name="send" />
           {to ? <AgentMark glyph={to.mark} /> : null}
           <span className="lbl">{words}</span>
@@ -104,12 +106,12 @@ export function WithNotes({ desk, listId, file, sending, children }: { desk: Des
         }
         if (e.key !== 'Enter' || !withMain(e) || composing(e)) return
         e.preventDefault()
-        sending.press()
+        sending.key()
       }}
     >
       {children}
       <NotesList desk={desk} id={listId} shown={v.panel} takes={v.takes} />
-      <Over desk={desk} file={file} at={at} sendAll={sending.press} />
+      <Over desk={desk} file={file} at={at} sendAll={sending.key} />
     </div>
   )
 }
@@ -316,6 +318,9 @@ function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: 
     // From the page's frame: a window whose frame has the keys gives them to its own field only once it has them.
     if (document.activeElement instanceof HTMLIFrameElement) document.activeElement.blur()
     field.current?.focus({ preventScroll: true })
+    // One half written goes on at its end.
+    const end = field.current?.value.length ?? 0
+    field.current?.setSelectionRange(end, end)
   }, [])
   return (
     <>

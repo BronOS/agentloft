@@ -440,6 +440,9 @@ pub struct QueuedSend {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AgentsQueueResult {
     pub queued: Vec<QueuedSend>,
+    /// What became of the person's last sends to this agent, oldest first: a window whose connection was away did not
+    /// hear it. The daemon keeps a few, until it ends.
+    pub settled: Vec<AgentsOutcomeData>,
 }
 
 pub struct AgentsQueue;

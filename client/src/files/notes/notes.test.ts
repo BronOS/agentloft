@@ -99,6 +99,22 @@ describe('what is kept', () => {
     expect(store.get({ project: 'p1', path: 'b' })).toEqual({ notes: [], whole: '' })
   })
 
+  it('two windows change what is there now, not what each saw last; a rename that both make moves them once', () => {
+    const s = storage()
+    const [a, b] = [new NotesStore(s), new NotesStore(s)]
+    const add = (w: NotesStore, id: number) => w.change(AT, (now) => ({ ...now, notes: [...now.notes, note(id, id)] }))
+    for (const w of [a, b]) w.get(AT)
+    add(a, 1)
+    add(b, 2)
+    expect(b.get(AT).notes.map((n) => n.id)).toEqual([1, 2])
+    a.change(AT, () => ({ notes: [], whole: 'Why?' }))
+    add(b, 3)
+    expect(b.get(AT)).toEqual({ notes: [note(3, 3)], whole: 'Why?' })
+    a.now(AT)
+    for (const w of [a, b]) w.follow('p1', [{ was: AT.path, path: 'src/b.ts' }])
+    expect(b.now({ ...AT, path: 'src/b.ts' }).whole).toBe('Why?')
+  })
+
   it('goes along to new names, also when two files change theirs with each other', () => {
     const store = new NotesStore(storage())
     store.set({ project: 'p1', path: 'a' }, { notes: [note(1, 1)], whole: 'A' })
@@ -179,6 +195,18 @@ describe('the desk', () => {
     expect([d.notes().notes[0]!.gone, d.view().selected]).toEqual([false, null])
   })
 
+  it('a page that takes no notes any more leaves the person the note they are writing', () => {
+    const d = new Desk(new NotesStore(null), AT)
+    const page = d.open({ show: () => {}, reveal: () => {} })
+    page.takes(true)
+    page.selected(on(3), null)
+    d.write()
+    d.keepDraft('half')
+    page.takes(false)
+    expect([d.view().writing?.on, d.draft]).toEqual([on(3), 'half'])
+    expect(d.add('whole')).toBe(true)
+  })
+
   it('a removed note comes back; sent ones go, but not what was written since', () => {
     const { d, store } = desk()
     store.set(AT, { notes: [note(1, 1), note(2, 2)], whole: 'all' })
@@ -204,17 +232,31 @@ describe('where they go', () => {
 })
 
 describe('notes that wait for their agent', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => (vi.useRealTimers(), vi.restoreAllMocks()))
   type Heard = (d: unknown) => void
-  function waiting(queued: () => { send: string }[] = () => []) {
+  function waiting(queued: () => unknown[] = () => [], settled: () => unknown[] = () => []) {
     let heard: Heard | null = null
     let live: ((c: unknown) => void) | null = null
+    let changed: (() => void) | null = null
+    let waits = 1
     const client = { on: (_: string, f: Heard) => ((heard = f), () => {}) }
-    const session = { client, onClient: (l: (c: unknown) => void) => ((live = l), () => {}), call: async () => ({ queued: queued() }) } as unknown as Session
+    const session = {
+      client,
+      onClient: (l: (c: unknown) => void) => ((live = l), () => {}),
+      subscribe: (l: () => void) => ((changed = l), () => {}),
+      getView: () => ({ model: { tabs: { p1: [{ terminal: 1, agent: { queued: waits } }] } } }),
+      call: async () => ({ queued: queued(), settled: settled() }),
+    } as unknown as Session
     const store = new NotesStore(storage())
     const w = new Waiting(session, store)
-    const add = (send: string) => w.add(send, { terminal: 1, title: '“a”', at: AT, notes: { notes: [note(1, 1)], whole: '' }, text: 'x' })
-    return { store, add, heard: (d: unknown) => heard?.(d), again: async () => (live?.(client), await new Promise((r) => setTimeout(r))), w }
+    let at = AT
+    const add = (send: string) => w.add(send, { terminal: 1, title: '“a”', at: () => at, notes: { notes: [note(1, 1)], whole: '' }, text: 'x' })
+    return {
+      store, add, heard: (d: unknown) => heard?.(d), w,
+      again: async () => (live?.(client), await vi.advanceTimersByTimeAsync(1000)),
+      count: async (n: number) => ((waits = n), changed?.(), await vi.advanceTimersByTimeAsync(1000)),
+      rename: (path: string) => void (at = { ...AT, path }),
+    }
   }
 
   it('are gone once it took them, and back on the file when it never will', () => {
@@ -236,13 +278,33 @@ describe('notes that wait for their agent', () => {
     expect([x.w.early('s2'), x.w.early('s2')]).toEqual([{ kind: 'refused', reason: 'limited' }, null])
   })
 
-  it('after the connection was away: still queued ones wait on, the others come back', async () => {
-    let queued = [{ send: 's1' }]
-    const x = waiting(() => queued)
+  it('come back under the name the file has by then', () => {
+    const x = waiting()
     x.add('s1')
+    x.rename('src/b.ts')
+    x.heard({ send: 's1', terminal: 1, outcome: 'dropped', reason: 'closed' })
+    expect([count(x.store.get(AT)), count(x.store.get({ ...AT, path: 'src/b.ts' }))]).toEqual([0, 1])
+  })
+
+  it('after the connection was away the daemon says what became of them, also of those that waited on', async () => {
+    vi.useFakeTimers()
+    let queued = [{ send: 's1' }, { send: 's3' }]
+    const settled: unknown[] = [{ send: 's2', terminal: 1, outcome: 'delivered' }]
+    const x = waiting(() => queued, () => settled)
+    x.add('s1')
+    x.add('s2')
     await x.again()
     expect(count(x.store.get(AT))).toBe(0)
     queued = []
+    settled.push({ send: 's1', terminal: 1, outcome: 'dropped', reason: 'cleared' })
+    await x.count(0)
+    expect(count(x.store.get(AT))).toBe(1)
+  })
+
+  it('one that a daemon knows nothing of comes back', async () => {
+    vi.useFakeTimers()
+    const x = waiting()
+    x.add('s1')
     await x.again()
     expect(count(x.store.get(AT))).toBe(1)
   })

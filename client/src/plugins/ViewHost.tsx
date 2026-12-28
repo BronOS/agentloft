@@ -205,10 +205,10 @@ function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layou
 
 /** The keys a view's page is told: the app's and the person's chords, which it sends on, and the chords its plugin
  * declared for it (the manifest's `keys`), which it keeps, less any of the others. */
-export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
+export function keysOf(v: ViewInfo | undefined, over = false): ReturnType<typeof pageKeys> {
   const w = where()
   return pageKeys(
-    appKeys({ ...w, file: v?.file !== undefined }),
+    appKeys({ ...w, file: over }),
     (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
     (v?.keys ?? []).map(parse),
   )
@@ -264,7 +264,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // As the page is asked for: a change of look later goes to the page, and never loads it anew.
   const lookNow = useRef(look)
   useEffect(() => void (lookNow.current = look))
-  const keys = keysOf(v)
+  // A file's notes have a key only while it is in an overlay.
+  const keys = keysOf(v, v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file))
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 

@@ -1341,6 +1341,26 @@ fn the_queue_names_its_senders() {
     assert_eq!((q[1].from.clone(), q[1].preview.as_str()), (QueuedFrom::You, "mine"));
 }
 
+/// What became of a person's sends is kept for a window that was away: by terminal, the last ones only, no plugin's.
+#[test]
+fn a_person_s_outcomes_are_kept_for_a_while() {
+    let (fake, gate) = rig();
+    fake.agent_at(T, "p1", &[]);
+    gate.send(by_plugin("a", "theirs"), &anywhere).unwrap();
+    let mine = gate.send(by_person("mine"), &anywhere).unwrap();
+    assert!(gate.settled(T).is_empty(), "it waits");
+    gate.drop_all(T, DropReason::Cleared);
+    let kept = gate.settled(T);
+    assert_eq!(kept.len(), 1);
+    assert_eq!((&kept[0].send, kept[0].reason), (&mine.id, Some(SendReason::Dropped(DropReason::Cleared))));
+    assert!(gate.settled(TerminalId(T.0 + 1)).is_empty());
+    for _ in 0..70 {
+        let _ = gate.send(by_person("more"), &anywhere);
+        gate.drop_all(T, DropReason::Cleared);
+    }
+    assert!(gate.settled(T).len() <= 64);
+}
+
 /// Before the first send sets the ports, a report or a drop finds nothing to do and reaches nothing; the status it
 /// reported still counts once the ports are set.
 #[test]

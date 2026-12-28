@@ -4,7 +4,7 @@
 
 import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
-import { Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import { allowFolder } from '../main/folders.ts'
@@ -198,7 +198,6 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   // Notes for an agent, only in an overlay (ADR 0061).
   const desk = held === 'over' ? deskOf(f, model.files) : null
   const listId = useId()
-  useLayoutEffect(() => desk?.move(f.path), [desk, f.path])
   const box = useRef<HTMLDivElement>(null)
   const atId = useId()
   const shown = useMemo(() => (none && read?.kind === 'text' ? shownText(read.text) : null), [none, read])
@@ -235,7 +234,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
     onClose?.()
     actions.closeFile(f.id)
   }
-  const sending = useSending(desk, f, docs, close)
+  const sending = useSending(desk, f, docs, (onShow) => (onShow ? close() : actions.closeFile(f.id)))
   const notes = desk && sending ? { desk, sending } : null
   /** Closed or moved by the person, with notes that are still to send. */
   const kindly = (how: 'closed' | 'tab') => notes && saysKept(count(notes.desk.notes()), f.path, how)

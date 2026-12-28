@@ -15,6 +15,8 @@ export interface Mark {
   readonly number: number
   readonly from: number
   readonly to: number
+  /** How long its text is, or was: the quote holds only the beginning of a long one. */
+  readonly size: number
   readonly quote: string
   readonly gone: boolean
 }
@@ -41,11 +43,13 @@ function offset(doc: Text, line: number, column: number): number {
 export function anchor(doc: Text, n: FileNote): Mark {
   const { id, number, quote } = n
   const near = offset(doc, n.line, n.column)
-  const mark = (from: number, to: number, gone: boolean): Mark => ({ id, number, from, to, quote, gone })
+  const mark = (from: number, to: number, gone: boolean): Mark => ({ id, number, from, to, size: gone ? quote.length : to - from, quote, gone })
   const found = (from: number) => {
     const end = from + quote.length
-    // Of a long passage only the beginning is known: it ends as many lines on as it did.
-    const to = quote.length < MAX_QUOTE ? end : Math.max(end, offset(doc, doc.lineAt(from).number + n.endLine - n.line, n.endColumn))
+    // Of a long passage only the beginning is known: it ends as many lines on as it did, and one within a line is as long.
+    const first = doc.lineAt(from)
+    const column = n.endLine === n.line ? from - first.from + n.endColumn - n.column : n.endColumn
+    const to = quote.length < MAX_QUOTE ? end : Math.max(end, offset(doc, first.number + n.endLine - n.line, column))
     return mark(from, to, false)
   }
   if (quote === '') return mark(near, near, true)
@@ -91,16 +95,17 @@ export const marks = StateField.define<Marks>({
       list = list.map((m) => {
         const from = tr.changes.mapPos(m.from, m.gone ? -1 : 1)
         const to = tr.changes.mapPos(m.to, -1)
-        if (!m.gone && from < to) return { ...m, from, to, quote: tr.newDoc.sliceString(from, Math.min(to, from + MAX_QUOTE), '\n') }
+        if (!m.gone && from < to) return { ...m, from, to, size: to - from, quote: tr.newDoc.sliceString(from, Math.min(to, from + MAX_QUOTE), '\n') }
         // An undo may have brought its text back where it was, with more around it.
         let at = Math.min(from, to)
         let back = false
-        tr.changes.iterChanges((_a, _b, start, end, put) => {
-          if (back || start > at || end < at || m.quote === '') return
+        let end = 0
+        tr.changes.iterChanges((_a, _b, start, stop, put) => {
+          if (back || start > at || stop < at || m.quote === '') return
           const i = put.sliceString(0, put.length, '\n').indexOf(m.quote)
-          if (i >= 0) [at, back] = [start + i, true]
+          if (i >= 0) [at, end, back] = [start + i, Math.min(start + i + m.size, stop), true]
         })
-        return { ...m, from: at, to: back ? at + m.quote.length : at, gone: !back }
+        return { ...m, from: at, to: back ? end : at, gone: !back }
       })
     }
     for (const e of tr.effects) {

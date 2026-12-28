@@ -56,7 +56,11 @@ pub fn register(r: &mut Router<State>) {
         s.gate.drop_all(p.terminal, DropReason::Cleared);
         Ok(Empty {})
     });
-    r.add::<AgentsQueue>(|s, _, p| Ok(AgentsQueueResult { queued: s.gate.queue(p.terminal) }));
+    r.add::<AgentsQueue>(|s, _, p| {
+        // The queue first: a send that ends between the two is in one of them.
+        let queued = s.gate.queue(p.terminal);
+        Ok(AgentsQueueResult { queued, settled: s.gate.settled(p.terminal) })
+    });
     r.add::<HostAgentsSend>(|s, caller, p| {
         if p.typed.is_some() {
             return Err(HandlerError(WireError::new(

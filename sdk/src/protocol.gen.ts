@@ -1739,7 +1739,12 @@ export type QueuedSend = { send: SendId, from: QueuedFrom,
  */
 preview: string, };
 
-export type AgentsQueueResult = { queued: Array<QueuedSend>, };
+export type AgentsQueueResult = { queued: Array<QueuedSend>, 
+/**
+ * What became of the person's last sends to this agent, oldest first: a window whose connection was away did not
+ * hear it. The daemon keeps a few, until it ends.
+ */
+settled: Array<AgentsOutcomeData>, };
 
 export type AgentHookParams = { 
 /**

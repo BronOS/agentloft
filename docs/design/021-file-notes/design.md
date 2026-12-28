@@ -34,7 +34,10 @@ the whole file.
   saved is saved first; when it cannot be, nothing is sent and the notice over the file says why.
 - **After Send.** Taken at once or waiting for a busy agent, the overlay closes, the file with it, and the agent's tab is
   shown; a text that waits is in the notice over its terminal, as any other. Refused, the overlay and the notes stay, and
-  a notice says why. A text that waited and was never typed in gives its notes back to the file, as long as the window that sent it is open.
+  a notice says why. A text that waited and was never typed in gives its notes back to the file, as long as the window that sent it is open. After a lost
+  connection the window asks the daemon what became of its texts (`agents.queue` tells the last ones that ended).
+- One window at a time sends a file's notes, so two windows do not send the same ones. When the connection goes away
+  just as they are sent, agentloft cannot tell: it keeps the notes and says to look at the agent first.
 - **Closing.** Notes that are not sent stay with the file, in this browser's own storage, until they are sent or removed;
   every window of it shows the same ones. They go along when an open file gets another
   name. A file that is renamed while it is closed leaves them behind.

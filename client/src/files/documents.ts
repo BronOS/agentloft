@@ -17,7 +17,7 @@ import type { LiveClient, Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileRead } from './bytes.ts'
 import { openDrafts, type Draft, type Drafts } from './drafts.ts'
-import { notesStore } from './notes/store.ts'
+import { notesFollow } from './notes/desk.ts'
 import { held } from './held.ts'
 import { parts } from './names.ts'
 import { saveText } from './saving.ts'
@@ -419,11 +419,15 @@ export class Documents {
   }
 
   /** Before another opener shows the file: what its page holds is taken over, and saved where it can be. What cannot be
-   * stays here and is offered over the next one, as over this one. */
-  async passing(f: Where): Promise<void> {
-    await this.#handOver(this.#key(f))
+   * stays here and is offered over the next one, as over this one. Answers whether every page that writes gave its text: one
+   * that is slow to answer may still hold some. */
+  async passing(f: Where): Promise<boolean> {
+    const key = this.#key(f)
+    const writes = [...(this.#links.get(key) ?? [])].filter((l) => l.writes && !l.ended)
+    const said = await this.#handOver(key)
     const doc = this.#docs.get(this.#key(f))
     if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), CLOSING)
+    return writes.every((l) => said.has(l) || l.ended)
   }
 
   /** The same for the file or the folder at `path`, before it is read from the disk for the person: the files whose text is
@@ -534,7 +538,7 @@ export class Documents {
     for (const project of new Set(taken.map(({ f }) => f.project))) {
       const moves = taken.filter(({ f }) => f.project === project).map(({ was, f }) => ({ was, path: f.path, file: f.id, generation: f.generation }))
       void this.#drafts.follow(project, moves, another)
-      notesStore.follow(project, moves)
+      notesFollow(project, moves)
     }
     for (const { f, doc, links } of taken) {
       const to = keyOf(f)

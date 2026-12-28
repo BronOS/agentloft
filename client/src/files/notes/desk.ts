@@ -20,6 +20,8 @@ export interface DeskView {
   readonly whole: number
   /** Why the notes were not sent. */
   readonly trouble: { title: string; text: string; another: boolean } | null
+  /** They are on their way to an agent. */
+  readonly sending: boolean
 }
 
 export class Desk {
@@ -36,7 +38,7 @@ export class Desk {
   constructor(store: NotesStore, at: Where) {
     this.#store = store
     this.at = at
-    this.#view = { takes: false, selected: null, writing: null, panel: count(store.get(at)) > 0, look: null, whole: 0, trouble: null }
+    this.#view = { takes: false, selected: null, writing: null, panel: count(store.get(at)) > 0, look: null, whole: 0, trouble: null, sending: false }
   }
 
   // ---- for what is drawn ---------------------------------------------------------------------------------------------
@@ -78,7 +80,8 @@ export class Desk {
       takes: (on) => {
         if (!mine()) return
         this.#told = ''
-        this.#set(on ? { takes: true } : { takes: false, selected: null, writing: null })
+        // What the person is writing is theirs, whatever the page does.
+        this.#set(on ? { takes: true } : { takes: false, selected: null })
       },
       selected: (on, at) => {
         if (!mine() || !this.#view.takes) return
@@ -110,8 +113,8 @@ export class Desk {
   }
 
   #moved(list: Parameters<PageNotes['moved']>[0]): void {
-    const now = this.notes()
     const by = new Map(list.map((x) => [x.id, x]))
+    this.#store.change(this.at, (now) => {
     let changed = false
     const notes = now.notes.map((n): Note => {
       const x = by.get(n.id)
@@ -126,7 +129,8 @@ export class Desk {
       changed = true
       return { ...n, on, gone: false }
     })
-    if (changed) this.#store.set(this.at, { ...now, notes })
+    return changed ? { ...now, notes } : now
+    })
   }
 
   // ---- the person's acts ---------------------------------------------------------------------------------------------
@@ -163,27 +167,24 @@ export class Desk {
     const now = this.notes()
     if (!writing || !text.trim() || now.notes.length >= MAX_NOTES) return false
     this.#view = { ...this.#view, writing: null, selected: null, panel: true }
-    this.#store.set(this.at, { ...now, notes: [...now.notes, { id: newId(), text: text.trim(), on: writing.on, gone: false }] })
+    this.#store.change(this.at, (x) => ({ ...x, notes: [...x.notes, { id: newId(), text: text.trim(), on: writing.on, gone: false }] }))
     this.#set({ trouble: null })
     return true
   }
 
   edit(id: number, text: string): void {
-    const now = this.notes()
-    if (text.trim()) this.#store.set(this.at, { ...now, notes: now.notes.map((n) => (n.id === id ? { ...n, text: text.trim() } : n)) })
+    if (text.trim()) this.#store.change(this.at, (now) => ({ ...now, notes: now.notes.map((n) => (n.id === id ? { ...n, text: text.trim() } : n)) }))
   }
 
   /** Answers what puts it back. */
   remove(id: number): () => void {
-    const at = this.at
-    const now = this.notes()
-    const gone = now.notes.filter((n) => n.id === id)
-    this.#store.set(at, { ...now, notes: now.notes.filter((n) => n.id !== id) })
-    return () => this.#store.back(at, { notes: gone, whole: '' })
+    const gone = this.notes().notes.filter((n) => n.id === id)
+    this.#store.change(this.at, (now) => ({ ...now, notes: now.notes.filter((n) => n.id !== id) }))
+    return () => this.#store.back(this.at, { notes: gone, whole: '' })
   }
 
   setWhole(whole: string): void {
-    this.#store.set(this.at, { ...this.notes(), whole })
+    this.#store.change(this.at, (now) => ({ ...now, whole }))
   }
 
   openPanel(whole = false): void {
@@ -206,11 +207,26 @@ export class Desk {
     this.#set({ trouble: t })
   }
 
+  /** Whether this window may send them now: one send at a time, also from a pane that was drawn anew meanwhile. */
+  start(): boolean {
+    if (this.#view.sending) return false
+    this.#set({ sending: true, trouble: null })
+    return true
+  }
+
+  end(): void {
+    this.#set({ sending: false })
+  }
+
+  /** The notes as every window left them. */
+  latest(): FileNotes {
+    return this.#store.now(this.at)
+  }
+
   /** `was` is with the agent, or waits for it, and is no longer here: only what was written since stays. */
   sent(was: FileNotes): void {
-    const now = this.notes()
     const gone = new Map(was.notes.map((n) => [n.id, n.text]))
-    this.#store.set(this.at, { notes: now.notes.filter((n) => gone.get(n.id) !== n.text), whole: now.whole === was.whole ? '' : now.whole })
+    this.#store.change(this.at, (now) => ({ notes: now.notes.filter((n) => gone.get(n.id) !== n.text), whole: now.whole === was.whole ? '' : now.whole }))
     this.#set({ trouble: null })
   }
 }
@@ -225,6 +241,15 @@ export function deskOf(f: { id: number; generation: number } & Where, open: Read
   const desk = new Desk(notesStore, { project: f.project, path: f.path })
   desks.set(f.id, { generation: f.generation, desk })
   return desk
+}
+
+/** Open files have other names now: their notes go along, and so does what is still on its way to an agent. */
+export function notesFollow(project: string, moves: readonly { was: string; path: string; file: number; generation: number }[]): void {
+  notesStore.follow(project, moves)
+  for (const m of moves) {
+    const had = desks.get(m.file)
+    if (had?.generation === m.generation) had.desk.move(m.path)
+  }
 }
 
 notesKey.press = (file) => desks.get(file)?.desk.key()

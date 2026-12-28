@@ -280,6 +280,25 @@ describe('notes', () => {
     assert.deepEqual([m.from, m.to], [4, moved.length])
   })
 
+  it('a long quote within one line is as long wherever the line begins now', () => {
+    const long = 'x'.repeat(3996) + 'end of it'
+    const p = passageOf(doc(`before ${long} after`), 7, 7 + long.length)
+    assert.equal(p.quote.length, 4000)
+    const now = doc(`${long} after`)
+    const m = anchor(now, { id: 1, number: 1, ...p })
+    assert.equal(text(now, m), long)
+  })
+
+  it('an undo brings back the whole mark of a long passage', () => {
+    const long = Array.from({ length: 400 }, (_, i) => `line ${i} of a long passage`).join('\n')
+    const d = doc(`one\n${long}\nend`)
+    let state = EditorState.create({ doc: d, extensions: [marks.init(() => ({ list: [anchor(d, { id: 1, number: 1, ...passageOf(d, 4, 4 + long.length) })], flash: null, drawn: undefined as never })), history()] })
+    state = state.update({ changes: { from: 2, to: 5 + long.length }, userEvent: 'delete' }).state
+    assert.equal(state.field(marks).list[0]!.gone, true)
+    assert.ok(undo({ state, dispatch: (tr) => void (state = tr.state) }))
+    assert.equal(text(state.doc, state.field(marks).list[0]!), long)
+  })
+
   it('the spaces around a selection are no part of it', () => {
     const d = doc('  one\n  two  \n')
     assert.equal(text(d, trimmed(d, 0, d.length)!), 'one\n  two')

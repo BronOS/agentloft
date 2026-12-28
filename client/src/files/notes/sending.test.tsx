@@ -1,8 +1,9 @@
 // Sending a file's notes: what the daemon is asked for, and what stays when it does not take them.
 
-import { ProtocolError } from '@agentloft/sdk/client.ts'
+import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { useEffect, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
 import { SendSplit, type SplitSend } from '../../agents/SendHost.tsx'
@@ -16,14 +17,15 @@ afterEach(cleanup)
 const nothing = async () => {}
 const FILE = { id: 3, project: 'p1', path: 'src/a.ts', generation: 1, preview: false } as unknown as FileInfo
 
-function bar(o: { send?: () => unknown; unsaved?: boolean; targets?: SplitSend['targets']; openTab?: SplitSend['openTab'] } = {}) {
+function bar(o: { send?: () => unknown; unsaved?: boolean; given?: boolean; targets?: SplitSend['targets']; openTab?: SplitSend['openTab'] } = {}) {
   const desk = new Desk(new NotesStore(null), { project: 'p1', path: 'src/a.ts' })
   desk.setWhole('Why?')
   const close = vi.fn()
   const sentTo = vi.fn()
   const split = { targets: o.targets ?? [{ terminal: 1, title: 'a', mark: 'C', status: 'waiting' }], kinds: [], press: nothing, pick: nothing, last: () => null, sentTo, openTab: o.openTab ?? (async () => 9) } as SplitSend
-  const passing = vi.fn(async () => {})
+  const passing = vi.fn(async () => o.given !== false)
   const docs = { passing, view: () => (o.unsaved ? { unsaved: true, conflict: null } : null) } as unknown as Documents
+  let setTargets: ((t: SplitSend['targets']) => void) | null = null
   function Host() {
     const sending = useSending(desk, FILE, docs, close)!
     return (
@@ -33,15 +35,22 @@ function bar(o: { send?: () => unknown; unsaved?: boolean; targets?: SplitSend['
       </>
     )
   }
+  function Split() {
+    const [targets, set] = useState(split.targets)
+    useEffect(() => void (setTargets = set), [])
+    return (
+      <SendSplit.Provider value={{ ...split, targets }}>
+        <Host />
+      </SendSplit.Provider>
+    )
+  }
   const r = renderInApp(
-    <SendSplit.Provider value={split}>
-      <Host />
-    </SendSplit.Provider>,
+    <Split />,
     { live: true, answer: (m) => (m === 'agents.send' ? (o.send?.() ?? { send: 's1' }) : { queued: [{ send: 's1' }] }) },
   )
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- it belongs to the bar
   const press = (name: string | RegExp) => act(async () => (fireEvent.click(screen.getByRole('button', { name })), void (await new Promise((d) => setTimeout(d, 5)))))
-  return { ...r, desk, close, sentTo, press, sends: () => r.calls.filter((c) => c.method === 'agents.send').map((c) => c.params) }
+  return { ...r, targets: (t: SplitSend['targets']) => act(() => setTargets?.(t)), desk, close, sentTo, press, sends: () => r.calls.filter((c) => c.method === 'agents.send').map((c) => c.params) }
 }
 
 it('names the open file and types the person’s own line; taken, the notes are gone and the file closes', async () => {
@@ -84,4 +93,39 @@ it('two presses send once', async () => {
   const send = screen.getByRole('button', { name: 'Send to a' })
   await act(async () => (fireEvent.click(send), fireEvent.click(send), void (await new Promise((d) => setTimeout(d, 5)))))
   expect(b.sends()).toHaveLength(1)
+})
+
+it('nothing goes while the page has not handed over its text', async () => {
+  const b = bar({ given: false })
+  await b.press('Send to a')
+  expect(b.sends()).toEqual([])
+  expect(screen.getByText(/not handed over its text/)).toBeTruthy()
+})
+
+it('a connection that went away with them: the notice says to look first', async () => {
+  const b = bar({
+    send: () => {
+      throw new ConnectionClosed()
+    },
+  })
+  await b.press('Send to a')
+  expect(screen.getByText('Maybe not sent')).toBeTruthy()
+  expect(b.desk.notes().whole).toBe('Why?')
+})
+
+it('the picker shows the notes as they are now, and sends what it shows', async () => {
+  const b = bar()
+  await b.press('Choose where to send')
+  act(() => b.desk.setWhole('Why not?'))
+  expect(screen.getByText(/On the whole file: Why not\?/)).toBeTruthy()
+})
+
+it('a button whose agent changed under the press asks instead', async () => {
+  const b = bar()
+  const send = screen.getByRole('button', { name: 'Send to a' })
+  fireEvent.pointerDown(send)
+  b.targets([{ terminal: 2, title: 'b', mark: 'C', status: 'waiting' }])
+  await act(async () => (fireEvent.click(screen.getByRole('button', { name: 'Send to b' }), { detail: 1 }), void (await new Promise((d) => setTimeout(d, 5)))))
+  expect(b.sends()).toEqual([])
+  expect(screen.getByRole('dialog', { hidden: true })).toBeTruthy()
 })
