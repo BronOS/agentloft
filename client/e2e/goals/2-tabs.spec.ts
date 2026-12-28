@@ -50,7 +50,7 @@ test('add a folder by path, open Shell, a menu entry and a Command; the tabs kee
   await expect(page.getByRole('main', { name: 'hi' })).toBeVisible()
   await expect(screen(page)).toContainText('hi-from-menu')
 
-  // 3. "Command…": quotes group words, nothing is expanded, and `;` is just a character.
+  // 3. "Command…": the login shell reads the line as at its prompt, so what is quoted is not expanded or run.
   const out = join(daemon.home, 'lantern', 'argv.txt')
   const pwned = join(daemon.home, 'lantern', 'PWNED')
   await page.getByRole('button', { name: 'New tab' }).click()
@@ -71,7 +71,7 @@ test('add a folder by path, open Shell, a menu entry and a Command; the tabs kee
   const tabs = state.tabs.filter((t) => t.project === lantern.id)
   expect(tabs.map((t) => t.title)).toEqual(titles)
   expect(tabs.map((t) => t.kind)).toEqual(['shell', 'command', 'command'])
-  expect(tabs[2]!.argv).toEqual(['sh', '-c', `printf "[%s]\\n" "$@" > ${out}; sleep 600`, 'argv0', `a; touch ${pwned}`, '$HOME', 'c d', 'e f'])
+  expect(tabs[2]!.argv).toEqual(['/bin/sh', '-l', '-i', '-c', line])
 })
 
 test('the project dropdown: projects with tab counts, then the project actions', async ({ page }) => {

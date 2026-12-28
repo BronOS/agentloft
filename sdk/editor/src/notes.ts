@@ -238,6 +238,8 @@ class Teller {
 
 /** Takes the file's notes for an editor. `set` puts an extension in the place kept for it, before the line numbers. */
 export function takeNotes(v: EditorView, file: OpenFile, set: (e: Extension) => void): { ready(): void; dispose(): void } {
+  // A page may give the editor a file of its own making, which knows nothing of notes.
+  if (typeof file.takeNotes !== 'function') return { ready() {}, dispose() {} }
   let reports: NoteReports | null = null
   let last: readonly FileNote[] | null = null
   /** The text is there: before that there is nothing to mark. */
