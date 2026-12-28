@@ -10,7 +10,7 @@ import { useSending } from '../../notes/sending.tsx'
 import { count } from '../../notes/store.ts'
 import { Icon } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
-import { focusPage, HostsContext, inOverlay, ViewHeader, ViewPlace } from '../ViewHost.tsx'
+import { focusDrawnPage, HostsContext, inOverlay, ViewHeader, ViewPlace } from '../ViewHost.tsx'
 import { deskOfItem } from './desk.ts'
 import { itemPane } from './pane.ts'
 
@@ -74,7 +74,7 @@ export default function ItemPane({ v, notes, extra, onClose, ...head }: Head & {
       <div className="item" data-item={placement}>
         {sending ? <NotesTrouble desk={desk} sending={sending} /> : null}
         {sending ? (
-          <WithNotes desk={desk} listId={listId} toText={() => focusPage(placement)} sending={sending}>
+          <WithNotes desk={desk} listId={listId} toText={() => focusDrawnPage(placement)} sending={sending}>
             <div className="fbody">{page}</div>
           </WithNotes>
         ) : (

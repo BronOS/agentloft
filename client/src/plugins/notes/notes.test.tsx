@@ -292,6 +292,27 @@ describe('Send', () => {
     expect(document.getElementById(field.getAttribute('aria-describedby')!)!.textContent).toBe('please pay')
   })
 
+  it('a note that was added gives the page the keys at once, and takes them from no field the person went to next', async () => {
+    const x = await shown({ notes: { key: 'keys', kind: 'Mail' } })
+    const frame = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'vframe', innerHTML: '<iframe></iframe>' }))
+    frame.dataset.placement = '5'
+    const page = x.hosts.notesOf(5)!({ show: () => {}, reveal: () => {} })
+    act(() => {
+      page.takes(true)
+      page.selected(at(3, 'please pay'), null)
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^Add note/, hidden: true }))
+    const field = screen.getByRole('textbox', { name: 'Your note', hidden: true })
+    fireEvent.change(field, { target: { value: 'Did we?' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(document.activeElement).toBe(frame.firstChild)
+    const whole = screen.getByRole('textbox', { name: 'On the whole mail', hidden: true })
+    act(() => whole.focus())
+    await act(async () => void (await new Promise((done) => setTimeout(done, 100))))
+    expect(document.activeElement).toBe(whole)
+    frame.remove()
+  })
+
   it('the picker shows the very text that goes, and an agent that is not here is no other one', async () => {
     const x = await shown({}, { kinds: [] })
     await x.press('Send to…')

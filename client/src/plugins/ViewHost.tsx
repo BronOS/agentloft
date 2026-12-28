@@ -196,15 +196,15 @@ export function CloseUnsaved({ asked, view, onAnswer }: { asked: { placement: Pl
   )
 }
 
+/** Gives a view's page that is drawn the keys, at once: later they could be taken from where the person went meanwhile. */
+export function focusDrawnPage(placement: PlacementId): void {
+  const f = document.querySelector<HTMLIFrameElement>(`.vframe[data-placement="${placement}"]:not([hidden]) iframe`)
+  if (f) giveFrameFocus(f)
+}
+
 /** Gives a view's page the keys, once its frame is drawn (it may be drawn after the host that shows it). */
 export function focusPage(placement: PlacementId): void {
-  const page = () => document.querySelector<HTMLIFrameElement>(`.vframe[data-placement="${placement}"]:not([hidden]) iframe`)
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const f = page()
-      if (f) giveFrameFocus(f)
-    }),
-  )
+  requestAnimationFrame(() => requestAnimationFrame(() => focusDrawnPage(placement)))
 }
 
 /** The views the window's own layer draws: the tab row's, and for the owner the panels', the bar's slots and those that
