@@ -120,16 +120,16 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 
 **Files:**
 - Create: `client/src/notes/` (what is general, moved)
-- Modify: `client/src/files/notes/`, `client/src/files/{OwnersFile,FileBar,documents}.*`, `client/src/main/Overlays.tsx`
+- Modify: `client/src/files/notes/`, `client/src/files/{OwnersFile.tsx,files.css}`, `client/src/plugins/pageFile.ts`
 
-- [ ] a "subject" stands for what the notes are on: its storage key, name, wording, targets, how a note's place is
+- [x] a "subject" stands for what the notes are on: its storage key, name, wording, targets, how a note's place is
       checked and ordered, what to do before a send and after it; a file is the first one
-- [ ] the store, the desk, the panel, the note box, Send and its picker work on a subject; what is a file's stays in
+- [x] the store, the desk, the panel, the note box, Send and its picker work on a subject; what is a file's stays in
       `client/src/files/notes/`
-- [ ] nothing changes for the person: notes kept by 0.4.0 are still there (the storage keys byte for byte, tested with a stored 0.4.0 value), and goal 33 and the unit tests
+- [x] nothing changes for the person: notes kept by 0.4.0 are still there (the storage keys byte for byte, tested with a stored 0.4.0 value), and goal 33 and the unit tests
       pass with no change to what they check
-- [ ] unit tests for a subject that is not a file
-- [ ] suites green
+- [x] unit tests for a subject that is not a file
+- [x] suites green
 
 ### Task 4: Notes on a plugin's page [model: opus]
 
