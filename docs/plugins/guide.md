@@ -193,6 +193,53 @@ await ctx.transfers.offer('src')
 - **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
   not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
 
+### Another plugin's services
+
+A service is a named contract: one plugin `provides` it, others name it in `uses` (the project's pick answers) or in
+`collects` (every provider that is on in the project). `services.collect` lists those, and `to` calls one of them:
+
+```ts
+// manifest: "services": { "collects": ["inbox-source"] }
+for (const { plugin } of await ctx.services.collect('inbox-source')) {
+  await ctx.services.use<InboxSource>('inbox-source', { to: plugin }).list({})
+}
+```
+
+A plugin that is not on there, or does not provide the service, is refused with the reason `noProvider`.
+
+**A click counts only for the plugin whose page it was made in.** To let the provider act on it, hand it on, from the
+handler that the click reached:
+
+```ts
+ctx.views.onMessage('inbox', async () => {
+  await ctx.services.use<InboxSource>('inbox-source', { to: mail }).signIn({}, { hand: true })
+})
+```
+
+- Only the person's own click in their window, once, and at most 2 s after the press. Otherwise the call is refused with
+  the reason `noClick`, and the provider is not called. A call that never reached the provider leaves you the click.
+- The provider sees you in `from.principal`, and the click's window in `from.handed`. For that call it may do one thing:
+  `oauth.authorize`, `views.open` with `focus: 'take'`, or `reveal` of its own view with `{ client: from.handed }`. Not a
+  file, the Trash, a link or a terminal, and it cannot hand the click on. The 2 s still run from the press: a click that
+  came too late opens the view without bringing it to the front, and refuses the other two with `noClick`.
+- **A sign-in takes longer than a call may.** Start it in the handler, answer at once, and tell how it ended with an
+  event. agentloft keeps your backend running until then:
+
+  ```ts
+  ctx.services.provide<InboxSource>('inbox-source', {
+    signIn(_args, from) {
+      ctx.oauth.authorize(provider).then(
+        (token) => keep(token.grant),
+        (e) => tell(from.project, AgentloftError.is(e) ? e.reason : undefined), // an OAuthFailure
+      )
+      return { started: true }
+    },
+  })
+  ```
+
+  `elsewhere` means that the window is on another computer than agentloft: a sign-in ends on that one, so say to start it
+  there. `busy` means that one waits already.
+
 ### Buttons and menu entries for a view
 
 An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` with `"view": "<view id>"` is a button in

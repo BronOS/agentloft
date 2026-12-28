@@ -2,11 +2,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use agentloft_protocol::{DeviceId, Effect, ErrorCode, GuestId, PlacementId, PluginId, ProjectId, Target};
+use agentloft_protocol::{
+    DeviceId, Effect, ErrorCode, GuestId, PlacementId, PluginId, ProjectId, RevealTarget, Target, TerminalId,
+};
 
 use super::{GESTURE_MS, Limiter, MAX_COPY, plain_link};
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved, Scope};
 use crate::outbox::{Limits, Outbox};
+use crate::plugins::click::{Click, Use};
 use crate::plugins::ports::Effects;
 use crate::ports::Time;
 use crate::ports::fake::{FixedClock, RecordingFanout};
@@ -193,4 +196,58 @@ fn clipboard_text_is_at_most_a_mebibyte() {
     assert!(w.effects.send(OWNER, Effect::Copy { text: "x".repeat(MAX_COPY) }, &a()).is_ok());
     let e = w.effects.send(OWNER, Effect::Copy { text: "x".repeat(MAX_COPY + 1) }, &a()).unwrap_err();
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("tooBig")));
+}
+
+/// A click another plugin handed on: one act, at once, of the two it allows, and never a notice in its place.
+#[test]
+fn a_handed_click_does_one_of_two_things_once() {
+    let w = world();
+    let view = || Effect::Reveal { target: RevealTarget::Placement(PlacementId(7)) };
+    let now = || *w.clock.0.lock().unwrap();
+    let handed = || {
+        let there = Arc::new(Click::new(now())).hand_on(now()).unwrap();
+        there.arrived();
+        there
+    };
+    let reason = |sent: Result<(), agentloft_protocol::WireError>| sent.unwrap_err().reason;
+    let act = handed();
+    for other in [
+        Effect::Copy { text: "x".into() },
+        Effect::Focus { placement: PlacementId(7) },
+        Effect::Reveal { target: RevealTarget::Terminal(TerminalId(1)) },
+        Effect::OpenFile { project: ProjectId("p1".into()), path: "a".into(), line: None, place: None, keep: false },
+        Effect::RevealFile { project: ProjectId("p1".into()), path: "a".into() },
+        Effect::DownloadFile { project: ProjectId("p1".into()), path: "a".into() },
+        Effect::ShowFileTypes {},
+    ] {
+        let why = format!("{other:?}");
+        assert_eq!(reason(w.effects.send_handed(OWNER, other, &a(), &act)).as_deref(), Some("noClick"), "{why}");
+    }
+    assert_eq!(reason(w.effects.send_handed(GUEST, view(), &a(), &act)).as_deref(), Some("noClient"));
+    assert!(act.is_good(now(), &Use::Handed), "what did not happen uses nothing up");
+    assert!(effects_in(&w.owner).is_empty() && effects_in(&w.guest).is_empty());
+
+    w.effects.send_handed(OWNER, view(), &a(), &act).unwrap();
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &act)).as_deref(), Some("noClick"), "once");
+    assert_eq!(reason(w.effects.send_handed(OWNER, link(1), &a(), &act)).as_deref(), Some("noClick"));
+    let sent = effects_in(&w.owner);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0]["click"], &sent[0]["handed"], &sent[0]["plugin"]), (&true.into(), &true.into(), &"a".into()));
+
+    let late = handed();
+    at(&w, GESTURE_MS + 1);
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &late)).as_deref(), Some("noClick"), "over 2 s old");
+    // A click that nobody handed on is not one: the plugin's own goes by the rules of its own.
+    let own = Click::new(now());
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &own)).as_deref(), Some("noClick"));
+    // It leaves no gesture behind for the plugin: a link of its own after it still asks.
+    w.effects.send_handed(OWNER, link(2), &a(), &handed()).unwrap();
+    w.effects.send(OWNER, link(3), &a()).unwrap();
+    let clicks: Vec<_> = effects_in(&w.owner).iter().map(|d| (d["click"].clone(), d["handed"].clone())).collect();
+    assert_eq!(clicks[1..], [(true.into(), true.into()), (false.into(), serde_json::Value::Null)]);
+    // A sign-in's page counts as a link does; refused for that, the click is still there.
+    w.effects.send(OWNER, link(4), &a()).unwrap();
+    let over = handed();
+    assert_eq!(w.effects.send_handed(OWNER, link(5), &a(), &over).unwrap_err().code, ErrorCode::Limited);
+    assert!(over.is_good(now(), &Use::Handed));
 }

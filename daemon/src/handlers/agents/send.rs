@@ -173,7 +173,8 @@ async fn send_text(
         Identity::LocalShell => FromPrincipal::LocalShell,
         _ => FromPrincipal::Owner,
     };
-    let from = CallFrom { principal, client: Some(connection.0), project, chain: Vec::new(), guest: None };
+    let from =
+        CallFrom { principal, client: Some(connection.0), project, chain: Vec::new(), guest: None, handed: None };
     let id = s.gate.mint(connection, placement);
     let deadline = Instant::now() + SEND_TEXT.max;
     let answer =

@@ -148,6 +148,7 @@ fn attacher(connection: u32, guest: bool) -> Attacher {
             project: None,
             chain: Vec::new(),
             guest: None,
+            handed: None,
         },
         guest,
         look: ("hearth".into(), "dark".into()),

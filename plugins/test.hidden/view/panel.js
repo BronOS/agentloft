@@ -90,6 +90,14 @@ view.onMessage((msg) => {
   if (msg?.t === 'copy-now') effect(() => view.copy('probe-copied-later'))
 })
 
+// ── The click handed on to the provider of test-echo: its page comes to the front ──
+let handed = 0
+$('front').addEventListener('click', async () => {
+  const n = ++handed
+  const r = await view.request({ t: 'service', method: 'front', hand: true }).catch((e) => ({ error: { reason: e?.code } }))
+  show('handed', `${n} ${r.ok ? r.result.how : `refused ${r.error.reason ?? r.error.code}`}`)
+})
+
 // ── Bytes ──
 async function sha256(bytes) {
   const d = await crypto.subtle.digest('SHA-256', bytes)

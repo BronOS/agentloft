@@ -59,6 +59,6 @@
         { "key": "host", "type": "host", "label": "Extra host" }
       ]
     },
-    "services": { "uses": { "test-echo": "^1.0" } }
+    "services": { "uses": { "test-echo": "^1.0" }, "collects": ["test-echo"] }
   }
 }

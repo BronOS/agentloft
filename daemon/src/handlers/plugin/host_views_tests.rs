@@ -93,8 +93,14 @@ mod views {
 }
 
 fn instance(n: u32, shown: bool) -> ViewInstanceInfo {
-    let from =
-        CallFrom { principal: FromPrincipal::Owner, client: Some(n), project: None, chain: Vec::new(), guest: None };
+    let from = CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(n),
+        project: None,
+        chain: Vec::new(),
+        guest: None,
+        handed: None,
+    };
     ViewInstanceInfo { placement: PlacementId(1), instance: InstanceId(n), view: "v".into(), from, shown }
 }
 
@@ -193,6 +199,7 @@ async fn an_open_without_a_gesture_does_not_focus() {
         project: Some(ProjectId("p1".into())),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     };
     r.hosts.inner.pend(r.key(), CallId(5), from(FromPrincipal::Owner, 3));
     r.hosts.inner.pend(r.key(), CallId(6), from(FromPrincipal::Guest { access: GuestAccess::Write }, 4));
@@ -217,6 +224,94 @@ async fn an_open_without_a_gesture_does_not_focus() {
     r.call_for("host.views.open", open("take", None), Some(5)).await.unwrap();
     let reveal = (3, Effect::Reveal { target: RevealTarget::Placement(PlacementId(9)) });
     assert_eq!(*sent.0.lock().unwrap(), vec![reveal.clone(), reveal]);
+}
+
+/// A click handed on by another plugin brings this plugin's own view to the front, by `focus: take` or by `reveal`, once and
+/// in the window of the click; a terminal it never does.
+#[tokio::test]
+async fn a_handed_click_brings_its_own_view_to_the_front_once() {
+    use agentloft_protocol::{CallId, ErrorCode, ProtocolRight};
+
+    use crate::handlers::plugin::files::tests::{rig_full, rights};
+    use crate::outbox::{Limits, Outbox};
+    use crate::plugins::click::Click;
+    use crate::plugins::ports::Hosts as _;
+    use crate::ports::Time;
+    use crate::ports::fake::{FixedClock, RecordingFanout};
+    use crate::router::ConnectionId;
+
+    let fanout = Arc::new(RecordingFanout::default());
+    let clock = Arc::new(FixedClock(Mutex::new(Time(1_000_000))));
+    let effects = Arc::new(crate::plugins::effects::Limiter::new(fanout.clone(), clock));
+    let mut may = rights();
+    may.protocol.extend([ProtocolRight::TerminalsRead, ProtocolRight::TerminalsOpen]);
+    let r = rig_full(Default::default(), may, move |hub| {
+        hub.effects = effects;
+        hub.views = Arc::new(Watched::default());
+    });
+    let who = crate::state::owner();
+    let window = Outbox::new(who.clone(), r.state.clone(), Limits::default());
+    fanout.add_connection(ConnectionId(3), who, window.clone());
+    let shown = || {
+        let all = window.queued_text().into_iter().map(|t| serde_json::from_str::<Value>(&t).unwrap());
+        all.filter(|m| m["topic"] == "client.effect").map(|m| m["data"].clone()).collect::<Vec<_>>()
+    };
+    let hand = |id: u32| {
+        let from = CallFrom {
+            principal: FromPrincipal::Plugin { plugin: PluginId("dev.example.inbox".into()) },
+            client: None,
+            project: Some(ProjectId("p1".into())),
+            chain: Vec::new(),
+            guest: None,
+            handed: Some(3),
+        };
+        let there = Arc::new(Click::new(Time(1_000_000))).hand_on(Time(1_000_000)).unwrap();
+        there.arrived();
+        r.hosts.inner.pend(r.key(), CallId(id), from);
+        r.hosts.inner.clicks.lock().unwrap().insert(CallId(id), there);
+    };
+    let open = |focus: &str, client: Option<u32>| json!({"view": "v", "host": "tab", "focus": focus, "client": client});
+    // As `host.views.reveal` does, past the router's check that the placement is the backend's own (this rig has none).
+    let reveal = |client: u32, call: u32| {
+        let cause = r.hosts.inner.pending(&r.key(), CallId(call));
+        let target = agentloft_protocol::RevealTarget::Placement(PlacementId(9));
+        let who = r.caller().identity;
+        crate::handlers::plugin::links::reveal_for(&r.state, &who, cause.as_ref(), Some(CallId(call)), client, target)
+            .map_err(|e| e.0)
+    };
+
+    hand(5);
+    r.call_for("host.views.open", open("mark", None), Some(5)).await.unwrap();
+    r.call_for("host.views.open", open("take", Some(4)), Some(5)).await.unwrap();
+    let e = reveal(4, 5).unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClient")), "another window");
+    let t = r.state.records.create_terminal(crate::ports::NewTerminal::tab(
+        &ProjectId("p1".into()),
+        agentloft_protocol::Launch::Shell,
+        None,
+        &crate::access::Identity::LocalShell,
+    ));
+    let t = t.unwrap().record().unwrap().id.0;
+    let e = r.call_for("host.terminals.reveal", json!({"terminal": t, "client": 3}), Some(5)).await.unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClient")), "never a terminal");
+    assert!(shown().is_empty());
+
+    r.call_for("host.views.open", open("take", None), Some(5)).await.unwrap();
+    let front = json!({"kind": "reveal", "target": {"placement": 9}});
+    assert_eq!(shown().len(), 1);
+    assert_eq!(
+        (&shown()[0]["effect"], &shown()[0]["click"], &shown()[0]["handed"]),
+        (&front, &json!(true), &json!(true))
+    );
+    // Used: it opens and stays where it is, with no notice that asks the person.
+    r.call_for("host.views.open", open("take", None), Some(5)).await.unwrap();
+    let e = reveal(3, 5).unwrap_err();
+    assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClick")));
+    assert_eq!(shown().len(), 1);
+
+    hand(6);
+    reveal(3, 6).unwrap();
+    assert_eq!((shown().len(), &shown()[1]["effect"]), (2, &front));
 }
 
 /// A send default is checked when it is set: the plugin holds `agents.send`; a tab must be an agent tab in the view's

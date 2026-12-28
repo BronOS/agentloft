@@ -1411,6 +1411,7 @@ mod tests {
             project: Some(ProjectId("p1".into())),
             chain: vec![],
             guest: None,
+            handed: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
@@ -1467,6 +1468,7 @@ mod tests {
             project: Some(ProjectId("p1".into())),
             chain: vec![],
             guest: None,
+            handed: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));

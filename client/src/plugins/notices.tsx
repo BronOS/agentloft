@@ -101,6 +101,8 @@ export async function runEffect(
   if (fx.kind === 'open' || fx.kind === 'copy') {
     const act: EffectAct = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
+    // After it: the browser opens the page for the person's act.
+    if (e.handed) acts.came()
     return
   }
   if (fx.kind !== 'focus' && fx.kind !== 'reveal') {
@@ -115,6 +117,9 @@ export async function runEffect(
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
   const what = reveal.name(target)
   if (what === null) return
+  // The act was another page's, and is used up: the one that comes to the front does not get it too, and the person's next
+  // press is a new act.
+  if (e.handed) acts.came()
   if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target)
 }
 

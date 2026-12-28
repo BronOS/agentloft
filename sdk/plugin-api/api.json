@@ -2449,6 +2449,12 @@
           "readonly": true,
           "type": "\"read\" | \"write\""
         },
+        "handed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        },
         "principal": {
           "kind": "property",
           "optional": false,
@@ -3077,7 +3083,7 @@
     "OAuthFailure": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\"",
+      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\" | \"noClick\" | \"elsewhere\"",
       "union": [
         "\"denied\"",
         "\"invalidGrant\"",
@@ -3088,7 +3094,9 @@
         "\"noClient\"",
         "\"notAllowed\"",
         "\"busy\"",
-        "\"notFound\""
+        "\"notFound\"",
+        "\"noClick\"",
+        "\"elsewhere\""
       ],
       "open": true
     },
@@ -4679,10 +4687,26 @@
         }
       }
     },
+    "ServiceCallOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "hand": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
     "ServiceClient": {
       "kind": "type",
       "typeParams": "<S>",
-      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: CallOptions) => Promise<Awaited<R>> : never }",
+      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: ServiceCallOptions) => Promise<Awaited<R>> : never }",
       "open": false
     },
     "ServiceImpl": {
@@ -5886,6 +5910,12 @@
           "optional": true,
           "readonly": true,
           "type": "ProjectId"
+        },
+        "to": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "PluginId"
         }
       }
     },

@@ -4,9 +4,18 @@
 import type { From, PluginId, ProjectId } from './from.ts'
 import type { CallOptions, Json, Registration } from './handles.ts'
 
+export interface ServiceCallOptions extends CallOptions {
+  /**
+   * Hands on the person's click this call answers: the provider may then start its own sign-in, or bring its own view to
+   * the front, once, within 2 s of the press. The click is used up here. Without the person's own fresh click the call is
+   * refused with the reason `noClick`, and the provider is not called.
+   */
+  readonly hand?: boolean
+}
+
 /** A contract as its users see it: each method takes its argument and call options, and answers a promise. */
 export type ServiceClient<S> = {
-  readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: CallOptions) => Promise<Awaited<R>> : never
+  readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: ServiceCallOptions) => Promise<Awaited<R>> : never
 }
 
 /** A contract as its provider writes it: each method also gets who called. */
@@ -28,6 +37,11 @@ export interface ServiceProvider {
 export interface UseOptions {
   /** An app-scoped plugin names the project; a project-scoped one is in its own. */
   readonly project?: ProjectId
+  /**
+   * This provider, instead of the project's pick: any that `collect` lists, for a service the manifest `collects`. Any
+   * other is refused with the reason `noProvider`.
+   */
+  readonly to?: PluginId
 }
 
 export interface ServiceOptions extends CallOptions {
@@ -48,7 +62,7 @@ export interface ServiceAvailability {
 export interface Services {
   /** Answers calls to a service this plugin's manifest `provides`. */
   provide<S = UntypedService>(name: string, impl: ServiceImpl<NoInfer<S>>): Registration
-  /** Calls a service this plugin's manifest `uses`, answered by the project's provider. */
+  /** Calls a service this plugin's manifest `uses`, answered by the project's provider, or one it `collects`, with `to`. */
   use<S = UntypedService>(name: string, options?: UseOptions): ServiceClient<S>
   available(name: string, options?: ServiceOptions): Promise<ServiceProvider | null>
   /** Every provider of the service that is on in the project (for a service the manifest `collects`). */

@@ -180,6 +180,7 @@ fn owner_from(client: u32, project: &ProjectId) -> CallFrom {
         project: Some(project.clone()),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     }
 }
 

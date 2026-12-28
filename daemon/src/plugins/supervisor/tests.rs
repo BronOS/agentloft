@@ -145,6 +145,7 @@ async fn every_kind_of_hold_keeps_a_host_up() {
         HoldKind::Process(ChildId(3)),
         HoldKind::Asked(HoldId(4)),
         HoldKind::Agent(agentloft_protocol::TerminalId(5)),
+        HoldKind::SignIn,
     ];
     for kind in kinds {
         let r = rig(Script::on(|_, _| Act::Reply(Ok(json!({})))));

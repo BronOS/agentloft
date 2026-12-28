@@ -76,23 +76,25 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
   `daemon/src/plugins/{click,effects,ports,supervisor}.rs`, `deno-host/src/ctx/services.ts`,
   `sdk/src/plugin/services.ts`, `plugins/test.{runtime,provider}/`, `docs/plugins/guide.md`
 
-- [ ] tests of the refusals first: a guest's, an agent's, a shell's and a timer's cause; a click over 2 s old, used before,
+- [x] tests of the refusals first: a guest's, an agent's, a shell's and a timer's cause; a click over 2 s old, used before,
       or handed on a second time; a file, the Trash, a link and the clipboard on a handed click
-- [ ] `to: <plugin>` on a service call, for a service the manifest `collects`: only a provider that is on in the project;
+- [x] `to: <plugin>` on a service call, for a service the manifest `collects`: only a provider that is on in the project;
       refused for any other, and for a service only in `uses` that is not the project's pick
-- [ ] `{ hand: true }` on a service call: takes the caller's click (it is used up) and gives the provider's call a handed
+- [x] `{ hand: true }` on a service call: takes the caller's click (it is used up) and gives the provider's call a handed
       click with the owner's client, good for 2 s from the press's last message, not from the hand-over; without a good
       click the call is refused, reason `noClick`; a call that never reached the provider gives the click back
-- [ ] the provider's `from` stays the calling plugin. The handed click is a field of its own there, never read from
+- [x] the provider's `from` stays the calling plugin. The handed click is a field of its own there, never read from
       `client`, which already means a guest's
-- [ ] a handed click counts in `oauth.authorize`, `views.open` with focus and `views.reveal`, once, and nowhere else, and acts at once, with
+- [x] a handed click counts in `oauth.authorize`, `views.open` with focus and `views.reveal`, once, and nowhere else, and acts at once, with
       no notice; a sign-in from a window on another computer stays refused, with a reason Inbox can show
-- [ ] a sign-in outlives the call: `authorize` starts inside the handler, which answers at once, and what follows is the
+- [x] a sign-in outlives the call: `authorize` starts inside the handler, which answers at once, and what follows is the
       plugin's own work
-- [ ] tests: a provider that has to start first, a sign-in that ends after the call's deadline, a second one while the
+- [x] tests: a provider that has to start first, a sign-in that ends after the call's deadline, a second one while the
       first waits, a double click
-- [ ] the ADR, the guide, the generated files
-- [ ] suites green
+- [x] the ADR, the guide, the generated files
+- [x] suites green
+- [x] ➕ the window counts a click handed on as used (`client/src/plugins/notices.tsx`): else the person's next press within
+      5 s is the same act, and is refused
 
 ### Task 2: A plugin that keeps running [model: opus]
 

@@ -20,6 +20,7 @@ import type {
   Json,
   KillSignal,
   NoticeLevel,
+  PluginId,
   ProjectId,
   Registration,
   StopReason,
@@ -104,6 +105,18 @@ export default definePlugin({
     const instances = new Map<string, ViewInstance>()
     const project: ProjectId | undefined = ctx.project?.id
 
+    /** One call of test-echo: `to` a provider by name, `hand` the person's click on, in `timeoutMs` at most. */
+    type How = { readonly to?: Json; readonly hand?: Json; readonly timeoutMs?: Json }
+    async function echoOnce(method: string, args: Json, { to, hand, timeoutMs }: How): Promise<Out> {
+      try {
+        const echo = ctx.services.use('test-echo', { project, to: to as PluginId | undefined })
+        const options = { hand: hand as boolean | undefined, timeoutMs: timeoutMs as number | undefined }
+        return { ok: true, result: await echo[method](args, options) }
+      } catch (e) {
+        return fail(e)
+      }
+    }
+
     // ── Views: everything a page says comes back to it with what the backend saw ──
     ctx.views
       .watch('panel', (list) => {
@@ -141,6 +154,12 @@ export default definePlugin({
             await instance.post(json({ t: 'blob', error: fail(e) }))
           }
           return
+        }
+        case 'service': {
+          // One call of test-echo for what the person did in the page: { method, args?, to?, hand?, timeoutMs? }. The
+          // answer goes back to that request, so each press hears its own.
+          const { method, args, ...how } = msg
+          return json(await echoOnce(String(method), args ?? {}, how))
         }
         case 'link':
           // The page's own openUrl is the gesture path; this is the backend's, for the cause's client.
@@ -399,13 +418,9 @@ export default definePlugin({
         }
       },
       async service(a) {
-        // test-echo's methods: `echo` answers its args and the caller the provider saw.
-        try {
-          const echo = ctx.services.use('test-echo', { project })
-          return { ok: true, result: await echo[a[0] ?? 'echo'](a[1] ? JSON.parse(a[1]) : {}) }
-        } catch (e) {
-          return fail(e)
-        }
+        // service [method] [json] [to=<plugin>] [hand=true]. `echo` answers its args and the caller the provider saw.
+        const args = a[1]?.startsWith('{') ? JSON.parse(a[1]) : {}
+        return await echoOnce(a[0] ?? 'echo', args, opts(a.slice(1)) as How)
       },
       async 'service-available'() {
         try {

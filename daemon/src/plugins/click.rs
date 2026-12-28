@@ -2,10 +2,14 @@
 //! the Trash, however many messages the page posts for it. It belongs to the calls that carried it to the backend
 //! ([`Hosts::click_of`](super::ports::Hosts::click_of)), so nothing is saved up: what a handler has not used is gone
 //! when it returns. The window counts the acts (`client/src/plugins/gesture.ts`).
+//!
+//! A plugin may hand its click on to another with a service call (ADR 0063): that uses it up here, and the call carries a
+//! click of its own kind, as old as the press, good for one act there of the two that [`Use::Handed`] names. It cannot be
+//! handed on again, and it is good for nothing that a click in the plugin's own page is.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use agentloft_protocol::ProjectId;
+use agentloft_protocol::{ErrorCode, ProjectId, WireError, reason};
 
 use super::effects::GESTURE_MS;
 use crate::ports::Time;
@@ -16,10 +20,18 @@ pub enum Use {
     /// Opening this file. Again for the same one (a double click's second message) is still the one file.
     File(ProjectId, String),
     Other,
+    /// Handing it on to another plugin.
+    HandOn,
+    /// What a click handed on is good for, and nothing else: the plugin's own sign-in, or its own view to the front.
+    Handed,
 }
 
 #[derive(Debug)]
-pub struct Click(Mutex<Inner>);
+pub struct Click {
+    inner: Mutex<Inner>,
+    /// Another plugin handed it on.
+    handed: bool,
+}
 
 #[derive(Debug)]
 struct Inner {
@@ -27,6 +39,14 @@ struct Inner {
     used: Option<Use>,
     /// The act before this one in the same window.
     before: Option<Arc<Click>>,
+    /// For a click handed on: the one it was made from, until the call that carries it is at the provider.
+    origin: Option<Arc<Click>>,
+}
+
+/// The refusal of what needs a click that is handed on, where there is no good one.
+pub fn no_click() -> WireError {
+    WireError::new(ErrorCode::Refused, "only right after the person's own click, and once for each click")
+        .because(reason::NO_CLICK)
 }
 
 impl Inner {
@@ -34,7 +54,7 @@ impl Inner {
     /// uses up nothing: where the browser told the window of fewer presses than there were, this act is the next click's.
     fn is_twice(&self, now: Time, what: &Use) -> bool {
         self.before.as_ref().is_some_and(|before| {
-            let before = before.0.lock().expect("click lock");
+            let before = before.lock();
             before.used.as_ref() == Some(what) && before.is_good(now, what)
         })
     }
@@ -50,30 +70,64 @@ impl Inner {
 
 impl Click {
     pub fn new(at: Time) -> Click {
-        Click(Mutex::new(Inner { at, used: None, before: None }))
+        Click::of(Inner { at, used: None, before: None, origin: None }, false)
     }
 
     /// The act after `before` in the same window.
     pub fn after(before: Arc<Click>, at: Time) -> Click {
         // Only the one before counts, so no more are kept.
-        before.0.lock().expect("click lock").before = None;
-        Click(Mutex::new(Inner { at, used: None, before: Some(before) }))
+        before.lock().before = None;
+        Click::of(Inner { at, used: None, before: Some(before), origin: None }, false)
+    }
+
+    fn of(inner: Inner, handed: bool) -> Click {
+        Click { inner: Mutex::new(inner), handed }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().expect("click lock")
+    }
+
+    /// Uses it up, and answers the click that the call to another plugin carries, as old as this one was last seen. None:
+    /// it is no good any more, or was itself handed on. Dropped before it [`arrived`](Click::arrived), that click gives this
+    /// one back.
+    pub fn hand_on(self: &Arc<Click>, now: Time) -> Option<Arc<Click>> {
+        let at = {
+            let mut inner = self.lock();
+            if self.handed || !inner.is_good(now, &Use::HandOn) {
+                return None;
+            }
+            inner.used = Some(Use::HandOn);
+            inner.at
+        };
+        let there = Inner { at, used: None, before: None, origin: Some(self.clone()) };
+        Some(Arc::new(Click::of(there, true)))
+    }
+
+    /// The call that carries it is at its backend: what it was made from stays used, whatever comes of it there.
+    pub fn arrived(&self) {
+        self.lock().origin = None;
     }
 
     /// The person is still at it: another message of the same act, or of one the window cannot tell from it.
     pub fn again(&self, at: Time) {
-        self.0.lock().expect("click lock").at = at;
+        self.lock().at = at;
+    }
+
+    /// What it is at all for: a click handed on, only what one allows; any other, never that.
+    fn is_for(&self, what: &Use) -> bool {
+        self.handed == matches!(what, Use::Handed)
     }
 
     /// Whether it may still be used for this.
     pub fn is_good(&self, now: Time, what: &Use) -> bool {
-        self.0.lock().expect("click lock").is_good(now, what)
+        self.is_for(what) && self.lock().is_good(now, what)
     }
 
-    /// Uses it up. False: it is over [`GESTURE_MS`] old, or was used for something else.
+    /// Uses it up. False: it is over [`GESTURE_MS`] old, was used for something else, or is not for this at all.
     pub fn take(&self, now: Time, what: Use) -> bool {
-        let mut inner = self.0.lock().expect("click lock");
-        let good = inner.is_good(now, &what);
+        let mut inner = self.lock();
+        let good = self.is_for(&what) && inner.is_good(now, &what);
         if good && !inner.is_twice(now, &what) {
             inner.used = Some(what);
         }
@@ -82,7 +136,16 @@ impl Click {
 
     /// Nothing came of what it was taken for.
     pub fn give_back(&self) {
-        self.0.lock().expect("click lock").used = None;
+        self.lock().used = None;
+    }
+}
+
+impl Drop for Click {
+    fn drop(&mut self) {
+        let origin = self.inner.get_mut().ok().and_then(|inner| inner.origin.take());
+        if let Some(origin) = origin {
+            origin.give_back();
+        }
     }
 }
 
@@ -139,5 +202,32 @@ mod tests {
         assert!(click.take(Time(5_000), Use::Other));
         click.again(Time(6_000));
         assert!(!click.take(Time(6_000), Use::Other), "used is used");
+    }
+
+    #[test]
+    fn it_is_handed_on_once_and_no_further() {
+        let click = Arc::new(Click::new(Time(0)));
+        assert!(!click.take(Time(0), Use::Handed), "nobody handed this one on");
+        click.again(Time(100));
+        let there = click.hand_on(Time(500)).unwrap();
+        assert!(click.hand_on(Time(500)).is_none() && !click.is_good(Time(500), &file("a")), "used up");
+        assert!(there.hand_on(Time(500)).is_none() && !there.take(Time(500), Use::HandOn), "not a second time");
+        assert!(!there.take(Time(500), file("a")) && !there.take(Time(500), Use::Other), "for nothing else");
+        // As old as the press was last seen, not as the hand-over.
+        assert!(there.is_good(Time(100 + GESTURE_MS), &Use::Handed));
+        assert!(!there.is_good(Time(101 + GESTURE_MS), &Use::Handed));
+        assert!(there.take(Time(600), Use::Handed) && !there.take(Time(600), Use::Handed), "one act");
+        there.arrived();
+        drop(there);
+        assert!(!click.is_good(Time(600), &Use::Other), "it arrived: used is used");
+    }
+
+    #[test]
+    fn a_click_that_did_not_arrive_is_given_back() {
+        let click = Arc::new(Click::new(Time(0)));
+        drop(click.hand_on(Time(0)).unwrap());
+        assert!(click.is_good(Time(GESTURE_MS), &file("a")) && !click.is_good(Time(GESTURE_MS + 1), &file("a")));
+        assert!(click.hand_on(Time(GESTURE_MS + 1)).is_none(), "too late to hand on");
+        assert!(click.take(Time(1), file("a")) && click.hand_on(Time(1)).is_none(), "a file had it");
     }
 }

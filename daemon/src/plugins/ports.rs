@@ -162,6 +162,8 @@ pub enum HoldKind {
     Asked(HoldId),
     /// An adapter's agent running in a terminal.
     Agent(agentloft_protocol::TerminalId),
+    /// A sign-in that waits for the person: the call that began it is answered long before.
+    SignIn,
 }
 
 /// A hold, released when dropped.
@@ -440,6 +442,17 @@ pub trait Effects: Send + Sync {
     ) -> Result<(), WireError> {
         let _ = act;
         self.send(connection, effect, by)
+    }
+    /// The one act of a click that another plugin handed on (`act`, which it uses up): the plugin's sign-in page, or its own
+    /// view to the front, at once. Refused (`noClick`) for anything else, and where the click is no good any more.
+    fn send_handed(
+        &self,
+        _connection: ConnectionId,
+        _effect: Effect,
+        _by: &PluginId,
+        _act: &Click,
+    ) -> Result<(), WireError> {
+        Err(not_built())
     }
 }
 

@@ -8,10 +8,14 @@ use serde_json::{Value, json};
 
 use crate::access::Identity;
 use crate::outbox::{Limits, Outbox};
+use crate::plugins::click::{Click, Use};
+use crate::plugins::effects::GESTURE_MS;
 use crate::plugins::host_fake::{Act, DirectWire, FakeLaunch, ManyRecords, Script};
 use crate::plugins::ports::{HostKey, Hosts, PluginRecords as _};
 use crate::plugins::record::{PluginRecord, test_record};
 use crate::plugins::supervisor::{Supervisor, Timings};
+use crate::ports::Time;
+use crate::ports::fake::FixedClock;
 use crate::router::{Answer, Ask, Caller, ConnectionId, Router};
 use crate::state::{Fake, State};
 
@@ -19,6 +23,8 @@ const CAL: &str = "dev.example.cal";
 const CAL2: &str = "dev.example.cal2";
 const INBOX: &str = "dev.example.inbox";
 const PLAIN: &str = "dev.example.plain";
+/// When the tests' clock starts.
+const NOW: i64 = 1_000_000;
 
 /// What the backends saw: each service call (who got it, its `From`) and each event (who got it).
 #[derive(Default)]
@@ -36,6 +42,8 @@ struct Rig {
     sup: Arc<Supervisor>,
     registry: Arc<ManyRecords>,
     seen: Arc<Mutex<Seen>>,
+    launch: Arc<FakeLaunch>,
+    clock: Arc<FixedClock>,
 }
 
 fn record(id: &str, scope: PluginScope, services: Value) -> PluginRecord {
@@ -88,23 +96,25 @@ fn rig() -> Rig {
     let wire = Arc::new(DirectWire::default());
     let sup = Supervisor::new(
         registry.clone(),
-        launch,
+        launch.clone(),
         wire.clone(),
         Arc::new(crate::ports::SystemClock),
         Timings::from_knobs(&Default::default()),
     );
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
-    let (r2, s3) = (registry.clone(), sup.clone());
+    let clock = Arc::new(FixedClock(Mutex::new(Time(NOW))));
+    let (r2, s3, c2) = (registry.clone(), sup.clone(), clock.clone());
     let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = r2;
         ports.plugins.hosts = s3;
+        ports.plugins.clock = c2;
     });
     for r in records {
         fake.mem.set_plugin(Arc::new(r));
     }
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, sup, registry, seen }
+    Rig { fake, router, sup, registry, seen, launch, clock }
 }
 
 fn inbox() -> Identity {
@@ -323,6 +333,7 @@ async fn a_guest_cause_holds_down_a_service_chain() {
         project: Some(ProjectId("p1".into())),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     };
     let (sup, k) = (r.sup.clone(), key(INBOX, Some("p1")));
     let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
@@ -391,6 +402,7 @@ async fn a_guest_cause_stays_in_its_project() {
         project: Some(ProjectId("p1".into())),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     };
     let (sup, k) = (r.sup.clone(), key(APP, None));
     let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
@@ -416,4 +428,261 @@ async fn a_guest_cause_stays_in_its_project() {
     let in_p1 = json!({"name": "calendar", "method": "today", "args": {}, "project": "p1"});
     r.start(app.clone(), "host.services.call", in_p1, Some(cause)).await.unwrap().unwrap();
     r.start(app, "host.services.call", in_p2, None).await.unwrap().unwrap();
+}
+
+// ---- one provider by name ---------------------------------------------------------------------------------------
+
+impl Rig {
+    fn add(&self, record: PluginRecord) {
+        self.registry.add(record.clone());
+        self.fake.mem.set_plugin(Arc::new(record));
+    }
+
+    /// Who was called, in order.
+    fn called(&self) -> Vec<String> {
+        self.seen.lock().unwrap().calls.iter().map(|(k, _)| k.plugin.0.clone()).collect()
+    }
+}
+
+/// `to` names the provider: for a service a plugin collects, any that is on in the project; for one it only uses, the
+/// project's pick, which is the one it would get anyway.
+#[tokio::test(start_paused = true)]
+async fn a_call_names_its_provider() {
+    const ONLY_COLLECTS: &str = "dev.example.reader";
+    const ONLY_USES: &str = "dev.example.user";
+    let r = rig();
+    r.add(record(ONLY_COLLECTS, PluginScope::Project, json!({"collects": ["calendar"]})));
+    r.add(record(ONLY_USES, PluginScope::Project, json!({"uses": {"calendar": "^1.0"}})));
+    let mut off = record("dev.example.off", PluginScope::App, json!({"provides": {"calendar": "1.0"}}));
+    off.on = [ProjectId("p2".into())].into();
+    r.add(off);
+    let call = |who: &str, to: Option<&str>| {
+        let mut params = json!({"name": "calendar", "method": "today", "args": {}});
+        if let Some(to) = to {
+            params["to"] = json!(to);
+        }
+        r.start(crate::state::plugin(who, Some("p1")), "host.services.call", params, None)
+    };
+    for (who, to, why) in [
+        (ONLY_COLLECTS, "dev.example.off", "not on in this project"),
+        (ONLY_COLLECTS, PLAIN, "provides nothing"),
+        (ONLY_COLLECTS, "dev.example.nobody", "not installed"),
+        (ONLY_USES, CAL2, "on, but not the project's pick"),
+        (ONLY_USES, PLAIN, "provides nothing"),
+    ] {
+        let err = call(who, Some(to)).await.unwrap().expect_err(why);
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("noProvider")), "{why}");
+    }
+    // Collecting alone names the provider in each call; a plugin with neither calls none.
+    let err = call(ONLY_COLLECTS, None).await.unwrap().unwrap_err();
+    assert_eq!(err.reason.as_deref(), Some("undeclared"));
+    let err = call(CAL2, Some(CAL)).await.unwrap().unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert!(r.called().is_empty(), "no provider was asked: {:?}", r.called());
+
+    for (who, to) in [(ONLY_COLLECTS, CAL2), (ONLY_COLLECTS, CAL), (ONLY_USES, CAL), (INBOX, CAL2)] {
+        call(who, Some(to)).await.unwrap().unwrap();
+        assert_eq!(r.called().pop().as_deref(), Some(to), "{who}");
+    }
+}
+
+// ---- a click handed on ------------------------------------------------------------------------------------------
+
+fn from(principal: FromPrincipal, client: Option<u32>) -> CallFrom {
+    CallFrom { principal, client, project: Some(ProjectId("p1".into())), chain: Vec::new(), guest: None, handed: None }
+}
+
+fn owner() -> Option<CallFrom> {
+    Some(from(FromPrincipal::Owner, Some(3)))
+}
+
+fn click_at(ms: i64) -> Option<Arc<Click>> {
+    Some(Arc::new(Click::new(Time(NOW + ms))))
+}
+
+/// A call to `method` of the calendar, with the click handed on.
+fn handing(method: &str) -> Value {
+    json!({"name": "calendar", "method": method, "args": {}, "hand": true})
+}
+
+impl Rig {
+    /// A call `cause` made, carrying `act`, waits at `k`'s backend: its id there.
+    async fn waiting(&self, k: &HostKey, cause: Option<CallFrom>, act: Option<Arc<Click>>) -> u32 {
+        let before = self.pending_at(k);
+        let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
+        let call = self.sup.call_with(k.clone(), what, cause, act, Instant::now() + Duration::from_secs(600));
+        tokio::spawn(call);
+        until(|| self.pending_at(k).len() > before.len()).await;
+        *self.pending_at(k).iter().find(|n| !before.contains(n)).unwrap()
+    }
+
+    /// The calls waiting at a backend.
+    fn pending_at(&self, k: &HostKey) -> Vec<u32> {
+        (1..400).filter(|n| self.sup.pending(k, agentloft_protocol::CallId(*n)).is_some()).collect()
+    }
+
+    async fn for_call(&self, k: &HostKey, cause: u32, params: Value) -> Result<Value, WireError> {
+        let who = crate::state::plugin(&k.plugin.0, k.project.as_ref().map(|p| p.0.as_str()));
+        self.start(who, "host.services.call", params, Some(cause)).await.unwrap()
+    }
+}
+
+/// Only the owner's own click, from the very window, at most 2 s old and not used, is handed on: nothing else reaches the
+/// provider with `hand`.
+#[tokio::test(start_paused = true)]
+async fn only_the_owners_own_fresh_click_is_handed_on() {
+    let r = rig();
+    let me = key(INBOX, Some("p1"));
+    let refused = |answer: Result<Value, WireError>, why: &str| {
+        let err = answer.expect_err(why);
+        assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("noClick")), "{why}");
+    };
+    let own = r.call(inbox(), "host.services.call", handing("today")).await;
+    refused(own, "the plugin's own work");
+
+    let used = click_at(0).unwrap();
+    assert!(used.take(Time(NOW), Use::File(ProjectId("p1".into()), "a.md".into())));
+    let asked = click_at(0).unwrap();
+    assert!(asked.take(Time(NOW), Use::Other));
+    let guest = FromPrincipal::Guest { access: agentloft_protocol::GuestAccess::Write };
+    let agent = FromPrincipal::Agent { terminal: agentloft_protocol::TerminalId(1) };
+    let plugin = FromPrincipal::Plugin { plugin: PluginId(PLAIN.into()) };
+    let for_guest =
+        CallFrom { guest: Some(agentloft_protocol::GuestAccess::Write), ..from(FromPrincipal::Owner, Some(3)) };
+    for (cause, act, why) in [
+        (None, None, "a timer"),
+        (None, click_at(0), "a timer, whatever it carries"),
+        (Some(from(guest, Some(3))), click_at(0), "a guest"),
+        (Some(for_guest), click_at(0), "a guest's further up"),
+        (Some(from(agent, None)), click_at(0), "an agent"),
+        (Some(from(FromPrincipal::LocalShell, None)), click_at(0), "a shell"),
+        (Some(from(plugin, Some(3))), click_at(0), "another plugin"),
+        (Some(from(FromPrincipal::Owner, None)), click_at(0), "the owner in no window"),
+        (owner(), None, "the owner, with no click: a page loading, a command"),
+        (owner(), click_at(-GESTURE_MS - 1), "over 2 s old"),
+        (owner(), Some(used), "used for a file"),
+        (owner(), Some(asked), "used for a question"),
+    ] {
+        let cause = r.waiting(&me, cause, act).await;
+        refused(r.for_call(&me, cause, handing("today")).await, why);
+    }
+    assert!(r.called().is_empty(), "no provider heard of any: {:?}", r.called());
+}
+
+/// One click, one provider: handing it on uses it up, also for the page's own files. The provider's caller stays the
+/// plugin, and the window of the click is a field of its own.
+#[tokio::test(start_paused = true)]
+async fn a_click_is_handed_on_once() {
+    let r = rig();
+    let (me, cal) = (key(INBOX, Some("p1")), key(CAL, None));
+    let click = click_at(0).unwrap();
+    let cause = r.waiting(&me, owner(), Some(click.clone())).await;
+    let first = {
+        let who = inbox();
+        r.start(who, "host.services.call", handing("slow"), Some(cause))
+    };
+    until(|| r.called().len() == 1).await;
+    let got = r.seen.lock().unwrap().calls[0].1.clone().unwrap();
+    assert_eq!(got.principal, FromPrincipal::Plugin { plugin: PluginId(INBOX.into()) });
+    assert_eq!((got.client, got.handed, got.guest), (None, Some(3), None));
+    // What the provider was given is good there, for what a handed click allows and nothing else.
+    let there = r.sup.click_of(&cal, agentloft_protocol::CallId(r.pending_at(&cal)[0])).expect("the handed click");
+    for other in [Use::Other, Use::File(ProjectId("p1".into()), "a.md".into())] {
+        assert!(!there.is_good(Time(NOW), &other), "{other:?}");
+    }
+    assert!(there.is_good(Time(NOW), &Use::Handed));
+
+    let mut again = handing("today");
+    again["to"] = json!(CAL2);
+    for (params, why) in [(handing("today"), "the same provider"), (again, "another provider")] {
+        let err = r.for_call(&me, cause, params).await.expect_err(why);
+        assert_eq!(err.reason.as_deref(), Some("noClick"), "{why}");
+    }
+    assert!(
+        !click.is_good(Time(NOW), &Use::Other)
+            && !click.is_good(Time(NOW), &Use::File(ProjectId("p1".into()), "a".into()))
+    );
+    assert_eq!(r.called().len(), 1);
+    // The provider's answer changes nothing: it reached it, so it is used.
+    assert_eq!(first.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
+    assert_eq!(r.for_call(&me, cause, handing("today")).await.unwrap_err().reason.as_deref(), Some("noClick"));
+    // Without `hand` the same call goes on, and carries nothing.
+    r.for_call(&me, cause, json!({"name": "calendar", "method": "today", "args": {}})).await.unwrap();
+    assert_eq!(r.seen.lock().unwrap().calls.last().unwrap().1.as_ref().unwrap().handed, None);
+}
+
+/// The provider cannot hand it on again, and what it calls or emits for it carries none of it.
+#[tokio::test(start_paused = true)]
+async fn a_handed_click_goes_no_further() {
+    const MIDDLE: &str = "dev.example.middle";
+    let r = rig();
+    r.add(record(MIDDLE, PluginScope::App, json!({"provides": {"mail": "1.0"}, "uses": {"calendar": "^1.0"}})));
+    r.add(record("dev.example.asker", PluginScope::Project, json!({"uses": {"mail": "^1.0"}})));
+    r.registry.pick("p1", "mail", MIDDLE);
+    let (asker, middle) = (key("dev.example.asker", Some("p1")), key(MIDDLE, None));
+    let cause = r.waiting(&asker, owner(), click_at(0)).await;
+    let params = json!({"name": "mail", "method": "slow", "args": {}, "hand": true});
+    let who = crate::state::plugin("dev.example.asker", Some("p1"));
+    let waits = r.start(who, "host.services.call", params, Some(cause));
+    until(|| r.called().len() == 1).await;
+    let there = r.pending_at(&middle)[0];
+    assert_eq!(r.sup.pending(&middle, agentloft_protocol::CallId(there)).unwrap().handed, Some(3));
+
+    let mut on = handing("today");
+    on["project"] = json!("p1");
+    let err = r.for_call(&middle, there, on.clone()).await.unwrap_err();
+    assert_eq!((err.code, err.reason.as_deref()), (ErrorCode::Refused, Some("noClick")));
+    on["hand"] = json!(false);
+    r.for_call(&middle, there, on).await.unwrap();
+    let last = r.seen.lock().unwrap().calls.last().unwrap().1.clone().unwrap();
+    assert_eq!((last.client, last.handed), (None, None));
+    waits.abort();
+}
+
+/// A call that never reached the provider gives the click back: refused before it, a provider that does not start, or a
+/// caller that gave up meanwhile. The click is no younger for it.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_never_arrives_gives_the_click_back() {
+    let r = rig();
+    let me = key(INBOX, Some("p1"));
+    let click = click_at(0).unwrap();
+    let cause = r.waiting(&me, owner(), Some(click.clone())).await;
+    let mut nobody = handing("today");
+    nobody["to"] = json!(PLAIN);
+    assert_eq!(r.for_call(&me, cause, nobody).await.unwrap_err().reason.as_deref(), Some("noProvider"));
+    assert!(click.is_good(Time(NOW), &Use::Other), "it was not taken");
+
+    r.launch.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.for_call(&me, cause, handing("today")).await.unwrap_err();
+    assert!(click.is_good(Time(NOW), &Use::Other), "the provider did not start");
+    r.launch.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // Dropped while the provider starts (the caller's own deadline, its cancel).
+    r.launch.script.lock().unwrap().ready = false;
+    let gave_up = r.start(inbox(), "host.services.call", handing("today"), Some(cause));
+    until(|| r.launch.starts.lock().unwrap().iter().filter(|k| k.plugin.0 == CAL).count() == 1).await;
+    assert!(!click.is_good(Time(NOW), &Use::Other), "on its way");
+    gave_up.abort();
+    let _ = gave_up.await;
+    assert!(click.is_good(Time(NOW), &Use::Other), "nobody waits for it any more");
+    assert!(!click.is_good(Time(NOW + GESTURE_MS + 1), &Use::Other), "and it is as old as it was");
+    assert!(r.called().is_empty());
+}
+
+/// The 2 s count from the press's last message, not from the hand-over: a provider that starts slowly gets a click that is
+/// older by that.
+#[tokio::test(start_paused = true)]
+async fn a_handed_click_is_as_old_as_the_press() {
+    let r = rig();
+    let (me, cal) = (key(INBOX, Some("p1")), key(CAL, None));
+    let click = click_at(0).unwrap();
+    click.again(Time(NOW + 500));
+    *r.clock.0.lock().unwrap() = Time(NOW + 1_500);
+    let cause = r.waiting(&me, owner(), Some(click)).await;
+    let waits = r.start(inbox(), "host.services.call", handing("slow"), Some(cause));
+    until(|| r.called().len() == 1).await;
+    let there = r.sup.click_of(&cal, agentloft_protocol::CallId(r.pending_at(&cal)[0])).unwrap();
+    assert!(there.is_good(Time(NOW + 500 + GESTURE_MS), &Use::Handed));
+    assert!(!there.is_good(Time(NOW + 500 + GESTURE_MS + 1), &Use::Handed));
+    waits.abort();
 }

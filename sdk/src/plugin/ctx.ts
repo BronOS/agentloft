@@ -276,6 +276,10 @@ export type OAuthFailure =
   | 'notAllowed'
   | 'busy'
   | 'notFound'
+  /** The click handed on is over 2 s old, or was used already. */
+  | 'noClick'
+  /** The window is on another computer: the sign-in ends on the one agentloft runs on. */
+  | 'elsewhere'
 
 /**
  * Sign-in runs in the daemon (PKCE, a one-shot loopback listener) and opens the provider's page in the person's

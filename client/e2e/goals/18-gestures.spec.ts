@@ -129,3 +129,17 @@ test('without a click the frame asks before copying', async ({ context, page: fi
   await expect(page.getByText(/Test runtime wants to copy/)).toBeHidden()
   if (chromium(page)) expect(await clipboard(context, page)).toBe('probe-copied-later')
 })
+
+test('a click handed on brings the provider’s page to the front, and the next click right after it does too', async ({ page }) => {
+  const v = await untilReady(page, zone)
+  const front = v.page.getByRole('button', { name: 'Provider to the front' })
+  await front.click()
+  await expect(shown(v.page, 'Handed on')).toHaveText('1 opened')
+  const tab = page.getByRole('tab', { name: /Provider page/ })
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText(/wants to show/)).toHaveCount(0)
+  // Well within the seconds in which the browser still calls the first one active: a click of its own.
+  await front.click()
+  await expect(shown(v.page, 'Handed on')).toHaveText('2 revealed')
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+})

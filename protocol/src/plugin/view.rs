@@ -504,6 +504,11 @@ pub struct ClientEffectData {
     pub effect: Effect,
     /// The daemon's verdict: a gesture came within 2 s, so the client acts at once; else it shows the one-click notice.
     pub click: bool,
+    /// The click was made in another plugin's page, which handed it on: this effect is what it was for, so the window counts
+    /// it as used, and nothing is left of it for the page that comes to the front.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub handed: bool,
 }
 
 event!(

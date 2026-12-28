@@ -32,7 +32,14 @@ fn rig_reading(read: bool) -> (Rig, Arc<Sent>) {
 }
 
 fn from(principal: FromPrincipal, client: u32) -> CallFrom {
-    CallFrom { principal, client: Some(client), project: Some(ProjectId("p1".into())), chain: Vec::new(), guest: None }
+    CallFrom {
+        principal,
+        client: Some(client),
+        project: Some(ProjectId("p1".into())),
+        chain: Vec::new(),
+        guest: None,
+        handed: None,
+    }
 }
 
 /// A terminal in p1, opened by the person.

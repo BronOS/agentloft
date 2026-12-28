@@ -191,6 +191,7 @@ pub(crate) struct Rig {
     pub plugin: &'static str,
     pub streams: Arc<MemStreams>,
     pub hosts: Arc<RunningHosts>,
+    pub fanout: Arc<crate::ports::fake::RecordingFanout>,
 }
 
 pub(crate) fn rights() -> Rights {
@@ -270,7 +271,7 @@ pub(crate) fn rig_in(
     fake.mem.set_plugin(Arc::new(record));
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { state: fake.state, router, dir, folders, streams, hosts, plugin }
+    Rig { state: fake.state, router, dir, folders, streams, hosts, plugin, fanout: fake.fanout }
 }
 
 pub(crate) fn rig() -> Rig {
@@ -380,6 +381,7 @@ async fn a_guest_cause_cannot_write_or_sign_in() {
         project: None,
         chain: vec![],
         guest: None,
+        handed: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), guest);
     let read = r.call_for("host.files.read", json!({"root": project(), "path": "a.md"}), Some(41)).await;
@@ -449,6 +451,7 @@ fn window(also: &[ProtocolRight]) -> Window {
         project: Some(ProjectId("p1".into())),
         chain: vec![],
         guest: None,
+        handed: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), owner);
     Window { r, bin, outbox, clock }
@@ -676,6 +679,47 @@ async fn a_click_opens_one_file() {
     w.r.call_for("host.files.showTypes", json!({"client": 1}), CAUSE).await.unwrap();
     let last = w.heard("client.effect").last().cloned().unwrap();
     assert_eq!((&last["effect"], &last["click"]), (&json!({"kind": "showFileTypes"}), &json!(true)));
+}
+
+/// A call from another plugin that carries the person's click, which that plugin handed on.
+fn handed_from(client: u32) -> CallFrom {
+    CallFrom {
+        principal: FromPrincipal::Plugin { plugin: PluginId("dev.example.inbox".into()) },
+        client: None,
+        project: Some(ProjectId("p1".into())),
+        chain: vec![PluginId("dev.example.inbox".into())],
+        guest: None,
+        handed: Some(client),
+    }
+}
+
+/// A click handed on is for the plugin's own sign-in and its own view, never for what the person's click in its own page
+/// does: no file, no download, no Trash, no link. Nothing is asked of the person either, and none of it uses the click up.
+#[tokio::test]
+async fn a_handed_click_opens_no_file_no_link_and_no_question() {
+    let w = window(&[ProtocolRight::TransfersOffer, ProtocolRight::LinksOpen]);
+    std::fs::write(w.r.path("project/a.md"), "x").unwrap();
+    let click = Arc::new(crate::plugins::click::Click::new(*w.clock.0.lock().unwrap()));
+    let there = click.hand_on(*w.clock.0.lock().unwrap()).expect("a fresh click");
+    there.arrived();
+    w.r.hosts.inner.pend(w.r.key(), CallId(41), handed_from(1));
+    w.r.hosts.inner.clicks.lock().unwrap().insert(CallId(41), there.clone());
+    let file = json!({"path": "a.md", "client": 1});
+    for (method, params) in [
+        ("host.files.open", file.clone()),
+        ("host.files.openWith", file.clone()),
+        ("host.files.reveal", file.clone()),
+        ("host.files.showTypes", json!({"client": 1})),
+        ("host.transfers.offer", file.clone()),
+        ("host.files.trash", json!({"root": project(), "path": "a.md", "client": 1})),
+        ("host.links.open", json!({"url": "https://example.com/", "client": 1})),
+    ] {
+        let refused = code(w.r.call_for(method, params, CAUSE).await);
+        assert_eq!(refused, (ErrorCode::Refused, Some("noClient".into())), "{method}");
+    }
+    assert_eq!((w.heard("client.effect").len(), w.heard("trash.ask").len()), (0, 0), "nothing reached the window");
+    assert!(w.r.path("project/a.md").exists());
+    assert!(there.is_good(*w.clock.0.lock().unwrap(), &Use::Handed), "and the click is still there for what it is for");
 }
 
 /// The window downloads, not the plugin: one click, one file, in the project alone; without a click the person is asked.
@@ -1152,6 +1196,19 @@ impl crate::plugins::ports::Effects for Browser {
         });
         Ok(())
     }
+    fn send_handed(
+        &self,
+        connection: ConnectionId,
+        effect: agentloft_protocol::Effect,
+        by: &PluginId,
+        act: &crate::plugins::click::Click,
+    ) -> Result<(), WireError> {
+        use crate::ports::Clock as _;
+        if !act.take(crate::ports::SystemClock.now(), Use::Handed) {
+            return Err(crate::plugins::click::no_click());
+        }
+        self.send(connection, effect, by)
+    }
 }
 
 /// A rig whose plugin may sign in at a local provider (a token server on loopback the knob allows), with this secret
@@ -1205,8 +1262,14 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     let alone = r.call("host.oauth.authorize", json!({"provider": provider})).await;
     assert_eq!(code(alone), (ErrorCode::Unavailable, Some("noClient".into())), "no owner's act behind it");
 
-    let owner =
-        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
+    let owner = CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(12),
+        project: None,
+        chain: vec![],
+        guest: None,
+        handed: None,
+    };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
@@ -1227,6 +1290,52 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
     assert_eq!(code(gone), (ErrorCode::Refused, Some("notFound".into())));
 }
 
+/// The person's click in another plugin's page, handed on, starts this plugin's sign-in in the window of that click: once,
+/// within its 2 s, and only there.
+#[tokio::test]
+async fn a_handed_click_signs_in_once() {
+    let (r, provider, browser, _turn) = signing_rig(Arc::new(MemSecrets::default())).await;
+    let now = r.state.plugins.clock.now();
+    let hand = |id: u32, at: crate::ports::Time| {
+        let there = Arc::new(crate::plugins::click::Click::new(at)).hand_on(at).unwrap();
+        there.arrived();
+        r.hosts.inner.pend(r.key(), CallId(id), handed_from(12));
+        r.hosts.inner.clicks.lock().unwrap().insert(CallId(id), there);
+    };
+    let ask = |id: u32, client: Option<u32>| {
+        let mut params = json!({"provider": provider});
+        if let Some(c) = client {
+            params["client"] = json!(c);
+        }
+        r.call_for("host.oauth.authorize", params, Some(id))
+    };
+    // No click behind it, though the call says whose it was; another window than the click's; a click that ran out.
+    r.hosts.inner.pend(r.key(), CallId(5), handed_from(12));
+    assert_eq!(code(ask(5, None).await), (ErrorCode::Unavailable, Some("noClient".into())));
+    hand(6, now);
+    assert_eq!(code(ask(6, Some(13)).await), (ErrorCode::Unavailable, Some("noClient".into())));
+    hand(7, crate::ports::Time(now.0 - crate::plugins::effects::GESTURE_MS - 1_000));
+    assert_eq!(code(ask(7, None).await), (ErrorCode::Refused, Some("noClick".into())));
+    // From a window on another computer: said so, and the click is still there.
+    let who = crate::state::owner();
+    let away = Outbox::new(who.clone(), r.state.clone(), Limits::default()).from_elsewhere();
+    r.fanout.add_connection(ConnectionId(14), who, away);
+    let far = CallFrom { handed: Some(14), ..handed_from(12) };
+    hand(9, r.state.plugins.clock.now());
+    r.hosts.inner.pend(r.key(), CallId(9), far);
+    assert_eq!(code(ask(9, None).await), (ErrorCode::Failed, Some("elsewhere".into())));
+    let click = r.hosts.inner.clicks.lock().unwrap()[&CallId(9)].clone();
+    assert!(click.is_good(r.state.plugins.clock.now(), &Use::Handed));
+    assert!(browser.0.lock().unwrap().is_empty(), "no page opened");
+
+    hand(8, r.state.plugins.clock.now());
+    let token = ask(8, None).await.unwrap();
+    assert_eq!(token["accessToken"], "ACCESS-TOKEN-1");
+    assert_eq!(browser.0.lock().unwrap()[0].0, ConnectionId(12), "in the window of the click");
+    assert_eq!(code(ask(8, None).await), (ErrorCode::Refused, Some("noClick".into())), "one click, one sign-in");
+    assert_eq!(browser.0.lock().unwrap().len(), 1);
+}
+
 /// A provider host the plugin's `net` grant holds only through a saved `$setting:` host is in reach once an owner
 /// saved it, and not before.
 #[tokio::test]
@@ -1239,8 +1348,14 @@ async fn a_saved_host_is_in_the_sign_in_reach() {
     manifest.capabilities.net = vec!["$setting:server".into()];
     record.manifest = Arc::new(manifest);
     r.folders.records.lock().unwrap().insert("a".into(), Arc::new(record));
-    let owner =
-        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
+    let owner = CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(12),
+        project: None,
+        chain: vec![],
+        guest: None,
+        handed: None,
+    };
 
     r.hosts.inner.pend(r.key(), CallId(5), owner.clone());
     let before = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await;
@@ -1259,8 +1374,14 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     let data = tempfile::tempdir().unwrap();
     let store = crate::plugins::secret_store::shared(data.path());
     let (r, provider, _browser, _turn) = signing_rig(store.clone()).await;
-    let owner =
-        CallFrom { principal: FromPrincipal::Owner, client: Some(12), project: None, chain: vec![], guest: None };
+    let owner = CallFrom {
+        principal: FromPrincipal::Owner,
+        client: Some(12),
+        project: None,
+        chain: vec![],
+        guest: None,
+        handed: None,
+    };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
     let fresh = r.call("host.oauth.refresh", json!({"grant": token["grant"]})).await.unwrap();

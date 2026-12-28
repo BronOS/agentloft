@@ -2320,7 +2320,12 @@ chain?: Array<PluginId>,
  * Set on a call a guest's act started further up a service chain (the principal is then the consumer plugin):
  * the backend is narrowed for it as for that guest.
  */
-guest?: GuestAccess, };
+guest?: GuestAccess, 
+/**
+ * Set on a service call that carries the owner's click, handed on by the calling plugin (still the principal): the
+ * window of that click. It allows one act there: the plugin's own sign-in, or its own view to the front.
+ */
+handed?: number, };
 
 export type PluginErrorCode = "refused" | "badParams" | "limited" | "failed" | "timeout" | "cancelled" | "unavailable";
 
@@ -2408,7 +2413,7 @@ stderr?: string, code?: number, };
 
 export type SendTextReply = { text: string, };
 
-export type OAuthReason = "denied" | "invalidGrant" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "notAllowed" | "busy" | "notFound";
+export type OAuthReason = "denied" | "invalidGrant" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "noClick" | "elsewhere" | "notAllowed" | "busy" | "notFound";
 
 export type OverlayData = { type: string, data: JsonValue, };
 
@@ -2602,7 +2607,12 @@ export type ClientEffectData = { placement?: PlacementId, plugin: PluginId, effe
 /**
  * The daemon's verdict: a gesture came within 2 s, so the client acts at once; else it shows the one-click notice.
  */
-click: boolean, };
+click: boolean, 
+/**
+ * The click was made in another plugin's page, which handed it on: this effect is what it was for, so the window counts
+ * it as used, and nothing is left of it for the page that comes to the front.
+ */
+handed?: boolean, };
 
 export type NoticeLevel = "info" | "warn" | "error";
 
@@ -3136,7 +3146,17 @@ shown: boolean, };
 
 export type HostProjectsListResult = { projects: Array<ProjectSummary>, };
 
-export type HostServicesCallParams = { name: string, method: string, args: JsonValue, project?: ProjectId, };
+export type HostServicesCallParams = { name: string, method: string, args: JsonValue, project?: ProjectId, 
+/**
+ * Only this provider: for a service the manifest `collects`, any that is on in the project; for one it only `uses`,
+ * the project's pick.
+ */
+to?: PluginId, 
+/**
+ * Hands on the owner's click behind this call: it is used up here, and good for one act there (`From.handed`).
+ * Without a good click the call is refused, reason `noClick`.
+ */
+hand?: boolean, };
 
 export type HostServicesCallResult = { result: JsonValue, };
 

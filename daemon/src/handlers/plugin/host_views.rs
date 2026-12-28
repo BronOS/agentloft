@@ -33,13 +33,20 @@ pub fn register(r: &mut Router<State>) {
         let (focus, asked) = (p.focus, p.client);
         let opened = s.plugins.views.open(&key, p).map_err(HandlerError)?;
         // Focus only in answer to the owner's act behind the call, in that act's client (the effects' gesture rule
-        // asks first when it is older than 2 s); else it only opens.
-        if focus == Some(Focus::Take)
-            && let Some(CallFrom { principal: FromPrincipal::Owner, client: Some(client), .. }) = caller.cause()
-            && asked.is_none_or(|a| a == client)
-        {
+        // asks first when it is older than 2 s), or to a click that another plugin handed on, while it is good; else it
+        // only opens.
+        if focus == Some(Focus::Take) {
+            let (cause, effects) = (caller.cause(), &s.plugins.effects);
             let reveal = Effect::Reveal { target: RevealTarget::Placement(opened.placement) };
-            let _ = s.plugins.effects.send(ConnectionId(client), reveal, &key.plugin);
+            if let Some((client, act)) =
+                super::links::handed(s, &caller.identity, cause.as_ref(), caller.cause_call(), asked)
+            {
+                let _ = effects.send_handed(client, reveal, &key.plugin, &act);
+            } else if let Some(CallFrom { principal: FromPrincipal::Owner, client: Some(client), .. }) = cause
+                && asked.is_none_or(|a| a == client)
+            {
+                let _ = effects.send(ConnectionId(client), reveal, &key.plugin);
+            }
         }
         Ok(opened)
     });

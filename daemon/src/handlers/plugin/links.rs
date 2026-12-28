@@ -1,10 +1,16 @@
 //! `host.links.open`: a backend opens an address in the person's browser, on the client of the owner's act behind the
 //! call (S78), never for a guest's; through the one limiter of links (`plugins::effects`: http(s) only, 3 per 10 s,
-//! at once only after a gesture there).
+//! at once only after a gesture there). A click that another plugin handed on ([`handed`]) opens no link.
 
-use agentloft_protocol::{CallFrom, Effect, Empty, ErrorCode, FromPrincipal, HostLinksOpen, WireError, reason};
+use std::sync::Arc;
 
-use super::files::host_of;
+use agentloft_protocol::{
+    CallFrom, CallId, Effect, Empty, ErrorCode, FromPrincipal, HostLinksOpen, RevealTarget, WireError, reason,
+};
+
+use super::files::{click_of, host_of};
+use crate::access::Identity;
+use crate::plugins::click::Click;
 use crate::router::{ConnectionId, HandlerError, Router};
 use crate::state::State;
 
@@ -23,12 +29,44 @@ pub fn reveal(
     s: &State,
     caller: &crate::router::Caller,
     client: u32,
-    target: agentloft_protocol::RevealTarget,
+    target: RevealTarget,
 ) -> Result<Empty, HandlerError> {
-    let key = host_of(&caller.identity).map_err(HandlerError)?;
-    let client = cause_client(caller.cause().as_ref(), client).map_err(HandlerError)?;
-    s.plugins.effects.send(ConnectionId(client), Effect::Reveal { target }, &key.plugin).map_err(HandlerError)?;
+    reveal_for(s, &caller.identity, caller.cause().as_ref(), caller.cause_call(), client, target)
+}
+
+/// [`reveal`], for the call `cause`. A click handed on brings the plugin's own view to the front, not a terminal.
+pub(super) fn reveal_for(
+    s: &State,
+    who: &Identity,
+    cause: Option<&CallFrom>,
+    cause_call: Option<CallId>,
+    client: u32,
+    target: RevealTarget,
+) -> Result<Empty, HandlerError> {
+    let key = host_of(who).map_err(HandlerError)?;
+    let effects = &s.plugins.effects;
+    if matches!(target, RevealTarget::Placement(_))
+        && let Some((client, act)) = handed(s, who, cause, cause_call, Some(client))
+    {
+        effects.send_handed(client, Effect::Reveal { target }, &key.plugin, &act).map_err(HandlerError)?;
+        return Ok(Empty {});
+    }
+    let client = cause_client(cause, client).map_err(HandlerError)?;
+    effects.send(ConnectionId(client), Effect::Reveal { target }, &key.plugin).map_err(HandlerError)?;
     Ok(Empty {})
+}
+
+/// The person's click that another plugin handed on to the call `cause` (ADR 0063), and its window: when the plugin names
+/// no window, or that one. Whether it is still good is for the effects to say, which use it up.
+pub(super) fn handed(
+    s: &State,
+    who: &Identity,
+    cause: Option<&CallFrom>,
+    cause_call: Option<CallId>,
+    asked: Option<u32>,
+) -> Option<(ConnectionId, Arc<Click>)> {
+    let client = cause?.handed.filter(|c| asked.is_none_or(|a| a == *c))?;
+    Some((ConnectionId(client), click_of(s, who, cause_call)?))
 }
 
 /// The client a link may open in: the one named, when it is the owner's client behind the call.
@@ -49,7 +87,14 @@ mod tests {
     use agentloft_protocol::{GuestAccess, ProjectId};
 
     fn from(principal: FromPrincipal, client: Option<u32>) -> CallFrom {
-        CallFrom { principal, client, project: Some(ProjectId("p1".into())), chain: Vec::new(), guest: None }
+        CallFrom {
+            principal,
+            client,
+            project: Some(ProjectId("p1".into())),
+            chain: Vec::new(),
+            guest: None,
+            handed: None,
+        }
     }
 
     #[test]

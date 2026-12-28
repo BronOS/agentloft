@@ -7,7 +7,7 @@ them: they are QA's, and they test the runtime from the outside.
 | Folder | Scope | What it is for |
 |---|---|---|
 | `test.runtime/` | project | Every runtime path: the views in each host (`panel`, and `file`, the same page as an overlay of the core type `file`), an opener (`probe`: `.probe` files and `Probefile`, in the view `opened`), actions in every place, settings with grants, storage, secrets, files through the daemon, processes, services, holds, the stop hook. |
-| `test.provider/` | app | Provides the `test-echo` service (`echo`, `whoami`), so a project plugin calls across scopes. Guest-aware, so ADR 0015's closure can show `test.runtime` to a guest. |
+| `test.provider/` | app | Provides the `test-echo` service, so a project plugin calls across scopes: `echo`, `whoami`, and with a click handed on (ADR 0063) `front` (its page to the front) and `signIn` (at `provider.test`; `provider-probe seen signIn` tells how it ended). Guest-aware, so ADR 0015's closure can show `test.runtime` to a guest. |
 | `test.hidden/` | project | A copy of `test.runtime` that does not declare itself guest-aware: a guest must never see any of it. Its command is `probe-hidden`; it uses no service, so it does not join test.provider's group for guests (goal 19 makes a copy that does). |
 
 | `test.agent/` | app | An agent adapter (`qa`, mark `Q`) over the stand-in agent (`testkit/stand-in-agent`, the `agent` setting): it maps hooks one to one (the stand-in names its events after the statuses), keeps the latest reply from the `waiting` hook, has an isolated mode and a home (`QA_HOME`: `~/.qa/auth.json` linked, `~/.qa/config.toml` copied, `skills`), and puts the `secret` setting in the agent's environment. Its command `qa-agent` probes `ctx.agents`. |
@@ -47,7 +47,7 @@ error), any other code is the daemon's `AgentloftError`.
 | `storage get\|set\|delete\|list app\|project <key> [json]` | `ctx.storage` |
 | `secret get\|set\|delete <key> [value]` | `ctx.secrets` |
 | `setting [key]` | `ctx.settings` (for `token`, only whether it is set) |
-| `service [method] [json]`, `service-available` | `test-echo` through `ctx.services` |
+| `service [method] [json] [to=<plugin>] [hand=true]`, `service-available` | `test-echo` through `ctx.services`; `to` names the provider, `hand` hands the click on (a command has none) |
 | `open-view <host> [key] [title=..] [params={..}] [focus=..] [overlay={..}]` | `ctx.views.open`; answers the placement |
 | `close-view <key>`, `set-view <key> [title=..] [badge=..]` | the handle of a view opened by `open-view` |
 | `list-views` | the placements the daemon holds for this backend (`ctx.views.list()`): found again after a restart |
@@ -67,9 +67,9 @@ The plugins never log a child's output: a child that printed its environment wou
 
 `test.runtime`'s view `panel` shows what the page knows (host, size, access, client, params, backend state, greeting,
 reconnects, the last key, the theme) and has buttons a test clicks: Count (a counter only the page holds), Ping
-backend, Open link and Copy text (gestures), Load a 5 MiB blob, Upload a blob, Probe the sandbox (each line says
-`open` or `blocked`), Leave this page (a second load of the frame), Unsaved changes, and Open in-page dialog (Esc
-closes it first). A nested sandboxed `srcdoc` frame shows a `data:` image.
+backend, Open link and Copy text (gestures), Provider to the front (the click handed on to `test.provider`), Load a
+5 MiB blob, Upload a blob, Probe the sandbox (each line says `open` or `blocked`), Leave this page (a second load of the
+frame), Unsaved changes, and Open in-page dialog (Esc closes it first). A nested sandboxed `srcdoc` frame shows a `data:` image.
 
 ## The page for a file
 

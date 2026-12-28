@@ -46,6 +46,11 @@ pub mod reason {
     pub const DIRTY: &str = "dirty";
     /// The call needs a client connection, and names none it may use.
     pub const NO_CLIENT: &str = "noClient";
+    /// A call that hands on the person's click has none that is still good: none behind it, one over 2 s old, one used
+    /// already or itself handed on.
+    pub const NO_CLICK: &str = "noClick";
+    /// It works only in a window on the computer agentloft runs on.
+    pub const ELSEWHERE: &str = "elsewhere";
     /// The system lacks what the call needs (a kernel feature).
     pub const PLATFORM: &str = "platform";
     /// A message above the 1 MiB cap.
@@ -76,6 +81,10 @@ pub enum OAuthReason {
     BadResponse,
     /// No client connection to open the sign-in page in, or no gesture.
     NoClient,
+    /// The click that was handed on to the plugin ran out, or was used.
+    NoClick,
+    /// The window is on another computer than agentloft: the sign-in ends on agentloft's own, so it is started there.
+    Elsewhere,
     /// An endpoint outside the plugin's `net` or `capabilities.oauth`, or not `https`.
     NotAllowed,
     /// One sign-in is already pending for this plugin.

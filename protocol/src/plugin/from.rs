@@ -53,6 +53,11 @@ pub struct CallFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub guest: Option<GuestAccess>,
+    /// Set on a service call that carries the owner's click, handed on by the calling plugin (still the principal): the
+    /// window of that click. It allows one act there: the plugin's own sign-in, or its own view to the front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handed: Option<u32>,
 }
 
 impl CallFrom {

@@ -503,7 +503,7 @@ impl Supervisor {
             let _ = p.answer.send(Err(backend_down("the backend ended")));
         }
         inner.subs.clear();
-        inner.holds.retain(|_, (kind, _)| !matches!(kind, HoldKind::Asked(_) | HoldKind::Watch(_)));
+        inner.holds.retain(|_, (kind, _)| !matches!(kind, HoldKind::Asked(_) | HoldKind::Watch(_) | HoldKind::SignIn));
         inner.idle_epoch += 1;
         inner.process = None;
         inner.pid = None;
@@ -610,7 +610,7 @@ impl Supervisor {
             if inner.state() != HostState::Ready {
                 return Err(backend_down("the backend is not running"));
             }
-            inner.pending.insert(call, Pending { from, act, answer: tx, max });
+            inner.pending.insert(call, Pending { from, act: act.clone(), answer: tx, max });
             inner.idle_epoch += 1;
         }
         // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
@@ -620,6 +620,10 @@ impl Supervisor {
             give_up.armed = false;
             self.forget(&host, call);
             return Err(backend_down("the backend's link is closed"));
+        }
+        // A click that was handed on is used up from here; until here it goes back when this call ends.
+        if let Some(act) = act {
+            act.arrived();
         }
         match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(answer)) => {
@@ -892,6 +896,7 @@ fn hold_word(kind: &HoldKind) -> &'static str {
         HoldKind::Process(_) => "process",
         HoldKind::Asked(_) => "asked",
         HoldKind::Agent(_) => "agent",
+        HoldKind::SignIn => "signIn",
     }
 }
 
@@ -999,6 +1004,7 @@ impl Hosts for Supervisor {
             project: key.project.clone(),
             chain: Vec::new(),
             guest: None,
+            handed: None,
         }))
     }
 

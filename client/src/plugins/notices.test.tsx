@@ -193,6 +193,22 @@ describe('a backend’s effects in this client', () => {
     expect(order).toEqual(['begins', 'done', 'came'])
   })
 
+  it('a click handed on is used up here too: before the page comes to the front, and once the link is open', async () => {
+    const order: string[] = []
+    vi.spyOn(acts, 'came').mockImplementation(() => void order.push('came'))
+    const reveal: Reveal = { name: () => 'the mail', show: () => void order.push('show') }
+    const front = { plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 7 } }, click: true } as const
+    await runEffect({ ...front, handed: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+    expect(order.splice(0)).toEqual(['came', 'show'])
+    // The plugin's own click: as before.
+    await runEffect(front, NAMES, new PluginNotices(), reveal, NO_FILES)
+    expect(order.splice(0)).toEqual(['show'])
+    const d: EffectDeps = { ...deps().d, openLink: async () => void order.push('open') }
+    const page = { plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/auth' }, click: true, handed: true } as const
+    await runEffect(page, NAMES, new PluginNotices(), NO_REVEAL, NO_FILES, d)
+    expect(order).toEqual(['open', 'came'])
+  })
+
   it('says why a file did not open, since the plugin does not hear', async () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
