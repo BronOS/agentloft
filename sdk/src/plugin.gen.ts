@@ -815,7 +815,7 @@ export type SendTextReply = { text: string, };
 
 export type ItemTextReply = { text: string, };
 
-export type OAuthReason = "denied" | "invalidGrant" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "noClick" | "elsewhere" | "notAllowed" | "busy" | "notFound";
+export type OAuthReason = "denied" | "invalidGrant" | "invalidClient" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "noClick" | "elsewhere" | "notAllowed" | "busy" | "notFound";
 
 export type OverlayData = { type: string, data: JsonValue, };
 

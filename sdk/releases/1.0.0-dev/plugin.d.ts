@@ -528,7 +528,9 @@ export interface AuthorizeOptions extends ProjectOptions {
  * Why a sign-in failed: the `reason` of the `AgentloftError` an OAuth call rejects with.
  * @open
  */
-export type OAuthFailure = 'denied' | 'invalidGrant' | 'timeout' | 'cancelled' | 'locked' | 'badResponse' | 'noClient' | 'notAllowed' | 'busy' | 'notFound'
+export type OAuthFailure = 'denied' | 'invalidGrant'
+/** The provider does not know the client ID, or its secret is wrong. */
+ | 'invalidClient' | 'timeout' | 'cancelled' | 'locked' | 'badResponse' | 'noClient' | 'notAllowed' | 'busy' | 'notFound'
 /** The click handed on is over 2 s old, or was used already. */
  | 'noClick'
 /** The window is on another computer: the sign-in ends on the one agentloft runs on. */

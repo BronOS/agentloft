@@ -261,7 +261,8 @@ ctx.views.onMessage('inbox', async () => {
   ```
 
   `elsewhere` means that the window is on another computer than agentloft: a sign-in ends on that one, so say to start it
-  there. `busy` means that one waits already.
+  there. `busy` means that one waits already. `invalidClient` means that the provider does not take the client ID and
+  secret, at the sign-in or at a later `refresh`; `invalidGrant` that a sign-in ended: ask the person to sign in again.
 
 ### Buttons and menu entries for a view
 

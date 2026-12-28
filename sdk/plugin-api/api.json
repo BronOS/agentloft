@@ -3109,10 +3109,11 @@
     "OAuthFailure": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\" | \"noClick\" | \"elsewhere\"",
+      "type": "\"denied\" | \"invalidGrant\" | \"invalidClient\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\" | \"noClick\" | \"elsewhere\"",
       "union": [
         "\"denied\"",
         "\"invalidGrant\"",
+        "\"invalidClient\"",
         "\"timeout\"",
         "\"cancelled\"",
         "\"locked\"",

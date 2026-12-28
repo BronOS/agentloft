@@ -73,6 +73,8 @@ pub enum OAuthReason {
     Denied,
     /// The provider no longer honours the grant: sign in again.
     InvalidGrant,
+    /// The provider does not know the client ID, or its secret is wrong.
+    InvalidClient,
     Timeout,
     Cancelled,
     /// The secret store is locked.

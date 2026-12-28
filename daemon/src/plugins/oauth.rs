@@ -68,6 +68,8 @@ pub enum OAuthRefusal {
     Denied,
     /// The provider no longer honours the grant (revoked, expired): sign in again.
     InvalidGrant,
+    /// The provider does not know the client ID, or its secret is wrong.
+    InvalidClient,
     Timeout,
     Cancelled,
     /// The secret store is locked.
@@ -88,6 +90,7 @@ impl OAuthRefusal {
             OAuthRefusal::NotAllowed => "notAllowed",
             OAuthRefusal::Denied => "denied",
             OAuthRefusal::InvalidGrant => "invalidGrant",
+            OAuthRefusal::InvalidClient => "invalidClient",
             OAuthRefusal::Timeout => "timeout",
             OAuthRefusal::Cancelled => "cancelled",
             OAuthRefusal::Locked => "locked",
@@ -303,6 +306,8 @@ impl OAuth {
         if !(200..300).contains(&response.status) {
             return Err(match body.get("error").and_then(|e| e.as_str()) {
                 Some("invalid_grant") => OAuthRefusal::InvalidGrant,
+                // RFC 6749 §5.2; `deleted_client` is Google's own.
+                Some("invalid_client" | "unauthorized_client" | "deleted_client") => OAuthRefusal::InvalidClient,
                 _ => OAuthRefusal::BadResponse,
             });
         }
@@ -523,6 +528,7 @@ impl OAuthRefusal {
             OAuthRefusal::NotAllowed => (C::Refused, "not a provider this plugin may use"),
             OAuthRefusal::Denied => (C::Refused, "the person said no"),
             OAuthRefusal::InvalidGrant => (C::Failed, "the provider no longer honours the grant: sign in again"),
+            OAuthRefusal::InvalidClient => (C::Failed, "the provider does not take this client ID and secret"),
             OAuthRefusal::Timeout => (C::Timeout, "the sign-in was not finished in time"),
             OAuthRefusal::Cancelled => (C::Cancelled, "the sign-in was given up"),
             OAuthRefusal::Locked => (C::Unavailable, "the secret store is locked"),

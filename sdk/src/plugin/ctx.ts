@@ -268,6 +268,8 @@ export interface AuthorizeOptions extends ProjectOptions {
 export type OAuthFailure =
   | 'denied'
   | 'invalidGrant'
+  /** The provider does not know the client ID, or its secret is wrong. */
+  | 'invalidClient'
   | 'timeout'
   | 'cancelled'
   | 'locked'
