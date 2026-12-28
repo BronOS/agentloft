@@ -252,6 +252,46 @@ fn a_handed_click_does_one_of_two_things_once() {
     assert!(over.is_good(now(), &Use::Handed));
 }
 
+/// One press is a link or a click handed on, whichever comes first; a link that did not open takes nothing away.
+#[test]
+fn a_press_that_opened_a_link_is_not_handed_on() {
+    let w = world();
+    let now = Time(1_000_000);
+    let press = || Arc::new(Click::new(now));
+    let click = press();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    w.effects.send(OWNER, Effect::Copy { text: "x".into() }, &a()).unwrap();
+    assert!(!click.is_handed_on() && click.hand_on(now).is_some(), "a copy leaves it (and the call gave it back)");
+    w.effects.send_in(OWNER, link(1), &a(), Some(PlacementId(7))).unwrap();
+    assert!(click.hand_on(now).is_none(), "it opened a link");
+    assert_eq!(effects_in(&w.owner).last().unwrap()["click"], true);
+
+    // No window to open it in, and one too many in 10 s: no link, so the click is still there. The one before it stays.
+    let click = press();
+    w.effects.gesture(GUEST, &a(), Some(&click));
+    w.effects.send(GUEST, link(2), &a()).unwrap_err();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    w.effects.send(OWNER, link(3), &a()).unwrap();
+    assert_eq!(w.effects.send(OWNER, link(4), &a()).unwrap_err().code, ErrorCode::Limited);
+    assert!(click.hand_on(now).is_none(), "the first link did open");
+    let click = press();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    assert_eq!(w.effects.send(OWNER, link(5), &a()).unwrap_err().code, ErrorCode::Limited);
+    assert!(click.hand_on(now).is_some());
+}
+
+/// The window of a click that nothing came of hears it, and shows nothing for it.
+#[test]
+fn the_window_hears_that_nothing_came_of_a_click() {
+    let w = world();
+    w.effects.nothing_came(OWNER, &a());
+    w.effects.nothing_came(GUEST, &a());
+    let sent = effects_in(&w.owner);
+    assert_eq!((sent.len(), &sent[0]["effect"]), (1, &serde_json::json!({"kind": "nothing"})));
+    assert_eq!((&sent[0]["handed"], &sent[0]["plugin"]), (&true.into(), &"a".into()));
+    assert!(effects_in(&w.guest).is_empty());
+}
+
 /// A click handed on is used up for the plugin that did it: its own links, clipboard writes and views ask first again,
 /// however many messages of that act come. What did not arrive gives the gesture back with the click.
 #[test]

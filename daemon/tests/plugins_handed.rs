@@ -205,13 +205,16 @@ async fn a_sign_in_outlives_the_call_that_began_it() {
     assert_eq!(w.answer(req).await.unwrap()["started"], true, "the provider was called, and answered");
     let second = w.signed_in(1).await;
     assert_eq!(second[0]["error"]["reason"], "busy", "{second:?}");
+    // The second click came to nothing, and is used up all the same: the window hears that, so the next is another.
+    let told = w.effect(1).await;
+    assert_eq!((&told["effect"], &told["handed"]), (&json!({"kind": "nothing"}), &true.into()));
 
     tokio::time::sleep(IDLE * 2 + Duration::from_millis(CALL_MS.into())).await;
     assert!(w.provider_runs().await, "it runs while the sign-in waits");
     allow(&page).await;
     let ended = w.signed_in(2).await;
     assert_eq!(ended[1]["ok"], true, "{ended:?}");
-    assert_eq!(w.effects().len(), 1, "one page opened");
+    assert_eq!(w.effects().len(), 2, "one page opened, and nothing more is said of its click");
     // Over: nothing holds it any more.
     let until = Instant::now() + WAIT;
     while w.provider_runs().await {
@@ -254,6 +257,27 @@ async fn after_a_click_is_handed_on_the_plugins_own_link_asks() {
         assert_eq!((&link["plugin"], &link["effect"]["kind"]), (&"test.runtime".into(), &"open".into()), "{link}");
         assert_eq!(link["click"], at_once, "act {act}");
     }
+}
+
+/// The page's own link is of the press its messages are of: one press is a link or a click handed on, never both.
+#[tokio::test]
+async fn one_press_is_a_link_or_a_click_handed_on() {
+    let mut w = World::new().await;
+    let req = w.ask("front", Some(1)).await;
+    w.answer(req).await.unwrap();
+    assert_eq!(w.effect(0).await["handed"], true);
+    for (press, at_once) in [(1, false), (2, true)] {
+        let link = json!({"placement": w.placement, "instance": w.instance, "gesture": true, "press": press,
+            "act": {"kind": "open", "url": "https://example.com/"}});
+        let sent = w.window.call("view.act", link).await;
+        assert!(sent.get("result").is_some(), "{sent}");
+        let link = w.effect(press as usize).await;
+        assert_eq!((&link["effect"]["kind"], &link["click"]), (&"open".into(), &at_once.into()), "press {press}");
+    }
+    let req = w.ask("front", Some(2)).await;
+    assert_eq!(w.answer(req).await.unwrap_err(), "noClick", "press 2 opened a link");
+    let req = w.ask("front", Some(3)).await;
+    assert_eq!(w.answer(req).await.unwrap()["how"], "revealed");
 }
 
 /// Without the owner's click in a window nothing is handed on, and the provider is not even started.

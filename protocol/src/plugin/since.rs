@@ -73,6 +73,7 @@ pub const SINCE: &[(&str, &str)] = &[
     ("homepage", "1.0"),
     ("icon", "1.0"),
     ("id", "1.0"),
+    ("keepRunning", "1.0"),
     ("main", "1.0"),
     ("name", "1.0"),
     ("scope", "1.0"),

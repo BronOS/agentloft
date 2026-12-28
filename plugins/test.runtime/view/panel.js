@@ -90,13 +90,15 @@ view.onMessage((msg) => {
   if (msg?.t === 'copy-now') effect(() => view.copy('probe-copied-later'))
 })
 
-// ── The click handed on to the provider of test-echo: its page comes to the front ──
+// ── The click handed on to the provider of test-echo: its page comes to the front, or nothing comes of it ──
 let handed = 0
-$('front').addEventListener('click', async () => {
+async function handOn(method) {
   const n = ++handed
-  const r = await view.request({ t: 'service', method: 'front', hand: true }).catch((e) => ({ error: { reason: e?.code } }))
-  show('handed', `${n} ${r.ok ? r.result.how : `refused ${r.error.reason ?? r.error.code}`}`)
-})
+  const r = await view.request({ t: 'service', method, hand: true }).catch((e) => ({ error: { reason: e?.code } }))
+  show('handed', `${n} ${r.ok ? (r.result.how ?? 'nothing') : `refused ${r.error.reason ?? r.error.code}`}`)
+}
+$('front').addEventListener('click', () => handOn('front'))
+$('idle').addEventListener('click', () => handOn('echo'))
 
 // ── Bytes ──
 async function sha256(bytes) {

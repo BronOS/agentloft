@@ -143,3 +143,25 @@ test('a click handed on brings the provider’s page to the front, and the next 
   await expect(shown(v.page, 'Handed on')).toHaveText('2 revealed')
   await expect(tab).toHaveAttribute('aria-selected', 'true')
 })
+
+test('a click handed on that came to nothing, or one that opened a link, leaves the next click a new one', async ({ context, page }) => {
+  const v = await untilReady(page, zone)
+  const front = v.page.getByRole('button', { name: 'Provider to the front' })
+  const said = shown(v.page, 'Handed on')
+  // Each next click is well within the seconds in which the browser still calls the one before it active.
+  await v.page.getByRole('button', { name: 'Provider that does nothing with it' }).click()
+  await expect(said).toHaveText('1 nothing')
+  await front.click()
+  await expect(said).toHaveText(/^2 (opened|revealed)$/)
+  await v.page.getByLabel('Link').click()
+  await v.page.getByLabel('Link').fill(landing)
+  const opened = context.waitForEvent('page')
+  // The tests before this one opened and copied, too: the daemon takes three in 10 s, and one it refuses opens nothing.
+  await expect(async () => {
+    await v.page.getByRole('button', { name: 'Open link' }).click()
+    await expect(shown(v.page, 'Effect')).toHaveText('done', { timeout: 1000 })
+  }).toPass({ intervals: [2000] })
+  await (await opened).close()
+  await front.click()
+  await expect(said).toHaveText('3 revealed')
+})

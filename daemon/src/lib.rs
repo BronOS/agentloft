@@ -422,6 +422,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     servers.spawn(server::serve_socket(socket, daemon.clone()));
     tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
     tokio::spawn(agents::start::after_listen(state.clone()));
+    // Now that it serves their links; nothing here waits for them.
+    state.plugins.hosts.keep_running();
     println!("listening 127.0.0.1:{port}");
 
     let ending = tokio::select! {

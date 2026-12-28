@@ -116,6 +116,12 @@ impl Manifest {
         }
         self.counts()?;
         let mut used = Used { floor, paths: Vec::new() };
+        if self.keep_running {
+            if self.scope != PluginScope::App {
+                return err("keepRunning", "only with \"scope\": \"app\": one backend, not one for each project");
+            }
+            used.note("keepRunning");
+        }
         self.validate_setup(&mut used)?;
         let fields = self.validate_settings(&mut used)?;
         self.validate_capabilities(&fields, &mut used)?;

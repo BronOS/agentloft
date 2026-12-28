@@ -98,11 +98,14 @@ export async function runEffect(
 ): Promise<void> {
   const name = names.get(e.plugin) ?? e.plugin
   const fx = e.effect
+  // Another plugin had the click and did nothing with it: it is used up all the same, and the next press is a new act.
+  if (fx.kind === 'nothing') return acts.came()
   if (fx.kind === 'open' || fx.kind === 'copy') {
     const act: EffectAct = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
-    // After it: the browser opens the page for the person's act, wherever they pressed.
-    if (e.handed) acts.came()
+    // After it: the browser opens the page for the person's act, wherever they pressed. An act that opened a link goes to no
+    // other plugin, so the next press must be another.
+    if (e.click && fx.kind === 'open') acts.came()
     return
   }
   if (fx.kind !== 'focus' && fx.kind !== 'reveal') {

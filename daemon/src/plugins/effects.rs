@@ -11,6 +11,8 @@
 //!   app's windows on this computer;
 //! - a click that another plugin handed on (ADR 0063) does one of two things, once: the plugin's sign-in page, or its own
 //!   view to the front. It acts at once or is refused, never a notice, and leaves the plugin no gesture for anything else.
+//!   One that opened a link at once is not handed on. When nothing came of it the window hears that
+//!   ([`Effect::Nothing`]), since it is used up all the same.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -101,7 +103,8 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         | Effect::OpenFileWith { .. }
         | Effect::RevealFile { .. }
         | Effect::DownloadFile { .. }
-        | Effect::ShowFileTypes {}) => Ok(other),
+        | Effect::ShowFileTypes {}
+        | Effect::Nothing {}) => Ok(other),
     }
 }
 
@@ -113,7 +116,11 @@ fn once(effect: &Effect) -> Option<Use> {
         | Effect::RevealFile { .. }
         | Effect::DownloadFile { .. }
         | Effect::ShowFileTypes {} => Some(Use::Other),
-        Effect::Open { .. } | Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. } => None,
+        Effect::Open { .. }
+        | Effect::Copy { .. }
+        | Effect::Focus { .. }
+        | Effect::Reveal { .. }
+        | Effect::Nothing {} => None,
     }
 }
 
@@ -178,6 +185,9 @@ impl Limiter {
         }
         let now = self.clock.now();
         let key = (connection, by.clone());
+        // The act that this is the first link of.
+        let mut link: Option<Arc<Click>> = None;
+        let unlink = |link: &Option<Arc<Click>>| link.iter().for_each(|act| act.opened_no_link());
         let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
             let what = once(&effect);
@@ -188,13 +198,24 @@ impl Limiter {
                 (Act::Handed(_), _) => return Err(click::no_click()),
                 (Act::Own(act), Some(what)) => act.take(now, what),
                 (Act::None, Some(_)) => false,
-                (_, None) => inner.gestures.get(&key).is_some_and(|g| g.is_good(now)),
+                (_, None) => match inner.gestures.get(&key) {
+                    Some(g) if g.is_good(now) => match (&effect, &g.act) {
+                        (Effect::Open { .. }, Some(act)) => {
+                            let first = act.opens_a_link();
+                            link = (first == Some(true)).then(|| act.clone());
+                            first.is_some()
+                        }
+                        _ => true,
+                    },
+                    _ => false,
+                },
             };
             let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. }) || (asks && !click);
             if capped && let Err(wait) = self.take(&mut inner, by, now) {
                 let mut e =
                     WireError::new(ErrorCode::Limited, "3 links, clipboard writes or files without a click in 10 s");
                 e.retry_ms = Some(wait);
+                unlink(&link);
                 return Err(e);
             }
             // Only here, under this lock, is one used: it is as good as a moment ago.
@@ -226,6 +247,7 @@ impl Limiter {
         if let Some(act) = used {
             act.give_back();
         }
+        unlink(&link);
         let why = if here {
             "only the desktop app on this computer can show it"
         } else {
@@ -268,6 +290,16 @@ impl Effects for Limiter {
         act: &Click,
     ) -> Result<(), WireError> {
         self.send_for(connection, effect, by, None, Act::Handed(act))
+    }
+
+    fn nothing_came(&self, connection: ConnectionId, by: &PluginId) {
+        let effect = Effect::Nothing {};
+        let data = ClientEffectData { placement: None, plugin: by.clone(), effect, click: true, handed: true };
+        self.fanout.to(connection, &mut |who, outbox| {
+            if matches!(who, Identity::Owner { .. }) {
+                outbox.send_event::<ClientEffect>(&data);
+            }
+        });
     }
 
     fn gesture(&self, connection: ConnectionId, plugin: &PluginId, act: Option<&Arc<Click>>) {

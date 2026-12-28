@@ -234,12 +234,12 @@ function connectionKey(c: object): number {
 }
 
 /** Whether a click in a plugin's page is for its backend alone. A link needs the browser's word of the click later on, and so
- * do the desktop app's own doors for files, and the sign-in page of a plugin whose service it calls, which it may hand the
- * click on to; one file for one click is counted best without waiting for them. */
+ * do the desktop app's own doors for files, and a sign-in page: the plugin's own, or that of one whose service it calls, which
+ * it may hand the click on to; one file for one click is counted best without waiting for them. */
 export function clickEnds(p: PluginInfo | undefined): boolean {
   const may = (right: string) => p?.permissions.some((x) => x.key === `p:${right}`) === true
-  const calls = p?.permissions.some((x) => x.key.startsWith('su:')) === true
-  return openInSystem === null && reveal === null && may('files.open') && !may('links.open') && !calls
+  const signsIn = p?.permissions.some((x) => x.key.startsWith('oauth:') || x.key.startsWith('su:')) === true
+  return openInSystem === null && reveal === null && may('files.open') && !may('links.open') && !signsIn
 }
 
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
@@ -306,7 +306,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
         said = dirty
         fire(session.call('view.dirty', { ...at, dirty }))
       },
-      act: async (act, gesture) => void (await session.call('view.act', { ...at, act, gesture })),
+      act: async (act, gesture, press) => void (await session.call('view.act', { ...at, act, gesture, ...(press === undefined ? {} : { press }) })),
       shown: (s) => fire(session.call('view.shown', { ...at, shown: s })),
       left: () => fire(session.call('view.left', at)),
       detach: () => {

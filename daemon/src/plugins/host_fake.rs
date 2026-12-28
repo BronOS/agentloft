@@ -468,5 +468,8 @@ mod testing {
         fn changes(&self) -> watch::Receiver<u64> {
             self.tick.subscribe()
         }
+        fn kept(&self) -> Vec<PluginId> {
+            self.records.lock().unwrap().values().filter(|r| r.keeps_running()).map(|r| r.id.clone()).collect()
+        }
     }
 }

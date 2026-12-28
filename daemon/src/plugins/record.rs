@@ -29,6 +29,11 @@ impl PluginRecord {
         self.manifest.scope
     }
 
+    /// Whether its backend runs now, called or not: it asks for that, and is on somewhere.
+    pub fn keeps_running(&self) -> bool {
+        self.manifest.keep_running && self.scope() == PluginScope::App && !self.on.is_empty()
+    }
+
     /// Written with guests in mind.
     pub fn guest_aware(&self) -> bool {
         self.manifest.guests.as_ref().is_some_and(|g| g.aware)

@@ -419,7 +419,8 @@ export function openChannel(o: ChannelOptions): Channel {
         picking = -Infinity
         return o.onMessage(msg, chosen || acts.take(active))
       }
-      const act = msg.t === 'msg' && here ? acts.of(active, o.clickEnds?.()) : undefined
+      const effect = msg.t === 'act' && msg.act.kind !== 'sendToAgent'
+      const act = !here ? undefined : msg.t === 'msg' ? acts.of(active, o.clickEnds?.()) : effect ? acts.of(active) : undefined
       if (act === undefined) o.onMessage(msg, active)
       else o.onMessage(msg, active, act)
       // The keys came with a press, and the page that had them may not have said yet that they left.

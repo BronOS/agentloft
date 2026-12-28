@@ -7,8 +7,9 @@ import type { CallOptions, Json, Registration } from './handles.ts'
 export interface ServiceCallOptions extends CallOptions {
   /**
    * Hands on the person's click this call answers: the provider may then start its own sign-in, or bring its own view to
-   * the front, once, within 2 s of the press. The click is used up here. Without the person's own fresh click the call is
-   * refused with the reason `noClick`, and the provider is not called.
+   * the front, once, within 2 s of the press. The click is used up here, also for a link of your page's. Without the
+   * person's own fresh click, or after a link was opened for it, the call is refused with the reason `noClick`, and the
+   * provider is not called.
    */
   readonly hand?: boolean
 }

@@ -221,6 +221,11 @@ version: string,
  */
 sdk: string, scope: PluginScope, 
 /**
+ * Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.
+ * App scope only.
+ */
+keepRunning?: boolean, 
+/**
  * The backend's module, relative to the package, `.ts` or `.js`.
  */
 main: string, description?: string, author?: string, 

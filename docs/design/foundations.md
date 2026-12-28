@@ -404,7 +404,8 @@ is the daemon's, per call (ADR 0026), so an app-scoped plugin may also declare p
 each call. A plugin is turned on per project, and one that is on in no project does not run. Lazy start (a view
 connecting, an action, a command, a service call, a kept timer); idle stop after 60 s
 without a hold (a connected view, a live child, a pending call, an explicit hold with a reason; adapters stay up
-while their agents run). A crashed host restarts with a backoff and its views stay mounted; a fourth crash within
+while their agents run). An app-scoped plugin may ask for `keepRunning`, which the approval says: its backend starts with
+the daemon and runs while the plugin is on anywhere (ADR 0064). A crashed host restarts with a backoff and its views stay mounted; a fourth crash within
 five minutes stops it until the person restarts it (ADR 0026).
 
 **The `ctx` API** (frozen at 1.0, with a test that fails any change that is not an addition: ADR 0025):

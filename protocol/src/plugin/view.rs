@@ -263,6 +263,11 @@ pub struct ViewActParams {
     pub instance: InstanceId,
     pub act: ViewAct,
     pub gesture: bool,
+    /// The person's act in the page that this is of, counted as in `view.post`: one that went to another plugin does
+    /// nothing at once here. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub press: Option<u32>,
 }
 
 method!(
@@ -486,6 +491,9 @@ pub enum Effect {
     },
     /// Settings › Files: what opens which file.
     ShowFileTypes {},
+    /// Nothing: a click that was handed on was used up at the other plugin, and nothing came of it. The window counts it as
+    /// used, so that the person's next press is a new one.
+    Nothing {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

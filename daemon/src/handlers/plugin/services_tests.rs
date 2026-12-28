@@ -44,6 +44,20 @@ struct Rig {
     seen: Arc<Mutex<Seen>>,
     launch: Arc<FakeLaunch>,
     clock: Arc<FixedClock>,
+    told: Arc<Told>,
+}
+
+/// The windows that heard that nothing came of a click, and of whom.
+#[derive(Default)]
+struct Told(Mutex<Vec<(ConnectionId, PluginId)>>);
+
+impl crate::plugins::ports::Effects for Told {
+    fn send(&self, _: ConnectionId, effect: agentloft_protocol::Effect, _: &PluginId) -> Result<(), WireError> {
+        panic!("no effect here: {effect:?}")
+    }
+    fn nothing_came(&self, connection: ConnectionId, by: &PluginId) {
+        self.0.lock().unwrap().push((connection, by.clone()));
+    }
 }
 
 fn record(id: &str, scope: PluginScope, services: Value) -> PluginRecord {
@@ -103,18 +117,20 @@ fn rig() -> Rig {
     );
     let _ = wire.supervisor.set(Arc::downgrade(&sup));
     let clock = Arc::new(FixedClock(Mutex::new(Time(NOW))));
-    let (r2, s3, c2) = (registry.clone(), sup.clone(), clock.clone());
+    let told = Arc::new(Told::default());
+    let (r2, s3, c2, t2) = (registry.clone(), sup.clone(), clock.clone(), told.clone());
     let fake = crate::state::fake_with(&["p1"], crate::terminal::fake::FakeScript::default(), move |ports, _| {
         ports.plugins.registry = r2;
         ports.plugins.hosts = s3;
         ports.plugins.clock = c2;
+        ports.plugins.effects = t2;
     });
     for r in records {
         fake.mem.set_plugin(Arc::new(r));
     }
     let mut router = Router::default();
     super::super::register(&mut router);
-    Rig { fake, router, sup, registry, seen, launch, clock }
+    Rig { fake, router, sup, registry, seen, launch, clock, told }
 }
 
 fn inbox() -> Identity {
@@ -667,6 +683,35 @@ async fn a_call_that_never_arrives_gives_the_click_back() {
     assert!(click.is_good(Time(NOW), &Use::Other), "nobody waits for it any more");
     assert!(!click.is_good(Time(NOW + GESTURE_MS + 1), &Use::Other), "and it is as old as it was");
     assert!(r.called().is_empty());
+}
+
+/// A provider that does nothing with the click: its window hears that it was used, once the call is over. Not where the
+/// call never got there, or something came of the click.
+#[tokio::test(start_paused = true)]
+async fn the_window_hears_of_a_click_that_came_to_nothing() {
+    let r = rig();
+    let (me, cal) = (key(INBOX, Some("p1")), key(CAL, None));
+    let told = || r.told.0.lock().unwrap().clone();
+    let cause = r.waiting(&me, owner(), click_at(0)).await;
+    r.launch.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.for_call(&me, cause, handing("today")).await.unwrap_err();
+    r.launch.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    let cause = r.waiting(&me, owner(), click_at(0)).await;
+    let waits = r.start(inbox(), "host.services.call", handing("slow"), Some(cause));
+    until(|| r.called().len() == 1).await;
+    let there = r.sup.click_of(&cal, agentloft_protocol::CallId(r.pending_at(&cal)[0])).unwrap();
+    assert!(there.take(Time(NOW), Use::Handed));
+    drop(there);
+    waits.abort();
+    let _ = waits.await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(told(), []);
+
+    let cause = r.waiting(&me, owner(), click_at(0)).await;
+    r.for_call(&me, cause, handing("today")).await.unwrap();
+    until(|| !told().is_empty()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(told(), [(ConnectionId(3), PluginId(CAL.into()))], "the click's window, once");
 }
 
 /// The 2 s count from the press's last message, not from the hand-over: a provider that starts slowly gets a click that is

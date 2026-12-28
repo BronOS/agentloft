@@ -73,6 +73,10 @@
     "id": {
       "$ref": "#/$defs/PluginId"
     },
+    "keepRunning": {
+      "description": "Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.\nApp scope only.",
+      "type": "boolean"
+    },
     "main": {
       "description": "The backend's module, relative to the package, `.ts` or `.js`.",
       "type": "string"

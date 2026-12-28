@@ -26,8 +26,8 @@ export interface Attached {
   post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }, act?: number): void
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
-   * the client's own reading of the person's click. */
-  act(act: EffectAct, gesture: boolean): Promise<void>
+   * the client's own reading of the person's click; `press`: the person's act it belongs to, as in `post`. */
+  act(act: EffectAct, gesture: boolean, press?: number): Promise<void>
   shown(shown: boolean): void
   /** The page went to another address. */
   left(): void
@@ -367,7 +367,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             }
             // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
             // click, and the window acts or asks there. The page hears the daemon's answer.
-            attached.act(m.act, gesture).then(
+            attached.act(m.act, gesture, act).then(
               () => answer(null),
               (e: { code?: string; reason?: string }) => answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) }),
             )

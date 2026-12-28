@@ -112,6 +112,26 @@ switch (from.principal.kind) {
 **No rule rests on the SDK.** The SDK checks what it can early (a `$` key, a cap, a bad option) for a clear error,
 but the daemon checks every call again: a host that skips the SDK and writes its own frames gets the same refusals.
 
+### A backend that keeps running
+
+A backend starts when something calls it (a page, an action, a command, a service call, a kept timer), and stops 60 s after
+nothing holds it any more. For work now and then, `ctx.timers.every` is enough. One that has to be there with every page
+closed (it follows a service's events, it keeps a connection) says so in its manifest:
+
+```json
+{ "scope": "app", "keepRunning": true }
+```
+
+- It starts with agentloft and when the plugin is switched on in a first project, and has no idle stop. On in no project,
+  it stops.
+- Only with `"scope": "app"`: one backend for all projects.
+- The approval says "Runs all the time while it is on", and an update that adds it is asked about again.
+- It still ends: at an update, a restart, when the plugin is switched off in one of its projects, and after a crash
+  (then it starts again after 1, 5 and 30 s; the fourth crash within 5 minutes leaves it off until the person starts it). Begin
+  the work in `activate`, and keep in `ctx.storage` what must outlive a stop.
+
+It costs memory all the time. A slow first call is no reason for it.
+
 ### The project's files
 
 `ctx.files` reads, writes, lists and watches in the folders your manifest's `capabilities.files` names; nothing resolves
@@ -218,7 +238,9 @@ ctx.views.onMessage('inbox', async () => {
 
 - Only the person's own click in their window, once, and at most 2 s after the press. Otherwise the call is refused with
   the reason `noClick`, and the provider is not called. A call that never reached the provider leaves you the click.
-- After it you have none: a file, a link or a view of your own that you ask for in the same handler is asked about first.
+- After it you have none: a file, a link or a view of your own that you ask for in the same handler is asked about first,
+  and so is a link that your page opens (`view.openUrl`) for the same press. The other way round, a press that opened a
+  link is not handed on (`noClick`).
 - The provider sees you in `from.principal`, and the click's window in `from.handed`. For that call it may do one thing:
   `oauth.authorize`, `views.open` with `focus: 'take'`, or `reveal` of its own view with `{ client: from.handed }`. Not a
   file, the Trash, a link or a terminal, and it cannot hand the click on. The 2 s still run from the press: a click that

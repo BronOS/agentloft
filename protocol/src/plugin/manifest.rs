@@ -24,6 +24,11 @@ pub struct Manifest {
     /// The SDK range it was written for: `^M.m` only.
     pub sdk: String,
     pub scope: PluginScope,
+    /// Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.
+    /// App scope only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub keep_running: bool,
     /// The backend's module, relative to the package, `.ts` or `.js`.
     pub main: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

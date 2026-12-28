@@ -15,7 +15,8 @@ A service call may carry the click behind it (`{ hand: true }`).
   shell's, a timer's and another plugin's never. Without a good click the call is refused (`noClick`) and the provider is
   not called.
 - It is used up: one click, one provider, one act there. The caller's backend has nothing left of it: a link or a view it
-  asks for after that is asked about first. The provider cannot hand it on. Its 2 s are still counted from the press, so a
+  asks for after that is asked about first, and so is a link its page opens for the same press. A press that opened a link
+  is not handed on. The provider cannot hand it on. Its 2 s are still counted from the press, so a
   provider that starts slowly may get it too late. A call that never reached the provider gives it back.
 - It allows two things: the provider's own sign-in page (`oauth.authorize`), and its own view to the front (`views.open`
   with focus, `views.reveal`). No file, Trash, link, clipboard or terminal. They happen at once or not at all: no notice
@@ -36,4 +37,5 @@ A service call may carry the click behind it (`{ hand: true }`).
 ## Consequences
 What a plugin may do for the person's click no longer depends only on its own page: a plugin approved to use a service
 can pass a click to its provider, for these two things. The window counts the act as used when either happens, so the
-next press right after it is a new click.
+next press right after it is a new click. When the provider did nothing with it (a sign-in waits already, the window is on
+another computer), the daemon tells the window, and the act counts as used all the same.

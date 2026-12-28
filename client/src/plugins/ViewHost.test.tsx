@@ -164,11 +164,13 @@ describe('which views a layer draws', () => {
 const may = (...keys: string[]) => clickEnds({ permissions: keys.map((key) => ({ key, tone: 'other', text: [] })) } as unknown as PluginInfo)
 
 describe('whether a click in a page ends with its message', () => {
-  it('it does for a plugin that opens files; not for one that opens links, or may hand the click on to a service', () => {
+  it('it does for a plugin that opens files; not for one that opens links, signs in, or may hand the click on to a service', () => {
     expect(may('p:files.open')).toBe(true)
     expect(may('p:files.open', 'sp:mail')).toBe(true)
     expect(may('p:files.open', 'p:links.open')).toBe(false)
     expect(may('p:files.open', 'su:inbox-source')).toBe(false)
+    // Its own sign-in page: a browser that no longer knows of the click would block it.
+    expect(may('p:files.open', 'oauth:accounts.example.com')).toBe(false)
     expect(may()).toBe(false)
     expect(clickEnds(undefined)).toBe(false)
   })

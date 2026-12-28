@@ -1832,6 +1832,11 @@ version: string,
  */
 sdk: string, scope: PluginScope, 
 /**
+ * Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.
+ * App scope only.
+ */
+keepRunning?: boolean, 
+/**
  * The backend's module, relative to the package, `.ts` or `.js`.
  */
 main: string, description?: string, author?: string, 
@@ -2551,7 +2556,12 @@ export type ViewDirtyParams = { placement: PlacementId, instance: InstanceId, di
 
 export type ViewAct = { "kind": "open", url: string, } | { "kind": "copy", text: string, };
 
-export type ViewActParams = { placement: PlacementId, instance: InstanceId, act: ViewAct, gesture: boolean, };
+export type ViewActParams = { placement: PlacementId, instance: InstanceId, act: ViewAct, gesture: boolean, 
+/**
+ * The person's act in the page that this is of, counted as in `view.post`: one that went to another plugin does
+ * nothing at once here. Absent: none.
+ */
+press?: number, };
 
 export type ViewAnswerCloseParams = { placement: PlacementId, ask: number, close: boolean, };
 
@@ -2599,7 +2609,7 @@ export type TrashAskEndedData = { ask: number, };
 
 export type TrashAnswerParams = { ask: number, trash: boolean, };
 
-export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "downloadFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", };
+export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "downloadFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", } | { "kind": "nothing", };
 
 export type RevealTarget = { "terminal": TerminalId } | { "placement": PlacementId };
 

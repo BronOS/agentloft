@@ -76,6 +76,8 @@ pub struct Caps {
     pub allows: Vec<HomeAllow>,
     /// What it opens files with.
     pub openers: Vec<Opens>,
+    /// Its backend runs all the time while it is on.
+    pub keep_running: bool,
 }
 
 /// One opener, by its id, and whether it changes the files opened with it.
@@ -291,6 +293,10 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
         ));
     }
     // The rest.
+    if caps.keep_running {
+        let text = vec![t("Runs all the time while it is on")];
+        out.push(line("keepRunning".into(), Tone::Other, "info", text, Some("Also when none of its views is open.")));
+    }
     for f in caps.files.iter().filter(|f| !f.write) {
         let text = match f.root.as_str() {
             "$project" => vec![t("Read files in this project")],
@@ -384,6 +390,7 @@ pub fn caps(m: &Manifest) -> Caps {
         copied: home.map(|h| h.copy.clone()).unwrap_or_default(),
         allows: home.map(|h| h.allows.clone()).unwrap_or_default(),
         openers: m.contributes.openers.iter().map(|o| Opens { id: o.id.clone(), write: o.write }).collect(),
+        keep_running: m.keep_running,
     }
 }
 
@@ -682,6 +689,7 @@ mod tests {
             copied: vec![],
             allows: vec![],
             openers: vec![],
+            keep_running: false,
         }
     }
 
@@ -964,6 +972,20 @@ mod scope_tests {
         assert!(widening(&two, &with_skills(&["skills/review", "skills/test"])).is_empty(), "the same, reordered");
         assert_eq!(render(&kept_lines(&caps(&two), &caps(&one))), ["Run Adds instructions your agents follow"]);
         assert!(kept_lines(&caps(&one), &caps(&two)).is_empty(), "the new line replaces it");
+    }
+
+    /// Running all the time is said, and an update that begins it asks again; one that ends it does not.
+    #[test]
+    fn running_all_the_time_is_said_and_widens() {
+        let lazy = with(serde_json::json!({}));
+        let kept = Manifest { keep_running: true, ..lazy.clone() };
+        let said = "Runs all the time while it is on";
+        assert_eq!(render(&lines(&caps(&kept))), [format!("Other {said}")]);
+        assert!(!render(&lines(&caps(&lazy))).iter().any(|l| l.contains(said)));
+        assert_eq!(render(&widening_lines(&caps(&lazy), &caps(&kept))), [format!("Other new {said}")]);
+        assert_eq!(widening(&lazy, &kept).len(), 1, "the update dialog asks");
+        assert!(widening(&kept, &lazy).is_empty() && widening(&kept, &kept).is_empty());
+        assert_eq!(render(&kept_lines(&caps(&kept), &caps(&kept))), [format!("Other {said}")]);
     }
 
     /// A right worded as a warning (it acts as the person: types into their agents, starts agents or terminals) is drawn

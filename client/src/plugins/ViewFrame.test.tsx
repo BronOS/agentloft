@@ -231,14 +231,14 @@ describe('a view frame', () => {
   it('a page’s effect goes to the daemon alone, which sends it back as client.effect: the frame runs none itself', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
     const acted: unknown[] = []
-    const a = attached({ act: async (x, gesture) => void acted.push([x, gesture]) })
+    const a = attached({ act: async (x, gesture, press) => void acted.push([x, gesture, press]) })
     const v = await mount({}, a)
     const port = await handshake(v.iframe()!)
     const done = nextOn(port, 'done')
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
     port.postMessage({ t: 'act', id: 4, act: { kind: 'open', url: 'https://example.com/' } })
     expect(await act(async () => done)).toEqual({ t: 'done', id: 4 })
-    expect(acted).toEqual([[{ kind: 'open', url: 'https://example.com/' }, false]])
+    expect(acted).toEqual([[{ kind: 'open', url: 'https://example.com/' }, false, undefined]])
     expect(opened).not.toHaveBeenCalled()
     expect(screen.queryByText(/wants to open/)).toBeNull()
     // The daemon's refusal is the page's answer.

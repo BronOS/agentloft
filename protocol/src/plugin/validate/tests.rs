@@ -385,6 +385,16 @@ fn adapter() -> Value {
 }
 
 #[test]
+fn keep_running_needs_app_scope() {
+    let app = with(minimal(), &["scope"], json!("app"));
+    check(with(app.clone(), &["keepRunning"], json!(true))).unwrap();
+    check(with(app, &["keepRunning"], json!(false))).unwrap();
+    let e = refused(with(minimal(), &["keepRunning"], json!(true)));
+    assert_eq!(e.field, "keepRunning", "{e}");
+    assert!(e.message.contains("app"), "{e}");
+}
+
+#[test]
 fn an_agent_entry_needs_app_scope() {
     check(adapter()).unwrap();
     let e = refused(with(adapter(), &["scope"], json!("project")));

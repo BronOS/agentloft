@@ -24,7 +24,7 @@ use crate::plugins::fetch::Slots;
 use crate::plugins::ports::{HostKey, within_message_cap};
 use crate::plugins::record::PluginRecord;
 use crate::plugins::services::{self as rules, IN_FLIGHT_PER_PAIR};
-use crate::router::{Call, Caller, HandlerError, Limit, Router};
+use crate::router::{Call, Caller, ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
 
 /// How long a service event's handler may run: its call stays pending, and `for` it, that long.
@@ -120,6 +120,15 @@ fn hand_on(s: &State, cause: Option<&CallFrom>, act: Option<Arc<Click>>) -> Resu
     Ok((*window, there))
 }
 
+/// A click that arrived at the provider is used up, whatever it does with it. Where it did nothing (it refused, a sign-in
+/// waits already, the window is on another computer), the window counts the press as used too: else the person's next one
+/// would be the same to it, and refused.
+fn tell_when_nothing_came(s: &State, window: ConnectionId, provider: &PluginId, act: &Click) {
+    let (effects, provider, runtime) = (s.plugins.effects.clone(), provider.clone(), tokio::runtime::Handle::current());
+    // In a task of its own: the click ends under whatever lock its last holder has.
+    act.on_nothing(move || drop(runtime.spawn(async move { effects.nothing_came(window, &provider) })));
+}
+
 fn summary(record: &PluginRecord, name: &str) -> ServiceProvider {
     ServiceProvider { plugin: record.id.clone(), version: rules::version(record, name) }
 }
@@ -180,6 +189,9 @@ async fn call_service(
         handed,
     };
     let what = CallPayload::Service { name: p.name, method: p.method, args: p.args };
+    if let (Some(window), Some(act)) = (handed, &act) {
+        tell_when_nothing_came(s, ConnectionId(window), &provider.id, act);
+    }
     let deadline = std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
     let result = s.plugins.hosts.call_with(rules::key_in(&provider, &project), what, Some(from), act, deadline).await?;
     rules::share_all(s.plugins.blobs.as_ref(), &result, &provider.id, &me.id)

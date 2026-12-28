@@ -5,7 +5,8 @@
 //!
 //! A plugin may hand its click on to another with a service call (ADR 0063): that uses it up here, and the call carries a
 //! click of its own kind, as old as the press, good for one act there of the two that [`Use::Handed`] names. It cannot be
-//! handed on again, and it is good for nothing that a click in the plugin's own page is.
+//! handed on again, and it is good for nothing that a click in the plugin's own page is. A press that opened a link is not
+//! handed on, and where nothing comes of one that was, the window is told ([`Click::on_nothing`]).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -37,10 +38,22 @@ pub struct Click {
 struct Inner {
     at: Time,
     used: Option<Use>,
+    /// A link of the plugin's opened at once for it.
+    linked: bool,
     /// The act before this one in the same window.
     before: Option<Arc<Click>>,
     /// For a click handed on: the one it was made from, until the call that carries it is at the provider.
     origin: Option<Arc<Click>>,
+    /// For a click handed on: what to do when it is gone and nothing came of it.
+    nothing: Option<Nothing>,
+}
+
+struct Nothing(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for Nothing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Nothing")
+    }
 }
 
 /// The refusal of what needs a click that is handed on, where there is no good one.
@@ -50,6 +63,10 @@ pub fn no_click() -> WireError {
 }
 
 impl Inner {
+    fn new(at: Time) -> Inner {
+        Inner { at, used: None, linked: false, before: None, origin: None, nothing: None }
+    }
+
     /// The second half of a double click: the act before opened this very file a moment ago. That is still the one file, and
     /// uses up nothing: where the browser told the window of fewer presses than there were, this act is the next click's.
     fn is_twice(&self, now: Time, what: &Use) -> bool {
@@ -70,14 +87,14 @@ impl Inner {
 
 impl Click {
     pub fn new(at: Time) -> Click {
-        Click::of(Inner { at, used: None, before: None, origin: None }, false)
+        Click::of(Inner::new(at), false)
     }
 
     /// The act after `before` in the same window.
     pub fn after(before: Arc<Click>, at: Time) -> Click {
         // Only the one before counts, so no more are kept.
         before.lock().before = None;
-        Click::of(Inner { at, used: None, before: Some(before), origin: None }, false)
+        Click::of(Inner { before: Some(before), ..Inner::new(at) }, false)
     }
 
     fn of(inner: Inner, handed: bool) -> Click {
@@ -89,19 +106,37 @@ impl Click {
     }
 
     /// Uses it up, and answers the click that the call to another plugin carries, as old as this one was last seen. None:
-    /// it is no good any more, or was itself handed on. Dropped before it [`arrived`](Click::arrived), that click gives this
-    /// one back.
+    /// it is no good any more, opened a link, or was itself handed on. Dropped before it [`arrived`](Click::arrived), that
+    /// click gives this one back.
     pub fn hand_on(self: &Arc<Click>, now: Time) -> Option<Arc<Click>> {
         let at = {
             let mut inner = self.lock();
-            if self.handed || !inner.is_good(now, &Use::HandOn) {
+            if self.handed || inner.linked || !inner.is_good(now, &Use::HandOn) {
                 return None;
             }
             inner.used = Some(Use::HandOn);
             inner.at
         };
-        let there = Inner { at, used: None, before: None, origin: Some(self.clone()) };
+        let there = Inner { origin: Some(self.clone()), ..Inner::new(at) };
         Some(Arc::new(Click::of(there, true)))
+    }
+
+    /// For a click handed on: `tell` runs once the last call that could use it is over, when it had arrived and nothing came
+    /// of it (the provider refused, or did something else).
+    pub fn on_nothing(&self, tell: impl FnOnce() + Send + 'static) {
+        self.lock().nothing = Some(Nothing(Box::new(tell)));
+    }
+
+    /// A link is about to open at once for it: from here on it goes to no other plugin. `None`: it went to one already, so
+    /// the link has to ask. `Some(true)`: the first link.
+    pub fn opens_a_link(&self) -> Option<bool> {
+        let mut inner = self.lock();
+        (inner.used != Some(Use::HandOn)).then(|| !std::mem::replace(&mut inner.linked, true))
+    }
+
+    /// The first link did not go out.
+    pub fn opened_no_link(&self) {
+        self.lock().linked = false;
     }
 
     /// Whether the person's act went to another plugin: then nothing more comes of it here, a link neither.
@@ -147,9 +182,13 @@ impl Click {
 
 impl Drop for Click {
     fn drop(&mut self) {
-        let origin = self.inner.get_mut().ok().and_then(|inner| inner.origin.take());
-        if let Some(origin) = origin {
+        let Ok(inner) = self.inner.get_mut() else { return };
+        if let Some(origin) = inner.origin.take() {
             origin.give_back();
+        } else if inner.used.is_none()
+            && let Some(Nothing(tell)) = inner.nothing.take()
+        {
+            tell();
         }
     }
 }
@@ -234,5 +273,48 @@ mod tests {
         assert!(click.is_good(Time(GESTURE_MS), &file("a")) && !click.is_good(Time(GESTURE_MS + 1), &file("a")));
         assert!(click.hand_on(Time(GESTURE_MS + 1)).is_none(), "too late to hand on");
         assert!(click.take(Time(1), file("a")) && click.hand_on(Time(1)).is_none(), "a file had it");
+    }
+
+    #[test]
+    fn a_click_that_opened_a_link_goes_to_no_other_plugin() {
+        let click = Arc::new(Click::new(Time(0)));
+        assert_eq!((click.opens_a_link(), click.opens_a_link()), (Some(true), Some(false)));
+        click.again(Time(100));
+        assert!(click.hand_on(Time(100)).is_none() && !click.is_handed_on());
+        assert!(click.is_good(Time(100), &file("a")), "a file of the plugin's own, as before");
+        click.opened_no_link();
+        let _there = click.hand_on(Time(100)).expect("the link was refused");
+        assert_eq!(click.opens_a_link(), None, "and the other way round");
+        let click = Arc::new(Click::new(Time(100)));
+        click.opens_a_link();
+        assert!(Arc::new(Click::after(click, Time(200))).hand_on(Time(200)).is_some(), "the next press is another");
+    }
+
+    #[test]
+    fn a_click_handed_on_for_nothing_says_so_once() {
+        let told = Arc::new(Mutex::new(0));
+        let hand = || {
+            let click = Arc::new(Click::new(Time(0)));
+            let (there, told) = (click.hand_on(Time(0)).unwrap(), told.clone());
+            there.on_nothing(move || *told.lock().unwrap() += 1);
+            (click, there)
+        };
+        let (click, there) = hand();
+        drop(there);
+        assert!(click.is_good(Time(0), &Use::Other), "it never arrived: the click is there again, and nothing is said");
+        assert_eq!(*told.lock().unwrap(), 0);
+        let (_click, there) = hand();
+        there.arrived();
+        assert!(there.take(Time(0), Use::Handed));
+        drop(there);
+        assert_eq!(*told.lock().unwrap(), 0, "something came of it");
+        let (click, there) = hand();
+        there.arrived();
+        let still_there = there.clone();
+        drop(there);
+        assert_eq!(*told.lock().unwrap(), 0, "a sign-in may still use it after the call was answered");
+        drop(still_there);
+        assert_eq!(*told.lock().unwrap(), 1);
+        assert!(!click.is_good(Time(0), &Use::Other), "used is used");
     }
 }

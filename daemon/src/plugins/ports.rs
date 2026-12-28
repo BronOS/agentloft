@@ -126,6 +126,10 @@ pub trait Registry: Send + Sync {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
     /// Ticks on every change to the records.
     fn changes(&self) -> watch::Receiver<u64>;
+    /// The app plugins whose backend runs all the time ([`PluginRecord::keeps_running`]).
+    fn kept(&self) -> Vec<PluginId> {
+        Vec::new()
+    }
     /// The hosts the plugin's `net` grant names for a backend: the manifest's own, and under each `$setting:<key>`
     /// it names, the hosts an owner saved in that setting (ADR 0027). Never `public`.
     fn net_hosts(&self, id: &PluginId, _project: Option<&ProjectId>) -> Vec<String> {
@@ -164,6 +168,8 @@ pub enum HoldKind {
     Agent(agentloft_protocol::TerminalId),
     /// A sign-in that waits for the person: the call that began it is answered long before.
     SignIn,
+    /// The plugin's own `keepRunning`, while it is on anywhere: it outlives a crash and a stop.
+    Kept,
 }
 
 /// A hold, released when dropped.
@@ -318,7 +324,10 @@ pub trait Hosts: Send + Sync {
         let _ = project;
         self.restart(plugin, reason)
     }
-    /// The daemon is exiting: stop every backend by `by`.
+    /// From now on the backends of the plugins that keep running ([`Registry::kept`]) are started, and started again.
+    /// Answers at once: nobody waits for them.
+    fn keep_running(&self) {}
+    /// The daemon is exiting: stop every backend by `by`; none starts any more.
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.
     fn subs(&self, key: &HostKey) -> Option<Arc<Subs>>;
@@ -455,6 +464,8 @@ pub trait Effects: Send + Sync {
     ) -> Result<(), WireError> {
         Err(not_built())
     }
+    /// Nothing came of a click that `by` was handed: its window counts it as used.
+    fn nothing_came(&self, _connection: ConnectionId, _by: &PluginId) {}
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.

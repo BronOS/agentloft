@@ -1095,8 +1095,10 @@ impl Views for Live {
             return Err(refused("a guest's page opens no link and writes no clipboard").because(reason::NO_CLIENT));
         }
         self.with_mine(connection, p.placement, p.instance, |_| ())?;
+        // Of the press the window says it is: one that went to another plugin opens and copies nothing at once here.
+        let press = p.press.and_then(|n| self.act_of(connection, n, p.gesture));
         if p.gesture {
-            self.effects.gesture(connection, &plugin, None);
+            self.effects.gesture(connection, &plugin, press.as_ref());
         }
         let effect = match &p.act {
             ViewAct::Open { url } => Effect::Open { url: url.clone() },

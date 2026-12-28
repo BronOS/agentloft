@@ -133,6 +133,22 @@ describe('what a page sends', () => {
     }
   })
 
+  it('a link is of the same press as the message before it, so that one press is not a link and a hand-over', async () => {
+    const r = rig(true)
+    r.ready(r.win)
+    const p = pagePort(r.sent)
+    const open = { t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } }
+    for (const m of [{ t: 'msg', data: 1 }, open, { t: 'act', id: 2, act: { kind: 'sendToAgent' } }]) {
+      const arrived = r.arrives()
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage(m)
+      await arrived
+    }
+    expect(r.acts).toEqual([expect.any(Number), r.acts[0], undefined])
+    p.close()
+    r.ch.close()
+  })
+
   it('a click elsewhere in the window is no gesture for a page whose frame does not have the focus', async () => {
     // The window's activation lasts seconds after a click on core's own chrome (a tab, a project); a page that acts
     // then, without the person touching it, is not clicked.

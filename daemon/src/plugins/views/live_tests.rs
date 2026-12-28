@@ -69,7 +69,7 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
 
 /// What the views asked of the effects limiter.
 #[derive(Default)]
-struct SeenEffects(Mutex<Vec<String>>);
+struct SeenEffects(Mutex<Vec<String>>, Mutex<Option<Arc<Click>>>);
 
 impl crate::plugins::ports::Effects for SeenEffects {
     fn send(
@@ -93,7 +93,8 @@ impl crate::plugins::ports::Effects for SeenEffects {
         Ok(())
     }
 
-    fn gesture(&self, connection: ConnectionId, _: &PluginId, _: Option<&Arc<Click>>) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId, act: Option<&Arc<Click>>) {
+        *self.1.lock().unwrap() = act.cloned();
         self.0.lock().unwrap().push(format!("gesture {}", connection.0));
     }
 }
@@ -865,6 +866,7 @@ async fn a_page_acts_only_in_its_own_owners_client() {
         instance,
         act: agentloft_protocol::ViewAct::Open { url: "https://example.com/".into() },
         gesture,
+        press: None,
     };
     w.views.act(ConnectionId(1), &act(mine.instance, true)).unwrap();
     w.views.act(ConnectionId(1), &act(mine.instance, false)).unwrap();
@@ -1099,6 +1101,33 @@ async fn one_act_is_one_click_in_all_its_messages() {
     assert!(say(1, mine.instance, None).is_none());
     assert!(!Arc::ptr_eq(&first, &say(2, theirs.instance, Some(1)).unwrap()), "each window counts its own");
     assert!(!Arc::ptr_eq(&first, &say(1, mine.instance, Some(2)).unwrap()));
+}
+
+/// A page's own effect is of the act its window says, the same one as its messages to the backend: so what became of the
+/// press there (it went to another plugin) counts for a link too.
+#[tokio::test]
+async fn a_pages_effect_is_of_the_same_act_as_its_messages() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let instance = w.views.attach(attacher(1, false), placement).unwrap().instance;
+    settle().await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let data = serde_json::json!(1);
+    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, act: Some(4), req: None };
+    futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(1), p, deadline)).unwrap().unwrap();
+    let said = w.hosts.acts.lock().unwrap().last().cloned().unwrap().unwrap();
+    let gesture_of = |gesture, press| {
+        *w.effects.1.lock().unwrap() = None;
+        let act = agentloft_protocol::ViewAct::Copy { text: "x".into() };
+        w.views
+            .act(ConnectionId(1), &agentloft_protocol::ViewActParams { placement, instance, act, gesture, press })
+            .unwrap();
+        w.effects.1.lock().unwrap().take()
+    };
+    assert!(Arc::ptr_eq(&said, &gesture_of(true, Some(4)).unwrap()));
+    assert!(gesture_of(false, Some(5)).is_none(), "no act begins without the person");
+    assert!(!Arc::ptr_eq(&said, &gesture_of(true, Some(5)).unwrap()), "the next press");
 }
 
 #[tokio::test]
