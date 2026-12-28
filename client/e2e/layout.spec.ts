@@ -28,17 +28,18 @@ for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2,
   test.describe(`at ${scale}x, ${colorScheme}`, () => {
     test.use({ viewport: { width: 1288, height: 800 }, deviceScaleFactor: scale, colorScheme })
 
-    test('two rows: the project, Share and the panel buttons share the title row’s middle; the tabs and + the tab row’s', async ({ page }) => {
+    test('the project, Share and the panel buttons share the title row’s middle; the tabs and + the middle of the card’s head', async ({ page }) => {
       await signIn(page, daemon)
       const bar = (await page.getByRole('banner').boundingBox())!
       const title = (await page.locator('.titlerow').boundingBox())!
       const row = (await page.locator('.tabline').boundingBox())!
       const tabs = page.getByRole('tablist', { name: 'Tabs' })
       await expect(tabs.getByRole('tab')).toHaveCount(1)
-      // The title row on top, the tab row right under it, both the bar's width.
-      expect(title.y).toBe(bar.y)
-      expect(Math.abs(row.y - (title.y + title.height))).toBeLessThanOrEqual(1)
-      expect(Math.abs(row.y + row.height - (bar.y + bar.height))).toBeLessThanOrEqual(1)
+      // The title row is the bar; the tabs' row is the head of the card right under it, inside the card's border.
+      const card = (await page.getByRole('main').boundingBox())!
+      expect(title).toEqual(bar)
+      expect(card.y).toBe(bar.y + bar.height)
+      expect([row.x, row.y, row.width]).toEqual([card.x + 1, card.y + 1, card.width - 2])
       const rows = [
         [title, [
           ['the project', page.getByRole('button', { name: /^Project:/ })],
@@ -55,8 +56,7 @@ for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2,
           const box = (await el.boundingBox())!
           expect(box.y, `${what} is inside its row`).toBeGreaterThanOrEqual(box0.y)
           expect(box.y + box.height, `${what} is inside its row`).toBeLessThanOrEqual(box0.y + box0.height)
-          // The tab row keeps 2 px under its tabs for the raised tab's shadow.
-          expect(Math.abs(middle(box) - middle(box0)), `${what} is on its row's middle`).toBeLessThanOrEqual(box0 === row ? 1.5 : 1)
+          expect(Math.abs(middle(box) - middle(box0)), `${what} is on its row's middle`).toBeLessThanOrEqual(1)
         }
       }
       // The project's name and Share's label share one baseline.
@@ -72,7 +72,7 @@ for (const [scale, colorScheme] of [[1, 'light'], [2, 'light'], [1, 'dark'], [2,
       expect(cut, 'the name is cut').toBe(false)
     })
 
-    test('the terminal card starts under the bar and fills the window to its edges', async ({ page }) => {
+    test('the centre’s card starts under the bar and fills the window to its edges', async ({ page }) => {
       await signIn(page, daemon)
       await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
       const bar = (await page.getByRole('banner').boundingBox())!

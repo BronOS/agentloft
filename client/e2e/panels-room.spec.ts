@@ -82,7 +82,8 @@ test('the right panel makes room first, then the left; the strips stay, and each
     }
     const c = await box(centre(page))
     expect(c.width, `${width}`).toBeGreaterThanOrEqual(719)
-    expect(c.height, `${height}`).toBeGreaterThanOrEqual(299)
+    // 300 for the agent, and its tabs over it, which are none of that.
+    expect(c.height, `${height}`).toBeGreaterThanOrEqual(335)
   }
   await expect(panelButton(page, 'Right panel')).toHaveAttribute('aria-pressed', 'true')
   // Away is not hidden: the next start in a wide window shows it.
@@ -144,7 +145,8 @@ test('with no room, the icon, the button and the key open a panel over the centr
     // Beside its strip, over the centre and only a part of it, with the keys; the left one stays.
     const [p, s, c] = [await box(over(page, 'right')), await box(strip(page, 'right')), await box(centre(page))]
     expect(Math.abs(p.x + p.width - s.x)).toBeLessThanOrEqual(1)
-    expect([p.y, c.x + 40 <= p.x]).toEqual([c.y, true])
+    // Under the centre's tabs: their row and the card's edge.
+    expect([p.y, c.x + 40 <= p.x]).toEqual([c.y + 37, true])
     await expect(panel(page, 'left')).toBeVisible()
     await expect(input(over(page, 'right'))).toBeFocused()
     await typed(page, 'east', 'e')
@@ -184,7 +186,7 @@ test('one panel at a time is over the centre', async ({ page }) => {
     await typed(page, name, name)
     const [p, c] = [await box(over(page, side)), await box(centre(page))]
     expect(p.x).toBeGreaterThanOrEqual(c.x - 1)
-    expect(p.y).toBeGreaterThanOrEqual(c.y - 1)
+    expect(p.y).toBeGreaterThanOrEqual(c.y + 37)
     expect(p.x + p.width).toBeLessThanOrEqual(c.x + c.width + 1)
     expect(p.y + p.height).toBeLessThanOrEqual(c.y + c.height + 1)
     expect(p.width * p.height).toBeLessThan(c.width * c.height * 0.9)
