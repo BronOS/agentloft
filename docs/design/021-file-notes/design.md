@@ -15,7 +15,8 @@ agent's tab. In a tab, a split or a panel a file has none of this.
 
 | Part | Where |
 |---|---|
-| The notes, their panel, the note box, Send | core, `client/src/files/notes/` |
+| The notes, their panel, the note box, Send | core, `client/src/notes/`, for any subject (`subject.ts`) |
+| What is a file's in them: its key, its words, saving first, closing after | core, `client/src/files/notes/` |
 | What is selected, and the marks in the text | the page that shows the file, through `view.file.takeNotes` |
 | The editor's side of that | `createEditor` in the SDK, so every plugin that uses it has it |
 | The line typed after the notes | the send gate: `agents.send` with `file` |

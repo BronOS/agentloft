@@ -3,14 +3,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NoteMark, NotesPage, Passage } from '../../plugins/pageFile.ts'
 import type { SendTarget } from '../../agents/SendPanel.tsx'
+import { tooLong } from '../../notes/compose.ts'
+import { Desk } from '../../notes/desk.ts'
+import { offered } from '../../notes/sending.tsx'
+import { count, NotesStore, type Note as AnyNote } from '../../notes/store.ts'
+import { Waiting } from '../../notes/waiting.ts'
 import type { Session } from '../../session/session.ts'
-import { compose, tooLong, typedLine } from './compose.ts'
-import { Desk } from './desk.ts'
-import { offered } from './sending.tsx'
-import { count, NotesStore, type Note } from './store.ts'
-import { Waiting } from './waiting.ts'
+import { compose, typedLine } from './compose.ts'
+import { follow } from './desk.ts'
+import { fileSubject } from './subject.ts'
 
-const AT = { project: 'p1', path: 'src/a.ts' }
+type Note = AnyNote<Passage>
+const PATH = 'src/a.ts'
+const file = (path: string, project = 'p1') => fileSubject({ project, path })
+const AT = file(PATH)
 const on = (line: number, quote = `line ${line}`, over: Partial<Passage> = {}): Passage => ({ line, column: 0, endLine: line, endColumn: quote.length, quote, ...over })
 const note = (id: number, line: number, text = `note ${id}`, over: Partial<Note> = {}): Note => ({ id, text, on: on(line), gone: false, ...over })
 
@@ -31,7 +37,7 @@ function storage(full = false) {
 describe('the text an agent gets', () => {
   it('names the file, then the comment on all of it, then each note with its lines and text', () => {
     const notes = [note(1, 2, 'first\nsecond'), note(2, 5, 'why?', { on: on(5, 'a\nb', { endLine: 6, endColumn: 1 }) }), note(3, 9, 'gone', { gone: true })]
-    expect(compose(AT.path, { notes, whole: ' All of it ' })).toBe(`My notes on the file src/a.ts
+    expect(compose(PATH, { notes, whole: ' All of it ' })).toBe(`My notes on the file src/a.ts
 
 On the whole file: All of it
 
@@ -48,16 +54,16 @@ On the whole file: All of it
 3. Text that is no longer there:
    > line 9
    Note: gone`)
-    expect(compose(AT.path, { notes: [], whole: ' \n ' })).toBeNull()
+    expect(compose(PATH, { notes: [], whole: ' \n ' })).toBeNull()
   })
 
   it('cuts a long quote, says a passage that ends at the start of a line is not on it, and has no control characters', () => {
     const long = Array.from({ length: 50 }, (_, i) => `l${i}`).join('\n')
-    const got = compose(AT.path, { notes: [note(1, 1, 'x\u001b[2J\u0007', { on: on(1, long, { endLine: 51, endColumn: 0 }) })], whole: '' })!
+    const got = compose(PATH, { notes: [note(1, 1, 'x\u001b[2J\u0007', { on: on(1, long, { endLine: 51, endColumn: 0 }) })], whole: '' })!
     expect(got).toContain('1. Lines 1 to 50:')
     expect(got).toContain('   > l39\n   > …\n   Note: x[2J')
     expect(got).not.toContain('l40')
-    expect(compose(AT.path, { notes: [note(1, 1, 'x', { on: on(1, 'y'.repeat(3000)) })], whole: '' })).toContain(`${'y'.repeat(2000)}\n   > …`)
+    expect(compose(PATH, { notes: [note(1, 1, 'x', { on: on(1, 'y'.repeat(3000)) })], whole: '' })).toContain(`${'y'.repeat(2000)}\n   > …`)
   })
 
   it('types a line the send gate takes, whatever the path', () => {
@@ -80,7 +86,7 @@ describe('what is kept', () => {
     other.heard([...s.m.keys()][0]!)
     expect(heard).toHaveBeenCalledOnce()
     expect(other.get(AT)).toEqual(here.get(AT))
-    expect(other.get({ ...AT, project: 'p2' }).notes).toEqual([])
+    expect(other.get(file(PATH, 'p2')).notes).toEqual([])
     here.set(AT, { notes: [], whole: ' ' })
     expect(s.m.size).toBe(0)
   })
@@ -96,7 +102,7 @@ describe('what is kept', () => {
     s.m.set('agentloft.notes.p1:b', 'not json')
     const store = new NotesStore(s)
     expect(store.get(AT)).toEqual({ notes: [], whole: '' })
-    expect(store.get({ project: 'p1', path: 'b' })).toEqual({ notes: [], whole: '' })
+    expect(store.get(file('b'))).toEqual({ notes: [], whole: '' })
   })
 
   it('what 0.4.0 kept is still there, and is kept the same, byte for byte', () => {
@@ -139,17 +145,17 @@ describe('what is kept', () => {
     add(b, 3)
     expect(b.get(AT)).toEqual({ notes: [note(3, 3)], whole: 'Why?' })
     a.now(AT)
-    for (const w of [a, b]) w.follow('p1', [{ was: AT.path, path: 'src/b.ts' }])
-    expect(b.now({ ...AT, path: 'src/b.ts' }).whole).toBe('Why?')
+    for (const w of [a, b]) follow(w, 'p1', [{ was: PATH, path: 'src/b.ts' }])
+    expect(b.now(file('src/b.ts')).whole).toBe('Why?')
   })
 
   it('goes along to new names, also when two files change theirs with each other', () => {
     const store = new NotesStore(storage())
-    store.set({ project: 'p1', path: 'a' }, { notes: [note(1, 1)], whole: 'A' })
-    store.set({ project: 'p1', path: 'b' }, { notes: [note(2, 1)], whole: 'B' })
-    store.follow('p1', [{ was: 'a', path: 'b' }, { was: 'b', path: 'a' }])
-    expect(store.get({ project: 'p1', path: 'a' }).whole).toBe('B')
-    expect(store.get({ project: 'p1', path: 'b' }).notes.map((n) => n.id)).toEqual([1])
+    store.set(file('a'), { notes: [note(1, 1)], whole: 'A' })
+    store.set(file('b'), { notes: [note(2, 1)], whole: 'B' })
+    follow(store, 'p1', [{ was: 'a', path: 'b' }, { was: 'b', path: 'a' }])
+    expect(store.get(file('a')).whole).toBe('B')
+    expect(store.get(file('b')).notes.map((n) => n.id)).toEqual([1])
   })
 
   it('what comes back stands beside what was written since', () => {
@@ -278,12 +284,12 @@ describe('notes that wait for their agent', () => {
     const store = new NotesStore(storage())
     const w = new Waiting(session, store)
     let at = AT
-    const add = (send: string) => w.add(send, { terminal: 1, title: '“a”', at: () => at, notes: { notes: [note(1, 1)], whole: '' }, text: 'x' })
+    const add = (send: string) => w.add(send, { terminal: 1, title: '“a”', on: () => at, notes: { notes: [note(1, 1)], whole: '' }, text: 'x' })
     return {
       store, add, heard: (d: unknown) => heard?.(d), w,
       again: async () => (live?.(client), await vi.advanceTimersByTimeAsync(1000)),
       count: async (n: number) => ((waits = n), changed?.(), await vi.advanceTimersByTimeAsync(1000)),
-      rename: (path: string) => void (at = { ...AT, path }),
+      rename: (path: string) => void (at = file(path)),
     }
   }
 
@@ -311,7 +317,7 @@ describe('notes that wait for their agent', () => {
     x.add('s1')
     x.rename('src/b.ts')
     x.heard({ send: 's1', terminal: 1, outcome: 'dropped', reason: 'closed' })
-    expect([count(x.store.get(AT)), count(x.store.get({ ...AT, path: 'src/b.ts' }))]).toEqual([0, 1])
+    expect([count(x.store.get(AT)), count(x.store.get(file('src/b.ts')))]).toEqual([0, 1])
   })
 
   it('after the connection was away the daemon says what became of them, also of those that waited on', async () => {

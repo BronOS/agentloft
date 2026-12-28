@@ -38,10 +38,7 @@ export interface Passage {
 }
 
 /** A note as the page marks it: never what it says. `number` 0: the person is writing it. */
-export interface NoteMark extends Passage {
-  id: number
-  number: number
-}
+export type NoteMark<P = Passage> = P & { id: number; number: number }
 
 /** Where something is in the page's own viewport, in CSS pixels. */
 export interface PageBox {
@@ -50,18 +47,18 @@ export interface PageBox {
   bottom: number
 }
 
-/** A page, as the keeper of the file's notes reaches it. */
-export interface NotesPage {
+/** A page, as the keeper of the notes on what it shows reaches it. `P`: where a note is, there. */
+export interface NotesPage<P = Passage> {
   /** All notes there are; null: none are written here. */
-  show(notes: NoteMark[] | null): void
+  show(notes: NoteMark<P>[] | null): void
   reveal(id: number): void
 }
 
 /** What a page tells of the notes, for as long as it lives. */
-export interface PageNotes {
+export interface PageNotes<P = Passage> {
   takes(on: boolean): void
-  selected(passage: Passage | null, at: PageBox | null): void
-  moved(notes: readonly (({ id: number } & Passage) | { id: number; gone: true })[]): void
+  selected(passage: P | null, at: PageBox | null): void
+  moved(notes: readonly (({ id: number } & P) | { id: number; gone: true })[]): void
   pressed(id: number): void
   end(): void
 }

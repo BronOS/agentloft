@@ -1,17 +1,14 @@
-// The person's notes on a file in an overlay, from docs/ux/screens/file-notes.html: the bar's Notes and Send, the list
-// beside the text, and over the text the button for what is selected and the field a note is written in. All of it is
-// core's: the page under it only marks the text.
+// The person's notes, from docs/ux/screens/file-notes.html: the bar's Notes and Send, the list beside the text, and over
+// the text the button for what is selected and the field a note is written in. All of it is core's: the page under it
+// only marks the text.
 
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { where } from '../../keys.ts'
-import type { PageBox } from '../../plugins/pageFile.ts'
-import { AgentMark, Icon, Notice } from '../../ui/kit.tsx'
-import { toast } from '../../ui/toast.tsx'
-import { focusFile } from '../keys.ts'
-import { parts } from '../names.ts'
-import { lineWords } from './compose.ts'
+import { where } from '../keys.ts'
+import type { PageBox } from '../plugins/pageFile.ts'
+import { AgentMark, Icon, Notice } from '../ui/kit.tsx'
+import { toast } from '../ui/toast.tsx'
 import type { Desk } from './desk.ts'
 import type { Sending } from './sending.tsx'
 import { count, type Note } from './store.ts'
@@ -87,8 +84,8 @@ export function NotesTrouble({ desk, sending }: { desk: Desk; sending: Sending }
 
 // ---- the list ----------------------------------------------------------------------------------------------------------
 
-/** The file and its notes, side by side: the notes never cover the text. */
-export function WithNotes({ desk, listId, file, sending, children }: { desk: Desk; listId: string; file: number; sending: Sending; children: ReactNode }): ReactNode {
+/** The text and its notes, side by side: the notes never cover it. `toText` gives the text the keys. */
+export function WithNotes({ desk, listId, toText, sending, children }: { desk: Desk; listId: string; toText: () => void; sending: Sending; children: ReactNode }): ReactNode {
   const v = useView(desk)
   const at = useRef<HTMLDivElement>(null)
   return (
@@ -99,10 +96,10 @@ export function WithNotes({ desk, listId, file, sending, children }: { desk: Des
       data-notes={v.panel ? 'open' : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && e.target instanceof HTMLTextAreaElement) {
-          // Out of a field, not out of the file.
+          // Out of a field, not out of the overlay.
           e.preventDefault()
           e.stopPropagation()
-          return focusFile(file)
+          return toText()
         }
         if (e.key !== 'Enter' || !withMain(e) || composing(e)) return
         e.preventDefault()
@@ -111,7 +108,7 @@ export function WithNotes({ desk, listId, file, sending, children }: { desk: Des
     >
       {children}
       <NotesList desk={desk} id={listId} shown={v.panel} takes={v.takes} />
-      <Over desk={desk} file={file} at={at} sendAll={sending.key} />
+      <Over desk={desk} toText={toText} at={at} sendAll={sending.key} />
     </div>
   )
 }
@@ -119,6 +116,7 @@ export function WithNotes({ desk, listId, file, sending, children }: { desk: Des
 function NotesList({ desk, id, shown, takes }: { desk: Desk; id: string; shown: boolean; takes: boolean }): ReactNode {
   const v = useView(desk)
   const now = useNotes(desk)
+  const { kind, hints } = desk.subject
   const whole = useRef<HTMLTextAreaElement>(null)
   const field = useId()
   const asked = useRef(v.whole)
@@ -139,12 +137,12 @@ function NotesList({ desk, id, shown, takes }: { desk: Desk; id: string; shown: 
         {now.notes.length ? (
           now.notes.map((n, i) => <Card key={n.id} desk={desk} n={n} i={i} look={v.look?.id === n.id ? v.look.n : 0} takes={takes} />)
         ) : (
-          <p className="empty">{takes ? 'Select text in the file to add a note about it.' : 'What shows this file marks no text. Say something about all of it below.'}</p>
+          <p className="empty">{takes ? `Select text in the ${kind} to add a note about it.` : `What shows this ${kind} marks no text. Say something about all of it below.`}</p>
         )}
       </div>
       <div className="whole">
-        <label htmlFor={field}>On the whole file</label>
-        <textarea id={field} ref={whole} value={now.whole} maxLength={MAX_NOTE} placeholder="What you want to say about all of it…" aria-describedby={`${field}-h`} onChange={(e) => desk.setWhole(e.target.value)} />
+        <label htmlFor={field}>On the whole {kind}</label>
+        <textarea id={field} ref={whole} value={now.whole} maxLength={MAX_NOTE} placeholder={hints.whole} aria-describedby={`${field}-h`} onChange={(e) => desk.setWhole(e.target.value)} />
         <small id={`${field}-h`}>It goes with Send, together with the notes above.</small>
       </div>
     </aside>
@@ -152,6 +150,7 @@ function NotesList({ desk, id, shown, takes }: { desk: Desk; id: string; shown: 
 }
 
 function Card({ desk, n, i, look, takes }: { desk: Desk; n: Note; i: number; look: number; takes: boolean }): ReactNode {
+  const { kind } = desk.subject
   const card = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
   // Looked at: in sight, and it stands out for a moment.
@@ -174,7 +173,7 @@ function Card({ desk, n, i, look, takes }: { desk: Desk; n: Note; i: number; loo
     <div className="card" ref={card}>
       <div className="top">
         <span className="num">{i + 1}</span>
-        <span className="ln">{n.gone ? 'This text is gone from the file' : lineWords(n)}</span>
+        <span className="ln">{n.gone ? `This text is gone from the ${kind}` : desk.subject.at(n.on)}</span>
         <button type="button" className="al-ghost al-icon" aria-label={`Edit note ${i + 1}`} title="Edit" onClick={() => setEditing(true)}>
           <Icon name="pen" />
         </button>
@@ -185,7 +184,7 @@ function Card({ desk, n, i, look, takes }: { desk: Desk; n: Note; i: number; loo
       {n.gone || !takes ? (
         <div className={`q${n.gone ? ' lost' : ''}`}>{n.on.quote}</div>
       ) : (
-        <button type="button" className="q" title="Show it in the file" onClick={() => desk.look(n.id, true)}>
+        <button type="button" className="q" title={`Show it in the ${kind}`} onClick={() => desk.look(n.id, true)}>
           {n.on.quote}
         </button>
       )}
@@ -231,7 +230,7 @@ function EditNote({ label, text, done }: { label: string; text: string; done: (t
 // ---- over the text -------------------------------------------------------------------------------------------------------
 
 /** What stands over the page: drawn in the dialog itself, since the page's frame is, over everything of the pane. */
-function Over({ desk, file, at, sendAll }: { desk: Desk; file: number; at: RefObject<HTMLDivElement | null>; sendAll: () => void }): ReactNode {
+function Over({ desk, toText, at, sendAll }: { desk: Desk; toText: () => void; at: RefObject<HTMLDivElement | null>; sendAll: () => void }): ReactNode {
   const v = useView(desk)
   if (!v.writing && !v.selected) return null
   const dialog = document.querySelector('dialog.ovl')
@@ -242,13 +241,13 @@ function Over({ desk, file, at, sendAll }: { desk: Desk; file: number; at: RefOb
         <NewNote
           desk={desk}
           add={(text, send) => {
-            if (!desk.add(text)) return toast('There are too many notes on this file: send these first', { error: true })
-            focusFile(file)
+            if (!desk.add(text)) return toast(`There are too many notes on this ${desk.subject.kind}: send these first`, { error: true })
+            toText()
             if (send) sendAll()
           }}
           cancel={() => {
             desk.cancel()
-            focusFile(file)
+            toText()
           }}
         />
       </Beside>,
@@ -270,7 +269,7 @@ function Over({ desk, file, at, sendAll }: { desk: Desk; file: number; at: RefOb
   )
 }
 
-/** Beside a place in the file's page, inside of the page. `below`: under it, and always in sight; else over it, and out of
+/** Beside a place in the page, inside of the page. `below`: under it, and always in sight; else over it, and out of
  * sight with it. */
 function Beside({ at, within, below = false, className, label, children }: { at: PageBox | null; within: RefObject<HTMLDivElement | null>; below?: boolean; className: string; label: string; children: ReactNode }): ReactNode {
   const el = useRef<HTMLDivElement>(null)
@@ -327,7 +326,7 @@ function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: 
       <textarea
         ref={field}
         aria-label="Your note"
-        placeholder="A question, or what should change…"
+        placeholder={desk.subject.hints.note}
         value={text}
         maxLength={MAX_NOTE}
         onChange={(e) => {
@@ -335,7 +334,7 @@ function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: 
           setText(e.target.value)
         }}
         onBlur={() => {
-          // A click in the file, with nothing written: the person went on without a note.
+          // A click in the page, with nothing written: the person went on without a note.
           if (empty) setTimeout(() => document.activeElement instanceof HTMLIFrameElement && !desk.draft.trim() && desk.cancel())
         }}
         onKeyDown={(e) => {
@@ -362,11 +361,4 @@ function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: 
       </div>
     </>
   )
-}
-
-/** Said as the file goes out of its overlay with notes that were not sent. */
-export function saysKept(n: number, path: string, how: 'closed' | 'tab'): void {
-  if (!n) return
-  const notes = n === 1 ? 'Your note is' : `Your ${n} notes are`
-  toast(how === 'closed' ? `${notes} kept: open ${parts(path).name} again to go on` : `${notes} kept for the next time it is in an overlay`)
 }

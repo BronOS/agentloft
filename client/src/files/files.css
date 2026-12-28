@@ -14,6 +14,15 @@
 @container (max-width: 480px) {
   .fbar .by { display: none; }
 }
+/* With notes for an agent in it there is less room: what else can be done with the file goes into a menu. */
+.fbar .few { display: none; }
+@container (max-width: 860px) {
+  .fbar[data-notes] .wide { display: none; }
+  .fbar[data-notes] .few { display: inline-flex; }
+}
+@container (max-width: 640px) {
+  .fbar[data-notes] :is(.saved, .said, .by) { display: none; }
+}
 /* Close button: Left puts the ✕ first (drawn only: in the page it stays last). */
 :root[data-close='left'] .fbar .fx { order: -1; margin-left: -6px; }
 

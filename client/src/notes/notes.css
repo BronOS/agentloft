@@ -1,4 +1,4 @@
-/* Notes on a file, from docs/ux/screens/file-notes.html. */
+/* Notes for an agent, from docs/ux/screens/file-notes.html. */
 .fbar .sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin-inline: 2px; }
 .fbar .notes-btn { gap: 6px; }
 .fbar .notes-btn svg.al-i { width: 14px; height: 14px; }
@@ -6,7 +6,7 @@
 .fbar .splitb { flex: none; }
 .fbar .splitb .main { max-width: 30ch; }
 
-/* The file and its notes, side by side. */
+/* The text and its notes, side by side. */
 .fwith { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .fwith > .fbody { border-radius: inherit; }
 .fwith[data-notes] > .fbody { border-bottom-right-radius: 0; }
@@ -46,14 +46,8 @@ dialog.ovl > .notebox { display: grid; gap: 8px; width: min(380px, calc(100% - 2
 .notebox .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .notebox .hint { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; line-height: 1.35; }
 
-/* Narrower: what else can be done with the file goes into a menu, then the notes go under the text. */
-.fbar .few { display: none; }
-@container (max-width: 860px) {
-  .fbar[data-notes] .wide { display: none; }
-  .fbar[data-notes] .few { display: inline-flex; }
-}
+/* Narrower: the notes go under the text. */
 @container (max-width: 640px) {
-  .fbar[data-notes] :is(.saved, .said, .by) { display: none; }
   .fwith[data-notes] { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
   .fwith[data-notes] > .fbody { border-radius: 0; }
   .notes { border-left: 0; border-top: 1px solid var(--al-border); border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }

@@ -7,18 +7,20 @@ import { useEffect, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
 import { SendSplit, type SplitSend } from '../../agents/SendHost.tsx'
+import { Desk } from '../../notes/desk.ts'
+import { NotesBar, NotesTrouble } from '../../notes/Notes.tsx'
+import { useSending } from '../../notes/sending.tsx'
+import { NotesStore } from '../../notes/store.ts'
 import type { Documents } from '../documents.ts'
-import { Desk } from './desk.ts'
-import { NotesBar, NotesTrouble } from './Notes.tsx'
-import { useSending } from './sending.tsx'
-import { NotesStore } from './store.ts'
+import { filePane } from './pane.ts'
+import { fileSubject } from './subject.ts'
 
 afterEach(cleanup)
 const nothing = async () => {}
 const FILE = { id: 3, project: 'p1', path: 'src/a.ts', generation: 1, preview: false } as unknown as FileInfo
 
 function bar(o: { send?: () => unknown; unsaved?: boolean; given?: boolean; targets?: SplitSend['targets']; openTab?: SplitSend['openTab'] } = {}) {
-  const desk = new Desk(new NotesStore(null), { project: 'p1', path: 'src/a.ts' })
+  const desk = new Desk(new NotesStore(null), fileSubject({ project: 'p1', path: 'src/a.ts' }))
   desk.setWhole('Why?')
   const close = vi.fn()
   const sentTo = vi.fn()
@@ -27,7 +29,7 @@ function bar(o: { send?: () => unknown; unsaved?: boolean; given?: boolean; targ
   const docs = { passing, view: () => (o.unsaved ? { unsaved: true, conflict: null } : null) } as unknown as Documents
   let setTargets: ((t: SplitSend['targets']) => void) | null = null
   function Host() {
-    const sending = useSending(desk, FILE, docs, close)!
+    const sending = useSending(desk, filePane(FILE, docs, close))!
     return (
       <>
         <NotesBar desk={desk} listId="l" sending={sending} />

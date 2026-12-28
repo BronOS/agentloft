@@ -84,8 +84,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
   `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
   tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
-  pane, its bar, saving, conflicts and transfers, its `notes/` the person's notes for an
-  agent (ADR 0061), and `client/src/terminal/` has paths and drops.
+  pane, its bar, saving, conflicts and transfers, its `notes/` a file as what notes are on; `client/src/notes/` keeps,
+  draws and sends the person's notes for an agent, on any subject (ADR 0061); `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
