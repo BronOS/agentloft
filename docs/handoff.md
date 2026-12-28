@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-28, 0.4.0 with notes on a file)
+# Handoff: what is next (2026-12-28, 0.4.0 with notes on a file is released)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -23,6 +23,11 @@ The desktop app's window tests were not run for it: nothing in `desktop/` change
 
 The suites on the Mac before the merge, all green: `cargo test` 2,122; the client 1,235; the SDK and the desktop's own;
 Playwright: Chromium 544, WebKit 386.
+
+Released on 2026-12-28, on GitHub and Homebrew. The release job built and checked the three packages, then found no free
+Mac for the app in over an hour of tries, so the owner had the app packed on his Mac: `scripts/build-app` at the tag, from
+the job's packages, and `scripts/check-app` on the app from its `.dmg`. The job's real install and update (`--service`)
+was not run for 0.4.0.
 
 ## 0.3.0: files (Step 3.7)
 
