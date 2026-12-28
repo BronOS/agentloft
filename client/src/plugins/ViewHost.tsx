@@ -208,7 +208,7 @@ function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layou
 export function keysOf(v: ViewInfo | undefined): ReturnType<typeof pageKeys> {
   const w = where()
   return pageKeys(
-    appKeys(w),
+    appKeys({ ...w, file: v?.file !== undefined }),
     (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
     (v?.keys ?? []).map(parse),
   )

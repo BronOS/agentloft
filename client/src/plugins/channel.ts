@@ -8,7 +8,7 @@
 import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 import { crossed, hasKeys } from './frameFocus.ts'
-import type { FileAnswer, FileForm } from './pageFile.ts'
+import type { FileAnswer, FileForm, NoteMark, PageBox, Passage } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
 export interface HostSize {
@@ -78,6 +78,10 @@ export type ToPage =
   | { t: 'bytes' }
   /** What is typed and not handed over yet comes now; answered `flushed`. */
   | { t: 'flush'; id: number }
+  /** The person's notes on the page's file, to mark; null: none are written here. */
+  | { t: 'notes'; notes: NoteMark[] | null }
+  /** The person wants to see this note's text. */
+  | { t: 'toNote'; id: number }
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
@@ -125,6 +129,11 @@ export type FromPage =
   /** The file is saved now. `asked`: by the person's key; else they left the page. */
   | { t: 'save'; asked: boolean }
   | { t: 'flushed'; id: number }
+  /** Whether the page marks notes, and tells what is selected. */
+  | { t: 'takesNotes'; on: boolean }
+  | { t: 'selected'; passage: Passage | null; at: PageBox | null }
+  | { t: 'moved'; notes: (({ id: number } & Passage) | { id: number; gone: true })[] }
+  | { t: 'pressed'; id: number }
   /**
    * The page gave up on an act or a read (its deadline passed): the window takes it back, so it never goes through
    * after. Of the acts only an ask to send to an agent waits that long (its popover closes); a link or a copy is done
@@ -145,6 +154,10 @@ export const MAX_TEXT = 16 * 1024 * 1024
 /** The most files a page may hand over, those included that no upload takes. */
 export const MAX_FILES = 20_000
 const MAX_PATH = 4096
+/** The longest quote of a passage, in characters. */
+export const MAX_QUOTE = 4000
+/** The most notes on one file. */
+export const MAX_NOTES = 200
 const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -158,6 +171,22 @@ function shortcut(x: unknown): Shortcut | null {
 
 /** A number a page names its request or effect by: a whole number that fits the wire. */
 const wireId = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 0x7fff_ffff
+
+function passage(x: unknown): Passage | null {
+  if (!isObj(x)) return null
+  const { line, column, endLine, endColumn, quote } = x
+  if (!wireId(line) || !wireId(column) || !wireId(endLine) || !wireId(endColumn)) return null
+  if (line < 1 || endLine < line || (endLine === line && endColumn <= column)) return null
+  if (typeof quote !== 'string' || quote === '' || quote.length > MAX_QUOTE) return null
+  return { line, column, endLine, endColumn, quote }
+}
+
+/** A place in the page, wherever it says: it may be far out of sight. */
+function box(x: unknown): PageBox | null {
+  if (!isObj(x)) return null
+  const { left, top, bottom } = x
+  return typeof left === 'number' && typeof top === 'number' && typeof bottom === 'number' && [left, top, bottom].every(Number.isFinite) ? { left, top, bottom } : null
+}
 
 /** A page's message as the client accepts it, or null. A copy carries its text; nothing else is taken on its word. */
 export function readPage(x: unknown): FromPage | null {
@@ -194,6 +223,25 @@ export function readPage(x: unknown): FromPage | null {
       return typeof x.asked === 'boolean' ? { t: 'save', asked: x.asked } : null
     case 'flushed':
       return wireId(x.id) ? { t: 'flushed', id: x.id } : null
+    case 'takesNotes':
+      return typeof x.on === 'boolean' ? { t: 'takesNotes', on: x.on } : null
+    case 'selected': {
+      if (x.passage === null) return { t: 'selected', passage: null, at: null }
+      const p = passage(x.passage)
+      return p ? { t: 'selected', passage: p, at: box(x.at) } : null
+    }
+    case 'moved': {
+      if (!Array.isArray(x.notes) || x.notes.length > MAX_NOTES) return null
+      const notes = (x.notes as unknown[]).map((n) => {
+        if (!isObj(n) || !wireId(n.id)) return null
+        if (n.gone === true) return { id: n.id, gone: true as const }
+        const p = passage(n)
+        return p && { id: n.id, ...p }
+      })
+      return notes.every((n) => n !== null) ? { t: 'moved', notes } : null
+    }
+    case 'pressed':
+      return wireId(x.id) ? { t: 'pressed', id: x.id } : null
     case 'acted':
     case 'picks':
       return { t: x.t }

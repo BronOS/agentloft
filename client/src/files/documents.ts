@@ -17,6 +17,7 @@ import type { LiveClient, Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileRead } from './bytes.ts'
 import { openDrafts, type Draft, type Drafts } from './drafts.ts'
+import { notesStore } from './notes/store.ts'
 import { held } from './held.ts'
 import { parts } from './names.ts'
 import { saveText } from './saving.ts'
@@ -533,6 +534,7 @@ export class Documents {
     for (const project of new Set(taken.map(({ f }) => f.project))) {
       const moves = taken.filter(({ f }) => f.project === project).map(({ was, f }) => ({ was, path: f.path, file: f.id, generation: f.generation }))
       void this.#drafts.follow(project, moves, another)
+      notesStore.follow(project, moves)
     }
     for (const { f, doc, links } of taken) {
       const to = keyOf(f)

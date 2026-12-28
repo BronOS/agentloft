@@ -6,7 +6,10 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 1. The owner runs 0.3.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
    (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
-2. Next is the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
+2. Notes on a file for an agent, asked for by the owner on 2026-12-28, are built on the branch `file-notes` (ADR 0061,
+   `docs/design/021-file-notes/`; goal 33). He has not tried them yet, and they are not in `main`. Whether files open in
+   an overlay by default he decides later.
+3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
    it works.
 
 ## 0.3.0: files (Step 3.7)

@@ -11,7 +11,7 @@ function rig(sendTo: SendTo, press: SplitSend['press'] = async () => {}) {
     targets: [{ terminal: 1, title: 'webhooks retry backoff and the dead letter queue', mark: 'C', status: 'waiting' }],
     kinds: [{ agent: 'codex', label: 'Codex', mark: 'X', models: [] }],
     press: vi.fn(press),
-    pick: vi.fn(),
+    pick: vi.fn(), last: () => null, sentTo: () => {}, openTab: () => Promise.reject(new Error('no tab')),
   }
   render(
     <SendSplit.Provider value={split}>
@@ -40,7 +40,7 @@ describe('the view’s Send to button', () => {
       ],
       kinds: [],
       press: vi.fn(async () => {}),
-      pick: vi.fn(),
+      pick: vi.fn(), last: () => null, sentTo: () => {}, openTab: () => Promise.reject(new Error('no tab')),
     }
     render(
       <SendSplit.Provider value={split}>

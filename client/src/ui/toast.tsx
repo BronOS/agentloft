@@ -3,21 +3,27 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { Icon } from './kit.tsx'
 
-type Toast = { id: number; text: string; error: boolean } | { id: number; pinned: ReactNode }
+/** What the person can still do about it. */
+interface ToastAct {
+  label: string
+  run: () => void
+}
+
+type Toast = { id: number; text: string; error: boolean; act?: ToastAct } | { id: number; pinned: ReactNode }
 
 let toasts: Toast[] = []
 let next = 1
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
-export function toast(text: string, opts: { error?: boolean; ms?: number } = {}): void {
+export function toast(text: string, opts: { error?: boolean; ms?: number; act?: ToastAct } = {}): void {
   const id = next++
-  toasts = [...toasts, { id, text, error: opts.error ?? false }]
+  toasts = [...toasts, { id, text, error: opts.error ?? false, ...(opts.act ? { act: opts.act } : {}) }]
   emit()
   setTimeout(() => {
     toasts = toasts.filter((t) => t.id !== id)
     emit()
-  }, opts.ms ?? (opts.error ? 8000 : 4200))
+  }, opts.ms ?? (opts.error || opts.act ? 8000 : 4200))
 }
 
 /** Something under way among the toasts, until it is taken away again with what this answers. */
@@ -50,6 +56,19 @@ export function Toasts() {
           <div key={t.id} className="al-toast" data-tone={t.error ? 'error' : undefined}>
             <Icon name={t.error ? 'warn' : 'check'} />
             <span>{t.text}</span>
+            {t.act ? (
+              <button
+                type="button"
+                className="al-ghost al-small"
+                onClick={() => {
+                  toasts = toasts.filter((x) => x !== t)
+                  emit()
+                  t.act!.run()
+                }}
+              >
+                {t.act.label}
+              </button>
+            ) : null}
           </div>
         ),
       )}

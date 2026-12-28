@@ -34,9 +34,10 @@ the whole file.
   saved is saved first; when it cannot be, nothing is sent and the notice over the file says why.
 - **After Send.** Taken at once or waiting for a busy agent, the overlay closes, the file with it, and the agent's tab is
   shown; a text that waits is in the notice over its terminal, as any other. Refused, the overlay and the notes stay, and
-  a notice says why. A text that waited and was never typed in gives its notes back to the file.
+  a notice says why. A text that waited and was never typed in gives its notes back to the file, as long as the window that sent it is open.
 - **Closing.** Notes that are not sent stay with the file, in this browser's own storage, until they are sent or removed;
-  every window of it shows the same ones. They go along when agentloft renames the file.
+  every window of it shows the same ones. They go along when an open file gets another
+  name. A file that is renamed while it is closed leaves them behind.
 - **Editing.** A note moves with its text while the person types. When the file changed while it was closed, the page finds
   the text again, the nearest one to where it was. Text that is gone leaves its note, which says so.
 - **Guests** have none of it, as they see nothing of a file.

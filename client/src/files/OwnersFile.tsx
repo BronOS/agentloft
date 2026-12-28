@@ -4,7 +4,7 @@
 
 import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
-import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import { allowFolder } from '../main/folders.ts'
@@ -27,6 +27,10 @@ import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
+import { deskOf, type Desk } from './notes/desk.ts'
+import { NotesBar, NotesTrouble, saysKept, WithNotes } from './notes/Notes.tsx'
+import { useSending } from './notes/sending.tsx'
+import { count } from './notes/store.ts'
 
 const OpenWith = lazyDialog(() => import('./OpenWith.tsx').then((m) => m.default))
 
@@ -130,7 +134,7 @@ function pageAnswer(read: FileRead): FileAnswer {
 /** Gives the file's page what it may have: its name, line and bytes, and, for an opener that writes, the way to change it.
  * `kept`: the window has text of the person's for it, which its page shows whatever is on disk. Whether it is in its place
  * yet. */
-function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void): boolean {
+function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void, desk: Desk | null): boolean {
   const { session } = useApp()
   const hosts = useContext(HostsContext)
   const { id, generation, line, path, project } = f
@@ -161,10 +165,11 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
             },
             // This very generation: what a page types never lands in the pane's next file.
             open: (page) => docs.open({ id, generation, project, path }, !readOnly, page),
+            ...(desk ? { notes: desk.open } : {}),
             drawn: () => contentDrawn(id),
           }
         : null,
-    [known, session, docs, id, generation, project, path, line, readOnly, revision, onText],
+    [known, session, docs, id, generation, project, path, line, readOnly, revision, onText, desk],
   )
   useEffect(() => {
     if (!file) return
@@ -190,6 +195,10 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const { view, none } = useOpenersView(f)
   const { read, live, again } = useRead(f, none ? 'text' : 'facts', docs)
   const { name } = parts(f.path)
+  // Notes for an agent, only in an overlay (ADR 0061).
+  const desk = held === 'over' ? deskOf(f, model.files) : null
+  const listId = useId()
+  useLayoutEffect(() => desk?.move(f.path), [desk, f.path])
   const box = useRef<HTMLDivElement>(null)
   const atId = useId()
   const shown = useMemo(() => (none && read?.kind === 'text' ? shownText(read.text) : null), [none, read])
@@ -199,7 +208,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const { id, generation, project, path } = f
   const onText = useCallback((x: FilesReadResult) => setPaged({ generation, is: x }), [generation])
   const write = view?.file?.write ?? null
-  const placed = usePageFile(f, write, is, kept, docs, onText)
+  const placed = usePageFile(f, write, is, kept, docs, onText, desk)
   // The page is not there yet, and will ask for the text: read meanwhile, it need not wait for both.
   const text = is?.text !== undefined
   useEffect(() => {
@@ -226,6 +235,10 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
     onClose?.()
     actions.closeFile(f.id)
   }
+  const sending = useSending(desk, f, docs, close)
+  const notes = desk && sending ? { desk, sending } : null
+  /** Closed or moved by the person, with notes that are still to send. */
+  const kindly = (how: 'closed' | 'tab') => notes && saysKept(count(notes.desk.notes()), f.path, how)
   const save = download ? () => void download!(session, project, path) : undefined
 
   // An earlier window may have left a text for a file that is gone.
@@ -246,6 +259,14 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const state = stateWords(doc, live)
   const barIs = none ? is : paged?.generation === generation ? paged.is : null
   const compare = useCompare(f, doc, docs)
+  const beside = (shows: ReactNode) =>
+    notes ? (
+      <WithNotes desk={notes.desk} listId={listId} file={id} sending={notes.sending}>
+        {shows}
+      </WithNotes>
+    ) : (
+      shows
+    )
   // The generation "Open with…" was asked for: a preview that goes on to another file takes the question away.
   const [asking, setAsking] = useState<number | null>(null)
   return (
@@ -261,7 +282,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? <NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /> : null} onLeave={kindly} />
       {asking === generation ? (
         <Suspense fallback={null}>
           <OpenWith f={f} held={held} onClose={() => setAsking(null)} />
@@ -270,7 +291,8 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
       {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
       {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} project={projectName} allow={(folder) => void allow(folder)} /> : null}
       {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
-      {compare.shown ? (
+      {notes ? <NotesTrouble desk={notes.desk} sending={notes.sending} /> : null}
+      {beside(compare.shown ? (
         compare.shown
       ) : page !== null ? (
         // The page takes the keys itself; the pane only holds them until it is there.
@@ -287,7 +309,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
             <Content f={f} read={content} shown={shown} atId={atId} cannot={by} save={save} again={lookAgain} close={close} />
           )}
         </div>
-      )}
+      ))}
     </div>
   )
 }

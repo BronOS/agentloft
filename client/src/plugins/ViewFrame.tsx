@@ -11,7 +11,7 @@ import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import { ACTIVE_MS } from './gesture.ts'
-import type { PageEdits, PageFile } from './pageFile.ts'
+import type { PageEdits, PageFile, PageNotes } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -205,6 +205,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     const reads = new Map<number, AbortController>()
     /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
     let edits: PageEdits | null = null
+    let notes: PageNotes | null = null
     let gone = false
     const flushes = new Map<number, () => void>()
     let flushId = 1
@@ -299,6 +300,18 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             flushes.get(m.id)?.()
             flushes.delete(m.id)
             return
+          case 'takesNotes':
+            notes?.takes(m.on)
+            return
+          case 'selected':
+            notes?.selected(m.passage, m.at)
+            return
+          case 'moved':
+            notes?.moved(m.notes)
+            return
+          case 'pressed':
+            notes?.pressed(m.id)
+            return
           case 'read': {
             const refuse = (error: { code: string; reason?: string; message: string }) => ch.send({ t: 'read', id: m.id, error })
             if (!q.file) return refuse({ code: 'unavailable', message: 'this view has no file' })
@@ -365,6 +378,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       onLeft: () => {
         edits?.end()
         edits = null
+        notes?.end()
+        notes = null
         attached.left()
         setLeft(true)
       },
@@ -388,6 +403,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
               window.focus()
             },
           }) ?? null
+        notes =
+          props.current.file?.notes?.({
+            show: (list) => ch.send({ t: 'notes', notes: list }),
+            reveal: (id) => ch.send({ t: 'toNote', id }),
+          }) ?? null
         // Nothing done before the page was there was done in it.
         keys = null
         actedInPage()
@@ -401,6 +421,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       gone = true
       ch.close(edits ? LINGER_MS : 0)
       edits?.end()
+      notes?.end()
       for (const done of flushes.values()) done()
       channel.current = null
     }
