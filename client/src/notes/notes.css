@@ -65,6 +65,8 @@ dialog.ovl[data-pct='100'] > .item { border-radius: 0; }
 .selmenu svg.al-i { width: 13px; height: 13px; }
 .selmenu kbd { font: 11px var(--al-font-ui); color: var(--al-fg-subtle); border: 0; background: none; padding: 0; }
 :is(dialog.ovl, .window) > .notebox { display: grid; gap: 8px; width: min(380px, calc(100% - 24px)); box-sizing: border-box; padding: 10px; border-radius: var(--al-radius-l); box-shadow: 0 12px 32px var(--al-shadow); }
+/* The words a note is on, as on its card: enough to know them by. */
+.notebox .q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font: 11.5px/1.5 var(--al-font-mono); overflow-wrap: anywhere; }
 .notebox .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .notebox .hint { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; line-height: 1.35; }
 

@@ -14,14 +14,24 @@ text reads as the person's own request. So a mail that got one word into that li
   the browser by plugin and key, so an item has them in an overlay and in a tab.
 - **The page marks, and learns no more.** `view.takeNotes` tells it numbers and places, never what a note says. A place is
   a range in its text, with no line numbers. `takeTextNotes` in `view.js` does it all for a page of plain HTML. The quote is
-  the page's word: it is cleaned, shown to the person, and kept as it was when the note was written.
+  the page's word, and the page may mark one passage and tell another. So its beginning stands in the field where the note
+  is written, before a key can send it, and on the note's card, and it stays as it was when the note was written.
 - **The text is asked for when it is sent** (`ctx.views.onItemText`), of the backend, by the daemon. No answer in time,
   or one that is no text, sends nothing. Over 40 KiB of UTF-8 only the beginning goes, and the text says so.
 - **The item stands between two marks** with a number that is new for each send, so it cannot hold its own end. The title is
-  inside them. Before them core says that other people wrote it; control and invisible characters are taken out.
+  inside them, and so is what the plugin calls the item and itself ("Kind: mail, from the plugin Gmail"): an update may
+  change those words without a new approval. All around the marks is core's own ("an item") or the person's. Before them core
+  says that other people wrote what is between.
+- **What draws nothing is taken out** of the item, its title, those words and the quotes: control characters but tab and line
+  end, and every character that Unicode calls default-ignorable or a format character (zero-width spaces, direction marks,
+  fillers, variation selectors, tags). What stays is what writing needs, one at a time and only in its place: a variation
+  selector after an emoji or in a keycap, a joiner between two emoji, a joiner or non-joiner after a letter of Arabic,
+  Syriac and the Indic, Burmese and Khmer scripts, and the Arabic, Syriac and Kaithi signs that are drawn. Letters, accents
+  and emoji stay, but the flags of England, Scotland and Wales become a black one. A mail can still hide a little in where it
+  puts those few; it cannot hide a text in a row of them.
 - **The typed line is one of two texts in the daemon** (`ITEM_NOTES_LINE`, `ITEM_LINE`). For such a view any other line is
-  refused, and so is none. The word for the item in core's texts ("the mail") is the view's title in the manifest, which
-  the person approved, never the item's.
+  refused, and so is none. The word for the item in the window ("On the whole mail") is the view's title in the manifest,
+  never the item's.
 - **Such a view has no send of its own.** `sendToAgent` and `onSendText` are refused, and its plugin does not hear what
   became of a send. So it may name `sendTo: { newTab }` without the right `agents.send`, with no `typed`: core sends there,
   by the person's press alone. A terminal still needs the right.

@@ -242,6 +242,7 @@ function Over({ desk, toText, within, sendAll }: { desk: Desk; toText: () => voi
       <Beside at={v.writing.at} within={within} below className="notebox" label="New note">
         <NewNote
           desk={desk}
+          quote={desk.subject.fixed ? v.writing.on.quote : null}
           add={(text, send) => {
             if (!desk.add(text)) return toast(`There are too many notes on this ${desk.subject.kind}: send these first`, { error: true })
             toText()
@@ -311,9 +312,11 @@ function Beside({ at, within, below = false, className, label, children }: { at:
   )
 }
 
-function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: boolean) => void; cancel: () => void }): ReactNode {
+/** `quote`: the words the page says it is on, for a subject whose page is not trusted to have marked the same ones. */
+function NewNote({ desk, quote, add, cancel }: { desk: Desk; quote: string | null; add: (text: string, send: boolean) => void; cancel: () => void }): ReactNode {
   const [text, setText] = useState(desk.draft)
   const field = useRef<HTMLTextAreaElement>(null)
+  const on = useId()
   const empty = !text.trim()
   useEffect(() => {
     // From the page's frame: a window whose frame has the keys gives them to its own field only once it has them.
@@ -325,9 +328,16 @@ function NewNote({ desk, add, cancel }: { desk: Desk; add: (text: string, send: 
   }, [])
   return (
     <>
+      {quote === null ? null : (
+        // Its gaps are one space each: a page could push its words out of sight with them.
+        <div className="q" id={on} dir="auto">
+          {quote.replace(/\s+/g, ' ').trim()}
+        </div>
+      )}
       <textarea
         ref={field}
         aria-label="Your note"
+        aria-describedby={quote === null ? undefined : on}
         placeholder={desk.subject.hints.note}
         value={text}
         maxLength={MAX_NOTE}

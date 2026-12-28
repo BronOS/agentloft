@@ -37,7 +37,8 @@ export default function ItemPane({ v, notes, extra, onClose, ...head }: Head & {
   )
   const kept = () => {
     const n = count(desk.notes())
-    if (n) toast(`${n === 1 ? 'Your note is' : `Your ${n} notes are`} kept: open ${desk.subject.name} again to go on`)
+    // On their way they are not kept: what becomes of the send is said then.
+    if (n && !desk.view().sending) toast(`${n === 1 ? 'Your note is' : `Your ${n} notes are`} kept: open ${desk.subject.name} again to go on`)
     onClose?.()
   }
   const toTab = async () => {

@@ -52,6 +52,10 @@ export class Desk<P extends Place = Place> {
     }
   }
   view = (): DeskView<P> => this.#view
+  /** Whether something draws it now: else nobody sees the notice of a send that failed. */
+  get onShow(): boolean {
+    return this.#listeners.size > 0
+  }
   notes = (): Notes<P> => this.#store.get(this.subject)
 
   #set(v: Partial<DeskView<P>>): void {

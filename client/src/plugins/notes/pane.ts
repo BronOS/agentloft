@@ -23,7 +23,7 @@ export function itemPane(session: Session, v: ViewInfo, notes: ViewNotes, projec
         try {
           const { text, cut } = await session.call('agents.itemText', { placement })
           const title = now()?.views[placement]?.title ?? v.title
-          return { title, text, cut, mark: newMark(text, title) }
+          return { title, text, cut, mark: newMark(text, title, v.pluginName, notes.kind) }
         } catch (e) {
           return { no: `${v.pluginName} gave no text of ${itemSubject(v, notes).name}: ${why(e)}.` }
         }

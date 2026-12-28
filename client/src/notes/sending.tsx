@@ -75,7 +75,12 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
   const shown = useRef(false)
   useEffect(() => {
     shown.current = true
-    return () => void (shown.current = false)
+    return () => {
+      shown.current = false
+      // A picker that is gone sends nothing, so no text for it is missed.
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- the last one that asked, whichever that is by now
+      asked.current++
+    }
   }, [])
   const place = useCallback((el: HTMLElement) => {
     const b = more.current?.getBoundingClientRect()
@@ -103,9 +108,14 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
     return false
   }
 
-  const kept = (words: string) => (count(desk.notes()) > 0 ? `${words} ${KEPT}` : words)
+  /** The notice in the pane, and a toast too when the person closed or hid the pane meanwhile: they would not know. */
+  const failed = (title: string, words: string, another: boolean) => {
+    const mine = count(desk.notes()) > 0
+    desk.trouble({ title, text: mine ? `${words} ${KEPT}` : words, another })
+    if (!desk.onShow) toast(`${title}: ${words}${mine ? ` Your notes are still on ${desk.subject.name}` : ''}`, { error: true })
+  }
   const not = (words: string, another = true): null => {
-    desk.trouble({ title: 'Not sent', text: kept(words), another })
+    failed('Not sent', words, another)
     return null
   }
 
@@ -154,6 +164,7 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
       let what = await taken(it, had)
       if (!what) return
       if (read !== undefined && what.text !== read.text) {
+        if (!desk.onShow) return void not('Your notes changed meanwhile.')
         setPicking(true)
         toast('Your notes changed meanwhile: look at them, then send')
         return
@@ -190,7 +201,7 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
     } catch (e) {
       if (on && e instanceof ConnectionClosed) {
         // It may have them: a new tab stays, and nothing is sent again by itself.
-        return desk.trouble({ title: 'Maybe not sent', text: kept(`The connection went away just then. Look whether ${label} has ${had ? 'your notes before you send them' : `${the} before you send it`} again.`), another: false })
+        return failed('Maybe not sent', `The connection went away just then. Look whether ${label} has ${had ? 'your notes before you send them' : `${the} before you send it`} again.`, false)
       }
       undo()
       not(`${label[0]!.toUpperCase()}${label.slice(1)}: ${why(e)}.`)

@@ -160,7 +160,11 @@ describe('Send', () => {
     // The field for a new note stands in the window, over its pages.
     act(() => x.page.selected(span(90, 'the total'), null))
     fireEvent.click(screen.getByRole('button', { name: /^Add note/ }))
-    expect(screen.getByRole('textbox', { name: 'Your note' }).getAttribute('placeholder')).toBe('What to do about it…')
+    const field = screen.getByRole('textbox', { name: 'Your note' })
+    expect(field.getAttribute('placeholder')).toBe('What to do about it…')
+    // What it is on is said again only for a page that is not taken at its word (`fixed`); a file's marks it.
+    expect(field.getAttribute('aria-describedby')).toBeNull()
+    expect(document.querySelector('.notebox .q')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await x.press('Choose where to send')
     expect(screen.getByText(/These are your notes on the mail\./)).toBeTruthy()
