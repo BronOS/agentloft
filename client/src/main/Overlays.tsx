@@ -29,13 +29,13 @@ import { FrameButtons } from './Frame.tsx'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
-import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
+import { ViewLayer, ViewPane } from '../plugins/ViewHost.tsx'
 import { act, EMPTY, fileOfId, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, roomOfId, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
 import { pageName, type Pages } from '../browser/names.ts'
 import { roomName, type Rooms } from '../rooms/names.ts'
 import { FilePane } from '../files/FilePane.tsx'
-import { focusFile, notesKey } from '../files/keys.ts'
+import { focusFile, itemWithKeys, notesKey } from '../files/keys.ts'
 import { fileName, type Files } from '../files/names.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
@@ -199,6 +199,23 @@ async function openOverlay(w: Win, entry: EntryId): Promise<void> {
   }
 }
 
+/** What the key for notes does over this overlay; null where it is not the app's. */
+function noteOver(top: OverlayId, views: Win['views']): (() => void) | null {
+  const file = fileOfId(top)
+  if (file !== null) return () => notesKey.press?.(file)
+  const view = placementOf(top)
+  return view !== null && views.get(view)?.notes ? () => notesKey.item?.(view) : null
+}
+
+/** The same in the tab row: on the plugin's item that has the keys as it is pressed. */
+function noteInTab(w: Win): (() => void) | null {
+  if (![...w.views.values()].some((v) => v.notes)) return null
+  return () => {
+    const view = itemWithKeys()
+    if (view !== null) notesKey.item?.(view)
+  }
+}
+
 /** The overlay key, and the move-focus keys over an overlay without the keys (they give it the keys). */
 export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> & Partial<Pick<CommandHandlers, FocusCommand>> {
   if (w.guest || !w.project) return { overlays: null, fileNotes: null }
@@ -209,15 +226,15 @@ export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> &
     else void openOverlay(w, 'quick')
   }
   const s = state.stack
-  const file = s.shown && s.top !== null ? fileOfId(s.top) : null
+  const note = s.shown && s.top !== null ? noteOver(s.top, w.views) : noteInTab(w)
   const fileNotes =
-    file === null
+    note === null
       ? null
       : () => {
-          if (s.keys) return notesKey.press?.(file)
+          if (!s.shown || s.keys) return note()
           // It opened without the keys: they are its own first, and go on to the note then.
           showStack()
-          setTimeout(() => notesKey.press?.(file))
+          setTimeout(note)
         }
   if (!s.shown || s.keys || s.top === null) return { overlays, fileNotes }
   return { overlays, fileNotes, focusLeft: showStack, focusRight: showStack, focusUp: showStack, focusDown: showStack }
@@ -434,8 +451,9 @@ export function Overlays(): ReactNode {
   )
 
   // The keys read the stack: over an overlay only its own keys and the terminal's act.
-  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless', file: stack.shown && stack.top !== null && fileOfId(stack.top) !== null }), [stack])
-  useEffect(() => () => setWhere({ overlay: 'none', file: false }), [])
+  const notes = stack.shown && stack.top !== null && noteOver(stack.top, views) !== null
+  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless', notes }), [stack, notes])
+  useEffect(() => () => setWhere({ overlay: 'none', notes: false }), [])
 
   const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => overlayId(o) === stack.top) ?? null) : null
   const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
@@ -472,7 +490,7 @@ export function Overlays(): ReactNode {
       focusNow()
     }
     if (!open || stack.top === null) return
-    // A note the person was writing on a file: they go on with it.
+    // A note the person was writing on what it shows: they go on with it.
     const note = d.querySelector<HTMLElement>('.notebox textarea')
     if (note) return note.focus()
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
@@ -518,7 +536,9 @@ export function Overlays(): ReactNode {
           else void page.escape().then((used) => !used && closeFile(topFile))
           return
         }
-        if (e.target !== e.currentTarget) return
+        // And beside a plugin's item, in core's own part of its pane.
+        const beside = topView !== null && views.get(topView)?.notes !== undefined && (e.target as Element).closest('dialog, [popover]') === e.currentTarget
+        if (e.target !== e.currentTarget && !(e.key === 'Escape' && beside)) return
         // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
         // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
         // the closed dialog for a frame or more). What is typed meanwhile goes to the terminal with the keys, if any.
@@ -566,7 +586,7 @@ export function Overlays(): ReactNode {
           {Array.from({ length: Math.min(under, 2) }, (_, i) => (
             <span key={i} className="pile" aria-hidden="true" />
           ))}
-          <ViewHeader
+          <ViewPane
             v={views.get(topView)}
             placement={topView}
             closable
@@ -584,10 +604,8 @@ export function Overlays(): ReactNode {
                 {/* No "<key> hides" here: that is the quick terminal's key, a terminal overlay's hint. */}
               </>
             }
+            within={(page) => <div className="ob-body">{page}</div>}
           />
-          <div className="ob-body">
-            <ViewPlace placement={topView} />
-          </div>
         </>
       ) : null}
       {open && top && topPage !== null ? (

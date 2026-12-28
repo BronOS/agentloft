@@ -3,7 +3,7 @@
 // only marks the text.
 
 import { keyOf } from '@agentloft/sdk/keymap.ts'
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { where } from '../keys.ts'
 import type { PageBox } from '../plugins/pageFile.ts'
@@ -38,11 +38,12 @@ export function NotesBar({ desk, listId, sending }: { desk: Desk; listId: string
   const key = keyOf('fileNotes', where())
   const { to } = sending
   /** Whom the button named as it was pressed down: that may change before it is let go. */
-  const seen = useRef<number | null | undefined>(undefined)
-  const words = to ? `Send to ${sending.name(to)}` : 'Send to…'
+  const seen = useRef<string | null | undefined>(undefined)
+  const words = to?.words ?? 'Send to…'
+  const ready = n > 0 || sending.bare
+  const off = ready && !sending.busy ? undefined : true
   return (
     <>
-      <span className="sep" aria-hidden="true" />
       <button
         type="button"
         className="al-ghost al-small notes-btn"
@@ -55,13 +56,13 @@ export function NotesBar({ desk, listId, sending }: { desk: Desk; listId: string
         {n ? `Notes ${n}` : 'Notes'}
       </button>
       {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- two buttons that act as one, not a form's fieldset */}
-      <div className="splitb" role="group" aria-label="Send the notes">
-        <button type="button" className="al-primary main" title={n ? words : 'Write a note first'} aria-disabled={n && !sending.busy ? undefined : true} onPointerDown={() => (seen.current = to?.terminal ?? null)} onClick={(e) => sending.press(e.detail ? seen.current : undefined)}>
+      <div className="splitb" role="group" aria-label={sending.bare ? `Send the ${desk.subject.kind}` : 'Send the notes'}>
+        <button type="button" className="al-primary main" title={!ready ? 'Write a note first' : to && sending.bare ? `${words} (${sendKey()} in the notes)` : words} aria-disabled={off} onPointerDown={() => (seen.current = to?.key ?? null)} onClick={(e) => sending.press(e.detail ? seen.current : undefined)}>
           <Icon name="send" />
           {to ? <AgentMark glyph={to.mark} /> : null}
           <span className="lbl">{words}</span>
         </button>
-        <button type="button" className="al-primary more" ref={sending.more} aria-label="Choose where to send" aria-haspopup="dialog" title={n ? 'Choose where to send' : 'Write a note first'} aria-disabled={n && !sending.busy ? undefined : true} onClick={sending.pick}>
+        <button type="button" className="al-primary more" ref={sending.more} aria-label="Choose where to send" aria-haspopup="dialog" title={ready ? 'Choose where to send' : 'Write a note first'} aria-disabled={off} onClick={sending.pick}>
           <Icon name="chev" />
         </button>
       </div>
@@ -87,12 +88,12 @@ export function NotesTrouble({ desk, sending }: { desk: Desk; sending: Sending }
 /** The text and its notes, side by side: the notes never cover it. `toText` gives the text the keys. */
 export function WithNotes({ desk, listId, toText, sending, children }: { desk: Desk; listId: string; toText: () => void; sending: Sending; children: ReactNode }): ReactNode {
   const v = useView(desk)
-  const at = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
   return (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the key that sends, wherever in core's own parts the keys are
     <div
       className="fwith"
-      ref={at}
+      ref={setBox}
       data-notes={v.panel ? 'open' : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && e.target instanceof HTMLTextAreaElement) {
@@ -108,7 +109,7 @@ export function WithNotes({ desk, listId, toText, sending, children }: { desk: D
     >
       {children}
       <NotesList desk={desk} id={listId} shown={v.panel} takes={v.takes} />
-      <Over desk={desk} toText={toText} at={at} sendAll={sending.key} />
+      {box ? <Over desk={desk} toText={toText} within={box} sendAll={sending.key} /> : null}
     </div>
   )
 }
@@ -229,15 +230,16 @@ function EditNote({ label, text, done }: { label: string; text: string; done: (t
 
 // ---- over the text -------------------------------------------------------------------------------------------------------
 
-/** What stands over the page: drawn in the dialog itself, since the page's frame is, over everything of the pane. */
-function Over({ desk, toText, at, sendAll }: { desk: Desk; toText: () => void; at: RefObject<HTMLDivElement | null>; sendAll: () => void }): ReactNode {
+/** What stands over the page: drawn in the overlay's dialog or the window itself, since the page's frame is, over everything
+ * of the pane. */
+function Over({ desk, toText, within, sendAll }: { desk: Desk; toText: () => void; within: HTMLElement; sendAll: () => void }): ReactNode {
   const v = useView(desk)
   if (!v.writing && !v.selected) return null
-  const dialog = document.querySelector('dialog.ovl')
-  if (!dialog) return null
+  const top = within.closest('dialog.ovl, .window')
+  if (!top) return null
   if (v.writing) {
     return createPortal(
-      <Beside at={v.writing.at} within={at} below className="notebox" label="New note">
+      <Beside at={v.writing.at} within={within} below className="notebox" label="New note">
         <NewNote
           desk={desk}
           add={(text, send) => {
@@ -251,13 +253,13 @@ function Over({ desk, toText, at, sendAll }: { desk: Desk; toText: () => void; a
           }}
         />
       </Beside>,
-      dialog,
+      top,
     )
   }
   if (!v.selected) return null
   const key = keyOf('fileNotes', where())
   return createPortal(
-    <Beside at={v.selected.at} within={at} className="selmenu" label="Selected text">
+    <Beside at={v.selected.at} within={within} className="selmenu" label="Selected text">
       {/* The page keeps the keys, and its selection with them. */}
       <button type="button" className="al-ghost" onMouseDown={(e) => e.preventDefault()} onClick={() => desk.write()}>
         <Icon name="pen" />
@@ -265,19 +267,19 @@ function Over({ desk, toText, at, sendAll }: { desk: Desk; toText: () => void; a
         {key ? <kbd aria-hidden="true">{key}</kbd> : null}
       </button>
     </Beside>,
-    dialog,
+    top,
   )
 }
 
 /** Beside a place in the page, inside of the page. `below`: under it, and always in sight; else over it, and out of
  * sight with it. */
-function Beside({ at, within, below = false, className, label, children }: { at: PageBox | null; within: RefObject<HTMLDivElement | null>; below?: boolean; className: string; label: string; children: ReactNode }): ReactNode {
+function Beside({ at, within, below = false, className, label, children }: { at: PageBox | null; within: HTMLElement; below?: boolean; className: string; label: string; children: ReactNode }): ReactNode {
   const el = useRef<HTMLDivElement>(null)
   const place = () => {
     const me = el.current
-    const page = within.current?.querySelector('.fbody')?.getBoundingClientRect()
-    const dialog = me?.offsetParent?.getBoundingClientRect()
-    if (!me || !page || !dialog) return
+    const page = within.querySelector('.fbody')?.getBoundingClientRect()
+    const base = me?.offsetParent?.getBoundingClientRect()
+    if (!me || !page || !base) return
     const { offsetWidth: w, offsetHeight: h } = me
     const out = at === null || (!below && (at.bottom < 0 || at.top > page.height))
     me.toggleAttribute('data-out', out && !below)
@@ -286,8 +288,8 @@ function Beside({ at, within, below = false, className, label, children }: { at:
     const over = top - h - 6
     const under = bottom + (below ? 8 : 6)
     const y = below ? Math.max(8, Math.min(under, page.height - h - 8)) : over >= 4 ? over : Math.max(4, Math.min(under, page.height - h - 4))
-    me.style.left = `${page.left - dialog.left + x}px`
-    me.style.top = `${page.top - dialog.top + y}px`
+    me.style.left = `${page.left - base.left + x}px`
+    me.style.top = `${page.top - base.top + y}px`
   }
   const now = useRef(place)
   useLayoutEffect(() => {
@@ -297,7 +299,7 @@ function Beside({ at, within, below = false, className, label, children }: { at:
   useEffect(() => {
     const seen = typeof ResizeObserver === 'function' ? new ResizeObserver(() => now.current()) : null
     if (el.current) seen?.observe(el.current)
-    const page = within.current?.querySelector('.fbody')
+    const page = within.querySelector('.fbody')
     if (page) seen?.observe(page)
     return () => seen?.disconnect()
   }, [within])

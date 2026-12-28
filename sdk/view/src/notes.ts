@@ -379,7 +379,10 @@ export function textNotes(view: Pick<View, 'takeNotes' | 'ready' | 'theme' | 'on
       for (const id of places.keys()) if (!have.has(id) || id === 0) places.delete(id)
       // What was told of an earlier list is nobody's now.
       if (notes === null) told = 'null'
+      // A note was written on what was selected: the selection has done its work.
+      const added = notes?.some((n) => n.number === 0) && list?.some((n) => n.number !== 0 && !notes?.some((x) => x.id === n.id))
       notes = list
+      if (added) document.getSelection()?.removeAllRanges()
       if (list === null) {
         cancelAnimationFrame(frame)
         frame = 0

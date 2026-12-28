@@ -5,7 +5,7 @@ import { runAct, type EffectDeps } from './effects.ts'
 import { LOAD_MS, MAX_READS, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
-import type { FileAnswer, PageFile, PageSide } from './pageFile.ts'
+import type { FileAnswer, NotesPage, PageFile, PageSide, TextPassage } from './pageFile.ts'
 
 afterEach(cleanup)
 
@@ -294,6 +294,30 @@ describe('a view frame', () => {
     await act(async () => void (await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true))))
     port.close()
     v.unmount()
+  })
+
+  it('a page with notes speaks of its own text alone; a file’s lines are nothing to it, and it hears where the notes are', async () => {
+    const heard: unknown[] = []
+    let page: NotesPage<TextPassage> | null = null
+    const v = await mount({
+      notes: (p) => {
+        page = p
+        return { takes: (on) => heard.push(on), selected: (on) => heard.push(on), moved: (n) => heard.push(n), pressed: (id) => heard.push(id), end: () => heard.push('end') }
+      },
+    })
+    const port = await handshake(v.iframe()!)
+    const own = { start: 4, end: 9, quote: 'hello' }
+    const line = { line: 1, column: 0, endLine: 1, endColumn: 5, quote: 'hello' }
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    for (const m of [{ t: 'takesNotes', on: true }, { t: 'selected', passage: line }, { t: 'selected', passage: own }, { t: 'moved', notes: [{ id: 1, ...own }, { id: 2, ...line }] }, { t: 'moved', notes: [{ id: 1, ...own }] }, { t: 'pressed', id: 1 }]) port.postMessage(m)
+    await act(async () => void (await vi.waitFor(() => expect(heard).toHaveLength(4))))
+    expect(heard).toEqual([true, own, [{ id: 1, ...own }], 1])
+    const told = nextOn(port, 'notes')
+    page!.show([{ id: 1, number: 1, ...own }])
+    expect(await told).toEqual({ t: 'notes', notes: [{ id: 1, number: 1, ...own }] })
+    port.close()
+    v.unmount()
+    expect(heard.at(-1)).toBe('end')
   })
 
   it('an upload is the window’s to do: the page hears how far it is and where the files are, and can end its own', async () => {

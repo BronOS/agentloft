@@ -376,6 +376,26 @@ describe('a page and the window’s connection', () => {
     port.close()
   })
 
+  it('a view with notes has no send of its own: its page’s ask is refused, and no popover hears of it', async () => {
+    const asked: unknown[] = []
+    const send = (...ask: unknown[]) => (asked.push(ask), Promise.resolve(null))
+    const { hosts } = inWindow(<SendToAgent.Provider value={send}>{both}</SendToAgent.Provider>, { views: [{ ...view(5), notes: { key: 'm1', kind: 'Mail' } }], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    // Its page waits for the pane that takes the notes.
+    await act(async () => void (await import('./notes/ItemPane.tsx')))
+    await act(async () => {})
+    expect(hosts.notesOf(5)).not.toBeNull()
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'sendToAgent', text: 'hi' } })
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.id === 4); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(asked).toEqual([])
+    expect(got.find((x) => x.id === 4)).toMatchObject({ error: { code: 'refused', reason: 'notAllowed' } })
+    port.close()
+  })
+
   it('the page gets the terminal font as a family list with fallbacks, even for a guest who has no settings', async () => {
     inWindow(both, { views: [view(5)], guest: true, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
     await act(async () => {})

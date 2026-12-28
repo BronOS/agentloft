@@ -30,7 +30,9 @@ export function composeNotes<P extends Place>(head: string, s: Pick<Subject<P>, 
   const items = n.notes.map((x, i) => {
     const number = `${i + 1}. `
     const pad = ' '.repeat(number.length)
-    return [`${number}${x.gone ? 'Text that is no longer there' : s.at(x.on)}:`, ...quoted(x.on.quote, pad), ...said(x.text, pad)].join('\n')
+    const where = x.gone ? 'Text that is no longer there' : s.at(x.on)
+    const lines = [...(where ? [`${pad}${where}:`] : []), ...quoted(x.on.quote, pad), ...said(x.text, pad)].join('\n')
+    return number + lines.slice(pad.length)
   })
   return [head, ...(whole ? [`On the whole ${s.kind}: ${whole}`] : []), ...items].join('\n\n')
 }

@@ -1194,7 +1194,9 @@ function textNotes(view2, root) {
       const have = new Set(list?.map((n) => n.id));
       for (const id of places.keys()) if (!have.has(id) || id === 0) places.delete(id);
       if (notes === null) told = "null";
+      const added = notes?.some((n) => n.number === 0) && list?.some((n) => n.number !== 0 && !notes?.some((x) => x.id === n.id));
       notes = list;
+      if (added) document.getSelection()?.removeAllRanges();
       if (list === null) {
         cancelAnimationFrame(frame);
         frame = 0;

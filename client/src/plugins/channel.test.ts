@@ -217,6 +217,14 @@ describe('what a page sends', () => {
       expect(readPage({ t: 'selected', passage: { ...p, ...wrong } })).toBeNull()
       expect(readPage({ t: 'moved', notes: [{ id: 2, ...p, ...wrong }] })).toBeNull()
     }
+    // A place in a page's own text: all of it whole numbers, its end after its start.
+    const own = { start: 4, end: 9, quote: 'hello' }
+    expect(readPage({ t: 'selected', passage: { ...own, more: 1 }, at })).toEqual({ t: 'selected', passage: own, at })
+    expect(readPage({ t: 'moved', notes: [{ id: 2, ...own }] })).toEqual({ t: 'moved', notes: [{ id: 2, ...own }] })
+    for (const wrong of [{ start: -1 }, { start: 1.5 }, { end: 4 }, { end: '9' }, { quote: '' }, { quote: 'x'.repeat(4001) }, { line: 0 }, { line: null }]) {
+      expect(readPage({ t: 'selected', passage: { ...own, ...wrong } })).toBeNull()
+      expect(readPage({ t: 'moved', notes: [{ id: 2, ...own, ...wrong }] })).toBeNull()
+    }
     expect(readPage({ t: 'moved', notes: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, gone: true })) })).toBeNull()
     expect(readPage({ t: 'takesNotes', on: 1 })).toBeNull()
     expect(readPage({ t: 'pressed', id: '4' })).toBeNull()

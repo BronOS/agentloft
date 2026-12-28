@@ -87,7 +87,7 @@ export class Desk<P extends Place = Place> {
         if (!mine() || !this.#view.takes) return
         const { writing } = this.#view
         // While a note is written the page speaks of its text. One that is gone meanwhile keeps the words it was on.
-        if (writing) return this.#set({ writing: { on: on ?? writing.on, at: on ? at : writing.at } })
+        if (writing) return this.#set({ writing: { on: on ? this.#on(writing.on, on) : writing.on, at: on ? at : writing.at } })
         this.#set({ selected: on && { on, at } })
       },
       moved: (list) => mine() && this.#moved(list),
@@ -98,6 +98,11 @@ export class Desk<P extends Place = Place> {
         this.#set({ takes: false, selected: null })
       },
     }
+  }
+
+  /** Where a note is now, as the page says. */
+  #on(was: P, now: P): P {
+    return this.subject.fixed ? { ...now, quote: was.quote } : now
   }
 
   #tell(): void {
@@ -125,7 +130,7 @@ export class Desk<P extends Place = Place> {
         return { ...n, gone: true }
       }
       const { id: _, ...place } = x
-      const on = place as unknown as P
+      const on = this.#on(n.on, place as unknown as P)
       if (!n.gone && same(n.on, on)) return n
       changed = true
       return { ...n, on, gone: false }

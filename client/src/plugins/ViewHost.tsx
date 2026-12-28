@@ -5,7 +5,7 @@
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, PluginInfo, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
 import { palette, resolvedScheme } from '../look.ts'
@@ -57,6 +57,7 @@ export function ViewHeader({
   placement,
   closable,
   extra,
+  notes,
   icons = false,
   titleId,
   onClose,
@@ -66,6 +67,8 @@ export function ViewHeader({
   closable: boolean
   /** What the host adds before ✕ (an overlay's key hint and toolbar). */
   extra?: ReactNode
+  /** Core's Notes and Send, for a view that takes the person's notes. */
+  notes?: ReactNode
   /** In a panel: the plugin's buttons that have an icon are that icon alone. */
   icons?: boolean
   titleId?: string | undefined
@@ -82,7 +85,7 @@ export function ViewHeader({
   return (
     <>
     {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
-    <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
+    <div className="fh vh" data-notes={notes ? '' : undefined} role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
       <span className="by" data-alone={name === title || undefined} title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
         {/* A view named as its plugin says it once. */}
@@ -103,8 +106,9 @@ export function ViewHeader({
       {v?.meta ? <span className="meta">{v.meta}</span> : null}
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
+      {notes}
       {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} icons={icons} />}
-      {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} own={isOwn(v.plugin)} /> : null}
+      {v?.sendTo && !v.notes && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} own={isOwn(v.plugin)} /> : null}
       {extra}
       {closable && !guest ? (
         <button
@@ -126,6 +130,28 @@ export function ViewHeader({
   )
 }
 
+const ItemPane = lazy(() => import('./notes/ItemPane.tsx'))
+
+/** Core's header of a view and the place its page is drawn over, `within` what the host puts under a header. A view that
+ * takes the person's notes has them beside its page. */
+export function ViewPane({ within = (page) => page, ...head }: { within?: (page: ReactNode) => ReactNode } & Parameters<typeof ViewHeader>[0]): ReactNode {
+  const { guest } = useWin()
+  const { v, placement } = head
+  const plain = (
+    <>
+      <ViewHeader {...head} />
+      {within(<ViewPlace placement={placement} />)}
+    </>
+  )
+  return v?.notes && !guest ? (
+    <Suspense fallback={plain}>
+      <ItemPane key={placement} {...head} v={v} notes={v.notes} />
+    </Suspense>
+  ) : (
+    plain
+  )
+}
+
 /** A view where a host puts it: core's header (none where the host has its own, as a lone tab's row does), then the
  * place its page is drawn over. */
 export function ViewHost({ placement, header = true, closable = true, focused = false }: { placement: PlacementId; header?: boolean; closable?: boolean; focused?: boolean }): ReactNode {
@@ -133,8 +159,7 @@ export function ViewHost({ placement, header = true, closable = true, focused = 
   const v = views.get(placement)
   return (
     <div className={`pane view${focused ? ' focus' : ''}`} data-plugin={v?.plugin} data-view={placement}>
-      {header ? <ViewHeader v={v} placement={placement} closable={closable} /> : null}
-      <ViewPlace placement={placement} />
+      {header ? <ViewPane v={v} placement={placement} closable={closable} /> : <ViewPlace placement={placement} />}
     </div>
   )
 }
@@ -197,18 +222,23 @@ export function blobBase(url: string): string {
   return m ? `${m[1]}/blob` : ''
 }
 
+export const inOverlay = (layout: Layout, placement: PlacementId): boolean => layout.overlays.some((o) => 'placement' in o && o.placement === placement)
+
 /** Which host and panel a view is in now, as its page hears it. */
 function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layout | undefined): Pick<HostSize, 'kind' | 'side'> {
   for (const side of ['left', 'right', 'bottom'] as const) if (layout?.[side].some((d) => 'placement' in d && d.placement === placement)) return { kind: 'zone', side }
+  // What the view says of its place may be from before the person moved it.
+  if (layout && inOverlay(layout, placement)) return { kind: 'overlay' }
+  if (layout?.main.flatMap(viewsOf).includes(placement)) return { kind: 'tab' }
   return { kind: v?.place ?? 'tab' }
 }
 
 /** The keys a view's page is told: the app's and the person's chords, which it sends on, and the chords its plugin
  * declared for it (the manifest's `keys`), which it keeps, less any of the others. */
-export function keysOf(v: ViewInfo | undefined, over = false): ReturnType<typeof pageKeys> {
+export function keysOf(v: ViewInfo | undefined, notes = false): ReturnType<typeof pageKeys> {
   const w = where()
   return pageKeys(
-    appKeys({ ...w, file: over }),
+    appKeys({ ...w, notes }),
     (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
     (v?.keys ?? []).map(parse),
   )
@@ -260,6 +290,11 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
     () => (v?.file ? hosts.file(v.file.file) : null),
   )
   const file = given !== null && given.generation === v?.file?.generation ? given : null
+  // The person's notes on what the view shows: its pane has them (notes/ItemPane.tsx).
+  const takes = useSyncExternalStore(
+    (l) => hosts.subscribe(l),
+    () => (v?.notes && !guest ? hosts.notesOf(placement) : null),
+  )
   const { termFont, termSize } = useOwn()
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
   const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
@@ -267,7 +302,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const lookNow = useRef(look)
   useEffect(() => void (lookNow.current = look))
   // A file's notes have a key only while it is in an overlay.
-  const keys = keysOf(v, v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file))
+  const keys = keysOf(v, takes !== null || (v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file)))
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 
@@ -373,8 +408,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       </div>
     )
   // A leaf can come before its view's info (a guest's layout grows first, the view a moment later): it waits for it.
-  // So does a file's view for its file, which the pane looks at first.
-  if (!v || (v.file && !file))
+  // So does a file's view for its file, which the pane looks at first, and one with notes for its pane's part of them.
+  if (!v || (v.file && !file) || (v.notes && !guest && !takes))
     return (
       <div className="vbody" data-view-state="loading">
         <output className="vload">Opening the view…</output>
@@ -393,12 +428,14 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       attach={attach}
       clickEnds={clickEnds(v ? model.plugins?.find((p) => p.id === v.plugin) : undefined)}
       {...(file ? { file } : {})}
+      {...(takes ? { notes: takes } : {})}
       {...(onEscape ? { onEscape } : {})}
       onChord={(c) => void forwardedChord(c)}
       // Only a settings view sizes to its page; anywhere else the place decides.
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
-      {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
+      // One with notes sends by core's own button alone, as the daemon holds it to.
+      {...(v.notes ? { onSendToAgent: () => Promise.resolve({ code: 'refused', reason: 'notAllowed' }) } : sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
       {...(onDrop ? { onDrop } : {})}
       {...(onUpload ? { onUpload } : {})}
       {...(onDrop || onUpload ? { onNoUpload: (why: string) => toast(why, { error: true }) } : {})}

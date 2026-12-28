@@ -11,16 +11,17 @@ import { toast } from '../ui/toast.tsx'
 import { tooLong } from './compose.ts'
 import type { Desk } from './desk.ts'
 import { count, NONE, notesStore, PREFIX, type Notes } from './store.ts'
-import type { Subject, SubjectPane } from './subject.ts'
+import type { Item, Subject, SubjectPane } from './subject.ts'
 import { Waiting } from './waiting.ts'
 
 export interface Sending {
-  /** The tab a press sends to; null: the person picks. */
-  to: SendTarget | null
-  name(t: SendTarget): string
+  /** Where a press sends to, as the button says it; null: the person picks. `key` tells one from another. */
+  to: { key: string; words: string; mark: string } | null
+  /** The subject goes without a note too. */
+  bare: boolean
   busy: boolean
-  /** `seen`: the tab the button named as it was pressed down; another by now is not sent to. */
-  press(seen?: number | null): void
+  /** `seen`: the key of what the button named as it was pressed down; another by now is not sent to. */
+  press(seen?: string | null): void
   /** The key that sends, from a field. */
   key(): void
   pick(): void
@@ -63,6 +64,10 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
   const here = useContext(HereContext)
   const more = useRef<HTMLButtonElement>(null)
   const [picking, setPicking] = useState(false)
+  /** What the picker shows of the subject itself; null until it is there. */
+  const [item, setItem] = useState<Item | null>(null)
+  /** The picker that asked for it last. */
+  const asked = useRef(0)
   // The picker shows the notes as they are now.
   const notesNow = useSyncExternalStore(desk?.subscribe ?? still, desk?.notes ?? none)
   const busy = useSyncExternalStore(desk?.subscribe ?? still, () => desk?.view().sending ?? false)
@@ -82,28 +87,41 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
   }, [])
   if (!desk || !split) return null
   const { targets, kinds } = split
-  const to = offered(targets, pane.from, here?.tab?.terminal, split.last())
+  const open = offered(targets, pane.from, here?.tab?.terminal, split.last())
+  const kind = pane.newTab && kinds.find((k) => k.agent === pane.newTab!.agent)
+  // Nowhere else when that agent is not here now: the person picks then.
+  const main = pane.newTab ? (kind ? pane.newTab : null) : open
+  const to = main === null ? null : 'agent' in main ? { key: `new:${main.agent}`, words: `Send to a new ${kind!.label} tab`, mark: kind!.mark } : { key: `tab:${main.terminal}`, words: `Send to ${nameOf(targets, main)}`, mark: main.mark }
+  const the = `the ${desk.subject.kind}`
   const project = model.projects.find((p) => p.id === pane.project)?.name ?? ''
 
   /** Whether there is something to send; says what to do when there is not. */
   const written = (): boolean => {
-    if (count(desk.notes()) > 0) return true
+    if (pane.item || count(desk.notes()) > 0) return true
     desk.openPanel(true)
     toast(`Write a note first: select text, or say something about the whole ${desk.subject.kind}`)
     return false
   }
 
+  const kept = (words: string) => (count(desk.notes()) > 0 ? `${words} ${KEPT}` : words)
   const not = (words: string, another = true): null => {
-    desk.trouble({ title: 'Not sent', text: `${words} ${KEPT}`, another })
+    desk.trouble({ title: 'Not sent', text: kept(words), another })
     return null
   }
 
-  /** What goes now, once the subject is ready for the agent; null, and why was said, when nothing may go. */
-  const taken = async (): Promise<{ notes: Notes; text: string; typed: string } | null> => {
+  /** The subject's own text, for a pane that sends it; undefined, and why was said, when there is none. */
+  const asks = async (): Promise<Item | null | undefined> => {
+    const got = pane.item ? await pane.item.get() : null
+    return got && 'no' in got ? void not(got.no, false) : got
+  }
+
+  /** What goes now, once the subject is ready for the agent; null, and why was said, when nothing may go. `had`: there were
+   * notes as the person pressed. */
+  const taken = async (it: Item | null, had: boolean): Promise<{ notes: Notes; text: string; typed: string } | null> => {
     const no = await pane.before()
     if (no !== null) return not(no, false)
     const notes = desk.latest()
-    const what = desk.subject.compose(notes)
+    const what = had && count(notes) === 0 ? null : desk.subject.compose(notes, it)
     if (!what) {
       toast('These notes were sent from another window, or removed there')
       return null
@@ -111,28 +129,31 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
     return tooLong(what.text) ? not('The notes are too long for one text. Remove or shorten some.', false) : { notes, ...what }
   }
 
-  /** `read`: the text as the picker showed it. */
-  const send = async (at: SendTarget | NewTab, read?: string) => {
+  /** `read`: the text as the picker showed it, and the subject's own in it. */
+  const send = async (at: SendTarget | NewTab, read?: { text: string; item: Item | null }) => {
     if (!written() || !desk.start()) return
-    setPicking(false)
+    const had = count(desk.notes()) > 0
+    shut()
     const label = 'agent' in at ? `the new ${kinds.find((k) => k.agent === at.agent)?.label ?? at.agent} tab` : `“${nameOf(targets, at)}”`
     try {
-      await alone(desk.subject, () => sendNow(at, label, read))
+      await alone(desk.subject, () => sendNow(at, label, had, read))
     } finally {
       desk.end()
     }
   }
 
-  const sendNow = async (at: SendTarget | NewTab, label: string, read: string | undefined) => {
+  const sendNow = async (at: SendTarget | NewTab, label: string, had: boolean, read: { text: string; item: Item | null } | undefined) => {
     const waiting = waitingOf(session)
     let opened: number | null = null
     /** The connection the text went out on. */
     let on: Session['client'] = null
     const undo = () => opened !== null && void session.call('terminal.close', { terminal: opened }).catch(() => {})
     try {
-      let what = await taken()
+      const it = read ? read.item : await asks()
+      if (it === undefined) return
+      let what = await taken(it, had)
       if (!what) return
-      if (read !== undefined && what.text !== read) {
+      if (read !== undefined && what.text !== read.text) {
         setPicking(true)
         toast('Your notes changed meanwhile: look at them, then send')
         return
@@ -141,11 +162,12 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
         opened = await split.openTab(at)
         // That took a while, and the subject was there to write on.
         const before = what.text
-        what = await taken()
+        what = await taken(it, had)
         if (what && what.text !== before) what = not('Your notes changed while the new tab opened.')
         if (!what) return void undo()
       }
       const { notes, text, typed } = what
+      const mine = count(notes) > 0
       const terminal = opened ?? (at as SendTarget).terminal
       on = session.client
       const { send: id } = await session.call('agents.send', { terminal, text, ...pane.on, typed })
@@ -163,11 +185,12 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
       const onShow = shown.current
       pane.after(onShow)
       if (onShow) here?.pick(pane.project, terminal)
-      toast(got ? `Your notes are with ${label}` : `Your notes wait for ${label}: they go in once it waits for you`)
+      const [sent, wait] = mine ? ['Your notes are', 'Your notes wait'] : [`The ${desk.subject.kind} is`, `The ${desk.subject.kind} waits`]
+      toast(got ? `${sent} with ${label}` : `${wait} for ${label}: ${mine ? 'they go' : 'it goes'} in once ${mine ? 'it' : 'the agent'} waits for you`)
     } catch (e) {
       if (on && e instanceof ConnectionClosed) {
         // It may have them: a new tab stays, and nothing is sent again by itself.
-        return desk.trouble({ title: 'Maybe not sent', text: `The connection went away just then. Look whether ${label} has your notes before you send them again. ${KEPT}`, another: false })
+        return desk.trouble({ title: 'Maybe not sent', text: kept(`The connection went away just then. Look whether ${label} has ${had ? 'your notes before you send them' : `${the} before you send it`} again.`), another: false })
       }
       undo()
       not(`${label[0]!.toUpperCase()}${label.slice(1)}: ${why(e)}.`)
@@ -175,36 +198,54 @@ export function useSending(desk: Desk | null, pane: SubjectPane): Sending | null
   }
 
   const pick = () => {
-    if (!busy && written()) setPicking(true)
+    if (busy || !written()) return
+    setItem(null)
+    setPicking(true)
+    if (!pane.item) return
+    const mine = ++asked.current
+    void pane.item.get().then((it) => {
+      if (asked.current !== mine) return
+      if (!('no' in it)) return setItem(it)
+      shut()
+      not(it.no, false)
+    })
   }
-  const going = picking ? desk.subject.compose(notesNow) : null
+  const shut = () => {
+    asked.current++
+    setPicking(false)
+  }
+  const waits = pane.item !== undefined && item === null
+  const going = picking && !waits ? desk.subject.compose(notesNow, item) : null
+  const read = going && { text: going.text, item }
   return {
     to,
-    name: (t) => nameOf(targets, t),
+    bare: pane.item !== undefined,
     busy,
-    press: (seen) => (to && (seen === undefined || seen === to.terminal) ? void send(to) : pick()),
+    press: (seen) => (main && (seen === undefined || seen === to?.key) ? void send(main) : pick()),
     // With the picker open the choice is made there.
-    key: () => void (picking || (to ? void send(to) : pick())),
+    key: () => void (picking || (main ? void send(main) : pick())),
     pick,
     more,
     picker:
-      going === null ? null : (
+      !picking || (going === null && !waits) ? null : (
         <SendPanel
-          plugin="your notes"
-          own={`These are your notes on the ${desk.subject.kind}.`}
+          plugin={pane.item?.by ?? 'your notes'}
+          own={!pane.item ? `These are your notes on ${the}.` : count(notesNow) ? `This is ${the}, with your notes on it.` : `This is ${the}.`}
           project={project}
-          text={going.text}
-          typed={going.typed}
+          text={going?.text ?? null}
+          typed={going?.typed ?? null}
           targets={targets}
-          preselect={to?.terminal ?? null}
+          preselect={open?.terminal ?? null}
+          dflt={pane.newTab ? { newTab: pane.newTab } : null}
+          none={pane.newTab !== undefined && main === null}
           outcome={null}
           kinds={kinds}
           onSend={(terminal) => {
             const t = targets.find((x) => x.terminal === terminal)
-            if (t) void send(t, going.text)
+            if (t && read) void send(t, read)
           }}
-          onSendNew={(t) => void send(t, going.text)}
-          onClose={() => setPicking(false)}
+          onSendNew={(t) => read && void send(t, read)}
+          onClose={shut}
           onDontSend={() => {}}
           place={place}
         />

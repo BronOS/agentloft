@@ -1,10 +1,32 @@
 /* Notes for an agent, from docs/ux/screens/file-notes.html. */
-.fbar .sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin-inline: 2px; }
-.fbar .notes-btn { gap: 6px; }
-.fbar .notes-btn svg.al-i { width: 14px; height: 14px; }
-.fbar .notes-btn[aria-expanded='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+:is(.fbar, .fh) .sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin-inline: 2px; }
+/* With nothing after it to set apart: the last one, or before a close button that is drawn first. */
+.fh .sep:last-child, :root[data-close='left'] .fh .sep:has(+ .fx:last-child) { display: none; }
+.notes-btn { flex: none; gap: 6px; }
+.notes-btn svg.al-i { width: 14px; height: 14px; }
+.notes-btn[aria-expanded='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
 .fbar .splitb { flex: none; }
 .fbar .splitb .main { max-width: 30ch; }
+.fh[data-notes] .splitb .main { max-width: 38ch; }
+
+/* A plugin's item: its header is as high as a file's bar, for the same buttons. */
+.fh.vh[data-notes] { height: 36px; padding: 0 6px 0 12px; container-type: inline-size; }
+.fh.vh[data-notes] > :is(button, .al-ghost) { flex: none; }
+/* Narrower: who drew it and the overlay's word give way first, then Send's own words. */
+@container (max-width: 720px) {
+  .fh.vh[data-notes] > :is(.by, .nokeys, .sp) { display: none; }
+  .fh.vh[data-notes] > .t { flex: 1 1 0; min-width: 4ch; }
+  .fh.vh[data-notes] > .splitb { min-width: 0; }
+  .fh.vh[data-notes] .splitb .main { flex: 0 1 auto; min-width: 0; }
+  .fh.vh[data-notes] .splitb .main .lbl { min-width: 4ch; }
+  .fh.vh[data-notes] .splitb .more { flex: none; }
+}
+.item { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+dialog.ovl > .item { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
+dialog.ovl[data-pct='100'] > .item { border-radius: 0; }
+.item > .fwith { border-radius: inherit; }
+.item > .fwith > .fbody { display: flex; flex-direction: column; }
+.item > .fwith > .fbody > .vplace { border-radius: inherit; }
 
 /* The text and its notes, side by side. */
 .fwith { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
@@ -16,7 +38,7 @@
 .notes[hidden] { display: none; }
 .notes .nh { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 12px; }
 .notes .nh b { flex: 1; }
-.notes .cards { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding: 2px 12px 12px; }
+.notes .cards { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 8px; padding: 2px 12px 12px; }
 .notes .empty { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); }
 .notes .card { display: grid; gap: 6px; padding: 8px 8px 10px 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); min-width: 0; }
 .notes .card.flash { outline: 2px solid var(--al-focus); outline-offset: 1px; }
@@ -35,14 +57,14 @@
 .notes .whole small { color: var(--al-fg-subtle); }
 :is(.notebox, .notes) textarea { width: 100%; box-sizing: border-box; min-block-size: 3lh; max-block-size: 10lh; field-sizing: content; resize: vertical; font: inherit; white-space: pre-wrap; }
 
-/* Over the page's frame, which is over everything of the pane. */
-dialog.ovl > :is(.selmenu, .notebox) { position: absolute; z-index: 3; border: 1px solid var(--al-border-strong); background: var(--al-bg-menu); }
-dialog.ovl > .selmenu { display: inline-flex; padding: 3px; border-radius: var(--al-radius-m); box-shadow: 0 8px 24px var(--al-shadow); }
-dialog.ovl > .selmenu[data-out] { visibility: hidden; }
+/* Over the page's frame, which is over everything of the pane: in an overlay's dialog, or in the window for a tab. */
+:is(dialog.ovl, .window) > :is(.selmenu, .notebox) { position: absolute; z-index: 3; border: 1px solid var(--al-border-strong); background: var(--al-bg-menu); }
+:is(dialog.ovl, .window) > .selmenu { display: inline-flex; padding: 3px; border-radius: var(--al-radius-m); box-shadow: 0 8px 24px var(--al-shadow); }
+:is(dialog.ovl, .window) > .selmenu[data-out] { visibility: hidden; }
 .selmenu button { height: 26px; gap: 6px; font-size: var(--al-text-s); }
 .selmenu svg.al-i { width: 13px; height: 13px; }
 .selmenu kbd { font: 11px var(--al-font-ui); color: var(--al-fg-subtle); border: 0; background: none; padding: 0; }
-dialog.ovl > .notebox { display: grid; gap: 8px; width: min(380px, calc(100% - 24px)); box-sizing: border-box; padding: 10px; border-radius: var(--al-radius-l); box-shadow: 0 12px 32px var(--al-shadow); }
+:is(dialog.ovl, .window) > .notebox { display: grid; gap: 8px; width: min(380px, calc(100% - 24px)); box-sizing: border-box; padding: 10px; border-radius: var(--al-radius-l); box-shadow: 0 12px 32px var(--al-shadow); }
 .notebox .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .notebox .hint { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; line-height: 1.35; }
 

@@ -283,7 +283,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? <NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /> : null} onLeave={kindly} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? (<><span className="sep" aria-hidden="true" /><NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /></>) : null} onLeave={kindly} />
       {asking === generation ? (
         <Suspense fallback={null}>
           <OpenWith f={f} held={held} onClose={() => setAsking(null)} />

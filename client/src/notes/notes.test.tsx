@@ -105,9 +105,11 @@ function sendable(o: { before?: string; from?: number } = {}) {
       <>
         <NotesBar desk={d} listId="l" sending={sending} />
         <NotesTrouble desk={d} sending={sending} />
-        <WithNotes desk={d} listId="l" toText={() => {}} sending={sending}>
-          <div />
-        </WithNotes>
+        <div className="window">
+          <WithNotes desk={d} listId="l" toText={() => {}} sending={sending}>
+            <div />
+          </WithNotes>
+        </div>
       </>
     )
   }
@@ -155,13 +157,11 @@ describe('Send', () => {
     expect(screen.getByRole('textbox', { name: 'On the whole mail' }).getAttribute('placeholder')).toBe('Ask about it…')
     expect(screen.getByText('At 5')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Dear Oleg' }).title).toBe('Show it in the mail')
-    // The field for a new note stands in the overlay.
-    const overlay = document.body.appendChild(Object.assign(document.createElement('dialog'), { className: 'ovl', open: true }))
+    // The field for a new note stands in the window, over its pages.
     act(() => x.page.selected(span(90, 'the total'), null))
     fireEvent.click(screen.getByRole('button', { name: /^Add note/ }))
     expect(screen.getByRole('textbox', { name: 'Your note' }).getAttribute('placeholder')).toBe('What to do about it…')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    overlay.remove()
     await x.press('Choose where to send')
     expect(screen.getByText(/These are your notes on the mail\./)).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/\bfile\b/)

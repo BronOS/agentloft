@@ -8,7 +8,7 @@
 import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 import { crossed, hasKeys } from './frameFocus.ts'
-import type { FileAnswer, FileForm, NoteMark, PageBox, Passage } from './pageFile.ts'
+import type { FileAnswer, FileForm, NoteMark, PageBox, Passage, TextPassage } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
 export interface HostSize {
@@ -79,7 +79,7 @@ export type ToPage =
   /** What is typed and not handed over yet comes now; answered `flushed`. */
   | { t: 'flush'; id: number }
   /** The person's notes on the page's file, to mark; null: none are written here. */
-  | { t: 'notes'; notes: NoteMark[] | null }
+  | { t: 'notes'; notes: NoteMark<Passage | TextPassage>[] | null }
   /** The person wants to see this note's text. */
   | { t: 'toNote'; id: number }
 
@@ -131,8 +131,8 @@ export type FromPage =
   | { t: 'flushed'; id: number }
   /** Whether the page marks notes, and tells what is selected. */
   | { t: 'takesNotes'; on: boolean }
-  | { t: 'selected'; passage: Passage | null; at: PageBox | null }
-  | { t: 'moved'; notes: (({ id: number } & Passage) | { id: number; gone: true })[] }
+  | { t: 'selected'; passage: Passage | TextPassage | null; at: PageBox | null }
+  | { t: 'moved'; notes: (({ id: number } & (Passage | TextPassage)) | { id: number; gone: true })[] }
   | { t: 'pressed'; id: number }
   /**
    * The page gave up on an act or a read (its deadline passed): the window takes it back, so it never goes through
@@ -156,7 +156,7 @@ export const MAX_FILES = 20_000
 const MAX_PATH = 4096
 /** The longest quote of a passage, in characters. */
 export const MAX_QUOTE = 4000
-/** The most notes on one file. */
+/** The most notes on one file or item. */
 export const MAX_NOTES = 200
 const utf8 = new TextEncoder()
 
@@ -172,12 +172,13 @@ function shortcut(x: unknown): Shortcut | null {
 /** A number a page names its request or effect by: a whole number that fits the wire. */
 const wireId = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 0x7fff_ffff
 
-function passage(x: unknown): Passage | null {
+function passage(x: unknown): Passage | TextPassage | null {
   if (!isObj(x)) return null
-  const { line, column, endLine, endColumn, quote } = x
+  const { line, column, endLine, endColumn, start, end, quote } = x
+  if (typeof quote !== 'string' || quote === '' || quote.length > MAX_QUOTE) return null
+  if (line === undefined) return wireId(start) && wireId(end) && end > start ? { start, end, quote } : null
   if (!wireId(line) || !wireId(column) || !wireId(endLine) || !wireId(endColumn)) return null
   if (line < 1 || endLine < line || (endLine === line && endColumn <= column)) return null
-  if (typeof quote !== 'string' || quote === '' || quote.length > MAX_QUOTE) return null
   return { line, column, endLine, endColumn, quote }
 }
 

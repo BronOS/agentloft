@@ -37,6 +37,18 @@ export interface Passage {
   quote: string
 }
 
+/** A passage of a page's own text, for a view that takes notes: its place among all characters of that text, from 0, the end
+ * just after its last. */
+export interface TextPassage {
+  start: number
+  end: number
+  /** As in `Passage`. */
+  quote: string
+}
+
+/** Whether a page speaks of its file's lines, or of its own text. */
+export const inFile = (p: Passage | TextPassage): p is Passage => 'line' in p
+
 /** A note as the page marks it: never what it says. `number` 0: the person is writing it. */
 export type NoteMark<P = Passage> = P & { id: number; number: number }
 
@@ -62,6 +74,9 @@ export interface PageNotes<P = Passage> {
   pressed(id: number): void
   end(): void
 }
+
+/** Takes the notes on what a view's page shows, for as long as the page lives. */
+export type TakesNotes = (page: NotesPage<TextPassage>) => PageNotes<TextPassage>
 
 export interface PageFile {
   /** The pane's generation it belongs to: a view of another one never gets it. */

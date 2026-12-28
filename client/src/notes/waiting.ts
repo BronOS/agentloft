@@ -6,7 +6,7 @@ import type { Session } from '../session/session.ts'
 import { dropWords, refuseWords, type SendOutcome } from '../agents/SendPanel.tsx'
 import { keepEarly, outcomeOf } from '../agents/SendHost.tsx'
 import { toast } from '../ui/toast.tsx'
-import type { Notes, NotesStore } from './store.ts'
+import { count, type Notes, type NotesStore } from './store.ts'
 import type { Subject } from './subject.ts'
 
 /** How long a send may be on its way from the queue to its outcome, in milliseconds. */
@@ -89,7 +89,7 @@ export class Waiting {
   #back(w: Waits, why: string): void {
     const on = w.on()
     this.#store.back(on, w.notes)
-    toast(`Not sent: ${why} Your notes are back on ${on.name}`, { error: true })
+    toast(`Not sent: ${why}${count(w.notes) ? ` Your notes are back on ${on.name}` : ''}`, { error: true })
   }
 
   /** After the connection was away its outcomes are not told again: the daemon is asked. One it does not know (it started
@@ -140,7 +140,8 @@ export class Waiting {
       this.#away.delete(send)
       const on = w.on()
       this.#store.back(on, w.notes)
-      toast(`The connection was away: agentloft can’t tell whether ${w.title} got your notes. They are back on ${on.name}`, { error: true })
+      const mine = count(w.notes) > 0
+      toast(`The connection was away: agentloft can’t tell whether ${w.title} got ${mine ? `your notes. They are back on ${on.name}` : `the ${on.kind}`}`, { error: true })
     }
   }
 }

@@ -5,6 +5,7 @@
 import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type Shortcut, type TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
+import { itemWithKeys } from './files/keys.ts'
 
 function onMac(): boolean {
   if (appWindow) return appWindow.platform === 'mac'
@@ -40,6 +41,9 @@ export function where(): Where {
 export function setWhere(w: Partial<Where>): void {
   current = { ...current, ...w }
 }
+
+/** As it is at a press: the keys go from pane to pane without a word to this table. */
+const now = (): Where => (current.overlay === 'none' ? { ...current, notes: itemWithKeys() !== null } : current)
 
 /** A dialog of the app's own is open: its fields have the keys, and no command acts (the overlays are not one). */
 function ownDialogOpen(): boolean {
@@ -91,7 +95,7 @@ export function listen(handlers: () => CommandHandlers, entry: (id: EntryId) => 
       e.stopImmediatePropagation()
       return
     }
-    handle(e, resolve(e, current), handlers, entry, plugin)
+    handle(e, resolve(e, now()), handlers, entry, plugin)
   }
   addEventListener('keydown', onKey, { capture: true })
   const offMenu = appWindow?.onCommand((id) => {
@@ -162,7 +166,7 @@ const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
 export function forwardedChord(s: Shortcut): Hit | null {
   if (!active || !activeEntry) return null
   const key = { code: s.code, key: '', ctrlKey: s.ctrl, altKey: s.alt, shiftKey: s.shift, metaKey: s.meta, repeat: false }
-  const hit = resolve(key, current)
+  const hit = resolve(key, now())
   if (hit?.kind !== 'command' || !FORWARDED.has(hit.id)) return null
   const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
   if (hit.id !== 'fileNotes') typingHeldUntil = Date.now() + FORWARD_HOLD_MS
