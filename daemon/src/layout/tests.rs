@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    Axis, Docked, EntryId, Group, Item, Layout, LayoutItem, LayoutRefusal, Leaf, MoveTo, NodeId, Opener, Overlay,
-    PageId, PlacementId, PluginId, Side, Split, TerminalId, Top, Zone,
+    Axis, Docked, EntryId, FileId, Group, Item, Layout, LayoutItem, LayoutRefusal, Leaf, MoveTo, NodeId, Opener,
+    Overlay, PageId, PlacementId, PluginId, Side, Split, TerminalId, Top, Zone,
 };
 use proptest::prelude::*;
 
@@ -148,7 +148,7 @@ fn valid(l: &Layout, live: &BTreeSet<TerminalId>, views: &BTreeSet<PlacementId>)
     }
     for top in &l.main {
         match top {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } | Top::File { .. } => {}
             Top::Split(s) => item(&Item::Split(s.clone()), None, &mut ids)?,
             Top::Group(g) => {
                 if g.members.len() < 2 {
@@ -183,6 +183,14 @@ fn placed_rooms(l: &Layout) -> BTreeSet<RoomId> {
     leaves(l).into_iter().filter_map(room).collect()
 }
 
+fn placed_files(l: &Layout) -> BTreeSet<FileId> {
+    let file = |leaf| match leaf {
+        Leaf::File { file } => Some(file),
+        _ => None,
+    };
+    leaves(l).into_iter().filter_map(file).collect()
+}
+
 fn placed_pages(l: &Layout) -> BTreeSet<PageId> {
     let page = |leaf| match leaf {
         Leaf::Page { page } => Some(page),
@@ -207,6 +215,7 @@ struct World {
     views: BTreeSet<PlacementId>,
     pages: BTreeSet<PageId>,
     rooms: BTreeSet<RoomId>,
+    files: BTreeSet<FileId>,
     next_terminal: u32,
     next_view: u32,
     next_page: u32,
@@ -223,6 +232,7 @@ impl World {
             views: BTreeSet::new(),
             pages: BTreeSet::new(),
             rooms: BTreeSet::new(),
+            files: BTreeSet::new(),
             next_terminal: 1,
             next_view: 1,
             next_page: 1,
@@ -284,6 +294,7 @@ impl World {
         let mut views = self.views.clone();
         let mut pages = self.pages.clone();
         let mut rooms = self.rooms.clone();
+        let mut files = self.files.clone();
         let result = match op % 12 {
             0 | 1 => {
                 let new = t(self.next_terminal);
@@ -295,15 +306,26 @@ impl World {
             11 => {
                 let new = PageId(self.next_page);
                 self.next_page += 1;
-                // A page or a room, by the same count of ids.
-                let shows = if a % 2 == 0 {
-                    pages.insert(new);
-                    Docked::Page { page: new }
-                } else {
-                    rooms.insert(RoomId(new.0));
-                    Docked::Room { room: RoomId(new.0) }
+                // A page, a room or a file, by the same count of ids.
+                let shows = match a % 3 {
+                    0 => {
+                        pages.insert(new);
+                        Docked::Page { page: new }
+                    }
+                    1 => {
+                        rooms.insert(RoomId(new.0));
+                        Docked::Room { room: RoomId(new.0) }
+                    }
+                    _ => {
+                        files.insert(FileId(new.0));
+                        Docked::File { file: FileId(new.0) }
+                    }
                 };
-                insert(&self.l, shows, &self.pick_to(b, c, d), &mut mint)
+                if a % 7 == 6 {
+                    push_overlay(&self.l, Overlay { shows, size: None, opener: Opener::Shell })
+                } else {
+                    insert(&self.l, shows, &self.pick_to(b, c, d), &mut mint)
+                }
             }
             9 => {
                 let new = v(self.next_view);
@@ -352,14 +374,16 @@ impl World {
                 LayoutItem::Terminal { .. }
                 | LayoutItem::View { .. }
                 | LayoutItem::Page { .. }
-                | LayoutItem::Room { .. } => rename(&self.l, &NodeId("never".into()), None),
+                | LayoutItem::Room { .. }
+                | LayoutItem::File { .. } => rename(&self.l, &NodeId("never".into()), None),
             },
             6 => match self.pick_item(a) {
                 LayoutItem::Node { node } => dissolve(&self.l, &node),
                 LayoutItem::Terminal { .. }
                 | LayoutItem::View { .. }
                 | LayoutItem::Page { .. }
-                | LayoutItem::Room { .. } => dissolve(&self.l, &NodeId("never".into())),
+                | LayoutItem::Room { .. }
+                | LayoutItem::File { .. } => dissolve(&self.l, &NodeId("never".into())),
             },
             7 => raise(&self.l, self.pick_leaf(a)),
             _ => {
@@ -369,6 +393,7 @@ impl World {
                     Leaf::View { view } => views.remove(&view),
                     Leaf::Page { page } => pages.remove(&page),
                     Leaf::Room { room } => rooms.remove(&room),
+                    Leaf::File { file } => files.remove(&file),
                 };
                 Ok(remove(&self.l, gone))
             }
@@ -383,6 +408,7 @@ impl World {
                 assert_eq!(placed, views, "every view placed");
                 assert_eq!(placed_pages(new), pages, "every page placed");
                 assert_eq!(placed_rooms(new), rooms, "every room placed");
+                assert_eq!(placed_files(new), files, "every file placed");
                 let before = node_ids(&old);
                 for id in node_ids(new) {
                     if !before.contains(&id) {
@@ -396,6 +422,7 @@ impl World {
                 self.views = views;
                 self.pages = pages;
                 self.rooms = rooms;
+                self.files = files;
             }
             Err(_) => self.refused += 1,
         }
@@ -425,6 +452,7 @@ fn random_intents_reach_every_shape() {
     };
     let (mut groups, mut split_members, mut docked, mut left, mut overlays, mut depth) = (0, 0, 0, 0, 0, 0);
     let (mut main_views, mut docked_views, mut overlay_views, mut slots, mut plugin_overlays) = (0, 0, 0, 0, 0);
+    let (mut main_files, mut docked_files, mut overlay_files) = (0, 0, 0);
     let mut refusals = BTreeSet::new();
     for _ in 0..40 {
         let mut w = World::new();
@@ -456,6 +484,9 @@ fn random_intents_reach_every_shape() {
             overlay_views += w.l.overlays.iter().filter(|o| matches!(o.shows, Docked::View { .. })).count();
             plugin_overlays += w.l.overlays.iter().filter(|o| matches!(o.opener, Opener::Plugin { .. })).count();
             slots += w.l.slots.len();
+            main_files += main.iter().filter(|l| matches!(l, Leaf::File { .. })).count();
+            docked_files += panels(&w.l).filter(|d| matches!(d, Docked::File { .. })).count();
+            overlay_files += w.l.overlays.iter().filter(|o| matches!(o.shows, Docked::File { .. })).count();
         }
     }
     assert!(
@@ -466,6 +497,7 @@ fn random_intents_reach_every_shape() {
         main_views > 0 && docked_views > 0 && overlay_views > 0 && slots > 0 && plugin_overlays > 0,
         "{main_views} {docked_views} {overlay_views} {slots} {plugin_overlays}"
     );
+    assert!(main_files > 0 && docked_files > 0 && overlay_files > 0, "{main_files} {docked_files} {overlay_files}");
     assert!(depth >= 3, "deepest {depth}");
     for kind in ["Gone", "Full", "Nested", "NoHost"] {
         assert!(refusals.contains(kind), "no {kind} in {refusals:?}");
@@ -497,7 +529,7 @@ proptest! {
                 let views = w.views.clone();
                 let new_view = u32::from(matches!(r.0 % 12, 9 | 10));
                 let new_page = u32::from(r.0 % 12 == 11);
-                let mut again = World { l: old, live, views, pages: w.pages.clone(), rooms: w.rooms.clone(), next_terminal: w.next_terminal - u32::from(r.0 % 12 <= 2), next_view: w.next_view - new_view, next_page: w.next_page - new_page, minted: w.minted, ever: w.ever.clone(), refused: 0 };
+                let mut again = World { l: old, live, views, pages: w.pages.clone(), rooms: w.rooms.clone(), files: w.files.clone(), next_terminal: w.next_terminal - u32::from(r.0 % 12 <= 2), next_view: w.next_view - new_view, next_page: w.next_page - new_page, minted: w.minted, ever: w.ever.clone(), refused: 0 };
                 let (_, second) = again.apply(r);
                 prop_assert_eq!(second, Err(why));
             }
@@ -509,7 +541,7 @@ proptest! {
     fn a_layout_survives_its_document(raw in raw_intents(150)) {
         let w = built(&raw);
         let live = terminals(&w.l);
-        let (back, moved) = repair(&doc(&w.l), &live, &w.views, &w.pages, &w.rooms, &mut counter());
+        let (back, moved) = repair(&doc(&w.l), &live, &w.views, &w.pages, &w.rooms, &w.files, &mut counter());
         prop_assert_eq!(back, w.l);
         prop_assert!(moved.is_empty());
     }
@@ -524,6 +556,7 @@ proptest! {
             Leaf::View { view } => keep.contains(&(view.0 + 1)),
             Leaf::Page { page } => keep.contains(&(page.0 + 2)),
             Leaf::Room { room } => keep.contains(&(room.0 + 3)),
+            Leaf::File { file } => keep.contains(&(file.0 + 4)),
         };
         let seen = only(&w.l, &pass);
         let mut main = Vec::new();
@@ -541,7 +574,7 @@ proptest! {
     fn any_bytes_repair_to_a_valid_layout(bytes in ".{0,300}", live in proptest::collection::btree_set(0u32..12, 0..12)) {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (l, moved) = repair(&bytes, &order, &no_views(), &Default::default(), &Default::default(), &mut counter());
+        let (l, moved) = repair(&bytes, &order, &no_views(), &Default::default(), &Default::default(), &Default::default(), &mut counter());
         prop_assert!(valid(&l, &live, &no_views()).is_ok(), "{:?}", valid(&l, &live, &no_views()));
         prop_assert!(moved.iter().all(|t| l.bottom.iter().any(|d| d.leaf() == Leaf::Terminal(*t))));
     }
@@ -553,11 +586,18 @@ proptest! {
         l in any_layout(),
         live in proptest::collection::btree_set(0u32..12, 0..12),
         views in proptest::collection::btree_set(0u32..6, 0..6),
+        files in proptest::collection::btree_set(0u32..6, 0..6),
     ) {
         let live: BTreeSet<TerminalId> = live.into_iter().map(TerminalId).collect();
         let views: BTreeSet<PlacementId> = views.into_iter().map(PlacementId).collect();
         let order: Vec<TerminalId> = live.iter().copied().collect();
-        let (out, moved) = repair(&doc(&l), &order, &views, &Default::default(), &Default::default(), &mut counter());
+        let files: BTreeSet<FileId> = files.into_iter().map(FileId).collect();
+        let (out, moved) = repair(&doc(&l), &order, &views, &Default::default(), &Default::default(), &files, &mut counter());
+        prop_assert!(placed_files(&out).is_subset(&files), "a file with no row in {out:#?}");
+        // One in the main area or a panel is never lost: only an overlay past the caps is.
+        let under = Layout { overlays: Vec::new(), ..l.clone() };
+        let kept: BTreeSet<FileId> = placed_files(&under).intersection(&files).copied().collect();
+        prop_assert!(kept.is_subset(&placed_files(&out)), "{kept:?} not all in {out:#?}");
         prop_assert!(valid(&out, &live, &views).is_ok(), "{:?}\nfrom {:#?}\nto {:#?}", valid(&out, &live, &views), l, out);
         let placed: BTreeSet<TerminalId> = terminals(&l).into_iter().filter(|t| live.contains(t)).collect();
         for t in &live {
@@ -572,6 +612,7 @@ fn any_item() -> impl Strategy<Value = Item> {
     let leaf = prop_oneof![
         3 => (0u32..14).prop_map(|n| Item::Pane { terminal: TerminalId(n) }),
         1 => (0u32..6).prop_map(|n| Item::View { placement: PlacementId(n) }),
+        1 => (0u32..6).prop_map(|n| Item::File { file: FileId(n) }),
     ];
     leaf.prop_recursive(6, 40, 5, |inner| {
         (
@@ -608,6 +649,7 @@ fn any_docked() -> impl Strategy<Value = Docked> {
         3 => (0u32..14, proptest::option::of("[a-c]"))
             .prop_map(|(n, e)| Docked::Terminal { terminal: TerminalId(n), entry: e.map(EntryId) }),
         1 => (0u32..6).prop_map(|n| Docked::View { placement: PlacementId(n) }),
+        1 => (0u32..6).prop_map(|n| Docked::File { file: FileId(n) }),
     ]
 }
 
@@ -812,6 +854,7 @@ fn a_stored_left_panel_is_restored_in_place() {
         &no_views(),
         &Default::default(),
         &Default::default(),
+        &Default::default(),
         &mut counter(),
     );
     assert_eq!((out, moved), (l, vec![]));
@@ -997,8 +1040,15 @@ fn places_and_order() {
 #[test]
 fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
     for bytes in ["", "not json", r#"{"v":2,"layout":{"main":[],"left":[],"right":[],"bottom":[],"overlays":[]}}"#] {
-        let (l, moved) =
-            repair(bytes, &[t(2), t(1)], &no_views(), &Default::default(), &Default::default(), &mut counter());
+        let (l, moved) = repair(
+            bytes,
+            &[t(2), t(1)],
+            &no_views(),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &mut counter(),
+        );
         assert_eq!(l.bottom, vec![docked(2), docked(1)], "{bytes:?}");
         assert_eq!(moved, vec![t(2), t(1)]);
     }
@@ -1008,6 +1058,7 @@ fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
         &doc(&stored),
         &[t(1), t(2), t(3)],
         &no_views(),
+        &Default::default(),
         &Default::default(),
         &Default::default(),
         &mut counter(),
@@ -1022,7 +1073,15 @@ fn a_broken_document_puts_every_terminal_in_the_bottom_panel() {
 fn a_3_2_document_still_parses() {
     let stored = r#"{"layout":{"bottom":[{"terminal":5}],"left":[{"entry":"files","terminal":3}],"main":[{"kind":"pane","terminal":1},{"id":"g","kind":"group","members":[{"kind":"pane","terminal":2},{"axis":"row","children":[{"kind":"pane","terminal":6},{"kind":"pane","terminal":7}],"id":"s","kind":"split","name":"Pair"}]}],"overlays":[{"entry":"logs","opener":{"kind":"shell"},"size":80,"terminal":8},{"opener":{"kind":"agent","terminal":1},"terminal":9},{"opener":{"connection":4,"kind":"client"},"terminal":10}],"right":[{"terminal":4}]},"v":1}"#;
     let live: Vec<TerminalId> = (1..=10).map(t).collect();
-    let (l, moved) = repair(stored, &live, &no_views(), &Default::default(), &Default::default(), &mut counter());
+    let (l, moved) = repair(
+        stored,
+        &live,
+        &no_views(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &mut counter(),
+    );
     assert!(moved.is_empty(), "{moved:?}");
     assert_eq!(l.left, vec![Docked::Terminal { terminal: t(3), entry: Some(EntryId("files".into())) }]);
     assert_eq!(
@@ -1057,16 +1116,30 @@ fn repair_drops_orphan_views() {
         ..Layout::default()
     };
     let views: BTreeSet<PlacementId> = [2, 4, 7, 8].map(v).into();
-    let (l, moved) =
-        repair(&doc(&stored), &[t(1), t(2)], &views, &Default::default(), &Default::default(), &mut counter());
+    let (l, moved) = repair(
+        &doc(&stored),
+        &[t(1), t(2)],
+        &views,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &mut counter(),
+    );
     assert!(moved.is_empty());
     assert_eq!(l.main, vec![top(1), vtop(2), top(2)]);
     assert_eq!((l.left, l.bottom), (vec![vdocked(4)], vec![]));
     assert_eq!(l.overlays, vec![voverlay(7, Opener::Shell)]);
     assert_eq!(l.slots, vec![v(8)], "once, and only what exists");
     // No placement at all: every view goes, the terminals stay.
-    let (l, _) =
-        repair(&doc(&stored), &[t(1), t(2)], &no_views(), &Default::default(), &Default::default(), &mut counter());
+    let (l, _) = repair(
+        &doc(&stored),
+        &[t(1), t(2)],
+        &no_views(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &mut counter(),
+    );
     assert_eq!(placements(&l), vec![]);
     assert_eq!(terminals(&l), vec![t(1), t(2)]);
 }

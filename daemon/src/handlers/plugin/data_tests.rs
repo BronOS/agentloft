@@ -218,6 +218,7 @@ pub(crate) fn rig_full(
         hosts.clone(),
         deps.fanout.clone(),
         Arc::new(crate::plugins::fake::NotBuilt),
+        deps.clock.clone(),
     ));
     use crate::plugins::ports::Registry as _;
     actions.follow(plugins.changes());
@@ -255,7 +256,15 @@ pub(crate) fn rig_full(
         write_manifest(pkg.path(), &manifest(&id));
         let (m, hash) = read_manifest(pkg.path(), false).unwrap();
         let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        let install = Install {
+            manifest: m,
+            hash,
+            source,
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+            open_types: true,
+        };
         plugins.install(install).unwrap();
         plugins.enable(&PluginId(id), None, true).unwrap();
         dirs.push(pkg);

@@ -1,0 +1,144 @@
+//! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
+//! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save or a piece of
+//! an upload.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireError, is_invisible};
+use tokio::time::Instant;
+
+use crate::auth::front_door::Place;
+use crate::files::watch::Watching;
+use crate::outbox::Outbox;
+use crate::plugins::ports::Fence;
+use crate::ports::{Fanout, FilePanes, SaveTemps};
+use crate::router::ConnectionId;
+
+pub mod download;
+pub mod drops;
+pub mod read;
+pub mod replaced;
+pub mod tokens;
+pub mod upload;
+pub mod write;
+mod zip;
+
+use read::Reading;
+use tokens::{Held, Tokens};
+use write::Writing;
+
+/// A sign in a name that nobody sees, or that turns the text around it: never shown, written or typed as it is.
+fn unseen(c: char) -> bool {
+    c.is_control() || is_invisible(c)
+}
+
+pub struct Transfers {
+    pub fence: Arc<dyn Fence>,
+    panes: Arc<dyn FilePanes>,
+    temps: Arc<dyn SaveTemps>,
+    pub watching: Watching,
+    reads: Tokens<Reading>,
+    writes: Tokens<Writing>,
+    pub downloads: download::Downloads,
+    pub uploads: upload::Uploads,
+    pub drops: drops::Drops,
+    saves: AtomicU32,
+    pub replaced: replaced::Replaced,
+}
+
+impl Transfers {
+    pub fn new(
+        fence: Arc<dyn Fence>,
+        panes: Arc<dyn FilePanes>,
+        temps: Arc<dyn SaveTemps>,
+        fanout: Arc<dyn Fanout>,
+    ) -> Transfers {
+        let watching = Watching::new(fence.clone(), panes.clone(), fanout);
+        let saves = AtomicU32::new(1);
+        let uploads = upload::Uploads::new(fence.clone(), temps.clone());
+        Transfers {
+            fence,
+            panes,
+            temps,
+            watching,
+            reads: Tokens::default(),
+            writes: Tokens::default(),
+            downloads: Default::default(),
+            uploads,
+            drops: Default::default(),
+            saves,
+            replaced: Default::default(),
+        }
+    }
+
+    /// A token for `reading`, for the caller on `connection`.
+    pub fn offer(&self, connection: ConnectionId, outbox: &Outbox, reading: Reading) -> Result<String, WireError> {
+        self.reads.mint(connection, outbox, reading, Instant::now())
+    }
+
+    /// A token for `writing`, for the caller on `connection`.
+    pub fn expect(&self, connection: ConnectionId, outbox: &Outbox, writing: Writing) -> Result<String, WireError> {
+        self.writes.mint(connection, outbox, writing, Instant::now())
+    }
+
+    /// A save's number, unlike any other since the daemon started.
+    pub fn next_save(&self) -> u32 {
+        self.saves.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Whether the holder may still use the file, and the pane still shows it, under this name: one that moved on takes its
+    /// tokens with it.
+    fn stands(&self, outbox: &Outbox, file: FileId, generation: u32, path: &str) -> bool {
+        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation && f.path == path);
+        shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
+    }
+
+    /// Spends a token for reading brought from `place`.
+    pub fn take(&self, token: &str, place: Place) -> Option<Held<Reading>> {
+        let held = self.reads.take(token, place, Instant::now())?;
+        self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path).then_some(held)
+    }
+
+    /// Spends a token for writing brought from `place`.
+    pub fn take_write(&self, token: &str, place: Place) -> Option<Held<Writing>> {
+        let held = self.writes.take(token, place, Instant::now())?;
+        self.still(&held).then_some(held)
+    }
+
+    fn still(&self, held: &Held<Writing>) -> bool {
+        let FileInfo { id, generation, path, .. } = &held.of.file;
+        self.stands(&held.outbox, *id, *generation, path)
+    }
+
+    /// Saves the text that came for a token. `None`: it took so long that the token is good for nothing any more.
+    /// Blocking.
+    pub fn write(&self, held: &Held<Writing>, text: &str) -> Option<Result<FileSaved, WireError>> {
+        self.still(held).then(|| {
+            let path = held.of.spot.folder.join(&held.of.spot.path);
+            let before = replaced::id_at(&path);
+            let done = held.of.write(&*self.fence, &*self.temps, &self.watching, text);
+            if let (Ok(_), Some(before), Some(after)) = (&done, before, replaced::id_at(&path)) {
+                self.replaced.saved(before, after);
+            }
+            done
+        })
+    }
+
+    /// Removes what the saves and uploads of an earlier run left. Called once, before the first save; it works on its own.
+    pub fn sweep_left(&self) {
+        let left = self.temps.temps_left();
+        if left.is_empty() {
+            return;
+        }
+        let (fence, temps) = (self.fence.clone(), self.temps.clone());
+        tokio::task::spawn_blocking(move || crate::files::save::sweep(&*fence, &*temps, left));
+    }
+
+    pub fn disconnected(&self, connection: ConnectionId) {
+        self.reads.forget(connection);
+        self.writes.forget(connection);
+        self.downloads.disconnected(connection);
+        self.uploads.disconnected(connection);
+    }
+}

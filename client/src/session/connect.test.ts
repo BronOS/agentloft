@@ -1,4 +1,4 @@
-import { CLOSE_DAEMON_STOPPED, type ServerMessage, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { CLOSE_DAEMON_STOPPED, type FileInfo, type ServerMessage, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryStorage, snapshot, StubSocket } from '../../test/daemon-stub.ts'
 import { backoffMs, Session } from './session.ts'
@@ -55,6 +55,27 @@ describe('connect and sync', () => {
     await until(() => s.view.model?.tabs.p1?.[0]?.title === 'three')
     socket.push(event(4, tab(1, 'four')))
     await until(() => s.view.model?.tabs.p1?.[0]?.title === 'four')
+    s.stop()
+  })
+
+  it('the model follows a file’s events', async () => {
+    const s = start()
+    await until(() => StubSocket.opened.length === 1)
+    serve(0)
+    await until(() => s.view.status.kind === 'live')
+    const socket = StubSocket.opened[0]!
+    const file: FileInfo = {
+      id: 7,
+      project: 'p1',
+      path: 'a.rs',
+      opener: { kind: 'card' },
+      preview: true,
+      generation: 1,
+    }
+    socket.push({ type: 'event', topic: 'files.pane', seq: 1, data: { file } })
+    await until(() => s.view.model?.files[7]?.path === 'a.rs')
+    socket.push({ type: 'event', topic: 'files.closed', seq: 2, data: { file: 7, project: 'p1' } })
+    await until(() => s.view.model?.files[7] === undefined)
     s.stop()
   })
 

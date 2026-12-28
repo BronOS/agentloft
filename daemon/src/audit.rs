@@ -84,6 +84,7 @@ fn target_name(target: &Target) -> String {
         Target::View(v) => format!("view {}", v.0),
         Target::Page(p) => format!("page {}", p.0),
         Target::Room(r) => format!("room {}", r.0),
+        Target::File(f) => format!("file {}", f.0),
     }
 }
 
@@ -185,8 +186,9 @@ pub fn approved(by: &Identity, what: &Approve) {
             fields.insert("project".into(), project.as_ref().map(|p| p.0.clone()).into());
             fields.insert("key".into(), key.clone().into())
         }
-        Approve::BrowserFolder { project, folder } => {
-            fields.insert("what".into(), "browserFolder".into());
+        Approve::Folder { project, folder, change } => {
+            fields.insert("what".into(), "folder".into());
+            fields.insert("change".into(), (*change).into());
             fields.insert("project".into(), project.0.clone().into());
             fields.insert("folder".into(), folder.clone().into())
         }

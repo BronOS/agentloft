@@ -31,7 +31,7 @@ function until(iso: string): string {
 
 export function InviteDialog({
   project,
-  tabs,
+  tabs: all,
   open,
   onClose,
 }: {
@@ -40,6 +40,8 @@ export function InviteDialog({
   open: boolean
   onClose: () => void
 }) {
+  // No guest sees a file opened in a terminal program, invited to that tab or not.
+  const tabs = all.filter((t) => !t.file)
   const { session } = useApp()
   const [network] = useNetwork()
   const id = useId()
@@ -183,7 +185,7 @@ export function InviteDialog({
             </fieldset>
             {scope === 'only' ? (
               <div className="checks">
-                {tabs.length === 0 ? <span className="al-subtle">This project has no tabs yet.</span> : null}
+                {tabs.length === 0 ? <span className="al-subtle">This project has no tabs to share yet.</span> : null}
                 {tabs.map((t) => (
                   <label key={t.terminal}>
                     <input
@@ -213,7 +215,8 @@ export function InviteDialog({
               </div>
             ) : null}
             <span className="al-help">
-              A guest sees what the shared tabs show, their scrollback included. Terminals in a panel or an overlay are never shared.
+              A guest sees what the shared tabs show, their scrollback included. Terminals in a panel or an overlay, and files
+              opened in a terminal program, are never shared.
             </span>
           </div>
           <div className="al-field">

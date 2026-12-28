@@ -35,8 +35,10 @@
         "title": "Probe panel for a file",
         "hosts": ["overlay"],
         "overlayType": "file"
-      }
+      },
+      { "id": "opened", "page": "view/file.html", "title": "Probed file", "hosts": ["file"] }
     ],
+    "openers": [{ "id": "probe", "title": "Probe", "view": "opened", "files": [".probe", "Probefile"] }],
     "actions": [
       { "id": "ping", "label": "Ping", "place": "viewFrame", "view": "panel" },
       { "id": "hover", "label": "Probe this terminal", "place": "terminalHover" },

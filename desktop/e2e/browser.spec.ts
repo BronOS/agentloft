@@ -44,6 +44,9 @@ async function ready() {
   writeFileSync(join(folder, 'a.html'), '<title>Mock</title><body>a file</body>')
   writeFileSync(join(folder, 'leaves.html'), `<title>Leaves</title><body><script>location = '${url}/stolen'</script></body>`)
   writeFileSync(join(sb.home, 'elsewhere', 'out.html'), '<title>Out</title><body>from elsewhere</body>')
+  // The pages here come to the right panel, which has no room beside the tree of files in a window of the app's first size
+  // (client/e2e/files-tree.spec.ts has the two together).
+  await local.call('plugin.enable', { plugin: 'agentloft.files', project: null, on: false })
   const project = (await local.call('project.add', { folder })).id
   const app = await launch(sb)
   await stubExternal(app)

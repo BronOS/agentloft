@@ -3,6 +3,11 @@
 
 export const PROTOCOL_VERSION = 4;
 
+/** The most bytes of one piece of an upload, the most files of one, and the most dropped on a terminal. */
+export const UPLOAD_PIECE_MAX = 4194304;
+export const UPLOAD_FILES_MAX = 2000;
+export const DROP_FILES_MAX = 100;
+
 /** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */
 export const CLOSE_ACCESS_REMOVED = 4403;
 /** WebSocket close code: the daemon is exiting. Reconnect with backoff. */
@@ -185,6 +190,10 @@ pages: Array<PageInfo>,
  */
 rooms: Array<RoomInfo>, 
 /**
+ * The open files; a guest's say only that one is open.
+ */
+files: Array<FileInfo>, 
+/**
  * Plugins' actions; `null` for a caller who gets none.
  */
 actions: Array<ActionInfo> | null, };
@@ -227,6 +236,20 @@ export type TabKind = "shell" | "command" | "agent";
 
 export type TabState = { "kind": "running" } | { "kind": "exited", code: number | null, closed: boolean, } | { "kind": "stopped" } | { "kind": "resuming" } | { "kind": "folderMissing" };
 
+export type TabFile = { 
+/**
+ * As in `FileInfo`.
+ */
+path: string, 
+/**
+ * As in `FileInfo`.
+ */
+agentOpens?: number, 
+/**
+ * As in `FileInfo`.
+ */
+typedIn?: TerminalId, };
+
 export type TabInfo = { terminal: TerminalId, project: ProjectId, 
 /**
  * A person's title, else the program's latest title, else a default.
@@ -247,7 +270,11 @@ frame?: Frame,
 /**
  * The agent it runs and its status, when it was opened as one (`Launch::Agent`).
  */
-agent?: TabAgent, };
+agent?: TabAgent, 
+/**
+ * The file it was opened for, when it runs the person's command for one; never for a guest.
+ */
+file?: TabFile, };
 
 export type TerminalOpenParams = { project: ProjectId, launch: Launch, 
 /**
@@ -291,6 +318,20 @@ running: boolean,
  */
 program?: string, };
 
+export type TerminalPathsParams = { terminal: TerminalId, 
+/**
+ * What may be paths in the text under the person's pointer, at most [`PATHS_MAX`]: absolute, from the home folder
+ * (`~/`), or relative to the folder of the program in front or, where nothing is there, to the project.
+ */
+paths: Array<string>, };
+
+export type TerminalPathsResult = { 
+/**
+ * For each, in order: the file it names, as `files.open` takes it. `null` where there is none, for a folder, and
+ * for a file that `files.open` would refuse for where it is.
+ */
+files: Array<string | null>, };
+
 export type TerminalRestartParams = { terminal: TerminalId, 
 /**
  * An agent's tab: start a new session rather than resume the one it had. Ignored for other tabs.
@@ -332,6 +373,25 @@ export type TerminalInputParams = { terminal: TerminalId,
  * The person's keys, as the terminal encodes them.
  */
 data: string, };
+
+export type TerminalDropParams = { terminal: TerminalId, files: Array<UploadFile>, };
+
+export type TerminalTypeDropParams = { terminal: TerminalId, 
+/**
+ * The one `terminal.drop` began, by this connection.
+ */
+upload: number, 
+/**
+ * The person pressed "Paste the path". Without it the paths are typed only if nobody has typed there since the drop
+ * and, for an agent, only while it waits at an empty prompt.
+ */
+clicked?: boolean, };
+
+export type TerminalTypeDropResult = { 
+/**
+ * False: nothing was typed, and the person is to be asked.
+ */
+typed: boolean, };
 
 export type TerminalFitParams = { terminal: TerminalId, };
 
@@ -546,7 +606,11 @@ export type AccessWindowTicketResult = { ticket: string,
  */
 expiresAt: string, };
 
-export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "browserFolder", project: ProjectId, folder: string, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
+export type Approve = { "kind": "pair" } | { "kind": "invite", project: ProjectId, scope: ScopeKind, tabs: Array<TerminalId>, expires: InviteExpiry, } | { "kind": "install", stage: StageId, manifestHash: string, oldData?: OldDataChoice, enableIn?: ProjectId, 
+/**
+ * `false`: it takes over no kind of file. Absent, the dialog said which ones it does.
+ */
+openTypes?: boolean, } | { "kind": "settingsGrant", plugin: PluginId, project?: ProjectId, key: string, value: JsonValue, } | { "kind": "folder", project: ProjectId, folder: string, change: boolean, } | { "kind": "network", was: NetworkSettings, settings: NetworkSettings, } | { "kind": "visibility", plugin: PluginId, project: ProjectId, };
 
 export type AccessApproveParams = { what: Approve, };
 
@@ -584,11 +648,11 @@ export type Group = { id: NodeId,
  */
 name?: string, members: Array<Item>, };
 
-export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "split" } & Split;
+export type Item = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "split" } & Split;
 
-export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
+export type Top = { "kind": "pane", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "split" } & Split | { "kind": "group" } & Group;
 
-export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, };
+export type Docked = { terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, };
 
 export type Opener = { "kind": "client", connection: number, } | { "kind": "shell" } | { "kind": "agent", terminal: TerminalId, } | { "kind": "plugin", plugin: PluginId, };
 
@@ -596,7 +660,7 @@ export type Overlay = {
 /**
  * Percent of the window's width and height, 40 to 100; without it the `overlaySize` setting applies.
  */
-size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, });
+size?: number, opener: Opener, } & ({ terminal: TerminalId, entry?: EntryId, } | { placement: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, });
 
 export type Layout = { 
 /**
@@ -627,7 +691,7 @@ rev: number, layout: Layout,
  */
 repaired: Array<TerminalId>, };
 
-export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "node", node: NodeId, };
+export type LayoutItem = { "kind": "terminal", terminal: TerminalId, } | { "kind": "view", placement: PlacementId, } | { "kind": "page", page: PageId, } | { "kind": "room", room: RoomId, } | { "kind": "file", file: FileId, } | { "kind": "node", node: NodeId, };
 
 export type Side = "left" | "right" | "up" | "down";
 
@@ -691,7 +755,7 @@ export type FramePressParams = { terminal: TerminalId, button: string, };
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear";
 
 export type Button = { 
 /**
@@ -799,19 +863,36 @@ export type BrowserListResult = {
  */
 pages: Array<PageInfo>, };
 
-export type BrowserAllowFolderParams = { project: ProjectId, 
+export type AllowedFolder = { 
 /**
- * The folder `browser.load` asked about.
+ * Absolute, with no link in it.
  */
 folder: string, 
+/**
+ * Files there may be changed too, not only shown.
+ */
+change: boolean, };
+
+export type FoldersAllowedParams = { project: ProjectId, };
+
+export type FoldersAllowedResult = { folders: Array<AllowedFolder>, };
+
+export type FoldersAllowParams = { project: ProjectId, 
+/**
+ * The folder that was asked about: `browser.load`'s, a [`FileInfo::asks`](super::FileInfo::asks) or a
+ * [`FilesReadResult::show_only`](super::FilesReadResult::show_only).
+ */
+folder: string, 
+/**
+ * Also for changing files, which is asked in its own words. Without it a folder allowed for changing stays so.
+ */
+change?: boolean, 
 /**
  * From `access.approve`: what a desktop window sends after the system's dialog.
  */
 approval?: string, };
 
-export type BrowserForgetFolderParams = { project: ProjectId, folder: string, };
-
-export type BrowserFoldersResult = { folders: Array<string>, };
+export type FoldersForgetParams = { project: ProjectId, folder: string, };
 
 export type PageChangedData = { page: PageInfo, };
 
@@ -960,6 +1041,555 @@ append?: boolean, };
 export type RoomChangedData = { room: RoomInfo, };
 
 export type RoomDeletedData = { project: ProjectId, room: RoomId, };
+
+export type FilePlace = "tab" | "overlay";
+
+export type FileOpener = { "kind": "card" } | { "kind": "plugin", plugin: PluginId, opener: string, } | { "kind": "command", argv: Array<string>, } | { "kind": "system" };
+
+export type FileInfo = { id: FileId, project: ProjectId, 
+/**
+ * Relative to the project when the file is in it, else absolute.
+ */
+path: string, opener: FileOpener, 
+/**
+ * The line it was opened at, from 1.
+ */
+line?: number, 
+/**
+ * The project's one preview: the next file looked at takes its place.
+ */
+preview: boolean, 
+/**
+ * The terminal it was opened from, mostly an agent's.
+ */
+openedBy?: TerminalId, 
+/**
+ * Grows each time it is opened from a terminal, also one the person has open: what a window marks as new. From 0 again after
+ * the daemon restarts.
+ */
+agentOpens?: number, 
+/**
+ * The shell the person typed the last of those opens in, themselves: the window where they still type there brings
+ * the file in front; any other marks it as new. Absent when an agent did it.
+ */
+typedIn?: TerminalId, 
+/**
+ * Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
+ */
+generation: number, 
+/**
+ * The file is outside the project, and the person has not said yet whether it may show files from this folder
+ * (`folders.allow`). Until then nothing of it is read.
+ */
+asks?: string, };
+
+export type FilesOpenParams = { project: ProjectId, 
+/**
+ * Relative to the project, or absolute. One outside it opens too, and its pane asks the person about its folder
+ * first ([`FileInfo::asks`]); a folder that holds far too much is refused, as in the Browser.
+ */
+path: string, 
+/**
+ * From 1.
+ */
+line?: number, 
+/**
+ * For a file not open yet; absent, what its opener says, else a tab. The person's alone: an agent that sends it is refused.
+ */
+place?: FilePlace, 
+/**
+ * It stays when the next file is looked at. Without it the file is the project's preview; an agent's always stays.
+ */
+keep?: boolean, 
+/**
+ * In a pane, whatever command or app has such files: the window has text of the person's for it. A window's alone.
+ */
+pane?: boolean, 
+/**
+ * The plugin the person clicked in ([`crate::Effect::OpenFile`]): what it may not have, it does not get this way.
+ */
+by?: PluginId, };
+
+export type FileResult = { file: FileInfo, };
+
+export type FilesOpened = { "kind": "file", file: FileInfo, } | { "kind": "terminal", terminal: TerminalId, path: string, } | { "kind": "system", path: string, };
+
+export type FileAt = { file: FileId, generation: number, } | { project: ProjectId, path: string, };
+
+export type FileForm = "text" | "bytes";
+
+export type FilesReadParams = { file: FileId, 
+/**
+ * The pane's generation this is for. One that shows another file by now is refused (`changed`).
+ */
+generation: number, 
+/**
+ * Absent: only what the file is, no bytes.
+ */
+form?: FileForm, };
+
+export type FilesViewParams = { file: FileId, 
+/**
+ * As in `files.read`: the view is this generation's, and goes with it.
+ */
+generation: number, };
+
+export type LineEnds = "lf" | "crlf" | "mixed";
+
+export type FileText = { 
+/**
+ * Whether it is UTF-8. Text in another encoding is shown as well as it can be, and never changed.
+ */
+utf8: boolean, lineEnds: LineEnds, 
+/**
+ * It begins with UTF-8's byte order mark, which is in the bytes too.
+ */
+bom: boolean, };
+
+export type FileReadOnly = "notText" | "notUtf8" | "tooBig" | "hardLinks" | "noWrite" | "runs";
+
+export type FileBytes = { 
+/**
+ * For one `GET /d/<token>`, within 60 s, while this connection lives. Never shown, never kept.
+ */
+token: string, 
+/**
+ * How many bytes come.
+ */
+length: number, 
+/**
+ * The file goes on after them.
+ */
+cut: boolean, };
+
+export type FilesReadResult = { 
+/**
+ * In bytes; a double, so a file above 4 GiB fits.
+ */
+size: number, 
+/**
+ * Any change to the file changes it. For text that can be edited it covers the bytes themselves, so it also tells
+ * two writes within one tick of the disk's clock apart.
+ */
+revision: string, 
+/**
+ * Absent: not text.
+ */
+text?: FileText, 
+/**
+ * Absent: it can be edited.
+ */
+readOnly?: FileReadOnly, 
+/**
+ * The folder outside the project it is in, which the person allowed for showing only: a save is refused
+ * (`showOnly`) until they allow changes there as well.
+ */
+showOnly?: string, 
+/**
+ * The bytes of this very revision, when a `form` was asked for. Once the file no longer has them, the answer to
+ * their request is empty or breaks off.
+ */
+bytes?: FileBytes, };
+
+export type FilesSaveParams = { file: FileId, 
+/**
+ * As in `files.read`: text typed into one file never lands in the next.
+ */
+generation: number, 
+/**
+ * The `revision` the new text is based on: the one of `files.read`, of the last save's answer, or, when the person
+ * chose their own text in a conflict, of the version they were shown. Any other file there is refused (`stale`).
+ * Absent: there is no such file any more, and it is made again, with the mode it last had where that is known; one
+ * that is there after all is `stale` too.
+ */
+revision?: string, };
+
+export type FilesSaveResult = { 
+/**
+ * For one `PUT /u/<token>` with the whole text as its body, within 60 s, while this connection lives. Never shown,
+ * never kept.
+ */
+token: string, 
+/**
+ * The most bytes the body may have.
+ */
+max: number, 
+/**
+ * Names this save in `files.changed`, whose event may come before the answer to the request.
+ */
+save: number, };
+
+export type FileSaved = { 
+/**
+ * The file's now: what the next save is based on.
+ */
+revision: string, 
+/**
+ * In bytes, with the line ends and the byte order mark the file has.
+ */
+size: number, };
+
+export type FilesViewResult = { placement: PlacementId, };
+
+export type FilesOpenersParams = { file: FileId, generation: number, } | { project: ProjectId, path: string, };
+
+export type OfferedOpener = { opener: FileOpener, title: string, 
+/**
+ * The plugin it is of; absent for agentloft's own.
+ */
+plugin?: string, 
+/**
+ * What a choice of it from now on is for: an ending (`.svg`) of the file, or its whole name, whose every file it
+ * shows. Absent when there is none to choose for.
+ */
+kind?: string, };
+
+export type FilesOpenersResult = { 
+/**
+ * Those that name its kind first, then those for every text file, the person's commands, and the system's app where
+ * there is one.
+ */
+openers: Array<OfferedOpener>, 
+/**
+ * What opens it when nobody chooses: `card` when nothing here does.
+ */
+now: FileOpener, 
+/**
+ * As [`OfferedOpener::kind`], for a command that is not in the list yet.
+ */
+kind?: string, };
+
+export type FilesOpenWithParams = { 
+/**
+ * One that `files.openers` offers, or a command.
+ */
+opener: FileOpener, 
+/**
+ * `tab` leaves a file that is in a tab, a split or a panel where it is.
+ */
+place: FilePlace, 
+/**
+ * From now on every file of its kind opens so, in every project where the opener is on.
+ */
+always?: boolean, } & ({ file: FileId, generation: number, } | { project: ProjectId, path: string, });
+
+export type NamedOpener = { opener: FileOpener, title: string, };
+
+export type FileTypeBy = "person" | "install" | "update";
+
+export type FileType = { 
+/**
+ * An ending (`.d.ts`), a file's whole name, or `*`: every file no other rule is for.
+ */
+kind: string, 
+/**
+ * Absent: nothing opens it now but core's card.
+ */
+now?: NamedOpener, place: FilePlace, 
+/**
+ * Whose rule that is; absent when it is the one for every other file, or for every text file.
+ */
+by?: FileTypeBy, 
+/**
+ * The person's choice for the kind, also while it cannot be used and `now` is the next one.
+ */
+choice?: NamedOpener, 
+/**
+ * What opens it once the rule in force is gone, a choice first of all.
+ */
+below?: NamedOpener, 
+/**
+ * What can be chosen for it: what names the kind, then what opens every text file. Commands and the system's app
+ * open any kind, and are not listed.
+ */
+openers: Array<NamedOpener>, };
+
+export type FileTypes = { 
+/**
+ * What opens every file no type is for.
+ */
+others: FileType, 
+/**
+ * By name.
+ */
+types: Array<FileType>, 
+/**
+ * Whether this window can open a file with the system's app.
+ */
+system: boolean, };
+
+export type FileChoice = { opener: FileOpener, place: FilePlace, };
+
+export type FilesSetTypeParams = { 
+/**
+ * As in [`FileType`].
+ */
+kind: string, 
+/**
+ * The person's choice for it from now on, in place of the one before. Absent: they have none any more.
+ */
+choice?: FileChoice, };
+
+export type FilesLocateParams = { project: ProjectId, 
+/**
+ * As in `files.open`.
+ */
+path: string, 
+/**
+ * To show where it is: a folder will do.
+ */
+folder?: boolean, };
+
+export type FilesLocateResult = { 
+/**
+ * Where the file really is, with no link in it.
+ */
+path: string, 
+/**
+ * The file itself says which app opens it (macOS keeps that beside its bytes): not the app its kind has.
+ */
+ownApp: boolean, };
+
+export type FilesDownloadParams = { project: ProjectId, 
+/**
+ * A file or a folder: relative to the project, or a whole path in a folder the person allowed there.
+ */
+path: string, };
+
+export type FilesDownloadResult = { 
+/**
+ * What `files.download.progress` calls it.
+ */
+download: number, 
+/**
+ * For `GET /d/<token>`: once, within a minute, for as long as this connection lives.
+ */
+token: string, 
+/**
+ * What it is saved as, if the person does not say otherwise.
+ */
+name: string, 
+/**
+ * The file or folder itself, as a pane that shows it names it: another path than the one asked for when that leads
+ * there by a link.
+ */
+path: string, };
+
+export type FilesCancelDownloadParams = { download: number, };
+
+export type UploadFile = { 
+/**
+ * Its name, after the folders it comes in (`docs/a.md`), whatever the sender's computer allows in one.
+ */
+path: string, 
+/**
+ * In bytes, 2 GB at most: a file of 4 GB and more, which has no number here, is as big as the biggest one, and is
+ * refused in words like any that is too big.
+ */
+size: number, };
+
+export type FilesUploadParams = { project: ProjectId, 
+/**
+ * The folder they go into, relative to the project; empty for the project's own.
+ */
+folder: string, files: Array<UploadFile>, 
+/**
+ * The view whose page asks for it: its plugin needs the right to write in the project.
+ */
+view?: PlacementId, };
+
+export type TakenName = { 
+/**
+ * The files that what the person says of it is for, by their places in the list, from 0: the one of that name, or all
+ * that come in the folder. Never told by the path: that one is cleaned.
+ */
+files: Array<number>, 
+/**
+ * The file's own path, or that of a folder it comes in, as it would be on the disk: a sign that is not seen is `_`.
+ */
+path: string, 
+/**
+ * It is a folder of the upload: a file or a link has its name there.
+ */
+folder: boolean, 
+/**
+ * What is there can be replaced: a file by a file.
+ */
+replace: boolean, };
+
+export type RefusedFile = { 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * For a person to read.
+ */
+why: string, };
+
+export type UploadBegun = { 
+/**
+ * Its number, for the calls after this.
+ */
+upload: number, taken: Array<TakenName>, refused: Array<RefusedFile>, };
+
+export type FilesUploadFileParams = { upload: number, 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * The person said Replace of the file that has its name. Otherwise a taken name gives the new file another one
+ * (`a (2).md`).
+ */
+replace?: boolean, };
+
+export type FilesUploadFileResult = { 
+/**
+ * For `PUT /u/<token>`, once for each piece of the file, 60 s apart at most, for as long as this connection lives.
+ */
+token: string, };
+
+export type UploadPiece = { 
+/**
+ * The bytes the daemon has: where the next piece begins.
+ */
+received: number, 
+/**
+ * The file is in its place, under this path: relative to the project, or whole for a file dropped on a terminal.
+ */
+path?: string, };
+
+export type FilesEndUploadParams = { upload: number, 
+/**
+ * Of files dropped on a terminal: nobody will be told where they are, so those that are up go too. Without it they
+ * stay when all of them are up. Of an upload into a project the files in their places always stay.
+ */
+discard?: boolean, };
+
+export type PlacedFile = { 
+/**
+ * Its place in the list, from 0.
+ */
+file: number, 
+/**
+ * As in [`UploadPiece`].
+ */
+path: string, };
+
+export type FilesEndUploadResult = { 
+/**
+ * What stays, also a file whose last piece was on its way while it ended. Empty for an upload that ended before.
+ */
+files: Array<PlacedFile>, };
+
+export type FilesCopyParams = { project: ProjectId, 
+/**
+ * The folder they go into, relative to the project; empty for the project's own.
+ */
+folder: string, 
+/**
+ * Where the dropped files and folders are, whole: the app's own answer for each, never a page's.
+ */
+paths: Array<string>, 
+/**
+ * The view they were dropped on: its plugin needs the right to write in the project.
+ */
+view?: PlacementId, };
+
+export type CopyBegun = { 
+/**
+ * Its number, as an upload's.
+ */
+upload: number, 
+/**
+ * Its files, each with the folders it comes in; the numbers below and later are their places here, from 0.
+ */
+files: Array<string>, 
+/**
+ * Their sizes, in bytes.
+ */
+sizes: Array<number>, taken: Array<TakenName>, refused: Array<RefusedFile>, 
+/**
+ * What it is without: links, pipes and devices in the folders, and what cannot be read there.
+ */
+leftOut: number, };
+
+export type FilesStartCopyParams = { 
+/**
+ * The one `files.copy` began, by this connection.
+ */
+upload: number, 
+/**
+ * The files the person skips.
+ */
+skip: Array<number>, 
+/**
+ * Those that take the place of the file of their name. Any other whose name is taken gets another one.
+ */
+replace: Array<number>, };
+
+export type CopyData = { upload: number, 
+/**
+ * Bytes copied so far, and of all of them.
+ */
+sent: number, total: number, 
+/**
+ * It is over, and `failed` and `error` say how.
+ */
+done: boolean, 
+/**
+ * The files that were not copied, with why.
+ */
+failed: Array<RefusedFile>, 
+/**
+ * What ended all of it before its end.
+ */
+error?: string, };
+
+export type DownloadState = "running" | "done" | "cancelled" | "failed";
+
+export type DownloadData = { download: number, state: DownloadState, 
+/**
+ * Bytes of the files sent so far, and of all of them: a folder's as they are on the disk, not in the .zip.
+ */
+sent: number, total: number, 
+/**
+ * What a folder's .zip is without, so far: links, and what could not be read.
+ */
+leftOut: number, error?: string, };
+
+export type FilesKeepParams = { file: FileId, 
+/**
+ * As in `files.read`: a click on one preview never keeps the next.
+ */
+generation: number, };
+
+export type FilesPlaceParams = { file: FileId, 
+/**
+ * As in `files.keep`: a click meant for one preview never moves the next.
+ */
+generation: number, place: FilePlace, };
+
+export type FilesCloseParams = { file: FileId, 
+/**
+ * As in `files.keep`: a click meant for one preview never closes the next.
+ */
+generation: number, };
+
+export type FilePaneData = { file: FileInfo, };
+
+export type FileClosedData = { project: ProjectId, file: FileId, };
+
+export type FileChangedData = { project: ProjectId, file: FileId, 
+/**
+ * The pane's when it changed.
+ */
+generation: number, 
+/**
+ * The `files.save` that wrote it, so a window knows its own. Absent: somebody else did.
+ */
+save?: number, };
 
 export type AgentId = string;
 
@@ -1140,6 +1770,8 @@ export type PageId = number;
 
 export type RoomId = number;
 
+export type FileId = number;
+
 export type InstanceId = number;
 
 export type CallId = number;
@@ -1170,7 +1802,7 @@ size: number,
  */
 type: string, };
 
-export type Leaf = TerminalId | { view: PlacementId, } | { page: PageId, } | { room: RoomId, };
+export type Leaf = TerminalId | { view: PlacementId, } | { page: PageId, } | { room: RoomId, } | { file: FileId, };
 
 export type Manifest = { 
 /**
@@ -1258,15 +1890,19 @@ also?: Array<string>, };
 
 export type Access = "read" | "write";
 
-export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
+export type ProtocolRight = "notify" | "terminals.open" | "terminals.read" | "files.outside" | "files.open" | "links.open" | "transfers.offer" | "agents.read" | "agents.open" | "agents.send" | "rooms";
 
 export type Contributes = { views: Array<ViewDecl>, actions: Array<ActionDecl>, commands: Array<CommandDecl>, skills: Array<SkillDecl>, 
 /**
  * The agent this plugin starts and claims: it is an agent adapter (app scope only).
  */
-agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, };
+agent?: AgentDecl, settings?: SettingsDecl, services?: ServicesDecl, overlayTypes: Array<OverlayTypeDecl>, 
+/**
+ * The kinds of file its views show, each in a pane of its own.
+ */
+openers?: Array<OpenerDecl>, };
 
-export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings";
+export type ViewHost = "zone" | "slot" | "tab" | "overlay" | "settings" | "file";
 
 export type ViewDecl = { id: string, 
 /**
@@ -1634,6 +2270,29 @@ collects: Array<string>, };
 
 export type OverlayTypeDecl = { name: string, schema: Array<Field>, };
 
+export type OpenerDecl = { id: string, 
+/**
+ * What the file's bar calls it.
+ */
+title: string, 
+/**
+ * One of the plugin's views, with the host `file`.
+ */
+view: string, 
+/**
+ * Endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. `*` is every text file, for a general
+ * editor: it never comes before an opener that names the file's kind.
+ */
+files: Array<string>, 
+/**
+ * Where a file opens when the person names no place; absent, a tab. A file an agent opens is always a tab.
+ */
+place?: FilePlace, 
+/**
+ * It also changes the files opened with it.
+ */
+write: boolean, };
+
 export type GuestAccess = "read" | "write";
 
 export type FromPrincipal = { "kind": "owner" } | { "kind": "guest", access: GuestAccess, } | { "kind": "agent", terminal: TerminalId, } | { "kind": "localShell" } | { "kind": "plugin", plugin: PluginId, };
@@ -1818,7 +2477,17 @@ keys?: Array<string>,
 /**
  * Where its notes go by default: the owner's only (a guest's view never carries it).
  */
-sendTo?: SendTo, };
+sendTo?: SendTo, 
+/**
+ * The pane it shows the file of, when its place is `file`: the owner's only, as such a view is.
+ */
+file?: ViewFile, };
+
+export type ViewFile = { file: FileId, generation: number, 
+/**
+ * Its opener may change the file.
+ */
+write: boolean, };
 
 export type SendTo = { 
 /**
@@ -1854,6 +2523,11 @@ export type ViewPostParams = { placement: PlacementId, instance: InstanceId, dat
  */
 gesture: boolean, 
 /**
+ * The person's act in the page this message comes from, as this window counts them: the same number is the same
+ * act. It is good for one file opened, or one question about the Trash. Absent: none.
+ */
+act?: number, 
+/**
  * A request: the backend's answer comes back as `view.message` with `re`.
  */
 req?: number, };
@@ -1880,7 +2554,37 @@ re?: number, error?: AgentloftError, };
 
 export type ViewAskCloseData = { placement: PlacementId, ask: number, };
 
-export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, };
+export type TrashAskData = { ask: number, plugin: PluginId, 
+/**
+ * In the folder it was granted, as the disk spells it.
+ */
+path: string, 
+/**
+ * That folder: this project's...
+ */
+project?: ProjectId, 
+/**
+ * ...or one of the plugin's settings, by its whole path.
+ */
+folder?: string, 
+/**
+ * `link`: the link goes, not what it leads to.
+ */
+kind: FileKind, 
+/**
+ * How many files a folder has in it.
+ */
+files: number, 
+/**
+ * They were not all counted: there are more.
+ */
+more: boolean, };
+
+export type TrashAskEndedData = { ask: number, };
+
+export type TrashAnswerParams = { ask: number, trash: boolean, };
+
+export type Effect = { "kind": "open", url: string, } | { "kind": "copy", text: string, } | { "kind": "focus", placement: PlacementId, } | { "kind": "reveal", target: RevealTarget, } | { "kind": "openFile", project: ProjectId, path: string, line?: number, place?: FilePlace, keep: boolean, } | { "kind": "openFileWith", project: ProjectId, path: string, } | { "kind": "revealFile", project: ProjectId, path: string, } | { "kind": "downloadFile", project: ProjectId, path: string, } | { "kind": "showFileTypes", };
 
 export type RevealTarget = { "terminal": TerminalId } | { "placement": PlacementId };
 
@@ -2078,7 +2782,13 @@ guestAware: boolean,
 /**
  * Data kept from an earlier install from another source: approving needs `oldData`.
  */
-oldData?: OldData, };
+oldData?: OldData, 
+/**
+ * The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+ * What is taken from somebody comes first; a line is under 300 characters.
+ * Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
+ */
+takes?: Array<string>, };
 
 export type PluginState = "ok" | "needsApproval" | "revoked";
 
@@ -2120,9 +2830,19 @@ on: Array<ProjectId>,
  */
 guests: Array<ProjectId>, 
 /**
+ * Only for a plugin that comes approved with agentloft itself and on in every project (ADR 0059): whether a
+ * project added later gets it. `false` once it was turned off everywhere.
+ */
+newProjects?: boolean, 
+/**
  * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
  */
-guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, grants: Array<GrantInfo>, 
+guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, 
+/**
+ * The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
+ * with it only where no other plugin and no choice of the person's names it.
+ */
+updateTypes?: Array<string>, grants: Array<GrantInfo>, 
 /**
  * Its standing settings view, when it has one.
  */
@@ -2201,6 +2921,10 @@ downgrade?: boolean,
  */
 oldData?: OldDataChoice, 
 /**
+ * `false`: the files in the stage's `takes` open as before, and the plugin is only offered under "Open with...".
+ */
+openTypes?: boolean, 
+/**
  * From a desktop window: the system dialog's approval for exactly this install.
  */
 approval?: string, };
@@ -2209,7 +2933,8 @@ export type PluginApproveResult = { plugin: PluginInfo, };
 
 export type PluginEnableParams = { plugin: PluginId, 
 /**
- * `null`: every project that exists now (a project added later starts with no plugin on).
+ * `null`: every project that exists now. A project added later starts with no plugin on, but those that are on from
+ * the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
  */
 project: ProjectId | null, on: boolean, };
 
@@ -2507,10 +3232,6 @@ values: JsonValue, };
 
 export type HostNotifyParams = { text: string, level?: NoticeLevel, project?: ProjectId, client?: number, };
 
-export type HostTransfersOfferParams = { path: string, client?: number, };
-
-export type HostTransfersOfferResult = { offered: boolean, };
-
 export type FileRoot = { "kind": "project", project?: ProjectId, } | { "kind": "setting", key: string, project?: ProjectId, };
 
 export type HostFilesReadParams = { root: FileRoot, path: string, maxBytes?: number, };
@@ -2535,7 +3256,11 @@ ifRevision?: string | null,
  */
 private?: boolean, };
 
-export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, };
+export type HostFilesListParams = { root: FileRoot, path: string, after?: string, limit?: number, 
+/**
+ * Say of each entry whether git ignores it.
+ */
+ignored?: boolean, };
 
 export type FileKind = "file" | "dir" | "link" | "other";
 
@@ -2547,7 +3272,11 @@ mtime: string,
 /**
  * It is a link that stays inside the grant (`kind` is its target's).
  */
-link?: boolean, };
+link?: boolean, 
+/**
+ * Git's ignore files leave it out, when that was asked for.
+ */
+ignored?: boolean, };
 
 export type HostFilesListResult = { entries: Array<FileEntry>, next?: string, 
 /**
@@ -2566,6 +3295,70 @@ export type HostFilesStatResult = {
 stat: FileStat | null, };
 
 export type HostFilesRenameParams = { root: FileRoot, from: string, to: string, };
+
+export type HostFilesSearchParams = { root: FileRoot, 
+/**
+ * Split at white space; a file is found when its path has every word, in any case.
+ */
+words: string, 
+/**
+ * At most 200, which it is without one.
+ */
+limit?: number, 
+/**
+ * Look in what git ignores too.
+ */
+ignored?: boolean, };
+
+export type FoundFile = { path: string, 
+/**
+ * `link`: any link; none is followed.
+ */
+kind: FileKind, ignored?: boolean, };
+
+export type HostFilesSearchResult = { 
+/**
+ * The best ones first: a name that has the words before a folder that has them, then the shorter path.
+ */
+files: Array<FoundFile>, 
+/**
+ * There are more than these, or not everything was looked at.
+ */
+more: boolean, };
+
+export type HostFilesTrashParams = { root: FileRoot, path: string, 
+/**
+ * The window of the owner's click behind the call: it asks the person.
+ */
+client: number, };
+
+export type HostFilesTrashResult = { 
+/**
+ * False: the person said no.
+ */
+trashed: boolean, };
+
+export type HostFilesShowParams = { project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
+
+export type HostFilesShowTypesParams = { client: number, };
+
+export type HostFilesOpenParams = { 
+/**
+ * From 1.
+ */
+line?: number, place?: FilePlace, 
+/**
+ * It stays when the next file is looked at.
+ */
+keep?: boolean, project?: ProjectId, 
+/**
+ * Relative to the project.
+ */
+path: string, client: number, };
 
 export type HostFilesReadOutsideParams = { 
 /**
@@ -2672,6 +3465,8 @@ export type Methods = {
   "terminal.close": { params: TerminalCloseParams; result: Empty };
   /** Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. Requires `terminal.manage`. */
   "terminal.foreground": { params: TerminalForegroundParams; result: TerminalForegroundResult };
+  /** Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and no folder is asked about. Requires `terminal.manage`. */
+  "terminal.paths": { params: TerminalPathsParams; result: TerminalPathsResult };
   /** "Run again": start an exited or stopped terminal's program again in the same tab. Requires `terminal.manage`. */
   "terminal.restart": { params: TerminalRestartParams; result: TabInfo };
   /** Give a tab a person's title. Requires `terminal.manage`. */
@@ -2684,6 +3479,10 @@ export type Methods = {
   "terminal.viewport": { params: TerminalViewportParams; result: Empty };
   /** A person's keys: written to the terminal; this connection takes the size. Requires `terminal.write`. */
   "terminal.input": { params: TerminalInputParams; result: Empty };
+  /** Begin an upload of files dropped on a terminal, 100 at most, to a private folder of the daemon's own that is kept for seven days, once all of them are up. They go up as those of `files.upload`; then `terminal.typeDrop`. Requires `terminal.manage`. */
+  "terminal.drop": { params: TerminalDropParams; result: UploadBegun };
+  /** Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. Requires `terminal.manage`. */
+  "terminal.typeDrop": { params: TerminalTypeDropParams; result: TerminalTypeDropResult };
   /** "Fit to this screen": this connection takes the size; the terminal takes its viewport. Requires `terminal.write`. */
   "terminal.fit": { params: TerminalFitParams; result: TerminalFitResult };
   /** Report this client's terminal colours, on connect and whenever they change. Requires `connected`. */
@@ -2746,12 +3545,50 @@ export type Methods = {
   "browser.close": { params: PageParams; result: Empty };
   /** A project's pages; an agent gets the ones it opened. Requires `browser.open`. */
   "browser.list": { params: BrowserProjectParams; result: BrowserListResult };
-  /** The person lets a project's pages show files from a folder outside it. Requires `browser.folders`. */
-  "browser.allowFolder": { params: BrowserAllowFolderParams; result: Empty };
-  /** Take back a folder a project's pages may show. Requires `browser.folders`. */
-  "browser.forgetFolder": { params: BrowserForgetFolderParams; result: Empty };
-  /** The folders outside a project its pages may show. Requires `browser.folders`. */
-  "browser.folders": { params: BrowserProjectParams; result: BrowserFoldersResult };
+  /** The folders outside a project it may show files from, and which of them it may change. Requires `folders.allow`. */
+  "folders.allowed": { params: FoldersAllowedParams; result: FoldersAllowedResult };
+  /** The person lets a project show files from a folder outside it, or also change them. Requires `folders.allow`. */
+  "folders.allow": { params: FoldersAllowParams; result: Empty };
+  /** Take back a folder outside a project, for showing and for changing. Requires `folders.allow`. */
+  "folders.forget": { params: FoldersForgetParams; result: Empty };
+  /** Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. Requires `file.open`. */
+  "files.open": { params: FilesOpenParams; result: FilesOpened };
+  /** What an open file is (size, text or not, whether it can be edited), and a token for its bytes. Requires `file.use`. */
+  "files.read": { params: FilesReadParams; result: FilesReadResult };
+  /** Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). Requires `file.use`. */
+  "files.save": { params: FilesSaveParams; result: FilesSaveResult };
+  /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
+  "files.view": { params: FilesViewParams; result: FilesViewResult };
+  /** What a file can be opened with now, for "Open with...". Requires `file.use`. */
+  "files.openers": { params: FilesOpenersParams; result: FilesOpenersResult };
+  /** Show a file with another opener, and keep it: this once, or every file of its kind from now on. A command takes the place of the file's pane. Requires `file.use`. */
+  "files.openWith": { params: FilesOpenWithParams; result: FilesOpened };
+  /** What opens which kind of file, in every project where the opener is on. Requires `settings.read`. */
+  "files.types": { params: Empty; result: FileTypes };
+  /** Choose what opens a kind of file from now on, or take the choice back. Requires `settings.edit`. */
+  "files.setType": { params: FilesSetTypeParams; result: FileTypes };
+  /** Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. Requires `file.use`. */
+  "files.locate": { params: FilesLocateParams; result: FilesLocateResult };
+  /** A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, without .git, links left out. How it goes comes as `files.download.progress`. Requires `file.use`. */
+  "files.download": { params: FilesDownloadParams; result: FilesDownloadResult };
+  /** End a download this connection asked for. One that has ended already is no error. Requires `file.use`. */
+  "files.cancelDownload": { params: FilesCancelDownloadParams; result: Empty };
+  /** Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 2,000 files, 2 GB each; 1 GB of the disk stays free. Requires `file.use`. */
+  "files.upload": { params: FilesUploadParams; result: UploadBegun };
+  /** A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. Requires `file.use`. */
+  "files.uploadFile": { params: FilesUploadFileParams; result: FilesUploadFileResult };
+  /** End an upload of this connection, done or not: the files in their places stay, and it says which; nothing of the others is left. One that has ended already is no error. Requires `file.use`. */
+  "files.endUpload": { params: FilesEndUploadParams; result: FilesEndUploadResult };
+  /** Begin a copy of files and folders of this computer that the person dropped on the project in the desktop app here, whose window alone may ask: looks at them and at the names, and writes nothing. Up to 2,000 files, 2 GB each; links and .git are left out. Then `files.startCopy`, and at the end `files.endUpload`. Requires `file.use`. */
+  "files.copy": { params: FilesCopyParams; result: CopyBegun };
+  /** Copy the files of a copy of this connection. How it goes comes as `files.copy.progress`; `files.endUpload` ends it, also in the middle, and says what is in its place. Requires `file.use`. */
+  "files.startCopy": { params: FilesStartCopyParams; result: Empty };
+  /** Keep the preview: the next file looked at no longer takes its place. Requires `file.use`. */
+  "files.keep": { params: FilesKeepParams; result: FileResult };
+  /** Move a file to a tab of its own or an overlay, and keep it; one already there stays. Requires `file.use`. */
+  "files.place": { params: FilesPlaceParams; result: Empty };
+  /** Close a file's pane. The file itself stays. Requires `file.use`. */
+  "files.close": { params: FilesCloseParams; result: Empty };
   /** A room's messages, oldest first, at most 100 a call. Requires `room.read`. */
   "room.messages": { params: RoomMessagesParams; result: RoomMessagesResult };
   /** Every document of a room. Requires `room.read`. */
@@ -2868,6 +3705,8 @@ export type Methods = {
   "view.act": { params: ViewActParams; result: Empty };
   /** The person's answer to closing a view with unsaved changes. Requires `view.use`. */
   "view.answerClose": { params: ViewAnswerCloseParams; result: Empty };
+  /** The person's answer to `trash.ask`, from the client that was asked. Requires `file.use`. */
+  "trash.answer": { params: TrashAnswerParams; result: Empty };
   /** Close a view's placement (a person's ✕). Requires `layout.edit`. */
   "view.close": { params: ViewCloseParams; result: Empty };
   /** Press a plugin's action on a target; accepted only for a button the daemon shows this client. Requires `action.use`. */
@@ -3008,8 +3847,8 @@ export type Methods = {
   "host.settings.watch": { params: HostProjectParams; result: SubResult };
   /** Show a notice in the owner's clients (6 a minute). Requires `notify`. */
   "host.notify": { params: HostNotifyParams; result: Empty };
-  /** Offer a file to a client as a download (not built yet: `unavailable`). Requires `transfers.offer`. */
-  "host.transfers.offer": { params: HostTransfersOfferParams; result: HostTransfersOfferResult };
+  /** Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked. Requires `transfers.offer`. */
+  "host.transfers.offer": { params: HostFilesShowParams; result: Empty };
   /** Read a file under a granted folder. Requires `files.read`. */
   "host.files.read": { params: HostFilesReadParams; result: HostFilesReadResult };
   /** Write a file under a granted folder (its parents made). Requires `files.write`. */
@@ -3024,6 +3863,20 @@ export type Methods = {
   "host.files.remove": { params: HostFilesPathParams; result: Empty };
   /** Rename within one granted folder; never overwrites. Requires `files.write`. */
   "host.files.rename": { params: HostFilesRenameParams; result: Empty };
+  /** Find files under a granted folder by the words in their paths; `.git` never. Requires `files.read`. */
+  "host.files.search": { params: HostFilesSearchParams; result: HostFilesSearchResult };
+  /** Make a folder (its parents too); never one that is there. Requires `files.write`. */
+  "host.files.makeFolder": { params: HostFilesPathParams; result: Empty };
+  /** Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. Requires `files.write`. */
+  "host.files.trash": { params: HostFilesTrashParams; result: HostFilesTrashResult };
+  /** Open a file by the person's rules, in one window: one file for one click there. Requires `host.files.open`. */
+  "host.files.open": { params: HostFilesOpenParams; result: Empty };
+  /** Ask the person what opens a file, in one window, after a click there. Requires `host.files.open`. */
+  "host.files.openWith": { params: HostFilesShowParams; result: Empty };
+  /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. Requires `host.files.open`. */
+  "host.files.reveal": { params: HostFilesShowParams; result: Empty };
+  /** Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. Requires `host.files.open`. */
+  "host.files.showTypes": { params: HostFilesShowTypesParams; result: Empty };
   /** Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). Requires `files.outside`. */
   "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
   /** GET a public address through the daemon (16 MiB, 30 s). Requires `net.public`. */
@@ -3067,6 +3920,16 @@ export type Events = {
   "room.changed": RoomChangedData;
   /** A room was deleted. Requires `room.read`. */
   "room.deleted": RoomDeletedData;
+  /** A file opened, or its pane shows another file, opener or line, or is kept. Requires `project.read`. */
+  "files.pane": FilePaneData;
+  /** A file's pane closed. Requires `project.read`. */
+  "files.closed": FileClosedData;
+  /** An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. Requires `file.use`. */
+  "files.changed": FileChangedData;
+  /** How a download of this connection goes: when it starts, twice a second, and how it ended. Requires `file.use`. */
+  "files.download.progress": DownloadData;
+  /** How a copy of this connection goes: twice a second, and how it ended. Requires `file.use`. */
+  "files.copy.progress": CopyData;
   /** The agents an entry can start changed: the whole list. The owner's. Requires `settings.read`. */
   "agents.changed": AgentsListResult;
   /** What became of the person's send: to the connection that sent it only. Requires `agents.send`. */
@@ -3083,6 +3946,10 @@ export type Events = {
   "view.askClose": ViewAskCloseData;
   /** A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. Requires `view.use`. */
   "view.askEnded": ViewAskCloseData;
+  /** A plugin wants a file or a folder in the Trash: ask the person in this client. Requires `connected`. */
+  "trash.ask": TrashAskData;
+  /** A question this client was asked about the Trash has ended without its answer: its dialog goes away. Requires `connected`. */
+  "trash.askEnded": TrashAskEndedData;
   /** Do something in this client for a plugin (a link, the clipboard, focus). Requires `connected`. */
   "client.effect": ClientEffectData;
   /** A plugin's notice, in this client. Requires `connected`. */

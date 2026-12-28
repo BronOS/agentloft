@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { AgentloftError } from '../../src/plugin/errors.ts'
+import { guardDrops } from '../../view/src/drops.ts'
 import { harness, INIT, NONCE, settle } from './view-harness.ts'
 
 type H = ReturnType<typeof harness>
@@ -60,6 +61,7 @@ describe('the page module', () => {
     const owner = harness()
     await ready(owner)
     assert.deepEqual(owner.view.params, { file: 'a.txt' })
+    assert.equal(owner.view.reveal, undefined, 'a browser shows nothing in a file manager')
     owner.close()
     const guest = harness()
     const { params: _, ...init } = INIT
@@ -85,6 +87,189 @@ describe('the page module', () => {
     await ready(other, { ...INIT, from: { principal: { kind: 'plugin', plugin: 'dev.x' }, client: 3 } })
     assert.deepEqual(other.view.from, { access: 'read', client: 3 })
     other.close()
+  })
+
+  it('a_file_view_reads_its_file_through_the_window', async () => {
+    const h = harness()
+    assert.throws(() => h.view.file, (e: unknown) => AgentloftError.is(e) && e.code === 'unavailable', 'known once ready')
+    await ready(h, { ...INIT, host: 'file', backend: 'down', file: { name: 'retry.ts', line: 12, readOnly: true } })
+    const file = h.view.file!
+    assert.deepEqual([h.view.host, file.name, file.line, file.readOnly], ['file', 'retry.ts', 12, true])
+
+    // The window reads it, so a stopped backend is no reason to refuse.
+    const text = file.text()
+    const ask = await h.next()
+    assert.deepEqual(ask, { t: 'read', id: ask['id'], form: 'text' })
+    h.send({ t: 'read', id: ask['id'], text: '' })
+    assert.equal(await text, '', 'an empty file is a text')
+
+    const bytes = file.bytes()
+    const { id } = await h.next()
+    h.send({ t: 'read', id, bytes: new Uint8Array([1, 2, 255]).buffer })
+    assert.deepEqual(await bytes, new Uint8Array([1, 2, 255]))
+
+    const none = file.text()
+    h.send({ t: 'read', id: (await h.next())['id'], error: { code: 'failed', reason: 'notText', message: 'not text' } })
+    await assert.rejects(none, (e: unknown) => AgentloftError.is(e) && e.code === 'failed' && e.reason === 'notText')
+
+    const at: number[] = []
+    file.onLine((line) => at.push(line))
+    h.send({ t: 'file', line: 40 })
+    await settle()
+    assert.deepEqual([at, file.line], [[40], 40])
+    h.close()
+  })
+
+  it('a_read_nobody_waits_for_is_taken_back', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.bin', readOnly: false } })
+    assert.equal(h.view.file!.line, undefined)
+    const stop = new AbortController()
+    const p = h.view.file!.bytes({ signal: stop.signal })
+    const { id } = await h.next()
+    stop.abort()
+    await assert.rejects(p, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    assert.deepEqual(await h.next(), { t: 'cancel', id })
+    h.send({ t: 'read', id, bytes: new ArrayBuffer(1) })
+    await settle()
+    await assert.rejects(h.view.file!.text({ timeoutMs: 1 }), (e: unknown) => AgentloftError.is(e) && e.code === 'timeout')
+    await assert.rejects(h.view.file!.text({ timeoutMs: 0 }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
+    h.close()
+  })
+
+  /** A page that may change its file and has read it: its text, numbered 1. */
+  const editing = async (text = 'one') => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: false } })
+    const read = h.view.file!.text()
+    h.send({ t: 'read', id: (await h.next())['id'], text, at: 1 })
+    await read
+    return { h, file: h.view.file! }
+  }
+
+  it('the page says when the keys come to it and leave it', async () => {
+    const h = harness()
+    h.keys(true)
+    await ready(h)
+    assert.deepEqual(await h.next(), { t: 'here', here: true }, 'they came while it loaded')
+    h.keys(false)
+    assert.deepEqual(await h.next(), { t: 'here', here: false })
+    h.keys(true)
+    assert.deepEqual(await h.next(), { t: 'here', here: true })
+    h.close()
+  })
+
+  it('typed_text_goes_to_the_window_soon_after_an_edit_and_at_once_when_the_person_leaves', async () => {
+    const { h, file } = await editing()
+    file.edited('one t')
+    file.edited('one tw')
+    await settle()
+    assert.equal(h.pending(), 0, 'not on every key')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one tw', at: 1 }, 'the latest text, once')
+    file.edited('one two')
+    h.leave()
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one two', at: 1 })
+    assert.deepEqual(await h.next(), { t: 'save', asked: false })
+    h.leave()
+    file.edited('one two')
+    h.leave()
+    await settle()
+    assert.equal(h.pending(), 0, 'nothing new: nothing said')
+    // The window asks before it closes the pane.
+    file.edited('one two three')
+    h.send({ t: 'flush', id: 5 })
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one two three', at: 1 })
+    assert.deepEqual(await h.next(), { t: 'flushed', id: 5 })
+    // A second read is of the window's text, with what was typed until then.
+    file.edited('four')
+    void file.text().catch(() => {})
+    assert.equal((await h.next())['t'], 'edited')
+    assert.equal((await h.next())['t'], 'read')
+    h.close()
+  })
+
+  it('a_new_text_is_told_and_one_that_crosses_an_edit_never_replaces_what_is_typed', async () => {
+    const { h, file } = await editing()
+    h.send({ t: 'change', text: 'nobody listens', at: 2 })
+    await settle()
+    file.edited('one!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'one!', at: 1 }, 'still typed over the first text')
+
+    const seen: string[] = []
+    file.onChange((t) => seen.push(t))
+    h.send({ t: 'change', text: 'theirs', at: 3 })
+    await settle()
+    file.edited('theirs!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!', at: 3 })
+
+    file.edited('theirs!!')
+    h.send({ t: 'change', text: 'newer', at: 4 })
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!!', at: 3 }, 'handed over as typed over the older text')
+    // The window answers with the page's own text under a new number: nothing to show anew.
+    h.send({ t: 'change', text: 'theirs!!', at: 5 })
+    await settle()
+    file.edited('theirs!!!')
+    assert.deepEqual(await h.next(), { t: 'edited', text: 'theirs!!!', at: 5 })
+    assert.deepEqual(seen, ['theirs'])
+    h.close()
+  })
+
+  it('a_page_of_bytes_hears_that_the_disk_has_others', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.png', readOnly: true } })
+    let heard = 0
+    const on = h.view.file!.onBytesChange(() => heard++)
+    h.send({ t: 'bytes' })
+    await settle()
+    assert.equal(heard, 1)
+    on.dispose()
+    h.send({ t: 'bytes' })
+    await settle()
+    assert.equal(heard, 1)
+    h.close()
+  })
+
+  it('ctrl_or_cmd_and_s_saves_and_the_plugin_never_hears_it', async () => {
+    const { h, file } = await editing()
+    const heard: unknown[] = []
+    h.view.onKey((c) => heard.push(c))
+    file.edited('two')
+    assert.equal(h.key({ code: 'KeyS', key: 's', ctrlKey: true }).prevented, true)
+    assert.equal((await h.next())['t'], 'edited')
+    assert.deepEqual(await h.next(), { t: 'save', asked: true })
+    assert.equal(h.key({ code: 'KeyS', key: 's', metaKey: true }).prevented, true)
+    assert.equal((await h.next())['t'], 'save', 'also with nothing new: a failed save is tried again')
+    assert.equal(h.key({ code: 'KeyS', key: 's', metaKey: true, shiftKey: true }).prevented, false)
+    assert.equal(heard.length, 0)
+    h.close()
+    const only = harness()
+    await ready(only, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: true } })
+    only.view.onKey((c) => heard.push(c))
+    only.key({ code: 'KeyS', key: 's', ctrlKey: true })
+    assert.equal(heard.length, 1, 'a page that cannot change its file keeps its key')
+    only.close()
+  })
+
+  it('an_edit_needs_a_text_it_is_based_on_and_a_file_that_may_change', async () => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: false } })
+    const refused = (code: string, reason?: string) => (e: unknown) => AgentloftError.is(e) && e.code === code && e.reason === reason
+    assert.throws(() => h.view.file!.edited('x'), refused('badParams'))
+    h.close()
+    const { h: w, file } = await editing()
+    assert.throws(() => file.edited('x'.repeat(16 * 1024 * 1024 + 1)), refused('limited', 'tooBig'))
+    w.close()
+    const only = harness()
+    await ready(only, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: true } })
+    assert.throws(() => only.view.file!.edited('x'), refused('refused', 'readOnly'))
+    only.close()
+  })
+
+  it('a_view_that_is_not_a_file_s_has_no_file', async () => {
+    const h = harness()
+    await ready(h)
+    assert.equal(h.view.file, undefined)
+    h.close()
   })
 
   it('the_queue_refuses_past_its_cap', async () => {
@@ -363,6 +548,106 @@ describe('the page module', () => {
       await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.code === error.code && e.reason === (error as { reason?: string }).reason)
     }
     h.close()
+  })
+
+  it('upload hands the files over with their paths, says how far it is, and answers where they are', async () => {
+    const h = harness()
+    h.givePort()
+    h.send({ ...INIT, upload: true })
+    await h.view.ready
+    assert.equal(h.view.canUpload, true)
+    const [a, b] = [new File(['aa'], 'a.md'), new File(['b'], 'b.md')]
+    Object.defineProperty(b, 'webkitRelativePath', { value: 'docs/b.md' })
+    const heard: unknown[] = []
+    const up = h.view.upload([a, b, { file: a, path: 'dropped/a.md' }], { folder: 'to', onProgress: (p) => heard.push(p) })
+    const ask = await h.next()
+    assert.equal(ask['folder'], 'to')
+    assert.deepEqual((ask['files'] as { path: string }[]).map((f) => f.path), ['a.md', 'docs/b.md', 'dropped/a.md'])
+    assert.deepEqual((ask['files'] as { file: File }[]).map((f) => f.file.size), [2, 1, 2])
+    h.send({ t: 'progress', id: ask['id'], sent: 1, total: 5 })
+    h.send({ t: 'done', id: ask['id'], paths: ['to/a (2).md', null, 'to/dropped/a.md'] })
+    assert.deepEqual(await up, { paths: ['to/a (2).md', null, 'to/dropped/a.md'] })
+    assert.deepEqual(heard, [{ sent: 1, total: 5 }])
+
+    const ac = new AbortController()
+    const ended = h.view.upload([a], { folder: '', signal: ac.signal })
+    const { id } = await h.next()
+    ac.abort()
+    await assert.rejects(ended, (e: unknown) => AgentloftError.is(e) && e.code === 'cancelled')
+    assert.deepEqual(await h.next(), { t: 'cancel', id })
+    const refused = h.view.upload([a], { folder: '' })
+    h.send({ t: 'done', id: (await h.next())['id'], error: { code: 'refused', reason: 'notAllowed' } })
+    await assert.rejects(refused, (e: unknown) => AgentloftError.is(e) && e.reason === 'notAllowed')
+    for (const files of [['a.md'], [{ path: 'x' }], [{ file: a, path: '' }]] as never[])
+      await assert.rejects(h.view.upload(files, { folder: '' }), (e: unknown) => AgentloftError.is(e) && e.code === 'badParams')
+    h.close()
+  })
+
+  it('files held over the page are the window’s: the page says which folder is at each point, and hears where they are', async () => {
+    const h = harness()
+    h.givePort()
+    h.send({ ...INIT, drop: true })
+    await h.view.ready
+    assert.equal(h.drag(), false, 'nobody takes them')
+    const heard: unknown[] = []
+    const r = h.view.takeDrops({ over: (x, y) => (heard.push([x, y]), y > 9 ? null : 'docs'), left: () => heard.push('left'), dropped: (...of) => heard.push(of) })
+    assert.equal(h.drag(), true)
+    assert.deepEqual(await h.next(), { t: 'drag' })
+    h.send({ t: 'drag', n: 1, x: 3, y: 4 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 1, folder: 'docs' })
+    h.send({ t: 'drag', n: 2, x: 3, y: 10 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 2, folder: null })
+    h.send({ t: 'drag' })
+    h.send({ t: 'dropped', folder: 'docs', paths: ['docs/a.md'] })
+    await settle()
+    assert.deepEqual(heard, [[3, 4], [3, 10], 'left', [['docs/a.md'], 'docs']])
+    r.dispose()
+    assert.equal(h.drag(), false)
+    h.send({ t: 'drag', n: 3, x: 1, y: 1 })
+    assert.deepEqual(await h.next(), { t: 'place', n: 3, folder: null })
+    h.close()
+  })
+
+  it('files that no page takes are not the browser’s to open, but for a field for files', () => {
+    const listeners = new Map<string, (e: DragEvent) => void>()
+    let taken = false
+    guardDrops({ addEventListener: (type, l) => void listeners.set(type, l) }, () => taken)
+    /** Whether the browser may do what it does by itself. */
+    const goes = (type: string, at: object, types = ['Files'], defaultPrevented = false) => {
+      let browsers = true
+      const dataTransfer = { types, dropEffect: 'copy' }
+      listeners.get(type)!({ dataTransfer, defaultPrevented, composedPath: () => [at], preventDefault: () => (browsers = false) } as unknown as DragEvent)
+      assert.equal(dataTransfer.dropEffect, browsers ? 'copy' : 'none')
+      return browsers
+    }
+    const [body, field, text] = [{ tagName: 'BODY' }, { tagName: 'INPUT', type: 'file' }, { tagName: 'INPUT', type: 'text' }]
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      assert.deepEqual([goes(type, body), goes(type, text), goes(type, field)], [false, false, true], type)
+      assert.equal(goes(type, body, ['text/plain']), true, 'a text is no file')
+      assert.equal(goes(type, body, ['Files'], true), true, 'the page took them itself')
+    }
+    taken = true
+    assert.equal(goes('dragover', field), false, 'the window takes all of them')
+  })
+
+  it('a press is told only where the page can upload', async () => {
+    const h = harness()
+    await ready(h)
+    assert.equal(h.view.canUpload, false)
+    h.press()
+    h.press(true)
+    h.view.setDirty(true)
+    assert.equal((await h.next())['t'], 'dirty')
+    h.close()
+    const can = harness()
+    can.press()
+    can.givePort()
+    can.send({ ...INIT, upload: true })
+    await can.view.ready
+    can.press()
+    can.press(true)
+    assert.deepEqual([await can.next(), await can.next()], [{ t: 'acted' }, { t: 'picks' }])
+    can.close()
   })
 
   it('an act the window never answers times out, after long enough for the person to answer it', { timeout: 5_000 }, async (t) => {

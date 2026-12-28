@@ -24,7 +24,7 @@ export function openSwitcher(w: Pick<Win, 'ask'>, back = false): void {
 }
 
 export function Switcher({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
-  const { layout, tabs, views, pages, rooms, view, project } = useWin()
+  const { layout, tabs, views, pages, rooms, files, view, project } = useWin()
   const { pick } = useHere()
   const ref = useRef<HTMLDialogElement>(null)
   const listId = useId()
@@ -157,9 +157,9 @@ export function Switcher({ open, onClose }: { open: boolean; onClose: () => void
                     onClick={() => choose(i)}
                   >
                     {tab ? <TabMarks tab={tab} /> : typeof h.leaf === 'number' ? null : <LeafMark leaf={h.leaf} />}
-                    <span className="nm">{itemName(leafItem(h.leaf), tabs, views, pages, rooms)}</span>
+                    <span className="nm">{itemName(leafItem(h.leaf), tabs, views, pages, rooms, files)}</span>
                     <span className="g">
-                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views, pages, rooms)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views, pages, rooms)}”` : ''}
+                      {h.top.kind === 'group' ? `❐ in group “${itemName(h.top, tabs, views, pages, rooms, files)}”` : h.top.kind === 'split' ? `◫ in split “${itemName(h.top, tabs, views, pages, rooms, files)}”` : ''}
                     </span>
                   </button>
                   {/* The selected row's plugin buttons ("From <plugin>"), beside it: a button never sits in another. */}

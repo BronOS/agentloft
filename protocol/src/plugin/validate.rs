@@ -129,7 +129,7 @@ impl Manifest {
         let c = &self.capabilities;
         let k = &self.contributes;
         let services = k.services.as_ref();
-        let lists: [(&str, usize, usize); 16] = [
+        let lists: [(&str, usize, usize); 18] = [
             ("capabilities.net", c.net.len(), MAX_NET),
             ("capabilities.files", c.files.len(), 32),
             ("capabilities.files[].also", c.files.iter().map(|f| f.also.len()).max().unwrap_or(0), 64),
@@ -145,6 +145,12 @@ impl Manifest {
             ("contributes.services.uses", services.map_or(0, |s| s.uses.len()), 64),
             ("contributes.services.collects", services.map_or(0, |s| s.collects.len()), 64),
             ("contributes.overlayTypes", k.overlay_types.len(), 32),
+            ("contributes.openers", k.openers.len(), 16),
+            (
+                "contributes.openers[].files",
+                k.openers.iter().map(|o| o.files.len()).max().unwrap_or(0),
+                MAX_OPENER_FILES,
+            ),
             ("setup.steps", self.setup.as_ref().map_or(0, |s| s.steps.len()), 16),
         ];
         for (field, n, max) in lists {
@@ -304,6 +310,7 @@ impl Manifest {
                 }
             }
         }
+        self.validate_openers(used)?;
         let mut actions = BTreeSet::new();
         for (i, a) in c.actions.iter().enumerate() {
             let at = format!("contributes.actions[{i}]");
@@ -388,6 +395,50 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// The most kinds of file one opener names.
+pub const MAX_OPENER_FILES: usize = 128;
+
+impl Manifest {
+    fn validate_openers(&self, used: &mut Used) -> Result<(), ManifestError> {
+        let c = &self.contributes;
+        let mut ids = BTreeSet::new();
+        for (i, o) in c.openers.iter().enumerate() {
+            let at = format!("contributes.openers[{i}]");
+            used.note("contributes.openers");
+            if !name_like(&o.id, 40) || !ids.insert(o.id.as_str()) {
+                return err(at, "an id of letters, digits, dots and dashes, unique");
+            }
+            text(&at, &o.title, 40, true)?;
+            if !c.views.iter().any(|v| v.id == o.view && v.hosts.contains(&ViewHost::File)) {
+                return err(at, "view names one of the plugin's views with the host file");
+            }
+            if o.files.is_empty() {
+                return err(at, "files: at least one");
+            }
+            let mut files = BTreeSet::new();
+            for f in &o.files {
+                if !file_kind(f) {
+                    return err(&at, format!("{f}: an ending as .pdf, a file's whole name, or * for every text file"));
+                }
+                if !files.insert(f.to_lowercase()) {
+                    return err(&at, format!("{f} is listed twice"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What an opener names: `*`, an ending from its dot on, or a file's whole name. Never a path or a pattern.
+fn file_kind(f: &str) -> bool {
+    f == "*"
+        || (!f.is_empty()
+            && f.chars().count() <= 64
+            && !matches!(f, "." | "..")
+            && f.trim() == f
+            && !f.chars().any(|c| hidden(c) || matches!(c, '/' | '\\' | '*' | '?')))
 }
 
 /// The most one-character prefixes an adapter adds, and the most paths in each of its home's lists.
@@ -765,6 +816,7 @@ fn host_name(h: ViewHost) -> &'static str {
         ViewHost::Tab => "tab",
         ViewHost::Overlay => "overlay",
         ViewHost::Settings => "settings",
+        ViewHost::File => "file",
     }
 }
 

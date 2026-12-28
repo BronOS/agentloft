@@ -119,6 +119,12 @@ pub struct Staged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub old_data: Option<OldData>,
+    /// The kinds of file that open with it from now on, in lines of plain words: "Opens .sh files, instead of Shell".
+    /// What is taken from somebody comes first; a line is under 300 characters.
+    /// Only of a new install, and the person may say no (`openTypes`): an update takes none from anybody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takes: Option<Vec<String>>,
 }
 
 /// A plugin's stored state.
@@ -212,6 +218,11 @@ pub struct PluginInfo {
     pub on: Vec<ProjectId>,
     /// The projects whose guests may see it.
     pub guests: Vec<ProjectId>,
+    /// Only for a plugin that comes approved with agentloft itself and on in every project (ADR 0059): whether a
+    /// project added later gets it. `false` once it was turned off everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub new_projects: Option<bool>,
     /// Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -229,6 +240,11 @@ pub struct PluginInfo {
     pub guest_aware: bool,
     pub hosts: Vec<ViewHost>,
     pub permissions: Vec<Permission>,
+    /// The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
+    /// with it only where no other plugin and no choice of the person's names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_types: Option<Vec<String>>,
     pub grants: Vec<GrantInfo>,
     /// Its standing settings view, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,6 +482,10 @@ pub struct PluginApproveParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub old_data: Option<OldDataChoice>,
+    /// `false`: the files in the stage's `takes` open as before, and the plugin is only offered under "Open with...".
+    #[serde(default = "super::yes")]
+    #[ts(optional, as = "Option<bool>")]
+    pub open_types: bool,
     /// From a desktop window: the system dialog's approval for exactly this install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -488,7 +508,8 @@ method!(PluginDiscard, "plugin.discard", "Drop a stage.", PluginInstall, PluginS
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginEnableParams {
     pub plugin: PluginId,
-    /// `null`: every project that exists now (a project added later starts with no plugin on).
+    /// `null`: every project that exists now. A project added later starts with no plugin on, but those that are on from
+    /// the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
     pub project: Option<ProjectId>,
     pub on: bool,
 }

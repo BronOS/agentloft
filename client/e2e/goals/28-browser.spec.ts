@@ -15,6 +15,10 @@ import { aloft, expect, fileText, sync, test } from './helpers.ts'
 import { catTo, freshProject, menu, open, overlay, rightPanel, topTab, inStrip, shownIn } from './layout-helpers.ts'
 import { showProject, signInTrusted } from './plugin-helpers.ts'
 
+// A trace's snapshots run code in every frame, and in the window whenever a frame comes; Chromium takes that for an act of
+// the person's in it. What a page may do without one is what is tested here, so the traces come without them.
+test.use({ trace: { mode: 'retain-on-failure', snapshots: false } })
+
 let daemon: Daemon
 let owner: Client
 let project: ProjectId
@@ -34,7 +38,7 @@ test.beforeAll(async () => {
   t1 = await open(owner, project, 'keys', { launch: catTo(`${daemon.home}/keys`) })
   writeFileSync(`${folder}/mock.html`, html('Mock', '<button onclick="n.textContent=+n.textContent+1">Count</button><output id=n>0</output><script src="part.js"></script>'))
   writeFileSync(`${folder}/part.js`, "document.body.append('part loaded')")
-  writeFileSync(`${folder}/grab.html`, html('Grab', '<input autofocus id=i><script>setInterval(() => i.focus(), 30)</script>'))
+  writeFileSync(`${folder}/grab.html`, html('Grab', '<input autofocus id=i><script>let n = 0; setInterval(() => { i.focus(); if (++n === 10) console.log("tried") }, 30)</script>'))
   writeFileSync(`${folder}/.env`, 'SECRET=1')
   writeFileSync(
     `${folder}/bad.html`,
@@ -124,8 +128,11 @@ test('an agent’s page never takes the place of a panel’s terminal the person
 
 test('a page that keeps taking the keyboard is paused, and the keys stay in the terminal', async ({ page }) => {
   const terminal = page.getByRole('main').locator('.xterm').first()
+  // The browser refuses a page the focus until the person has used it: no key is lost. What Playwright runs in a page counts
+  // as their use of it, and it runs something in one that loads while it is at work: it does nothing until the page tried.
+  const tried = page.waitForEvent('console', (m) => m.text() === 'tried')
   const id = await cli('open', `${folder}/grab.html`)
-  // The browser refuses a page the focus until the person has used it: no key is lost.
+  await tried
   await expect(address(page, id)).toHaveValue('grab.html')
   await terminal.click()
   await page.keyboard.type('before', { delay: 40 })

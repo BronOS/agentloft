@@ -116,6 +116,7 @@ async fn start_full(
         Some(views) => front.with_views(views),
         None => front,
     };
+    let front = front.with_transfers(state.transfers.clone());
     let front = Arc::new(match body_deadline {
         Some(d) => front.with_body_deadline(d),
         None => front,
@@ -286,6 +287,9 @@ async fn served_routes_equal_declared_routes() {
             HttpMethod::Post => {
                 let head = format!("POST {path} HTTP/1.1\r\nHost: localhost:{}{origin}", live.port);
                 send(live.addr, &format!("{head}\r\nContent-Type: application/json"), b"{}").await
+            }
+            HttpMethod::Put => {
+                send(live.addr, &format!("PUT {path} HTTP/1.1\r\nHost: localhost:{}{origin}", live.port), b"x").await
             }
         };
         assert!(![404, 405].contains(&raw.status), "{} {path}: {}", route.method.name(), raw.status);
@@ -804,5 +808,37 @@ async fn invite_failures_answer_the_same_bytes() {
     assert_eq!(unknown_answer.status, 404);
     for (what, answer) in [("used", used_answer), ("revoked", revoked_answer), ("expired", expired_answer)] {
         assert_eq!(answer.bytes, unknown_answer.bytes, "{what}");
+    }
+}
+
+/// The window tells a conflict by its status; the name of a text that was kept is in the words.
+#[tokio::test]
+async fn a_save_that_kept_another_s_text_names_it() {
+    use crate::files::save::Refused;
+    use crate::transfers::write::refused;
+    let name = ".al-0123456789abcdef.tmp";
+    for (why, word) in [(Refused::Changed, "stale"), (Refused::Kept(name.into()), "kept")] {
+        let told = matches!(why, Refused::Kept(_));
+        let answer = transfer::not_saved(refused(why));
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(answer.into_body(), 4096).await.unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(said["error"]["reason"], word);
+        assert_eq!(said["error"]["message"].as_str().unwrap().contains(name), told, "{said}");
+    }
+}
+
+/// Whatever a file is called, its name stays in its two places of the header, and says no more than a name.
+#[test]
+fn a_download_s_name_stays_in_its_header() {
+    let of = |name: &str| transfer::attachment(name).to_str().unwrap().to_string();
+    assert_eq!(of("a b.zip"), "attachment; filename=\"a b.zip\"; filename*=UTF-8''a%20b.zip");
+    assert_eq!(of("Отчёт.md"), "attachment; filename=\"_____.md\"; filename*=UTF-8''%D0%9E%D1%82%D1%87%D1%91%D1%82.md");
+    for name in ["a\"; filename=\"b.exe", "a\\\"b", "a\r\nSet-Cookie: x=1", "a;b", "a%22b", "\u{202E}exe.txt", "a'b"] {
+        let value = of(name);
+        let (plain, exact) =
+            value.strip_prefix("attachment; filename=\"").unwrap().split_once("\"; filename*=UTF-8''").unwrap();
+        assert!(!plain.contains(['"', '\\', '%', ';', '\r', '\n']) && plain.is_ascii(), "{name:?}: {plain}");
+        assert!(exact.bytes().all(|b| b.is_ascii_alphanumeric() || b"%-._~".contains(&b)), "{name:?}: {exact}");
     }
 }

@@ -8,9 +8,8 @@ import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 import type { Daemon } from '../fixture.ts'
-import { recordViolations } from '../pages.ts'
-import { forwardProxy, httpsProxy, NAME, type Proxy } from './elsewhere.ts'
-import { aloft, expect, fileText, test, typeLine } from './helpers.ts'
+import { forwardProxy, httpsProxy, NAME, signInElsewhere, type Proxy } from './elsewhere.ts'
+import { expect, fileText, test, typeLine } from './helpers.ts'
 import { catTo, freshProject, open } from './layout-helpers.ts'
 import { installTestPlugins, openView, pluginDaemon, showProject, signInTrusted, untilReady } from './plugin-helpers.ts'
 
@@ -43,21 +42,9 @@ test.afterAll(async () => {
 const plain = () => `http://${NAME}:${new URL(daemon.url).port}`
 const secure = () => `https://${NAME}:${tls.port}`
 
-/** Sets the public URL as the person does, in a terminal here; then a browser elsewhere opens a link that starts with
- * it. */
 async function comeIn(browser: Browser, url: string): Promise<{ page: Page; blocked: string[] }> {
-  const set = await aloft(daemon, ['remote', 'set', '--public-url', url, '--yes'])
-  expect(set.code, set.err).toBe(0)
-  const { link } = await owner.call('access.pairLink', { client: true })
-  expect(link.startsWith(`${url}/open#`), 'links start with the public URL').toBe(true)
-  const context = await browser.newContext({ proxy: { server: `http://127.0.0.1:${forward.port}` }, ignoreHTTPSErrors: true })
+  const { context, page, blocked } = await signInElsewhere(daemon, browser, forward, url)
   contexts.push(context)
-  const page = await context.newPage()
-  const blocked = await recordViolations(page)
-  await page.goto(link)
-  await expect(page.getByRole('banner')).toBeVisible()
-  expect(page.url().startsWith(`${url}/`)).toBe(true)
-  expect(page.url()).not.toContain('#')
   // Its terminal is attached before anything is typed. Nothing may end that connection: a change of the settings cuts
   // only those that came before it.
   const attached = page.waitForEvent('websocket').then((w) => w.waitForEvent('framereceived', (f) => typeof f.payload !== 'string'))

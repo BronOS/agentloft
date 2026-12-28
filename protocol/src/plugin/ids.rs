@@ -72,7 +72,11 @@ pub struct PageId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct RoomId(pub u32);
 
-/// A leaf of a project's layout: a terminal's pane, a view's placement, a Browser page, or a room.
+/// An open file's pane's id, minted by the daemon and never reused. The file in the pane may change under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+pub struct FileId(pub u32);
+
+/// A leaf of a project's layout: a terminal's pane, a view's placement, a Browser page, a room, or an open file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Leaf {
@@ -80,6 +84,7 @@ pub enum Leaf {
     View { view: PlacementId },
     Page { page: PageId },
     Room { room: RoomId },
+    File { file: FileId },
 }
 
 impl From<TerminalId> for Leaf {
@@ -106,11 +111,17 @@ impl From<RoomId> for Leaf {
     }
 }
 
+impl From<FileId> for Leaf {
+    fn from(file: FileId) -> Leaf {
+        Leaf::File { file }
+    }
+}
+
 impl Leaf {
     pub fn terminal(self) -> Option<TerminalId> {
         match self {
             Leaf::Terminal(t) => Some(t),
-            Leaf::View { .. } | Leaf::Page { .. } | Leaf::Room { .. } => None,
+            Leaf::View { .. } | Leaf::Page { .. } | Leaf::Room { .. } | Leaf::File { .. } => None,
         }
     }
 }

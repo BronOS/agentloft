@@ -136,6 +136,20 @@ impl Store {
         Ok(value)
     }
 
+    /// [`Store::write`] that is on the disk when it answers, a power cut included; the others may lose the last ones.
+    pub fn write_through<T>(&self, f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>) -> Result<T, StoreError> {
+        self.accesses.fetch_add(1, Ordering::SeqCst);
+        let mut conn = self.conn.lock().expect("store lock");
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let done = conn.transaction().and_then(|tx| {
+            let value = f(&tx)?;
+            tx.commit()?;
+            Ok(value)
+        });
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Ok(done?)
+    }
+
     /// Runs `f` against the connection, outside a transaction of its own (each statement is atomic).
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, StoreError> {
         self.accesses.fetch_add(1, Ordering::SeqCst);

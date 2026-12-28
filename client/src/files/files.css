@@ -1,0 +1,81 @@
+/* An open file, from docs/ux/screens/files.html: core's bar, and under it what shows the file. */
+.file { container-type: inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--al-bg); }
+.fbar { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); min-width: 0; }
+/* The name stays in sight: the folder gives way first. */
+.fbar .where { flex: 0 1 auto; min-width: 0; display: flex; white-space: nowrap; color: var(--al-fg-muted); }
+.fbar .where > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fbar .where .dir { flex: 0 1000 auto; }
+.fbar .where b { flex: 0 1 auto; color: var(--al-fg); font-weight: 600; }
+.fbar .sp { flex: 1; }
+.fbar :is(.saved, .said, .by) { color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; }
+.fbar .said { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fbar button { flex: none; }
+/* A phone's width: the name and the buttons; "Open with…" says what shows it. */
+@container (max-width: 480px) {
+  .fbar .by { display: none; }
+}
+/* Close button: Left puts the ✕ first (drawn only: in the page it stays last). */
+:root[data-close='left'] .fbar .fx { order: -1; margin-left: -6px; }
+
+.file > .fbody { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; background: var(--al-term-bg); }
+/* A page is drawn over its place, with the place's corners. */
+.file > .fbody > .vplace { border-radius: inherit; }
+.file > .fbody:focus { outline: none; }
+.file > .fbody:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+
+.file > .note { flex: none; padding: 8px; border-bottom: 1px solid var(--al-border); overflow-wrap: anywhere; }
+
+/* The two texts of a conflict. The line height is Compare.tsx's too. */
+.compare:focus { outline: none; }
+.compare:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.compare { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; background: var(--al-bg); }
+.compare > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.compare > div + div { border-left: 1px solid var(--al-border); }
+.compare h3 { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 8px 12px; font-size: var(--al-text-m); border-bottom: 1px solid var(--al-border); }
+.compare p { flex: none; margin: 0; padding: 6px 12px; font-size: var(--al-text-s); color: var(--al-fg-muted); border-bottom: 1px solid var(--al-border); }
+.compare .picks { display: flex; gap: 6px; }
+.compare pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 0; font: 12.5px/19px var(--al-font-mono); tab-size: 2; background: var(--al-term-bg); color: var(--al-term-fg); }
+.compare pre:focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.compare .cblock { display: block; min-width: 100%; width: max-content; content-visibility: auto; }
+.compare .cblock > * { display: block; min-height: 19px; padding: 0 12px; color: inherit; background: none; }
+.compare .cblock > mark { background: var(--al-accent-soft); }
+/* Too narrow for two columns: one over the other. */
+@container (max-width: 560px) {
+  .compare { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .compare > div + div { border-left: 0; border-top: 1px solid var(--al-border); }
+}
+
+/* The line height is PlainText.tsx's too. */
+.ftext { flex: none; min-width: 100%; width: max-content; padding: 10px 0 60px; font: 12.5px/19px var(--al-font-mono); tab-size: 2; color: var(--al-term-fg); }
+.fblock { position: relative; min-width: 100%; width: max-content; display: flex; content-visibility: auto; }
+.fblock .gut { flex: none; box-sizing: border-box; width: max(44px, calc(var(--digits) * 1ch + 20px)); margin-right: 12px; padding-right: 12px; text-align: right; color: var(--al-term-dim); white-space: pre; -webkit-user-select: none; user-select: none; }
+.fblock pre { position: relative; margin: 0; padding-right: 20px; font: inherit; white-space: pre; }
+.fblock .at { position: absolute; inset-inline: 0; height: 19px; background: var(--al-accent-soft); }
+.fblock .gut { position: relative; }
+
+.fplain { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; text-align: center; color: var(--al-fg-muted); background: var(--al-bg); overflow-wrap: anywhere; }
+.fplain b { color: var(--al-fg); font-size: var(--al-text-l); }
+.fplain .acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.fplain > svg.al-i { width: 40px; height: 40px; stroke-width: 1.1; margin-bottom: 6px; }
+.fsay { width: min(520px, 100%); box-sizing: border-box; margin: 48px auto; padding: 0 20px; overflow-wrap: anywhere; }
+
+/* In an overlay the bar is the dialog's header. */
+dialog.ovl > .file { min-height: 0; border-radius: inherit; background: none; }
+dialog.ovl > .file > .fbar { border-radius: var(--al-radius-l) var(--al-radius-l) 0 0; background: var(--al-bg-menu); }
+dialog.ovl > .file > .fbody { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
+dialog.ovl[data-pct='100'] > .file > * { border-radius: 0; }
+
+/* "Open with…". */
+.openwith { display: grid; gap: 14px; justify-items: start; }
+.openwith > :is(p, .al-notice) { margin: 0; justify-self: stretch; }
+.openwith .opts { justify-self: stretch; min-width: 0; margin: 0; padding: 0; display: grid; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.openwith label { cursor: pointer; }
+.openwith .opts label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+.openwith .opts > :not(:first-child, legend + *) { border-top: 1px solid var(--al-border); }
+.openwith .own { display: flex; flex-wrap: wrap; align-items: center; padding-inline-end: 12px; }
+.openwith .own > input { flex: 1 1 180px; min-width: 0; margin-block: 6px; font-family: var(--al-font-mono); }
+.openwith .own > input[aria-invalid='true'] { border-color: var(--al-status-exited); }
+.openwith > .al-error { justify-self: stretch; margin-top: -8px; }
+.openwith .opts span { min-width: 0; overflow-wrap: anywhere; }
+.openwith .opts small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.openwith .always { display: flex; gap: 8px; align-items: flex-start; overflow-wrap: anywhere; }

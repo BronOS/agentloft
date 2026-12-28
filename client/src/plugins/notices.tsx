@@ -2,11 +2,15 @@
 // for (`client.effect`): a link or a copy right after the person's press happens at once; without one it asks, with
 // one click of the person's own ("Reviewer wants to open example.com" [Open] [Not now]). Guests get none of it.
 
-import type { ClientEffectData, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
+import { bridge } from '@agentloft/sdk/bridge.ts'
+import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
+import { plain, why } from '../context.ts'
+import { REVEAL, reveal as revealFile } from '../files/system.ts'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
 import type { EffectAct } from './channel.ts'
+import { acts } from './gesture.ts'
 import './plugins.css'
 
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
@@ -18,8 +22,11 @@ export function noticeHere(d: NoticeShowData, project: string | null): boolean {
   return d.project === undefined || d.project === project
 }
 
-/** What a plugin asks to do without a click: an effect on the system, or showing one of this window's places. */
-type Asked = EffectAct | { kind: 'show'; what: string }
+/** An effect on a file of a project, or on what opens which file. */
+type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' | 'downloadFile' | 'showFileTypes' }>
+
+/** What a plugin asks to do without a click: an effect on the system, showing one of this window's places, or a file. */
+type Asked = EffectAct | { kind: 'show'; what: string } | FileEffect
 type Ask = { act: Asked; answer: (yes: boolean) => void }
 type Item = { id: number; plugin: string; text: string; level: NoticeShowData['level']; ask?: Ask }
 
@@ -67,12 +74,17 @@ export class PluginNotices {
   }
 }
 
-/** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys), and names it for
+/** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys, as a plugin's
+ * own view always is), and names it for
  * the ask; null when it is not this window's to show. */
 export interface Reveal {
   name(target: RevealTarget): string | null
   show(target: RevealTarget, focus: boolean): void
 }
+
+/** What this window does with a file for a plugin's page. It asks the daemon about it as the person, and says why when it
+ * fails: the plugin does not hear. `pressed`: when the person acted in the page, if that is what this came of. */
+export type FileEffects = (fx: FileEffect, plugin: string, pressed?: number) => Promise<void>
 
 /** Runs a backend's effect in this client. `names`: plugin names by id. A reveal or a focus right after the person's
  * click happens at once; without one it asks first, as a link does. */
@@ -81,6 +93,7 @@ export async function runEffect(
   names: ReadonlyMap<string, string>,
   notices: PluginNotices,
   reveal: Reveal,
+  files: FileEffects,
   deps: EffectDeps = systemEffects,
 ): Promise<void> {
   const name = names.get(e.plugin) ?? e.plugin
@@ -90,14 +103,42 @@ export async function runEffect(
     await runAct(act, e.click, (a) => notices.ask(name, a), deps)
     return
   }
+  if (fx.kind !== 'focus' && fx.kind !== 'reveal') {
+    const pressed = e.click ? acts.at : undefined
+    // At once, so that the person's next click is their next act. Only the doors the desktop app has for files on this
+    // computer ask the browser for this one first.
+    if (e.click && !bridge) acts.came()
+    if (e.click || (await notices.ask(name, fx))) await files(fx, e.plugin, pressed).catch((x: unknown) => notices.show(name, why(x), 'error'))
+    if (e.click && bridge) acts.came()
+    return
+  }
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
   const what = reveal.name(target)
   if (what === null) return
-  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus')
+  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target)
 }
+
+const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', downloadFile: 'download', showFileTypes: 'gear' } as const
 
 function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode; yes: string } {
   if (act.kind === 'show') return { title: `${plugin} wants to show ${act.what}`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
+  if (act.kind === 'showFileTypes') {
+    return { title: `${plugin} wants to show Settings › Files`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
+  }
+  if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile' || act.kind === 'downloadFile') {
+    // Where the file already is, a download shows it.
+    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
+    return {
+      title: `${plugin} wants to ${does === 'download' ? 'give you a download' : does}`,
+      text: (
+        <>
+          {'It asked without a click from you, so agentloft asks first. '}
+          <span className="url">{plain(act.path, 400)}</span>
+        </>
+      ),
+      yes: act.kind === 'openFile' ? 'Open' : act.kind === 'openFileWith' ? 'Open with…' : does === 'download' ? 'Download' : REVEAL,
+    }
+  }
   if (act.kind === 'open') {
     return {
       title: (
@@ -130,7 +171,7 @@ export function PluginNoticeList({ notices }: { notices: PluginNotices }): React
           const ask = n.ask
           return (
             <div key={n.id} className="al-toast pask">
-              <Icon name={ask.act.kind === 'open' ? 'external' : ask.act.kind === 'show' ? 'eye' : 'info'} />
+              <Icon name={ICONS[ask.act.kind]} />
               <div className="b">
                 <b>{w.title}</b>
                 <span>{w.text}</span>

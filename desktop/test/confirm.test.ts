@@ -133,6 +133,23 @@ test('Install: data kept from another source and the project it turns on in, as 
   assert.equal(widenWords({ ...what, enableIn: 'p1' }, null, { staged: staged() }), null, 'an unknown project')
 })
 
+test('Install: the files it takes over, in the daemon’s words, or that it takes none', () => {
+  const what = { kind: 'install', stage: 's1', manifestHash: HASH } as const
+  const takes = staged({ takes: ['Opens .sh files, instead of nvim', 'Opens .x\nfiles'] })
+  assert.match(widenWords(what, null, { staged: takes })!.detail, /\nFrom now on it:\n• Opens \.sh files, instead of nvim\n• Opens \.x files\nAllow it/)
+  const no = widenWords({ ...what, openTypes: false }, null, { staged: takes })!.detail
+  assert.match(no, /\nFiles open as before: it is only offered under “Open with…”\.\n/)
+  assert.doesNotMatch(no, /nvim/)
+  assert.doesNotMatch(widenWords(what, null, { staged: staged() })!.detail, /From now on|Open with/)
+  assert.equal(widenWords({ ...what, openTypes: false }, null, { staged: staged() }), null, 'a no to nothing')
+  const many = widenWords(what, null, { staged: staged({ takes: Array.from({ length: 14 }, (_, i) => `Opens .t${i} files`) }) })!.detail
+  assert.match(many, /…and 2 more, listed in agentloft’s window\./)
+  // The end of a line says from whom: a long one is shown whole, or counted, never cut.
+  const long = `Opens ${'.x'.repeat(150)} files, instead of Editor, your choice`
+  const whole = widenWords(what, null, { staged: staged({ takes: [long, `Opens ${'y'.repeat(500)} files, instead of nvim`] }) })!.detail
+  assert.ok(whole.includes(`• ${long}\n…and 1 more, listed in agentloft’s window.\n`), whole)
+})
+
 test('SettingsGrant: the daemon’s own words for what the setting allows', () => {
   const what = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: 'gopls' } as const
   const permission = { key: 'run', tone: 'run', text: ['Run ', { code: 'gopls' }, ' as you, outside the sandbox'] } as never
@@ -176,4 +193,13 @@ test('the network dialog lists what changes, from what main read, and asks nothi
   assert.equal(widenWords({ kind: 'network', was: now, settings: { ...now, port: 1 } }, null), null)
   const stale = { ...now, allow: '10.0.0.0/8' }
   assert.equal(widenWords({ kind: 'network', was: stale, settings: { ...now, port: 1 } }, null, null, now), null, 'they changed since the page read them')
+})
+
+test('a folder is asked about for showing and for changing in different words', () => {
+  const folder = (change: boolean) => widenWords({ kind: 'folder', project: 'p1', folder: '/srv/notes', change }, harbor)!
+  assert.match(folder(false).message, /show files from “\/srv\/notes” in harbor-api\?/)
+  assert.match(folder(false).detail, /change none.*“Show this folder”/s)
+  assert.match(folder(true).message, /change files in “\/srv\/notes”\?/)
+  assert.match(folder(true).detail, /saved there.*harbor-api.*“Allow changes”/s)
+  assert.equal(widenWords({ kind: 'folder', project: 'p9', folder: '/srv', change: true }, null), null, 'a project main does not know')
 })

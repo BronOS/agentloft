@@ -40,13 +40,18 @@ use std::path::{Path, PathBuf};
 use agentloft_protocol::{
     AgentId, AskBeforeClose, Button, DeviceId, EntryId, Frame, FrameBy, GuestId, InviteId, Layout, LayoutItem,
     LayoutRefusal, MoveTo, NodeId, Opener, PlacementId, PluginId, ProjectAskBeforeClose, ProjectColor, ProjectId,
-    ProjectInfo, SettingChange, Settings, StateSnapshot, TabInfo, TabKind, Target, TerminalId, ViewHost, WireError,
+    ProjectInfo, SettingChange, Settings, StateSnapshot, TabFile, TabInfo, TabKind, Target, TerminalId, ViewHost,
+    WireError,
 };
-use agentloft_protocol::{PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty};
+use agentloft_protocol::{
+    FileChoice, FileId, FileInfo, FileOpener, FilePlace, PagePlace, RoomDoc, RoomId, RoomInfo, RoomMessage, RoomParty,
+};
 
 pub use agentloft_protocol::{Launch, TabState};
 
 use crate::access::{Grant, Identity, Resolved, Scope, Visible};
+use crate::files::allowed::Allowed;
+use crate::files::rules::Rules;
 use crate::outbox::Outbox;
 use crate::rooms::book::{Do, Member};
 
@@ -196,6 +201,8 @@ pub struct TerminalRecord {
     pub frame: Option<Frame>,
     /// The folder it runs in, when its opener named one inside a grant; none: its project's folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// The file it runs the person's command for. Its path is stored; the rest only tells the windows that are open.
+    pub file: Option<TabFile>,
 }
 
 /// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
@@ -256,13 +263,17 @@ impl AgentRow {
     }
 }
 
-/// A tab's title: the person's, else its opener's (the frame's), else the program's (`program`), else what it runs.
+/// A tab's title: the person's, else its opener's (the frame's), else its file's name, else the program's (`program`),
+/// else what it runs.
 pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(t) = record.title.as_ref().filter(|t| !t.is_empty()) {
         return t.clone();
     }
     if let Some(t) = record.frame.as_ref().and_then(|f| f.title.as_ref()).filter(|t| !t.is_empty()) {
         return t.clone();
+    }
+    if let Some(file) = &record.file {
+        return file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
     }
     if let Some(t) = program.filter(|t| !t.is_empty()) {
         return t.clone();
@@ -306,6 +317,7 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         state,
         frame: record.frame.clone(),
         agent: record.agent.as_ref().map(crate::agents::unclaimed),
+        file: record.file.clone(),
         guest_title,
     }
 }
@@ -332,6 +344,8 @@ pub struct NewTerminal {
     pub agent: Option<AgentId>,
     /// A folder inside a grant, already through the fence; none: the project's folder.
     pub cwd: Option<std::path::PathBuf>,
+    /// The file its command runs for: a terminal that runs the same command for it already is answered instead.
+    pub file: Option<TabFile>,
 }
 
 impl NewTerminal {
@@ -347,6 +361,7 @@ impl NewTerminal {
             entry: None,
             agent: None,
             cwd: None,
+            file: None,
         }
     }
 
@@ -355,6 +370,14 @@ impl NewTerminal {
         let title = self.frame_title.clone().filter(|t| !t.trim().is_empty())?;
         Some(Frame { title: Some(title), buttons: Vec::new(), by: frame_by(&self.by) })
     }
+}
+
+/// The terminal of `project` that has this very command for `file` already.
+pub fn runs_for(all: &[TerminalRecord], project: &ProjectId, launch: &Launch, file: &TabFile) -> Option<TerminalId> {
+    let mine = |t: &&TerminalRecord| {
+        &t.project == project && &t.launch == launch && t.file.as_ref().is_some_and(|f| f.path == file.path)
+    };
+    all.iter().find(mine).map(|t| t.id)
 }
 
 /// Who sets a frame, as the wire names them.
@@ -635,6 +658,9 @@ pub trait Records: Send + Sync {
     /// The program's title goes, for a new run (Run again) that has set none yet: memory only, no event (the run's
     /// own `terminal.changed` follows).
     fn clear_program_title(&self, id: TerminalId);
+    /// The file of a command's terminal was opened again from another terminal; `typed` as [`NewFile::typed`]: what the
+    /// windows mark as new, or bring up. Memory and `terminal.changed`.
+    fn file_opened_again(&self, _id: TerminalId, _from: TerminalId, _typed: bool) {}
     /// The agent claim of a tab; none until claims are stored.
     fn claim(&self, _id: TerminalId) -> Option<crate::agents::AgentClaim> {
         None
@@ -695,10 +721,28 @@ pub struct PlacementRecord {
     pub badge: Option<String>,
     /// A plugin's standing settings placement (S77): memory only, no row and no leaf, owner-only.
     pub settings: bool,
+    /// The file's pane it is in: memory only as well, owner-only, and nobody's once that pane shows another file.
+    pub file: Option<InFile>,
     /// A typed overlay's type and data, as the daemon checked them when it opened (never what a page says).
     pub overlay: Option<agentloft_protocol::OverlayData>,
     /// Where the view's notes go by default, as its backend set it (checked then); the owner's only.
     pub send_to: Option<agentloft_protocol::SendTo>,
+}
+
+impl PlacementRecord {
+    /// Whether it has a row in the store and a leaf of its own in the layout.
+    pub fn kept(&self) -> bool {
+        !self.settings && self.file.is_none()
+    }
+}
+
+/// A file's pane at one generation, and the plugin's opener that shows it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InFile {
+    pub file: FileId,
+    pub generation: u32,
+    /// The opener's id in the manifest.
+    pub opener: String,
 }
 
 /// A new placement in a project's layout.
@@ -753,6 +797,12 @@ pub trait Placements: Send + Sync {
         project: Option<&ProjectId>,
         view: &str,
     ) -> Result<PlacementId, DomainError>;
+    /// The placement of a file's view in its pane, minted once for each generation, and whether it is new. Refused when
+    /// the pane is no longer at that generation.
+    fn file_placement(&self, plugin: &PluginId, view: &str, at: InFile) -> Result<(PlacementId, bool), DomainError>;
+    /// Takes away the placements of files whose pane is closed or shows another file by now, and those whose plugin no
+    /// longer has their opener with that view.
+    fn take_stale_files(&self) -> Vec<PlacementRecord>;
     /// The plugin is gone: its settings placements go.
     fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord>;
     fn set_placement(&self, id: PlacementId, change: PlacementChange) -> Result<PlacementRecord, DomainError>;
@@ -787,8 +837,8 @@ pub enum PageChange {
     },
 }
 
-/// The Browser's pages, the folders outside a project they may show, and the ports those are served on. Each change
-/// commits, updates memory, then emits, under the emit mutex.
+/// The Browser's pages, and the ports their folders are served on. Each change commits, updates memory, then emits, under
+/// the emit mutex.
 pub trait Pages: Send + Sync {
     fn open_page(&self, new: NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError>;
     /// Moves a page to `place`, unless it is there; an overlay comes to the top.
@@ -806,16 +856,151 @@ pub trait Pages: Send + Sync {
     fn close_page(&self, id: agentloft_protocol::PageId) -> Result<(), DomainError>;
     fn page(&self, id: agentloft_protocol::PageId) -> Option<agentloft_protocol::PageInfo>;
     fn pages_of(&self, project: &ProjectId) -> Vec<agentloft_protocol::PageInfo>;
-    /// `folder` is canonical.
-    fn allow_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
-    fn forget_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError>;
-    fn folders_of(&self, project: &ProjectId) -> Vec<PathBuf>;
-    /// The projects that may show `folder`.
-    fn showing(&self, folder: &Path) -> Vec<ProjectId>;
     /// The settings a new page opens by: where, and what an empty one shows.
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String);
     fn page_port(&self, folder: &Path) -> Option<u16>;
     fn keep_page_port(&self, folder: &Path, port: u16);
+}
+
+/// The folders outside a project the person allowed, for showing files or also for changing them (ADR 0060). The defaults
+/// are a daemon with none.
+pub trait Folders: Send + Sync {
+    /// `folder` is canonical. One allowed for changing stays so.
+    fn allow_folder(&self, _: &ProjectId, _folder: &Path, _change: bool) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn forget_folder(&self, _: &ProjectId, _folder: &Path) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn folders_of(&self, _: &ProjectId) -> Vec<Allowed> {
+        Vec::new()
+    }
+    /// The projects that may show `folder`: it is allowed there, or their own.
+    fn showing(&self, _folder: &Path) -> Vec<ProjectId> {
+        Vec::new()
+    }
+}
+
+/// A file to open.
+pub struct NewFile {
+    pub project: ProjectId,
+    /// As kept: relative to the project when the file is in it, else absolute, and the same text for the same file.
+    pub path: String,
+    pub opener: FileOpener,
+    pub line: Option<u32>,
+    /// For a new pane. A file already open stays where it is.
+    pub place: FilePlace,
+    /// Only looked at: it takes the place of the project's preview. Kept all the same when it is an agent's or an
+    /// overlay.
+    pub preview: bool,
+    /// The terminal it is opened from, an agent's or the person's shell.
+    pub opened_by: Option<TerminalId>,
+    /// `opened_by` is the person's shell, and they typed it there.
+    pub typed: bool,
+    pub by: Opener,
+    /// The folder the person has to allow before it is shown.
+    pub asks: Option<String>,
+}
+
+/// How the person wants an open file shown.
+pub struct OpenWith {
+    pub opener: FileOpener,
+    /// `Tab` leaves a file that is not in an overlay where it is.
+    pub place: FilePlace,
+    /// The kind of file that opens so from now on.
+    pub always: Option<String>,
+    pub by: Opener,
+}
+
+/// The open files' panes (ADR 0055). Each change commits, updates memory, then emits, under the emit mutex. The defaults
+/// are a daemon without files: nothing is there.
+pub trait FilePanes: Send + Sync {
+    /// Opens a file. One open already comes to the top, unless an agent asks, at the new line if there is one,
+    /// with the opener it has. A preview replaces the project's preview in place, under its id and a new generation.
+    fn open_file(&self, _: NewFile) -> Result<FileInfo, LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// Moves a file to `place`, unless it is there, and keeps it; an overlay comes to the top. Refused as `keep_file`.
+    fn place_file(&self, _: FileId, _generation: u32, _place: FilePlace, _by: Opener) -> Result<(), LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// It is no longer the preview. Refused when the pane is no longer at `generation`: it shows another file now.
+    fn keep_file(&self, _: FileId, _generation: u32) -> Result<FileInfo, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// Shows the same file with another opener, under a new generation, and keeps it: all of it or nothing. Refused as
+    /// `keep_file`.
+    fn open_with(&self, _: FileId, _generation: u32, _: OpenWith) -> Result<FileInfo, LayoutError> {
+        Err(DomainError::NotFound.into())
+    }
+    /// The person allowed the folder an open file is in, or took it back: `asks` is what its pane asks from now on, and
+    /// `opener` what shows it. A new generation, so nothing meant for the pane before does anything. Refused as
+    /// `keep_file`.
+    fn ask_folder(
+        &self,
+        _: FileId,
+        _generation: u32,
+        _asks: Option<String>,
+        _: FileOpener,
+    ) -> Result<FileInfo, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// Who opens which kind of file, in every project.
+    fn rules(&self) -> Result<Rules, DomainError> {
+        Ok(Rules::default())
+    }
+    /// The person's choice for a kind of file from now on; `None` takes it back.
+    fn choose(&self, _kind: &str, _: Option<FileChoice>) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// Refused as `keep_file`.
+    fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// The files have other names on the disk: each of these panes, if it is still at its generation, gets the new path
+    /// and nothing else, all in one step. One whose new path is open in another pane stays as it is. Answers those moved.
+    fn move_files(&self, _: &[(FileId, u32, String)]) -> Result<Vec<FileInfo>, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    fn file(&self, _: FileId) -> Option<FileInfo> {
+        None
+    }
+    fn every_file(&self) -> Vec<FileInfo> {
+        Vec::new()
+    }
+    fn files_of(&self, _: &ProjectId) -> Vec<FileInfo> {
+        Vec::new()
+    }
+}
+
+/// The temporary file of a save under way, as the store knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveTemp {
+    /// The project's folder, the folder in it, and the file's own name.
+    pub root: PathBuf,
+    pub folder: String,
+    pub name: String,
+    /// The digests it may be deleted with (an upload's: `crate::files::save::as_seen`); `None` while it is written, when it is
+    /// nobody's but the save's.
+    pub known: Option<Vec<String>>,
+}
+
+/// The temporary files of saves, recorded so that a crash leaves none (`crate::files::save`). What `add_temp` and
+/// `temp_ready` wrote is on the disk when they answer.
+pub trait SaveTemps: Send + Sync {
+    /// Before the file is made.
+    fn add_temp(&self, _: &SaveTemp) -> Result<i64, DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// The new text is whole on the disk, and is about to change places with the file.
+    fn temp_ready(&self, _id: i64, _known: &[String]) -> Result<(), DomainError> {
+        Err(DomainError::NotFound)
+    }
+    /// The file is gone.
+    fn temp_done(&self, _id: i64) {}
+    fn temps_left(&self) -> Vec<(i64, SaveTemp)> {
+        Vec::new()
+    }
 }
 
 /// Where a terminal sits in its room.

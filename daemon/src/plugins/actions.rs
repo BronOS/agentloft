@@ -16,9 +16,10 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
+use super::click::Click;
 use super::ports::{Actions, Effects, HostKey, Hosts, PluginRecords};
 use super::record::PluginRecord;
-use crate::ports::{Fanout, Model, PlacementRecord, Placements, TerminalRecord, broadcast};
+use crate::ports::{Clock, Fanout, Model, PlacementRecord, Placements, TerminalRecord, broadcast};
 use crate::router::ConnectionId;
 
 /// A label a backend sets, at most this many characters (cleaned of controls).
@@ -188,6 +189,7 @@ pub struct Live {
     hosts: Arc<dyn Hosts>,
     fanout: Arc<dyn Fanout>,
     effects: Arc<dyn Effects>,
+    clock: Arc<dyn Clock>,
     inner: Mutex<Inner>,
     /// One refresh at a time: its events go out in the order the states were read.
     emit: Mutex<()>,
@@ -227,6 +229,7 @@ impl Live {
         hosts: Arc<dyn Hosts>,
         fanout: Arc<dyn Fanout>,
         effects: Arc<dyn Effects>,
+        clock: Arc<dyn Clock>,
     ) -> Live {
         Live {
             records,
@@ -235,6 +238,7 @@ impl Live {
             hosts,
             fanout,
             effects,
+            clock,
             inner: Mutex::default(),
             emit: Mutex::new(()),
             ticks: watch::channel(0).0,
@@ -472,7 +476,8 @@ impl Actions for Live {
         // A press is the person's click: a link or a focusing open the backend asks for next may act at once.
         self.effects.gesture(connection, &p.plugin);
         let what = CallPayload::Action { action: p.action, target: p.target };
-        let call = self.hosts.call(key, what, Some(from), deadline);
+        let act = Arc::new(Click::new(self.clock.now()));
+        let call = self.hosts.call_with(key, what, Some(from), Some(act), deadline);
         async move { call.await.map(|_| ()) }.boxed()
     }
 
@@ -550,6 +555,7 @@ pub fn build(
         hosts,
         deps.fanout.clone(),
         effects,
+        deps.clock.clone(),
     ));
     live.follow(registry.changes());
     live.follow_hosts(changes);

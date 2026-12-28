@@ -4,20 +4,23 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, Side, TerminalAttach, TerminalClose, TerminalDetach,
-    TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId, TerminalInput,
-    TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalRename, TerminalRestart,
-    TerminalViewport, WireError, Zone,
+    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, PATHS_MAX, Side, TerminalAttach, TerminalClose,
+    TerminalDetach, TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId,
+    TerminalInput, TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalPaths,
+    TerminalPathsResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
 };
 
 use crate::access::Identity;
+use crate::files::allowed::{Rule, among};
+use crate::folders::Readers;
+use crate::handlers::browser::{home, too_wide};
 use crate::handlers::overlay::{launch_ok, opener};
 use crate::ports::At;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
 
-use crate::router::{Call, HandlerError, Limit, Router, Soon};
+use crate::router::{Call, ConnectionId, HandlerError, Limit, Router, Soon};
 use crate::state::{Open, State};
 use crate::terminal::{MAX_COLS, MAX_ROWS};
 use crate::viewers::Live;
@@ -49,7 +52,7 @@ fn limited(retry_ms: u32) -> HandlerError {
 
 /// The terminal the router resolved: a running (or exited) one; a tab with no process is "not running", and one
 /// removed in between is closed.
-fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
+pub(super) fn live(state: &State, id: TerminalId) -> Result<std::sync::Arc<Live>, HandlerError> {
     state
         .terminal(id)
         .ok_or_else(|| HandlerError::failed(if state.is_dormant(id) { "not running" } else { "terminal closed" }))
@@ -68,6 +71,65 @@ async fn open_agent(state: Arc<State>, call: &Call, open: Open) -> Result<(Termi
     Ok(crate::agents::start::open(state, &call.identity, call.cause.as_ref(), open).await?)
 }
 
+/// The most lookups at once, of all connections: past it they are refused, so ones stuck on a network volume that
+/// sleeps cannot use up the threads the daemon's other blocking work shares.
+const LOOKING_MOST: usize = 8;
+static LOOKING: Readers = Readers::new(LOOKING_MOST);
+
+/// A connection's place to look for files, held till the looking really ends: that may be long after its caller was
+/// told `timeout`. Refused at once meanwhile, so no call of the window waits behind a volume that does not answer.
+fn place_to_look(state: &State, connection: ConnectionId) -> Result<impl Send + use<>, HandlerError> {
+    let own = state.paths_slot(connection).try_acquire_owned().ok();
+    own.and_then(|own| Some((own, LOOKING.enter()?))).ok_or_else(|| {
+        let mut e = WireError::new(ErrorCode::Limited, "the paths asked about before are still looked for");
+        e.retry_ms = Some(LOOK_AGAIN_MS);
+        HandlerError::from(e)
+    })
+}
+
+/// When to ask again while a lookup is going on.
+const LOOK_AGAIN_MS: u32 = 200;
+
+/// Runs `look` off the runtime. It keeps its `place` till it ends, whether or not anybody still waits for it.
+async fn looking<R: Send + 'static>(
+    place: impl Send + 'static,
+    look: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, HandlerError> {
+    let held = move || {
+        let _place = place;
+        look()
+    };
+    tokio::task::spawn_blocking(held).await.map_err(|_| HandlerError::failed("nothing could be read"))
+}
+
+/// Which of `words` are files: looked for in the folder of the program in front, then in the project.
+async fn paths(
+    state: Arc<State>,
+    call: &Call,
+    terminal: TerminalId,
+    words: Vec<String>,
+) -> Result<TerminalPathsResult, HandlerError> {
+    if words.len() > PATHS_MAX {
+        return Err(HandlerError::bad_params(format!("at most {PATHS_MAX} paths at once")));
+    }
+    let place = place_to_look(&state, call.connection)?;
+    state.take_paths(call.connection, words.len()).map_err(|retry_ms| {
+        let mut e = WireError::new(ErrorCode::Limited, format!("too many paths, retry in {retry_ms} ms"));
+        e.retry_ms = Some(retry_ms);
+        HandlerError::from(e)
+    })?;
+    let closed = || HandlerError::failed("terminal closed");
+    let project = state.tab(terminal).and_then(|t| state.model.project(&t.project)).ok_or_else(closed)?;
+    let look = move || {
+        let from = state.terminal(terminal).and_then(|live| live.terminal.front_folder());
+        let allowed = state.folders.folders_of(&project.id);
+        let never = |folder: &std::path::Path| too_wide(&state, folder, "file");
+        let rule = Rule { allowed: &allowed, never: &never };
+        among(&words, from.as_deref(), home().as_deref(), &project.folder, &rule)
+    };
+    Ok(TerminalPathsResult { files: looking(place, look).await? })
+}
+
 pub fn register(r: &mut Router<State>) {
     // An agent's open waits for its adapter (a cold start included); any other answers at once.
     r.add_either::<TerminalOpen>(OPEN_WAIT, |state: &State, caller, p| {
@@ -84,6 +146,7 @@ pub fn register(r: &mut Router<State>) {
                 size: Some(size),
                 colours: state.appearance(caller.connection).unwrap_or_default(),
                 cwd: None,
+                file: None,
                 name: None,
             };
             Ok(open)
@@ -143,6 +206,7 @@ pub fn register(r: &mut Router<State>) {
                 size: Some(size),
                 colours: state.appearance(caller.connection).unwrap_or_default(),
                 cwd: None,
+                file: None,
                 name: None,
             };
             Ok((open, overlay))
@@ -179,6 +243,11 @@ pub fn register(r: &mut Router<State>) {
         // A tab whose program ended runs nothing.
         let front = state.terminal(p.terminal).and_then(|live| live.terminal.foreground());
         Ok(TerminalForegroundResult { running: front.is_some(), program: front.and_then(|f| f.program) })
+    });
+    // The grant left only the person here: what a terminal's text names is nobody else's to learn.
+    r.add_later::<TerminalPaths>(Limit::DEFAULT, |state, call, p| {
+        let state = state.clone();
+        async move { paths(state, &call, p.terminal, p.paths).await }.boxed()
     });
     // An agent's tab starts again through its adapter (its session resumed, or a new one when `fresh`).
     r.add_either::<TerminalRestart>(OPEN_WAIT, |state: &State, caller, p| {
@@ -241,7 +310,9 @@ pub fn register(r: &mut Router<State>) {
 
 #[cfg(test)]
 mod tests {
+    use super::{LOOK_AGAIN_MS, looking, place_to_look};
     use crate::ports::CreateTab as _;
+    use crate::router::ConnectionId;
     use std::sync::Arc;
 
     use agentloft_protocol::{ErrorCode, WireError};
@@ -365,6 +436,36 @@ mod tests {
         assert!((1..=200).contains(&retry), "retry in {retry} ms");
         let other = Conn::new(&state, owner(), 2);
         assert!(other.call(&r, &state, "terminal.attach", attach(80, 24)).is_ok(), "each connection has its own");
+    }
+
+    /// A volume that does not answer holds one lookup of a window, however often it asks: every other is refused at once,
+    /// also after the first one's caller gave up, until the volume has answered.
+    #[tokio::test]
+    async fn a_lookup_that_hangs_is_the_window_s_only_one() {
+        let (state, _, _) = setup(echo());
+        let [window, other] = [ConnectionId(1), ConnectionId(2)];
+        let (answers, volume) = std::sync::mpsc::channel::<()>();
+        let place = place_to_look(&state, window).unwrap();
+        let call = tokio::spawn(looking(place, move || {
+            let _ = volume.recv();
+        }));
+        tokio::task::yield_now().await;
+        for given_up in [false, true] {
+            if given_up {
+                call.abort();
+            }
+            let refused = place_to_look(&state, window).err().expect("one is still looked for").0;
+            assert_eq!((refused.code, refused.retry_ms), (ErrorCode::Limited, Some(LOOK_AGAIN_MS)), "{given_up}");
+            assert!(place_to_look(&state, other).is_ok(), "another window has its own");
+        }
+        assert!(call.await.unwrap_err().is_cancelled());
+        assert!(place_to_look(&state, window).is_err());
+        answers.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while place_to_look(&state, window).is_err() {
+            assert!(std::time::Instant::now() < deadline, "its end gives the place back");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
     }
 
     #[tokio::test(start_paused = true)]

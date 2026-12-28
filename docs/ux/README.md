@@ -58,7 +58,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   meta, then the plugin's buttons in their own group, core's ✕ last. Loading, restarting, stopped and "left its page"
   are core's, in the frame; the page stays in place while the backend is down. Approval words are generated from the
   manifest, never written per plugin.
-- **Terminal buttons** from plugins show on hover in the plugin's corner, with no cap, and ⌘. lists them from the
-  keyboard. The latest reply comes from the adapter (D-4).
+- **Terminal buttons** from plugins show on hover in its top-right corner (2026-12-26: at the bottom they covered an
+  agent's messages), icons alone, with no cap, and ⌘. lists them from the keyboard. The latest reply comes from the adapter (D-4).
 - **Contrast:** text at least 4.5:1 on every surface and marks at least 3:1, in both themes and both schemes. A new
   theme is checked the same way.

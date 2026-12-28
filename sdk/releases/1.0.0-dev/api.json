@@ -1688,6 +1688,12 @@
       "extends": [],
       "input": false,
       "members": {
+        "ignored": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
         "kind": {
           "kind": "property",
           "optional": false,
@@ -2023,6 +2029,78 @@
             }
           ]
         },
+        "makeFolder": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: FileOptions",
+                  "type": "FileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "open": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: OpenFileOptions",
+                  "type": "OpenFileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "openWith": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "read": {
           "kind": "method",
           "optional": false,
@@ -2125,6 +2203,72 @@
             }
           ]
         },
+        "reveal": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "search": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "words: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: SearchOptions",
+                  "type": "SearchOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<FilesFound>"
+            }
+          ]
+        },
+        "showTypes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: ClientOptions",
+                  "type": "ClientOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "stat": {
           "kind": "method",
           "optional": false,
@@ -2146,6 +2290,30 @@
                 }
               ],
               "returns": "Promise<FileStat | null>"
+            }
+          ]
+        },
+        "trash": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: TrashOptions",
+                  "type": "TrashOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<boolean>"
             }
           ]
         },
@@ -2208,6 +2376,52 @@
               "returns": "Promise<FileWritten>"
             }
           ]
+        }
+      }
+    },
+    "FilesFound": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "files": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly FoundFile[]"
+        },
+        "more": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "FoundFile": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "ignored": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "kind": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "FileKind"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
         }
       }
     },
@@ -2556,6 +2770,12 @@
           "optional": true,
           "readonly": true,
           "type": "string"
+        },
+        "ignored": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
         },
         "limit": {
           "kind": "property",
@@ -2953,6 +3173,44 @@
           "type": "readonly string[]"
         }
       }
+    },
+    "OpenFileOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ShowFileOptions"
+      ],
+      "input": true,
+      "members": {
+        "keep": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "line": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "place": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "OpenPlace"
+        }
+      }
+    },
+    "OpenPlace": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "\"tab\" | \"overlay\"",
+      "union": [
+        "\"tab\"",
+        "\"overlay\""
+      ],
+      "open": true
     },
     "OverlayTarget": {
       "kind": "interface",
@@ -4142,6 +4400,28 @@
         }
       }
     },
+    "SearchOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FileOptions"
+      ],
+      "input": true,
+      "members": {
+        "ignored": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "limit": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
     "Secrets": {
       "kind": "interface",
       "typeParams": "",
@@ -4753,6 +5033,16 @@
       "typeParams": "",
       "type": "Readonly<Record<string, Json>>",
       "open": false
+    },
+    "ShowFileOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions",
+        "ClientOptions"
+      ],
+      "input": true,
+      "members": {}
     },
     "SpawnOptions": {
       "kind": "interface",
@@ -5530,8 +5820,8 @@
                   "rest": false
                 },
                 {
-                  "text": "options?: ClientOptions",
-                  "type": "ClientOptions",
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
                   "optional": true,
                   "rest": false
                 }
@@ -5541,6 +5831,16 @@
           ]
         }
       }
+    },
+    "TrashOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FileOptions",
+        "ClientOptions"
+      ],
+      "input": true,
+      "members": {}
     },
     "TypedOverlay": {
       "kind": "interface",
@@ -5811,13 +6111,14 @@
     "ViewHost": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\" | \"file\"",
       "union": [
         "\"zone\"",
         "\"slot\"",
         "\"tab\"",
         "\"overlay\"",
-        "\"settings\""
+        "\"settings\"",
+        "\"file\""
       ],
       "open": true
     },
@@ -6408,6 +6709,73 @@
         }
       }
     },
+    "DropTarget": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "dropped": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "paths: string[]",
+                  "type": "string[]",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "folder: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "left": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "over": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "x: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "y: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "string | null"
+            }
+          ]
+        }
+      }
+    },
     "ErrorCode": {
       "kind": "type",
       "typeParams": "",
@@ -6454,6 +6822,140 @@
           "optional": false,
           "readonly": true,
           "type": "number"
+        }
+      }
+    },
+    "OpenFile": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bytes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Uint8Array>"
+            }
+          ]
+        },
+        "edited": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "text: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "line": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number | undefined"
+        },
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "onBytesChange": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: () => void",
+                  "type": "() => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onChange": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (text: string) => void",
+                  "type": "(text: string) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onLine": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (line: number) => void",
+                  "type": "(line: number) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "readOnly": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "text": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string>"
+            }
+          ]
         }
       }
     },
@@ -6747,6 +7249,66 @@
         }
       }
     },
+    "UploadItem": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "File"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "UploadOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "folder": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "onProgress": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "(progress: { readonly sent: number; readonly total: number }) => void"
+        },
+        "signal": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "AbortSignal"
+        }
+      }
+    },
+    "UploadResult": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "paths": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "readonly (string | null)[]"
+        }
+      }
+    },
     "View": {
       "kind": "interface",
       "typeParams": "",
@@ -6783,6 +7345,12 @@
           "readonly": true,
           "type": "PageBlobs"
         },
+        "canUpload": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        },
         "copy": {
           "kind": "method",
           "optional": false,
@@ -6800,6 +7368,12 @@
               "returns": "Promise<void>"
             }
           ]
+        },
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OpenFile | undefined"
         },
         "from": {
           "kind": "property",
@@ -7017,6 +7591,12 @@
             }
           ]
         },
+        "reveal": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string | undefined"
+        },
         "sendToAgent": {
           "kind": "method",
           "optional": false,
@@ -7059,24 +7639,67 @@
           "readonly": true,
           "type": "ViewSize"
         },
+        "takeDrops": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "target: DropTarget",
+                  "type": "DropTarget",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
         "theme": {
           "kind": "property",
           "optional": false,
           "readonly": true,
           "type": "ViewTheme"
+        },
+        "upload": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "files: Iterable<File | UploadItem>",
+                  "type": "Iterable<File | UploadItem>",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options: UploadOptions",
+                  "type": "UploadOptions",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<UploadResult>"
+            }
+          ]
         }
       }
     },
     "ViewHost": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\"",
+      "type": "\"zone\" | \"slot\" | \"tab\" | \"overlay\" | \"settings\" | \"file\"",
       "union": [
         "\"zone\"",
         "\"slot\"",
         "\"tab\"",
         "\"overlay\"",
-        "\"settings\""
+        "\"settings\"",
+        "\"file\""
       ],
       "open": true
     },
@@ -7135,6 +7758,122 @@
     "view": {
       "kind": "const",
       "type": "View"
+    }
+  },
+  "editor": {
+    "Editor": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "destroy": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "find": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "focus": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [],
+              "returns": "void"
+            }
+          ]
+        },
+        "goToLine": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "line: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "ready": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Promise<void>"
+        },
+        "view": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "EditorView"
+        }
+      }
+    },
+    "EditorOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "extensions": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Extension"
+        },
+        "file": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "OpenFile"
+        }
+      }
+    },
+    "createEditor": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "element: HTMLElement",
+              "type": "HTMLElement",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "text": "options: EditorOptions",
+              "type": "EditorOptions",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Editor"
+        }
+      ]
     }
   }
 }

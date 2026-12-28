@@ -5,9 +5,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{CallFrom, FileRoot, InstanceId, OverlayData, PlacementId, PluginId, SubId, SubResult, ViewHost};
+use super::{
+    CallFrom, FileId, FileKind, FileRoot, InstanceId, OverlayData, PlacementId, PluginId, SubId, SubResult, ViewHost,
+};
 use crate::capability::Target;
-use crate::methods::{CoreIcon, Empty, Launch, ProjectId, Shortcut, TerminalId};
+use crate::methods::{CoreIcon, Empty, FilePlace, Launch, ProjectId, Shortcut, TerminalId};
 
 /// Whether the plugin's backend answers its views now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -106,6 +108,19 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send_to: Option<SendTo>,
+    /// The pane it shows the file of, when its place is `file`: the owner's only, as such a view is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<ViewFile>,
+}
+
+/// Which file a view shows. It is bound to the pane's generation: once the pane shows another file, the view is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewFile {
+    pub file: FileId,
+    pub generation: u32,
+    /// Its opener may change the file.
+    pub write: bool,
 }
 
 // ---- owner side: the view channel ------------------------------------------------------------------------------
@@ -196,6 +211,11 @@ pub struct ViewPostParams {
     pub data: serde_json::Value,
     /// The client's own reading of a recent user activation in the frame.
     pub gesture: bool,
+    /// The person's act in the page this message comes from, as this window counts them: the same number is the same
+    /// act. It is good for one file opened, or one question about the Trash. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub act: Option<u32>,
     /// A request: the backend's answer comes back as `view.message` with `re`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -360,14 +380,112 @@ event!(
     |d| Target::View(d.placement)
 );
 
+/// What goes to the Trash if the person says yes: this very file or folder, whatever has its name by then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TrashAskData {
+    pub ask: u32,
+    pub plugin: PluginId,
+    /// In the folder it was granted, as the disk spells it.
+    pub path: String,
+    /// That folder: this project's...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    /// ...or one of the plugin's settings, by its whole path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
+    /// `link`: the link goes, not what it leads to.
+    pub kind: FileKind,
+    /// How many files a folder has in it.
+    pub files: u32,
+    /// They were not all counted: there are more.
+    pub more: bool,
+}
+
+event!(
+    TrashAsk,
+    "trash.ask",
+    "A plugin wants a file or a folder in the Trash: ask the person in this client.",
+    Connected,
+    TrashAskData,
+    |_d| Target::None
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TrashAskEndedData {
+    pub ask: u32,
+}
+
+event!(
+    TrashAskEnded,
+    "trash.askEnded",
+    "A question this client was asked about the Trash has ended without its answer: its dialog goes away.",
+    Connected,
+    TrashAskEndedData,
+    |_d| Target::None
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TrashAnswerParams {
+    pub ask: u32,
+    pub trash: bool,
+}
+
+method!(
+    TrashAnswer,
+    "trash.answer",
+    "The person's answer to `trash.ask`, from the client that was asked.",
+    FileUse,
+    TrashAnswerParams => Empty,
+    |_p| Target::None
+);
+
 /// What core does in a client for a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Effect {
-    Open { url: String },
-    Copy { text: String },
-    Focus { placement: PlacementId },
-    Reveal { target: RevealTarget },
+    Open {
+        url: String,
+    },
+    Copy {
+        text: String,
+    },
+    Focus {
+        placement: PlacementId,
+    },
+    Reveal {
+        target: RevealTarget,
+    },
+    /// `files.open` with these and `by`, the plugin.
+    OpenFile {
+        project: ProjectId,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        line: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        place: Option<FilePlace>,
+        keep: bool,
+    },
+    /// The "Open with…" dialog for the file.
+    OpenFileWith {
+        project: ProjectId,
+        path: String,
+    },
+    /// Finder or the file manager, at the file. Sent only to the desktop app's windows on the daemon's computer.
+    RevealFile {
+        project: ProjectId,
+        path: String,
+    },
+    /// A download of the file, or of the folder as a .zip; in the desktop app on the daemon's computer, where it is.
+    DownloadFile {
+        project: ProjectId,
+        path: String,
+    },
+    /// Settings › Files: what opens which file.
+    ShowFileTypes {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -16,6 +16,7 @@ import { copyText } from '../ui/kit.tsx'
 import { where } from '../keys.ts'
 import type { TerminalTheme } from '../look.ts'
 import { fontFamily, fontReady } from './fonts.ts'
+import type { Paths } from './links.ts'
 import { pool } from './pool.ts'
 
 export interface XtermLook {
@@ -39,6 +40,8 @@ export interface Xterm {
   onInput(send: (data: string) => void): void
   /** Every key event that reaches the terminal, before it acts on it. */
   onKey(cb: (e: KeyboardEvent) => void): void
+  /** Text as if the person pasted it: marked as a paste where the program asks for that. */
+  paste(text: string): void
   focus(): void
   blur(): void
   /** The pane is on screen: it keeps (or takes back) a WebGL context ahead of panes seen longer ago. */
@@ -49,6 +52,8 @@ export interface Xterm {
 export interface XtermOptions {
   /** A text size key: the window's zoom takes it. */
   zoom(command: Extract<TerminalCommand, 'bigger' | 'smaller' | 'normal'>): void
+  /** The files its text names are links; without it none is. */
+  paths?: Paths
 }
 
 export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLook, opts: XtermOptions): Xterm {
@@ -129,6 +134,14 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   })
   const subs: { dispose(): void }[] = [muted]
   let disposed = false
+  const { paths } = opts
+  if (paths) {
+    // Not in the main chunk: a terminal shows and types without it.
+    import('./links.ts').then(
+      ({ linkPaths }) => void (disposed || subs.push(linkPaths(term, host, paths, where().mac))),
+      () => console.warn('agentloft: the paths in terminals are no links, their part did not load'),
+    )
+  }
   /** The person's cursor-blink setting, which each snapshot starts from. */
   let blink = look.cursorBlink
   return {
@@ -153,6 +166,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
     },
     onInput: (send) => void subs.push(forwardInput(term, send)),
     onKey: (cb) => void keyListeners.push(cb),
+    paste: (text) => term.paste(text),
     focus: () => {
       term.focus()
       lease.seen()

@@ -1,7 +1,7 @@
 // What every screen reads: the session (to call the daemon), the model, and the look. The main window adds its own:
 // its project, layout and view, the calls it makes, and the dialogs it asks for.
 
-import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, ProjectInfo, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, FileInfo, ProjectInfo, TabInfo, TrashAskData, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { createContext, useContext } from 'react'
 import type { Look } from './look.ts'
@@ -36,6 +36,15 @@ const MAX_WHY = 300
 /** The most marks drawn on one letter: past it they only pile up over other lines. */
 const MAX_MARKS = 4
 const PICTOGRAPH = /\p{Extended_Pictographic}/u
+
+/** The name of something on the disk as the disk has it, white space and length included, without what would write over the
+ * words around it or hide in it. For `white-space: pre-wrap`. */
+export function plainName(name: string): string {
+  return name
+    .split(/(\s)/u)
+    .map((part) => (/^\s$/u.test(part) ? ' ' : plain(part, part.length)))
+    .join('')
+}
 
 /** `text` as plain words on one line, as the daemon cleans a label: control and invisible format characters (terminal
  * escapes, bidirectional controls, zero-width and tag characters) go, white space runs become one space, marks past
@@ -79,10 +88,15 @@ export type Ask =
   | { kind: 'closeRoom'; room: number }
   /** "End this room…": its pane stays. */
   | { kind: 'endRoom'; room: number }
+  /** "Open with…": an open file, by its pane and the generation asked about, or the one a command's terminal has, or
+   * one of a project by its path. */
+  | { kind: 'openWith'; file: { id: number; generation: number } | { terminal: number } | { project: string; path: string } }
   | { kind: 'palette'; rows: readonly PaletteRow[] }
   | { kind: 'pluginButtons'; terminal: number }
   /** A view's page says it has changes not saved, and someone closes it: the daemon asks this window. */
   | { kind: 'closeView'; placement: number; ask: number }
+  /** A plugin wants something in the Trash. `answer` counts once, and "no" when another dialog takes the place. */
+  | { kind: 'trash'; ask: TrashAskData; answer: (yes: boolean) => void }
 
 /** One main window: what its parts read, and what they do through it. */
 export interface Win {
@@ -96,6 +110,10 @@ export interface Win {
   pages: ReadonlyMap<number, PageInfo>
   /** The project's rooms, by id (none for a guest). */
   rooms: ReadonlyMap<number, RoomInfo>
+  /** The project's open files, by id; a guest’s say only that one is open. */
+  files: ReadonlyMap<number, FileInfo>
+  /** Tabs an agent opened or went to that were not on show here since, by key (shown.ts). */
+  news: ReadonlySet<string>
   /** This window's own selection in the layout; nothing in it is sent. */
   view: ClientView
   guest: boolean
@@ -123,7 +141,7 @@ export function useWin(): Win {
 export interface Here {
   tab: TabInfo | null
   fresh: number | null
-  /** A terminal's tab, a plugin view's (`{ view }`) or a page's (`{ page }`). */
+  /** A terminal's tab, a plugin view's (`{ view }`), a page's (`{ page }`), a room's or a file's. */
   pick(project: string, leaf: Leaf): void
 }
 

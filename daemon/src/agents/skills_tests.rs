@@ -76,7 +76,7 @@ fn skills_text_only() {
     }
     let built = w.build(false).expect("one skill is good");
     assert!(built.ends_with("agentloft"), "{built:?}");
-    assert_eq!(w.names(&built), ["agentloft.browser", "agentloft.rooms", "p.tools.good"]);
+    assert_eq!(w.names(&built), ["agentloft.browser", "agentloft.files", "agentloft.rooms", "p.tools.good"]);
     let skill = built.join("skills/p.tools.good");
     assert_eq!(fs::read(skill.join("ref/notes.md")).unwrap(), "é ok".as_bytes());
     let mode = fs::metadata(skill.join("SKILL.md")).unwrap().permissions().mode() & 0o777;
@@ -98,7 +98,7 @@ fn skills_refuse_links() {
     let built = w.build(false).unwrap();
     assert_eq!(
         w.names(&built),
-        ["agentloft.browser", "agentloft.rooms", "p.tools.fine"],
+        ["agentloft.browser", "agentloft.files", "agentloft.rooms", "p.tools.fine"],
         "a link skips its whole skill, and a linked skill folder too"
     );
 }
@@ -112,7 +112,7 @@ fn isolated_gets_no_skills() {
     assert!(!w.data().join("agents").exists(), "nothing is built for an isolated agent");
     // A project with no plugin's skill on: core's own.
     let empty = World::new();
-    assert_eq!(empty.names(&empty.build(false).unwrap()), ["agentloft.browser", "agentloft.rooms"]);
+    assert_eq!(empty.names(&empty.build(false).unwrap()), ["agentloft.browser", "agentloft.files", "agentloft.rooms"]);
 }
 
 /// The Browser's skill names only commands `aloft browser` has.
@@ -127,10 +127,18 @@ fn the_browser_skill_is_about_real_commands() {
     assert!(text.contains(&max), "{max}");
 }
 
+/// The files' skill names only the command `aloft file` has.
+#[test]
+fn the_files_skill_is_about_a_real_command() {
+    let text = String::from_utf8(core()[1].files[0].1.clone()).unwrap();
+    assert!(text.starts_with("---\nname: agentloft-files\ndescription: "), "{text}");
+    assert!(text.contains("`aloft file open <path>`") && text.contains("`aloft file open <path>:<line>`"));
+}
+
 /// The rooms' skill names only commands `aloft room` has, and quotes the line core types.
 #[test]
 fn the_rooms_skill_is_about_real_commands() {
-    let text = String::from_utf8(core()[1].files[0].1.clone()).unwrap();
+    let text = String::from_utf8(core()[2].files[0].1.clone()).unwrap();
     assert!(text.starts_with("---\nname: agentloft-rooms\ndescription: "), "{text}");
     for verb in ["join", "read", "send", "doc ls", "doc get", "doc put", "doc append", "leave"] {
         assert!(text.contains(&format!("`aloft room {verb}")), "{verb}");

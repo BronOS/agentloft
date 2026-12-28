@@ -6,6 +6,8 @@ A plugin has a backend (a module Deno runs, one process for each app or project 
 - `agentloft:plugin`: the backend's module. `definePlugin`, `AgentloftError` and the types of `ctx`.
 - `/sdk/1/view.js`: the page module. `view` and `AgentloftError`.
 
+Beside them, for a page that shows text, is `/sdk/1/editor.js`: `createEditor` and CodeMirror 6 (see The editor).
+
 API 1.x only grows: within a major nothing is removed, renamed, narrowed or made required (a test enforces it, against
 the `api.json` each release keeps). Your plugin's manifest names the lowest SDK it needs.
 
@@ -13,7 +15,7 @@ the `api.json` each release keeps). Your plugin's manifest names the lowest SDK 
 
 The host provides `agentloft:plugin` and the daemon serves `/sdk/1/view.js`; nothing is installed from a registry. To
 type-check, point both specifiers at the files of a release (`sdk/releases/<version>/plugin.d.ts` and `view.d.ts`,
-also served next to `view.js`):
+also served next to `view.js`; for the editor `editor.d.ts`, with the folder `editor/types/` beside it):
 
 ```jsonc
 // tsconfig.json
@@ -26,7 +28,8 @@ also served next to `view.js`):
     "lib": ["es2024", "esnext.disposable", "dom"],
     "paths": {
       "agentloft:plugin": ["./types/plugin.d.ts"],
-      "/sdk/1/view.js": ["./types/view.d.ts"]
+      "/sdk/1/view.js": ["./types/view.d.ts"],
+      "/sdk/1/editor.js": ["./types/editor.d.ts"]
     }
   }
 }
@@ -35,7 +38,7 @@ also served next to `view.js`):
 `esnext.disposable` (or `esnext`) is needed: every registration is `Disposable`, so `using` works. With Deno, put the
 same mapping under `imports` in `deno.json`.
 
-**Bundling:** keep both specifiers external (esbuild: `--external:agentloft:plugin --external:/sdk/1/view.js`). A
+**Bundling:** keep these specifiers external (esbuild: `--external:agentloft:plugin --external:/sdk/1/*`). A
 bundled copy of the backend module breaks `instanceof` and `AgentloftError.is` across the boundary, and a bundled copy
 of `view.js` misses the fixes a newer daemon serves.
 
@@ -109,6 +112,95 @@ switch (from.principal.kind) {
 **No rule rests on the SDK.** The SDK checks what it can early (a `$` key, a cap, a bad option) for a clear error,
 but the daemon checks every call again: a host that skips the SDK and writes its own frames gets the same refusals.
 
+### The project's files
+
+`ctx.files` reads, writes, lists and watches in the folders your manifest's `capabilities.files` names; nothing resolves
+outside them, links included. For a tree of the project's files there is more:
+
+```ts
+const rows = await ctx.files.list('src', { ignored: true }) // each entry says whether git ignores it
+const { files, more } = await ctx.files.search('retry web', { signal }) // 200 at most, the best first
+await ctx.files.makeFolder('src/new')
+// These need "files.open" in capabilities.protocol:
+await ctx.files.open('src/retry.ts', { line: 12 })
+await ctx.files.openWith('src/retry.ts')
+await ctx.files.reveal('src')
+await ctx.files.showTypes()
+// And this "transfers.offer":
+await ctx.transfers.offer('src')
+```
+
+- **`ignored`** follows the ignore files inside your folder. agentloft reads them itself and never runs `git`, so a file
+  that git tracks all the same counts as ignored too, and the person's global ignore file is not read.
+- **`search`** looks for files whose path has every word: 16 words and 1,024 bytes of text at most, and more is refused
+  with `tooBig`, so cut what is pasted into a filter. At most 2 run at once: give each a `signal`, and abort it when
+  the person types on. `more` says that there are others, or that the time (5 s) was up.
+- **`open` needs the person's click**, and one click opens one file, however many messages your page posts for it. A press
+  of a key counts the same way, and so does all typing until something came of it. Without a click the window asks them,
+  3 times in 10 s at most. The file opens with what the person chose for it. Two limits hold: your own view gets a file only when your
+  right to files covers the project (with `write` for an opener that writes), and a command of the person's or the
+  system's app starts only when you also have `terminals.open`. Where a limit stops one, the next opener takes the file.
+  You are told that the window was asked, not what came of it.
+- **`reveal`** works in the desktop app on the daemon's own computer. Your page's `view.reveal` is what to call it there
+  ("Reveal in Finder"), and `undefined` where it cannot be done: show no button then.
+- **`ctx.transfers.offer`** gives the person a file to download, or a folder as a `.zip`: 2 GB and 20,000 files at most,
+  without `.git` and links. The click counts as for `open`. In the desktop app on the daemon's own computer, where the file
+  already is, the window shows where it is instead: so offer a download where `view.reveal` is `undefined`, and `reveal`
+  where it is not. You are told that the window was asked; the window itself says how the download goes.
+- **`view.upload(files, { folder })`**, in your page, uploads files the person chose there into the project: 2,000 at most,
+  2 GB each. Your manifest needs `files` with `$project` and `write`. Offer it only where `view.canUpload` is true: in the
+  desktop app on the daemon's own computer the files are there already. agentloft asks about names that are taken, shows
+  how far it is with a way to cancel, and says how it ended; you get where each file is, `null` for one that is nowhere.
+
+  ```ts
+  input.addEventListener('change', async () => {
+    const { paths } = await view.upload(input.files, { folder: 'docs' }) // an <input type="file">
+  })
+  ```
+
+  One press is one upload, and a press that opens an `<input type="file">` counts until the files are picked; without
+  one agentloft asks the person first. A folder comes with `webkitdirectory` on the input, or as `{ file, path }` with
+  the path each file gets under `folder`. A `.git` folder never goes up.
+- **`view.takeDrops({ over, left, dropped })`** lets the person drop files and folders from outside onto your page, with
+  the same right and limits. The drop itself goes to agentloft; your page only says where: `over(x, y)` gives the folder
+  at that point (`''` for the project's own, `null` for none) and shows it, `left()` takes that away again, and
+  `dropped(paths, folder)` hears what came. In a browser and on another computer the files are uploaded; in the desktop
+  app on the daemon's own computer the daemon copies them from where they are. Your page never learns where that is.
+  Files dropped on a page that does not take them go nowhere: `view.js` keeps the browser from opening them in its place,
+  unless your own handlers for `dragover` and `drop` take them. An `<input type="file">` still does.
+
+  ```ts
+  view.takeDrops({
+    over(x, y) {
+      const row = document.elementFromPoint(x, y)?.closest('[data-folder]')
+      mark(row)
+      return row ? row.dataset.folder : null
+    },
+    left: () => mark(null),
+    dropped: (paths, folder) => show(folder),
+  })
+  ```
+
+  The bundled Files tree takes drops this way. That is built, but a real drag from Finder is not tried yet.
+- **`showTypes`** shows Settings › Files, after a click: what opens which file is the person's to choose, not yours.
+- **`trash` waits for the person.** It takes their click, then agentloft asks in its own dialog, which names what goes;
+  you get `false` when they say no. One click is one question, and none is left of it for `open`. The answer can take
+  minutes, and a page's `post` only 10 s, a `request` a minute at most: past that the handler is cancelled, and the question goes. So
+  start it in the handler, do not wait for it there, and go on in its `then`:
+  `void ctx.files.trash(path).then((gone) => instance.post({ gone }), (e) => instance.post({ why: e.message }))`.
+  It is refused with `noTrash` where the disk has no Trash. Nothing is ever deleted instead (`remove` deletes, without a
+  question and without a way back: do not use it for the person's files).
+- **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
+  not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
+
+### Buttons and menu entries for a view
+
+An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` with `"view": "<view id>"` is a button in
+the view's header, and `"place": "tabMenu"` with `"targets": ["view"]` is an entry in its tab's menu. `"place":
+"palette"` is the command palette. The backend hears the click with `ctx.actions.on(id, (target, from) => …)`, and
+`ctx.actions.update(id, { pressed })` shows a toggle's state. `bundled/agentloft.files` uses all of them.
+`ctx.actions.watch` is refused in a guest's call (`refused`, reason `guestCause`): no action shows to a guest.
+
 ## Pages
 
 ```ts
@@ -167,6 +259,189 @@ const state = await view.request({ q: 'state' })
   backend's line: the popover's ask fails). The agent's adapter may refuse more starts: the send is then refused
   (`prefix`), its text with it. `ctx.agents.send` never types a line (`badParams`): only a view's send, which the person
   sees before Send, does.
+
+### Showing files
+
+A view with the host `file` shows one of the project's files in a pane under core's bar. The manifest says which files
+it opens (`contributes.openers`, at most 16 openers of 128 kinds each):
+
+```jsonc
+"contributes": {
+  "views": [{ "id": "page", "page": "view/index.html", "title": "PDF", "hosts": ["file"] }],
+  "openers": [{ "id": "pdf", "title": "PDF viewer", "view": "page", "files": [".pdf"], "place": "tab" }]
+}
+```
+
+- **`files`** are endings (`.pdf`, `.d.ts`) and whole names (`Dockerfile`), in any case. The closest one wins
+  (`.d.ts` before `.ts`); for one kind, the latest install or choice of the person's wins (Settings › Files). The
+  approval says which kinds you take from whom, and they may say no. A kind an update adds opens only files
+  nobody else names (your new `.d.ts` takes nothing from who has `.ts`), until the person chooses it.
+  `"*"` is every text file: it is offered in "Open with…" and opens what nobody else does. `place` is
+  `tab` (the default) or `overlay`. `"write": true` is for an editor.
+- **No right to files is needed.** The approval says "Reads the files you open with it", or "Reads and changes the
+  files you open with it" with `write`. An update that adds an opener, or `write` to one, asks the person again.
+- **In the page**, `view.file` (after `await view.ready`) has `name`, `line`, `readOnly`, `onLine`, and `text()` and
+  `bytes()`, which read the file anew each time through the window. It never has the file's folder. A read rejects with
+  `failed` and a reason (`notText`, `notFound`, `tooBig`). A page that shows the file from its bytes (a picture, a PDF)
+  reads them again on `onBytesChange()`: they are others on disk now.
+- **Changing it** (an opener with `"write": true`, and `readOnly` is false): read `text()` first, then give
+  `view.file.edited(text)` the whole new text on each edit. That is all a page does. The window takes the text over
+  (100 ms after an edit, and at once when the keys leave the page or it goes), saves it after a second, on leaving and on
+  Ctrl+S or Cmd+S, which never reach your page, and keeps it whatever becomes of your page: a new page's `text()` answers
+  what the person typed. Core's bar says how the save goes, and core asks the person when the file changed on disk
+  meanwhile. `onChange(text)` gives the page another text to show (the file changed on disk while nothing was unsaved, or
+  the person took the one on disk): put it in place of yours, and keep the caret. Up to 5 MB can be saved.
+
+  ```js
+  const area = document.querySelector('textarea')
+  view.file.onChange((text) => (area.value = text))
+  area.value = await view.file.text()
+  area.readOnly = view.file.readOnly
+  area.addEventListener('input', () => view.file.edited(area.value))
+  ```
+- **`readOnly` never changes under your page.** When the file may be changed from now on, or no more, your page is closed and
+  a new one opens for it, unless what is typed there is not saved yet. So read it once, at the start.
+- **One page, one file.** When the pane goes on to the next file, your page is closed and a new one opens for it. Core
+  opens these views with the file: `ctx.views.open` refuses the host `file`.
+- While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.
+
+### A small viewer
+
+A whole plugin that shows a `.csv` file as a table. Four files:
+
+`plugin.json`
+
+```json
+{
+  "api": 2,
+  "id": "example.csv",
+  "name": "CSV table",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "main": "backend/main.ts",
+  "description": "Shows a .csv file as a table.",
+  "icon": "list",
+  "contributes": {
+    "views": [{ "id": "table", "page": "view/index.html", "title": "CSV table", "hosts": ["file"] }],
+    "openers": [{ "id": "csv", "title": "CSV table", "view": "table", "files": [".csv"] }]
+  }
+}
+```
+
+`backend/main.ts` (a plugin must have one, even with nothing to do)
+
+```ts
+import { definePlugin } from 'agentloft:plugin'
+
+export default definePlugin({ activate() {} })
+```
+
+`view/index.html`
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CSV table</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <style>
+      body { padding: 12px 16px; }
+      td { padding: 4px 24px 4px 0; white-space: nowrap; }
+      tr:first-child { font-weight: 600; }
+    </style>
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <p id="why" role="alert" hidden></p>
+    <table id="table"></table>
+  </body>
+</html>
+```
+
+`view/page.js`
+
+```js
+import { view, AgentloftError } from '/sdk/1/view.js'
+
+await view.ready
+const table = document.getElementById('table')
+const why = document.getElementById('why')
+
+// Commas only: quoted fields are left out to keep this short. `textContent` never reads the file as HTML.
+function show(text) {
+  why.hidden = true
+  table.replaceChildren()
+  for (const line of text.split(/\r?\n/).filter(Boolean)) {
+    const row = table.insertRow()
+    for (const cell of line.split(',')) row.insertCell().textContent = cell
+  }
+}
+
+// It changed on disk. Heard only after `text()`.
+view.file.onChange(show)
+try {
+  show(await view.file.text())
+} catch (e) {
+  const notText = AgentloftError.is(e) && e.reason === 'notText'
+  why.textContent = notText ? 'This is not a text file.' : 'It could not be read.'
+  why.hidden = false
+}
+```
+
+It asks for no right: its approval says "Reads the files you open with it". `aloft plugin link <folder>` installs it
+from a folder.
+
+### The editor
+
+`/sdk/1/editor.js` is agentloft's editor, on CodeMirror 6, for a view with the host `file`:
+
+```js
+import { view } from '/sdk/1/view.js'
+import { createEditor } from '/sdk/1/editor.js'
+
+await view.ready
+const editor = createEditor(document.querySelector('main'), { file: view.file, extensions: [] })
+```
+
+- **That is all of an editor**: it reads the file, hands over what the person types, shows a text that changed on disk
+  with the caret, the scroll and the undo where they were, goes to `view.file.line`, and cannot be typed in when
+  `readOnly` is set. Do not call `view.file.edited` beside it. Line ends stay as they were, also in a file that mixes
+  them; a moved line takes its own along.
+- **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
+  theme by themselves, with or without `al.css`.
+- **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several
+  carets, and the colours of JavaScript, TypeScript, JSON, HTML, CSS, Markdown, Python, Rust, Go, PHP, SQL, YAML, TOML,
+  shell and Dockerfile. A language is a file of its own, loaded when a file needs it.
+- **Keys**: the app's shortcuts go to the window before CodeMirror sees them. Tab indents; Escape and then Tab leaves the
+  text, as does Tab in a text that is only shown. Escape closes the find bar before an overlay. The text takes the keys
+  when your page has them and nothing else on it does.
+- **`editor`** has `ready` (the text is there, also after another try; it rejects when the file could not be read and the
+  person closes what says so, or the editor is destroyed first), `focus()`, `find()`, `goToLine(line)`, `destroy()` and `view`, CodeMirror's own `EditorView`.
+- **Escape in an extension**: a key binding for Escape counts as used when it returns `true`, so the overlay stays. A
+  panel of yours, or an extension that listens for the key itself, says so with `view.onEscape` of the page.
+- **Extensions**: `extensions` takes any CodeMirror 6 extension, before the editor's own, so its keys and marks win. Make
+  them only from the modules this file gives out: `state`, `view`, `language`, `commands`, `search`, `autocomplete`,
+  `lint`, `common` (`@lezer/common`) and `highlight` (`@lezer/highlight`). An extension made with another copy of
+  CodeMirror does nothing or throws. CodeMirror's `view` is not the page's:
+
+  ```js
+  import { createEditor, view as cm } from '/sdk/1/editor.js'
+
+  const todo = new cm.MatchDecorator({ regexp: /TODO/g, decoration: cm.Decoration.mark({ class: 'todo' }) })
+  const marks = cm.ViewPlugin.define(
+    (v) => ({ marks: todo.createDeco(v), update(u) { this.marks = todo.updateDeco(u, this.marks) } }),
+    { decorations: (p) => p.marks },
+  )
+  ```
+
+  To bundle somebody's package for CodeMirror, point its imports (`@codemirror/state`) at a small file of yours that
+  exports them from these modules.
+- **What stays stable**: `createEditor` and what it returns only grow, like the rest of the API. CodeMirror's modules
+  keep CodeMirror's own promise for version 6, on which major 1 of the SDK stays.
+- A page may send no form (its sandbox stops one before the page hears of it). The editor makes the buttons of
+  CodeMirror's own dialogs work; in a panel of yours, use `type="button"`.
 
 ## Agents
 
@@ -432,7 +707,8 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
 
 ## Versions
 
-Releases live in `sdk/releases/<version>/` (`view.js`, `frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`,
-`api.json`, `manifest.schema.json`, `since.json`, `index.json` with a sha256 a file). A released file never changes and
+Releases live in `sdk/releases/<version>/` (`view.js`, `editor.js` with its parts, types and licences in `editor/`,
+`frame-links.js`, `al.css`, `plugin.d.ts`, `view.d.ts`, `editor.d.ts`, `api.json`, `manifest.schema.json`, `since.json`,
+`index.json` with a sha256 a file and the editor's sizes). A released file never changes and
 a released version never disappears; `/sdk/1/` serves the newest release of major 1. Until 1.0.0 is cut, that is the dev
 release `1.0.0-dev`, which may still change.

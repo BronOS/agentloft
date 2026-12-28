@@ -304,6 +304,42 @@ describe('a plugin’s page', () => {
     await settle()
   })
 
+  it('one that comes with agentloft can be turned off everywhere, new projects included, and on again', async () => {
+    const f = fakeApi()
+    const { rerender } = render(<PluginPage p={plugin({ newProjects: true })} env={envOf(f.api)} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off everywhere' }))
+    rerender(<PluginPage p={plugin({ newProjects: false, on: [] })} env={envOf(f.api)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on everywhere' }))
+    await settle()
+    expect(f.calls.filter((c) => c[0] === 'enable')).toEqual([
+      ['enable', 'reviewer', null, false],
+      ['enable', 'reviewer', null, true],
+    ])
+    rerender(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    expect(screen.queryByRole('button', { name: /everywhere/ })).toBeNull()
+  })
+
+  it('says where one that comes with agentloft is on as it is, project by project', async () => {
+    const f = fakeApi()
+    const { rerender } = render(<PluginPage p={plugin({ newProjects: true, on: projects.map((x) => x.id) })} env={envOf(f.api)} />)
+    await settle()
+    const said = (over: Parameters<typeof plugin>[0]) => {
+      rerender(<PluginPage p={plugin(over)} env={envOf(f.api)} />)
+      const row = screen.getByText('Every project').closest('.al-set-row')!
+      return [row.querySelector('small')!.textContent, ...[...row.querySelectorAll('button')].map((b) => b.textContent)]
+    }
+    const all = projects.map((x) => x.id)
+    expect(said({ newProjects: true, on: all })).toEqual(['It comes with agentloft and is on in every project, new ones too.', 'Turn off everywhere'])
+    expect(said({ newProjects: true, on: all.slice(1) })).toEqual([
+      `On in ${all.length - 1} of ${all.length} projects. A new project gets it too.`,
+      'Turn off everywhere',
+      'Turn on everywhere',
+    ])
+    expect(said({ newProjects: false, on: all.slice(0, 1) })).toEqual([`On in 1 of ${all.length} projects. A new project does not get it.`, 'Turn off everywhere', 'Turn on everywhere'])
+    expect(said({ newProjects: false, on: [] })).toEqual(['Turned off everywhere: a new project does not get it.', 'Turn on everywhere'])
+  })
+
   it('showing an aware plugin to guests asks the system too, in the desktop app', async () => {
     const f = fakeApi()
     const asked: unknown[] = []
@@ -340,6 +376,16 @@ describe('a plugin’s page', () => {
     expect(perms.querySelectorAll('li')).toHaveLength(4)
     expect(perms.textContent).toContain('Also, from its settings: gopls.')
     expect(screen.getByRole('region', { name: 'Log' }).textContent).toContain('ready in 21 ms')
+  })
+
+  it('says which file types an update added, and that they take nothing over', async () => {
+    render(<PluginPage p={plugin({ updateTypes: ['.d.ts', 'package.json'] })} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(document.getElementById('permissions')!.textContent).toContain('An update added file types: .d.ts, package.json. Such files open with Reviewer only if no other plugin and no choice of yours is for them.')
+    cleanup()
+    render(<PluginPage p={plugin()} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(screen.queryByText(/An update added/)).toBeNull()
   })
 
   it('Uninstall… asks, then goes back to the list', async () => {

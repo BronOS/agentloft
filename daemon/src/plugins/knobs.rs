@@ -47,6 +47,9 @@ pub struct Knobs {
     pub launch_ms: Option<u32>,
     /// How many texts one plugin may send a minute.
     pub sends_per_minute: Option<u32>,
+    /// The data folder with the home Trash of the desktop standard, on a Mac too (absolute); absent, a test daemon has no
+    /// Trash.
+    pub trash: Option<std::path::PathBuf>,
     /// The flag was given: a test daemon, which sees no bundled plugin it did not name.
     #[serde(skip)]
     pub given: bool,
@@ -71,6 +74,9 @@ impl Knobs {
         if knobs.deno_path.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("--plugin-test: denoPath must be absolute".into());
         }
+        if knobs.trash.as_ref().is_some_and(|p| !p.is_absolute()) {
+            return Err("--plugin-test: trash must be absolute".into());
+        }
         for key in knobs.net_names.iter().flat_map(|n| n.keys()) {
             match key.rsplit_once(':') {
                 Some((name, "80" | "443")) if !name.is_empty() && !name.contains(':') => {}
@@ -90,12 +96,13 @@ mod tests {
         let all = r#"{"idleMs":1,"backoffMs":[1,2,3],"stopGraceMs":1,"timerMinSeconds":1,"netAllow":["127.0.0.1:9"],
             "indexUrl":"http://127.0.0.1:9/i","denoPath":"/x/deno","heapMb":64,"silenceMs":1,"pingMs":1,"readyMs":1,
             "netNames":{"provider.test:443":"127.0.0.1:5000"},"noStatusMs":1,"hookMs":1,"bundledRoots":["/b"],
-            "loginPath":"/usr/bin","killWaitMs":1,"trustedMs":1,"launchMs":1,"sendsPerMinute":2}"#;
+            "loginPath":"/usr/bin","killWaitMs":1,"trustedMs":1,"launchMs":1,"sendsPerMinute":2,"trash":"/t"}"#;
         let k = Knobs::parse(all).unwrap();
         assert_eq!(k.backoff_ms, Some([1, 2, 3]));
         assert_eq!((k.sends_per_minute, k.bundled_roots.as_deref()), (Some(2), Some(&["/b".into()][..])));
         assert!(Knobs::parse(r#"{"idle":1}"#).is_err(), "an unknown knob");
         assert!(Knobs::parse(r#"{"denoPath":"deno"}"#).is_err(), "a relative Deno");
+        assert!(Knobs::parse(r#"{"trash":"t"}"#).is_err(), "a relative Trash");
         assert_eq!(k.names()[&("provider.test".into(), 443)], "127.0.0.1:5000".parse().unwrap());
         for key in ["provider.test:8443", "provider.test", ":443", "[::1]:443"] {
             let one = format!(r#"{{"netNames":{{"{key}":"127.0.0.1:5000"}}}}"#);

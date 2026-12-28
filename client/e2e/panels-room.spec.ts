@@ -67,7 +67,7 @@ test('the right panel makes room first, then the left; the strips stay, and each
   const beside = async () => (await names(page.locator('.panel'))).join()
   await expect.poll(beside).toBe('Left panel,Bottom panel,Right panel')
   for (const [width, height, want] of [
-    [1660, 720, 'Left panel,Bottom panel'],
+    [1400, 720, 'Left panel,Bottom panel'],
     [1090, 720, 'Left panel,Bottom panel'],
     [1050, 720, 'Bottom panel'],
     [1050, 500, ''],

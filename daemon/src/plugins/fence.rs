@@ -196,9 +196,12 @@ impl Refusal {
             Refusal::NotDir => (C::Failed, "not a folder"),
             Refusal::Exists => (C::Failed, "the name exists"),
             Refusal::Loop => (C::Failed, "too many links"),
-            Refusal::Stale => (C::Failed, "the file changed since that revision"),
+            Refusal::Stale => (C::Failed, "the file changed meanwhile"),
             Refusal::NotEmpty => (C::Failed, "the folder is not empty"),
             Refusal::Platform => (C::Unavailable, "this system lacks what the fence needs"),
+            Refusal::Stopped => (C::Timeout, "it took too long"),
+            Refusal::NoTrash => (C::Unavailable, "there is no Trash for this disk"),
+            Refusal::TabOpen => (C::Failed, "a tab is open for a file of the new name: close it first"),
             Refusal::Failed => (C::Failed, "the file operation failed"),
         };
         agentloft_protocol::WireError::new(code, message).because(self.reason())
@@ -231,7 +234,7 @@ pub enum Refusal {
     Exists,
     /// More than [`MAX_LINKS`] links, or a link that leads to itself.
     Loop,
-    /// The write's `ifRevision` is not the file's revision now.
+    /// The write's `ifRevision` is not the file's revision now, or another file took the name while it was opened.
     Stale,
     /// A folder to remove still holds something.
     NotEmpty,
@@ -239,6 +242,12 @@ pub enum Refusal {
     TooBig,
     /// This system cannot open beneath a folder without following links (an old kernel, a seccomp filter).
     Platform,
+    /// The work was given up, or took too long.
+    Stopped,
+    /// Nothing here takes a file that is thrown away.
+    NoTrash,
+    /// A tab has a file of that name open.
+    TabOpen,
     /// Anything else the system refused (permissions, a full disk).
     Failed,
 }
@@ -259,6 +268,9 @@ impl Refusal {
             Refusal::NotEmpty => "notEmpty",
             Refusal::TooBig => "tooBig",
             Refusal::Platform => "platform",
+            Refusal::Stopped => "stopped",
+            Refusal::NoTrash => "noTrash",
+            Refusal::TabOpen => "tabOpen",
             Refusal::Failed => "failed",
         }
     }
@@ -643,7 +655,8 @@ impl Root {
 
     /// Refuses what `opened` holds when the data folder is on its way up to the root, compared by identity on the tree
     /// as it is now (a renamed ancestor changes nothing). A file's own folder is opened again by its real names and
-    /// must still hold that very file, or the answer is refused (it moved meanwhile: fail closed).
+    /// must still hold that very file, or the answer is refused as [`Refusal::Stale`] (it was moved or replaced
+    /// meanwhile, which says nothing of where it is: fail closed).
     fn refuse_held(&self, opened: &Opened) -> Result<(), Refusal> {
         if self.never_held.is_empty() {
             return Ok(());
@@ -657,7 +670,7 @@ impl Root {
         let folder = self.open_beneath(&parent, HOLD)?;
         match id_at(folder.fd.as_fd(), leaf)? {
             Some((now, _)) if now == id => walk_up(folder.fd.as_fd(), &self.never_held.ids, Some(self.root_id)),
-            _ => Err(Refusal::Outside),
+            _ => Err(Refusal::Stale),
         }
     }
 
@@ -769,8 +782,20 @@ impl Root {
         self.dir.as_fd()
     }
 
+    /// Where an opened file is, as the disk spells it. The Mac's walk answers the names it was given, and a volume that
+    /// ignores case takes many for one file. A file with several names keeps the one it was opened by.
+    pub fn spelled(&self, opened: &Opened) -> RelPath {
+        #[cfg(target_os = "macos")]
+        if let Ok(path) = fd_path(opened.fd.as_fd())
+            && let Ok(real) = self.beneath(&path)
+            && one_name(opened.fd.as_fd())
+        {
+            return real;
+        }
+        opened.real.clone()
+    }
+
     /// `path` (an opened thing's real path) as names beneath the root; anything else is outside.
-    #[cfg(target_os = "linux")]
     fn beneath(&self, path: &Path) -> Result<RelPath, Refusal> {
         let rest = path.strip_prefix(&self.real).map_err(|_| Refusal::Outside)?;
         let mut names = Vec::new();
@@ -782,6 +807,12 @@ impl Root {
         }
         Ok(RelPath(names))
     }
+}
+
+/// Whether an open file has no other names (hard links).
+#[cfg(target_os = "macos")]
+fn one_name(fd: BorrowedFd) -> bool {
+    super::files::fstat(fd).is_ok_and(|st| st.st_nlink == 1)
 }
 
 /// The real path of an open descriptor, as the system names it now.

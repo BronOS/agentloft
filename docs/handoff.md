@@ -1,6 +1,26 @@
-# Handoff: what is next (2026-12-25, 0.2.0 released)
+# Handoff: what is next (2026-12-28, files are in `main`, version 0.3.0)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
+
+## Next
+
+1. The owner's try-out goes on in the installed 0.3.0. Not tried by them in files: clicking paths in terminals, and a
+   drop on the real agents. What they find is fixed first.
+2. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
+   it works.
+
+## 0.3.0: files (Step 3.7)
+
+Design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md` with what is not verified.
+The owner tried the editor, the tree, drops, the Trash, Reveal and downloads on 2026-12-26 and 27, and left the merge
+and the release to Claude on 2026-12-27.
+
+The suites on the night of the merge:
+- on the Mac: every suite but Playwright's passed (`cargo test` 2,114); Playwright: WebKit 374 passed, Chromium 529
+  passed and 1 failed (`panels.spec.ts:631`, in the backlog); the desktop app 63 passed and 3 failed, the three that
+  need an unlocked screen: they passed that evening, before the last two fixes of clicks in the tree;
+- on GitHub's Linux (run 52207465197): 901 browser tests passed, 1 failed (a page that never loaded, in the backlog),
+  all else passed; its Mac never ran: GitHub had none free.
 
 ## 0.2.0, released on 2026-12-25
 
@@ -79,7 +99,6 @@ Run these before relying on the parts they cover. Until then they are the step's
 Backlog items filed in Step 3.4:
 - `daemon-stop-inside-the-enter-wait.md`: a daemon stop while a delivery's Enter waits leaves the text unsubmitted.
 - `isolated-agents-drive-their-own-children.md`: an isolated agent cannot drive the agents it opened.
-- `a-guest-s-act-lists-every-terminal.md`: a guest-aware plugin answering a guest lists every terminal (worth: soon).
 - `linux-subreaper-for-the-peer-rule.md`: on Linux, a double fork escapes the peer rule to the local shell.
 - `codex-sandbox-reaches-aloft.md`: in Codex's default sandbox a command cannot reach `aloft`. It is a known limit in
   the plugin guide.
@@ -103,7 +122,7 @@ Merged on 2026-12-24 on Linux's checks, after the owner tried the desktop app wi
 owner, by hand: the Mac (suites, the firewall's question, windows on another computer, the notification), Safari and a
 phone, a second computer, a tunnel.
 
-## Next: Step 3.6, second half
+## Left from Step 3.6, second half
 
 - Connecting over SSH is built (ADR 0049, report `docs/spikes/step-3.6-ssh.md`, with what is not checked yet).
 - Installing and updating agentloft on a Linux server from the app is built (ADR 0051, report
@@ -124,8 +143,6 @@ Agents, beyond those filed in 3.4: `local-socket-is-a-way-out-of-an-agents-sandb
 isolated agents", and isolated agents shipped in 3.4. ADR 0034 names isolated mode and the CLIs' own sandboxes as the
 boundary, and Codex's default sandbox refuses the socket (`codex-sandbox-reaches-aloft.md`). Decide whether it closes or
 what it still asks for.
-
-Before a later step: `transfers-not-built.md` (`ctx.transfers.offer` answers `unavailable` until the routes exist).
 
 A plugin page and the keyboard (ADR 0032): `page-focus-pause-and-assistive-tech.md` (worth doing),
 `page-focus-hover-gap.md`, `page-focus-tab-between-window-controls.md`, `execcommand-copy-in-a-plugin-page.md`.

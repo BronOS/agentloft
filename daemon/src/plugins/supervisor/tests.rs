@@ -79,6 +79,28 @@ async fn an_event_does_not_start_a_host() {
     assert!(r.sup.hold(&r.key, HoldKind::Timer("t".into())).is_err(), "a hold never starts one either");
 }
 
+/// A window's calls wait for nothing slow: while a start still checks its runtime, an event to that backend returns.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_first_start_holds_up_no_event() {
+    let r = rig(Script::default());
+    let launch = r.launch.clone();
+    let slow = launch.preparing.lock().unwrap();
+    let call = tokio::spawn(r.sup.call(r.key.clone(), action(), None, soon()));
+    while r.registry.reloads.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (sup, key, (done, told)) = (r.sup.clone(), r.key.clone(), std::sync::mpsc::channel());
+    std::thread::spawn(move || {
+        sup.notify(&key, CallPayload::ViewShown { instance: agentloft_protocol::InstanceId(1) }, None);
+        done.send(())
+    });
+    let returned = told.recv_timeout(Duration::from_secs(5));
+    assert!(launch.starts.lock().unwrap().is_empty(), "not started yet");
+    drop(slow);
+    returned.expect("the event waited for the start");
+    call.await.unwrap().unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_missing_ready_is_a_crash() {
     let r = rig(Script { ready: false, ..Script::default() });

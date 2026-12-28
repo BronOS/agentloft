@@ -2,11 +2,16 @@
 // stopped, the page left, the page asks for a click). The page talks only on its port (`channel.ts`); everything it
 // asks the daemon for goes through `Attached`, the view's instance on the daemon.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import type { Top } from '../files/dropped.ts'
+import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
-import { onFrameGrab } from './frameFocus.ts'
-import { openChannel, type EffectAct, type Channel, type HostSize, type PageTheme, type ToPage } from './channel.ts'
+import { DropCover, Places } from './DropCover.tsx'
+import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
+import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
+import { ACTIVE_MS } from './gesture.ts'
+import type { PageEdits, PageFile } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -16,8 +21,9 @@ export interface Attached {
   params?: unknown
   /** The page's message for its backend, with the client's own gesture reading; `req`: the page waits for the answer,
    * which comes back as a `msg` with `re`. */
-  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. */
-  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }): void
+  /** `req` for a request, `post` for a post that wants its done; neither for one that does not. `act`: the person's act it
+   * belongs to (`Acts`). */
+  post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }, act?: number): void
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
    * the client's own reading of the person's click. */
@@ -41,6 +47,13 @@ export type ViewState = 'loading' | 'ready' | 'restarting' | 'stopped' | 'left' 
 /** How long core waits for a page to answer Esc before it closes the overlay. */
 export const ESC_WAIT_MS = 200
 
+/** The most reads of its file one page may have under way: each may hold the whole file. */
+export const MAX_READS = 4
+/** The most uploads of one page at once. */
+export const MAX_UPLOADS = 4
+/** How long what a page typed may be on its way after the page is gone. */
+const LINGER_MS = 500
+
 export interface ViewFrameProps {
   pluginName: string
   title: string
@@ -50,6 +63,8 @@ export interface ViewFrameProps {
   /** The app's keys and the ones the plugin declared, for the page to forward what it does not use. */
   keys: { app: Shortcut[]; declared: Shortcut[] }
   blob: string
+  /** The file it shows, in a file's pane. */
+  file?: PageFile
   attach: () => Promise<Attached>
   /** The page did not use Esc: an overlay closes. */
   onEscape?: () => void
@@ -67,7 +82,17 @@ export interface ViewFrameProps {
    * sent). The page's `to` only preselects an agent there. */
   /** `signal` aborts when the page gives up on the ask: the window takes it back. */
   onSendToAgent?: (ask: { text?: string; to?: number }, signal: AbortSignal) => Promise<{ code: string; reason?: string } | null>
+  /** Uploads what the person chose in the page; absent where files are not uploaded. `gesture`: by the person's own act there,
+   * as this window reads it. */
+  onUpload?: (ask: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void) => Promise<{ paths: (string | null)[] } | { error: PageError }>
+  /** The person dropped files on the page, at this folder: where they are at the end. Absent where nobody may. */
+  onDrop?: (folder: string, tops: Top[], signal: AbortSignal) => Promise<(string | null)[]>
+  /** The person chose files to upload, or let them go on the page, and nothing comes of it before `onUpload` or `onDrop` is
+   * asked: they are told why. */
+  onNoUpload?: (why: string) => void
   handle?: (h: FrameHandle | null) => void
+  /** Nothing its plugin may do with a click asks the browser for it. */
+  clickEnds?: boolean
   /** The client's reading of the person's activation (tests replace it). */
   activation?: Pick<Navigator, 'userActivation'>
   escWait?: number
@@ -84,9 +109,10 @@ export function pageSrc(url: string, nonce: string, theme: { name: string; schem
 }
 
 export function ViewFrame(p: ViewFrameProps): ReactNode {
-  // A Reload is a new instance of the page: a new attach, a new frame.
+  // A Reload is a new instance of the page: a new attach, a new frame. So is a file that can be changed now, or no more:
+  // its page heard which as it was opened.
   const [round, setRound] = useState(0)
-  return <Instance key={round} {...p} reload={() => setRound((n) => n + 1)} />
+  return <Instance key={`${round} ${p.file?.readOnly ?? ''}`} {...p} reload={() => setRound((n) => n + 1)} />
 }
 
 function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
@@ -102,12 +128,17 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   // The page took the keyboard without the person's click, and the window took it back. Once may be a page focusing
   // its own field as it loads; twice, it is unloaded until the person shows it again.
   const [paused, setPaused] = useState(false)
+  // Its pane is closing: nobody types in what is about to go.
+  const [held, setHeld] = useState(false)
   useEffect(() => {
     let grabs = 0
     return onFrameGrab((f) => {
       if (f === frame.current && ++grabs >= 2) setPaused(true)
     })
   }, [])
+  useLayoutEffect(() => {
+    if (paused) grabberGone()
+  }, [paused])
   // Why the daemon would not attach the view: shown with a way to try again.
   const [failed, setFailed] = useState<string | null>(null)
   // The latest props for the channel's callbacks, which live as long as the instance.
@@ -139,6 +170,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
 
   // The channel: from the frame's first load to its second.
   const channel = useRef<Channel | null>(null)
+  /** The line of its file the page knows. */
+  const toldLine = useRef<number | undefined>(undefined)
+  /** The revision of the bytes the page was given last: null before it asked for any, '' while it has none. */
+  const bytesOf = useRef<string | null>(null)
+  /** Files are held over the page: the window takes them (DropCover.tsx). */
+  const [covered, setCovered] = useState(false)
+  const places = useRef(new Places())
   const escWaiters = useRef<((handled: boolean) => void)[]>([])
   useEffect(() => {
     const el = frame.current
@@ -146,18 +184,38 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     // One chord each time the focus enters the frame: it counts again only once the focus went elsewhere in this
     // window (a forwarded chord mostly moves it there itself).
     let spent = false
+    /** Since when the page has the keys, as far as this window has seen; null while it has not. */
+    let keys: number | null = null
     const onFocusIn = (e: FocusEvent) => {
       if (e.target !== el) spent = false
+      keys = e.target === el ? Date.now() : null
     }
     document.addEventListener('focusin', onFocusIn, true)
+    /** Whether an act that activates the window now was surely made in the page: the click or key that opened the file, or
+     * that gave the page the keys, activates it too, for a while. */
+    const actedInPage = () => {
+      if (document.activeElement !== el) keys = null
+      else keys ??= Date.now()
+      return keys !== null && Date.now() - keys > ACTIVE_MS
+    }
     /** The page's asks to send to an agent still open, by its act's id: a page that gives up on one takes it back. */
     const asks = new Map<number, AbortController>()
+    const uploads = new Map<number, AbortController>()
+    /** The page's reads of its file under way, by their ids. */
+    const reads = new Map<number, AbortController>()
+    /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
+    let edits: PageEdits | null = null
+    let gone = false
+    const flushes = new Map<number, () => void>()
+    let flushId = 1
     const ch = openChannel({
       frame: el,
       nonce: attached.nonce,
       ...(props.current.activation ? { activation: props.current.activation } : {}),
+      clickEnds: () => props.current.clickEnds === true,
       init: () => {
         const q = props.current
+        toldLine.current = q.file?.line
         const { kind, ...place } = q.host
         return {
           host: kind,
@@ -168,13 +226,28 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           keys: q.keys,
           backend: q.backend === 'up' ? 'up' : 'down',
           blob: q.blob,
+          ...(reveal ? { reveal: REVEAL } : {}),
+          ...(q.onUpload && !q.guest ? { upload: true as const } : {}),
+          ...(q.onDrop && !q.guest ? { drop: true as const } : {}),
+          ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
         }
       },
-      onMessage: (m, gesture) => {
+      onMessage: (m, gesture, act) => {
         const q = props.current
+        // From a page that is gone only what the person typed in it.
+        if (gone && m.t !== 'edited' && m.t !== 'save') return
         switch (m.t) {
           case 'msg':
-            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined)
+            attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined, act)
+            return
+          case 'here':
+            saysHere(el, m.here)
+            return
+          case 'drag':
+            if (q.onDrop && !q.guest) setCovered(true)
+            return
+          case 'place':
+            places.current.answer(m.n, m.folder)
             return
           case 'dirty':
             attached.dirty(m.dirty)
@@ -192,11 +265,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           case 'key':
             // A chord counts only from the frame that has the focus, right after the person's own key press there (it
             // activates this window too): a page in the background, or one sending on a timer, cannot press keys.
-            if (!gesture || document.activeElement !== el || spent) return
+            if (!gesture || !hasKeys(el) || spent) return
             spent = true
             q.onChord?.(m.chord)
             return
           case 'refused':
+            // Only of their own act: a page alone does not fill the window with words.
+            if (m.upload && gesture && q.onUpload && !q.guest) q.onNoUpload?.(m.error.message ?? '')
             ch.send({ t: 'done', id: m.id, error: m.error })
             return
           case 'cancel':
@@ -206,7 +281,61 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
             asks.delete(m.id)
+            uploads.get(m.id)?.abort()
+            // A read given up keeps its place until it has ended: the daemon still reads the file for it.
+            reads.get(m.id)?.abort()
             return
+          case 'edited':
+            edits?.edited(m.text, m.at)
+            return
+          case 'save': {
+            const inPage = actedInPage()
+            // Asked by the person only if they just acted. Accepting a draft takes an act made in the page itself.
+            const asked = m.asked && gesture
+            edits?.save(asked, asked && inPage)
+            return
+          }
+          case 'flushed':
+            flushes.get(m.id)?.()
+            flushes.delete(m.id)
+            return
+          case 'read': {
+            const refuse = (error: { code: string; reason?: string; message: string }) => ch.send({ t: 'read', id: m.id, error })
+            if (!q.file) return refuse({ code: 'unavailable', message: 'this view has no file' })
+            if (reads.size >= MAX_READS || reads.has(m.id)) return refuse({ code: 'limited', reason: 'busy', message: `at most ${MAX_READS} reads at once` })
+            const ac = new AbortController()
+            reads.set(m.id, ac)
+            if (m.form === 'bytes') bytesOf.current ??= ''
+            void q.file.read(m.form, ac.signal).then((a) => {
+              reads.delete(m.id)
+              if (ac.signal.aborted) return
+              if ('bytes' in a) {
+                bytesOf.current = a.revision
+                return ch.send({ t: 'read', id: m.id, bytes: a.bytes }, [a.bytes])
+              }
+              ch.send({ t: 'read', id: m.id, ...a })
+            })
+            return
+          }
+          case 'upload': {
+            const refuse = (error: PageError) => ch.send({ t: 'done', id: m.id, error })
+            if (q.guest) return refuse({ code: 'refused', reason: 'notAllowed' })
+            if (!q.onUpload) return refuse({ code: 'unavailable', message: 'nothing is uploaded in this window: the files are on this computer already' })
+            if (uploads.size >= MAX_UPLOADS || uploads.has(m.id)) {
+              const message = `Nothing was uploaded: ${MAX_UPLOADS} uploads are under way already. Try again when one is done.`
+              if (gesture) q.onNoUpload?.(message)
+              return refuse({ code: 'limited', reason: 'busy', message })
+            }
+            const ac = new AbortController()
+            uploads.set(m.id, ac)
+            // Not ended with this page: the person sees it, and can cancel it, wherever they are in the window. The daemon ends
+            // it when the view is closed.
+            void q.onUpload({ folder: m.folder, files: m.files }, gesture, ac.signal, (sent, total) => ch.send({ t: 'progress', id: m.id, sent, total })).then((how) => {
+              uploads.delete(m.id)
+              ch.send({ t: 'done', id: m.id, ...how })
+            })
+            return
+          }
           case 'act': {
             const answer = (error: { code: string; reason?: string } | null) => ch.send(error ? { t: 'done', id: m.id, error } : { t: 'done', id: m.id })
             if (q.guest) return answer({ code: 'refused', reason: 'notAllowed' })
@@ -234,15 +363,45 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
         }
       },
       onLeft: () => {
+        edits?.end()
+        edits = null
         attached.left()
         setLeft(true)
       },
-      onReady: () => setReady(true),
+      onReady: () => {
+        edits =
+          props.current.file?.open?.({
+            change: (text, at) => ch.send({ t: 'change', text, at }),
+            flush: () =>
+              new Promise((done) => {
+                if (gone || !ch.ready) return done()
+                flushes.set(++flushId, done)
+                ch.send({ t: 'flush', id: flushId })
+              }),
+            hold: (on) => {
+              if (gone) return
+              // At once, not with the next drawing: a key pressed meanwhile would be typed.
+              el.inert = on
+              setHeld(on)
+              if (!on || document.activeElement !== el) return
+              el.blur()
+              window.focus()
+            },
+          }) ?? null
+        // Nothing done before the page was there was done in it.
+        keys = null
+        actedInPage()
+        setReady(true)
+      },
     })
     channel.current = ch
     return () => {
       document.removeEventListener('focusin', onFocusIn, true)
-      ch.close()
+      for (const ac of reads.values()) ac.abort()
+      gone = true
+      ch.close(edits ? LINGER_MS : 0)
+      edits?.end()
+      for (const done of flushes.values()) done()
       channel.current = null
     }
   }, [attached])
@@ -291,6 +450,36 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
   }, [ready, down])
+
+  const line = p.file?.line
+  useEffect(() => {
+    if (!ready || line === undefined || line === toldLine.current) return
+    toldLine.current = line
+    channel.current?.send({ t: 'file', line })
+  }, [ready, line])
+  // Only its pane hears of the disk: a page that shows the file's bytes reads them again.
+  const revision = p.file?.revision
+  useEffect(() => {
+    if (ready && revision !== undefined && bytesOf.current !== null && bytesOf.current !== revision) channel.current?.send({ t: 'bytes' })
+  }, [ready, revision])
+  // Drawn: the frame is in sight once the page has its first state.
+  useEffect(() => {
+    if (ready) props.current.file?.drawn()
+  }, [ready])
+
+  // What was dropped goes on for as long as the page is there: its plugin's right to write is what lets it.
+  const drops = useRef(new AbortController())
+  useEffect(() => {
+    const ac = (drops.current = new AbortController())
+    return () => ac.abort()
+  }, [])
+  const dropped = (folder: string, tops: Top[]) => {
+    const page = channel.current
+    void p.onDrop!(folder, tops, drops.current.signal).then((all) => {
+      const paths = all.filter((path) => path !== null)
+      if (paths.length > 0) page?.send({ t: 'dropped', paths, folder })
+    })
+  }
 
   const state: ViewState = left ? 'left' : p.backend !== 'up' ? p.backend : ready ? 'ready' : 'loading'
 
@@ -378,8 +567,20 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           src={src ?? undefined}
           sandbox="allow-scripts"
           title={`${p.title}, a view from ${p.pluginName}`}
-          inert={state === 'restarting' || state === 'stopped'}
+          inert={state === 'restarting' || state === 'stopped' || held}
           hidden={state === 'loading'}
+        />
+      ) : null}
+      {state === 'ready' && p.onDrop ? (
+        <DropCover
+          on={covered}
+          place={(x, y, ms) => places.current.ask((n) => channel.current?.send({ t: 'drag', n, x, y }), ms)}
+          onEnd={() => {
+            setCovered(false)
+            channel.current?.send({ t: 'drag' })
+          }}
+          onDrop={dropped}
+          onLate={() => p.onNoUpload?.(`${p.pluginName} did not say in time where the files go, so nothing was taken. Drop them again.`)}
         />
       ) : null}
     </div>

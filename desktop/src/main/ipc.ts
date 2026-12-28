@@ -20,10 +20,10 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
- * or sign-in (docs/design/017-remote §7). */
-export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'report']
+ * or sign-in (docs/design/017-remote §7), and none of its files or apps. */
+export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report']
 export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
 export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
 export type Verb = (typeof VERBS)[number]
@@ -33,7 +33,7 @@ export const FIRST_RUN_ORIGIN = 'agentloft-app://first-run'
 
 export const channel = (verb: string) => `agentloft:${verb}`
 export const firstRunChannel = (verb: string) => `agentloft-first-run:${verb}`
-export const EVENTS = { command: 'agentloft:command', switchUp: 'agentloft:switchUp', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
+export const EVENTS = { command: 'agentloft:command', switchUp: 'agentloft:switchUp', windows: 'agentloft:windows', show: 'agentloft:show', projectClosed: 'agentloft:projectClosed', fullScreen: 'agentloft:fullScreen', clientSettings: 'agentloft:clientSettings', daemons: 'agentloft:daemons', leave: 'agentloft:leave', downloadRefused: 'agentloft:downloadRefused', leaving: 'agentloft:leaving', progress: 'agentloft-first-run:progress', appDaemons: 'agentloft-first-run:daemons', question: 'agentloft-first-run:question', installing: 'agentloft-first-run:installing' }
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/
 /** A plugin id: reverse-DNS, at most 64 characters. */
@@ -90,6 +90,11 @@ export function terminalId(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 0xffff_ffff
 }
 
+/** A file's path as a page names it; which file that is, the daemon says. */
+function filePath(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.includes('\0')
+}
+
 /** What `confirmWiden` may ask for: one of the protocol's approvals, in its exact shape. */
 export function approveOf(v: unknown): Approve | null {
   if (!plainObject(v)) return null
@@ -104,24 +109,26 @@ export function approveOf(v: unknown): Approve | null {
     if ((scope === 'all') !== (sorted.length === 0)) return null
     return { kind: 'invite', project: v.project, scope, tabs: sorted, expires }
   }
-  if (v.kind === 'browserFolder' && exactKeys(v, ['kind', 'project', 'folder']) && projectId(v.project)) {
-    const { folder } = v
-    return typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'browserFolder', project: v.project, folder } : null
+  if (v.kind === 'folder' && exactKeys(v, ['kind', 'project', 'folder', 'change']) && projectId(v.project)) {
+    const { folder, change } = v
+    return typeof change === 'boolean' && typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? { kind: 'folder', project: v.project, folder, change } : null
   }
   if (v.kind === 'network' && exactKeys(v, ['kind', 'was', 'settings'])) {
     const [was, settings] = [networkSettings(v.was), networkSettings(v.settings)]
     return was && settings ? { kind: 'network', was, settings } : null
   }
   if (v.kind === 'install') {
-    // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in): the daemon
+    // What the page chose goes in the approval too (old data kept or deleted, the project it turns on in, no to the files it would open): the daemon
     // compares the whole of it with the install that follows.
-    const keys = ['kind', 'stage', 'manifestHash', ...('oldData' in v ? ['oldData'] : []), ...('enableIn' in v ? ['enableIn'] : [])]
+    const keys = ['kind', 'stage', 'manifestHash', ...('oldData' in v ? ['oldData'] : []), ...('enableIn' in v ? ['enableIn'] : []), ...('openTypes' in v ? ['openTypes'] : [])]
     if (!exactKeys(v, keys)) return null
-    const { stage, manifestHash, oldData, enableIn } = v
+    const { stage, manifestHash, oldData, enableIn, openTypes } = v
     if (typeof stage !== 'string' || !STAGE.test(stage) || typeof manifestHash !== 'string' || !SHA256.test(manifestHash)) return null
     if (oldData !== undefined && oldData !== 'keep' && oldData !== 'delete') return null
     if (enableIn !== undefined && !projectId(enableIn)) return null
-    return { kind: 'install', stage, manifestHash, ...(oldData === undefined ? {} : { oldData }), ...(enableIn === undefined ? {} : { enableIn }) }
+    // Named only to say no: without it the dialog says what the plugin takes over.
+    if ('openTypes' in v && openTypes !== false) return null
+    return { kind: 'install', stage, manifestHash, ...(oldData === undefined ? {} : { oldData }), ...(enableIn === undefined ? {} : { enableIn }), ...(openTypes === false ? { openTypes } : {}) }
   }
   const plugin = typeof v.plugin === 'string' && PLUGIN.test(v.plugin) ? v.plugin : null
   if (v.kind === 'visibility' && exactKeys(v, ['kind', 'plugin', 'project']) && plugin && projectId(v.project))
@@ -150,6 +157,7 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'fullScreen':
     case 'clientSettings':
     case 'daemons':
+    case 'savesText':
     case 'reconnecting':
     case 'reconnect':
     case 'cancelConnect':
@@ -169,11 +177,18 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return args.length === 3 && projectId(args[0]) && typeof args[1] === 'boolean' && (args[2] === null || terminalId(args[2]))
         ? [args[0], args[1], args[2]]
         : null
+    // Whether the page still has the only copy of a text.
+    case 'textSaved':
+    // Whether the person's click or key is behind it.
     case 'quit':
       return args.length === 1 && typeof args[0] === 'boolean' ? [args[0]] : null
     case 'openWindow':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && projectId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
+    case 'openInSystem':
+    case 'reveal':
+      // The preload adds whether the person's click or key is behind it.
+      return args.length === 3 && projectId(args[0]) && filePath(args[1]) && typeof args[2] === 'boolean' ? [args[0], args[1], args[2]] : null
     case 'openLink':
       return args.length === 1 && typeof args[0] === 'string' && linkTarget(args[0]) !== null ? [args[0]] : null
     case 'setLoginItem':

@@ -85,7 +85,12 @@ pub struct Ports {
     pub layouts: Arc<dyn Layouts>,
     /// The Browser's pages.
     pub pages: Arc<dyn crate::ports::Pages>,
+    /// The folders outside a project the person allowed.
+    pub folders: Arc<dyn crate::ports::Folders>,
     pub rooms: Arc<dyn crate::ports::Rooms>,
+    /// The open files' panes.
+    pub file_panes: Arc<dyn crate::ports::FilePanes>,
+    pub save_temps: Arc<dyn crate::ports::SaveTemps>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
 }
@@ -108,7 +113,10 @@ impl Ports {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: model,
             pages: not_built.clone(),
+            folders: not_built.clone(),
             rooms: not_built.clone(),
+            file_panes: not_built.clone(),
+            save_temps: not_built.clone(),
             plugins: crate::plugins::Hub::fake(),
         }
     }
@@ -128,8 +136,13 @@ pub struct State {
     pub layouts: Arc<dyn Layouts>,
     /// The Browser's pages, and the file server behind local ones.
     pub pages: Arc<dyn crate::ports::Pages>,
+    /// The folders outside a project the person allowed.
+    pub folders: Arc<dyn crate::ports::Folders>,
     pub files: crate::browser::files::Files,
     pub rooms: Arc<dyn crate::ports::Rooms>,
+    /// The open files' panes, and their bytes over HTTP.
+    pub file_panes: Arc<dyn crate::ports::FilePanes>,
+    pub transfers: Arc<crate::transfers::Transfers>,
     /// The plugin runtime's ports.
     pub plugins: crate::plugins::Hub,
     /// The running terminals.
@@ -194,6 +207,8 @@ pub struct Open {
     pub cwd: Option<std::path::PathBuf>,
     /// The agent's name its opener (a plugin) gave it: never the person's title. Agents only.
     pub name: Option<String>,
+    /// The file its command runs for: a terminal that runs the same command for it is answered instead.
+    pub file: Option<agentloft_protocol::TabFile>,
 }
 
 /// A connection that hears a frame.
@@ -285,10 +300,18 @@ fn settle(ended: &Mutex<Ended>, id: TerminalId, committed: bool) {
     }
 }
 
+/// How many words of a terminal's text a connection may ask about each second: more than a person points at, and few
+/// enough that a loop costs the disk little.
+pub const PATHS_A_SECOND: u32 = 200;
+
 /// A connection's attach tokens and snapshot build slot.
 struct PerConnection {
     slot: Arc<Semaphore>,
     attaches: AttachBucket,
+    /// The words of terminals' text it may ask about ([`State::take_paths`]).
+    paths: crate::auth::front_door::Bucket,
+    /// The one lookup of such words it may have going ([`State::paths_slot`]).
+    looking: Arc<Semaphore>,
     /// The client's terminal colours, once it reported them.
     appearance: Option<Colours>,
 }
@@ -298,6 +321,8 @@ impl PerConnection {
         PerConnection {
             slot: Arc::new(Semaphore::new(1)),
             attaches: AttachBucket::new(tokio::time::Instant::now()),
+            paths: crate::auth::front_door::Bucket::new(PATHS_A_SECOND, PATHS_A_SECOND),
+            looking: Arc::new(Semaphore::new(1)),
             appearance: None,
         }
     }
@@ -373,13 +398,22 @@ impl State {
             clock,
             layouts,
             pages,
+            folders,
             rooms,
+            file_panes,
+            save_temps,
             plugins,
         } = ports;
         let model_too = model.clone();
         let (rooms_too, clock_too, gate) = (rooms.clone(), clock.clone(), Arc::<crate::agents::Gate>::default());
         let alive: crate::browser::files::Alive = Arc::new(move |who| model_too.grant(who).is_some());
         let files = crate::browser::files::Files::new(plugins.fence.clone(), alive);
+        let transfers = Arc::new(crate::transfers::Transfers::new(
+            plugins.fence.clone(),
+            file_panes.clone(),
+            save_temps,
+            fanout.clone(),
+        ));
         State {
             model,
             records,
@@ -393,7 +427,10 @@ impl State {
             clock,
             layouts,
             pages,
+            folders,
             rooms,
+            file_panes,
+            transfers,
             files,
             plugins,
             terminals: Terminals::default(),
@@ -513,7 +550,7 @@ impl State {
 
     /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
     pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
-        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _ } = open;
+        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _, file } = open;
         if let Launch::Agent { agent, .. } = &launch {
             return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
         }
@@ -529,14 +566,14 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd };
+        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd, file };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
                 Created::New(record) => record,
                 Created::Running(id) => {
                     // Claimed by a close, or exited and about to close itself (a docked or overlay program always
                     // does): never answered, it is gone in a moment.
-                    let closing = self.ended.lock().expect("ended lock").tabs.contains(&id)
+                    let closing = self.is_leaving(id)
                         || self
                             .terminal(id)
                             .is_some_and(|l| l.exited().is_some() && !self.shutting_down.load(Ordering::SeqCst));
@@ -557,9 +594,7 @@ impl State {
             if size.is_none() {
                 self.sizeless.lock().expect("sizeless lock").insert(id);
             }
-            let started = self
-                .spawn(id, &new.project, &record.launch, dir.clone(), (viewport, colours), 1)
-                .and_then(|live| self.register(live));
+            let started = self.spawn(&record, dir.clone(), (viewport, colours), 1).and_then(|live| self.register(live));
             if let Err(e) = started {
                 self.sizeless.lock().expect("sizeless lock").remove(&id);
                 let _ = self.records.remove_terminal(id);
@@ -569,6 +604,11 @@ impl State {
             return Ok((id, false));
         }
         Err(HandlerError::failed("the entry's program is still closing"))
+    }
+
+    /// Whether tab `id` is being closed: it is in the model for a moment yet, and runs nothing any more.
+    pub(crate) fn is_leaving(&self, id: TerminalId) -> bool {
+        self.ended.lock().expect("ended lock").tabs.contains(&id)
     }
 
     /// Waits until terminal `id` has left the model: its close has told the clients and dropped it from the layout. A
@@ -631,6 +671,17 @@ impl State {
         self.per_connection(connection, |c| c.attaches.take(tokio::time::Instant::now()))
     }
 
+    /// Counts `words` more of a terminal's text that a connection asks about, or answers the milliseconds until it may.
+    pub fn take_paths(&self, connection: ConnectionId, words: usize) -> Result<(), u32> {
+        let now = tokio::time::Instant::now();
+        self.per_connection(connection, |c| c.paths.take_all(words, now))
+    }
+
+    /// The connection's place for one lookup of a terminal's words.
+    pub fn paths_slot(&self, connection: ConnectionId) -> Arc<Semaphore> {
+        self.per_connection(connection, |c| c.looking.clone())
+    }
+
     /// What the running terminals are doing, for the model.
     pub fn live_status(&self) -> Arc<dyn LiveStatus> {
         Arc::new(LiveRegistry {
@@ -686,6 +737,7 @@ impl State {
             entry: None,
             agent: None,
             cwd: None,
+            file: None,
         };
         let record = match self.records.create_terminal(new).map_err(|e| format!("{e:?}"))? {
             Created::New(record) => record,
@@ -693,9 +745,7 @@ impl State {
         };
         let id = record.id;
         // No tab is left that never ran: a failed start removes the record it was given.
-        let started = self
-            .spawn(id, project, &record.launch, dir, ((cols, rows), colours), 1)
-            .and_then(|live| self.register(live));
+        let started = self.spawn(&record, dir, ((cols, rows), colours), 1).and_then(|live| self.register(live));
         if let Err(e) = started {
             let _ = self.records.remove_terminal(id);
             return Err(e);
@@ -704,24 +754,31 @@ impl State {
         Ok(id)
     }
 
-    /// Starts a process for tab `id`, with its agent token, as run `run`. Not registered yet.
+    /// Starts a process for the tab, with its agent token, as run `run`. Not registered yet.
     pub(crate) fn spawn(
         &self,
-        id: TerminalId,
-        project: &ProjectId,
-        launch: &Launch,
+        tab: &crate::ports::TerminalRecord,
         dir: PathBuf,
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
         // Never through a shell: a command's argv reaches the program as given.
-        let argv = match launch {
+        let argv = match &tab.launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
             // An agent's command line comes from its adapter at each start (`crate::agents::start`).
             Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
         };
-        self.spawn_program(id, project, argv, Vec::new(), dir, ((cols, rows), colours), run)
+        let mut extra = Vec::new();
+        // The person's command for a file runs in every project: no project's folder may supply its program.
+        if tab.file.is_some() {
+            let env = (self.spawner.env)();
+            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
+            let path = crate::agents::bin::without_relative(path);
+            crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir, &path)?;
+            extra.push(("PATH".to_string(), path));
+        }
+        self.spawn_program(tab.id, &tab.project, argv, extra, dir, ((cols, rows), colours), run)
     }
 
     /// Starts `argv` (none: the shell) for tab `id` as run `run`, with `extra` added to its environment (an
@@ -940,11 +997,12 @@ impl State {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(SHUTTING_DOWN.into());
         }
+        self.still_its_file(&record)?;
         let size = old.as_ref().map_or(RESTORED_SIZE, |l| l.terminal.size());
         // The restarting client's colours, else the earlier run's.
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
-        let live = self.spawn(id, &record.project, &record.launch, dir, (size, colours), next)?;
+        let live = self.spawn(&record, dir, (size, colours), next)?;
         // The earlier program's title goes before the new run's title watcher starts, so it never wipes the new one.
         self.records.clear_program_title(id);
         // Refused, and the new run killed, if the tab was closed or its project removed meanwhile: that close
@@ -957,6 +1015,21 @@ impl State {
         }
         self.records.changed(id);
         Ok(next)
+    }
+
+    /// Refuses a command opened for a file whose path, which is among its words, no longer names that very file: a link
+    /// that took its place may lead out of the folder the person opened it in ([`Spot::found`], as for a first start).
+    ///
+    /// [`Spot::found`]: crate::files::allowed::Spot::found
+    fn still_its_file(&self, record: &crate::ports::TerminalRecord) -> Result<(), String> {
+        let (Some(file), Launch::Command { argv }) = (&record.file, &record.launch) else { return Ok(()) };
+        let folder = self.model.project(&record.project).ok_or(CLOSED)?.folder;
+        let spot = crate::files::allowed::spot(&folder, &self.folders.folders_of(&record.project), &file.path);
+        let found = spot.and_then(|spot| spot.found(&*self.transfers.fence, &file.path).ok()?.whole);
+        match found.is_some_and(|whole| argv.contains(&whole)) {
+            true => Ok(()),
+            false => Err(format!("{} is gone, or is another file now: open it again", file.path)),
+        }
     }
 
     /// Tab `id` as the model shows it (the same as its `terminal.changed`), for an answer.
@@ -1239,6 +1312,8 @@ impl Connections for State {
         drop(_frames);
         // Its views' instances end, and their holds on the backends.
         self.plugins.views.disconnected(connection);
+        self.plugins.trash.asks.disconnected(connection);
+        self.transfers.disconnected(connection);
     }
 
     /// A guest starts with its tab list as of now recorded as sent: a client that never calls `state.sync` is not
@@ -1447,7 +1522,10 @@ mod tests {
         assert_eq!(s.resolve(&Target::Project(p1())), Some(Resolved::Project(p1())));
         let opener = owner();
         let place = crate::access::Place::Main;
-        assert_eq!(s.resolve(&Target::Terminal(id)), Some(Resolved::Terminal { id, project: p1(), opener, place }));
+        assert_eq!(
+            s.resolve(&Target::Terminal(id)),
+            Some(Resolved::Terminal { id, project: p1(), opener, place, file: false })
+        );
     }
 
     #[tokio::test]
@@ -1526,15 +1604,16 @@ mod tests {
 
     #[tokio::test]
     async fn close_all_waits_for_a_run_that_started_as_the_flag_flipped() {
+        use crate::ports::CreateTab as _;
         use crate::terminal::fake::FAKE_HANGUP_GRACE;
         let f = fake(&["p1"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
         // Started before the flag flipped, registered after it: an open racing the shutdown.
-        let shell = (&Launch::Shell, PathBuf::from("/"), ((80, 24), Colours::default()));
-        let live = f.state.spawn(TerminalId(7), &p1(), shell.0, shell.1, shell.2, 1).unwrap();
+        let tab = f.state.records.create_tab(&p1(), Launch::Shell, None, &owner()).unwrap();
+        let live = f.state.spawn(&tab, PathBuf::from("/"), ((80, 24), Colours::default()), 1).unwrap();
         let started = tokio::time::Instant::now();
         f.state.shutting_down.store(true, Ordering::SeqCst);
         assert_eq!(f.state.register(live.clone()), Err(SHUTTING_DOWN.into()));
-        assert!(f.state.terminal(TerminalId(7)).is_none(), "never registered");
+        assert!(f.state.terminal(tab.id).is_none(), "never registered");
         assert!(live.terminal.on_exit().borrow().is_none(), "still dying: it ignores the hangup");
         f.state.close_all(Duration::from_secs(10)).await;
         assert!(live.terminal.on_exit().borrow().is_some(), "close_all waited for its kill");

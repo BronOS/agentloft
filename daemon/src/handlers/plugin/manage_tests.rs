@@ -110,6 +110,7 @@ async fn a_stage_is_its_makers_and_a_window_needs_its_approval() {
         manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
         old_data: None,
         enable_in: None,
+        open_types: true,
     };
     let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
     let approval = r.links.approvals.mint(what, now).unwrap().0.text().to_string();
@@ -134,6 +135,7 @@ async fn a_window_approval_binds_the_project_and_the_old_data() {
         manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
         old_data: None,
         enable_in,
+        open_types: true,
     };
     let bare = mint(install(None));
     let p1 = r.p1.0.clone();
@@ -148,6 +150,62 @@ async fn a_window_approval_binds_the_project_and_the_old_data() {
     let on_p1 = json!({ "stage": staged["stage"], "enableIn": p1, "approval": named });
     r.call_by(&window, "plugin.approve", on_p1).await.unwrap();
     assert!(r.plugins.row(&PluginId("dev.i.bind".into())).unwrap().on.contains(&r.p1));
+}
+
+/// A stage says which files open with it from now on; the person's no, the window's approval says too.
+#[tokio::test]
+async fn a_stage_says_what_it_opens_and_the_person_may_say_no() {
+    let r = rig(&[]);
+    let opens = json!({ "contributes": {
+        "views": [{ "id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V" }],
+        "openers": [{ "id": "o", "title": "O", "view": "v", "files": [".sh", ".md", "*"] }],
+    } });
+    let made = |id: &str| {
+        let dir = folder(&manifest(id, "1.0.0", opens.clone()));
+        std::fs::create_dir(dir.path().join("v")).unwrap();
+        std::fs::write(dir.path().join("v/index.html"), "").unwrap();
+        dir
+    };
+    let first = made("dev.i.first");
+    let staged = link(&r, first.path()).await.unwrap();
+    assert_eq!(staged["takes"], json!(["Opens .sh and .md files"]));
+    approve(&r, &staged, json!({ "enableIn": r.p1.0 })).await.unwrap();
+    let again = link(&r, first.path()).await.unwrap();
+    assert_eq!(again.get("takes"), None, "an update takes nothing");
+    let gone = json!({ "plugin": "dev.i.first", "deleteData": false });
+    r.call(&owner(), "plugin.uninstall", gone).await.unwrap();
+    let e = err(approve(&r, &again, json!({})).await);
+    assert_eq!(e, ErrorCode::Refused, "it said nothing of what a new install takes");
+    let staged = link(&r, first.path()).await.unwrap();
+    approve(&r, &staged, json!({ "enableIn": r.p1.0 })).await.unwrap();
+
+    let second = made("dev.i.second");
+    let window = r.caller(&owner()).by_ticket();
+    let path = json!({ "path": second.path().to_str().unwrap() });
+    let staged = r.call_by(&window, "plugin.link", path).await.unwrap();
+    assert_eq!(staged["takes"], json!(["Opens .sh and .md files, instead of O"]));
+    let mint = |open_types: bool| {
+        let what = agentloft_protocol::Approve::Install {
+            stage: agentloft_protocol::StageId(staged["stage"].as_str().unwrap().into()),
+            manifest_hash: staged["manifestHash"].as_str().unwrap().into(),
+            old_data: None,
+            enable_in: None,
+            open_types,
+        };
+        let now = crate::ports::Clock::now(r.state.clock.as_ref()).0;
+        r.links.approvals.mint(what, now).unwrap().0.text().to_string()
+    };
+    let rules = || r.d.plugin_store().read(crate::domain::files::load_rules).unwrap().0.len();
+    let before = rules();
+    let takes = json!({ "stage": staged["stage"], "approval": mint(false) });
+    assert_eq!(
+        err(r.call_by(&window, "plugin.approve", takes).await),
+        ErrorCode::Refused,
+        "the dialog said it does not"
+    );
+    let no = json!({ "stage": staged["stage"], "openTypes": false, "approval": mint(false) });
+    r.call_by(&window, "plugin.approve", no).await.unwrap();
+    assert_eq!(rules(), before, "only offered");
 }
 
 /// An uninstalled plugin's blobs go with it, data kept or not: a later install under its id reads none of them.

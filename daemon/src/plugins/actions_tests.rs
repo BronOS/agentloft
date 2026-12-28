@@ -134,7 +134,9 @@ fn world() -> World {
     hosts.reply("action", Ok(serde_json::Value::Null));
     let fanout = Arc::new(Offered::default());
     let gestures = Arc::new(Gestures::default());
-    let actions = Arc::new(Live::new(d.clone(), d.clone(), d.clone(), hosts.clone(), fanout.clone(), gestures.clone()));
+    let clock = Arc::new(crate::ports::SystemClock);
+    let actions =
+        Arc::new(Live::new(d.clone(), d.clone(), d.clone(), hosts.clone(), fanout.clone(), gestures.clone(), clock));
     World { d, hosts, fanout, gestures, actions, p, q, _root: root }
 }
 
@@ -243,6 +245,7 @@ fn a_press_of_a_hidden_button_is_refused() {
     assert!(press(&w, "hover", &w.p, other).is_err(), "hidden everywhere");
     assert!(w.hosts.calls.lock().unwrap().len() == 1, "only the shown press reached the backend");
     assert_eq!(*w.gestures.0.lock().unwrap(), vec![7], "a refused press is no gesture");
+    assert!(w.hosts.acts.lock().unwrap().last().unwrap().is_some(), "its handler has the click");
 }
 
 #[test]
@@ -352,6 +355,7 @@ fn a_guest_snapshot_has_no_actions() {
         views: Vec::new(),
         pages: Vec::new(),
         rooms: Vec::new(),
+        files: Vec::new(),
         actions: None,
     };
     full.actions = Some(w.actions.infos());

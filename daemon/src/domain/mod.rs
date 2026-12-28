@@ -8,6 +8,8 @@
 
 mod access;
 pub(crate) mod agents;
+pub mod files;
+mod folders;
 pub(crate) mod layouts;
 mod network;
 pub mod pages;
@@ -154,8 +156,13 @@ fn an_unreadable_opener_grants_nothing() {
     for bad in ["", "not json", r#"{"kind":"agent"}"#, r#"{"kind":"owner"}"#, r#"{"kind":"someone"}"#] {
         let opener = opener_from(1, bad);
         assert_ne!(opener, Identity::LocalShell, "{bad}");
-        let target =
-            Resolved::Terminal { id: TerminalId(1), project: ProjectId("p".into()), opener, place: Place::Overlay };
+        let target = Resolved::Terminal {
+            id: TerminalId(1),
+            project: ProjectId("p".into()),
+            opener,
+            place: Place::Overlay,
+            file: false,
+        };
         for terminal in [0, 2, u32::MAX] {
             let agent = Grant::agent(TerminalId(terminal), ProjectId("p".into()), false, &Identity::LocalShell);
             assert!(!allows(&agent, Capability::FrameEdit, &target), "{bad}");
@@ -206,11 +213,14 @@ pub(crate) struct Mem {
     /// The Browser's pages, by id, and the next page id.
     pages: BTreeMap<agentloft_protocol::PageId, agentloft_protocol::PageInfo>,
     next_page: u64,
+    /// The open files, by id, and the next file id.
+    files: BTreeMap<agentloft_protocol::FileId, agentloft_protocol::FileInfo>,
+    next_file: u64,
     /// Rooms, by id, and the next room id.
     rooms: BTreeMap<agentloft_protocol::RoomId, rooms::Room>,
     next_room: u64,
-    /// The folders outside a project its pages may show.
-    page_folders: BTreeSet<(ProjectId, std::path::PathBuf)>,
+    /// The folders outside a project the person allowed.
+    allowed_folders: folders::Known,
     /// The next placement id (the store's `next_placement_id`); past `u32::MAX` there are none left.
     next_placement: u64,
     /// Agent tabs' rows, by terminal (`agents`).
@@ -380,12 +390,13 @@ impl SqlDomains {
             )?;
             rooms::sweep(tx)
         })?;
-        let (mem, repaired, orphans, lost_pages) = store.read(load)?;
+        let (mem, repaired, orphans, lost_pages, lost_files) = store.read(load)?;
         // Written back at once: the next start reads a valid document, and does not tell the repair again.
-        if !repaired.is_empty() || !orphans.is_empty() || !lost_pages.is_empty() {
+        if !repaired.is_empty() || !orphans.is_empty() || !lost_pages.is_empty() || !lost_files.is_empty() {
             store.write(|tx| {
                 views::delete(tx, &orphans)?;
                 pages::delete(tx, &lost_pages)?;
+                files::delete(tx, &lost_files)?;
                 repaired
                     .iter()
                     .try_for_each(|p| layouts::save(tx, p, &mem.layouts.get(p).cloned().unwrap_or_default().layout))
@@ -508,11 +519,21 @@ impl SqlDomains {
 
 /// Reads every live row into memory, each project's layout repaired against its terminals. Also answers the projects
 /// whose stored document is not the one loaded, to be written back.
-type Loaded = (Mem, Vec<ProjectId>, Vec<agentloft_protocol::PlacementId>, Vec<agentloft_protocol::PageId>);
+type Loaded = (
+    Mem,
+    Vec<ProjectId>,
+    Vec<agentloft_protocol::PlacementId>,
+    Vec<agentloft_protocol::PageId>,
+    Vec<agentloft_protocol::FileId>,
+);
 
 fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     let next_room = c
         .query_row("SELECT value FROM meta WHERE key = 'next_room_id'", [], |r| r.get::<_, String>(0))?
+        .parse()
+        .unwrap_or(u64::from(u32::MAX) + 1);
+    let next_file = c
+        .query_row("SELECT value FROM meta WHERE key = 'next_file_id'", [], |r| r.get::<_, String>(0))?
         .parse()
         .unwrap_or(u64::from(u32::MAX) + 1);
     let next_page = c
@@ -527,6 +548,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         .query_row("SELECT value FROM meta WHERE key = 'next_terminal_id'", [], |r| r.get::<_, String>(0))?
         .parse()
         .unwrap_or(u64::from(u32::MAX) + 1);
+    let allowed_folders = folders::load(c)?;
+    let files = files::load(c, &allowed_folders)?;
     let mut m = Mem {
         agents: agents::load(c)?,
         detected: agents::load_detected(c)?,
@@ -550,9 +573,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
         views: views::load(c)?,
         pages: pages::load(c)?,
         next_page,
+        files,
+        next_file,
         rooms: BTreeMap::new(),
         next_room,
-        page_folders: pages::load_folders(c)?,
+        allowed_folders,
         next_placement,
     };
 
@@ -584,7 +609,8 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     }
 
     let mut stmt = c.prepare(
-        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent, t.cwd
+        "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent, t.cwd,
+                t.file
          FROM terminals t JOIN projects p ON p.id = t.project_id
          ORDER BY p.position, p.created_at, t.id",
     )?;
@@ -593,11 +619,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             (r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?),
             (r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?),
-            r.get::<_, Option<String>>(9)?,
+            (r.get::<_, Option<String>>(9)?, r.get::<_, Option<String>>(10)?),
         ))
     })?;
     for row in rows {
-        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), cwd) = row?;
+        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), (cwd, file)) = row?;
         let launch = match (kind.as_str(), argv) {
             // Its record is beside it; without one it is left out (an agent never starts without its origin).
             ("agent", _) => match m.agents.get(&TerminalId(id)) {
@@ -633,6 +659,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
                 by,
             }),
             cwd: cwd.map(std::path::PathBuf::from),
+            file: file.map(|path| agentloft_protocol::TabFile { path, agent_opens: 0, typed_in: None }),
         });
     }
 
@@ -655,6 +682,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             &placed,
             &pages::of_project(&m.pages, &p.id),
             &rooms::of_project(&m.rooms, &p.id),
+            &files::of_project(&m.files, &p.id),
             &mut layouts::new_node,
         );
         if !repaired.is_empty() {
@@ -777,7 +805,11 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
     for id in &lost_pages {
         m.pages.remove(id);
     }
-    Ok((m, rewrite, orphans, lost_pages))
+    let lost_files = files::orphans(&m);
+    for id in &lost_files {
+        m.files.remove(id);
+    }
+    Ok((m, rewrite, orphans, lost_pages, lost_files))
 }
 
 impl crate::plugins::ports::PluginRecords for SqlDomains {
@@ -872,6 +904,7 @@ impl Model for SqlDomains {
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
                     place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
+                    file: t.file.is_some(),
                 })
             }
             Target::Layout { project, items } => {
@@ -886,6 +919,7 @@ impl Model for SqlDomains {
                     }
                     LayoutItem::Page { page } => m.pages.get(page).is_some_and(|p| &p.project == project),
                     LayoutItem::Room { room } => rooms::owner_of(&m, *room).is_some_and(|(p, _)| p == project),
+                    LayoutItem::File { file } => m.files.get(file).is_some_and(|f| &f.project == project),
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
@@ -894,6 +928,11 @@ impl Model for SqlDomains {
                 let (project, plugin) = rooms::owner_of(&m, *id)?;
                 m.project(project)?;
                 Some(Resolved::Room { room: *id, project: project.clone(), plugin: plugin.clone() })
+            }
+            Target::File(id) => {
+                let project = m.files.get(id)?.project.clone();
+                m.project(&project)?;
+                Some(Resolved::File { file: *id, project })
             }
             Target::Page(id) => {
                 let p = m.pages.get(id)?;
@@ -905,6 +944,10 @@ impl Model for SqlDomains {
             // A placement resolves while its plugin is installed and its project (if any) is live.
             Target::View(id) => {
                 let r = m.views.get(id).filter(|r| m.plugins.contains_key(&r.plugin))?;
+                // A file's view is gone the moment its pane shows another file.
+                if r.file.as_ref().is_some_and(|f| !m.shows(f)) {
+                    return None;
+                }
                 let place = match &r.project {
                     Some(p) => {
                         m.project(p)?;
@@ -919,7 +962,7 @@ impl Model for SqlDomains {
 
     fn snapshot(&self, status: &dyn LiveStatus, seq: &mut dyn FnMut() -> u32) -> StateSnapshot {
         let _emit = self.emitting();
-        let (projects, records, titles, settings, access, recent, layouts, parts, pages, rooms) = {
+        let (projects, records, titles, settings, access, recent, layouts, parts, pages, rooms, files) = {
             let m = self.read();
             let projects: Vec<_> = m.projects.iter().filter(|p| !m.retired.contains(&p.id)).map(|p| p.info()).collect();
             let records: Vec<_> = projects.iter().flat_map(|p: &ProjectInfo| m.tabs_of(&p.id)).collect();
@@ -937,6 +980,7 @@ impl Model for SqlDomains {
                 parts,
                 pages,
                 rooms::infos(&m),
+                m.files.values().filter(|f| m.project(&f.project).is_some()).cloned().collect(),
             )
         };
         let seq = seq();
@@ -957,6 +1001,7 @@ impl Model for SqlDomains {
             views: Vec::new(),
             pages,
             rooms,
+            files,
             actions: Some(Vec::new()),
         }
     }

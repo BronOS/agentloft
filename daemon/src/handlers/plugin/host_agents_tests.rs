@@ -249,7 +249,8 @@ async fn a_watch_narrows_when_the_plugin_is_turned_off_in_a_project() {
     );
     let (m, hash) = read_manifest(pkg.path(), false).unwrap();
     let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-    let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+    let install =
+        Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false, open_types: true };
     r.plugins.install(install).unwrap();
     let id = PluginId("dev.t.watcher".into());
     r.plugins.enable(&id, None, true).unwrap();

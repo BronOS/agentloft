@@ -16,7 +16,7 @@ process.stdout.write(`cask "agentloft" do
   homepage "https://github.com/BronOS/agentloft"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "agentloft.app"
   binary "#{appdir}/agentloft.app/Contents/Resources/agentloft/aloft"

@@ -1043,6 +1043,26 @@ impl Gate {
         self.run(&ports, effects);
     }
 
+    /// Whether the agent of tab `id`, on its run `run`, waits at its prompt as a send needs it, and if so what `type_it`
+    /// answers: it types for the person, in one step with asking what it gets here. `None`: it does not wait there.
+    pub fn at_prompt<T>(
+        &self,
+        id: TerminalId,
+        run: u32,
+        type_it: impl FnOnce(&dyn Fn(&GateView) -> bool) -> T,
+    ) -> Option<T> {
+        let ports = self.ports()?;
+        // Looked up before the tab's lock, as in [`Gate::try_deliver`].
+        let agent = ports.agent(id).filter(|a| a.run == run)?;
+        let tab = self.tab(id)?;
+        let now = ports.now();
+        let t = lock(&tab);
+        let waits = t.status == Some(AgentStatus::Waiting) && t.armed && t.run == agent.run && t.stalled.is_none();
+        let (turns, waiting_at) = (t.turns, t.waiting_at);
+        let empty = |v: &GateView| v.bracketed_paste && !v.draft && !persons_turn(v.submit, turns, waiting_at, now);
+        waits.then(|| type_it(&empty))
+    }
+
     /// Settles the tab's oldest texts that may no longer go in, until one may, and gives that one: a text sent to an
     /// earlier run (closed), a plugin's whose sender may no longer send to this agent's project (sender gone), or one
     /// the adapter now refuses. The sender is asked outside the tab's lock.

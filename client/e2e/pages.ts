@@ -2,6 +2,7 @@
 
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import type { ClientSettings } from '@agentloft/sdk/client-settings.ts'
+import type { FileInfo, FilesOpened } from '@agentloft/sdk/protocol.gen.ts'
 import type { Daemon } from './fixture.ts'
 
 const ctrl = new WeakSet<Daemon>()
@@ -109,4 +110,10 @@ export async function recordViolations(page: Page) {
     if (/Content.Security.Policy|Trusted Type/i.test(m.text())) seen.push(m.text())
   })
   return seen
+}
+
+/** The pane a file opened in. */
+export function paneOf(opened: FilesOpened): FileInfo {
+  if (opened.kind !== 'file') throw new Error(`it opened in no pane: ${opened.kind}`)
+  return opened.file
 }

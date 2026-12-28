@@ -1,0 +1,29 @@
+{
+  "api": 2,
+  "id": "agentloft.files",
+  "name": "Files",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.ts",
+  "description": "The project's files as a tree: open, filter, make, rename, upload, download and throw away.",
+  "author": "agentloft",
+  "icon": "files",
+  "capabilities": {
+    "files": [{ "root": "$project", "access": "write" }],
+    "protocol": ["files.open", "terminals.open", "transfers.offer"]
+  },
+  "contributes": {
+    "views": [
+      { "id": "tree", "page": "view/index.html", "title": "Files", "hosts": ["zone"], "zone": "left", "icon": "files" }
+    ],
+    "actions": [
+      { "id": "newFile", "label": "New file", "place": "viewFrame", "view": "tree", "icon": "filePlus" },
+      { "id": "newFolder", "label": "New folder", "place": "viewFrame", "view": "tree", "icon": "folderPlus" },
+      { "id": "ignored", "label": "Show what git ignores", "place": "tabMenu", "targets": ["view"], "icon": "eye" },
+      { "id": "closeAll", "label": "Close all folders", "place": "tabMenu", "targets": ["view"], "icon": "list" },
+      { "id": "types", "label": "What opens which file…", "place": "tabMenu", "targets": ["view"], "icon": "gear" },
+      { "id": "show", "label": "Show Files", "place": "palette", "icon": "files" }
+    ]
+  }
+}

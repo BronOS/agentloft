@@ -2,10 +2,14 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
 import type { AgentStatus, AskBeforeClose, ErrorCode, GuestInfo, LayoutRefusal, Methods, Settings, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Ask } from '../context.ts'
 import type { Model } from '../session/model.ts'
-import { closesSent, createActions, downNotice, openOwn, refusalWords, type Call } from './actions.ts'
+import { closesSent, createActions, downNotice, lostSight, openOwn, refusalWords, type ActionDeps, type Call } from './actions.ts'
+import { focus } from '../terminal/focus.ts'
+
+const system = vi.hoisted(() => ({ opened: [] as string[] }))
+vi.mock('../files/system.ts', () => ({ openInSystem: async (_: string, path: string) => void system.opened.push(path), reveal: null, download: null, REVEAL: '' }))
 
 const tab = (terminal: number): TabInfo => ({
   terminal,
@@ -46,6 +50,7 @@ function model(guests: GuestInfo[]): Model {
     repaired: {},
     pages: {},
     rooms: {},
+    files: {},
     settings: null,
     access: { devices: [], guests, invites: [] },
     recent: [],
@@ -77,6 +82,8 @@ function win(guests: GuestInfo[]) {
     opened: () => {},
     openedPage: () => {},
     openedRoom: () => {},
+    openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},
@@ -91,7 +98,59 @@ function sentence(e: unknown): string {
   return words
 }
 
+const nothing = () => {}
+/** What a window's actions ask of the window, for one that shows nothing. */
+const deps = (m: Model): Omit<ActionDeps, 'call'> => ({
+  project: () => m.projects[0]!,
+  model: () => m,
+  shown: () => 1,
+  notice: nothing,
+  ask: nothing,
+  panels: () => null,
+  opened: nothing,
+  openedPage: nothing,
+  openedRoom: nothing,
+  openedFile: nothing,
+  openedCommand: nothing,
+  closed: nothing,
+  openProject: nothing,
+  showTab: nothing,
+})
+
 describe('actions', () => {
+  it('a file opened another way is shown where it went; the system’s app shows itself', async () => {
+    const m = model([])
+    const shown: string[] = []
+    const answers: Methods['files.openWith']['result'][] = [
+      { kind: 'file', file: { id: 5, project: 'p1', path: 'a.sh', opener: { kind: 'card' }, preview: false, generation: 1 } },
+      { kind: 'terminal', terminal: 9, path: 'a.sh' },
+      { kind: 'system', path: 'a.sh' },
+    ]
+    const actions = createActions({
+      ...deps(m),
+      call: (() => Promise.resolve(answers.shift())) as Call,
+      openedFile: (file) => shown.push(`file ${file}`),
+      openedCommand: (terminal) => shown.push(`terminal ${terminal}`),
+    })
+    for (let i = 0; i < 3; i++) await actions.openFileWith({ project: 'p1', path: 'a.sh' }, { opener: { kind: 'system' }, place: 'tab', always: false })
+    expect(shown).toEqual(['file 5', 'terminal 9'])
+  })
+
+  it('a double click starts the system’s app once; a click later on, again', async () => {
+    const at = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    system.opened.length = 0
+    const m = model([])
+    const actions = createActions({ ...deps(m), call: ((_, p) => Promise.resolve({ kind: 'system', path: (p as { path: string }).path })) as Call })
+    const open = (path: string, keep: boolean) => actions.openFile({ project: 'p1', path, keep })
+    await Promise.all([open('a.pdf', false), open('a.pdf', true)])
+    expect(system.opened).toEqual(['a.pdf'])
+    await open('b.pdf', false)
+    at.mockReturnValue(3000)
+    await open('b.pdf', false)
+    expect(system.opened).toEqual(['a.pdf', 'b.pdf', 'b.pdf'])
+    at.mockRestore()
+  })
+
   it('docking tells who loses sight', { timeout: 2000 }, async () => {
     const w = win([
       guest('Sam'),
@@ -116,6 +175,12 @@ describe('actions', () => {
     const alone = win([guest('Ann', { online: false })])
     await alone.actions.move({ kind: 'terminal', terminal: 1 }, { kind: 'dock', where: 'bottom' })
     expect(alone.notices).toEqual([])
+  })
+
+  it('nobody loses sight of a file opened in a terminal program: no guest saw it', () => {
+    const m: Model = { ...model([guest('Sam')]), tabs: { p1: [{ ...tab(1), file: { path: 'notes.md' } }, tab(2)] } }
+    expect(lostSight(m, 'p1', [1])).toBeNull()
+    expect(lostSight(m, 'p1', [1, 2])).toBe('Sam no longer sees it.')
   })
 
   it('a stop has its own words', () => {
@@ -204,6 +269,8 @@ async function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?:
     opened: () => {},
     openedPage: () => {},
     openedRoom: () => {},
+    openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},
@@ -236,6 +303,8 @@ function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?
     opened: () => {},
     openedPage: () => {},
     openedRoom: () => {},
+    openedFile: () => {},
+    openedCommand: () => {},
     closed: () => {},
     openProject: () => {},
     showTab: () => {},
@@ -353,5 +422,23 @@ describe('opening a project', () => {
     await openOwn({ project: 'p2', terminal: 7 }, 'p1', a.show('p2 t7'), a.bridge)
     await openOwn({ project: 'p1', terminal: 3 }, 'p1', a.show('p1 t3'), a.bridge)
     expect([a.opened, a.shown]).toEqual([[['p2', 7]], ['p1 t3']])
+  })
+})
+
+describe('closing a file', () => {
+  it('beside the shown terminal, with the keys in it, hands them back; one with the keys elsewhere leaves them', async () => {
+    const main: Layout['main'] = [{ kind: 'split', id: 'n2', axis: 'row', children: [{ kind: 'pane', terminal: 1 }, { kind: 'file', file: 5 }] }]
+    const m: Model = { ...model([]), files: { 5: { id: 5, project: 'p1', path: 'a.ts', opener: { kind: 'card' }, preview: false, generation: 1 } }, layouts: { p1: { rev: 4, layout: { ...layout, main } } } }
+    const actions = createActions({ call: (() => Promise.resolve({})) as Call, project: () => m.projects[0]!, model: () => m, shown: () => 1, notice: () => {} } as unknown as Parameters<typeof createActions>[0])
+    const close = async () => {
+      actions.closeFile(5)
+      await new Promise((done) => setTimeout(done))
+    }
+    focus.off()
+    await close()
+    expect(focus.terminal).toBe(1)
+    focus.take(3)
+    await close()
+    expect(focus.terminal).toBe(3)
   })
 })

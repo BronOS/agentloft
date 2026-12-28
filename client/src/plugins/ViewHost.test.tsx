@@ -67,7 +67,9 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
     views: new Map(opts.views.map((v) => [v.placement, v])),
     pages: new Map(),
     rooms: new Map(),
-    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {} },
+    files: new Map(),
+    news: new Set(),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {} },
     guest: opts.guest ?? false,
     panels: NO_PANEL_STATE,
     panelStore: null,
@@ -143,9 +145,9 @@ describe('a view in its host', () => {
 
 describe('which views a layer draws', () => {
   it('the_guest_view_draws_only_main_tab_views', () => {
-    expect(windowPlacements(LAYOUT, true)).toEqual([5])
+    expect(windowPlacements(LAYOUT, true, new Map(), new Map())).toEqual([5])
     // The owner's window layer: the tab row's, the panels' and the bar's slots; overlays are their dialog's.
-    expect(windowPlacements(LAYOUT, false)).toEqual([5, 6, 8])
+    expect(windowPlacements(LAYOUT, false, new Map(), new Map())).toEqual([5, 6, 8])
   })
 
   it('the page’s address carries one fragment, this window’s, in place of the daemon’s', () => {

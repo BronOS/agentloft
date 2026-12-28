@@ -16,7 +16,7 @@ use axum::extract::ws::{self, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, get, post, put};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -198,6 +198,14 @@ pub struct Front {
     body_deadline: std::time::Duration,
     /// The `/v/` reads sent at once, across every page and per ticket.
     reads: Arc<plugin::Reads>,
+    /// The open files' bytes; `None` (every `/d/` and `/u/` request an empty 204) until they are wired.
+    pub transfers: Option<Arc<crate::transfers::Transfers>>,
+    /// The `/d/` reads sent at once, across every window and per connection.
+    transfer_reads: plugin::Reads,
+    /// The `/u/` texts taken in at once: each is held whole until it is written.
+    saves: Arc<tokio::sync::Semaphore>,
+    /// The `/u/` pieces of uploads taken in at once, held whole as well.
+    pieces: Arc<tokio::sync::Semaphore>,
 }
 
 impl Front {
@@ -213,6 +221,10 @@ impl Front {
             uploads: Arc::new(tokio::sync::Semaphore::new(plugin::UPLOADS_AT_ONCE)),
             body_deadline: plugin::BODY_DEADLINE,
             reads: Arc::new(plugin::Reads::new()),
+            transfers: None,
+            transfer_reads: plugin::Reads::new(),
+            saves: Arc::new(tokio::sync::Semaphore::new(transfer::SAVES_AT_ONCE)),
+            pieces: Arc::new(tokio::sync::Semaphore::new(transfer::PIECES_AT_ONCE)),
         }
     }
 
@@ -225,6 +237,12 @@ impl Front {
     /// Serves the views' files under their tickets.
     pub fn with_views(mut self, views: crate::plugins::page_files::PageFiles) -> Front {
         self.views = Some(Arc::new(views));
+        self
+    }
+
+    /// Serves the open files' bytes for their tokens.
+    pub fn with_transfers(mut self, transfers: Arc<crate::transfers::Transfers>) -> Front {
+        self.transfers = Some(transfers);
         self
     }
 
@@ -275,6 +293,12 @@ fn handler<S: Lookup + Connections + 'static>(
         }
         (HttpMethod::Post, Auth::Ticket, "/v/{ticket}/blob") => {
             post(move |req: Request| async move { plugin::blob_put(&front, req).await })
+        }
+        (HttpMethod::Get, Auth::Token, "/d/{token}") => {
+            get(move |req: Request| async move { transfer::get(&front, req).await })
+        }
+        (HttpMethod::Put, Auth::Token, "/u/{token}") => {
+            put(move |req: Request| async move { transfer::put(&front, req).await })
         }
         (HttpMethod::Post, Auth::Redeem, "/auth/redeem") => {
             post(move |axum::Extension(asker): axum::Extension<Asker>, headers: HeaderMap, body: Body| async move {
@@ -475,8 +499,10 @@ async fn front_door(
         Method::GET | Method::HEAD if path == SOCKET_PATH => Kind::Upgrade,
         // A view's files and a page's blob upload: the ticket is the capability.
         Method::GET | Method::HEAD | Method::POST if path.starts_with("/v/") => Kind::Ticket,
+        // A file's bytes: the token is the capability.
+        Method::GET | Method::HEAD if path.starts_with("/d/") => Kind::Token,
         Method::GET | Method::HEAD => Kind::Static,
-        // A POST, and any other method (which no route takes), must prove our Origin.
+        // A POST, a PUT (`/u/`), and any other method (which no route takes) must prove our Origin.
         _ => Kind::Post,
     };
     let doors = front.doors();
@@ -527,6 +553,7 @@ async fn front_door(
                 Kind::Post => "post",
                 Kind::Upgrade => "upgrade",
                 Kind::Ticket => "ticket",
+                Kind::Token => "token",
             };
             crate::audit::front_door_refused(kind, why.word());
             empty(StatusCode::FORBIDDEN)
@@ -536,6 +563,11 @@ async fn front_door(
     match front_door::class(&path) {
         front_door::Class::App => {
             for (name, value) in front_door::security_headers(sees_a_secret(&path)) {
+                out.insert(name, HeaderValue::from_static(value));
+            }
+        }
+        front_door::Class::Bytes => {
+            for (name, value) in front_door::token_headers() {
                 out.insert(name, HeaderValue::from_static(value));
             }
         }
@@ -571,6 +603,7 @@ fn cache_control(path: &str) -> &'static str {
 }
 
 mod plugin;
+mod transfer;
 
 #[cfg(test)]
 mod tests;

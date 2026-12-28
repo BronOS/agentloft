@@ -9,6 +9,7 @@ import { keyOf as keyOfTop, topOf } from '@agentloft/sdk/layout.ts'
 import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
+import { fileWithKeys } from '../files/keys.ts'
 import { navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import { paneCommands } from './Centre.tsx'
@@ -48,10 +49,13 @@ export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand 
     newTabMenu: owner ? () => document.querySelector<HTMLButtonElement>('.bar .plus')?.click() : null,
     closeTab: owner
       ? () => {
+          const file = fileWithKeys()
+          if (file !== null) return w.actions.closeFile(file)
           const t = focusedInRow()
           const top = w.layout.main.find((x) => keyOfTop(x) === w.view.selected)
           if (t !== null) w.actions.close([t])
           else if (top?.kind === 'page') w.actions.closePage(top.page)
+          else if (top?.kind === 'file') w.actions.closeFile(top.file)
         }
       : null,
     // Both keys open the switcher: every tab, most recent first.

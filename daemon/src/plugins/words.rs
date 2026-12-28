@@ -74,9 +74,20 @@ pub struct Caps {
     pub copied: Vec<String>,
     /// The commands its files let its agents run without asking.
     pub allows: Vec<HomeAllow>,
+    /// What it opens files with.
+    pub openers: Vec<Opens>,
+}
+
+/// One opener, by its id, and whether it changes the files opened with it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Opens {
+    pub id: String,
+    pub write: bool,
 }
 
 const SETTING: &str = "$setting:";
+/// The key of the line on its openers (one for them all), before `read` or `write`.
+const OPENS: &str = "opens:";
 
 fn setting(s: &str) -> bool {
     s.starts_with(SETTING)
@@ -113,6 +124,9 @@ fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
         ProtocolRight::TerminalsRead => ("term", vec![t("See your terminals' names and bring one to the front")]),
         ProtocolRight::FilesOutside => {
             ("file", vec![t("Read files outside the project that you open from it, read-only")])
+        }
+        ProtocolRight::FilesOpen => {
+            ("file", vec![t("Open files of the project when you click, in what you chose for them")])
         }
         ProtocolRight::LinksOpen => ("external", vec![t("Open links in your browser when you click")]),
         ProtocolRight::TransfersOffer => ("file", vec![t("Offer files for you to download")]),
@@ -240,6 +254,10 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
         };
         out.push(line(format!("write:{}", f.root), Tone::Write, "pen", text, more));
     }
+    if caps.openers.iter().any(|o| o.write) {
+        let text = vec![t("Reads and changes the files you open with it")];
+        out.push(line(format!("{OPENS}write"), Tone::Write, "pen", text, None));
+    }
     // The network.
     let public = caps.net.iter().any(|n| n == "public");
     if public {
@@ -280,6 +298,10 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             _ => vec![t("Read a folder you choose in its settings")],
         };
         out.push(line(format!("read:{}", f.root), Tone::Read, "files", text, None));
+    }
+    if !caps.openers.is_empty() && !caps.openers.iter().any(|o| o.write) {
+        let text = vec![t("Reads the files you open with it")];
+        out.push(line(format!("{OPENS}read"), Tone::Read, "files", text, None));
     }
     for host in &caps.oauth {
         out.push(line(
@@ -361,6 +383,7 @@ pub fn caps(m: &Manifest) -> Caps {
         linked: home.map(|h| h.link.clone()).unwrap_or_default(),
         copied: home.map(|h| h.copy.clone()).unwrap_or_default(),
         allows: home.map(|h| h.allows.clone()).unwrap_or_default(),
+        openers: m.contributes.openers.iter().map(|o| Opens { id: o.id.clone(), write: o.write }).collect(),
     }
 }
 
@@ -516,6 +539,17 @@ fn home_widens(old: &Caps, new: &Caps) -> bool {
     !added(&new.linked, &old.linked).is_empty() || !added(&new.copied, &before).is_empty()
 }
 
+/// The openers `new` adds, and those that now also change files.
+fn openers_added(old: &Caps, new: &Caps) -> Vec<Opens> {
+    let had = |o: &Opens| old.openers.iter().any(|b| b.id == o.id && (b.write || !o.write));
+    new.openers.iter().filter(|o| !had(o)).cloned().collect()
+}
+
+/// The line for these openers only, if any.
+fn openers_line(openers: Vec<Opens>) -> Option<Line> {
+    lines(&Caps { openers, ..Caps::default() }).into_iter().find(|l| l.key.starts_with(OPENS))
+}
+
 /// The line for these programs only, if any, in the words of what runs them.
 fn run_line(programs: Vec<String>, adapter: bool) -> Option<Line> {
     lines(&Caps { run: programs, adapter, ..Caps::default() }).into_iter().find(|l| named_run(&l.key))
@@ -536,6 +570,8 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
         } else if skills_line(&l.key) {
             // A skill folder not there before is new instructions for every agent; one fewer is not.
             (!added(&new.skills, &old.skills).is_empty()).then_some(l)
+        } else if l.key.starts_with(OPENS) {
+            openers_line(openers_added(old, new))
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
         } else if l.key == "net:$setting" || l.key == "run:$setting" {
@@ -576,6 +612,14 @@ pub fn kept_lines(old: &Caps, new: &Caps) -> Vec<Line> {
                 return (!new.skills.is_empty() && added(&new.skills, &old.skills).is_empty())
                     .then(|| lines(new).into_iter().find(|l| skills_line(&l.key)))
                     .flatten();
+            }
+            if l.key.starts_with(OPENS) {
+                // What stays, unless the new line says as much or more.
+                let fresh = openers_line(openers_added(old, new)).map(|l| l.tone);
+                let before = |o: &&Opens| old.openers.iter().any(|b| b.id == o.id);
+                let stays = openers_line(new.openers.iter().filter(before).cloned().collect())?;
+                let said = fresh == Some(Tone::Write) || fresh == Some(stays.tone);
+                return (!said).then_some(stays);
             }
             (l.key != "none" && now.contains(&l.key)).then_some(l)
         })
@@ -637,6 +681,7 @@ mod tests {
             linked: vec![],
             copied: vec![],
             allows: vec![],
+            openers: vec![],
         }
     }
 
@@ -807,6 +852,44 @@ mod tests {
             render(&widening_lines(&old, &new)),
             ["Run new May change `.git/` in your project: what it holds may run as you"]
         );
+    }
+
+    fn opens(openers: &[(&str, bool)]) -> Caps {
+        let openers = openers.iter().map(|(id, write)| Opens { id: id.to_string(), write: *write }).collect();
+        Caps { openers, ..Caps::default() }
+    }
+
+    /// One line for all its openers, the strongest of them.
+    #[test]
+    fn openers_say_what_they_do_with_the_files() {
+        let reads = "Read Reads the files you open with it";
+        let writes = "Write Reads and changes the files you open with it";
+        assert_eq!(render(&lines(&opens(&[("pdf", false), ("png", false)]))), [reads]);
+        assert_eq!(render(&lines(&opens(&[("pdf", false), ("code", true)]))), [writes]);
+    }
+
+    /// An update that adds an opener or `write` asks again; one that takes them away does not.
+    #[test]
+    fn a_new_opener_or_its_write_widens() {
+        let reads = ["Read new Reads the files you open with it"];
+        let writes = ["Write new Reads and changes the files you open with it"];
+        let kept = "Read Reads the files you open with it";
+        let kept_write = "Write Reads and changes the files you open with it";
+        let one = opens(&[("a", false)]);
+        for (old, new, fresh, stays) in [
+            (Caps::default(), one.clone(), &reads[..], &[][..]),
+            (one.clone(), one.clone(), &[], &[kept]),
+            (one.clone(), opens(&[("a", true)]), &writes, &[]),
+            (one.clone(), opens(&[("a", false), ("b", false)]), &reads, &[]),
+            (one.clone(), opens(&[("a", false), ("b", true)]), &writes, &[]),
+            (opens(&[("a", true)]), opens(&[("a", true), ("b", false)]), &reads, &[kept_write]),
+            (opens(&[("a", true)]), one.clone(), &[], &[kept]),
+            (opens(&[("a", true), ("b", false)]), one.clone(), &[], &[kept]),
+            (one.clone(), Caps::default(), &[], &[]),
+        ] {
+            assert_eq!(render(&widening_lines(&old, &new)), fresh, "{:?} to {:?}", old.openers, new.openers);
+            assert_eq!(render(&kept_lines(&old, &new)), stays, "{:?} to {:?}", old.openers, new.openers);
+        }
     }
 
     #[test]

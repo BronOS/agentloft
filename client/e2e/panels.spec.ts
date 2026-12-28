@@ -1,4 +1,4 @@
-import { closeIn, inStrip, menuIn, showIn, shownIn, strip } from './goals/layout-helpers.ts'
+import { closeIn, inStrip, menuIn, showIn, shownIn, strip, topTab } from './goals/layout-helpers.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -383,7 +383,7 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await expect(left).toHaveCount(0)
   await expect(button).toHaveAttribute('aria-pressed', 'false')
 
-  // Shown on the left of the centre, with its splitter at 28% of the window (its strip is part of that).
+  // Shown on the left of the centre, 260 px wide beside its strip, which is 24% of this window.
   await button.click()
   await expect(left.getByText('The left panel is empty')).toBeVisible()
   await expect(bottom).toHaveCount(0)
@@ -392,15 +392,15 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   expect(l.x + l.width).toBeLessThanOrEqual(c.x)
   const splitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await expect(splitter).toHaveAttribute('aria-orientation', 'vertical')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
 
-  // The keys move it, and a double click puts it back at 28%.
+  // The keys move it, and a double click puts it back.
   await splitter.focus()
   await page.keyboard.press('ArrowRight')
-  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '29')
   await expect.poll(async () => (await left.boundingBox())!.width).toBeGreaterThan(l.width)
   await splitter.dblclick()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
   await page.keyboard.press('ArrowRight')
 
   // The right and left panels at once leave the centre between them, in a window with room for all three.
@@ -418,7 +418,7 @@ test('a left panel: its button, its splitter, its size per project', async ({ pa
   await page.reload()
   await expect(centre).toBeVisible()
   await button.click()
-  await expect(splitter).toHaveAttribute('aria-valuenow', '33')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '29')
 })
 
 const leftPanel = (page: Page) => page.getByRole('complementary', { name: 'Left panel' })
@@ -477,13 +477,13 @@ test('the left panel with a program comes back after a reload: shown, hidden as 
   await expect(button).toHaveAttribute('aria-pressed', 'true')
 
   // Dragged wider.
-  await expect(splitter).toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).toHaveAttribute('aria-valuenow', '24')
   const box = (await splitter.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 5 })
   await page.mouse.up()
-  await expect(splitter).not.toHaveAttribute('aria-valuenow', '28')
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', '24')
   const size = (await splitter.getAttribute('aria-valuenow'))!
   const width = (await left.boundingBox())!.width
 
@@ -583,12 +583,107 @@ test('the left, right and bottom panels at once do not overlap each other or the
   const leftSplitter = page.getByRole('separator', { name: 'Resize the left panel' })
   await leftSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
-  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '48')
+  await expect(leftSplitter).toHaveAttribute('aria-valuenow', '44')
   const rightSplitter = page.getByRole('separator', { name: 'Resize the right panel' })
   await rightSplitter.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
   await expect(rightSplitter).toHaveAttribute('aria-valuenow', '52')
   await check()
+})
+
+/** The answer to a close waits until it is let go (`answer`, once it `came`). What the daemon tells of the close does not;
+ * `all`: nothing the daemon says comes before that answer. */
+async function lateCloses(page: Page, all = false) {
+  const behind: (string | Buffer)[] = []
+  let closing: number | undefined
+  let answer: (() => void) | undefined
+  await page.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      if (typeof m === 'string') {
+        const msg = JSON.parse(m) as { id?: number; method?: string }
+        if (msg.method === 'terminal.close') closing = msg.id
+      }
+      server.send(m)
+    })
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? (JSON.parse(m) as { id?: number; type?: string }) : {}
+      if (msg.type === 'response' && closing !== undefined && msg.id === closing) {
+        closing = undefined
+        answer = () => {
+          ws.send(m)
+          for (const b of behind.splice(0)) ws.send(b)
+        }
+      } else if (all && (closing !== undefined || answer)) behind.push(m)
+      else ws.send(m)
+    })
+  })
+  return {
+    came: () => expect.poll(() => answer !== undefined).toBe(true),
+    answer: () => {
+      const go = answer!
+      answer = undefined
+      go()
+    },
+  }
+}
+
+test('a close answered late leaves the keys where the person has gone meanwhile', async ({ page }) => {
+  const late = await lateCloses(page)
+  await dock(await shell('one'), 'right')
+  await dock(await shell('two'), 'right')
+  await open(page)
+  const keys = page.getByRole('main').getByRole('textbox', { name: 'Terminal input' })
+  await page.getByRole('main').locator('.xterm').click()
+  await expect(keys).toBeFocused()
+  const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  for (const goesOn of [true, false]) {
+    const buttons = strip(page, 'right').getByRole('button')
+    const left = (await buttons.count()) - 1
+    await buttons.last().focus()
+    await page.keyboard.press('Delete')
+    await expect(buttons).toHaveCount(left)
+    await late.came()
+    if (goesOn) await splitter.focus()
+    late.answer()
+    if (!goesOn) {
+      await expect(keys).toBeFocused()
+      break
+    }
+    // Past the frame the terminal would take them in.
+    await page.waitForTimeout(200)
+    await expect(splitter).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(splitter).toHaveAttribute('aria-valuenow', '77')
+  }
+})
+
+test('the shown tab closed, its answer late: the keys stay where the person has gone, else go to the next tab', async ({ page }) => {
+  // A slow connection: the tab is still the shown one when the answer comes.
+  const late = await lateCloses(page, true)
+  await dock(await shell('side'), 'right')
+  await shell('next')
+  await shell('last')
+  await open(page)
+  const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
+  for (const [shown, next, goesOn] of [['t1', 'next', true], ['next', 'last', false]] as const) {
+    const centre = page.getByRole('main', { name: shown })
+    await centre.locator('.xterm').click()
+    await expect(centre.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+    await topTab(page, shown).hover()
+    await page.getByRole('button', { name: `Close ${shown}` }).click()
+    await late.came()
+    if (goesOn) await splitter.focus()
+    late.answer()
+    await expect(page.getByRole('main', { name: next })).toBeVisible()
+    if (goesOn) {
+      // Past the frame the terminal would take them in.
+      await page.waitForTimeout(200)
+      await expect(splitter).toBeFocused()
+      await page.keyboard.press('ArrowRight')
+      await expect(splitter).toHaveAttribute('aria-valuenow', '77')
+    } else await expect(page.getByRole('main', { name: next }).getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  }
 })
 
 test('a strip with many things: one stop for Tab, the arrows along it, and nothing leaves the window', async ({ page }) => {
@@ -630,6 +725,8 @@ test('a strip with many things: one stop for Tab, the arrows along it, and nothi
   await expect.poll(() => docked('right')).toEqual(ids.filter((_, i) => i !== 1))
   await expect(shownIn(page, 'right')).toHaveCount(2)
   await expect(seven).toBeVisible()
+  // The keys go back to the terminal that had them.
+  await expect(seven.getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
 
   // At the panel's narrowest a name gives way to its menu, and nothing leaves the panel.
   const splitter = page.getByRole('separator', { name: 'Resize the right panel' })

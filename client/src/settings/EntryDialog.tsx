@@ -4,6 +4,7 @@
 
 import type { AgentInfo, EntryPlace, Launch, MenuEntry, MenuScope, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
+import { effortsOf, STATE_WORDS } from '../agents/offers.ts'
 import { newId } from '../ui/id.ts'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
@@ -65,20 +66,6 @@ function PlacePic({ place }: { place: EntryPlace }): ReactNode {
       <rect className="on" x={x} y={y} width={w} height={h} rx={1.5} />
     </svg>
   )
-}
-
-/** The efforts a model offers; "Default" passes nothing. */
-export function effortsOf(agent: AgentInfo | undefined, model: string) {
-  if (!agent) return []
-  return agent.models.find((m) => m.id === model)?.efforts ?? agent.efforts
-}
-
-/** Why an agent would not start as it is, beside its name; ready and checking say nothing. */
-export const STATE_WORDS: Partial<Record<AgentInfo['state'], string>> = {
-  notInstalled: 'not installed',
-  notSignedIn: 'not signed in',
-  notApproved: 'not approved yet',
-  failed: 'its check failed',
 }
 
 export function EntryDialog({

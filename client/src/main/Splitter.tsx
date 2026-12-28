@@ -23,7 +23,7 @@ export function Splitter(p: {
   at: number
   set(at: number): void
   label: string
-  reset?: number
+  reset?: number | (() => number)
   /** The panel it belongs to, for the stylesheet to place it; `over`: that one is over the centre. */
   side?: string
   over?: boolean
@@ -35,13 +35,14 @@ export function Splitter(p: {
   const across = axis === 'row'
   const now = Math.round(at * 100)
   const to = (v: number) => set(clamp(v))
+  const start = () => (typeof reset === 'number' ? reset : reset())
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = across ? { ArrowLeft: -STEP, ArrowRight: STEP }[e.key] : { ArrowUp: -STEP, ArrowDown: STEP }[e.key]
     let next: number | null = step === undefined ? null : at + step
     if (e.key === 'Home') next = MIN
     else if (e.key === 'End') next = MAX
-    else if (e.key === 'Enter') next = reset
+    else if (e.key === 'Enter') next = start()
     if (next === null) return
     e.preventDefault()
     to(next)
@@ -87,7 +88,7 @@ export function Splitter(p: {
       aria-valuetext={`${now} percent`}
       title={reset === 0.5 ? 'Drag to resize · double-click to make them equal' : 'Drag to resize · double-click to reset'}
       onKeyDown={onKeyDown}
-      onDoubleClick={() => to(reset)}
+      onDoubleClick={() => to(start())}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onLostPointerCapture={onLostPointerCapture}

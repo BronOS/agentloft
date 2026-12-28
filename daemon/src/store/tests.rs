@@ -285,6 +285,7 @@ fn schema_2_becomes_layouts_in_order() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
+        &Default::default(),
         &mut mint,
     );
     assert_eq!(one, crate::layout::flat(&ids(&[2, 3, 1])), "the tabs' order, every one in the main area");
@@ -292,6 +293,7 @@ fn schema_2_becomes_layouts_in_order() {
     let (two, moved) = crate::layout::repair(
         &doc("p_two"),
         &[],
+        &Default::default(),
         &Default::default(),
         &Default::default(),
         &Default::default(),

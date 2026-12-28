@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::methods::{LayoutItem, ProjectId, TerminalId};
-use crate::plugin::{PageId, PlacementId, PluginId, RoomId};
+use crate::plugin::{FileId, PageId, PlacementId, PluginId, RoomId};
 
 /// A named right a method requires (foundations §2). Which principal holds which capability is the daemon's
 /// grant rule (`daemon/src/access.rs`), not the protocol's: the protocol only says what each method needs.
@@ -48,8 +48,12 @@ pub enum Capability {
     BrowserEdit,
     /// Show a page in a window: load it, type an address, report how it went. The owner's.
     BrowserUse,
-    /// The folders outside a project its pages may show. The owner's.
-    BrowserFolders,
+    /// The folders outside a project it may show files from, or change them in. The owner's.
+    FoldersAllow,
+    /// Open a file of a project in its windows. An owner, or an unbound agent in its own project.
+    FileOpen,
+    /// An open file's pane in a window: read the file, keep, move or close the pane. The owner's.
+    FileUse,
     /// See a project's rooms, their messages and documents. The owner's.
     RoomRead,
     /// Pause, resume, end and delete a room, remove a member, turn its automatic delivery off, show it. The person's,
@@ -85,6 +89,9 @@ pub enum Capability {
     FilesWrite,
     /// A plugin's backend reading a file outside its folders, under core's outside-file rule.
     FilesOutside,
+    /// A plugin's backend having a file of a project opened, or shown in the file manager, by the owner's click; never for
+    /// a guest's cause.
+    HostFilesOpen,
     /// A plugin's backend fetching any public address through the daemon.
     NetPublic,
     /// A plugin's backend signing the person in at a provider; never for a guest's cause.
@@ -118,7 +125,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 51] = [
+    pub const ALL: [Capability; 54] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -138,7 +145,9 @@ impl Capability {
         Capability::BrowserOpen,
         Capability::BrowserEdit,
         Capability::BrowserUse,
-        Capability::BrowserFolders,
+        Capability::FoldersAllow,
+        Capability::FileOpen,
+        Capability::FileUse,
         Capability::RoomRead,
         Capability::RoomManage,
         Capability::RoomUse,
@@ -156,6 +165,7 @@ impl Capability {
         Capability::FilesRead,
         Capability::FilesWrite,
         Capability::FilesOutside,
+        Capability::HostFilesOpen,
         Capability::NetPublic,
         Capability::OAuthSignIn,
         Capability::Notify,
@@ -194,7 +204,9 @@ impl Capability {
             Capability::BrowserOpen => "browser.open",
             Capability::BrowserEdit => "browser.edit",
             Capability::BrowserUse => "browser.use",
-            Capability::BrowserFolders => "browser.folders",
+            Capability::FoldersAllow => "folders.allow",
+            Capability::FileOpen => "file.open",
+            Capability::FileUse => "file.use",
             Capability::RoomRead => "room.read",
             Capability::RoomManage => "room.manage",
             Capability::RoomUse => "room.use",
@@ -212,6 +224,7 @@ impl Capability {
             Capability::FilesRead => "files.read",
             Capability::FilesWrite => "files.write",
             Capability::FilesOutside => "files.outside",
+            Capability::HostFilesOpen => "host.files.open",
             Capability::NetPublic => "net.public",
             Capability::OAuthSignIn => "oauth.signIn",
             Capability::Notify => "notify",
@@ -252,4 +265,6 @@ pub enum Target {
     Page(PageId),
     /// The method acts on one room; the daemon looks up its project.
     Room(RoomId),
+    /// The method acts on one open file's pane; the daemon looks up its project.
+    File(FileId),
 }

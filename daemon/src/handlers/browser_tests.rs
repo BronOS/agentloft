@@ -115,7 +115,7 @@ async fn an_agent_reaches_only_the_pages_it_opened_and_never_a_key() {
     assert_eq!(mine(r.call(&other, "browser.list", list.clone()).await.unwrap()), 0);
     assert_eq!(mine(r.call(&me, "browser.list", list).await.unwrap()), 1);
     let folder = json!({"project": r.p.0, "folder": r.base.join("mocks").to_str()});
-    for method in ["browser.allowFolder", "browser.forgetFolder", "browser.folders"] {
+    for method in ["folders.allow", "folders.forget", "folders.allowed"] {
         assert_eq!(r.call(&agent, method, folder.clone()).await.unwrap_err().code, ErrorCode::Refused, "{method}");
     }
     r.call(&agent, "browser.close", id).await.unwrap();
@@ -132,19 +132,19 @@ async fn a_folder_outside_is_asked_once_until_it_is_taken_back() {
     assert_eq!(page.state, PageState::AsksFolder { folder: mocks.clone() });
     assert_eq!(r.load(&me, &page).await, PageLoad::AskFolder { folder: mocks.clone() });
     let folder = json!({"project": r.p.0, "folder": mocks});
-    r.call(&me, "browser.allowFolder", folder.clone()).await.unwrap();
+    r.call(&me, "folders.allow", folder.clone()).await.unwrap();
     assert!(r.d.page(page.id).unwrap().loads > page.loads, "the page loads again by itself");
     let PageLoad::Url { url, .. } = r.load(&me, &page).await else { panic!("not loaded") };
     assert_eq!(body(&url).await, (200, "page b".into()));
     assert_eq!(r.open(&agent, outside.to_str().unwrap()).await.unwrap().state, PageState::Waiting, "not asked again");
-    r.call(&me, "browser.forgetFolder", folder.clone()).await.unwrap();
+    r.call(&me, "folders.forget", folder.clone()).await.unwrap();
     assert_eq!(r.load(&me, &page).await, PageLoad::AskFolder { folder: mocks });
     // From a desktop window, only after the system's dialog.
     let mut window = Conn::new(&r.s, crate::state::owner(), 9);
     window.caller = window.caller.by_ticket();
-    assert_eq!(r.call(&window, "browser.allowFolder", folder).await.unwrap_err().code, ErrorCode::Refused);
+    assert_eq!(r.call(&window, "folders.allow", folder).await.unwrap_err().code, ErrorCode::Refused);
     let data = json!({"project": r.p.0, "folder": r.base.join("data").to_str()});
-    assert_eq!(r.call(&me, "browser.allowFolder", data).await.unwrap_err().code, ErrorCode::Failed);
+    assert_eq!(r.call(&me, "folders.allow", data).await.unwrap_err().code, ErrorCode::Failed);
 }
 
 /// A removed project takes its yeses with it: the folder's address is dead, and a project of its own there loads anew.
@@ -155,7 +155,7 @@ async fn a_removed_project_s_folders_are_served_no_more() {
     let mocks = r.base.join("mocks");
     let there = r.d.add(mocks.clone()).unwrap().id;
     let page = r.open(&me, mocks.join("b.html").to_str().unwrap()).await.unwrap();
-    r.call(&me, "browser.allowFolder", json!({"project": r.p.0, "folder": mocks.to_str()})).await.unwrap();
+    r.call(&me, "folders.allow", json!({"project": r.p.0, "folder": mocks.to_str()})).await.unwrap();
     let PageLoad::Url { url, .. } = r.load(&me, &page).await else { panic!("not loaded") };
     let own = r.call(&me, "browser.open", json!({"project": there.0, "address": "b.html"})).await.unwrap();
     let own: PageInfo = serde_json::from_value(own["page"].clone()).unwrap();

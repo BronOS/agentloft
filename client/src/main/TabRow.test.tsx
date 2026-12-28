@@ -1,5 +1,5 @@
 import type { Bridge, OpenWindow } from '@agentloft/sdk/bridge.ts'
-import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
 import { createView } from '@agentloft/sdk/view.ts'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
@@ -41,7 +41,7 @@ const group = (id: string, ...ts: number[]) => ({ kind: 'group' as const, id, me
 const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })
 
 /** A window over a layout that a test changes, with a real view; nothing it does reaches a daemon. */
-function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; actions?: Partial<Actions> } = {}) {
+function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boolean; views?: ViewInfo[]; files?: FileInfo[]; news?: string[]; actions?: Partial<Actions> } = {}) {
   let layout = start
   const listeners = new Set<() => void>()
   const view = createView({ layout: () => layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: o.start ?? null, moved: () => {} })
@@ -51,6 +51,8 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     tabs: new Map(tabs.map((t) => [t.terminal, t])),
     views: new Map((o.views ?? []).map((v) => [v.placement, v])),
     pages: new Map(), rooms: new Map(),
+    files: new Map((o.files ?? []).map((f) => [f.id, f])),
+    news: new Set(o.news),
     view,
     guest: o.guest ?? false,
     panels: NO_PANEL_STATE,
@@ -68,7 +70,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     )
     return (
       <WinContext.Provider value={win()}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : 'view' in t ? view.showView(t.view) : 'page' in t ? view.showPage(t.page) : view.showRoom(t.room)) }}>{children}</HereContext.Provider>
+        <HereContext.Provider value={{ tab: null, fresh: null, pick: (_p, t) => (typeof t === 'number' ? view.show(t) : 'view' in t ? view.showView(t.view) : 'page' in t ? view.showPage(t.page) : 'room' in t ? view.showRoom(t.room) : view.showFile(t.file)) }}>{children}</HereContext.Provider>
       </WinContext.Provider>
     )
   }
@@ -117,6 +119,55 @@ describe('the tab row', () => {
     const w = window(layoutOf(group('g', 1, 2, 3)), tabs, { start: 1 })
     renderInApp(w.wrap(<TabRow needs={(t) => t.terminal === 1} />), { projects, tabs })
     expect(screen.getByRole('button', { name: /tabs in the group/ }).textContent).not.toContain('!')
+  })
+})
+
+/** The pointer at `x` along the row. */
+const at = (x: number) => ({ pointerId: 1, button: 0, clientX: x, clientY: 15 })
+/** The row of four, the first shown; every tab is 100 px wide. What was moved in front of what. */
+function dragging() {
+  const moves: unknown[] = []
+  const w = window(layoutOf(pane(1), pane(2), pane(3), pane(4)), tabs, {
+    start: 1,
+    actions: { move: async (item, to) => (moves.push([item, to]), null) },
+  })
+  renderInApp(w.wrap(<TabRow />), { projects, tabs })
+  const row = screen.getByRole('tablist')
+  row.getBoundingClientRect = () => new DOMRect(0, 0, 400, 30)
+  for (const [i, el] of [...row.querySelectorAll('.tw')].entries()) el.getBoundingClientRect = () => new DOMRect(i * 100, 0, 100, 30)
+  const notes = screen.getByRole('tab', { name: 'notes' })
+  notes.setPointerCapture = () => {}
+  fireEvent.pointerDown(notes, at(350))
+  return { notes, moves, view: w.view }
+}
+
+describe('a drag of a tab', () => {
+  const FIRST = [[{ kind: 'terminal', terminal: 4 }, { kind: 'tab', before: { kind: 'terminal', terminal: 1 } }]]
+
+  it('let go before the window has drawn it, it still moves the tab and does not pick it', () => {
+    const { notes, moves, view } = dragging()
+    act(() => {
+      fireEvent.pointerMove(notes, at(200))
+      fireEvent.pointerMove(notes, at(10))
+      fireEvent.pointerUp(notes, at(10))
+      fireEvent.click(notes, { detail: 1 })
+    })
+    expect(moves).toEqual(FIRST)
+    expect(view.focused).toBe(1)
+  })
+
+  it('Esc cancels it, drawn or not, and the release after it does nothing; Enter still picks the tab', () => {
+    const { notes, moves, view } = dragging()
+    act(() => {
+      fireEvent.pointerMove(notes, at(10))
+      fireEvent.keyDown(notes, { key: 'Escape' })
+      fireEvent.pointerUp(notes, at(10))
+    })
+    fireEvent.click(notes, { detail: 1 })
+    expect(moves).toEqual([])
+    expect(view.focused).toBe(1)
+    fireEvent.click(notes, { detail: 0 })
+    expect(view.focused).toBe(4)
   })
 })
 
@@ -210,5 +261,33 @@ describe('the project dropdown', () => {
     cleanup()
     await openDropdown(null)
     expect(screen.getByRole('menuitemradio', { name: /tidepool/ }).textContent).not.toMatch(/window/i)
+  })
+})
+
+const file = (id: number, over: Partial<FileInfo> = {}): FileInfo => ({ id, project: 'p1', path: `src/${'abc'[id - 1]}.ts`, opener: { kind: 'card' }, preview: false, generation: 1, ...over })
+const fileAt = (id: number) => ({ kind: 'file' as const, file: id })
+
+describe('a file’s tab', () => {
+  it('a preview says so, and a double click keeps it; a kept one does nothing', () => {
+    const kept: number[] = []
+    const w = window(layoutOf(fileAt(1), fileAt(2)), [], { files: [file(1, { preview: true }), file(2)], actions: { keepFile: (f) => void kept.push(f) } })
+    renderInApp(w.wrap(<TabRow />), { projects })
+    const preview = screen.getByRole('tab', { name: 'a.ts' })
+    expect(preview.classList.contains('preview')).toBe(true)
+    expect(preview.title).toContain('src/a.ts')
+    expect(preview.getAttribute('aria-description')).toContain('preview')
+    fireEvent.doubleClick(screen.getByRole('tab', { name: 'b.ts' }))
+    fireEvent.doubleClick(preview)
+    expect(kept).toEqual([1])
+  })
+
+  it('one an agent opened is marked, in a group too, and says who opened it', () => {
+    const agent = tab(4, 'lead')
+    const w = window(layoutOf(pane(4), fileAt(1), { kind: 'group', id: 'g', members: [fileAt(2), fileAt(3)] }), [agent], { start: 4, files: [file(1, { openedBy: 4 }), file(2), file(3)], news: ['f1', 'f3'] })
+    renderInApp(w.wrap(<TabRow />), { projects, tabs: [agent] })
+    expect(screen.getByRole('tab', { name: /a\.ts/ }).textContent).toContain('new')
+    expect(screen.getByRole('tab', { name: /a\.ts/ }).title).toContain('Opened by lead')
+    expect(screen.getByRole('tab', { name: /b\.ts/ }).textContent).toContain('new')
+    expect(screen.getByRole('tab', { name: /lead/ }).getAttribute('aria-selected')).toBe('true')
   })
 })

@@ -93,6 +93,11 @@ export interface AppWindow {
   forgetDaemon?(id: string): Promise<void>
   /** Opens a page of the app's own, which alone connects and installs. */
   appPage?(page: AppPage): Promise<void>
+  /** The page keeps typed text: from now on the app asks it to save before the window goes (closed, quit, or moved to
+   * another address), and waits for `save` up to 2 s. It says whether this page has the only copy of a text, so that the
+   * app asks the person first. An older app does not. `drafts`: the page's storage goes too, so a draft there is no copy;
+   * an older app does not say it. */
+  onLeaving?(save: (drafts?: boolean) => Promise<boolean>): () => void
 }
 
 /** What only a window on another computer's daemon has. */
@@ -100,6 +105,9 @@ export interface RemoteWindow extends AppWindow {
   report(r: DaemonReport): Promise<void>
   /** The app forgets this daemon: the page gives up its access there. */
   onLeave(cb: () => void): () => void
+  /** The app did not take the page's own download at `/d/<token>`: the person had not just pressed something, as far as the
+   * app saw. An app older than the page does not say so. */
+  onDownloadRefused?(cb: (token: string) => void): () => void
 }
 
 /** The whole bridge: a window on this computer's own daemon. */
@@ -115,6 +123,15 @@ export interface Bridge extends AppWindow {
   /** The system's folder picker, titled for what the folder is for: a plugin to add from this computer, or a project
    * to open. The folder chosen, or null. */
   chooseFolder(purpose: 'plugin' | 'project'): Promise<string | null>
+  /** Opens a project's file with the system's app for its kind, `path` as in `files.open`; only during a click or a key
+   * press. Rejects, with words for the person, for one that would run instead of being shown. An app older than the page
+   * has not these two. */
+  openInSystem?(project: ProjectId, path: string): Promise<void>
+  /** Shows it in Finder, or in the file manager. */
+  reveal?(project: ProjectId, path: string): Promise<void>
+  /** Where a file is on this computer that the person dropped or chose in this window; empty for one that is on no disk. An
+   * app older than the page has not this. */
+  pathOf?(file: File): string
 }
 
 /** Any window of the app; `null` in a browser. */

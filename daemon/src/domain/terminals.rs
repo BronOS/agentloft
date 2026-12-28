@@ -15,7 +15,7 @@ impl SqlDomains {
     /// A terminal's record and place, with its agent row when it is an agent's tab, in one commit.
     fn create(&self, new: NewTerminal, row: Option<AgentRow>) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, .. } = new;
         let project = &project;
         let argv_json = match &launch {
             Launch::Shell => None,
@@ -52,6 +52,10 @@ impl SqlDomains {
             if let Some(running) = entry.as_ref().and_then(|e| crate::layout::running_entry(&before, e)) {
                 return Ok(Created::Running(running));
             }
+            if let Some(running) = file.as_ref().and_then(|f| crate::ports::runs_for(&m.terminals, project, &launch, f))
+            {
+                return Ok(Created::Running(running));
+            }
             let id = u32::try_from(m.next_terminal)
                 .ok()
                 .filter(|id| *id > 0)
@@ -76,8 +80,9 @@ impl SqlDomains {
         self.store.transact(|tx| {
             tx.execute(
                 "INSERT INTO terminals
-                     (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent, cwd)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent, cwd,
+                      file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
                     project.0,
@@ -89,7 +94,8 @@ impl SqlDomains {
                     frame_title,
                     frame_by,
                     agent_id,
-                    cwd_text
+                    cwd_text,
+                    file.as_ref().map(|f| &f.path)
                 ],
             )?;
             if let Some(row) = &row {
@@ -108,6 +114,7 @@ impl SqlDomains {
             agent,
             frame,
             cwd,
+            file,
         };
         let mut m = self.write();
         m.next_terminal = u64::from(id) + 1;
@@ -360,6 +367,17 @@ impl Records for SqlDomains {
 
     fn clear_program_title(&self, id: TerminalId) {
         self.write().program_titles.remove(&id);
+    }
+
+    fn file_opened_again(&self, id: TerminalId, from: TerminalId, typed: bool) {
+        let _emit = self.emitting();
+        if let Some(file) =
+            self.write().terminals.iter_mut().find(|t| t.id == id).and_then(|record| record.file.as_mut())
+        {
+            file.agent_opens = file.agent_opens.saturating_add(1);
+            file.typed_in = typed.then_some(from);
+        }
+        self.send_tab(id);
     }
 }
 

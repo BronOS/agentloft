@@ -127,13 +127,13 @@ pub fn kept(text: &str, project: &Path) -> Address {
     }
 }
 
-/// Why a folder outside the project is refused without asking: it holds far more than a page's files. `real` is
-/// canonical, and so is each of the others.
-pub fn too_wide(real: &Path, home: Option<&Path>, temp: &[PathBuf], data: Option<&Path>) -> Option<String> {
-    let own = "Put the page in a folder of its own.";
+/// Why a folder outside the project is refused without asking: it holds far more than the files of `what`, a page or a
+/// file. `real` is canonical, and so is each of the others.
+pub fn too_wide(real: &Path, home: Option<&Path>, temp: &[PathBuf], data: Option<&Path>, what: &str) -> Option<String> {
+    let own = format!("Put the {what} in a folder of its own.");
     let shown = real.display();
     if real.parent().is_none() || home.is_some_and(|h| h.starts_with(real)) || temp.iter().any(|t| t == real) {
-        return Some(format!("{shown} holds much more than this page. {own}"));
+        return Some(format!("{shown} holds much more than this {what}. {own}"));
     }
     if data.is_some_and(|d| real.starts_with(d) || d.starts_with(real)) {
         return Some("agentloft never shows its own data folder.".into());
@@ -199,8 +199,14 @@ mod tests {
     fn a_folder_that_holds_too_much_is_never_asked_about() {
         let wide = |p: &str| {
             let temp = [PathBuf::from("/tmp")];
-            too_wide(Path::new(p), Some(Path::new("/home/me")), &temp, Some(Path::new("/home/me/data/agentloft")))
-                .is_some()
+            too_wide(
+                Path::new(p),
+                Some(Path::new("/home/me")),
+                &temp,
+                Some(Path::new("/home/me/data/agentloft")),
+                "file",
+            )
+            .is_some()
         };
         for p in [
             "/",

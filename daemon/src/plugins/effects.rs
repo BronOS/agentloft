@@ -4,7 +4,10 @@
 //! - a link is `http` or `https`, with a host and no `user:pass@`; clipboard text is at most 1 MiB;
 //! - links and the clipboard together: 3 per 10 s per plugin, a refusal counting none;
 //! - a gesture in that connection within 2 s makes it act at once (`click`); without one the client shows a
-//!   one-click notice instead, so a plugin never acts in a person's browser on its own.
+//!   one-click notice instead, so a plugin never acts in a person's browser on its own;
+//! - a file opened or shown takes the [`Click`] of the very act the call answers, and uses it up: one file for one click.
+//!   Without one it counts as a link does, and the notice asks. Finder and the file manager are only in the desktop
+//!   app's windows on this computer.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -12,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use agentloft_protocol::reason;
 use agentloft_protocol::{ClientEffect, ClientEffectData, Effect, ErrorCode, PlacementId, PluginId, WireError};
 
+use super::click::{Click, Use};
 use super::hub::Deps;
 use super::ports::Effects;
 use crate::access::Identity;
@@ -72,7 +76,26 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         Effect::Copy { text } if text.len() > MAX_COPY => {
             Err(refused("clipboard text is at most 1 MiB", reason::TOO_BIG))
         }
-        other @ (Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. }) => Ok(other),
+        other @ (Effect::Copy { .. }
+        | Effect::Focus { .. }
+        | Effect::Reveal { .. }
+        | Effect::OpenFile { .. }
+        | Effect::OpenFileWith { .. }
+        | Effect::RevealFile { .. }
+        | Effect::DownloadFile { .. }
+        | Effect::ShowFileTypes {}) => Ok(other),
+    }
+}
+
+/// What it takes a click of its own for; `None`: any recent gesture does.
+fn once(effect: &Effect) -> Option<Use> {
+    match effect {
+        Effect::OpenFile { project, path, .. } => Some(Use::File(project.clone(), path.clone())),
+        Effect::OpenFileWith { .. }
+        | Effect::RevealFile { .. }
+        | Effect::DownloadFile { .. }
+        | Effect::ShowFileTypes {} => Some(Use::Other),
+        Effect::Open { .. } | Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. } => None,
     }
 }
 
@@ -105,36 +128,43 @@ impl Limiter {
     }
 }
 
-impl Effects for Limiter {
-    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError> {
-        self.send_in(connection, effect, by, None)
-    }
-
-    fn send_in(
+impl Limiter {
+    fn send_for(
         &self,
         connection: ConnectionId,
         effect: Effect,
         by: &PluginId,
         placement: Option<PlacementId>,
+        act: Option<&Click>,
     ) -> Result<(), WireError> {
         let effect = check(effect)?;
         let now = self.clock.now();
-        let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. });
-        let click = {
+        let key = (connection, by.clone());
+        let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
+            let recent = |t: &Time| (0..=GESTURE_MS).contains(&(now.0 - t.0));
+            let what = once(&effect);
+            let asks = what.is_some();
+            let click = match what {
+                Some(what) => act.is_some_and(|act| act.take(now, what)),
+                None => inner.gestures.get(&key).is_some_and(recent),
+            };
+            let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. }) || (asks && !click);
             if capped && let Err(wait) = self.take(&mut inner, by, now) {
-                let mut e = WireError::new(ErrorCode::Limited, "3 links or clipboard writes in 10 s");
+                let mut e =
+                    WireError::new(ErrorCode::Limited, "3 links, clipboard writes or files without a click in 10 s");
                 e.retry_ms = Some(wait);
                 return Err(e);
             }
-            let key = (connection, by.clone());
-            inner.gestures.get(&key).is_some_and(|t| (0..=GESTURE_MS).contains(&(now.0 - t.0)))
+            (click, capped)
         };
+        let here = matches!(effect, Effect::RevealFile { .. });
+        let used = act.filter(|_| click && once(&effect).is_some());
         let data = ClientEffectData { placement, plugin: by.clone(), effect, click };
         // Delivered outside the lock: the outbox takes its own.
         let mut sent = false;
         self.fanout.to(connection, &mut |who, outbox| {
-            if matches!(who, Identity::Owner { .. }) {
+            if matches!(who, Identity::Owner { .. }) && (!here || outbox.is_by_ticket()) {
                 sent = outbox.send_event::<ClientEffect>(&data);
             }
         });
@@ -144,7 +174,41 @@ impl Effects for Limiter {
         if capped {
             self.give_back(by, now);
         }
-        Err(refused("no owner's client connection to do it in", reason::NO_CLIENT))
+        if let Some(act) = used {
+            act.give_back();
+        }
+        let why = if here {
+            "only the desktop app on this computer can show it"
+        } else {
+            "no owner's client connection to do it in"
+        };
+        Err(refused(why, reason::NO_CLIENT))
+    }
+}
+
+impl Effects for Limiter {
+    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError> {
+        self.send_for(connection, effect, by, None, None)
+    }
+
+    fn send_in(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        placement: Option<PlacementId>,
+    ) -> Result<(), WireError> {
+        self.send_for(connection, effect, by, placement, None)
+    }
+
+    fn send_once(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        act: Option<&Click>,
+    ) -> Result<(), WireError> {
+        self.send_for(connection, effect, by, None, act)
     }
 
     fn gesture(&self, connection: ConnectionId, plugin: &PluginId) {

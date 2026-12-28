@@ -40,6 +40,6 @@ for p in "$at"/plugins/*/; do
   said="$("$at/aloft" plugin link "${p%/}" --yes 2>&1)" || fail "aloft plugin link $p: $said"
 done
 plugins="$("$at/aloft" plugin list 2>&1)" || fail "aloft plugin list: $plugins"
-[ "$(grep -c '[[:space:]]ok[[:space:]]' <<<"$plugins")" = 4 ] || fail "not all four plugins are good: $plugins"
+[ "$(grep -c '[[:space:]]ok[[:space:]]' <<<"$plugins")" = 6 ] || fail "not all six plugins are good: $plugins"
 name="$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME" || uname -sr)"
 echo "check-release: good on $name ($(uname -m))"

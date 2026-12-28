@@ -1,7 +1,7 @@
 // What the left, bottom and right panels show, as plain rules (ADR 0053). A panel holds things in its strip's order (the
 // daemon's layout) and shows up to three of them. What is shown is this window's own. A side adds what a person shows to
 // what is there; the bottom switches to it, unless it is asked for beside the others.
-// A thing is named by its key: `t6` a terminal, `v7` a plugin's view, `w8` a page, `r9` a room.
+// A thing is named by its key: `t6` a terminal, `v7` a plugin's view, `w8` a page, `r9` a room, `f5` a file.
 
 import type { Layout, LayoutItem, Leaf, TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 
@@ -26,20 +26,20 @@ export const NO_PANELS: Panels = { left: NONE, bottom: NONE, right: NONE }
 /** What each panel of a layout holds, by key: of the terminals, those the window knows. */
 export function listsOf(l: Layout, tabs: ReadonlyMap<number, TabInfo>): Lists {
   const of = (side: Zone) =>
-    l[side].flatMap((d) => ('placement' in d ? [`v${d.placement}`] : 'page' in d ? [`w${d.page}`] : 'room' in d ? [`r${d.room}`] : tabs.has(d.terminal) ? [`t${d.terminal}`] : []))
+    l[side].flatMap((d) => ('placement' in d ? [`v${d.placement}`] : 'page' in d ? [`w${d.page}`] : 'room' in d ? [`r${d.room}`] : 'file' in d ? [`f${d.file}`] : tabs.has(d.terminal) ? [`t${d.terminal}`] : []))
   return { left: of('left'), bottom: of('bottom'), right: of('right') }
 }
 
 /** The pane a key names. */
 export function leafOfKey(key: string): Leaf {
   const id = Number(key.slice(1))
-  return key[0] === 't' ? id : key[0] === 'v' ? { view: id } : key[0] === 'w' ? { page: id } : { room: id }
+  return key[0] === 't' ? id : key[0] === 'v' ? { view: id } : key[0] === 'w' ? { page: id } : key[0] === 'r' ? { room: id } : { file: id }
 }
 
 /** The same, as a move names it. */
 export function itemOfKey(key: string): LayoutItem {
   const l = leafOfKey(key)
-  return typeof l === 'number' ? { kind: 'terminal', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : 'page' in l ? { kind: 'page', page: l.page } : { kind: 'room', room: l.room }
+  return typeof l === 'number' ? { kind: 'terminal', terminal: l } : 'view' in l ? { kind: 'view', placement: l.view } : 'page' in l ? { kind: 'page', page: l.page } : 'room' in l ? { kind: 'room', room: l.room } : { kind: 'file', file: l.file }
 }
 
 /** What a panel draws, in the strip's order. */

@@ -3,7 +3,7 @@
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
-import { keyOf, leafKey, neighbour, panes, topOf, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
+import { keyOf, leafKey, neighbour, panes, topOf, topOfFile, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import type { Item, Leaf, Split } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
@@ -22,6 +22,9 @@ import { tabId, useViewState } from './TabRow.tsx'
 import { isLone, itemName, label, viewName } from './tabs.ts'
 import { focusWebPage, PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
+import { FilePane } from '../files/FilePane.tsx'
+import { fileWithKeys, focusFile } from '../files/keys.ts'
+import { fileName } from '../files/names.ts'
 import { roomName } from '../rooms/names.ts'
 import { focusRoom, RoomHeader, RoomPane, roomWithKeys } from '../rooms/RoomPane.tsx'
 import { IsoChip } from '../agents/IsoMark.tsx'
@@ -60,6 +63,13 @@ export function goToRoom(w: Pick<Win, 'project'>, room: number): void {
   focusRoom(room)
 }
 
+/** Shows an open file of the tab row as a person's pick, with the keys in it. */
+function goToFile(w: Pick<Win, 'project' | 'guest'>, file: number): void {
+  if (!w.project) return
+  navigate(w.guest ? { page: 'guest', file } : { page: 'main', project: w.project.id, file })
+  focusFile(file)
+}
+
 /** The page of the Browser that holds the keys now: in it, or in its controls. */
 function pageWithKeys(): number | null {
   const p = document.activeElement?.closest<HTMLElement>('.vframe[data-page]')?.dataset.page
@@ -91,11 +101,13 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     if (p !== null && topOfPage(w.layout, p)) return { page: p }
     const r = roomWithKeys()
     if (r !== null && topOfRoom(w.layout, r)) return { room: r }
+    const f = fileWithKeys()
+    if (f !== null && topOfFile(w.layout, f)) return { file: f }
     return focused()
   }
   const move = (side: Side) => () => {
     const f = from()
-    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : 'view' in f ? topOfView(w.layout, f.view) : 'page' in f ? topOfPage(w.layout, f.page) : topOfRoom(w.layout, f.room)
+    const top = f === null ? null : typeof f === 'number' ? topOf(w.layout, f) : 'view' in f ? topOfView(w.layout, f.view) : 'page' in f ? topOfPage(w.layout, f.page) : 'room' in f ? topOfRoom(w.layout, f.room) : topOfFile(w.layout, f.file)
     if (f === null || !top || isLone(top)) return
     // A group draws its shown member: the panes beside are in it.
     const key = leafKey(f)
@@ -105,7 +117,8 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     if (typeof next === 'number') goTo(w, next)
     else if ('view' in next) goToView(w, next.view)
     else if ('page' in next) goToPage(w, next.page)
-    else goToRoom(w, next.room)
+    else if ('room' in next) goToRoom(w, next.room)
+    else goToFile(w, next.file)
   }
   if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
   return {
@@ -127,7 +140,7 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
@@ -165,6 +178,8 @@ export function Centre() {
         ? pageName(pages.get(drawn.page), drawn.page)
       : drawn?.kind === 'room'
         ? roomName(rooms.get(drawn.room))
+      : drawn?.kind === 'file'
+        ? fileName(files.get(drawn.file))
       : focusedTab && top && panes(top).includes(focusedTab.terminal)
         ? label(focusedTab)
         : 'Terminal'
@@ -213,6 +228,8 @@ export function Centre() {
             <PageHost page={drawn.page} />
           ) : drawn.kind === 'room' ? (
             <RoomPane key={drawn.room} room={drawn.room} />
+          ) : drawn.kind === 'file' ? (
+            <FilePane key={drawn.file} file={drawn.file} />
           ) : (
             <SplitView
               split={drawn}
@@ -263,9 +280,9 @@ function SplitView(p: {
     for (const [k, c] of split.children.entries()) if (k !== i && k !== i + 1) sizes.set(`${split.id}/${key(c)}`, parts[k]!)
     bump()
   }
-  const { tabs, views, pages, rooms } = useWin()
+  const { tabs, views, pages, rooms, files } = useWin()
   const name = (i: Item) =>
-    i.kind === 'split' ? 'the split' : i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : itemName(i, tabs, views, pages, rooms)
+    i.kind === 'split' ? 'the split' : i.kind === 'pane' ? (tabs.get(i.terminal)?.title ?? 'pane') : itemName(i, tabs, views, pages, rooms, files)
   return (
     <div className="split" data-axis={split.axis}>
       {split.children.map((c, i) => (
@@ -291,6 +308,8 @@ function SplitView(p: {
                 <RoomHeader room={c.room} />
                 <RoomPane room={c.room} titled={false} />
               </div>
+            ) : c.kind === 'file' ? (
+              <FilePane key={c.file} file={c.file} held="cell" />
             ) : (
               <Pane terminal={c.terminal} focused={c.terminal === focused} onMenu={onMenu} />
             )}
@@ -329,7 +348,7 @@ function Pane({
       look={look}
       folder={project?.folder ?? null}
       active
-      {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]) })}
+      {...(guest ? {} : { onClose: (t: typeof tab) => actions.close([t.terminal]), onPath: (path: string, line?: number) => actions.openPath(tab.project, path, line) })}
     />
   )
   const buttons = guest ? null : <HoverButtons terminal={terminal} title={label(tab)} />

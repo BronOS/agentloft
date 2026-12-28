@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::files::{UploadBegun, UploadFile, is_zero};
 use super::{AgentId, Empty, EntryId, Frame, MoveTo, ProjectId, TabAgent, TerminalId};
 use crate::capability::{Capability, Target};
 use crate::event::Event;
@@ -146,6 +147,38 @@ impl Method for TerminalForeground {
     }
 }
 
+/// The most paths one `terminal.paths` asks about.
+pub const PATHS_MAX: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalPathsParams {
+    pub terminal: TerminalId,
+    /// What may be paths in the text under the person's pointer, at most [`PATHS_MAX`]: absolute, from the home folder
+    /// (`~/`), or relative to the folder of the program in front or, where nothing is there, to the project.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalPathsResult {
+    /// For each, in order: the file it names, as `files.open` takes it. `null` where there is none, for a folder, and
+    /// for a file that `files.open` would refuse for where it is.
+    pub files: Vec<Option<String>>,
+}
+
+pub struct TerminalPaths;
+
+impl Method for TerminalPaths {
+    const NAME: &'static str = "terminal.paths";
+    const DOC: &'static str = "Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and \
+                               no folder is asked about.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalPathsParams;
+    type Result = TerminalPathsResult;
+    fn target(params: &TerminalPathsParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct TerminalAttachParams {
     pub terminal: TerminalId,
@@ -234,6 +267,59 @@ impl Method for TerminalInput {
     type Params = TerminalInputParams;
     type Result = Empty;
     fn target(params: &TerminalInputParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalDropParams {
+    pub terminal: TerminalId,
+    pub files: Vec<UploadFile>,
+}
+
+pub struct TerminalDrop;
+
+impl Method for TerminalDrop {
+    const NAME: &'static str = "terminal.drop";
+    const DOC: &'static str = "Begin an upload of files dropped on a terminal, 100 at most, to a private folder of the \
+                               daemon's own that is kept for seven days, once all of them are up. They go up as those of \
+                               `files.upload`; then `terminal.typeDrop`.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalDropParams;
+    type Result = UploadBegun;
+    fn target(params: &TerminalDropParams) -> Target {
+        Target::Terminal(params.terminal)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct TerminalTypeDropParams {
+    pub terminal: TerminalId,
+    /// The one `terminal.drop` began, by this connection.
+    pub upload: u32,
+    /// The person pressed "Paste the path". Without it the paths are typed only if nobody has typed there since the drop
+    /// and, for an agent, only while it waits at an empty prompt.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub clicked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TerminalTypeDropResult {
+    /// False: nothing was typed, and the person is to be asked.
+    pub typed: bool,
+}
+
+pub struct TerminalTypeDrop;
+
+impl Method for TerminalTypeDrop {
+    const NAME: &'static str = "terminal.typeDrop";
+    const DOC: &'static str = "Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked \
+                               and typed in one step, as this connection's own keys.";
+    const CAPABILITY: Capability = Capability::TerminalManage;
+    type Params = TerminalTypeDropParams;
+    type Result = TerminalTypeDropResult;
+    fn target(params: &TerminalTypeDropParams) -> Target {
         Target::Terminal(params.terminal)
     }
 }
@@ -337,6 +423,22 @@ pub enum TabState {
     FolderMissing,
 }
 
+/// The file a command runs for: the terminal's title, and what opens it again brings this terminal up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TabFile {
+    /// As in `FileInfo`.
+    pub path: String,
+    /// As in `FileInfo`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u32>")]
+    pub agent_opens: u32,
+    /// As in `FileInfo`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub typed_in: Option<TerminalId>,
+}
+
 /// A tab as a client sees it. A tab is a terminal's place in its project's order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TabInfo {
@@ -358,6 +460,10 @@ pub struct TabInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent: Option<TabAgent>,
+    /// The file it was opened for, when it runs the person's command for one; never for a guest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<TabFile>,
     /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
     /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
     #[serde(skip)]

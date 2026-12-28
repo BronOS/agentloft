@@ -1,0 +1,110 @@
+import { expect, it } from 'vitest'
+import { ACTIVE_MS, Acts } from './gesture.ts'
+
+/** A browser: an act makes the window active, and a picker asked for uses that up. */
+function browser(uses = true) {
+  const at = { isActive: false, hasBeenActive: true }
+  HTMLInputElement.prototype.showPicker = () => void (uses && (at.isActive = false))
+  const acts = new Acts({ userActivation: at as UserActivation })
+  let now = 0
+  return {
+    act: () => void (at.isActive = true),
+    wait: (ms: number) => void (now += ms),
+    end: () => void (at.isActive = false),
+    /** The act a page's message belongs to. */
+    message: (last = false) => acts.of(at.isActive, last, now),
+    /** The page says at once that the person pressed; its message comes when they let go. */
+    press: () => {
+      at.isActive = true
+      acts.pressed(now)
+    },
+    active: () => at.isActive,
+    take: () => acts.take(at.isActive, now),
+    spend: () => acts.spend(),
+    came: () => acts.came(),
+  }
+}
+
+it('all that a page sends after one act is of that act; the next act is another', () => {
+  const b = browser()
+  expect(b.message()).toBeUndefined()
+  b.act()
+  expect([b.message(), b.message(), b.message()]).toEqual([1, 1, 1])
+  b.came()
+  // The page goes on: it is still the old one, and in a while none.
+  expect(b.message()).toBe(1)
+  b.act()
+  expect([b.message(), b.message()]).toEqual([2, 2])
+  b.came()
+  b.wait(ACTIVE_MS + 1)
+  expect(b.message()).toBeUndefined()
+})
+
+it('where nothing else needs the click, the next one is another at once', () => {
+  const b = browser()
+  b.act()
+  expect([b.message(true), b.message(true)]).toEqual([1, 1])
+  b.act()
+  // The file of the first is open now, and the second one's message still on its way.
+  b.came()
+  expect([b.message(true), b.message(true)]).toEqual([2, 2])
+})
+
+it('what came of one click takes nothing from the next one, pressed and not let go of yet', () => {
+  const b = browser()
+  b.press()
+  expect(b.message(true)).toBe(1)
+  b.press()
+  // The file of the first click opens now.
+  b.came()
+  expect(b.active()).toBe(true)
+  expect(b.message(true)).toBe(2)
+  b.came()
+  // One press is still one act, and what came of it ends it.
+  b.press()
+  expect([b.message(), b.message()]).toEqual([3, 3])
+  b.came()
+  expect([b.active(), b.message()]).toEqual([false, 3])
+})
+
+it('typing banks nothing: all of it is one act until something came of it', () => {
+  const b = browser()
+  const typed = Array.from({ length: 20 }, () => {
+    b.act()
+    b.wait(100)
+    return b.message()
+  })
+  expect(new Set(typed)).toEqual(new Set([1]))
+  b.wait(ACTIVE_MS + 1)
+  b.act()
+  expect(b.message()).toBe(2)
+})
+
+it('where the browser’s word cannot be used up, the act stays the old one', () => {
+  const b = browser(false)
+  b.act()
+  expect(b.message()).toBe(1)
+  b.spend()
+  expect(b.message()).toBe(1)
+  b.end()
+  b.spend()
+  b.act()
+  expect(b.message()).toBe(2)
+})
+
+it('an act is taken once for what this window does by itself, also when the browser’s word of it is gone by then', () => {
+  const b = browser()
+  expect(b.take()).toBe(false)
+  b.act()
+  b.message()
+  // The system's dialog for files used it up.
+  b.end()
+  expect([b.take(), b.take()]).toEqual([true, false])
+  b.act()
+  expect([b.take(), b.take()]).toEqual([true, false])
+  b.act()
+  b.message()
+  b.end()
+  b.wait(ACTIVE_MS + 1)
+  expect(b.take()).toBe(false)
+})

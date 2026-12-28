@@ -131,6 +131,16 @@ impl Answer {
 }
 
 impl Inner {
+    /// What the terminal shows the gate now.
+    fn gate_view(&self, terminal: &Terminal) -> crate::agents::GateView {
+        crate::agents::GateView {
+            bracketed_paste: terminal.bracketed_paste(),
+            draft: self.draft_now(),
+            submit: self.submit,
+            cleared: self.cleared,
+        }
+    }
+
     /// The draft as it is now: an answer a pause ended, leaving text on the line, is one before the next key says so.
     fn draft_now(&self) -> bool {
         self.draft || self.answer.as_ref().is_some_and(|a| a.left_a_draft(std::time::Instant::now(), false))
@@ -149,6 +159,8 @@ struct Inner {
     keys: crate::agents::Keys,
     /// The agent needs the person; their answer (the first burst of keys) leaves the draft as it was.
     answer: Option<Answer>,
+    /// How often somebody typed here in this run: an input with a key in it, not only a terminal's replies.
+    keyed: u64,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
     /// When the person last pressed Enter or Ctrl-C in this run.
@@ -293,13 +305,7 @@ fn without_titles(titles: &mut Option<OscFilter>, snapshot: Snapshot) -> Snapsho
 
 impl crate::agents::Line for Live {
     fn view(&self) -> crate::agents::GateView {
-        let inner = self.lock();
-        crate::agents::GateView {
-            bracketed_paste: self.terminal.bracketed_paste(),
-            draft: inner.draft_now(),
-            submit: inner.submit,
-            cleared: inner.cleared,
-        }
+        self.lock().gate_view(&self.terminal)
     }
 
     fn deliver(
@@ -811,6 +817,17 @@ impl Live {
         data: &[u8],
         colours: Option<Colours>,
     ) -> Result<(), HandlerError> {
+        self.about_to_type(connection, colours)?;
+        self.type_in(|_, _| Some(data.into())).map(drop)
+    }
+
+    /// How often somebody typed here in this run.
+    pub fn keyed(&self) -> u64 {
+        self.lock().keyed
+    }
+
+    /// The size, and the colours, are the typist's: before what they type.
+    pub fn about_to_type(&self, connection: ConnectionId, colours: Option<Colours>) -> Result<(), HandlerError> {
         {
             let inner = self.lock();
             open_to(&inner, connection)?;
@@ -826,6 +843,15 @@ impl Live {
         {
             self.terminal.set_colours(colours);
         }
+        Ok(())
+    }
+
+    /// Writes what `keys` says as a person's keys. It is asked under the lock of the write, with what the terminal shows
+    /// the gate and how often somebody typed here. False: it had nothing to write.
+    pub fn type_in<'a>(
+        &self,
+        keys: impl FnOnce(&crate::agents::GateView, u64) -> Option<std::borrow::Cow<'a, [u8]>>,
+    ) -> Result<bool, HandlerError> {
         // The keys and the draft they make in one step under the lock, as a delivery checks the draft and writes: a
         // key never lands between a delivery's check and its write.
         let changed = {
@@ -833,6 +859,8 @@ impl Live {
             if inner.exited.is_some() {
                 return Err(HandlerError::failed("terminal exited"));
             }
+            let Some(data) = keys(&inner.gate_view(&self.terminal), inner.keyed) else { return Ok(false) };
+            let data = &*data;
             self.terminal.write(data).map_err(|e| match e.kind() {
                 io::ErrorKind::WouldBlock => {
                     HandlerError(WireError::new(ErrorCode::InputFull, "the program is not reading its input"))
@@ -843,6 +871,7 @@ impl Live {
             let before = inner.draft;
             // Keys answering the agent still go through the reader, so a paste or a reply cut across inputs stays whole.
             let fed = inner.keys.feed(data);
+            inner.keyed += u64::from(inner.keys.keyed());
             let now = std::time::Instant::now();
             // An answer a pause ended, with text left on the line, is a draft before this key counts.
             if inner.keys.keyed()
@@ -884,7 +913,7 @@ impl Live {
         if changed {
             self.draft_changed.notify_waiters();
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Whether the person's prompt line holds a draft: keys typed since their last Enter or Ctrl-C.
@@ -905,13 +934,7 @@ impl Live {
         if inner.exited.is_some() || inner.closing {
             return Err(crate::agents::Busy);
         }
-        let view = crate::agents::GateView {
-            bracketed_paste: self.terminal.bracketed_paste(),
-            draft: inner.draft_now(),
-            submit: inner.submit,
-            cleared: inner.cleared,
-        };
-        if !ok(&view) {
+        if !ok(&inner.gate_view(&self.terminal)) {
             return Err(crate::agents::Busy);
         }
         // Queued together under the lock: the terminal's writer waits the pause, so no key lands between the parts
@@ -1103,6 +1126,17 @@ pub(crate) mod testing {
             self.caller.connection
         }
 
+        /// Signed in as a window of the desktop app here.
+        pub fn by_ticket(self) -> Conn {
+            Conn { caller: self.caller.by_ticket(), ..self }
+        }
+
+        /// Its window is on another computer.
+        pub fn elsewhere(self) -> Conn {
+            let _ = self.caller.outbox.clone().from_elsewhere();
+            self
+        }
+
         /// Offers it every event the fake fan-out sends, as the server does for a connection after `hello`.
         pub fn join(self, fanout: &crate::ports::fake::RecordingFanout) -> Conn {
             fanout.add(self.caller.identity.clone(), self.caller.outbox.clone());
@@ -1124,6 +1158,14 @@ pub(crate) mod testing {
         pub async fn next(&mut self) -> Got {
             let msg = tokio::time::timeout(Duration::from_secs(5), self.rx.recv()).await.expect("something within 5 s");
             got(msg.expect("the outbox is open"))
+        }
+
+        /// The data of the next event of this topic.
+        pub async fn event(&mut self, topic: &str) -> Value {
+            match self.until(|g| matches!(g, Got::Event { topic: t, .. } if t == topic)).await {
+                Got::Event { data, .. } => data,
+                _ => unreachable!("an event was waited for"),
+            }
         }
 
         /// The next message, if one comes within `ms`.
@@ -1567,6 +1609,9 @@ mod tests {
     const NO_WAIT: crate::terminal::AfterOutput =
         crate::terminal::AfterOutput { quiet: Duration::ZERO, cap: Duration::ZERO };
 
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
     use agentloft_protocol::TerminalId;
     use serde_json::{Value, json};
 
@@ -1605,6 +1650,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_key_and_a_delivery_never_interleave() {
         const KEYS: usize = 3000;
+        const DELIVERED: usize = 50;
         let (state, log) = fake_state(&["p1"], FakeScript::default());
         let r = crate::router();
         let open = json!({"project": "p1", "launch": {"kind": "command", "argv": ["cat"]}, "cols": 80, "rows": 24});
@@ -1612,13 +1658,21 @@ mod tests {
         let o = Conn::new(&state, owner(), 1);
         attach(&o, &r, &state);
         let live = state.terminal(TerminalId(1)).expect("open");
+        // Each goes on until the other has had its turns, however few of them the machine gives: at least so many keys and
+        // so many deliveries, side by side.
+        let (landed, typed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
         let typist = {
-            let (live, c) = (live.clone(), o.id());
+            let (live, c, landed, typed) = (live.clone(), o.id(), landed.clone(), typed.clone());
             std::thread::spawn(move || {
-                for _ in 0..KEYS {
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                let mut keys = 0;
+                while keys < KEYS || (landed.load(SeqCst) < DELIVERED && std::time::Instant::now() < until) {
                     live.input(c, b"x").unwrap();
                     live.input(c, b"\r").unwrap();
+                    keys += 1;
                 }
+                typed.store(true, SeqCst);
+                keys
             })
         };
         let gate = {
@@ -1626,18 +1680,23 @@ mod tests {
             std::thread::spawn(move || {
                 // A delivery in two writes, its Enter apart: no key of the person's lands between them either.
                 let parts = [b"P".to_vec(), b"Q".to_vec()];
-                (0..KEYS * 4).filter(|_| live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok()).count()
+                while !typed.load(SeqCst) {
+                    if live.deliver(&parts, NO_WAIT, |v| !v.draft).is_ok() {
+                        landed.fetch_add(1, SeqCst);
+                    }
+                }
+                landed.load(SeqCst)
             })
         };
-        typist.join().unwrap();
+        let keys = typist.join().unwrap();
         let delivered = gate.join().unwrap();
-        let total = KEYS * 2 + delivered * 2;
+        let total = keys * 2 + delivered * 2;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while log.writes().len() < total {
             assert!(std::time::Instant::now() < deadline, "every write reaches the program within 10 s");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert!(delivered > 0, "the gate got its turns");
+        assert!(delivered >= DELIVERED, "the gate got its turns: {delivered}");
         let mut draft = false;
         let writes = log.writes();
         for (i, b) in writes.iter().copied().enumerate() {
@@ -1873,7 +1932,7 @@ mod tests {
             use crate::access::{Place, Resolved};
             match self.state.resolve(target)? {
                 Resolved::Terminal { id, project, opener, .. } if self.docked.load(Ordering::SeqCst) => {
-                    Some(Resolved::Terminal { id, project, opener, place: Place::Panel })
+                    Some(Resolved::Terminal { id, project, opener, place: Place::Panel, file: false })
                 }
                 other => Some(other),
             }

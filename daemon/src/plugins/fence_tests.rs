@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use proptest::prelude::*;
 
 use super::*;
+use crate::files::allowed::{Rule, among};
 
 const READ: c_int = libc::O_RDONLY | libc::O_NONBLOCK;
 
@@ -487,6 +488,7 @@ proptest! {
     /// For random trees with links and random paths into them, whatever a lookup opens is beneath the root by its real
     /// path, is where the lookup says it is, is never the secret beside the root, and is never in `c` (standing for
     /// agentloft's data folder beneath the grant); on Linux the kernel's lookup and the walk agree on every answer.
+    /// The same holds of the path a file is opened by in a window (`crate::files`), and of what is read there.
     #[test]
     fn nothing_resolves_outside_the_root(
         entries in prop::collection::vec(entry(), 0..14),
@@ -512,6 +514,23 @@ proptest! {
                     if !dir && fs::metadata(&real).map(|m| m.is_file()).unwrap_or(false) {
                         prop_assert_eq!(fs::read_to_string(&real).unwrap(), "in");
                     }
+                }
+                // What a terminal's text names is looked for with no folder allowed or asked about: the same bounds.
+                let rule = Rule { allowed: &[], never: &|_| Some(String::new()) };
+                for typed in [path.display(), w.root().join(path.display()).display().to_string()] {
+                    let words = [typed.clone(), format!("../root/{typed}"), format!("../outside/{typed}")];
+                    for found in among(&words, Some(&w.root()), None, &w.root(), &rule).into_iter().flatten() {
+                        let real = fs::canonicalize(w.root().join(&found)).unwrap();
+                        prop_assert_eq!(&real, &w.root().join(&found), "{} is a real path", typed);
+                        prop_assert!(real.starts_with(w.root()) && real.is_file(), "{typed} is {real:?}");
+                    }
+                    let Ok(found) = crate::files::find(&root, &w.root(), &typed) else { continue };
+                    let real = fs::canonicalize(w.root().join(&found)).unwrap();
+                    prop_assert_eq!(&real, &w.root().join(&found), "{} is a real path", typed);
+                    prop_assert!(!real.starts_with(w.root().join("c")), "{typed} is in the data folder");
+                    let mut text = String::new();
+                    crate::files::open(&root, &found).unwrap().read_to_string(&mut text).unwrap();
+                    prop_assert_eq!(text, "in");
                 }
                 answers.push(answer.map(|o| o.real));
             }
@@ -541,6 +560,28 @@ fn every_refusal_reaches_the_plugin_as_a_code_and_its_word() {
     }
     assert_eq!(Refusal::Platform.reason(), agentloft_protocol::reason::PLATFORM);
     assert_eq!(Refusal::TooBig.reason(), agentloft_protocol::reason::TOO_BIG);
+}
+
+/// A file whose name another one took while it was opened is not handed out, and that is no word about where it is.
+#[test]
+fn a_file_replaced_while_it_is_opened_is_stale() {
+    let t = tempfile::tempdir().unwrap();
+    let base = t.path().canonicalize().unwrap();
+    for dir in ["data", "root"] {
+        std::fs::create_dir(base.join(dir)).unwrap();
+    }
+    let file = base.join("root/f");
+    for replaced in [true, false] {
+        std::fs::write(&file, "one").unwrap();
+        let root = Root::open(&base.join("root"), false, vec![]).unwrap().never(vec![base.join("data")]).unwrap();
+        let opened = root.open_beneath(&rel("f"), READ).unwrap();
+        assert_eq!(root.refuse_held(&opened), Ok(()));
+        std::fs::remove_file(&file).unwrap();
+        if replaced {
+            std::fs::write(&file, "two").unwrap();
+        }
+        assert_eq!(root.refuse_held(&opened), Err(Refusal::Stale));
+    }
 }
 
 /// The kernel answers EAGAIN to a lookup that climbs with `..` while any rename happens anywhere on the system; a

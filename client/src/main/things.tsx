@@ -1,9 +1,10 @@
-// A thing in a panel (a terminal, a plugin's view, a page or a room) as its panel's strip and its own header show it:
+// A thing in a panel (a terminal, a plugin's view, a page, a room or a file) as its panel's strip and its own header show it:
 // its name, its mark, what it says of itself, and its menu.
 
 import type { TabInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
 import { pageName } from '../browser/names.ts'
+import { fileName } from '../files/names.ts'
 import { useWin, type Win } from '../context.ts'
 import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { roomName } from '../rooms/names.ts'
@@ -31,7 +32,7 @@ export interface Thing {
 
 const BACKEND = { restarting: { st: 'busy', label: 'its backend is restarting' }, stopped: { st: 'exited', label: 'its backend stopped' } } as const
 
-export function thingOf(w: Pick<Win, 'tabs' | 'views' | 'pages' | 'rooms'>, key: string): Thing {
+export function thingOf(w: Pick<Win, 'tabs' | 'views' | 'pages' | 'rooms' | 'files'>, key: string): Thing {
   const leaf = leafOfKey(key)
   if (typeof leaf === 'number') {
     const tab = w.tabs.get(leaf)
@@ -44,6 +45,7 @@ export function thingOf(w: Pick<Win, 'tabs' | 'views' | 'pages' | 'rooms'>, key:
     return { key, name: viewName(v, leaf.view), icon: v?.pluginIcon ?? 'puzzle', status, count: v?.badge ?? null, words: [...(status ? [status.label] : []), ...(v?.badge ? [`${v.badge} new`] : [])] }
   }
   if ('page' in leaf) return { key, name: pageName(w.pages.get(leaf.page), leaf.page), icon: 'browser', status: null, count: null, words: [] }
+  if ('file' in leaf) return { key, name: fileName(w.files.get(leaf.file)), icon: 'file', status: null, count: null, words: [] }
   const r = w.rooms.get(leaf.room)
   const unread = r?.members.reduce((n, m) => n + m.unread, 0) ?? 0
   return { key, name: roomName(r), icon: 'room', status: null, count: unread ? String(unread) : null, words: unread ? [`${unread} unread`] : [] }
@@ -60,7 +62,8 @@ export function closeThing(actions: Actions, key: string): void {
   if (typeof leaf === 'number') actions.close([leaf])
   else if ('view' in leaf) actions.closeView(leaf.view)
   else if ('page' in leaf) actions.closePage(leaf.page)
-  else actions.closeRoom(leaf.room)
+  else if ('room' in leaf) actions.closeRoom(leaf.room)
+  else actions.closeFile(leaf.file)
 }
 
 /** Moves a thing in front of `before` (null: last) in a panel. */
@@ -90,7 +93,7 @@ export function ThingItems({ thing, move, end = true }: { thing: Thing; move: Mo
   const leaf = leafOfKey(key)
   const id = typeof leaf === 'number' ? null : leaf
   const hosts = id && 'view' in id ? (views.get(id.view)?.hosts ?? []) : null
-  const toTab = () => (!id || 'view' in id ? actions.move(itemOfKey(key), { kind: 'tab' }) : 'page' in id ? actions.placePage(id.page, 'tab') : actions.showRoom(id.room, 'tab'))
+  const toTab = () => (!id || 'view' in id ? actions.move(itemOfKey(key), { kind: 'tab' }) : 'page' in id ? actions.placePage(id.page, 'tab') : 'file' in id ? actions.placeFile(id.file, 'tab') : actions.showRoom(id.room, 'tab'))
   /** A person's own act: a terminal shown gets the keys. */
   const show = (how: () => void) => {
     how()
@@ -131,7 +134,7 @@ export function ThingItems({ thing, move, end = true }: { thing: Thing; move: Mo
         </MenuItem>
       ) : null}
       {id && !('view' in id) ? (
-        <MenuItem onSelect={() => void ('page' in id ? actions.placePage(id.page, 'overlay') : actions.showRoom(id.room, 'overlay'))}>
+        <MenuItem onSelect={() => void ('page' in id ? actions.placePage(id.page, 'overlay') : 'file' in id ? actions.placeFile(id.file, 'overlay') : actions.showRoom(id.room, 'overlay'))}>
           <Icon name="stack" />
           <span className="al-lbl">Move to an overlay</span>
         </MenuItem>

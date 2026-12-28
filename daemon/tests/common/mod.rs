@@ -181,6 +181,9 @@ impl Daemon {
     /// [`Daemon::start_with`], with these arguments as well (`--plugin-test`).
     pub fn start_args(dir: &Path, envs: &[(&str, &std::ffi::OsStr)], args: &[&str]) -> Daemon {
         let data = dir.join("data");
+        // What is dropped on a terminal goes to the system's temporary folder: the test's own here.
+        let tmp = dir.join(".tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
         let args = with_login_path(args, &test_path(dir));
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentloft-daemon"))
             .args(["--exit-with-stdin", "--port", "0"])
@@ -190,6 +193,7 @@ impl Daemon {
             .env("PATH", test_path(dir))
             .envs(envs.iter().copied())
             .env("AGENTLOFT_DATA_DIR", &data)
+            .env("TMPDIR", &tmp)
             .env("HOME", dir)
             // Never the person's own shell (its rc files, its history written into `dir`): plain sh, as the e2e
             // fixture does.
@@ -332,6 +336,26 @@ where
 
 pub async fn tcp(d: &Daemon) -> Ws<tokio::net::TcpStream> {
     tcp_as(d, &format!("localhost:{}", d.port)).await
+}
+
+/// Waits until the agent's screen in `terminal` has bracketed paste on. It says that it waits from a hook, just before its
+/// prompt: between the two it takes no text.
+pub async fn at_its_prompt(d: &Daemon, terminal: u64) {
+    let mut ws = tcp(d).await;
+    ws.hello(&d.token).await;
+    ws.call("terminal.attach", json!({"terminal": terminal, "cols": 80, "rows": 24})).await;
+    let on = b"\x1b[?2004h";
+    let mut seen: Vec<u8> = Vec::new();
+    let shown = async {
+        while !seen.windows(on.len()).any(|w| w == on) {
+            match ws.ws.next().await {
+                Some(Ok(Message::Binary(b))) => seen.extend_from_slice(&b),
+                Some(Ok(_)) => {}
+                other => panic!("closed before the prompt: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, shown).await.expect("the prompt within 10 s");
 }
 
 /// A connection on loopback that asks for `host`, as through a proxy on this computer.

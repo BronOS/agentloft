@@ -75,6 +75,39 @@ async fn reveal_needs_the_read_right() {
     assert!(sent.0.lock().unwrap().is_empty());
 }
 
+/// A guest's act lists only the terminals a guest is shown, by the title it sees: none of a panel or the stack, and no
+/// file opened in a terminal program.
+#[tokio::test]
+async fn a_guest_s_act_lists_only_what_a_guest_is_shown() {
+    let (r, _) = rig_reading(true);
+    let shell = terminal(&r);
+    let new = || {
+        crate::ports::NewTerminal::tab(
+            &ProjectId("p1".into()),
+            agentloft_protocol::Launch::Command { argv: vec!["nvim".into()] },
+            None,
+            &crate::access::Identity::LocalShell,
+        )
+    };
+    let create = |new| r.state.records.create_terminal(new).unwrap().record().unwrap().id.0;
+    let mut file = new();
+    file.file = Some(agentloft_protocol::TabFile { path: "notes.md".into(), agent_opens: 0, typed_in: None });
+    let file = create(file);
+    let mut over = new();
+    over.at = crate::ports::At::Overlay { size: None, opener: agentloft_protocol::Opener::Shell };
+    let over = create(over);
+    let guest = FromPrincipal::Guest { access: GuestAccess::Read };
+    r.hosts.inner.pend(r.key(), CallId(5), from(FromPrincipal::Owner, 3));
+    r.hosts.inner.pend(r.key(), CallId(6), from(guest, 4));
+    let listed = async |cause: u32| {
+        let list = r.call_for("host.terminals.list", json!({ "project": "p1" }), Some(cause)).await.unwrap();
+        let ids = list["terminals"].as_array().unwrap().iter().map(|t| t["terminal"].as_u64().unwrap() as u32);
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(listed(5).await, [shell, file, over], "the owner's act: all");
+    assert_eq!(listed(6).await, [shell]);
+}
+
 // ---- list and watch, over the real domain ----------------------------------------------------------------------
 
 mod listing {
@@ -104,7 +137,15 @@ mod listing {
         );
         let (m, hash) = read_manifest(pkg.path(), false).unwrap();
         let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        let install = Install {
+            manifest: m,
+            hash,
+            source,
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+            open_types: true,
+        };
         r.plugins.install(install).unwrap();
         r.plugins.enable(&PluginId(id), None, true).unwrap();
         pkg
@@ -266,7 +307,15 @@ mod listing {
         );
         let (m, hash) = read_manifest(pkg.path(), false).unwrap();
         let source = PluginSource::Linked { path: pkg.path().to_str().unwrap().into() };
-        let install = Install { manifest: m, hash, source, package: None, enable_in: None, delete_old_data: false };
+        let install = Install {
+            manifest: m,
+            hash,
+            source,
+            package: None,
+            enable_in: None,
+            delete_old_data: false,
+            open_types: true,
+        };
         r.plugins.install(install).unwrap();
         r.plugins.enable(&PluginId("dev.t.cwd".into()), None, true).unwrap();
         let folder = r.state.model.project(&r.p1).unwrap().folder;

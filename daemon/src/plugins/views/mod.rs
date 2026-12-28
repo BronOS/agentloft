@@ -31,6 +31,7 @@ const MINUTE_MS: i64 = 60_000;
 /// The views runtime over the domain's placements and these backends.
 pub fn build(
     deps: &Deps,
+    registry: &Arc<dyn super::ports::Registry>,
     hosts: Arc<dyn super::ports::Hosts>,
     effects: Arc<dyn super::ports::Effects>,
 ) -> Arc<dyn Views> {
@@ -46,6 +47,8 @@ pub fn build(
     .with_effects(effects);
     // A backend's restart reaches the windows (the page's onReconnect).
     live.follow_hosts(changes);
+    // A file's view goes when its plugin no longer has that opener with it.
+    live.follow_plugins(registry.changes());
     // A view the guests' closure gains reaches the connected guests (ADR 0031).
     live.follow_moves(deps.model.closure_moves());
     Arc::new(live)

@@ -14,6 +14,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { PaneNotes } from '../agents/PaneNotes.tsx'
 import { PageHost } from '../browser/PageHost.tsx'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { FilePane } from '../files/FilePane.tsx'
 import { where } from '../keys.ts'
 import { onFramePress } from '../plugins/frameFocus.ts'
 import { ViewHeader, ViewPlace } from '../plugins/ViewHost.tsx'
@@ -58,7 +59,7 @@ export function typingIn(side: Zone, on: readonly string[]): boolean {
 /** Whether `at` is in the frame of one of these things. */
 function inFrameOf(at: Element, on: readonly string[]): boolean {
   const frame = at.closest<HTMLElement>('.vframe')?.dataset
-  return frame !== undefined && (on.includes(`w${frame.page}`) || on.includes(`v${frame.placement}`))
+  return frame !== undefined && (on.includes(`w${frame.page}`) || on.includes(`v${frame.placement}`) || on.includes(`f${frame.file}`))
 }
 
 /** Whether `at` is in a panel: anywhere in it, or in a view or page it shows. */
@@ -319,7 +320,7 @@ function PanelSide({ side, moveThing, leaving }: { side: Zone; moveThing: MoveTh
           style={size}
           at={at}
           set={(to) => panelStore?.resize(side, to)}
-          reset={AT[side]}
+          reset={() => panelStore?.start(side) ?? AT[side]}
           label={`Resize the ${side} panel`}
         />
       )}
@@ -404,6 +405,7 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
           v={views.get(view)}
           placement={view}
           closable={false}
+          icons
           extra={
             <>
               {pin ? <Pin side={pin} /> : null}
@@ -441,10 +443,13 @@ function Section({ thing, share, bare, pin, move }: { thing: Thing; share: numbe
               folder={project?.folder ?? null}
               active
               onClose={(t) => actions.close([t.terminal])}
+              onPath={(path, line) => tab && actions.openPath(tab.project, path, line)}
             />
           </>
         ) : typeof leaf === 'object' && 'page' in leaf ? (
           <PageHost page={leaf.page} />
+        ) : typeof leaf === 'object' && 'file' in leaf ? (
+          <FilePane key={leaf.file} file={leaf.file} held="panel" />
         ) : null}
       </div>
     </div>

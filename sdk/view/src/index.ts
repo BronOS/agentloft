@@ -2,8 +2,11 @@
 // release of the major it declares, so import by the major, never by an exact version.
 
 import { createView, type KeyEventLike, type PortLike } from './channel.ts'
+import { guardDrops } from './drops.ts'
 import type { KeyLike } from './keys.ts'
 import type { View } from './types.ts'
+
+const NO_ACT: ReadonlySet<string> = new Set(['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
 
 export { AgentloftError } from '../../src/plugin/errors.ts'
 export type { AgentloftErrorInit, ErrorCode } from '../../src/plugin/errors.ts'
@@ -27,7 +30,33 @@ export const view: View = createView({
     for (let i = 0; i < window.frames.length; i++) if (window.frames[i] === source) return true
     return false
   },
+  onPress: (listener) => {
+    window.addEventListener('pointerdown', (e) => e.isTrusted && listener(false), { capture: true })
+    // To the browser Escape is no act, nor need a modifier alone be: the window would wait in vain for its word.
+    window.addEventListener('keydown', (e) => e.isTrusted && !NO_ACT.has(e.key) && listener(false), { capture: true })
+    window.addEventListener(
+      'click',
+      (e) => {
+        const at = e.composedPath()[0]
+        if (at instanceof HTMLInputElement && at.type === 'file') listener(true)
+      },
+      { capture: true },
+    )
+  },
+  onDrag: (listener) => guardDrops(window, listener),
   hasGesture: () => navigator.userActivation?.isActive === true,
+  onLeave: (listener) => {
+    window.addEventListener('blur', listener)
+    window.addEventListener('pagehide', listener)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') listener()
+    })
+  },
+  onKeys: (listener) => {
+    window.addEventListener('focus', () => listener(true))
+    window.addEventListener('blur', () => listener(false))
+  },
+  hasKeys: () => document.hasFocus(),
   watchContentHeight: (listener) => {
     const measure = () => {
       const body = document.body

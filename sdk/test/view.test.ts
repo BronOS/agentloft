@@ -325,4 +325,28 @@ describe('plugin views in a layout', () => {
     for (const cb of listeners) cb()
     assert.deepEqual(state(view), { selected: 't3', shown: {}, focused: 3 })
   })
+
+  it('an open file is a leaf too: its own key, no terminal, found, picked and followed by its id', async () => {
+    const { filesOf, leafKey, pagesOf, terminalsOnly, topOfFile } = await import('@agentloft/sdk/layout.ts')
+    const f = (file: number) => ({ kind: 'file', file }) as const
+    const split: FullItem = { kind: 'split', id: 's', axis: 'row', children: [p(1), f(5)] }
+    const src = { layout: full([split, f(6), p(2)], { right: [{ file: 8 }], overlays: [{ file: 9, opener: { kind: 'shell' } }] }) }
+    const l = src.layout
+    assert.deepEqual([filesOf(split), filesOf(l.right[0]!), filesOf(l.overlays[0]!), pagesOf(split)], [[5], [8], [9], []])
+    assert.deepEqual([keyOf(f(6)), leafKey({ file: 6 })], ['f6', 'f6'])
+    assert.equal(topOfFile(l, 5), l.main[0])
+    assert.equal(topOfFile(l, 8), null, 'a panel is not the tab row')
+    assert.deepEqual(neighbour(split, 1, 'right'), { file: 5 })
+    assert.equal(neighbour(split, { file: 5 }, 'left'), 1)
+    assert.deepEqual(terminalsOnly(l), { main: [p(1), p(2)], left: [], right: [], bottom: [], overlays: [] })
+
+    const listeners = new Set<() => void>()
+    const view = createView({ layout: () => src.layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: 2, moved: () => {} })
+    view.showFile(6)
+    assert.deepEqual(state(view), { selected: 'f6', shown: {}, focused: null })
+    // It joins a group: the view follows it there.
+    src.layout = full([split, fullGroup('g', p(2), f(6))])
+    for (const cb of listeners) cb()
+    assert.equal(state(view).selected, 'g')
+  })
 })

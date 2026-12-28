@@ -147,6 +147,14 @@ pub fn typescript() -> String {
     writeln!(out, "export const PROTOCOL_VERSION = {};\n", crate::PROTOCOL_VERSION).unwrap();
     writeln!(
         out,
+        "/** The most bytes of one piece of an upload, the most files of one, and the most dropped on a terminal. */"
+    )
+    .unwrap();
+    writeln!(out, "export const UPLOAD_PIECE_MAX = {};", crate::UPLOAD_PIECE_MAX).unwrap();
+    writeln!(out, "export const UPLOAD_FILES_MAX = {};", crate::UPLOAD_FILES_MAX).unwrap();
+    writeln!(out, "export const DROP_FILES_MAX = {};\n", crate::DROP_FILES_MAX).unwrap();
+    writeln!(
+        out,
         "/** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */"
     )
     .unwrap();
@@ -199,7 +207,8 @@ pub fn capability_table() -> String {
         "\n## HTTP routes\n\n\
          Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by\n\
          the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path\n\
-         (one holder, one plugin, checked at each request).\n\n\
+         (one holder, one plugin, checked at each request), `token` by the transfer token in its path (one file, once, while\n\
+         the connection it was made on lives; ADR 0058).\n\n\
          | Route | Auth | What it serves |\n|---|---|---|\n",
     );
     for r in crate::routes::ROUTES {
@@ -349,6 +358,9 @@ mod tests {
                 "Record",
                 "Array",
                 "PROTOCOL_VERSION",
+                "UPLOAD_PIECE_MAX",
+                "UPLOAD_FILES_MAX",
+                "DROP_FILES_MAX",
                 "MAX_PLUGIN_MESSAGE",
                 "CLOSE_ACCESS_REMOVED",
                 "CLOSE_DAEMON_EXITING",

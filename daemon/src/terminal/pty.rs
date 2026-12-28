@@ -4,6 +4,9 @@
 
 use std::io::{self, Read, Write};
 use std::os::fd::BorrowedFd;
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -98,6 +101,12 @@ impl PtyProcess for NativeProcess {
     fn foreground(&self) -> Option<Foreground> {
         let group = self.master.process_group_leader().filter(|&g| g > 0 && g != self.session)?;
         Some(Foreground { program: name_of(group) })
+    }
+
+    fn front_folder(&self) -> Option<PathBuf> {
+        let group = self.master.process_group_leader().filter(|&g| g > 0);
+        // The group's leader may have ended before the rest of it.
+        group.and_then(folder_of).or_else(|| folder_of(self.session))
     }
 
     fn waiter(&mut self) -> Waiter {
@@ -225,6 +234,29 @@ fn name_of(pid: i32) -> Option<String> {
     let name = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
     let name = String::from_utf8_lossy(&name).trim_end().to_owned();
     (!name.is_empty()).then_some(name)
+}
+
+/// The folder `pid` works in.
+#[cfg(target_os = "macos")]
+fn folder_of(pid: i32) -> Option<PathBuf> {
+    let mut paths = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: proc_pidinfo writes at most `size` bytes, the buffer's own, and answers how many it wrote.
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, paths.as_mut_ptr().cast(), size) };
+    if n != size {
+        return None;
+    }
+    // SAFETY: zeroed is a valid value of this plain data, and the call filled all of it.
+    let paths = unsafe { paths.assume_init() };
+    let bytes = paths.pvi_cdir.vip_path.as_flattened().iter().map(|&c| c as u8);
+    let path: Vec<u8> = bytes.take_while(|&b| b != 0).collect();
+    (!path.is_empty()).then(|| PathBuf::from(std::ffi::OsString::from_vec(path)))
+}
+
+/// The folder `pid` works in.
+#[cfg(not(target_os = "macos"))]
+fn folder_of(pid: i32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
 #[cfg(target_os = "macos")]

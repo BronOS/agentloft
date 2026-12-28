@@ -121,11 +121,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 invite_approval(&project, scope, &tabs, expires)
             }
             // What a plugin approval names must exist now; the method it is spent on compares the rest.
-            Approve::Install { stage, manifest_hash, old_data, enable_in } => {
+            Approve::Install { stage, manifest_hash, old_data, enable_in, open_types } => {
                 if enable_in.as_ref().is_some_and(|p| s.resolve(&Target::Project(p.clone())).is_none()) {
                     return Err(HandlerError::refused::<AccessApprove>());
                 }
-                Approve::Install { stage, manifest_hash, old_data, enable_in }
+                Approve::Install { stage, manifest_hash, old_data, enable_in, open_types }
             }
             Approve::SettingsGrant { plugin, project, key, value } => {
                 let known = s.resolve(&Target::Plugin(plugin.clone())).is_some()
@@ -135,11 +135,11 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
                 Approve::SettingsGrant { plugin, project, key, value }
             }
-            Approve::BrowserFolder { project, folder } => {
+            Approve::Folder { project, folder, change } => {
                 if s.resolve(&Target::Project(project.clone())).is_none() {
                     return Err(HandlerError::refused::<AccessApprove>());
                 }
-                Approve::BrowserFolder { project, folder }
+                Approve::Folder { project, folder, change }
             }
             // Compared in the form they are kept in; settings that could not be saved are not approved.
             Approve::Network { was, settings } => {

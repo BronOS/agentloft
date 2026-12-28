@@ -1,8 +1,8 @@
 import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import type { Layout } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, Layout, Overlay } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Win } from '../context.ts'
-import { dockedNow, endedOf, noteExits, openEntryByKey, testState } from './Overlays.tsx'
+import { dockedNow, endedOf, noteExits, openEntryByKey, raiseFile, testState } from './Overlays.tsx'
 
 const running = (terminal: number) => ({ terminal, state: { kind: 'running' } }) as unknown as TabInfo
 const exited = (terminal: number, closed: boolean) => ({ terminal, state: { kind: 'exited', code: 0, closed } }) as unknown as TabInfo
@@ -86,5 +86,28 @@ describe('a docked entry opened by its key', () => {
     await flush()
     expect(w.actions.showDocked).toHaveBeenCalledWith('t9')
     expect(w.view.show).toHaveBeenCalledWith(9)
+  })
+})
+
+describe('a file opened from the shell the person types in', () => {
+  const file = { id: 5, generation: 2 } as FileInfo
+  const by = { kind: 'shell' } as const
+  afterEach(() => {
+    testState.stack = { shown: false, top: null, keys: false }
+    testState.mine.clear()
+    testState.call = null
+  })
+
+  it('an overlay itself comes over the stack, as the person’s; else the stack goes out of its way', () => {
+    const asked: unknown[] = []
+    testState.call = (async (method: string, params: unknown) => void asked.push([method, params])) as never
+    testState.stack = { shown: true, top: 7, keys: true }
+    const overlays: Overlay[] = [{ file: 5, opener: by }, { terminal: 7, opener: by }]
+    expect(raiseFile(file, overlays)).toBe(true)
+    expect(asked).toEqual([['files.place', { file: 5, generation: 2, place: 'overlay' }]])
+    expect([...testState.mine]).toEqual([2 ** 34 + 5])
+    expect(testState.stack.shown).toBe(true)
+    expect(raiseFile(file, [{ terminal: 7, opener: by }])).toBe(false)
+    expect(testState.stack).toEqual({ shown: false, top: 7, keys: false })
   })
 })

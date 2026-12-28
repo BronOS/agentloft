@@ -21,6 +21,15 @@ export function onFrameGrab(fn: (frame: HTMLElement) => void): () => void {
   return () => void grabbed.delete(fn)
 }
 
+/** The guard's way back, while there is one. */
+let back: (() => void) | null = null
+
+/** A page paused for taking the focus is out of the window now. It may have taken it once more until then, and with the page
+ * gone the keys would reach nothing: they go back where the person was typing. */
+export function grabberGone(): void {
+  back?.()
+}
+
 /** Who hears of a frame the person pressed in. */
 const pressed = new Set<(frame: HTMLElement) => void>()
 
@@ -47,8 +56,64 @@ let given: HTMLElement | null = null
 
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
+  const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
+  taken = from ? { from, at: performance.now() } : null
   given = frame
+  // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
+  // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
+  if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
+  marked = null
+  if (frame.ownerDocument.activeElement === frame) return
+  // WebKit refuses the other way for a page that the person has not touched yet.
   frame.focus()
+  marked = { frame, said: false, left: false }
+}
+
+/** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
+ * `said`: its page has spoken of the keys since. `left`: they are gone from it. */
+let marked: { frame: HTMLElement; said: boolean; left: boolean } | null = null
+/** The page this window itself took the keys from last, for another. */
+let taken: { from: HTMLElement; at: number } | null = null
+/** For how long after that a press may still turn out to have been made in the page that had them. */
+const CROSSED_MS = 500
+
+/**
+ * The person pressed in this page (the caller has the browser's word that they pressed) just as this window moved the keys
+ * from it to another: an opened file's page gets them a moment after it was asked for. The press is the later wish, so the
+ * keys go back, once. Whether they did.
+ */
+export function crossed(frame: unknown, at: number): boolean {
+  if (taken === null || taken.from !== frame || over !== frame || at - taken.at > CROSSED_MS) return false
+  giveFrameFocus(taken.from)
+  taken = null
+  return true
+}
+
+/** What the pointer came over last, as the guard sees it. */
+let over: EventTarget | null = null
+
+/** A page's word that the keys came to it or left it. */
+export function saysHere(frame: HTMLElement, here: boolean): void {
+  if (!marked) return
+  if (marked.frame === frame) {
+    marked.said = true
+    marked.left = !here
+  } else if (here && !marked.said && over === frame) {
+    // A page still loading cannot say that the keys left it: so the word of the one under the pointer is enough.
+    marked.left = true
+  }
+}
+
+/**
+ * Whether what the person does now is done in this frame. The document knows, but for a frame given the keys by its element:
+ * once that one's page has said that they are gone, they are in the page under the pointer. Neither page alone can take a
+ * click from another: the one that has the keys would have to give them up, or not have loaded yet, and the pointer has to
+ * be over the other.
+ */
+export function hasKeys(frame: unknown): boolean {
+  const active = globalThis.document?.activeElement
+  if (marked && active !== marked.frame) marked = null
+  return marked?.left ? over === frame : active === frame
 }
 
 export interface GuardOptions {
@@ -68,7 +133,7 @@ export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLEleme
 /** Watch the focus entering plugin frames, until the returned function is called. */
 export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}): () => void {
   const win = doc.defaultView!
-  let over: EventTarget | null = null
+  over = null
   // The person typed here since the pointer came over `over`: it is resting there, not pressing.
   let typed = false
   // A Tab that moved the focus, for that one move. Only one nobody kept (a terminal keeps it for its shell's completion,
@@ -139,6 +204,13 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     if (was?.isConnected) was.focus()
     for (const fn of grabbed) fn(a)
   }
+  const wayBack = () => {
+    const a = doc.activeElement
+    if ((a !== null && a !== doc.body) || !was?.isConnected) return
+    win.focus()
+    was.focus()
+  }
+  back = wayBack
   // The focus leaving this document for a frame: the window blurs the first time, and the element that had it always
   // loses it (the window may not blur again while it is already the frame's).
   const onBlur = () => {
@@ -158,6 +230,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   look = looking
   return () => {
     if (look === looking) look = null
+    if (back === wayBack) back = null
     doc.removeEventListener('pointerover', onOver, true)
     doc.removeEventListener('pointerout', onOut, true)
     doc.removeEventListener('keydown', onDown, true)

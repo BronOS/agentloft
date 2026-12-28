@@ -10,6 +10,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::plugins::fence::How;
+use crate::plugins::trash;
 
 struct World {
     _tmp: tempfile::TempDir,
@@ -37,6 +38,10 @@ impl World {
     fn root_also(&self, also: &[&str]) -> Root {
         Root::open(&self.base.join("root"), true, also.iter().map(|a| rel(a)).collect()).unwrap()
     }
+}
+
+fn long() -> Stop {
+    Stop::at(Instant::now() + std::time::Duration::from_secs(60))
 }
 
 fn rel(s: &str) -> RelPath {
@@ -181,7 +186,7 @@ fn a_read_grant_never_writes() {
     let root = w.root(false);
     assert_eq!(put(&root, "y", "y", &IfRevision::Any), Err(Refusal::ReadOnly));
     assert_eq!(remove(&root, &rel("x")), Err(Refusal::ReadOnly));
-    assert_eq!(rename(&root, &rel("x"), &rel("z")), Err(Refusal::ReadOnly));
+    assert_eq!(rename(&root, &rel("x"), &rel("z"), |_| Ok(())), Err(Refusal::ReadOnly));
     assert_eq!(text(&root, "x"), "x");
     assert!(!w.at("y").exists() && !w.at("z").exists());
 }
@@ -208,8 +213,12 @@ fn the_deny_list_refuses_writes() {
         assert_eq!(put(&root, path, "x", &IfRevision::Any), Err(Refusal::Denied), "{path}");
     }
     assert!(!w.at(".claude").exists() && !w.at(".husky").exists(), "no denied folder is made on the way");
-    assert_eq!(rename(&root, &rel("a.txt"), &rel(".git/hooks/pre-commit")), Err(Refusal::Denied));
-    assert_eq!(rename(&root, &rel(".git"), &rel("notgit")), Err(Refusal::Denied), "nor moved away to be changed");
+    assert_eq!(rename(&root, &rel("a.txt"), &rel(".git/hooks/pre-commit"), |_| Ok(())), Err(Refusal::Denied));
+    assert_eq!(
+        rename(&root, &rel(".git"), &rel("notgit"), |_| Ok(())),
+        Err(Refusal::Denied),
+        "nor moved away to be changed"
+    );
     assert_eq!(remove(&root, &rel(".git/hooks")), Err(Refusal::Denied));
     assert!(w.at(".git/hooks").is_dir());
 }
@@ -263,7 +272,7 @@ fn the_deny_list_is_for_writes() {
     fs::write(w.at(".git/HEAD"), "ref: refs/heads/main").unwrap();
     let root = w.root(true);
     assert_eq!(text(&root, ".git/HEAD"), "ref: refs/heads/main");
-    assert_eq!(list(&root, &rel(".git"), None, 10).unwrap().entries.len(), 1);
+    assert_eq!(list(&root, &rel(".git"), None, 10, false, &long()).unwrap().entries.len(), 1);
 }
 
 #[test]
@@ -279,7 +288,7 @@ fn a_write_through_a_link_inside_replaces_its_target_and_one_out_is_refused() {
     assert!(fs::symlink_metadata(w.at("CLAUDE.md")).unwrap().file_type().is_symlink(), "the link stays a link");
     assert_eq!(put(&root, "out", "x", &IfRevision::Any), Err(Refusal::Outside));
     assert_eq!(put(&root, "outdir/new", "x", &IfRevision::Any), Err(Refusal::Outside));
-    assert_eq!(rename(&root, &rel("AGENTS.md"), &rel("outdir/moved")), Err(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("AGENTS.md"), &rel("outdir/moved"), |_| Ok(())), Err(Refusal::Outside));
     assert_eq!(fs::read_to_string(w.base.join("outside/secret")).unwrap(), "SECRET");
     assert!(!w.base.join("outside/d/new").exists() && !w.base.join("outside/d/moved").exists());
 }
@@ -323,11 +332,11 @@ fn a_folder_holding_the_data_folder_is_never_renamed_and_its_new_name_is_no_way_
     fs::write(w.at("x/note"), "n").unwrap();
     let root = w.root(true).never(vec![w.at("x/sub/data")]).unwrap();
     assert_eq!(read(&root, &rel("x/sub/data/local-token"), 1 << 20).err(), Some(Refusal::Outside));
-    assert_eq!(rename(&root, &rel("x/sub"), &rel("x/sub2")), Err(Refusal::Outside));
-    assert_eq!(rename(&root, &rel("x"), &rel("y")), Err(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("x/sub"), &rel("x/sub2"), |_| Ok(())), Err(Refusal::Outside));
+    assert_eq!(rename(&root, &rel("x"), &rel("y"), |_| Ok(())), Err(Refusal::Outside));
     assert_eq!(remove(&root, &rel("x/sub")), Err(Refusal::Outside));
     assert!(w.at("x/sub/data/local-token").exists(), "nothing moved");
-    rename(&root, &rel("x/note"), &rel("x/note2")).unwrap();
+    rename(&root, &rel("x/note"), &rel("x/note2"), |_| Ok(())).unwrap();
 
     fs::rename(w.at("x/sub"), w.at("x/sub2")).unwrap();
     assert_eq!(read(&root, &rel("x/sub2/data/local-token"), 1 << 20).err(), Some(Refusal::Outside));
@@ -342,11 +351,82 @@ fn rename_never_overwrites() {
     fs::write(w.at("b"), "b").unwrap();
     fs::create_dir(w.at("d")).unwrap();
     let root = w.root(true);
-    assert_eq!(rename(&root, &rel("a"), &rel("b")), Err(Refusal::Exists));
-    rename(&root, &rel("a"), &rel("d/a")).unwrap();
-    rename(&root, &rel("d"), &rel("e")).unwrap();
+    assert_eq!(rename(&root, &rel("a"), &rel("b"), |_| Ok(())), Err(Refusal::Exists));
+    rename(&root, &rel("a"), &rel("d/a"), |_| Ok(())).unwrap();
+    rename(&root, &rel("d"), &rel("e"), |_| Ok(())).unwrap();
     assert_eq!(fs::read_to_string(w.at("e/a")).unwrap(), "a");
     assert_eq!(fs::read_to_string(w.at("b")).unwrap(), "b");
+}
+
+/// A new name in another case is the same entry on a Mac's disk; two hard links are two.
+#[test]
+fn a_rename_may_change_only_the_case() {
+    let w = World::new();
+    fs::write(w.at("Read.md"), "r").unwrap();
+    let root = w.root(true);
+    let moved = rename(&root, &rel("Read.md"), &rel("READ.md"), |_| Ok(())).unwrap().unwrap();
+    assert_eq!(moved, Moving { from: w.at("Read.md"), to: w.at("READ.md") });
+    let names = || fs::read_dir(w.at("")).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+    assert_eq!(names(), ["READ.md"]);
+    fs::hard_link(w.at("READ.md"), w.at("other")).unwrap();
+    assert_eq!(rename(&root, &rel("other"), &rel("READ.md"), |_| Ok(())), Err(Refusal::Exists));
+    if !w.at("read.md").exists() {
+        fs::hard_link(w.at("READ.md"), w.at("read.md")).unwrap();
+        assert_eq!(rename(&root, &rel("READ.md"), &rel("read.md"), |_| Ok(())), Err(Refusal::Exists));
+    }
+}
+
+#[test]
+fn a_rename_says_what_moves_and_may_be_refused() {
+    let w = World::new();
+    fs::create_dir_all(w.at("d/sub")).unwrap();
+    symlink("d", w.at("in")).unwrap();
+    let root = w.root(true);
+    let no = rename(&root, &rel("in/sub"), &rel("e"), |m| {
+        assert_eq!(*m, Moving { from: w.at("d/sub"), to: w.at("e") });
+        Err(Refusal::TabOpen)
+    });
+    assert_eq!(no, Err(Refusal::TabOpen));
+    assert!(w.at("d/sub").exists());
+    // Nothing is open under a link's own name.
+    let link = rename(&root, &rel("in"), &rel("on"), |_| panic!("asked of a link"));
+    assert_eq!(link, Ok(None));
+}
+
+#[test]
+fn a_folder_is_made_once_with_those_above_it() {
+    let w = World::new();
+    symlink("../outside", w.at("out")).unwrap();
+    let root = w.root(true);
+    make_folder(&root, &rel("a/b/c")).unwrap();
+    assert!(w.at("a/b/c").is_dir());
+    fs::write(w.at("file"), "").unwrap();
+    for there in ["a/b", "file", ""] {
+        assert_eq!(make_folder(&root, &rel(there)), Err(Refusal::Exists), "{there}");
+    }
+    assert_eq!(make_folder(&root, &rel("out/x")), Err(Refusal::Outside));
+    for denied in [".git", "a/.claude/x", ".VSCODE"] {
+        assert_eq!(make_folder(&root, &rel(denied)), Err(Refusal::Denied), "{denied}");
+    }
+    assert_eq!(make_folder(&w.root(false), &rel("x")), Err(Refusal::ReadOnly));
+}
+
+#[test]
+fn a_listing_says_what_git_ignores_when_asked() {
+    let w = World::new();
+    fs::write(w.at(".gitignore"), "out/\n*.log\n").unwrap();
+    fs::create_dir_all(w.at("out/in")).unwrap();
+    fs::write(w.at("a.log"), "").unwrap();
+    symlink("out", w.at("link")).unwrap();
+    let root = w.root(false);
+    let ignored = |path: &str, ask| {
+        let all = list(&root, &rel(path), None, 1000, ask, &long()).unwrap().entries;
+        all.into_iter().filter(|e| e.ignored).map(|e| e.name).collect::<Vec<_>>()
+    };
+    assert_eq!(ignored("", true), ["a.log", "out"], "a link is no folder to git");
+    assert_eq!(ignored("out", true), ["in"]);
+    assert_eq!(ignored("link", true), ["in"], "where it really is");
+    assert_eq!(ignored("", false), Vec::<String>::new());
 }
 
 #[test]
@@ -367,19 +447,19 @@ fn a_listing_is_sorted_paged_and_shows_links_without_following_them_out() {
         Err(e) => panic!("{e}"),
     };
     let root = w.root(false);
-    let page = list(&root, &RelPath::root(), None, 3).unwrap();
+    let page = list(&root, &RelPath::root(), None, 3, false, &long()).unwrap();
     let names: Vec<_> = page.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["a", "b", "c"]);
     assert_eq!(page.next.as_deref(), Some("c"));
-    let rest = list(&root, &RelPath::root(), page.next.as_deref(), 1000).unwrap();
+    let rest = list(&root, &RelPath::root(), page.next.as_deref(), 1000, false, &long()).unwrap();
     let kinds: BTreeMap<_, _> = rest.entries.iter().map(|e| (e.name.as_str(), (e.stat.kind, e.stat.link))).collect();
     assert_eq!(kinds["dir"], (Kind::Dir, false));
     assert_eq!(kinds["in"], (Kind::File, true));
     assert_eq!(kinds["out"], (Kind::Link, true));
     assert_eq!(kinds["dangling"], (Kind::Link, true));
     assert_eq!((rest.next, rest.skipped), (None, odd));
-    assert_eq!(list(&root, &RelPath::root(), None, 1001).unwrap_err(), Refusal::TooBig);
-    assert_eq!(list(&root, &rel("a"), None, 10).unwrap_err(), Refusal::NotDir);
+    assert_eq!(list(&root, &RelPath::root(), None, 1001, false, &long()).unwrap_err(), Refusal::TooBig);
+    assert_eq!(list(&root, &rel("a"), None, 10, false, &long()).unwrap_err(), Refusal::NotDir);
     assert_eq!(stat(&root, &rel("out")).unwrap().unwrap().kind, Kind::Link);
 }
 
@@ -404,6 +484,8 @@ enum Op {
     Write(Vec<usize>, bool),
     Remove(Vec<usize>),
     Rename(Vec<usize>, Vec<usize>),
+    MakeFolder(Vec<usize>),
+    Trash(Vec<usize>),
     Link(Vec<usize>, usize),
 }
 
@@ -416,6 +498,8 @@ fn op() -> impl Strategy<Value = Op> {
         (path(), any::<bool>()).prop_map(|(p, x)| Op::Write(p, x)),
         path().prop_map(Op::Remove),
         (path(), path()).prop_map(|(a, b)| Op::Rename(a, b)),
+        path().prop_map(Op::MakeFolder),
+        path().prop_map(Op::Trash),
         (path(), 0..TARGETS.len()).prop_map(|(p, t)| Op::Link(p, t)),
     ]
 }
@@ -445,7 +529,7 @@ use std::os::unix::ffi::OsStringExt;
 proptest! {
     #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
 
-    /// Random writes, removes and renames over a tree where links (made by someone else: a plugin cannot make
+    /// Random writes, removes, renames, new folders and things thrown away over a tree where links (made by someone else: a plugin cannot make
     /// one) point in and out: nothing outside the root ever changes, and no denied name is ever written.
     #[test]
     fn no_operation_changes_anything_outside_the_root(ops in prop::collection::vec(op(), 1..24)) {
@@ -462,7 +546,12 @@ proptest! {
                         let _ = write(&root, &rel(&joined(p)), &mut &b"w"[..], 10, &IfRevision::Any, *private);
                     }
                     Op::Remove(p) => { let _ = remove(&root, &rel(&joined(p))); }
-                    Op::Rename(a, b) => { let _ = rename(&root, &rel(&joined(a)), &rel(&joined(b))); }
+                    Op::Rename(a, b) => { let _ = rename(&root, &rel(&joined(a)), &rel(&joined(b)), |_| Ok(())); }
+                    Op::MakeFolder(p) => { let _ = make_folder(&root, &rel(&joined(p))); }
+                    Op::Trash(p) => {
+                        let bin = trash::Bin::Desktop(w.base.join("bin"));
+                        let _ = trash::look(&root, &rel(&joined(p)), &long()).and_then(|i| trash::put(&root, &rel(&joined(p)), &i, &bin));
+                    }
                     // Someone else's link (a plugin cannot make one); never inside .git, which the check below reads.
                     Op::Link(p, _) if p.contains(&2) => {}
                     // Made only where every folder above is a real folder: the test's own `symlink` follows links.

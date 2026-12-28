@@ -102,7 +102,12 @@ export function PluginMenuItems({ place, target }: { place: ActionPlace; target:
       <hr />
       <div className="al-menu-cap">{`From ${g.pluginName}`}</div>
       {g.actions.map((s) => (
-        <MenuItem key={actionHook(s)} {...common(s)} onSelect={() => press(s)}>
+        <MenuItem
+          key={actionHook(s)}
+          {...common(s)}
+          {...(s.pressed === undefined ? {} : { role: 'menuitemcheckbox', 'aria-pressed': undefined, 'aria-checked': s.pressed })}
+          onSelect={() => press(s)}
+        >
           <Inner s={s} />
         </MenuItem>
       ))}
@@ -110,8 +115,9 @@ export function PluginMenuItems({ place, target }: { place: ActionPlace; target:
   ))
 }
 
-/** Small buttons in groups named "From <plugin>" (a frame's header, a toolbar, the switcher's row). */
-export function ActionGroups({ place, target, onPress }: { place: ActionPlace; target: ActionTarget; onPress?: () => void }): ReactNode {
+/** Small buttons in groups named "From <plugin>" (a frame's header, a toolbar, the switcher's row). `icons`: one that
+ * has an icon is the icon alone, its name in the tooltip, as in a panel, where there is no room for words. */
+export function ActionGroups({ place, target, onPress, icons = false }: { place: ActionPlace; target: ActionTarget; onPress?: () => void; icons?: boolean }): ReactNode {
   const shown = usePluginActions(place, target)
   const press = usePress()
   return byPlugin(shown).map((g) => (
@@ -121,7 +127,8 @@ export function ActionGroups({ place, target, onPress }: { place: ActionPlace; t
         <button
           key={actionHook(s)}
           type="button"
-          className="ob al-small"
+          className={icons && s.icon ? 'al-ghost al-icon al-small' : 'ob al-small'}
+          aria-label={icons && s.icon ? (s.badge ? `${s.label}, ${s.badge}` : s.label) : undefined}
           {...common(s)}
           onClick={(e) => {
             e.stopPropagation()
@@ -129,18 +136,25 @@ export function ActionGroups({ place, target, onPress }: { place: ActionPlace; t
             onPress?.()
           }}
         >
-          <Inner s={s} />
+          {icons && s.icon ? (
+            <>
+              <Icon name={s.icon} />
+              {s.badge ? <span className="al-badge al-quiet">{s.badge}</span> : null}
+            </>
+          ) : (
+            <Inner s={s} />
+          )}
         </button>
       ))}
     </span>
   ))
 }
 
-/** Where the buttons menu opens: the terminal's bottom-right corner, where its hover buttons are. */
+/** Where the buttons menu opens: the terminal's top-right corner, where its hover buttons are. */
 function cornerOf(terminal: number): MenuAt {
   const el = document.querySelector<HTMLElement>(`[data-terminal="${terminal}"]`) ?? document.querySelector<HTMLElement>('.centre')
   const r = el?.getBoundingClientRect()
-  return { x: r ? Math.max(8, r.right - 260) : 8, y: r ? Math.max(8, r.bottom - 160) : 8, back: el?.querySelector<HTMLElement>('textarea') ?? null }
+  return { x: r ? Math.max(8, r.right - 260) : 8, y: r ? Math.max(8, r.top + 8) : 8, back: el?.querySelector<HTMLElement>('textarea') ?? null }
 }
 
 /** ⌘.: the terminal's hover buttons as a menu, so the keyboard reaches what the pointer finds in the corner. */

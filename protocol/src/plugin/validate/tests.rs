@@ -37,7 +37,8 @@ fn full() -> Value {
             "oauth": ["accounts.example.dev"]
         },
         "contributes": {
-            "views": [{ "id": "editor", "page": "views/editor/index.html", "hosts": ["tab", "zone"], "title": "Editor", "zone": "right", "keys": ["Ctrl+Shift+KeyD"] }],
+            "openers": [{ "id": "code", "title": "Editor", "view": "editor", "files": [".rs", ".d.ts", "Dockerfile", "*"], "place": "tab", "write": true }],
+            "views": [{ "id": "editor", "page": "views/editor/index.html", "hosts": ["tab", "zone", "file"], "title": "Editor", "zone": "right", "keys": ["Ctrl+Shift+KeyD"] }],
             "actions": [
                 { "id": "edit", "label": "Edit", "place": "tabMenu" },
                 { "id": "save", "label": "Save", "place": "viewFrame", "view": "editor" }
@@ -226,6 +227,50 @@ fn core_commands_are_reserved() {
     }
     assert_eq!(ALOFT_COMMANDS.len() + LATER_COMMANDS.len(), CORE_COMMANDS.len());
     assert!(ALOFT_COMMANDS.iter().chain(LATER_COMMANDS).all(|n| CORE_COMMANDS.contains(n)));
+}
+
+/// An opener names one of the plugin's views made for a file, and the kinds of file it opens: an ending, a whole name or
+/// `*`, never a path or a pattern.
+#[test]
+fn an_opener_names_a_file_view_and_kinds_of_file() {
+    let opener = |key: &str, value: Value| with(full(), &["contributes", "openers", "0", key], value);
+    for (key, value, why) in [
+        ("id", json!("a b"), "unique"),
+        ("title", json!(""), "empty"),
+        ("title", json!("Ed\u{202e}itor"), "plain text"),
+        ("view", json!("nope"), "with the host file"),
+        ("files", json!([]), "at least one"),
+        ("files", json!([".rs", ".RS"]), "listed twice"),
+        ("files", json!([".rs "]), "an ending"),
+        ("files", json!([""]), "an ending"),
+        ("files", json!([".."]), "an ending"),
+        ("files", json!(["src/a.rs"]), "an ending"),
+        ("files", json!(["a\\b"]), "an ending"),
+        ("files", json!(["*.rs"]), "an ending"),
+        ("files", json!([".r?"]), "an ending"),
+        ("files", json!([".r\u{200b}s"]), "an ending"),
+        ("files", json!(["a".repeat(65)]), "an ending"),
+        ("files", json!((0..129).map(|i| format!(".e{i}")).collect::<Vec<_>>()), "at most 128"),
+    ] {
+        let e = refused(opener(key, value.clone()));
+        assert!(e.field.starts_with("contributes.openers") && e.message.contains(why), "{key} {value}: {e}");
+    }
+    for (key, value) in [("place", json!("zone")), ("run", json!("nvim"))] {
+        assert_eq!(refused(opener(key, value)).field, "plugin.json", "{key}");
+    }
+    for files in [json!(["*"]), json!([".é"]), json!(["Read me.txt", ".gitignore"])] {
+        check(opener("files", files)).unwrap();
+    }
+    // Its view must say it may be in a file's pane.
+    let e = refused(with(full(), &["contributes", "views", "0", "hosts"], json!(["tab", "zone"])));
+    assert!(e.message.contains("with the host file"), "{e}");
+    // Two openers may show one view, each under its own id.
+    let mut two = full();
+    let first = two["contributes"]["openers"][0].clone();
+    two["contributes"]["openers"].as_array_mut().unwrap().push(first);
+    assert!(refused(two.clone()).message.contains("unique"));
+    two["contributes"]["openers"][1]["id"] = json!("other");
+    check(two).unwrap();
 }
 
 /// Every list a manifest holds has a count cap, so no list makes the daemon's words (rebuilt for every installed

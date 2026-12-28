@@ -494,6 +494,7 @@ pub fn changes(root: &Root, dir: &RelPath, events: &[Event]) -> Vec<agentloft_pr
                         size: s.size,
                         mtime: s.mtime,
                         link,
+                        ignored: None,
                     }
                 });
             agentloft_protocol::FileChange { name: e.name.clone(), entry }

@@ -9,21 +9,27 @@ use std::io::Read;
 use std::sync::{Arc, LazyLock};
 
 use agentloft_protocol::{
-    Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult, HostFilesPathParams,
-    HostFilesRead, HostFilesReadOutside, HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult,
-    HostFilesRemove, HostFilesRename, HostFilesRenameParams, HostFilesStat, HostFilesStatResult, HostFilesWatch,
-    HostFilesWrite, HostFilesWriteParams, RevisionResult, StreamId, SubId, SubResult, WireError,
+    CallId, Effect, Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult,
+    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
+    HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult, HostFilesRemove, HostFilesRename,
+    HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams, HostFilesSearchResult,
+    HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
+    HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId, RevisionResult, StreamId,
+    SubId, SubResult, TrashAnswer, TrashAskData, WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use super::links::cause_client;
 use crate::access::Identity;
+use crate::plugins::click::{Click, Use};
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
+use crate::plugins::files::Stop;
 use crate::plugins::ports::HostKey;
-use crate::plugins::{files, watch};
-use crate::router::{Call, HandlerError, Limit, Router};
+use crate::plugins::{files, search, trash, watch};
+use crate::router::{Call, Caller, ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
 
 /// Up to this many bytes travel inline; more go as a stream.
@@ -32,11 +38,20 @@ pub const INLINE_MAX: u64 = 1 << 20;
 pub const FILES_IN_FLIGHT: usize = 16;
 /// The most an outside read takes.
 pub const OUTSIDE_MAX: u64 = 16 << 20;
+/// Searches a backend may have running at once: each reads the whole project.
+pub const SEARCHES_AT_ONCE: usize = 2;
+/// How long a search looks before it answers what it has.
+const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the files in a folder are counted for the question about the Trash.
+const COUNT_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long that question waits for the person, in seconds.
+const PERSONS_ANSWER: u64 = 300;
 /// How long past its call's deadline a stream the daemon sends may take to be read: then it is aborted, so a backend
 /// that hands credit back a byte at a time holds no file or body for longer.
 pub const STREAM_GRACE: std::time::Duration = crate::plugins::link::STALL;
 
 static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(FILES_IN_FLIGHT));
+static SEARCHES: LazyLock<Slots> = LazyLock::new(|| Slots::new(SEARCHES_AT_ONCE));
 static WATCHES: LazyLock<Slots> = LazyLock::new(|| Slots::new(watch::WATCH_MAX));
 /// Each plugin's share of the daemon's places for stream-fed work.
 static STREAM_FED_PER_PLUGIN_SLOTS: LazyLock<Slots> =
@@ -51,10 +66,45 @@ pub fn register(r: &mut Router<State>) {
         let until = call.deadline;
         later(s, call, write(p, until))
     });
-    r.add_later::<HostFilesList>(Limit::DEFAULT, |s, call, p| later(s, call, list(p)));
+    r.add_later::<HostFilesList>(Limit::DEFAULT, |s, call, p| stoppable(s, call, |stop| list(p, stop)));
+    r.add_later::<HostFilesSearch>(Limit::DEFAULT, |s, call, p| stoppable(s, call, |stop| search(p, stop)));
     r.add_later::<HostFilesStat>(Limit::DEFAULT, |s, call, p| later(s, call, stat(p)));
     r.add_later::<HostFilesRemove>(Limit::DEFAULT, |s, call, p| later(s, call, remove(p)));
     r.add_later::<HostFilesRename>(Limit::DEFAULT, |s, call, p| later(s, call, rename(p)));
+    r.add_later::<HostFilesMakeFolder>(Limit::DEFAULT, |s, call, p| later(s, call, make_folder(p)));
+    // The question waits for a person, not a program.
+    r.add_later::<HostFilesTrash>(Limit::taking(PERSONS_ANSWER), |s, call, p| {
+        let s = s.clone();
+        // Now: the handler may return before this has got to the question, and its act goes with it.
+        let act = click_of(&s, &call.identity, call.cause_call);
+        async move { trash(&s, &call, act, p).await.map_err(HandlerError) }.boxed()
+    });
+    r.add::<TrashAnswer>(|s, caller, p| {
+        s.plugins.trash.asks.answer(caller.connection, p.ask, p.trash).map(|()| Empty {}).map_err(HandlerError)
+    });
+    r.add::<HostFilesOpen>(|s, caller, p| {
+        show(s, caller, p.file, |project, path| Effect::OpenFile {
+            project,
+            path,
+            line: p.line,
+            place: p.place,
+            keep: p.keep,
+        })
+    });
+    r.add::<HostFilesOpenWith>(|s, caller, p| {
+        show(s, caller, p, |project, path| Effect::OpenFileWith { project, path })
+    });
+    r.add::<HostFilesReveal>(|s, caller, p| show(s, caller, p, |project, path| Effect::RevealFile { project, path }));
+    r.add::<HostFilesShowTypes>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
+        let act = click_of(s, &caller.identity, caller.cause_call());
+        s.plugins
+            .effects
+            .send_once(ConnectionId(client), Effect::ShowFileTypes {}, &key.plugin, act.as_deref())
+            .map_err(HandlerError)?;
+        Ok(Empty {})
+    });
     r.add_later::<HostFilesReadOutside>(Limit::DEFAULT, |s, call, p| {
         let until = call.deadline;
         later(s, call, read_outside(p, until))
@@ -87,6 +137,22 @@ pub(super) fn later<R: Send + 'static>(
         work.await
             .map_err(|_| HandlerError(WireError::new(ErrorCode::Failed, "the file call failed")))?
             .map_err(HandlerError)
+    }
+    .boxed()
+}
+
+/// [`later`], for work that ends when nobody waits for its answer any more.
+fn stoppable<R: Send + 'static>(
+    s: &Arc<State>,
+    call: Call,
+    work: impl FnOnce(Stop) -> Work<R>,
+) -> BoxFuture<'static, Result<R, HandlerError>> {
+    let stop = Stop::at(call.deadline.into_std());
+    let waits = stop.with_me();
+    let done = later(s, call, work(stop));
+    async move {
+        let _waits = waits;
+        done.await
     }
     .boxed()
 }
@@ -274,18 +340,131 @@ fn write(p: HostFilesWriteParams, until: tokio::time::Instant) -> Work<RevisionR
     })
 }
 
-fn list(p: HostFilesListParams) -> Work<HostFilesListResult> {
+fn list(p: HostFilesListParams, stop: Stop) -> Work<HostFilesListResult> {
     Box::new(move |s, key| {
         async move {
             let root = root_of(&s, &key, &p.root)?;
             let rel = rel(&p.path)?;
             let limit = p.limit.map_or(files::LIST_PAGE, |l| l as usize);
-            let listing =
-                blocking(move || files::list(&root, &rel, p.after.as_deref(), limit).map_err(Refusal::wire)).await?;
+            let listing = blocking(move || {
+                files::list(&root, &rel, p.after.as_deref(), limit, p.ignored, &stop).map_err(Refusal::wire)
+            })
+            .await?;
             Ok(listing.into())
         }
         .boxed()
     })
+}
+
+fn search(p: HostFilesSearchParams, stop: Stop) -> Work<HostFilesSearchResult> {
+    Box::new(move |s, key| {
+        async move {
+            let root = root_of(&s, &key, &p.root)?;
+            let slot = SEARCHES.try_take(&slot_key(&key)).ok_or_else(|| {
+                let mut e = busy();
+                e.message = "2 searches are running for this backend".into();
+                e
+            })?;
+            // What was found by then is an answer; the call's own end would be none.
+            let stop = stop.sooner(std::time::Instant::now() + SEARCH_TIME);
+            blocking(move || {
+                let _slot = slot;
+                let limit = p.limit.map_or(search::FOUND_MAX, |l| l as usize);
+                let what = search::Search { words: &p.words, limit, ignored: p.ignored };
+                search::search(&root, &what, &stop).map_err(Refusal::wire)
+            })
+            .await
+        }
+        .boxed()
+    })
+}
+
+fn make_folder(p: HostFilesPathParams) -> Work<Empty> {
+    Box::new(move |s, key| {
+        async move {
+            let root = root_of(&s, &key, &p.root)?;
+            let rel = rel(&p.path)?;
+            blocking(move || files::make_folder(&root, &rel).map_err(Refusal::wire)).await?;
+            Ok(Empty {})
+        }
+        .boxed()
+    })
+}
+
+/// The act of the person's that the call `cause` brought to this backend, while its handler runs.
+fn click_of(s: &State, who: &Identity, cause: Option<CallId>) -> Option<Arc<Click>> {
+    s.plugins.hosts.click_of(&host_of(who).ok()?, cause?)
+}
+
+/// Asks the person in the window of their click, and moves to the Trash what they were asked about.
+async fn trash(
+    s: &Arc<State>,
+    call: &Call,
+    act: Option<Arc<Click>>,
+    p: HostFilesTrashParams,
+) -> Result<HostFilesTrashResult, WireError> {
+    let key = host_of(&call.identity)?;
+    let connection = ConnectionId(cause_client(call.cause.as_ref(), p.client)?);
+    let (root, rel) = (root_of(s, &key, &p.root)?, rel(&p.path)?);
+    let folder = root.real().display().to_string();
+    let slot = IN_FLIGHT.try_take(&slot_key(&key)).ok_or_else(busy)?;
+    let clicked = s.plugins.clock.now();
+    let act = act.filter(|act| act.is_good(clicked, &Use::Other)).ok_or_else(trash::no_click)?;
+    let named = rel.clone();
+    let since = s.transfers.replaced.now();
+    let counting = Stop::at(std::time::Instant::now() + COUNT_TIME);
+    let item = blocking(move || {
+        let _slot = slot;
+        trash::look(&root, &named, &counting).map_err(Refusal::wire)
+    })
+    .await?;
+    let (project, folder) = match &p.root {
+        FileRoot::Project { project } => (project.clone().or_else(|| key.project.clone()), None),
+        FileRoot::Setting { .. } => (None, Some(folder)),
+    };
+    let ask = TrashAskData {
+        ask: 0,
+        plugin: key.plugin.clone(),
+        path: item.path.clone(),
+        project,
+        folder,
+        kind: item.kind,
+        files: item.files,
+        more: item.more,
+    };
+    // One act, one question: whichever call gets there first has it, and a "no" does not give it back.
+    if !s.plugins.trash.asks.ask(connection, ask, || act.take(clicked, Use::Other)).await? {
+        return Ok(HostFilesTrashResult { trashed: false });
+    }
+    // Minutes may have gone by: the grant is asked for again, and whether this is what the person was asked about.
+    // The person's own text, saved as the keys left it for the question, makes no other file of it.
+    let (root, bin) = (root_of(s, &key, &p.root)?, s.plugins.trash.bin.clone());
+    let item = item.followed(&s.transfers.replaced, since);
+    blocking(move || trash::put(&root, &rel, &item, &bin).map_err(Refusal::wire)).await?;
+    Ok(HostFilesTrashResult { trashed: true })
+}
+
+/// Has the window of the person's click do something with a file of the project. The path goes to that window as the
+/// plugin gave it: the window asks the daemon about it as the person, and the plugin does not hear what came of it.
+pub(super) fn show(
+    s: &State,
+    caller: &Caller,
+    p: HostFilesShowParams,
+    effect: impl FnOnce(ProjectId, String) -> Effect,
+) -> Result<Empty, HandlerError> {
+    let key = host_of(&caller.identity).map_err(HandlerError)?;
+    let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
+    let project = p.project.or(key.project).ok_or_else(|| {
+        HandlerError(WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject"))
+    })?;
+    // Only a file beneath the project, whatever a window would take.
+    RelPath::parse(&p.path).map_err(|e| HandlerError(e.wire()))?;
+    let act = click_of(s, &caller.identity, caller.cause_call());
+    s.plugins
+        .effects
+        .send_once(ConnectionId(client), effect(project, p.path), &key.plugin, act.as_deref())
+        .map_err(HandlerError)?;
+    Ok(Empty {})
 }
 
 fn stat(p: HostFilesPathParams) -> Work<HostFilesStatResult> {
@@ -317,7 +496,7 @@ fn rename(p: HostFilesRenameParams) -> Work<Empty> {
         async move {
             let root = root_of(&s, &key, &p.root)?;
             let (from, to) = (rel(&p.from)?, rel(&p.to)?);
-            blocking(move || files::rename(&root, &from, &to).map_err(Refusal::wire)).await?;
+            blocking(move || crate::files::moved::rename(&s, &root, &from, &to).map_err(Refusal::wire)).await?;
             Ok(Empty {})
         }
         .boxed()

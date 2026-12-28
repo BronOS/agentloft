@@ -356,6 +356,7 @@ impl Model for MemModel {
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
                     place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
+                    file: t.file.is_some(),
                 })
             }
             Target::Layout { project, items } => {
@@ -365,12 +366,15 @@ impl Model for MemModel {
                     LayoutItem::Node { node } => {
                         m.layouts.get(project).is_some_and(|k| layouts::has_node(&k.layout, node))
                     }
-                    LayoutItem::View { .. } | LayoutItem::Page { .. } | LayoutItem::Room { .. } => false,
+                    LayoutItem::View { .. }
+                    | LayoutItem::Page { .. }
+                    | LayoutItem::Room { .. }
+                    | LayoutItem::File { .. } => false,
                 };
                 items.iter().all(here).then(|| Resolved::Project(p.id.clone()))
             }
             Target::Plugin(id) => m.plugins.contains_key(id).then(|| Resolved::Plugin(id.clone())),
-            Target::View(_) | Target::Page(_) | Target::Room(_) => None,
+            Target::View(_) | Target::Page(_) | Target::Room(_) | Target::File(_) => None,
         }
     }
 
@@ -399,6 +403,7 @@ impl Model for MemModel {
             views: Vec::new(),
             pages: Vec::new(),
             rooms: Vec::new(),
+            files: Vec::new(),
             actions: Some(Vec::new()),
         }
     }
@@ -419,7 +424,7 @@ impl Model for MemModel {
 impl Records for MemModel {
     fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, .. } = new;
         let project = &project;
         if let Launch::Command { argv } = &launch
             && argv.first().is_none_or(|p| p.is_empty())
@@ -442,12 +447,16 @@ impl Records for MemModel {
         if let Some(running) = entry.as_ref().and_then(|e| crate::layout::running_entry(&before, e)) {
             return Ok(Created::Running(running));
         }
+        if let Some(running) = file.as_ref().and_then(|f| crate::ports::runs_for(&m.terminals, project, &launch, f)) {
+            return Ok(Created::Running(running));
+        }
         let mut last = m.last_terminal;
         let id = TerminalId(next(&mut last)?);
         let layout = layouts::place(&before, &at, id, entry).map_err(LayoutError::Refused)?;
         m.last_terminal = last;
         m.layouts.entry(project.clone()).or_default().layout = layout;
-        let record = TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd };
+        let record =
+            TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd, file };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);
@@ -1073,6 +1082,12 @@ pub struct NotBuilt;
 
 impl crate::ports::Rooms for NotBuilt {}
 
+impl crate::ports::FilePanes for NotBuilt {}
+
+impl crate::ports::SaveTemps for NotBuilt {}
+
+impl crate::ports::Folders for NotBuilt {}
+
 impl crate::ports::Pages for NotBuilt {
     fn open_page(&self, _: crate::ports::NewPage) -> Result<agentloft_protocol::PageInfo, LayoutError> {
         Err(DomainError::NotFound.into())
@@ -1099,18 +1114,6 @@ impl crate::ports::Pages for NotBuilt {
         None
     }
     fn pages_of(&self, _: &ProjectId) -> Vec<agentloft_protocol::PageInfo> {
-        Vec::new()
-    }
-    fn allow_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
-        Err(DomainError::NotFound)
-    }
-    fn forget_folder(&self, _: &ProjectId, _: &std::path::Path) -> Result<(), DomainError> {
-        Err(DomainError::NotFound)
-    }
-    fn folders_of(&self, _: &ProjectId) -> Vec<PathBuf> {
-        Vec::new()
-    }
-    fn showing(&self, _: &std::path::Path) -> Vec<ProjectId> {
         Vec::new()
     }
     fn new_page_settings(&self) -> (agentloft_protocol::PagePlace, String) {
@@ -1243,6 +1246,7 @@ macro_rules! contract {
                     project: p.id.clone(),
                     opener,
                     place: $crate::access::Place::Main,
+                    file: false,
                 });
                 m.delete_terminal(t).unwrap();
                 assert_eq!(m.resolve(&Target::Terminal(t)), tab, "its viewers can still be told its exit");
@@ -1268,7 +1272,8 @@ macro_rules! contract {
                         id: t.id,
                         project: p.id.clone(),
                         opener: Identity::LocalShell,
-                        place: $crate::access::Place::Main
+                        place: $crate::access::Place::Main,
+                        file: false,
                     })
                 );
                 m.retire(&p.id).unwrap();

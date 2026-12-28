@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { acts as windowActs } from './gesture.ts'
+import { MAX_FILES, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
 const INIT: Init = {
   host: 'tab',
@@ -14,6 +15,8 @@ const INIT: Init = {
 
 /** A frame whose window records what it is sent, and an inbox the test delivers to by hand. */
 function rig(activation = false, focused = true) {
+  const keys = { here: focused, crossed: false }
+  const word = { isActive: activation, hasBeenActive: activation }
   const sent: { message: unknown; transfer?: Transferable[] }[] = []
   const win = {
     postMessage: (message: unknown, _o: string, transfer?: Transferable[]) => void sent.push(transfer ? { message, transfer } : { message }),
@@ -30,6 +33,7 @@ function rig(activation = false, focused = true) {
     removeEventListener: () => void (onMessage = null),
   }
   const got: { m: FromPage; gesture: boolean }[] = []
+  const acts: (number | undefined)[] = []
   let wake: (() => void) | null = null
   const arrives = () => new Promise<void>((res) => (wake = res))
   let left = 0
@@ -37,18 +41,24 @@ function rig(activation = false, focused = true) {
     frame,
     nonce: 'n0nce',
     init: () => INIT,
-    onMessage: (m, gesture) => {
+    onMessage: (m, gesture, act) => {
       got.push({ m, gesture })
+      acts.push(act)
       wake?.()
     },
     onLeft: () => void left++,
     inbox,
-    activation: { userActivation: { isActive: activation, hasBeenActive: activation } as UserActivation },
-    focused: () => focused,
+    activation: { userActivation: word as UserActivation },
+    focused: () => keys.here,
+    crossed: () => {
+      if (!keys.crossed) return false
+      keys.crossed = false
+      return (keys.here = true)
+    },
   })
   const ready = (source: unknown, nonce = 'n0nce') => onMessage?.({ source, data: { type: 'al-ready', nonce }, origin: 'null' } as unknown as MessageEvent)
   const load = () => onLoad?.()
-  return { ch, win, sent, got, arrives, ready, load, left: () => left }
+  return { word, keys, ch, win, sent, got, acts, arrives, ready, load, left: () => left }
 }
 
 /** The page's end of the port the rig handed over. */
@@ -117,6 +127,7 @@ describe('what a page sends', () => {
       p.postMessage({ t: 'msg', data: { hi: 1 }, gesture: true })
       await arrived
       expect(r.got).toEqual([{ m: { t: 'msg', data: { hi: 1 } }, gesture: active }])
+      expect(r.acts).toEqual([active ? expect.any(Number) : undefined])
       p.close()
       r.ch.close()
     }
@@ -133,6 +144,7 @@ describe('what a page sends', () => {
     p.postMessage({ t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } })
     await arrived
     expect(r.got).toEqual([{ m: { t: 'act', id: 1, act: { kind: 'open', url: 'https://example.com/' } }, gesture: false }])
+    expect(r.acts).toEqual([undefined])
     p.close()
     r.ch.close()
   })
@@ -171,6 +183,11 @@ describe('what a page sends', () => {
     expect(readPage({ t: 'act', id: -1, act: { kind: 'open', url: 'https://a' } })).toBeNull()
   })
 
+  it('reads a page’s ask for its file, and nothing about which file', () => {
+    expect(readPage({ t: 'read', id: 4, form: 'bytes', path: '../.env', file: 9 })).toEqual({ t: 'read', id: 4, form: 'bytes' })
+    for (const bad of [{ t: 'read', id: 4 }, { t: 'read', id: 4, form: 'facts' }, { t: 'read', id: -1, form: 'text' }, { t: 'read', form: 'text' }]) expect(readPage(bad)).toBeNull()
+  })
+
   it('drops what it does not know', () => {
     expect(readPage({ t: 'press', action: 'x' })).toBeNull()
     expect(readPage({ t: 'msg', data: 1, req: 7 })).toEqual({ t: 'msg', data: 1, req: 7 })
@@ -191,5 +208,169 @@ describe('what a page sends', () => {
       t: 'key',
       chord: { code: 'KeyP', ctrl: true, alt: false, shift: true, meta: false },
     })
+  })
+
+  it('reads which folder a page says is under files held over it, and nothing of what they are', () => {
+    expect(readPage({ t: 'drag', files: ['/etc/passwd'] })).toEqual({ t: 'drag' })
+    expect(readPage({ t: 'place', n: 2, folder: 'docs', path: '/etc/passwd' })).toEqual({ t: 'place', n: 2, folder: 'docs' })
+    expect(readPage({ t: 'place', n: 2, folder: null })).toEqual({ t: 'place', n: 2, folder: null })
+    for (const bad of [{ n: 2 }, { n: '2', folder: '' }, { n: 2, folder: 'x'.repeat(5000) }]) expect(readPage({ t: 'place', ...bad })).toBeNull()
+  })
+
+  it('reads an ask to upload: files with their paths, and nothing about where', () => {
+    const file = new File(['x'], 'a.md')
+    const ask = { t: 'upload', id: 3, folder: 'docs', files: [{ path: 'x/a.md', file, extra: 1 }], project: 'p2', view: 9 }
+    expect(readPage(ask)).toEqual({ t: 'upload', id: 3, folder: 'docs', files: [{ path: 'x/a.md', file }] })
+    const bad = { t: 'refused', id: 3, error: { code: 'badParams' } }
+    for (const files of [null, 'a', [null], [{ path: 'a' }], [{ path: 1, file }], [{ path: 'x'.repeat(4097), file }], [{ path: 'a', file: { name: 'a', size: 1 } }]]) expect(readPage({ ...ask, files })).toEqual(bad)
+    expect(readPage({ ...ask, folder: null })).toEqual(bad)
+    expect(readPage({ ...ask, files: Array.from({ length: MAX_FILES + 1 }, () => ({ path: 'a', file })) })).toMatchObject({ t: 'refused', id: 3, upload: true, error: { code: 'limited', reason: 'tooBig', message: expect.stringMatching(/^Up to 2,000 files go up at once/) } })
+    expect(readPage({ ...ask, id: 'x' })).toBeNull()
+    expect([readPage({ t: 'acted' }), readPage({ t: 'picks' })]).toEqual([{ t: 'acted' }, { t: 'picks' }])
+  })
+})
+
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms))
+async function page() {
+  // What the tests before did is no act of this one.
+  windowActs.take(false)
+  const r = rig(false)
+  r.ready(r.win)
+  const port = pagePort(r.sent)
+  port.start()
+  let id = 1
+  const say = (m: object) => {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage(m)
+  }
+  const upload = async () => {
+    const here = r.arrives()
+    say({ t: 'upload', id: id++, folder: '', files: [] })
+    await here
+    return r.got.at(-1)!.gesture
+  }
+  return { word: r.word, keys: r.keys, acts: r.acts, say, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
+}
+
+describe('one act of the person’s, one upload', () => {
+  it('files that are picked count as the press that opened the dialog, once, however long it took', async () => {
+    const p = await page()
+    expect(await p.upload()).toBe(false)
+    // The browser's word of the press reaches the window a moment after the page's, and is gone once the dialog was up.
+    p.say({ t: 'acted' })
+    await later(20)
+    p.word.isActive = true
+    await later(80)
+    p.word.isActive = false
+    p.say({ t: 'picks' })
+    await later(120)
+    expect(await p.upload()).toBe(true)
+    expect(await p.upload()).toBe(false)
+    // Said by the page alone, it is worth nothing.
+    p.say({ t: 'acted' })
+    p.say({ t: 'picks' })
+    await later(180)
+    expect(await p.upload()).toBe(false)
+    expect(p.got.map(({ m }) => m.t)).toEqual(['upload', 'upload', 'upload', 'upload'])
+    p.end()
+  })
+
+  it('more files than any upload takes are the person’s act too: they are to hear of it', async () => {
+    const p = await page()
+    p.say({ t: 'acted' })
+    p.word.isActive = true
+    await later(20)
+    p.say({ t: 'picks' })
+    await later(120)
+    p.word.isActive = false
+    const files = Array.from({ length: MAX_FILES + 1 }, () => null)
+    p.say({ t: 'upload', id: 50, folder: '', files })
+    p.say({ t: 'upload', id: 51, folder: '', files })
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(p.got.map(({ m, gesture }) => [m.t, gesture])).toEqual([['refused', true], ['refused', false]])
+    p.end()
+  })
+
+  it('a press is enough by itself, and is used up by it', async () => {
+    const p = await page()
+    p.word.isActive = true
+    expect(await p.upload()).toBe(true)
+    p.word.isActive = false
+    expect(await p.upload()).toBe(false)
+    p.end()
+  })
+})
+
+describe('a click this window hears of a moment after the page', () => {
+  it('waits for the other page’s word that the keys left it, and what follows waits behind it', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.word.isActive = true
+    p.say({ t: 'here', here: true })
+    p.say({ t: 'msg', data: 'open' })
+    p.say({ t: 'dirty', dirty: true })
+    // As late as WebKit was seen to be on a busy machine.
+    await later(300)
+    expect(p.got.map(({ m }) => m.t)).toEqual(['here'])
+    p.keys.here = true
+    await vi.waitFor(() => expect(p.got).toHaveLength(3))
+    expect(p.got.slice(1)).toEqual([{ m: { t: 'msg', data: 'open' }, gesture: true }, { m: { t: 'dirty', dirty: true }, gesture: true }])
+    expect(p.acts[1]).toBeTypeOf('number')
+    p.end()
+  })
+
+  it('counts for its page when it crossed with the window’s own move of the keys, but never without the browser’s word', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.keys.crossed = true
+    p.word.isActive = true
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 'open' })
+    await vi.waitFor(() => expect(p.got).toHaveLength(1))
+    expect(p.got[0]).toEqual({ m: { t: 'msg', data: 'open' }, gesture: true })
+    expect(p.acts[0]).toBeTypeOf('number')
+    p.end()
+
+    const q = await page()
+    q.keys.here = false
+    q.keys.crossed = true
+    q.word.isActive = false
+    q.say({ t: 'msg', data: 'open' })
+    await vi.waitFor(() => expect(q.got).toHaveLength(1))
+    expect(q.got[0]!.gesture).toBe(false)
+    expect(q.keys.crossed, 'the keys stay where they went').toBe(true)
+    q.end()
+  })
+
+  it('hears at once where the keys are, also from a page whose press it waits for', async () => {
+    const p = await page()
+    p.keys.here = false
+    p.word.isActive = true
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 'open' })
+    p.say({ t: 'here', here: true })
+    await vi.waitFor(() => expect(p.got.map(({ m }) => m.t)).toEqual(['here']))
+    p.keys.here = true
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(p.got[1]).toEqual({ m: { t: 'msg', data: 'open' }, gesture: true })
+    p.end()
+  })
+
+  it('waits for the browser’s word of the press too, and not for long when none comes', async () => {
+    const p = await page()
+    p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 1 })
+    await later(15)
+    p.word.isActive = true
+    await vi.waitFor(() => expect(p.got).toEqual([{ m: { t: 'msg', data: 1 }, gesture: true }]))
+    p.word.isActive = false
+    // Any number of presses told of at once wait together, and what the page says of them is worth nothing by itself.
+    for (let i = 0; i < 20; i++) p.say({ t: 'acted' })
+    p.say({ t: 'msg', data: 2 })
+    const from = performance.now()
+    await vi.waitFor(() => expect(p.got).toHaveLength(2))
+    expect(performance.now() - from).toBeLessThan(900)
+    expect(p.got[1]!.gesture).toBe(false)
+    p.end()
   })
 })

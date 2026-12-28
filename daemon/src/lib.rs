@@ -12,6 +12,7 @@ pub mod browser;
 pub mod conns;
 pub mod domain;
 pub mod environment;
+pub mod files;
 pub mod folders;
 pub mod handlers {
     pub mod access;
@@ -19,6 +20,8 @@ pub mod handlers {
     pub mod browser;
     pub mod client;
     pub mod daemon;
+    pub mod files;
+    pub mod folders;
     pub mod frame;
     pub mod layout;
     pub mod network;
@@ -28,6 +31,7 @@ pub mod handlers {
     pub mod settings;
     pub mod state;
     pub mod terminal;
+    pub mod uploads;
 }
 pub mod http;
 pub mod label;
@@ -44,6 +48,7 @@ pub mod server;
 pub mod state;
 pub mod store;
 pub mod terminal;
+pub mod transfers;
 pub mod viewers;
 
 use std::path::PathBuf;
@@ -168,7 +173,10 @@ pub fn router_with(links: Arc<auth::Links>) -> Router<State> {
     handlers::layout::register(&mut r);
     handlers::overlay::register(&mut r);
     handlers::frame::register(&mut r);
-    handlers::browser::register(&mut r, links.clone());
+    handlers::browser::register(&mut r);
+    handlers::folders::register(&mut r, links.clone());
+    handlers::files::register(&mut r);
+    handlers::uploads::register(&mut r);
     handlers::network::register(&mut r, links.clone());
     handlers::rooms::register(&mut r);
     handlers::agents::register(&mut r);
@@ -318,7 +326,10 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         clock: clock.clone(),
         layouts: domains.clone(),
         pages: domains.clone(),
+        folders: domains.clone(),
         rooms: domains.clone(),
+        file_panes: domains.clone(),
+        save_temps: domains.clone(),
         plugins: plugins::Hub::real(&plugins::hub::Deps {
             data: data.clone(),
             clock: clock.clone(),
@@ -339,8 +350,12 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
     tokio::spawn(handlers::rooms::follow_plugins(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
+    handlers::plugin::manage::place_fresh(&state);
     let connections: std::sync::Weak<dyn server::Connections + Send + Sync> = Arc::downgrade(&state) as _;
     revoker.wire(connections);
+    // Before anyone can save: what the saves and uploads of an earlier run left beside their files.
+    state.transfers.sweep_left();
+    tokio::spawn(transfers::drops::keep_swept(Arc::downgrade(&state.transfers)));
     // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
     if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
         eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());
@@ -380,7 +395,11 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     let lookup = state.clone();
     let grant: plugins::page_files::GrantOf = Arc::new(move |who| access::Lookup::grant(&*lookup, who));
     let views = plugins::page_files::PageFiles::over(&state.plugins, grant, &data);
-    let front = Arc::new(http::Front::new(links.clone(), domains.clone(), clock, files).with_views(views));
+    let front = Arc::new(
+        http::Front::new(links.clone(), domains.clone(), clock, files)
+            .with_views(views)
+            .with_transfers(state.transfers.clone()),
+    );
     let app = http::app(daemon.clone(), front);
 
     let port = loopback.port;

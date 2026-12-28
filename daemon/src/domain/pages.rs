@@ -2,7 +2,7 @@
 //! in one transaction. How a page's load went and how often it was asked for are memory only.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agentloft_protocol::{
     Docked, Layout, MoveTo, Opener, Overlay, PageChanged, PageChangedData, PageClosed, PageClosedData, PageId,
@@ -37,11 +37,6 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PageId, PageInfo
         Ok((id, page))
     })?
     .collect()
-}
-
-pub(super) fn load_folders(c: &Connection) -> rusqlite::Result<BTreeSet<(ProjectId, PathBuf)>> {
-    let mut stmt = c.prepare("SELECT project, folder FROM page_folders")?;
-    stmt.query_map([], |r| Ok((ProjectId(r.get(0)?), PathBuf::from(r.get::<_, String>(1)?))))?.collect()
 }
 
 /// The pages of `project` that have a row: what its layout may name.
@@ -232,45 +227,6 @@ impl Pages for SqlDomains {
 
     fn pages_of(&self, project: &ProjectId) -> Vec<PageInfo> {
         self.read().pages.values().filter(|p| &p.project == project).cloned().collect()
-    }
-
-    fn allow_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError> {
-        let _emit = self.emitting();
-        self.read().project(project).ok_or(DomainError::NotFound)?;
-        let text = folder.to_str().ok_or_else(|| DomainError::Invalid("the folder's name is not text".into()))?;
-        self.store.transact(|tx| {
-            tx.execute("INSERT OR IGNORE INTO page_folders (project, folder) VALUES (?1, ?2)", [&project.0, text])?;
-            Ok::<_, DomainError>(())
-        })?;
-        self.write().page_folders.insert((project.clone(), folder.to_path_buf()));
-        Ok(())
-    }
-
-    fn forget_folder(&self, project: &ProjectId, folder: &Path) -> Result<(), DomainError> {
-        let _emit = self.emitting();
-        let key = (project.clone(), folder.to_path_buf());
-        if !self.read().page_folders.contains(&key) {
-            return Err(DomainError::NotFound);
-        }
-        self.store.transact(|tx| {
-            tx.execute(
-                "DELETE FROM page_folders WHERE project = ?1 AND folder = ?2",
-                params![project.0, folder.to_str()],
-            )?;
-            Ok::<_, DomainError>(())
-        })?;
-        self.write().page_folders.remove(&key);
-        Ok(())
-    }
-
-    fn folders_of(&self, project: &ProjectId) -> Vec<PathBuf> {
-        self.read().page_folders.iter().filter(|(p, _)| p == project).map(|(_, f)| f.clone()).collect()
-    }
-
-    fn showing(&self, folder: &Path) -> Vec<ProjectId> {
-        let m = self.read();
-        let own = m.projects.iter().filter(|p| p.folder == folder).map(|p| p.id.clone());
-        m.page_folders.iter().filter(|(_, f)| f == folder).map(|(p, _)| p.clone()).chain(own).collect()
     }
 
     fn new_page_settings(&self) -> (PagePlace, String) {

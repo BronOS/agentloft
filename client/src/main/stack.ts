@@ -6,20 +6,24 @@ import type { Overlay, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 
 /**
  * An overlay's id in the stack: its terminal's id, its plugin view's placement negated, its page's id past every
- * terminal's (ids are at most 2^32 - 1), or its room's past every page's. All are numbered from 1, so they never meet, and the stack's rules read the
+ * terminal's (ids are at most 2^32 - 1), its room's past every page's, or its file's past every room's. All are numbered from 1, so they never meet, and the stack's rules read the
  * same for each.
  */
 export type OverlayId = number
 
 const PAGES = 2 ** 32
 const ROOMS = 2 ** 33
-export const overlayId = (o: Overlay): OverlayId => ('terminal' in o ? o.terminal : 'placement' in o ? -o.placement : 'page' in o ? PAGES + o.page : ROOMS + o.room)
+const FILES = 2 ** 34
+export const overlayId = (o: Overlay): OverlayId => ('terminal' in o ? o.terminal : 'placement' in o ? -o.placement : 'page' in o ? PAGES + o.page : 'room' in o ? ROOMS + o.room : FILES + o.file)
 
 /** The page of a page's overlay id; null for any other. */
 export const pageOfId = (id: OverlayId): number | null => (id > PAGES && id < ROOMS ? id - PAGES : null)
 
 /** The room of a room's overlay id; null for any other. */
-export const roomOfId = (id: OverlayId): number | null => (id > ROOMS ? id - ROOMS : null)
+export const roomOfId = (id: OverlayId): number | null => (id > ROOMS && id < FILES ? id - ROOMS : null)
+
+/** The file of a file's overlay id; null for any other. */
+export const fileOfId = (id: OverlayId): number | null => (id > FILES ? id - FILES : null)
 
 /** The placement of a view's overlay id; null for any other. */
 export const placementOf = (id: OverlayId): number | null => (id < 0 ? -id : null)

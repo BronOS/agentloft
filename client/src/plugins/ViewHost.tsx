@@ -3,8 +3,8 @@
 // so moving the view moves only the place. Core's header names the plugin on every view: a page cannot pass for core.
 
 import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
-import { placements as viewsOf } from '@agentloft/sdk/layout.ts'
-import type { Layout, PlacementId, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
+import type { Layout, PlacementId, PluginInfo, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
@@ -12,11 +12,15 @@ import { palette, resolvedScheme } from '../look.ts'
 import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
 import { navigate } from '../router.ts'
+import type { Files } from '../files/names.ts'
+import type { Top } from '../files/dropped.ts'
+import { drop, openInSystem, reveal, upload } from '../files/system.ts'
+import { viewsOfFiles } from '../files/views.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Icon } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
-import type { HostSize, PageError, PageTheme } from './channel.ts'
+import type { HostSize, PageError, PageTheme, UploadAsk } from './channel.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
 import { pageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
@@ -53,6 +57,7 @@ export function ViewHeader({
   placement,
   closable,
   extra,
+  icons = false,
   titleId,
   onClose,
 }: {
@@ -61,6 +66,8 @@ export function ViewHeader({
   closable: boolean
   /** What the host adds before ✕ (an overlay's key hint and toolbar). */
   extra?: ReactNode
+  /** In a panel: the plugin's buttons that have an icon are that icon alone. */
+  icons?: boolean
   titleId?: string | undefined
   /** Told before the close goes out. */
   onClose?: () => void
@@ -76,9 +83,10 @@ export function ViewHeader({
     <>
     {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset */}
     <div className="fh vh" role="group" aria-label={titleId ? undefined : title} aria-labelledby={titleId}>
-      <span className="by" title={`A view from the plugin ${name}`}>
+      <span className="by" data-alone={name === title || undefined} title={`A view from the plugin ${name}`}>
         {v?.pluginIcon ? <Icon name={v.pluginIcon} /> : null}
-        <span className="nm">{name}</span>
+        {/* A view named as its plugin says it once. */}
+        {name === title ? null : <span className="nm">{name}</span>}
       </span>
       <span className="t" id={titleId}>
         {title}
@@ -95,7 +103,7 @@ export function ViewHeader({
       {v?.meta ? <span className="meta">{v.meta}</span> : null}
       {v && WHY[v.backend] ? <span className="meta why">{`· ${WHY[v.backend]}`}</span> : null}
       <span className="sp" />
-      {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} />}
+      {guest ? null : <ActionGroups place="viewFrame" target={{ view: placement }} icons={icons} />}
       {v?.sendTo && !guest ? <SendSplitButton sendTo={v.sendTo} placement={placement} plugin={name} own={isOwn(v.plugin)} /> : null}
       {extra}
       {closable && !guest ? (
@@ -174,11 +182,13 @@ export function focusPage(placement: PlacementId): void {
   )
 }
 
-/** The views the window's own layer draws: the tab row's, and for the owner the panels' and the bar's slots. A guest
- * sees plugin views only as tabs in the main area; overlays have their own layer, in their dialog. */
-export function windowPlacements(layout: Layout, guest: boolean): PlacementId[] {
+/** The views the window's own layer draws: the tab row's, and for the owner the panels', the bar's slots and those that
+ * show an open file. A guest sees plugin views only as tabs in the main area; overlays have their own layer, in their
+ * dialog. */
+export function windowPlacements(layout: Layout, guest: boolean, files: Files, views: ReadonlyMap<number, ViewInfo>): PlacementId[] {
   if (guest) return layout.main.flatMap(viewsOf)
-  return [...layout.main.flatMap(viewsOf), ...[...layout.left, ...layout.right, ...layout.bottom].flatMap(viewsOf), ...layout.slots]
+  const all = [...layout.main, ...layout.left, ...layout.right, ...layout.bottom]
+  return [...all.flatMap(viewsOf), ...layout.slots, ...viewsOfFiles(all.flatMap(filesOf), files, views)]
 }
 
 /** Where a view's page reads and posts its blobs: beside its ticket's path (`/v/<ticket>/blob`). */
@@ -223,6 +233,13 @@ function connectionKey(c: object): number {
   return n
 }
 
+/** Whether a click in a plugin's page is for its backend alone. A link needs the browser's word of the click later on, and so
+ * do the desktop app's own doors for files; one file for one click is counted best without waiting for them. */
+function clickEnds(p: PluginInfo | undefined): boolean {
+  const may = (right: string) => p?.permissions.some((x) => x.key === `p:${right}`) === true
+  return openInSystem === null && reveal === null && may('files.open') && !may('links.open')
+}
+
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
 function LiveView({ placement, size, shown, onEscape, handle }: { placement: PlacementId; size: { width: number; height: number }; shown: boolean; onEscape?: () => void; handle?: (h: FrameHandle | null) => void }): ReactNode {
   const { session, model, look, guest } = useApp()
@@ -235,6 +252,12 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   const notice = win?.notice ?? toast
   const v = model.views[placement]
   const host = hostKind(v, placement, layout)
+  // What the file's pane gives the page, for the very file the view was opened for.
+  const given = useSyncExternalStore(
+    (l) => hosts.subscribe(l),
+    () => (v?.file ? hosts.file(v.file.file) : null),
+  )
+  const file = given !== null && given.generation === v?.file?.generation ? given : null
   const { termFont, termSize } = useOwn()
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
   const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
@@ -258,9 +281,9 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
-      post: (data, gesture, id) => {
+      post: (data, gesture, id, act) => {
         const req = id && 'req' in id ? id.req : undefined
-        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(req === undefined ? {} : { req }) })
+        const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(act === undefined ? {} : { act }), ...(req === undefined ? {} : { req }) })
         if (id === undefined) return fire(sent)
         if ('req' in id) {
           // A request the daemon refused is answered here, at once: no backend will.
@@ -317,7 +340,24 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // Shown or hidden in this window: the daemon tells the backend.
   useEffect(() => {
     if (attached) attached.shown(shown)
+    // Out of sight, its timers may be slow: what is typed in it comes now.
+    if (!shown) page.current?.send({ t: 'flush', id: 0 })
   }, [attached, shown])
+
+  /** Into the project of the view, or of the window for one that is every project's. */
+  const into = model.projects.find((p) => p.id === (v?.project ?? win?.project?.id))
+  const onUpload =
+    upload && into && !guest && v
+      ? async ({ folder, files }: UploadAsk, gesture: boolean, signal: AbortSignal, heard: (sent: number, total: number) => void): Promise<{ paths: (string | null)[] } | { error: PageError }> => {
+          const how = await upload!(session, { project: into.id, folder, files, view: placement }, { projectName: into.name, signal, heard, ...(gesture ? {} : { asks: v.pluginName }) })
+          return how.cancelled ? { error: { code: 'cancelled' } } : how.error ? { error: how.error } : { paths: how.paths }
+        }
+      : null
+
+  const onDrop =
+    into && !guest && v
+      ? async (folder: string, tops: Top[], signal: AbortSignal) => (await drop(session, { project: into.id, folder, view: placement, tops }, { projectName: into.name, signal })).paths
+      : null
 
   const restart = () => {
     if (v) session.call('plugin.restart', { plugin: v.plugin, ...(v.project ? { project: v.project } : {}) }).catch((e: unknown) => notice(refusalWords(e), { error: true }))
@@ -330,7 +370,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       </div>
     )
   // A leaf can come before its view's info (a guest's layout grows first, the view a moment later): it waits for it.
-  if (!v)
+  // So does a file's view for its file, which the pane looks at first.
+  if (!v || (v.file && !file))
     return (
       <div className="vbody" data-view-state="loading">
         <output className="vload">Opening the view…</output>
@@ -347,12 +388,17 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
+      clickEnds={clickEnds(v ? model.plugins?.find((p) => p.id === v.plugin) : undefined)}
+      {...(file ? { file } : {})}
       {...(onEscape ? { onEscape } : {})}
       onChord={(c) => void forwardedChord(c)}
       // Only a settings view sizes to its page; anywhere else the place decides.
       {...(host.kind === 'settings' ? { onHeight: (px: number) => hosts.setHeight(placement, px) } : {})}
       {...(guest ? { guest: true } : { onStart: restart, onLog: () => v && navigate({ page: 'settings', section: 'plugin', sub: v.plugin }) })}
       {...(sendToAgent && !guest ? { onSendToAgent: (ask: { text?: string; typed?: string; to?: number }, signal: AbortSignal) => sendToAgent(placement, v.pluginName, ask, signal) } : {})}
+      {...(onDrop ? { onDrop } : {})}
+      {...(onUpload ? { onUpload } : {})}
+      {...(onDrop || onUpload ? { onNoUpload: (why: string) => toast(why, { error: true }) } : {})}
       handle={(h) => {
         page.current = h
         handle?.(h)
@@ -398,12 +444,14 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
 /** A layer of view frames: the window's (main area, panels, slots), or the overlay dialog's own. */
 export function ViewLayer({ placements, under = UNDER_ANY_DIALOG, className, onEscape, handle }: { placements: readonly PlacementId[]; under?: string; className?: string; onEscape?: (p: PlacementId) => void; handle?: (p: PlacementId, h: FrameHandle | null) => void }): ReactNode {
   const hosts = useContext(HostsContext)
+  const { model } = useApp()
   const [sizes, setSizes] = useState<Readonly<Record<number, { width: number; height: number }>>>({})
   const [shown, setShown] = useState<ReadonlySet<number>>(new Set())
   return (
     <FrameLayer
       hosts={hosts}
       placements={placements}
+      fileOf={(p) => model.views[p]?.file?.file}
       under={under}
       {...(className ? { className } : {})}
       onSize={(p, width, height) => setSizes((s) => ({ ...s, [p]: { width, height } }))}

@@ -124,7 +124,8 @@ test('while the agent works, texts wait in order, the tab says how many, and go 
   // The turn ends: the texts go in, one turn each, in the order sent.
   expect(await heard(qaAgent, a.id)).toMatchObject({ outcome: 'delivered' })
   expect(await heard(qaAgent, b.id)).toMatchObject({ outcome: 'delivered' })
-  expect(pastes(session)).toEqual(['first while busy', 'second while busy'])
+  // Delivered is when the daemon typed it; the program writes down what it read a moment later.
+  await expect.poll(() => pastes(session)).toEqual(['first while busy', 'second while busy'])
   // Each went in at its own prompt: the agent was waiting, not working, when it got it.
   expect(standInLog(daemon, session, 'paste.log').filter((l) => 'submit' in l).map((l) => l.busy)).toEqual([false, false, false])
   await expect(page.getByRole('main')).not.toContainText('wait for works')

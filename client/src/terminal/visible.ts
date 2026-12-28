@@ -11,6 +11,8 @@ export interface Target {
   run: number
 }
 
+export const sameRun = (a: Target | null, b: Target | null): boolean => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
+
 export interface VisibleOptions {
   sink: StreamSink & { clear(): void }
   viewport: () => { cols: number; rows: number }
@@ -45,6 +47,11 @@ export class VisibleTerminal {
     return this.#target
   }
 
+  /** The terminal whose text is drawn. Null while a switch waits: the text is still the one's before. */
+  get drawn(): Target | null {
+    return this.#stream !== null && sameRun(this.#shown, this.#target) ? this.#target : null
+  }
+
   setClient(client: LiveClient | null): void {
     if (client === this.#client) return
     // The old connection's attachments ended with it: nothing to detach.
@@ -56,8 +63,7 @@ export class VisibleTerminal {
   }
 
   show(target: Target | null): void {
-    const same = (a: Target | null, b: Target | null) => a?.terminal === b?.terminal && a?.run === b?.run
-    if (same(target, this.#target)) return
+    if (target === this.#target || sameRun(target, this.#target)) return
     this.#target = target
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null

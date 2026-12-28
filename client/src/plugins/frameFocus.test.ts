@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { giveFrameFocus, guardFrameFocus, onFrameGrab, onFramePress } from './frameFocus.ts'
+import { crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -27,12 +27,91 @@ function pageTakesFocus() {
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
 
+describe('whose click it is', () => {
+  it('in a browser that stays on the frame it was told to focus, the page’s word and the pointer say it', () => {
+    const other = document.createElement('iframe')
+    frame.parentElement!.append(other)
+    // As WebKit: the frame's own window does not take them.
+    giveFrameFocus(frame)
+    expect(document.activeElement).toBe(frame)
+    saysHere(frame, true)
+    over(other)
+    // Resting there is not enough: the person types in the first.
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(other, true)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(frame, false)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([false, true])
+    saysHere(frame, true)
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+    saysHere(frame, false)
+    term.focus()
+    expect([hasKeys(frame), hasKeys(other)]).toEqual([false, false])
+  })
+})
+
+it('a page still loading cannot say that the keys left it: the word of the page under the pointer is enough until it speaks', () => {
+  const other = document.createElement('iframe')
+  frame.parentElement!.append(other)
+  giveFrameFocus(frame)
+  // Not under the pointer: no.
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  over(other)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([false, true])
+  // It has loaded, and has them.
+  saysHere(frame, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+  saysHere(other, true)
+  expect([hasKeys(frame), hasKeys(other)]).toEqual([true, false])
+})
+
+it('a press that crossed with this window’s own move of the keys gets them back, once, and only under the pointer', () => {
+  const opened = document.createElement('iframe')
+  frame.parentElement!.append(opened)
+  giveFrameFocus(frame)
+  // Nothing was taken from it.
+  over(frame)
+  expect(crossed(frame, performance.now())).toBe(false)
+  giveFrameFocus(opened)
+  expect([hasKeys(frame), hasKeys(opened)]).toEqual([false, true])
+  over(opened)
+  expect(crossed(frame, performance.now()), 'the pointer is elsewhere').toBe(false)
+  over(frame)
+  expect(crossed(opened, performance.now()), 'not the page they were taken from').toBe(false)
+  expect(crossed(frame, performance.now() + 600), 'long after').toBe(false)
+  expect(crossed(frame, performance.now())).toBe(true)
+  expect([hasKeys(frame), hasKeys(opened)]).toEqual([true, false])
+  over(opened)
+  expect(crossed(opened, performance.now()), 'the page that lost them again takes nothing').toBe(false)
+  expect(crossed(frame, performance.now())).toBe(false)
+})
+
 describe('focus entering a plugin’s frame', () => {
   it('a page that takes the focus on its own gives it back to where the person was typing', { timeout: 2000 }, () => {
     over(term)
     term.focus()
     pageTakesFocus()
     expect(document.activeElement).toBe(term)
+  })
+
+  it('a page that has them once more as it is taken away leaves them where the person was typing', { timeout: 2000 }, () => {
+    over(term)
+    term.focus()
+    pageTakesFocus()
+    // Before the window's look at it, the page is gone.
+    frame.focus()
+    window.dispatchEvent(new FocusEvent('blur'))
+    frame.remove()
+    grabberGone()
+    expect(document.activeElement).toBe(term)
+    // Where the person has gone meanwhile they stay.
+    const button = document.body.appendChild(document.createElement('button'))
+    button.focus()
+    grabberGone()
+    expect(document.activeElement).toBe(button)
   })
 
   it('a grab it took back is told to whoever pauses that page; a move the person made is not', { timeout: 2000 }, () => {

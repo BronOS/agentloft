@@ -16,12 +16,15 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `terminal.openEntry` | `terminal.manage` | Open a New tab menu entry where it says; a panel or overlay entry already running is answered instead. |
 | `terminal.close` | `terminal.manage` | Close a terminal and its tab: its process group is killed. |
 | `terminal.foreground` | `terminal.manage` | Whether a program runs in front in this terminal's shell now, and which; asked before its tab closes. |
+| `terminal.paths` | `terminal.manage` | Which of these words from a terminal's text are files, for the person to click. Nothing is opened, and no folder is asked about. |
 | `terminal.restart` | `terminal.manage` | "Run again": start an exited or stopped terminal's program again in the same tab. |
 | `terminal.rename` | `terminal.manage` | Give a tab a person's title. |
 | `terminal.attach` | `terminal.read` | Watch a terminal: a snapshot frame, then its output frames and events. Attaching again resyncs. |
 | `terminal.detach` | `terminal.read` | Stop watching a terminal. |
 | `terminal.viewport` | `terminal.read` | Report this client's viewport; resizes the terminal only if this connection owns the size. |
 | `terminal.input` | `terminal.write` | A person's keys: written to the terminal; this connection takes the size. |
+| `terminal.drop` | `terminal.manage` | Begin an upload of files dropped on a terminal, 100 at most, to a private folder of the daemon's own that is kept for seven days, once all of them are up. They go up as those of `files.upload`; then `terminal.typeDrop`. |
+| `terminal.typeDrop` | `terminal.manage` | Type the paths of the dropped files that went up, quoted for a shell and without Enter: checked and typed in one step, as this connection's own keys. |
 | `terminal.fit` | `terminal.write` | "Fit to this screen": this connection takes the size; the terminal takes its viewport. |
 | `client.appearance` | `connected` | Report this client's terminal colours, on connect and whenever they change. |
 | `settings.set` | `settings.edit` | Change one setting; answers every setting. |
@@ -53,9 +56,28 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `browser.place` | `browser.use` | Move a page to the right panel, a tab of its own or an overlay; one already there stays. |
 | `browser.close` | `browser.edit` | Close a page. |
 | `browser.list` | `browser.open` | A project's pages; an agent gets the ones it opened. |
-| `browser.allowFolder` | `browser.folders` | The person lets a project's pages show files from a folder outside it. |
-| `browser.forgetFolder` | `browser.folders` | Take back a folder a project's pages may show. |
-| `browser.folders` | `browser.folders` | The folders outside a project its pages may show. |
+| `folders.allowed` | `folders.allow` | The folders outside a project it may show files from, and which of them it may change. |
+| `folders.allow` | `folders.allow` | The person lets a project show files from a folder outside it, or also change them. |
+| `folders.forget` | `folders.allow` | Take back a folder outside a project, for showing and for changing. |
+| `files.open` | `file.open` | Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
+| `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
+| `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |
+| `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
+| `files.openers` | `file.use` | What a file can be opened with now, for "Open with...". |
+| `files.openWith` | `file.use` | Show a file with another opener, and keep it: this once, or every file of its kind from now on. A command takes the place of the file's pane. |
+| `files.types` | `settings.read` | What opens which kind of file, in every project where the opener is on. |
+| `files.setType` | `settings.edit` | Choose what opens a kind of file from now on, or take the choice back. |
+| `files.locate` | `file.use` | Where a project's file is on this computer, for the system's app and Reveal in Finder. The local socket's alone, without a token: a window never gets it. |
+| `files.download` | `file.use` | A token for a file's bytes, or for a folder as a .zip: 2 GB and 20,000 files at most, without .git, links left out. How it goes comes as `files.download.progress`. |
+| `files.cancelDownload` | `file.use` | End a download this connection asked for. One that has ended already is no error. |
+| `files.upload` | `file.use` | Begin an upload into a folder of a project: looks at the names and the room on the disk, and writes nothing. Up to 2,000 files, 2 GB each; 1 GB of the disk stays free. |
+| `files.uploadFile` | `file.use` | A token for one file of an upload of this connection. Its pieces go in order to a temporary file beside its place, and with the last one it is put there. |
+| `files.endUpload` | `file.use` | End an upload of this connection, done or not: the files in their places stay, and it says which; nothing of the others is left. One that has ended already is no error. |
+| `files.copy` | `file.use` | Begin a copy of files and folders of this computer that the person dropped on the project in the desktop app here, whose window alone may ask: looks at them and at the names, and writes nothing. Up to 2,000 files, 2 GB each; links and .git are left out. Then `files.startCopy`, and at the end `files.endUpload`. |
+| `files.startCopy` | `file.use` | Copy the files of a copy of this connection. How it goes comes as `files.copy.progress`; `files.endUpload` ends it, also in the middle, and says what is in its place. |
+| `files.keep` | `file.use` | Keep the preview: the next file looked at no longer takes its place. |
+| `files.place` | `file.use` | Move a file to a tab of its own or an overlay, and keep it; one already there stays. |
+| `files.close` | `file.use` | Close a file's pane. The file itself stays. |
 | `room.messages` | `room.read` | A room's messages, oldest first, at most 100 a call. |
 | `room.docs` | `room.read` | Every document of a room. |
 | `room.doc` | `room.read` | One document of a room. |
@@ -114,6 +136,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `view.dirty` | `view.use` | The page has unsaved changes in this client (core asks before closing it). |
 | `view.act` | `view.use` | A page asks for a link or the clipboard; needs a gesture within 2 s, else the one-click notice. |
 | `view.answerClose` | `view.use` | The person's answer to closing a view with unsaved changes. |
+| `trash.answer` | `file.use` | The person's answer to `trash.ask`, from the client that was asked. |
 | `view.close` | `layout.edit` | Close a view's placement (a person's ✕). |
 | `action.press` | `action.use` | Press a plugin's action on a target; accepted only for a button the daemon shows this client. |
 | `command.run` | `command.run` | Run a plugin's command (`aloft <name>`); answered when it ends (30 s). |
@@ -184,7 +207,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.settings.secret` | `plugin.self` | One secret setting's value. |
 | `host.settings.watch` | `plugin.self` | Watch the plugin's settings; the first signal is the snapshot. |
 | `host.notify` | `notify` | Show a notice in the owner's clients (6 a minute). |
-| `host.transfers.offer` | `transfers.offer` | Offer a file to a client as a download (not built yet: `unavailable`). |
+| `host.transfers.offer` | `transfers.offer` | Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked. |
 | `host.files.read` | `files.read` | Read a file under a granted folder. |
 | `host.files.write` | `files.write` | Write a file under a granted folder (its parents made). |
 | `host.files.list` | `files.read` | List a folder under a granted folder, a page at a time. |
@@ -192,6 +215,13 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.files.watch` | `files.read` | Watch one folder (not its subfolders); the first signal is `ready`. |
 | `host.files.remove` | `files.write` | Remove a file or an empty folder. |
 | `host.files.rename` | `files.write` | Rename within one granted folder; never overwrites. |
+| `host.files.search` | `files.read` | Find files under a granted folder by the words in their paths; `.git` never. |
+| `host.files.makeFolder` | `files.write` | Make a folder (its parents too); never one that is there. |
+| `host.files.trash` | `files.write` | Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. |
+| `host.files.open` | `host.files.open` | Open a file by the person's rules, in one window: one file for one click there. |
+| `host.files.openWith` | `host.files.open` | Ask the person what opens a file, in one window, after a click there. |
+| `host.files.reveal` | `host.files.open` | Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. |
+| `host.files.showTypes` | `host.files.open` | Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. |
 | `host.files.readOutside` | `files.outside` | Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). |
 | `host.net.fetchPublic` | `net.public` | GET a public address through the daemon (16 MiB, 30 s). |
 | `host.oauth.authorize` | `oauth.signIn` | Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. |
@@ -219,6 +249,11 @@ A connection receives an event only if its principal holds the capability on the
 | `browser.closed` | `project.read` | A page closed. |
 | `room.changed` | `room.read` | A room was made, or its members, messages, documents or pause changed. |
 | `room.deleted` | `room.read` | A room was deleted. |
+| `files.pane` | `project.read` | A file opened, or its pane shows another file, opener or line, or is kept. |
+| `files.closed` | `project.read` | A file's pane closed. |
+| `files.changed` | `file.use` | An open file changed on disk, went away or came back: at most twice a second a file, and once for each save that changed it. Only for a file a window has read since the daemon started. |
+| `files.download.progress` | `file.use` | How a download of this connection goes: when it starts, twice a second, and how it ended. |
+| `files.copy.progress` | `file.use` | How a copy of this connection goes: twice a second, and how it ended. |
 | `agents.changed` | `settings.read` | The agents an entry can start changed: the whole list. The owner's. |
 | `agents.outcome` | `agents.send` | What became of the person's send: to the connection that sent it only. |
 | `action.changed` | `plugin.read` | A plugin's action, its targets or its state changed. |
@@ -227,6 +262,8 @@ A connection receives an event only if its principal holds the capability on the
 | `view.message` | `view.use` | A backend's message to one instance of its view. |
 | `view.askClose` | `view.use` | Ask this client whether to close a view it marks changed. |
 | `view.askEnded` | `view.use` | A close question this client was asked has ended (answered in any window, timed out, or its close cancelled): its dialog goes away. |
+| `trash.ask` | `connected` | A plugin wants a file or a folder in the Trash: ask the person in this client. |
+| `trash.askEnded` | `connected` | A question this client was asked about the Trash has ended without its answer: its dialog goes away. |
 | `client.effect` | `connected` | Do something in this client for a plugin (a link, the clipboard, focus). |
 | `notice.show` | `connected` | A plugin's notice, in this client. |
 | `plugin.changed` | `plugin.read` | A plugin was installed or changed. |
@@ -238,7 +275,8 @@ A connection receives an event only if its principal holds the capability on the
 
 Every route the daemon serves. `static` is public code with no data (ADR 0020), `redeem` is authenticated by
 the one-time secret in its body, `socket` by the credential in `hello`, `ticket` by the view ticket in its path
-(one holder, one plugin, checked at each request).
+(one holder, one plugin, checked at each request), `token` by the transfer token in its path (one file, once, while
+the connection it was made on lives; ADR 0058).
 
 | Route | Auth | What it serves |
 |---|---|---|
@@ -258,4 +296,6 @@ the one-time secret in its body, `socket` by the credential in `hello`, `ticket`
 | `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
+| `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`. |
+| `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

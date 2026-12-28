@@ -23,6 +23,7 @@ use futures_util::future::{BoxFuture, Shared};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, oneshot, watch};
 
+use super::click::Click;
 use super::hub::Deps;
 use super::link::{Ended, LinkError, Wired};
 use super::ports::{HoldGuard, HoldKind, HostKey, Hosts, Registry, Subs};
@@ -94,6 +95,11 @@ pub struct Launched {
 /// Starts a backend's process.
 pub trait Launch: Send + Sync {
     fn launch(&self, key: &HostKey) -> Result<Launched, WireError>;
+    /// What a launch needs once for all backends and may take seconds: done before the backend's lock is taken, since a
+    /// window's calls wait for that lock.
+    fn prepare(&self) -> Result<(), WireError> {
+        Ok(())
+    }
     /// A line of the daemon's own about `key`'s backend (started, stopped, crashed) for its plugin's log.
     fn note(&self, key: &HostKey, text: &str) {
         let _ = (key, text);
@@ -130,6 +136,8 @@ fn refused(why: &str) -> WireError {
 
 struct Pending {
     from: Option<CallFrom>,
+    /// The person's act it carries.
+    act: Option<Arc<Click>>,
     answer: oneshot::Sender<Result<serde_json::Value, WireError>>,
     /// The most its answer may be, serialized.
     max: usize,
@@ -302,10 +310,11 @@ impl Supervisor {
     /// then [`Supervisor::start_as`].
     async fn start_fresh(&self, host: &Arc<Host>, word: &str, after_crash: bool) -> Result<(), WireError> {
         if host.lock().state() == HostState::Absent {
-            let (registry, plugin) = (self.registry.clone(), host.key.plugin.clone());
-            let reloaded = tokio::task::spawn_blocking(move || registry.reload_linked(&plugin))
-                .await
-                .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
+            let (registry, plugin, launch) = (self.registry.clone(), host.key.plugin.clone(), self.launch.clone());
+            let reloaded =
+                tokio::task::spawn_blocking(move || registry.reload_linked(&plugin).and_then(|_| launch.prepare()))
+                    .await
+                    .unwrap_or_else(|_| Err(backend_down("the plugin's folder could not be read")));
             if let Err(e) = reloaded {
                 self.launch.note(&host.key, &format!("did not start: {}", e.message));
                 return Err(e);
@@ -580,6 +589,7 @@ impl Supervisor {
         host: Arc<Host>,
         what: CallPayload,
         from: Option<CallFrom>,
+        act: Option<Arc<Click>>,
         deadline: Instant,
     ) -> Result<serde_json::Value, WireError> {
         let deadline = on_tokio(deadline);
@@ -600,7 +610,7 @@ impl Supervisor {
             if inner.state() != HostState::Ready {
                 return Err(backend_down("the backend is not running"));
             }
-            inner.pending.insert(call, Pending { from, answer: tx, max });
+            inner.pending.insert(call, Pending { from, act, answer: tx, max });
             inner.idle_epoch += 1;
         }
         // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
@@ -726,7 +736,9 @@ impl Supervisor {
     fn stop_call(&self, host: &Arc<Host>, why: StopReason, deadline: Instant) -> BoxFuture<'static, ()> {
         let call = self.mint_call();
         let (tx, rx) = oneshot::channel();
-        host.lock().pending.insert(call, Pending { from: None, answer: tx, max: super::ports::MAX_PLUGIN_DATA });
+        host.lock()
+            .pending
+            .insert(call, Pending { from: None, act: None, answer: tx, max: super::ports::MAX_PLUGIN_DATA });
         let data = PluginCallData {
             plugin: host.key.plugin.clone(),
             call: CallId(call),
@@ -891,6 +903,21 @@ impl Hosts for Supervisor {
         from: Option<CallFrom>,
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        self.call_with(key, what, from, None, deadline)
+    }
+
+    fn click_of(&self, key: &HostKey, call: CallId) -> Option<Arc<Click>> {
+        self.existing(key)?.lock().pending.get(&call.0)?.act.clone()
+    }
+
+    fn call_with(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        act: Option<Arc<Click>>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
         let host = self.host(&key);
         let Some(me) = self.me.upgrade() else {
             return async { Err(backend_down("the daemon is exiting")) }.boxed();
@@ -925,7 +952,7 @@ impl Hosts for Supervisor {
                     return Err(e);
                 }
             }
-            me.call_ready(host, what, from, deadline).await
+            me.call_ready(host, what, from, act, deadline).await
         }
         .boxed()
     }
@@ -943,7 +970,7 @@ impl Hosts for Supervisor {
         if host.lock().state() != HostState::Ready {
             return async { Err(backend_down("the backend is not running")) }.boxed();
         }
-        async move { me.call_ready(host, what, from, deadline).await }.boxed()
+        async move { me.call_ready(host, what, from, None, deadline).await }.boxed()
     }
 
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>) {

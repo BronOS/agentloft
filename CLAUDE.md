@@ -44,12 +44,17 @@ daemon's network settings over plain HTTP, `aloft remote` and `aloft link`, clie
 Settings in two parts, and the desktop app with windows on several computers' daemons; its report is
 `docs/spikes/step-3.6-elsewhere.md`, and `docs/remote.md` is for people.
 Its second half is built too: the desktop app connects over SSH (ADR 0049, `docs/design/018-ssh/`), and installs or
-updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports are
-`docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`.
-Open items are in `docs/backlog/`. Not built yet: the Browser's
-proxy, transfers, the desktop app as a Linux package, write guests, and no plugin for people (Step 4). The UX for Step 3 is
-designed: `docs/ux/` (start at its README; clickable mock-ups, the design system, the v1 findings), and every Step 3
-screen follows it.
+updates agentloft on a Linux server through that connection (ADRs 0050, 0051, `docs/design/019-install/`); its reports
+are `docs/spikes/step-3.6-ssh.md` and `step-3.6-install.md`. Step 3.7, files, is built (ADRs 0055
+to 0060, `docs/design/020-files/`): opening a file is core's, a file is a kind of pane, plugins declare openers, core
+saves and shows conflicts, `editor.js` is in the SDK; the editor and the tree of files are bundled and on from the
+start; paths in terminals open, a skill tells agents about `aloft file open`, and files download, upload, and drop on
+the tree and on a terminal. The owner tried the editor and the tree on 2026-12-26, and drops, the Trash, Reveal and
+downloads on 2026-12-27, in Safari and in the desktop app: all work; not tried by them: clicking paths in terminals and
+drops on the real agents. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Open items
+are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and no
+plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
+design system, the v1 findings), and every Step 3 screen follows it.
 
 ## Layout
 
@@ -74,6 +79,10 @@ screen follows it.
   of its own), `served` (what a page's folder never shows), `framing` (whether a site may be framed).
   `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
   `daemon/skills/browser/` is the skill core gives every agent.
+- `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
+  `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
+  tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
+  pane, its bar, saving, conflicts and transfers, and `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
@@ -95,7 +104,8 @@ screen follows it.
 - `plugins/`: QA's test plugins (`test.runtime`, `test.provider`, `test.hidden`, the adapter `test.agent`, the
   sender `test.sender` and `test.rooms`), written only against the public API and driven through their commands (`probe`,
   `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
-- `bundled/`: the plugins that ship with the daemon (`agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+- `bundled/`: the plugins that ship with the daemon (`agentloft.editor` and `agentloft.files`, the text editor and the
+  tree of files, both on from the start: ADR 0059; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
@@ -114,19 +124,22 @@ screen follows it.
   exit 0, at most 2 s).
 - `sdk/`: the TS client over the generated `sdk/src/protocol.gen.ts`, and in `sdk/src/xterm/` the terminal pieces the
   web client and `desktop/` share. For plugins: `sdk/src/plugin/` (the backend's module, `agentloft:plugin`, over the
-  generated `plugin.gen.ts`), `sdk/view/` (the page module, `view.js`), `sdk/plugin-api/` (the API as data:
-  `api.json`, the manifest's schema, `since.json`) and `sdk/releases/<version>/`, which the daemon embeds and serves
-  and which never change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
+  generated `plugin.gen.ts`), `sdk/view/` (the page module, `view.js`), `sdk/editor/` (`editor.js`: CodeMirror 6
+  on `view.file`, its packages pinned in `sdk/package.json`; ADR 0057), `sdk/plugin-api/` (the API as data: `api.json`,
+  the manifest's schema, `since.json`) and `sdk/releases/<version>/`, which the daemon embeds and serves and which never
+  change once written. `sdk/scripts/freeze.mjs` is the guard: within a major only additions.
 - `client/`: the web client (React, Vite), built to `client/dist`, which the daemon embeds; see its README.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
-  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29) and elsewhere (30), in Chromium and WebKit.
-  `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a page from taking the keyboard, ADR 0032);
-  `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/` the agents' parts (the + menu's agents and
-  the start dialog, Settings › Agents, the status marks and tab notices, the Send to agent popover), and
-  `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign on tabs.
-- `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones signed in by one-time
-  window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and quit, the first run.
-  `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH, `installing.ts` and `packages.ts` install there. See its README.
+  goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29), elsewhere (30)
+  and files (31, 32), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
+  page from taking the keyboard, ADR 0032); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
+  the agents' parts (the + menu's agents and the start dialog, Settings › Agents, the status marks and tab notices, the
+  Send to agent popover), and `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign
+  on tabs.
+- `desktop/`: the Electron app (ADRs 0022, 0048): project windows onto this and other computers' daemons, the local ones
+  signed in by one-time window tickets, the system's own dialogs before access widens (ADR 0023), the menu, start and
+  quit, the first run. `src/main/ssh.ts` and `tunnels.ts` reach a server over SSH, `installing.ts` and `packages.ts`
+  install there. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
 - `docs/plugins/guide.md`: writing a plugin against the SDK.
@@ -171,8 +184,8 @@ screen follows it.
   `bundled/agentloft.claude` and `bundled/agentloft.codex`:
   `deno test --no-config --no-remote --no-npm --import-map=test/import-map.json test/`,
   `deno check --no-config --no-remote --no-npm --import-map=test/import-map.json backend/main.ts`,
-  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply` and
-  `bundled/agentloft.agents`: `node --test test/` and
+  `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply`,
+  `bundled/agentloft.agents` and `bundled/agentloft.files`: `node --test test/` and
   `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
   --allow-read=.,../../sdk deno-test/`.
   The stand-in's own: `cargo test -p stand-in-agent`.
@@ -243,6 +256,9 @@ screen follows it.
 - `agent.hook` is an agent's alone, about its own terminal; a claimed tab with no known origin is isolated and refused
   overlays, frames and commands (`only_an_agent_calls_agent_hook`, `a_claimed_tab_without_origin_is_refused`,
   `daemon/src/access/tests.rs`).
+- A file opened in a terminal program is never a guest's, whatever its scope: not its content, name, place or events
+  (`a_file_opened_in_a_terminal_program_is_never_a_guest_s`, `daemon/src/access/tests.rs`;
+  `a_file_in_a_terminal_program_never_reaches_a_guest`, `daemon/tests/files_commands.rs`).
 - A guest sees an agent tab's agent, label, mark, model and status only (`a_guest_sees_only_the_agent_s_public_fields`).
 - The send gate is a property test against a model: at most one delivery per adapter busy→waiting turn, never one
   outside `waiting`, with paste mode off or a draft, and every send settles exactly once (`delivery_property`,
@@ -261,6 +277,15 @@ screen follows it.
 - What is typed for `ssh` is one checked argument after `--`, and the server's command is fixed text in one pair of quotes
   (`desktop/test/ssh.test.ts`); a typed password goes only to a question that names its server, and is in no argument
   (`desktop/test/tunnels.test.ts`).
+- Each kind of project window has one exception to "no download": its own daemon's `/d/<token>` right after a press in it,
+  to the system's save dialog, never opened (`desktop/test/downloads.test.ts`, `desktop/test/source.test.ts`).
+- A download ends with its window's connection and with its device, and a guest and an agent have none; a folder's `.zip`
+  has no link, no `.git` and only plain names (`daemon/tests/files_download.rs`, `daemon/src/transfers/*_tests.rs`).
+- An upload writes over nothing without the person's Replace, also when the name appears meanwhile, puts nothing outside the
+  project or in a `.git`, and leaves nothing half done when it is cancelled, cut off or its device revoked
+  (`daemon/tests/files_upload.rs`, `daemon/src/transfers/upload_tests.rs`, `daemon/src/handlers/uploads_tests.rs`).
+- Dropped files' paths are typed into a terminal without Enter: by the daemon in one step, when nobody typed since and for
+  an agent only at its empty prompt, else only by the person's own click (same tests, `client/src/terminal/quote.test.ts`).
 - The server's install command is run by a real `sh` against a stand-in package and leaves nothing half done
   (`desktop/test/install.test.ts`); no test installs a service or runs `loginctl` on this machine.
 - A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).

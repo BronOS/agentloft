@@ -5,12 +5,14 @@
 //
 // Everything a page sends is checked here, and anything else is dropped: a page is a stranger's code.
 
-import type { Shortcut } from '@agentloft/sdk/protocol.gen.ts'
-import { gesture, type Activation } from './gesture.ts'
+import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { acts, gesture, type Activation } from './gesture.ts'
+import { crossed, hasKeys } from './frameFocus.ts'
+import type { FileAnswer, FileForm } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
 export interface HostSize {
-  kind: 'tab' | 'zone' | 'overlay' | 'slot' | 'settings'
+  kind: 'tab' | 'zone' | 'overlay' | 'slot' | 'settings' | 'file'
   side?: 'left' | 'right' | 'bottom'
   width: number
   height: number
@@ -35,6 +37,14 @@ export interface Init extends Omit<HostSize, 'kind'> {
   backend: 'up' | 'down'
   /** The path a page reads and posts its blobs under. */
   blob: string
+  /** The file it was opened for, in a file's pane: its name alone, never where it is. */
+  file?: { name: string; line?: number; readOnly: boolean }
+  /** What showing a file in the system's file manager is called; absent where this window cannot. */
+  reveal?: string
+  /** The page may ask for an upload here. */
+  upload?: true
+  /** Files that are dropped on the page go into the project here. */
+  drop?: true
 }
 
 /** A refusal as the page hears it: the daemon's code, its word for programs, and its words. */
@@ -50,7 +60,24 @@ export type ToPage =
   | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
-  | { t: 'done'; id: number; error?: PageError }
+  /** `paths`: of an upload, where each file is. */
+  | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[] }
+  /** How far an upload is, in bytes. */
+  | { t: 'progress'; id: number; sent: number; total: number }
+  /** Which folder is at this point of the page, for files held over it; without one they are gone. Answered `place`. */
+  | { t: 'drag'; n?: number; x?: number; y?: number }
+  /** What was dropped is in the project. */
+  | { t: 'dropped'; paths: string[]; folder: string }
+  /** Its file was opened at another line. */
+  | { t: 'file'; line: number }
+  /** The page's file, as it asked for it. */
+  | ({ t: 'read'; id: number } & (Exclude<FileAnswer, { bytes: ArrayBuffer }> | { bytes: ArrayBuffer }))
+  /** The page's file has another text now. */
+  | { t: 'change'; text: string; at: number }
+  /** The bytes of the page's file are others on disk than it read. */
+  | { t: 'bytes' }
+  /** What is typed and not handed over yet comes now; answered `flushed`. */
+  | { t: 'flush'; id: number }
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */
@@ -58,6 +85,12 @@ export type Act = { kind: 'open'; url: string } | { kind: 'copy'; text: string }
 
 /** An effect the daemon rules on and sends back to this window: every act but sending to an agent. */
 export type EffectAct = Exclude<Act, { kind: 'sendToAgent' }>
+
+/** Files the person chose in a page, for a folder of the project. */
+export interface UploadAsk {
+  folder: string
+  files: { path: string; file: File }[]
+}
 
 /** What a page may send on the port, once checked. */
 export type FromPage =
@@ -67,14 +100,35 @@ export type FromPage =
   | { t: 'esc'; handled: boolean }
   | { t: 'key'; chord: Shortcut }
   | { t: 'dirty'; dirty: boolean }
+  /** The keys came to the page, or left it: its own word, which can only take from it what this window would give it. */
+  | { t: 'here'; here: boolean }
   | { t: 'act'; id: number; act: Act }
-  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere. */
-  | { t: 'refused'; id: number; error: PageError }
+  /** It goes at once after the person's own act: a press in the page, or the choosing of the files itself. */
+  | ({ t: 'upload'; id: number } & UploadAsk)
+  /** The person pressed something in the page. The browser's word for it reaches this window a moment later, and is gone
+   * once the system's own dialog for files has been up. */
+  | { t: 'acted' }
+  /** That dialog opens, for the last press. */
+  | { t: 'picks' }
+  /** Files from outside are held over the page, which takes them: the window puts its cover there. */
+  | { t: 'drag' }
+  | { t: 'place'; n: number; folder: string | null }
+  /** An act the client will not take, answered with why at once: the page never waits on an ask that went nowhere.
+   * `upload`: more files than any upload takes, which the person hears from the window. */
+  | { t: 'refused'; id: number; error: PageError; upload?: true }
   /** Its content's height in CSS pixels: a settings view's card follows it. */
   | { t: 'height'; px: number }
+  /** The page asks for its file. */
+  | { t: 'read'; id: number; form: FileForm }
+  /** The person typed in its file: the whole text, typed over the text numbered `at`. */
+  | { t: 'edited'; text: string; at: number }
+  /** The file is saved now. `asked`: by the person's key; else they left the page. */
+  | { t: 'save'; asked: boolean }
+  | { t: 'flushed'; id: number }
   /**
-   * The page gave up on an act (its deadline passed): the window takes it back, so it never goes through after. Only
-   * an ask to send to an agent waits that long (its popover closes); a link or a copy is done once the daemon answers.
+   * The page gave up on an act or a read (its deadline passed): the window takes it back, so it never goes through
+   * after. Of the acts only an ask to send to an agent waits that long (its popover closes); a link or a copy is done
+   * once the daemon answers.
    */
   | { t: 'cancel'; id: number }
 
@@ -86,6 +140,11 @@ export const MAX_COPY = 1024 * 1024
 
 /** The most text a page may ask to send to an agent, in bytes of UTF-8: what the daemon takes in one send. */
 export const MAX_SEND = 64 * 1024
+/** The longest text of its file a page may hand over, in characters: the most of a file that is shown. */
+export const MAX_TEXT = 16 * 1024 * 1024
+/** The most files a page may hand over, those included that no upload takes. */
+export const MAX_FILES = 20_000
+const MAX_PATH = 4096
 const utf8 = new TextEncoder()
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -119,8 +178,41 @@ export function readPage(x: unknown): FromPage | null {
     }
     case 'dirty':
       return typeof x.dirty === 'boolean' ? { t: 'dirty', dirty: x.dirty } : null
+    case 'here':
+      return typeof x.here === 'boolean' ? { t: 'here', here: x.here } : null
+    case 'drag':
+      return { t: 'drag' }
+    case 'place':
+      return wireId(x.n) && (x.folder === null || (typeof x.folder === 'string' && x.folder.length <= MAX_PATH)) ? { t: 'place', n: x.n, folder: x.folder } : null
     case 'cancel':
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
+    case 'read':
+      return wireId(x.id) && (x.form === 'text' || x.form === 'bytes') ? { t: 'read', id: x.id, form: x.form } : null
+    case 'edited':
+      return typeof x.text === 'string' && x.text.length <= MAX_TEXT && wireId(x.at) ? { t: 'edited', text: x.text, at: x.at } : null
+    case 'save':
+      return typeof x.asked === 'boolean' ? { t: 'save', asked: x.asked } : null
+    case 'flushed':
+      return wireId(x.id) ? { t: 'flushed', id: x.id } : null
+    case 'acted':
+    case 'picks':
+      return { t: x.t }
+    case 'upload': {
+      if (!wireId(x.id)) return null
+      const { id, folder, files } = x
+      const bad: FromPage = { t: 'refused', id, error: { code: 'badParams' } }
+      if (typeof folder !== 'string' || folder.length > MAX_PATH || !Array.isArray(files)) return bad
+      if (files.length > MAX_FILES) {
+        const message = `Up to ${UPLOAD_FILES_MAX.toLocaleString('en-US')} files go up at once, and there are more than ${MAX_FILES.toLocaleString('en-US')}. Upload a smaller folder, or pack it into an archive first.`
+        return { t: 'refused', id, error: { code: 'limited', reason: 'tooBig', message }, upload: true }
+      }
+      const checked: UploadAsk['files'] = []
+      for (const f of files as unknown[]) {
+        if (!isObj(f) || typeof f.path !== 'string' || f.path.length > MAX_PATH || !(f.file instanceof File)) return bad
+        checked.push({ path: f.path, file: f.file })
+      }
+      return { t: 'upload', id, folder, files: checked }
+    }
     case 'height':
       return typeof x.px === 'number' && Number.isInteger(x.px) && x.px > 0 && x.px <= MAX_HEIGHT ? { t: 'height', px: x.px } : null
     case 'act': {
@@ -169,30 +261,44 @@ export interface Inbox {
   removeEventListener(type: 'message', listener: (e: MessageEvent) => void): void
 }
 
+/** How long the browser's word of a press may take from a frame's process to this window's, and the word of the page that
+ * had the keys before. In WebKit that one came up to 111 ms late on a Mac with little to do, and 257 ms on a busy one
+ * (2026-12-27). A press no word comes for is rare: a page tells of no key that is no act by itself. */
+const PRESS_LATE_MS = 500
+/** How often to look whether it came. */
+const PRESS_LOOK_MS = 4
+/** How long the person may look for the files. */
+const PICK_MS = 15 * 60_000
+
 export interface ChannelOptions {
   frame: FrameLike
   nonce: string
   /** The page's first state, read when the port is handed over (the size and theme of that moment). */
   init: () => Init
-  /** A checked message from the page, stamped with the client's own reading of the person's activation. */
-  onMessage: (m: FromPage, gesture: boolean) => void
+  /** A checked message from the page, stamped with the client's own reading of the person's activation; `act`: which act of
+   * theirs a message for the backend belongs to. */
+  onMessage: (m: FromPage, gesture: boolean, act?: number) => void
   /** The frame loaded a second time: the page went to another address. */
   onLeft: () => void
   /** The port was handed over: the page holds its first state. */
   onReady?: () => void
+  /** Whether nothing the page's plugin may do with a click asks the browser for it (`Acts.of`). */
+  clickEnds?: () => boolean
   inbox?: Inbox
   activation?: Activation
   /** Whether the frame has the focus: a click in the page focuses its frame, one on core's chrome does not. By default,
-   * the document's focus is the frame. */
+   * as `hasKeys` finds it. */
   focused?: () => boolean
+  /** Whether a press told of `at` crossed with this window's own move of the keys, and they are back (`crossed`). */
+  crossed?: (at: number) => boolean
 }
 
 export interface Channel {
   /** Sends on the port; before the page is ready, nothing is sent (the host keeps its state for `init`). */
-  send(m: ToPage): void
+  send(m: ToPage, transfer?: Transferable[]): void
   readonly ready: boolean
-  /** Ends the channel: the listeners go, the port closes. */
-  close(): void
+  /** Ends the channel: the listeners go, the port closes. With `lingerMs`, what the page sent before still comes. */
+  close(lingerMs?: number): void
 }
 
 export function openChannel(o: ChannelOptions): Channel {
@@ -201,6 +307,19 @@ export function openChannel(o: ChannelOptions): Channel {
   let handed = false
   let loads = 0
   let closed = false
+  /** Until when the files that the person is choosing may come without another question. */
+  let picking = -Infinity
+  /** What the page sent after a press that this window does not know of yet: it waits for that, in order. */
+  let held: { all: [data: unknown, at: number][]; timer: number } | null = null
+  let hear: ((data: unknown, at: number) => void) | null = null
+  const release = () => {
+    if (held === null) return
+    const { all, timer } = held
+    held = null
+    clearTimeout(timer)
+    // One of them may be another such press, and hold the rest.
+    for (const [data, at] of all) hear?.(data, at)
+  }
 
   const onReady = (e: MessageEvent) => {
     if (handed || closed) return
@@ -210,15 +329,55 @@ export function openChannel(o: ChannelOptions): Channel {
     const d: unknown = e.data
     if (!isObj(d) || d.type !== 'al-ready' || d.nonce !== o.nonce) return
     handed = true
-    const focused = o.focused ?? (() => globalThis.document?.activeElement === (o.frame as unknown))
+    const focused = o.focused ?? (() => hasKeys(o.frame))
     const ch = new MessageChannel()
     port = ch.port1
-    port.addEventListener('message', (m) => {
-      const msg = readPage(m.data)
+    const back = o.crossed ?? ((at: number) => crossed(o.frame, at))
+    const known = (at: number) => gesture(o.activation) && (focused() || back(at))
+    /** Waits until this window knows of the press that the page told of `at`, or for as long as that may take; then `then`. */
+    const hold = (at: number, then?: () => void) => {
+      const all: [unknown, number][] = []
+      const look = () => {
+        if (!closed && !known(at) && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
+        then?.()
+        release()
+      }
+      look()
+    }
+    hear = (data, at) => {
+      const msg = readPage(data)
+      // Where the keys are is what the others wait for.
+      if (held !== null) return msg?.t === 'here' ? o.onMessage(msg, false) : void held.all.push([data, at])
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page.
-      if (msg !== null) o.onMessage(msg, gesture(o.activation) && focused())
-    })
+      if (msg === null) return
+      const here = focused() || ((msg.t === 'acted' || msg.t === 'msg') && known(at))
+      const active = here && gesture(o.activation)
+      if (msg.t === 'acted') {
+        // Counted now, while the browser still says it.
+        if (active) acts.pressed()
+        else hold(at, () => known(at) && acts.pressed())
+        return
+      }
+      if (msg.t === 'picks') {
+        const take = (late: boolean) => {
+          if (acts.take(focused() && gesture(o.activation))) picking = performance.now() + PICK_MS
+          else if (!late) setTimeout(take, PRESS_LATE_MS + 20, true)
+        }
+        return take(false)
+      }
+      if (msg.t === 'upload' || (msg.t === 'refused' && msg.upload)) {
+        const chosen = performance.now() < picking
+        picking = -Infinity
+        return o.onMessage(msg, chosen || acts.take(active))
+      }
+      const act = msg.t === 'msg' && here ? acts.of(active, o.clickEnds?.()) : undefined
+      if (act === undefined) o.onMessage(msg, active)
+      else o.onMessage(msg, active, act)
+      // The keys came with a press, and the page that had them may not have said yet that they left.
+      if (msg.t === 'here' && msg.here && !here) hold(at)
+    }
+    port.addEventListener('message', (m) => hear?.(m.data, performance.now()))
     port.start()
     // The init goes first, queued on the port before the page holds it.
     port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
@@ -233,18 +392,21 @@ export function openChannel(o: ChannelOptions): Channel {
       o.onLeft()
     }
   }
-  const close = () => {
+  const close = (lingerMs = 0) => {
     if (closed) return
     closed = true
+    release()
     inbox.removeEventListener('message', onReady)
     o.frame.removeEventListener('load', onLoad)
-    port?.close()
+    const last = port
     port = null
+    if (lingerMs > 0 && last) setTimeout(() => last.close(), lingerMs)
+    else last?.close()
   }
   inbox.addEventListener('message', onReady)
   o.frame.addEventListener('load', onLoad)
   return {
-    send: (m) => port?.postMessage(m),
+    send: (m, transfer = []) => port?.postMessage(m, transfer),
     get ready() {
       return port !== null
     },

@@ -10,7 +10,7 @@ use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
 
-/// The icons a frame's button may show: the core set only, never one an opener supplies.
+/// The icons a frame's button, a view or an action may show: the core set only, never one an opener supplies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CoreIcon {
@@ -23,6 +23,12 @@ pub enum CoreIcon {
     Trash,
     Info,
     Bubble,
+    Files,
+    FilePlus,
+    FolderPlus,
+    Eye,
+    List,
+    Gear,
 }
 
 /// One button in a frame's header. Its label is drawn as text, cleaned of control, bidi and zero-width characters.

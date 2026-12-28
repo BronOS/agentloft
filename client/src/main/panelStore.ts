@@ -5,7 +5,7 @@
 // phone shows, which changes nothing of what a wide window does.
 
 import type { ProjectId, Zone } from '@agentloft/sdk/protocol.gen.ts'
-import { AT, fit, isPhone, lineAt, type Fit, type Least, type Size } from './room.ts'
+import { AT, fit, isPhone, lineAt, startAt, type Fit, type Least, type Size } from './room.ts'
 import { browserStore, loadPanels, savePanels, sizesFor, type KeyStore } from './sizes.ts'
 import { drawn, hide, moved, NO_PANELS, setOpen, settle, show, sideOf, SIDES, staysPut, type Lists, type Move, type Panel, type Panels } from './shown.ts'
 
@@ -69,8 +69,10 @@ export interface PanelStore {
   putAway(): void
   /** Keeps a panel beside the centre whatever the room, or lets it make room again. */
   pin(side: Zone, on: boolean): void
-  /** Moves a panel's line, as far as it may go. */
+  /** Moves a panel's line, as far as it may go. Put where it starts, it follows the window's width again. */
   resize(side: Zone, at: number): void
+  /** Where a panel's line starts in the window as it is now. */
+  start(side: Zone): number
   /** A person's own act: shows the thing in its panel. One no panel holds yet is shown once one does. */
   show(key: string, beside?: boolean): void
   /** Something that came by itself. `open`: a hidden panel opens for it, if every panel in sight keeps its place then.
@@ -105,11 +107,13 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
   const lines = sizesFor(o.project, storage)
   let size = o.size ?? ROOMY
   let least = o.least ?? { on: true, width: 0, height: 0 }
+  /** Where a line sits: where the person put it, else where it starts in a window of this width. */
+  const line = (side: Zone) => lines.get(side, startAt(side, size.width))
   let now: Kept = {
     ...NO_PANEL_STATE,
     shares: saved.shares,
     pins: new Set(SIDES.filter((s) => saved.pinned.includes(s))),
-    at: { left: lines.get('left', AT.left), bottom: lines.get('bottom', AT.bottom), right: lines.get('right', AT.right) },
+    at: { left: line('left'), bottom: line('bottom'), right: line('right') },
     phone: isPhone(size),
     over: null,
     lists: EMPTY,
@@ -143,6 +147,8 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
       if (k.front === null && keys.length) k = { ...k, front: keys.at(-1)! }
       else if (k.front !== null && !keys.includes(k.front)) k = { ...k, over: null }
     }
+    // The left one's start is a width, so its part of the window is another one in another window.
+    if (k.sides.left.open && k.at.left !== line('left')) k = { ...k, at: { ...k.at, left: line('left') } }
     const where = fit(sizing(k))
     if (k.over !== null && where[k.over] !== 'over') k = { ...k, over: null }
     return SIDES.every((s) => where[s] === k.where[s]) ? k : { ...k, where }
@@ -237,7 +243,7 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
       size = to
       least = keep
       const next = placed(now)
-      // Most sizes of a window being resized change nothing here.
+      // Once the person set the left one's width, most sizes of a window being resized change nothing here.
       if (next !== now) set(next)
     },
     panel(side, open) {
@@ -273,10 +279,12 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
     },
     resize(side, at) {
       const next = lineAt(sizing(now), side, at)
-      if (next === now.at[side]) return
-      lines.set(side, next)
+      if (next === startAt(side, size.width)) lines.clear(side)
+      else if (next === now.at[side]) return
+      else lines.set(side, next)
       set({ ...now, at: { ...now.at, [side]: next } })
     },
+    start: (side) => startAt(side, size.width),
     show(key, beside) {
       wanted = showNow(key, beside) ? null : key
     },

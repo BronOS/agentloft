@@ -17,9 +17,11 @@ import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } f
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
 import { childEnv, importCommand } from './environment.ts'
 import { SKIPPED_LOGIN, onLaunch, plan, remember, remembered, throwaway, withLog, type How } from './first-run.ts'
+import { guardDownloads } from './downloads.ts'
 import { EVENTS, folderDialog, linkTarget, serve, type FirstRunHandlers, type FolderPurpose, type Handlers, type Sender } from './ipc.ts'
 import { template } from './menu.ts'
 import { quit as quitFlow, whatStops, within } from './quit.ts'
+import { holding, leaving, LOSE_TEXT, mayGo as askToGo, portMover } from './leaving.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
 import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
@@ -28,8 +30,9 @@ import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
 import { lastPress } from './presses.ts'
+import { openInSystem, reveal } from './shell.ts'
 import { outdated, replace, UPDATE } from './update.ts'
-import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type WindowKind } from './windows.ts'
+import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type Unload, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
@@ -89,6 +92,14 @@ let releases: Packages
 let installed = false
 /** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
 let waitingHere: Saved[] = []
+/** The pages that save what is typed in them before their window goes. */
+const texts = leaving()
+/** The pages whose text the person gave up: they go without another question. */
+const givenUp = new Set<number>()
+/** The questions on show about such a text, one for each window at most. */
+const losing = new Map<number, Promise<boolean>>()
+/** The port a window's page is on until the one it was sent to has loaded. */
+const cameFrom = new Map<number, number>()
 /** Set once the app may exit; until then a quit request goes through the quit flow. */
 let quitting = false
 /** Windows whose page load was refused while the daemon was away; they load again once it is back. */
@@ -116,10 +127,16 @@ function pageMayAttach(url: string, params: Record<string, string>): boolean {
 }
 
 function open(kind: WindowKind): BrowserWindow {
+  const hold = (e: Unload) =>
+    holding(e, () => (givenUp.has(id) ? 1 : dialog.showMessageBoxSync(w, LOSE_TEXT)), () => {
+      // The next close asks the page to save again, and a Quit that this stopped is over.
+      goes = false
+      stay(id)
+    })
   const w =
     kind.kind === 'firstRun'
       ? makeWindow(kind, FIRST_RUN_PRELOAD, scratch ? ['--agentloft-throwaway'] : [])
-      : makeWindow(kind, kind.remote ? REMOTE_PRELOAD : PRELOAD, [], pageMayAttach, kind.remote ? (made) => far.watchLoad(made, kind) : undefined)
+      : makeWindow(kind, kind.remote ? REMOTE_PRELOAD : PRELOAD, [], pageMayAttach, kind.remote ? (made) => far.watchLoad(made, kind) : undefined, hold)
   const id = w.webContents.id
   // First run is over once a project window is there.
   wins.set(id, { window: w, kind, at: Date.now() })
@@ -135,7 +152,29 @@ function open(kind: WindowKind): BrowserWindow {
     far.watch()
   }
   w.webContents.on('did-navigate-in-page', changed)
-  w.webContents.on('did-navigate', changed)
+  w.webContents.on('did-navigate', () => {
+    texts.gone(id)
+    // Another page now: nothing said of the one before is about it.
+    givenUp.delete(id)
+    cameFrom.delete(id)
+    changed()
+  })
+  w.webContents.on('render-process-gone', () => texts.gone(id))
+  /** Its page has been asked: it closes. */
+  let goes = false
+  let asking = false
+  w.on('close', (e) => {
+    // The app's own end has asked every page already.
+    if (goes || quitting || stopping || !texts.pages().includes(id)) return
+    e.preventDefault()
+    if (asking) return
+    asking = true
+    void mayGo([id]).then((yes) => {
+      asking = false
+      goes = yes
+      if (yes && !w.isDestroyed()) w.close()
+    })
+  })
   w.on('moved', changed)
   w.on('resized', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
@@ -143,6 +182,9 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
+    texts.gone(id)
+    givenUp.delete(id)
+    cameFrom.delete(id)
     // On Linux the last window closing ends the app: the windows are remembered as they were, not as none.
     if (!mac && ![...wins.values()].some(visible)) {
       // The hidden pages go with the last window the person sees; then the app ends.
@@ -152,6 +194,43 @@ function open(kind: WindowKind): BrowserWindow {
     if (!stopping && !quitting) changed()
   })
   return w
+}
+
+/** These pages save what is typed in them, and the person says of each that has the only copy of a text whether it may go.
+ * False: they go back to one. `drafts`: what the pages stored goes with them. `gave` hears of each page whose text they give
+ * up, before the next question. */
+async function mayGo(pages: number[], drafts = false, gave?: (id: number) => void): Promise<boolean> {
+  const lost = await askToGo(pages, (id) => (givenUp.has(id) ? null : texts.ask(id, drafts)), (id) => {
+    const w = wins.get(id)?.window
+    if (!w || w.isDestroyed()) return Promise.resolve(true)
+    const under = losing.get(id)
+    if (under) return under
+    if (w.isMinimized()) w.restore()
+    // Hidden, since it was to go: the question is about what is in it.
+    if (!w.isVisible()) w.show()
+    const answer = dialog.showMessageBox(w, LOSE_TEXT).then((r) => r.response === 1).finally(() => losing.delete(id))
+    losing.set(id, answer)
+    return answer
+  }, gave)
+  for (const id of lost ?? []) givenUp.add(id)
+  // They stay: what is typed there from now on was given up by nobody.
+  if (lost === null) for (const id of pages) givenUp.delete(id)
+  return lost !== null
+}
+
+/** The person keeps the window of a page that would have gone: whatever was ending does not go on. */
+function stay(id: number): void {
+  quitting = false
+  givenUp.clear()
+  const r = wins.get(id)
+  const port = cameFrom.get(id)
+  // Still on the port it was to leave: a click on its project opens another window, on the port agentloft has now.
+  if (r?.kind.kind === 'project' && port !== undefined) r.kind.port = port
+  cameFrom.delete(id)
+  if (!stopping) return
+  // The daemon was stopped. The window finds it again once the person has started it.
+  stopping = false
+  if (!main) lookAgain('none')
 }
 
 /** At most this many project windows: a page cannot open windows without end. */
@@ -308,11 +387,15 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
   c.on('access.changed', announce)
   // The port was changed while it runs: this connection lives on, the windows move. The page that asked for the change
   // gets its answer first.
-  c.on('network.changed', (n) => {
-    if (main?.client !== c || n.settings.port === main.port) return
-    main.port = n.settings.port
-    setTimeout(() => moveWindows(), 300)
-  })
+  const toPort = portMover(
+    () => (main?.client === c ? main.port : null),
+    () => texts.all(),
+    (port) => {
+      main!.port = port
+      setTimeout(() => moveWindows(), 300)
+    },
+  )
+  c.on('network.changed', (n) => toPort(n.settings.port))
   c.on('browser.changed', ({ page }) => void (model.pages = [...model.pages.filter((p) => p.id !== page.id), page]))
   c.on('browser.closed', ({ page }) => void (model.pages = model.pages.filter((p) => p.id !== page)))
   c.on('settings.changed', (s) => {
@@ -357,6 +440,8 @@ function moveWindows(): void {
     if (r.kind.kind !== 'project' || r.kind.remote || r.kind.port === m.port || r.window.isDestroyed()) continue
     const was = localOrigin(r.kind.port)
     const url = r.window.webContents.getURL()
+    // Moved twice before a page had loaded, it is still on the first.
+    if (!cameFrom.has(id)) cameFrom.set(id, r.kind.port)
     r.kind.port = m.port
     refused.delete(id)
     const here = url.startsWith(`${was}/`) ? `${localOrigin(m.port)}${url.slice(was.length)}` : startUrl(r.kind)
@@ -379,10 +464,13 @@ function onMainClosed(c: Client, code: number): void {
   lookAgain('none')
 }
 
-/** Looks for the daemon again, every second, until main has a connection; `windows`: what to open once it has. */
+let looking = 0
+/** Looks for the daemon again, every second, until main has a connection; `windows`: what to open once it has. Asked
+ * again, only the last one goes on. */
 function lookAgain(windows: 'restore' | 'none' | 'show', everyMs = 1000): void {
+  const mine = ++looking
   const again = async () => {
-    if (quitting || stopping || main || !where) return
+    if (mine !== looking || quitting || stopping || main || !where) return
     const m = await connectMain(where.socket)
     if (m) await connected(m, windows).catch(() => {})
     else setTimeout(() => void again(), everyMs)
@@ -393,18 +481,23 @@ function lookAgain(windows: 'restore' | 'none' | 'show', everyMs = 1000): void {
 /** After a stop, whoever asked: the windows are remembered and closed; nothing starts by itself. On Linux the app
  * ends; on macOS it stays in the Dock, and a click on it starts agentloft again. */
 function stopped(): void {
+  // Quit stopped it: that has asked every page, and goes on to the app's end.
+  if (stopping) return
   // Windows on other computers go on: only this computer's close, and it is looked for in case it is started again.
-  if (!stopping && !quitting && projectWindows().some((w) => w.remote)) {
+  if (!quitting && projectWindows().some((w) => w.remote)) {
     for (const w of projectWindows()) if (!w.remote) w.window.close()
     return lookAgain('none', 5000)
   }
   stopping = true
-  void saveWindows(true).finally(() => {
-    for (const r of wins.values()) if (visible(r)) r.window.close()
-      else if (!r.window.isDestroyed()) r.window.destroy()
-    if (!mac) {
+  // The daemon is gone, so the pages can only keep drafts, and the bridge takes no answer from them any more: a moment
+  // is all they need.
+  void Promise.all([saveWindows(true), within(texts.all(), 500)]).finally(() => {
+    for (const r of wins.values()) if (!visible(r) && !r.window.isDestroyed()) r.window.destroy()
+    // Not `app.exit`: a page with the only copy of a text still has its say.
+    if (mac) for (const r of wins.values()) r.window.close()
+    else {
       quitting = true
-      app.exit(0)
+      app.quit()
     }
   })
 }
@@ -533,7 +626,7 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
   if (!d) return
   const yes = await ask(dialog, Windows.fromWebContents(e.sender), {
     message: `Remove ${d.name} from this app?`,
-    detail: `This app may then no longer connect to ${d.ssh ? d.ssh.to : d.origin}. Its projects and agents go on. To come back ${d.ssh ? 'you connect again' : 'you need a new link from there'}.`,
+    detail: `This app may then no longer connect to ${d.ssh ? d.ssh.to : d.origin}. Its projects and agents go on. Text you typed in its files and did not save is deleted here. To come back ${d.ssh ? 'you connect again' : 'you need a new link from there'}.`,
     yes: 'Remove',
     no: 'Cancel',
   }, mac)
@@ -592,7 +685,7 @@ async function widen(e: IpcMainInvokeEvent, what: Approve): Promise<string | nul
   // The words come from main's own model: the project's name and its tabs' titles, never the page's.
   // What main cannot read is a failure the window shows; null is only the person's no.
   let seen: ProjectSeen | null = null
-  if (what.kind === 'invite' || what.kind === 'browserFolder') {
+  if (what.kind === 'invite' || what.kind === 'folder') {
     const p = await readForDialog('the project', () => model.projects.find((q) => q.id === what.project) ?? null)
     const tabs = model.tabs.filter((t) => t.project === p.id).map((t) => ({ terminal: t.terminal, title: t.title }))
     seen = { name: p.name, tabs }
@@ -664,6 +757,15 @@ const byHand = (e: IpcMainInvokeEvent, active: boolean): void => {
   if (!personAsked(e.sender.id, active)) throw new Error('that takes a click or a key')
 }
 
+/** Where a file of this computer's own daemon is, for the person's click in one of its windows. The daemon says it, and
+ * only to the app: a page names a project and a path in it, never a place on the disk. */
+async function located(e: IpcMainInvokeEvent, project: ProjectId, path: string, active: boolean, folder = false) {
+  if (remoteOf(e)) throw new Error('that is another computer’s file')
+  byHand(e, active)
+  if (!main) throw new Error('agentloft is not connected')
+  return main.client.call('files.locate', { project, path, ...(folder ? { folder } : {}) })
+}
+
 const handlers: Handlers = {
   daemons: async (e) => daemonRows(e.sender.id),
   openDaemon: async (e, ...[id, active]: [string, boolean]) => {
@@ -683,6 +785,8 @@ const handlers: Handlers = {
     }
     appPage(page)
   },
+  savesText: async (e) => texts.keeps(e.sender),
+  textSaved: async (e, ...[only]: [boolean]) => texts.saved(e.sender.id, only),
   report: async (e, ...[r]: [DaemonReport]) => {
     const on = remoteOf(e)
     if (on) far.report(on, r, e.sender.id)
@@ -726,6 +830,12 @@ const handlers: Handlers = {
   openLink: async (_e, ...[url]: [string]) => {
     const target = linkTarget(url)
     if (target) await electron.shell.openExternal(target)
+  },
+  openInSystem: async (e, ...[project, path, active]: [ProjectId, string, boolean]) => {
+    await openInSystem(electron.shell, await located(e, project, path, active), mac)
+  },
+  reveal: async (e, ...[project, path, active]: [ProjectId, string, boolean]) => {
+    await reveal(electron.shell, await located(e, project, path, active, true))
   },
   windows: async (e) => windowList(e.sender.id),
   // The system's folder picker, for adding a plugin or opening a project: only on a click or a key, one at a time per
@@ -917,6 +1027,7 @@ async function explicitQuit(): Promise<void> {
     setting: () => (main ? (model.settings?.whenAppQuits ?? 'keep') : 'keep'),
     lines: () => whatStops(model.tabs, name),
     ask: (words) => ask(dialog, focused(), words, mac),
+    save: () => mayGo(texts.pages()),
     stop: async () => {
       const m = main
       if (!m) return
@@ -982,7 +1093,7 @@ if (!app.requestSingleInstanceLock()) {
 
   // Closing windows stops nothing. On Linux closing the last one ends the app, never with "stop".
   app.on('window-all-closed', () => {
-    if (mac || stopping) return
+    if (mac || (stopping && quitting)) return
     quitting = true
     void pendingSave().finally(() => app.quit())
   })
@@ -1013,13 +1124,20 @@ if (!app.requestSingleInstanceLock()) {
     })
     electron.powerMonitor.on('resume', () => ssh.hurry())
     app.on('will-quit', () => ssh.stopAll())
+    const saving = {
+      folder: () => app.getPath('downloads'),
+      say: (w: BrowserWindow, message: string, detail: string) => dialog.showMessageBox(w, { type: 'info', message, detail, buttons: ['OK'], normalizeAccessKeys: false }),
+    }
     far = remotes({
       known,
       tunnels: ssh,
       wins: () => wins.values(),
       open,
+      saving,
       localPort: () => main?.port ?? null,
       serveApp,
+      leaving: (page) => texts.ask(page),
+      mayGo,
       changed: daemonsChanged,
       newClient: (daemon, computer, client) => newClient(daemon, computer, client),
     })
@@ -1034,7 +1152,15 @@ if (!app.requestSingleInstanceLock()) {
       if (!ok && details.resourceType === 'mainFrame' && details.webContentsId !== undefined) refused.add(details.webContentsId)
       cb({ cancel: !ok })
     })
-    s.on('will-download', (e) => e.preventDefault())
+    guardDownloads(s, {
+      origin,
+      window: (wc) => {
+        const rec = wins.get(wc.id)
+        return rec?.kind.kind === 'project' && rec.kind.remote === undefined && !rec.kind.hidden ? rec.window : null
+      },
+      elsewhere: false,
+      ...saving,
+    })
 
     guardSession(session.fromPartition(BROWSER_PARTITION), () => main?.port ?? null)
 

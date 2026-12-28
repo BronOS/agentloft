@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f65495cd8704eb856b2af432e3f9934e12be3af5908e44aca615c1791244fb8f # shrinks to end = 6, acts = [(5, Mode(384))], later = false
+cc d9947a98ebc8394f41e4e0f67c267595855ea3bc683c61ed92f343ef0c2fb8a2 # shrinks to acts = [(6, Delete), (5, Write(""))], plain = false
+cc 0d140066e422f19d7efc78780d098d81075712649b861c42b99c96404d8a7cdc # shrinks to acts = [(6, Write("the old text\n")), (5, Write("their words!\n"))], plain = false

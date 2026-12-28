@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use agentloft_protocol::{
-    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, HoldId, HostReadyResult, HostStatus,
+    BlobRef, CallFrom, CallId, CallPayload, ChildId, Effect, ErrorCode, FileInfo, HoldId, HostReadyResult, HostStatus,
     HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, PlacementId, PlacementInfo, PluginId,
     ProjectId, SecretState, StopReason, StreamId, SubId, ViewAttachResult, ViewDirtyParams, ViewInfo, ViewShownParams,
     WireError, reason,
@@ -21,6 +21,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::{broadcast, watch};
 
+use super::click::Click;
 use super::record::PluginRecord;
 use crate::router::ConnectionId;
 
@@ -255,6 +256,22 @@ pub trait Hosts: Send + Sync {
         from: Option<CallFrom>,
         deadline: Instant,
     ) -> BoxFuture<'static, Result<serde_json::Value, WireError>>;
+    /// [`Hosts::call`] with the act of the person's that it carries: its handler may use it, while the call is pending.
+    fn call_with(
+        &self,
+        key: HostKey,
+        what: CallPayload,
+        from: Option<CallFrom>,
+        act: Option<Arc<Click>>,
+        deadline: Instant,
+    ) -> BoxFuture<'static, Result<serde_json::Value, WireError>> {
+        let _ = act;
+        self.call(key, what, from, deadline)
+    }
+    /// The act a call still pending to this backend carries.
+    fn click_of(&self, _key: &HostKey, _call: CallId) -> Option<Arc<Click>> {
+        None
+    }
     /// An unanswered call to a running backend; dropped when it is not running (never starts one).
     fn notify(&self, key: &HostKey, what: CallPayload, from: Option<CallFrom>);
     /// An answered call to a running backend, pending until its answer or `deadline` (so its handler's ctx calls
@@ -412,6 +429,18 @@ pub trait Effects: Send + Sync {
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
     /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
     fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
+    /// [`Effects::send`] for what is done once for each act of the person's (a file opened or shown): `act` is the one
+    /// the call answers, and is used up. Without one the window asks first.
+    fn send_once(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        act: Option<&Click>,
+    ) -> Result<(), WireError> {
+        let _ = act;
+        self.send(connection, effect, by)
+    }
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.
@@ -472,6 +501,9 @@ pub trait Views: Send + Sync {
     /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
     /// still there.
     fn project_removed(&self, _project: &ProjectId) {}
+    /// Puts each of the plugin's views that has a panel in it, last on its strip, in a project the plugin just came on in.
+    /// One that is there already stays where it is.
+    fn place_panels(&self, _plugin: &PluginId, _project: &ProjectId) {}
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).
@@ -539,6 +571,13 @@ pub trait Views: Send + Sync {
     fn settings_view(&self, _plugin: &PluginId, _project: Option<&ProjectId>) -> Option<PlacementId> {
         None
     }
+    /// The view of a file's opener in its pane, placed there once for the pane's generation; refused while the plugin
+    /// cannot show it (off, gone, or without that opener), and for core's own card.
+    fn file_view(&self, _file: &FileInfo) -> Result<PlacementId, WireError> {
+        Err(not_built())
+    }
+    /// A file's pane closed or shows another file, or a plugin's openers changed: the views that show nothing now close.
+    fn files_changed(&self) {}
     /// Who holds a view ticket, for which plugin; `None` for an unknown one. Whether it may still be used is the
     /// caller's check, at each request.
     fn holder(&self, _ticket: &str) -> Option<(crate::access::Identity, PluginId)> {

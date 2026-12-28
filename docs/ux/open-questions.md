@@ -84,8 +84,8 @@ What it needs: a field in the plugin's settings schema that marks each setting a
 
 ## Smaller choices I made (tell me if any is wrong)
 
-- **Terminal buttons** appear on hover in the corner the plugin chose, with no cap on their number. They hide while you
-  type, the terminal keeps padding under its last row so they cover no text, and ⌘. lists them from the keyboard.
+- **Terminal buttons** appear on hover in the terminal's top-right corner (Oleg, 2026-12-26), with no cap on their number.
+  They hide while you type, and ⌘. lists them from the keyboard.
 - **The quick terminal** belongs to the window and keeps running when hidden (a chip in the bar, a dot on the rail).
   Ctrl+D ends it.
 - **With the tab list hidden (⌘B)**, a "20 tabs" button in the bar, ⇧⌘A and ⌃Tab still reach every tab.

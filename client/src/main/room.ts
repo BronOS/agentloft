@@ -81,8 +81,14 @@ export function fit(s: Sizing): Fit {
   return Object.fromEntries(SIDES.map((side) => [side, where(side)])) as Fit
 }
 
-/** Where a panel's line sits by default: a panel and its strip take 28% of the window. */
+/** Where a panel's line sits by default: a panel and its strip take 28% of the window, the left one less in a wide one. */
 export const AT: Readonly<Record<Zone, number>> = { left: 0.28, bottom: 0.72, right: 0.72 }
+/** What the left panel starts with at most, in pixels: a list, as the tree of files is, needs no more, and a page that comes
+ * by itself then has room at the right in most windows. */
+const LEFT_START = 260
+
+/** Where a panel's line sits in a window this wide until the person moves it. */
+export const startAt = (side: Zone, width: number): number => (side === 'left' ? Math.min(AT.left, Math.max(0.1, (LEFT_START + STRIP.left) / width)) : AT[side])
 
 /** How far a panel's line may go: 10% to 60% of the window for the panel and its strip. Beside the centre and not pinned,
  * only until the centre is at its minimum. */

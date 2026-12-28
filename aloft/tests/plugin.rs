@@ -36,7 +36,9 @@ impl Drop for Folder {
 
 /// A daemon in this process on `data`; its socket.
 async fn start_daemon(data: &Path) -> PathBuf {
-    let config = agentloft_daemon::parse_args(["--port".to_string(), "0".to_string()]).unwrap();
+    // Under test knobs the daemon sees no bundled plugin, so the list holds only what a test installs.
+    let args = ["--port", "0", "--plugin-test", "{}"];
+    let config = agentloft_daemon::parse_args(args.map(String::from)).unwrap();
     let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
     let spawner = agentloft_daemon::state::Spawner {
         backend: Some(std::sync::Arc::new(agentloft_daemon::terminal::pty::PortablePtyBackend)),

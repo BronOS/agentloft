@@ -27,7 +27,7 @@ export interface BlobRef {
  * Where a view is shown.
  * @open
  */
-export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings';
+export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file';
 
 /**
  * Closed within a major: a new code would be a breaking change.
@@ -143,6 +143,47 @@ export interface SendToAgentOptions {
     readonly to?: number;
 }
 /**
+ * The one file a view with the host `file` was opened for. The window reads it for the page, so the plugin needs no
+ * right to files. When the pane goes on to another file, the page is closed and a new one opens for that file.
+ */
+export interface OpenFile {
+    /** Its name with the ending, without its folder. */
+    readonly name: string;
+    /** The line it was opened at, from 1; `undefined` when none was given. */
+    readonly line: number | undefined;
+    /** It cannot be changed here: the opener has no `write`, or the file itself is read-only. */
+    readonly readOnly: boolean;
+    /**
+     * The file as text, read anew each time: without a byte order mark, and only the first 16 MiB. What the person typed
+     * and is not saved yet comes instead of what is on disk, also to a page that is opened again. Rejects with `notText` as
+     * the reason when it is not text, and `notFound` when it is gone (10 s by default, 60 s at most).
+     */
+    text(options?: CallOptions): Promise<string>;
+    /** The file's bytes, read anew each time. Rejects with `tooBig` as the reason past 64 MiB. */
+    bytes(options?: CallOptions): Promise<Uint8Array>;
+    /** The person, or an agent, opened the same file at another line (`file.line` is already the new one). */
+    onLine(handler: (line: number) => void): Registration;
+    /**
+     * The file has another text than the page was given last: it changed on disk while nothing here was unsaved, or the
+     * person took the version on disk. Show it in place of the old one, and keep the caret where you can. Only after
+     * `text()`; a page that does not listen keeps the older text, and what is typed over that becomes a conflict.
+     */
+    onChange(handler: (text: string) => void): Registration;
+    /**
+     * For a page that shows the file from `bytes()`: the file has other bytes on disk than those it was given, or it can be
+     * read again. Read them anew; at most twice a second.
+     */
+    onBytesChange(handler: () => void): Registration;
+    /**
+     * The person changed the text: `text` is all of it. The window keeps it and saves it: 1 s after the last edit, when the
+     * person leaves the page, and on Ctrl+S or Cmd+S, which never reach your page. Core's bar says how that goes, and asks
+     * the person when the file changed on disk meanwhile. Call it on each edit; read `text()` first. The file's line ends
+     * and its byte order mark stay as they were. Throws `refused` (`readOnly`) when `readOnly` is set, and `limited`
+     * (`tooBig`) past 16 MiB; above 5 MiB the window keeps the text but cannot save it.
+     */
+    edited(text: string): void;
+}
+/**
  * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts
  * made before it are queued (256 messages or 4 MiB, then refused).
  */
@@ -156,6 +197,14 @@ export interface View {
     readonly from: PageFrom;
     readonly theme: ViewTheme;
     readonly backend: BackendState;
+    /** The file this view was opened for: `undefined` unless the host is `file`. Read it after `await view.ready`. */
+    readonly file: OpenFile | undefined;
+    /**
+     * What this window calls `ctx.files.reveal` ("Reveal in Finder", "Show in file manager"), for your button or menu;
+     * `undefined` where it cannot be done: in a web browser, and on another computer than the daemon's. Offer a download
+     * there (`ctx.transfers.offer`).
+     */
+    readonly reveal: string | undefined;
     /**
      * Sends a message to the backend's `onMessage`; resolves once the daemon has delivered it, and rejects with the
      * daemon's refusal (the page gone, the backend down, a limit) or at its deadline (10 s by default, 60 s at most).
@@ -191,6 +240,61 @@ export interface View {
      * `onSendOutcome`), rejects `cancelled` when they close it.
      */
     sendToAgent(options?: SendToAgentOptions): Promise<void>;
+    /**
+     * Whether `upload` can be used here: in the person's own windows in a web browser, or on another computer than the
+     * daemon's. In the desktop app on the daemon's computer it is `false`: the files are there already.
+     */
+    readonly canUpload: boolean;
+    /**
+     * Uploads files the person chose in your page into the project, up to 2,000 at once and 2 GB each: from an
+     * `<input type="file">` (with `webkitdirectory` for a folder; keep the folders' names, they are taken from the files), or
+     * with their paths. Your plugin needs the right to write in the project (`files` with `$project`). One upload goes with
+     * one act of the person's: the click on the input counts until the files come. Without it agentloft asks them first.
+     * A `.git` folder is never uploaded. agentloft asks about names that are taken, shows how far it is with a way to cancel,
+     * and says how it ended. Resolves then, and rejects with `cancelled` when the person or your `signal` ended it, and with
+     * `notAllowed` as the reason without the right.
+     */
+    upload(files: Iterable<File | UploadItem>, options: UploadOptions): Promise<UploadResult>;
+    /**
+     * Takes files and folders that the person drags onto your page from outside, and puts them where `target` says. The drop
+     * itself goes to agentloft, not to your page: in a browser and on another computer it uploads them, in the desktop app on
+     * the daemon's own computer the daemon copies them from where they are. The right it needs and the limits are `upload`'s,
+     * and agentloft asks about taken names, shows how far it is and says how it ended. The newest target is asked.
+     */
+    takeDrops(target: DropTarget): Registration;
+}
+export interface DropTarget {
+    /**
+     * Files are held over this point of the page: say which folder of the project would take them (`''` for its own), or null
+     * for none, and show it. Asked again and again until `left`, also while they are held still.
+     */
+    over(x: number, y: number): string | null;
+    /** They went away, or were let go: nothing is shown any more. */
+    left(): void;
+    /** They are in `folder` now: where each file is, from the project's folder. Not called when none came. */
+    dropped?(paths: string[], folder: string): void;
+}
+/** A file to upload, with the path it gets under the folder: one the person dropped has its folder nowhere else. */
+export interface UploadItem {
+    readonly file: File;
+    /** `docs/a.md`: with the folders it comes in, which are made when they are missing. */
+    readonly path: string;
+}
+export interface UploadOptions {
+    /** The project's folder they go into, relative to it; `''` for the project's own. */
+    readonly folder: string;
+    /** How far it is, in bytes. agentloft shows a line for it by itself. */
+    readonly onProgress?: (progress: {
+        readonly sent: number;
+        readonly total: number;
+    }) => void;
+    /** Ends it: what is not whole in its place then is nowhere. */
+    readonly signal?: AbortSignal;
+}
+export interface UploadResult {
+    /** Where each file is now, relative to the project, in the order given: under another name when its own was taken; `null`
+     * for one the person skipped, or that did not go. */
+    readonly paths: readonly (string | null)[];
 }
 export interface PageBlobs {
     /** Uploads bytes (up to 64 MiB) for the backend to read with `ctx.blobs.get`. */

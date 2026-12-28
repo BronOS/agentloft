@@ -82,6 +82,8 @@ details.kept summary { color: var(--al-fg-muted); font-size: var(--al-text-s); p
 .git-fields { display: grid; grid-template-columns: 1fr 140px; gap: 10px; align-items: end; }
 label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .check .al-help { display: block; }
+.takes .check { overflow-wrap: anywhere; }
+.takes .check > span > span { display: block; }
 .check label { font-weight: 500; }
 .plug-tabs a { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; color: var(--al-fg-muted); font-weight: 500; text-decoration: none; }
 .plug-tabs a:hover { color: var(--al-fg); }

@@ -21,6 +21,8 @@ struct World {
     elsewhere: u64,
     /// A page the owner opened in the agent's project.
     page: u64,
+    /// A file the owner opened there.
+    file: u64,
     token: String,
     _folder: Folder,
 }
@@ -51,6 +53,9 @@ async fn world() -> World {
     let elsewhere = open(&mut owner, &b, json!(["sleep", "300"])).await;
     let page = owner.call("browser.open", json!({"project": a, "address": ""})).await;
     let page = page["result"]["page"]["id"].as_u64().unwrap_or_else(|| panic!("{page}"));
+    std::fs::write(fa.join("notes.md"), "notes").unwrap();
+    let opened = owner.call("files.open", json!({"project": a, "path": "notes.md"})).await;
+    let opened = opened["result"]["file"]["id"].as_u64().unwrap_or_else(|| panic!("{opened}"));
     let deadline = Instant::now() + WAIT;
     let token = loop {
         let t = std::fs::read_to_string(&file).unwrap_or_default();
@@ -60,7 +65,7 @@ async fn world() -> World {
         assert!(Instant::now() < deadline, "the tab's program wrote its token");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    World { d, a, mine, other, b, elsewhere, page, token, _folder: folder }
+    World { d, a, mine, other, b, elsewhere, page, file: opened, token, _folder: folder }
 }
 
 async fn agent(w: &World) -> Ws<tokio::net::UnixStream> {
@@ -127,7 +132,7 @@ async fn an_agent_reaches_only_the_pages_it_opened() {
         let answer = ag.call(method, params).await;
         assert!(refused(&answer), "{method}: {answer}");
     }
-    let folder = ag.call("browser.allowFolder", json!({"project": w.a, "folder": "/srv/x"})).await;
+    let folder = ag.call("folders.allow", json!({"project": w.a, "folder": "/srv/x"})).await;
     assert!(refused(&folder), "{folder}");
     for method in ["browser.reload", "browser.close"] {
         assert!(refused(&ag.call(method, json!({"page": w.page})).await), "{method} on the person's");
@@ -162,19 +167,39 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "browser.place" => json!({"page": w.page, "place": "tab"}),
         "browser.load" | "browser.reload" | "browser.close" => json!({"page": w.page}),
         "browser.report" => json!({"page": w.page, "loads": 1}),
-        "browser.folders" => json!({"project": a}),
-        "browser.allowFolder" | "browser.forgetFolder" => json!({"project": a, "folder": "/srv/x"}),
+        "folders.allowed" => json!({"project": a}),
+        "folders.allow" | "folders.forget" => json!({"project": a, "folder": "/srv/x"}),
+        "files.open" => json!({"project": w.b, "path": "a"}),
+        "files.read" | "files.view" | "files.openers" | "files.keep" | "files.close" => {
+            json!({"file": w.file, "generation": 1})
+        }
+        "files.openWith" => json!({"file": w.file, "generation": 1, "opener": {"kind": "card"}, "place": "tab"}),
+        "trash.answer" => json!({"ask": 1, "trash": true}),
+        "files.types" => json!({}),
+        "files.setType" => json!({"kind": ".sh"}),
+        "files.locate" | "files.download" => json!({"project": w.b, "path": "a"}),
+        "files.cancelDownload" => json!({"download": 1}),
+        "files.upload" => json!({"project": a, "folder": "", "files": []}),
+        "files.uploadFile" => json!({"upload": 1, "file": 0}),
+        "files.endUpload" => json!({"upload": 1}),
+        "files.copy" => json!({"project": a, "folder": "", "paths": ["/tmp/a"]}),
+        "files.startCopy" => json!({"upload": 1, "skip": [], "replace": []}),
+        "files.save" => json!({"file": w.file, "generation": 1, "revision": "x"}),
+        "files.place" => json!({"file": w.file, "generation": 1, "place": "tab"}),
         "project.add" => json!({"folder": "/"}),
         "folders.list" => json!({"path": "/"}),
         "project.update" => json!({"project": a, "name": "x"}),
         "project.remove" => json!({"project": a}),
         "terminal.open" => json!({"project": a, "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
+        "terminal.paths" => json!({"terminal": t, "paths": ["a"]}),
         "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
             json!({"terminal": t})
         }
         "terminal.rename" => json!({"terminal": t, "title": "x"}),
         "terminal.attach" | "terminal.viewport" => json!({"terminal": t, "cols": 80, "rows": 24}),
         "terminal.input" => json!({"terminal": t, "data": "x"}),
+        "terminal.drop" => json!({"terminal": t, "files": []}),
+        "terminal.typeDrop" => json!({"terminal": t, "upload": 1}),
         "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
         "settings.set" => json!({"key": "switchToOpened", "value": false}),
         "access.invite" => json!({"project": a, "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),

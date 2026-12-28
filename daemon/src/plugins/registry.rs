@@ -26,7 +26,10 @@ use super::secret_store::KeyFile;
 use super::settings::{GrantKind, Settings};
 use super::storage::Storage;
 use crate::access::{Identity, Rights};
+use crate::domain::files::{change_rules, load_rules};
 use crate::domain::plugins::{self as rows, Pick, PluginRow, RowState};
+use crate::files::openers::Offer;
+use crate::files::rules::{self, Rules};
 use crate::ports::{Clock, Model};
 use crate::store::Store;
 
@@ -107,6 +110,8 @@ pub struct Install {
     pub enable_in: Option<ProjectId>,
     /// Data kept from an earlier install from another source: delete it first.
     pub delete_old_data: bool,
+    /// Of a new install: its kinds of file open with it from now on. An update takes none, whatever this says.
+    pub open_types: bool,
 }
 
 /// A stage's judgment of what it would install: compared again when it is approved.
@@ -158,7 +163,18 @@ pub struct Plugins {
     roots: Vec<PathBuf>,
     /// The bundled plugins found there at start, approved or not.
     bundled: Vec<BundledPlugin>,
+    /// Those this start installed ([`Plugins::take_fresh`]).
+    fresh: Mutex<Vec<PluginId>>,
 }
+
+/// The bundled plugins that come approved with agentloft itself and are on in every project, present and new, until the
+/// person turns them off (ADR 0059). Here in the code, never in a manifest; every other bundled plugin waits to be
+/// approved.
+pub const FROM_THE_START: &[&str] = &["agentloft.editor", "agentloft.files"];
+
+/// In the store's `meta`, followed by the plugin's id: what the last update of agentloft let one of
+/// [`FROM_THE_START`] do that it could not before, as the permissions' keys.
+const WIDENED: &str = "widened:";
 
 /// A plugin shipped with agentloft, found in a bundled root: its manifest is read as a bundled one.
 #[derive(Debug, Clone)]
@@ -313,11 +329,13 @@ impl Plugins {
             dirs,
             roots,
             bundled,
+            fresh: Mutex::new(Vec::new()),
         });
         let ids: Vec<PluginId> = p.rows.lock().expect("rows").keys().cloned().collect();
         for id in ids {
             p.publish(&id);
         }
+        p.turn_on_from_the_start();
         // What a daemon that stopped mid-delete left in the trash goes, off the start's path.
         let left: Vec<PathBuf> =
             std::fs::read_dir(p.trash()).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
@@ -329,6 +347,105 @@ impl Plugins {
             });
         }
         Ok(p)
+    }
+
+    /// Installs each of [`FROM_THE_START`] that is not installed, on in every project, and takes the manifest this
+    /// daemon ships for one that is: it is approved with agentloft itself, so an update never waits for the person. Where
+    /// it is on stays as they left it. A linked folder of the same id is a developer's and is left alone.
+    fn turn_on_from_the_start(&self) {
+        let shipped = self.bundled.iter().filter(|b| FROM_THE_START.contains(&b.id.0.as_str()));
+        for b in shipped {
+            let done = match self.row(&b.id).filter(|r| r.state != RowState::Removed) {
+                None => self
+                    .bundled_install(&b.id)
+                    .and_then(|i| self.install(i))
+                    .map(|_| self.fresh.lock().expect("fresh").push(b.id.clone())),
+                Some(mut row)
+                    if matches!(row.source, PluginSource::Bundled { .. })
+                        && row.state != RowState::Revoked
+                        && row.manifest.as_ref().is_none_or(|(_, hash)| *hash != b.hash) =>
+                {
+                    let _edit = self.edits.lock().expect("edits");
+                    let was = row.manifest.replace((b.manifest.clone(), b.hash.clone()));
+                    row.version = b.manifest.version.clone();
+                    row.state = RowState::Ok;
+                    row.approved_at = Some(self.clock.now().0);
+                    let wider = was.as_ref().map(|(m, _)| super::words::widening(m, &b.manifest)).unwrap_or_default();
+                    let keys: Vec<String> = wider.into_iter().map(|p| p.key).collect();
+                    self.put_update(row, was.as_ref().map(|(m, _)| &**m)).and_then(|()| self.keep_widened(&b.id, &keys))
+                }
+                Some(_) => Ok(()),
+            };
+            if let Err(e) = done {
+                eprintln!("agentloft-daemon: bundled {}: {}; not turned on", b.id.0, e.message);
+            }
+        }
+    }
+
+    /// The plugins this start installed, once: their panels are not placed yet.
+    pub fn take_fresh(&self) -> Vec<PluginId> {
+        std::mem::take(&mut *self.fresh.lock().expect("fresh"))
+    }
+
+    fn keep_widened(&self, id: &PluginId, keys: &[String]) -> Result<(), WireError> {
+        let (at, value) = (format!("{WIDENED}{}", id.0), serde_json::to_string(keys).unwrap_or_default());
+        self.store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+                    [at, value],
+                )?;
+                Ok(())
+            })
+            .map_err(failed)
+    }
+
+    /// What its last update let a plugin that is on from the start do besides, as its permissions' keys: nobody was
+    /// asked, so its page says so. Empty for every other plugin.
+    pub fn widened(&self, row: &PluginRow) -> Vec<String> {
+        if self.on_in_new_projects(row).is_none() {
+            return Vec::new();
+        }
+        let at = format!("{WIDENED}{}", row.id.0);
+        let kept = self.store.read(|c| {
+            c.prepare("SELECT value FROM meta WHERE key = ?1")?
+                .query_map([at], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+        });
+        kept.ok().and_then(|v| serde_json::from_str(v.first()?).ok()).unwrap_or_default()
+    }
+
+    /// Whether a project added later gets this plugin; `None` for one that is not on from the start.
+    pub fn on_in_new_projects(&self, row: &PluginRow) -> Option<bool> {
+        let from_the_start =
+            FROM_THE_START.contains(&row.id.0.as_str()) && matches!(row.source, PluginSource::Bundled { .. });
+        from_the_start.then_some(!row.off_for_new)
+    }
+
+    /// A project was added: the plugins on from the start come on in it, unless turned off everywhere. Answers those.
+    pub fn project_added(&self, project: &ProjectId) -> Vec<PluginId> {
+        let mut on = Vec::new();
+        for row in self.installed() {
+            // Judged and turned on under one lock: a "Turn off everywhere" of that moment is before or after both.
+            let _edit = self.edits.lock().expect("edits");
+            let wanted = self
+                .row(&row.id)
+                .is_some_and(|now| self.on_in_new_projects(&now) == Some(true) && now.state == RowState::Ok);
+            if !wanted {
+                continue;
+            }
+            match self.enable_held(&row.id, Some(project), true) {
+                Ok(changed) if !changed.is_empty() => on.push(row.id),
+                Ok(_) => {}
+                Err(e) => eprintln!("agentloft-daemon: {} in a new project: {}", row.id.0, e.message),
+            }
+        }
+        on
+    }
+
+    /// The projects there are now.
+    pub fn projects_now(&self) -> Vec<ProjectId> {
+        self.live_projects().unwrap_or_default()
     }
 
     /// The git to fetch with, or `unavailable` when this machine has none.
@@ -419,6 +536,7 @@ impl Plugins {
             package: None,
             enable_in: None,
             delete_old_data: false,
+            open_types: true,
         })
     }
 
@@ -497,11 +615,52 @@ impl Plugins {
 
     /// Writes `row` to the store, then memory.
     fn put(&self, row: PluginRow) -> Result<(), WireError> {
-        self.store.write(|tx| rows::save(tx, &row)).map_err(failed)?;
+        self.put_and(row, |_| {})
+    }
+
+    /// [`Self::put`] with what the change means for who opens which kind of file.
+    fn put_and(&self, row: PluginRow, change: impl FnOnce(&mut Rules)) -> Result<(), WireError> {
+        self.store
+            .write(|tx| {
+                rows::save(tx, &row)?;
+                change_rules(tx, change)
+            })
+            .map_err(failed)?;
         let id = row.id.clone();
         self.rows.lock().expect("rows").insert(id.clone(), row);
         self.publish(&id);
         Ok(())
+    }
+
+    /// `row` with another manifest than `was` in force: an update of the plugin, which takes no kind of file from anybody.
+    fn put_update(&self, row: PluginRow, was: Option<&Manifest>) -> Result<(), WireError> {
+        let (id, now) = (row.id.clone(), row.manifest.clone());
+        let was = was.map(|m| m.contributes.openers.clone()).unwrap_or_default();
+        let now = now.map(|(m, _)| m.contributes.openers.clone()).unwrap_or_default();
+        self.put_and(row, |rules| rules.update(&id, &was, &now))
+    }
+
+    /// What a new install of `m` takes over, in words; none for an update.
+    pub fn takes(&self, m: &Manifest) -> Result<Vec<String>, WireError> {
+        if self.row(&m.id).is_some_and(|r| r.state != RowState::Removed) {
+            return Ok(Vec::new());
+        }
+        let rules = self.store.read(load_rules).map_err(failed)?;
+        let mut records = self.records.plugins();
+        records.sort_by(|a, b| a.id.cmp(&b.id));
+        let on_in = |p: &ProjectId| records.iter().filter(|r| r.on.contains(p)).flat_map(|r| Offer::all(r)).collect();
+        let projects: Vec<Vec<Offer>> = self.live_projects()?.iter().map(on_in).collect();
+        let all: Vec<Offer> = records.iter().flat_map(|r| Offer::all(r)).collect();
+        Ok(rules::takes(&rules, &projects, &all, &m.contributes.openers))
+    }
+
+    /// The kinds of file updates brought to an installed plugin: they open with it only where nobody else names them.
+    pub fn brought(&self, id: &PluginId, m: &Manifest) -> Vec<String> {
+        let openers = &m.contributes.openers;
+        if openers.is_empty() {
+            return Vec::new();
+        }
+        self.store.read(load_rules).map(|rules| rules.brought(id, openers)).unwrap_or_default()
     }
 
     fn installed_row(&self, id: &PluginId) -> Result<PluginRow, WireError> {
@@ -614,9 +773,16 @@ impl Plugins {
             approved_at: Some(self.clock.now().0),
             on,
             guests,
+            off_for_new: before.as_ref().is_some_and(|r| r.state != RowState::Removed && r.off_for_new),
         };
         self.pending.lock().expect("pending").remove(&id);
-        self.put(row.clone())?;
+        match before.filter(|r| r.state != RowState::Removed) {
+            Some(was) => self.put_update(row.clone(), was.manifest.as_ref().map(|(m, _)| &**m))?,
+            None => self.put_and(row.clone(), |rules| {
+                let openers = row.manifest.as_ref().map(|(m, _)| m.contributes.openers.as_slice());
+                rules.install(&id, openers.unwrap_or_default(), i.open_types);
+            })?,
+        }
         self.drop_stages(&id);
         Ok(row)
     }
@@ -643,11 +809,11 @@ impl Plugins {
             return Err(agent_clash(taken));
         }
         row.version = manifest.version.clone();
-        row.manifest = Some((manifest, h));
+        let was = row.manifest.replace((manifest, h));
         row.state = RowState::Ok;
         row.approved_at = Some(self.clock.now().0);
         self.pending.lock().expect("pending").remove(id);
-        self.put(row.clone())?;
+        self.put_update(row.clone(), was.as_ref().map(|(m, _)| &**m))?;
         self.drop_stages(id);
         Ok(row)
     }
@@ -655,6 +821,11 @@ impl Plugins {
     /// Turns a plugin on or off in a project, or in every live project (`None`). Answers the projects it changed.
     pub fn enable(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
         let _edit = self.edits.lock().expect("edits");
+        self.enable_held(id, project, on)
+    }
+
+    /// [`Plugins::enable`], under the `edits` lock its caller holds.
+    fn enable_held(&self, id: &PluginId, project: Option<&ProjectId>, on: bool) -> Result<Vec<ProjectId>, WireError> {
         let mut row = self.installed_row(id)?;
         if row.state == RowState::Revoked && on {
             return Err(refused(format!("its index revoked it: {}", row.revoked_reason.clone().unwrap_or_default())));
@@ -684,7 +855,11 @@ impl Plugins {
                 changed.push(p);
             }
         }
-        if !changed.is_empty() {
+        // Off everywhere keeps it off in projects added later, until it is on everywhere again: one project's switch says
+        // nothing of those.
+        let off_for_new = if project.is_none() { !on } else { row.off_for_new };
+        if !changed.is_empty() || off_for_new != row.off_for_new {
+            row.off_for_new = off_for_new;
             self.put(row)?;
         }
         Ok(changed)
@@ -807,11 +982,13 @@ impl Plugins {
             // The data first: when it cannot go (the secret store cannot be written), the plugin stays installed and
             // the uninstall can be tried again, and no later install of the id finds what this one left.
             self.drop_data_files(id)?;
-            self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
-            self.rows.lock().expect("rows").remove(id);
-            self.storage.forget(&id.0);
+            self.delete_row(id)?;
         } else {
-            self.store.write(|tx| rows::remove_keeping_data(tx, id)).map_err(failed)?;
+            let gone = |tx: &rusqlite::Transaction<'_>| {
+                rows::remove_keeping_data(tx, id)?;
+                change_rules(tx, |rules| rules.uninstall(id, false))
+            };
+            self.store.write(gone).map_err(failed)?;
             // Its log is kept with its data, and says how it ended (a log only: none is made for this).
             let log = self.dirs.logs.join(format!("{}.log", id.0));
             if log.exists()
@@ -843,7 +1020,16 @@ impl Plugins {
     /// data first, the row after, so a failure keeps the row and its choice.
     fn delete_data(&self, id: &PluginId) -> Result<(), WireError> {
         self.drop_data_files(id)?;
-        self.store.write(|tx| rows::delete(tx, id)).map_err(failed)?;
+        self.delete_row(id)
+    }
+
+    /// Its row goes with everything the store has of it, what the person chose to open with it included.
+    fn delete_row(&self, id: &PluginId) -> Result<(), WireError> {
+        let gone = |tx: &rusqlite::Transaction<'_>| {
+            rows::delete(tx, id)?;
+            change_rules(tx, |rules| rules.uninstall(id, true))
+        };
+        self.store.write(gone).map_err(failed)?;
         self.rows.lock().expect("rows").remove(id);
         self.storage.forget(&id.0);
         Ok(())
@@ -1141,7 +1327,7 @@ impl Registry for Plugins {
             row.manifest = Some((Arc::new(manifest), hash));
             row.state = RowState::Ok;
             self.pending.lock().expect("pending").remove(id);
-            self.put(row)?;
+            self.put_update(row, Some(&current))?;
             return Ok(Reloaded::Current);
         }
         self.pending.lock().expect("pending").insert(id.clone(), (Arc::new(manifest), hash));

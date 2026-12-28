@@ -65,12 +65,15 @@ pub(super) async fn view_get(front: &Front, req: Request) -> Response {
                 (header::CONTENT_SECURITY_POLICY, csp),
                 (header::CONTENT_LENGTH, HeaderValue::from(size)),
             ];
-            (headers, streamed(file, size, slot)).into_response()
+            (headers, streamed(file, size, slot, std::future::pending())).into_response()
         }
         Some(Got::Blob { file, size, kind }) => match HeaderValue::from_str(&kind) {
             Ok(kind) => {
                 let length = HeaderValue::from(size);
-                ([(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)], streamed(file, size, slot))
+                (
+                    [(header::CONTENT_TYPE, kind), (header::CONTENT_LENGTH, length)],
+                    streamed(file, size, slot, std::future::pending()),
+                )
                     .into_response()
             }
             Err(_) => empty(StatusCode::NOT_FOUND),
@@ -153,9 +156,15 @@ impl Reads {
 }
 
 /// A file's bytes as a body, read a chunk at a time as it is sent (V1, S15): a page file or a blob is never held
-/// whole. `slot` is held until the body ends or is dropped, or until the read's deadline (P1): a client too slow to
-/// take it gives the slot back then, even while it reads nothing, and the body ends there.
-fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
+/// whole, and what was added to the file since is not sent. `slot` is held until the body ends or is dropped, or until
+/// the read's deadline (P1): a client too slow to take it gives the slot back then, even while it reads nothing, and
+/// the body ends there. The slot goes back as early once `gone` is over: who asked is no longer there.
+pub(super) fn streamed(
+    file: std::fs::File,
+    size: u64,
+    slot: ReadSlot,
+    gone: impl Future<Output = ()> + Send + 'static,
+) -> Body {
     let deadline = tokio::time::Instant::now() + read_deadline(size);
     let held = std::sync::Arc::new(std::sync::Mutex::new(Some(slot)));
     let (done, ended) = tokio::sync::oneshot::channel::<()>();
@@ -164,10 +173,12 @@ fn streamed(file: std::fs::File, size: u64, slot: ReadSlot) -> Body {
         tokio::select! {
             () = tokio::time::sleep_until(deadline) => {}
             _ = ended => {}
+            () = gone => {}
         }
         timer.lock().expect("read slot").take();
     });
-    let state = Some((tokio::fs::File::from_std(file), held, done));
+    let file = tokio::io::AsyncReadExt::take(tokio::fs::File::from_std(file), size);
+    let state = Some((file, held, done));
     let chunks = futures_util::stream::unfold(state, move |state| async move {
         let (mut f, held, done) = state?;
         if tokio::time::Instant::now() >= deadline {
@@ -492,7 +503,7 @@ mod tests {
         let Err(busy) = reads.take("another", false) else { panic!("over the cap") };
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
         drop(held);
-        let body = streamed(std::fs::File::open(&path).unwrap(), bytes.len() as u64, slot);
+        let body = streamed(std::fs::File::open(&path).unwrap(), bytes.len() as u64, slot, std::future::pending());
         assert_eq!(reads.free(), READS_AT_ONCE - 1, "held while the body is unread");
         let read = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         assert_eq!(read.as_ref(), bytes.as_slice(), "the whole file, chunk by chunk");
@@ -543,7 +554,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("page.js");
         std::fs::write(&path, vec![b'x'; 300_000]).unwrap();
-        let body = streamed(std::fs::File::open(&path).unwrap(), 300_000, reads.take("slow", false).ok().unwrap());
+        let body = {
+            let slot = reads.take("slow", false).ok().unwrap();
+            streamed(std::fs::File::open(&path).unwrap(), 300_000, slot, std::future::pending())
+        };
         tokio::time::sleep(read_deadline(300_000) - std::time::Duration::from_secs(1)).await;
         assert_eq!(reads.free(), READS_AT_ONCE - 1, "held before its deadline");
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;

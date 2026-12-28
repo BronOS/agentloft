@@ -10,6 +10,10 @@ import { connect, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Daemon } from '../fixture.ts'
+import { recordViolations, schemeFor } from '../pages.ts'
+import { aloft, expect } from './helpers.ts'
 
 /** No resolver has it, and no browser takes it for this machine. */
 export const NAME = 'agentloft.test'
@@ -109,4 +113,27 @@ export async function httpsProxy(to: number): Promise<Proxy> {
     up.on('error', () => from.destroy())
   })
   return listening(server as unknown as Server, sockets)
+}
+
+/** Sets the public URL as the person does, in a terminal here; then a browser elsewhere, set to the forward proxy, opens a
+ * link that starts with it. Whoever calls this closes the context. */
+export async function signInElsewhere(daemon: Daemon, browser: Browser, forward: Proxy, url: string): Promise<{ context: BrowserContext; page: Page; blocked: string[] }> {
+  const set = await aloft(daemon, ['remote', 'set', '--public-url', url, '--yes'])
+  expect(set.code, set.err).toBe(0)
+  const { link } = await (await daemon.trusted()).call('access.pairLink', { client: true })
+  expect(link.startsWith(`${url}/open#`), 'links start with the public URL').toBe(true)
+  const context = await browser.newContext({ proxy: { server: `http://127.0.0.1:${forward.port}` }, ignoreHTTPSErrors: true })
+  try {
+    await schemeFor(context, daemon)
+    const page = await context.newPage()
+    const blocked = await recordViolations(page)
+    await page.goto(link)
+    await expect(page.getByRole('banner')).toBeVisible()
+    expect(page.url().startsWith(`${url}/`)).toBe(true)
+    expect(page.url()).not.toContain('#')
+    return { context, page, blocked }
+  } catch (e) {
+    await context.close()
+    throw e
+  }
 }

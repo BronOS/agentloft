@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Act } from './channel.ts'
+import { MAX_FILES, type Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { LOAD_MS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, MAX_READS, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
+import { ACTIVE_MS } from './gesture.ts'
+import type { FileAnswer, PageFile, PageSide } from './pageFile.ts'
 
 afterEach(cleanup)
 
@@ -69,6 +71,9 @@ async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
 }
 
 // happy-dom loads no frame pages and prints a DOMException for each; nothing here needs a page.
+
+const cover = () => document.querySelector('.dropcover.on')
+const settled = () => act(() => new Promise((r) => setTimeout(r, 50)))
 
 describe('a view frame', () => {
   it('a_view_frame_has_exactly_allow_scripts', async () => {
@@ -291,6 +296,148 @@ describe('a view frame', () => {
     v.unmount()
   })
 
+  it('an upload is the window’s to do: the page hears how far it is and where the files are, and can end its own', async () => {
+    const asked: { folder: string; gesture: boolean; signal: AbortSignal }[] = []
+    let finish: (how: { paths: (string | null)[] }) => void = vi.fn()
+    const onUpload: ViewFrameProps['onUpload'] = (ask, gesture, signal, heard) => {
+      asked.push({ folder: ask.folder, gesture, signal })
+      heard(1, 2)
+      return new Promise((r) => (finish = r))
+    }
+    const v = await mount({ onUpload }, attached())
+    const port = await handshake(v.iframe()!)
+    const say = (m: object) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      port.postMessage(m)
+    }
+    // The test's port cannot carry a File; e2e has real ones.
+    const files: never[] = []
+    const way = nextOn(port, 'progress')
+    say({ t: 'upload', id: 5, folder: 'docs', files })
+    expect(await act(async () => way)).toEqual({ t: 'progress', id: 5, sent: 1, total: 2 })
+    const done = nextOn(port, 'done')
+    finish({ paths: ['docs/a.md'] })
+    expect(await act(async () => done)).toEqual({ t: 'done', id: 5, paths: ['docs/a.md'] })
+    say({ t: 'upload', id: 6, folder: '', files })
+    await act(async () => void (await vi.waitFor(() => expect(asked).toHaveLength(2))))
+    say({ t: 'cancel', id: 6 })
+    await act(async () => void (await vi.waitFor(() => expect(asked[1]!.signal.aborted).toBe(true))))
+    port.close()
+    v.unmount()
+    for (const [props, code] of [[{}, 'unavailable'], [{ guest: true, onUpload }, 'refused']] as const) {
+      const w = await mount(props, attached())
+      const p = await handshake(w.iframe()!)
+      const no = nextOn(p, 'done')
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage({ t: 'upload', id: 7, folder: '', files })
+      expect(await act(async () => no)).toMatchObject({ t: 'done', id: 7, error: { code } })
+      p.close()
+      w.unmount()
+    }
+    expect(asked).toHaveLength(2)
+  })
+
+  it('files held over the page are the window’s: it asks the page only which folder, and takes the drop itself', { timeout: 10_000 }, async () => {
+    const onDrop = vi.fn<NonNullable<ViewFrameProps['onDrop']>>(async () => ['docs/a.md', null])
+    const said: string[] = []
+    const v = await mount({ onDrop, onNoUpload: (why) => void said.push(why) }, attached())
+    const port = await handshake(v.iframe()!)
+    port.start()
+    const heard: { t: string; n?: number }[] = []
+    let folder: string | null = 'docs'
+    let busy = false
+    const say = (m: object) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      port.postMessage(m)
+    }
+    port.addEventListener('message', (e: MessageEvent) => {
+      heard.push(e.data)
+      if (e.data.t === 'drag' && e.data.n !== undefined && !busy) say({ t: 'place', n: e.data.n, folder })
+    })
+    const covered = async () => {
+      say({ t: 'drag' })
+      await settled()
+      expect(cover()).not.toBeNull()
+    }
+    const file = new File(['x'], 'a.md')
+    const dataTransfer = { types: ['Files'], dropEffect: '', items: [{ kind: 'string' }, { kind: 'file', getAsFile: () => file, webkitGetAsEntry: () => null }] }
+    const fire = async (type: 'dragOver' | 'drop' | 'dragLeave') => act(async () => void fireEvent[type](cover()!, { dataTransfer }))
+
+    await covered()
+    await fire('dragOver')
+    await fire('drop')
+    expect(cover(), 'the page is free again at once').toBeNull()
+    await settled()
+    expect(heard.at(-1)).toEqual({ t: 'dropped', paths: ['docs/a.md'], folder: 'docs' })
+    expect(onDrop.mock.calls.map(([to, tops]) => [to, tops])).toEqual([['docs', [{ file, entry: null }]]])
+    expect(heard.filter((m) => m.t === 'drag').at(-1), 'and hears that they are gone').toEqual({ t: 'drag' })
+
+    // Where the page takes nothing, nothing goes anywhere.
+    folder = null
+    await covered()
+    await fire('drop')
+    await covered()
+    await fire('dragLeave')
+    expect(cover()).toBeNull()
+    await covered()
+    await act(async () => void fireEvent.keyDown(document.body, { key: 'Escape' }))
+    expect(cover()).toBeNull()
+    expect(onDrop).toHaveBeenCalledTimes(1)
+
+    // A page that is busy at that moment has not said no: the person hears that nothing went.
+    expect(said).toEqual([])
+    busy = true
+    await covered()
+    await fire('drop')
+    await act(() => vi.waitFor(() => expect(said).toHaveLength(1), { timeout: 5000 }))
+    expect(said[0]).toMatch(/did not say in time where the files go, so nothing was taken\. Drop them again\.$/)
+    expect(onDrop).toHaveBeenCalledTimes(1)
+    port.close()
+    v.unmount()
+
+    // A guest's window, and one that says nothing of drops, has no cover.
+    for (const props of [{ guest: true, onDrop }, {}]) {
+      const w = await mount(props, attached())
+      const p = await handshake(w.iframe()!)
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      p.postMessage({ t: 'drag' })
+      await act(() => new Promise((r) => setTimeout(r, 50)))
+      expect(cover()).toBeNull()
+      p.close()
+      w.unmount()
+    }
+  })
+
+  it('files the person chose that no upload takes are told to them, not only to the page', async () => {
+    const said: string[] = []
+    const person = { isActive: false, hasBeenActive: true }
+    const nav = { userActivation: person } as unknown as Pick<Navigator, 'userActivation'>
+    const onUpload = vi.fn(() => new Promise<never>(() => {}))
+    const v = await mount({ onUpload, onNoUpload: (why) => void said.push(why), activation: nav }, attached())
+    const port = await handshake(v.iframe()!)
+    v.iframe()!.focus()
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    const post = (id: number, files: null[] = []) => port.postMessage({ t: 'upload', id, folder: '', files })
+    const ask = async (id: number, files?: null[]) => {
+      const done = nextOn(port, 'done')
+      post(id, files)
+      return act(async () => done)
+    }
+    const many = Array.from({ length: MAX_FILES + 1 }, () => null)
+    expect(await ask(1, many)).toMatchObject({ id: 1, error: { code: 'limited', reason: 'tooBig' } })
+    expect(said, 'a page by itself does not fill the window with words').toEqual([])
+    person.isActive = true
+    await ask(2, many)
+    expect(said).toEqual(['Up to 2,000 files go up at once, and there are more than 20,000. Upload a smaller folder, or pack it into an archive first.'])
+    person.isActive = false
+    for (let id = 3; id < 3 + MAX_UPLOADS; id++) post(id)
+    await act(async () => void (await vi.waitFor(() => expect(onUpload).toHaveBeenCalledTimes(MAX_UPLOADS))))
+    person.isActive = true
+    expect(await ask(20)).toMatchObject({ id: 20, error: { code: 'limited', reason: 'busy' } })
+    expect(said.slice(1)).toEqual(['Nothing was uploaded: 4 uploads are under way already. Try again when one is done.'])
+    port.close()
+  })
+
   it('an ask to send a text past what the daemon takes is answered limited at once: no popover, no wait', async () => {
     const asked: unknown[] = []
     const v = await mount({ onSendToAgent: async (ask) => (asked.push(ask), null) }, attached())
@@ -365,6 +512,221 @@ describe('a view frame', () => {
     expect(first).toMatchObject({ t: 'init', host: 'tab', width: 800, height: 600, backend: 'up', blob: '/v/tK/blob', theme: THEME })
     expect(first).not.toHaveProperty('kind')
     expect((first.keys as { declared: unknown[] }).declared).toHaveLength(1)
+    port.close()
+  })
+
+  it('a_file_s_page_gets_its_name_line_and_bytes_and_never_where_it_is', async () => {
+    const asked: string[] = []
+    const drawn = vi.fn()
+    const file: PageFile = {
+      generation: 2,
+      name: 'retry.ts',
+      line: 12,
+      readOnly: true,
+      read: async (form) => (asked.push(form), form === 'text' ? { text: 'hi' } : { bytes: new Uint8Array([1, 255]).buffer, revision: 'r1' }),
+      drawn,
+    }
+    const v = await mount({ file })
+    expect(drawn).not.toHaveBeenCalled()
+    const port = await handshake(v.iframe()!)
+    expect((await nextOn(port, 'init')).file).toEqual({ name: 'retry.ts', line: 12, readOnly: true })
+    expect(drawn).toHaveBeenCalledOnce()
+    const text = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 1, form: 'text' })
+    expect(await text).toEqual({ t: 'read', id: 1, text: 'hi' })
+    const bytes = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 2, form: 'bytes' })
+    expect(new Uint8Array((await bytes).bytes as ArrayBuffer)).toEqual(new Uint8Array([1, 255]))
+    expect(asked).toEqual(['text', 'bytes'])
+    // The same file at another line: the page stays and is told, once.
+    const line = nextOn(port, 'file')
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, line: 40 }} />)
+    expect(await line).toEqual({ t: 'file', line: 40 })
+    port.close()
+  })
+
+  it('a_page_s_reads_are_bounded_and_end_with_it', async () => {
+    const reads: { signal: AbortSignal; answer: (a: FileAnswer) => void }[] = []
+    const file: PageFile = { generation: 1, name: 'a.bin', readOnly: false, read: (_f, signal) => new Promise((answer) => reads.push({ signal, answer })), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const over = nextOn(port, 'read')
+    for (let id = 1; id <= MAX_READS + 1; id++) port.postMessage({ t: 'read', id, form: 'bytes' })
+    expect(await over).toMatchObject({ id: MAX_READS + 1, error: { code: 'limited' } })
+    expect(reads).toHaveLength(MAX_READS)
+    // One the page gave up on is not answered any more, and makes room only once it has ended.
+    port.postMessage({ t: 'cancel', id: 1 })
+    await vi.waitFor(() => expect(reads[0]!.signal.aborted).toBe(true))
+    const still = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 10, form: 'bytes' })
+    expect(await still).toMatchObject({ id: 10, error: { code: 'limited' } })
+    expect(reads).toHaveLength(MAX_READS)
+    const next = nextOn(port, 'read')
+    reads[0]!.answer({ text: 'late' })
+    reads[1]!.answer({ text: 'two' })
+    expect(await next).toEqual({ t: 'read', id: 2, text: 'two' })
+    port.postMessage({ t: 'read', id: 11, form: 'bytes' })
+    await vi.waitFor(() => expect(reads).toHaveLength(MAX_READS + 1))
+    v.unmount()
+    expect(reads.slice(2).every((r) => r.signal.aborted)).toBe(true)
+    port.close()
+  })
+
+  it('what_a_page_typed_goes_to_the_file_it_was_opened_for_and_no_other', async () => {
+    const heard: string[] = []
+    const opened = (name: string): PageFile => ({
+      generation: 1,
+      name,
+      readOnly: false,
+      read: async () => ({ text: 'hi', at: 7 }),
+      open: () => ({ edited: (text, at) => void heard.push(`${name} ${text} ${at}`), save: (asked, sure) => void heard.push(`${name} save ${asked}${sure ? ' surely' : ''}`), end: () => void heard.push(`${name} end`) }),
+      drawn: () => {},
+    })
+    const person = { isActive: false, hasBeenActive: true }
+    const v = await mount({ file: opened('a.md'), activation: { userActivation: person } as unknown as Pick<Navigator, 'userActivation'> })
+    const port = await handshake(v.iframe()!)
+    // The page says the person asked, and they did nothing: it saves, and accepts no draft for them.
+    port.postMessage({ t: 'save', asked: true })
+    await vi.waitFor(() => expect(heard).toEqual(['a.md save false']))
+    heard.length = 0
+    person.isActive = true
+    v.iframe()!.focus()
+    port.postMessage({ t: 'edited', text: 'mine', at: 7 })
+    port.postMessage({ t: 'save', asked: true })
+    // Not a text, no number, no word on who asked: nothing of it counts.
+    for (const m of [{ t: 'edited', text: 5, at: 7 }, { t: 'edited', text: 'x' }, { t: 'edited', text: 'x', at: -1 }, { t: 'save' }]) port.postMessage(m)
+    await vi.waitFor(() => expect(heard).toEqual(['a.md mine 7', 'a.md save true']))
+    v.rerender(<ViewFrame {...v.props} file={opened('b.md')} />)
+    port.postMessage({ t: 'edited', text: 'mine 2', at: 7 })
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('a.md mine 2 7'))
+    // Sent as the page goes: it still comes, and nothing else of it does.
+    v.unmount()
+    expect(heard.at(-1)).toBe('a.md end')
+    port.postMessage({ t: 'dirty', dirty: true })
+    port.postMessage({ t: 'edited', text: 'last', at: 7 })
+    await vi.waitFor(() => expect(heard.at(-1)).toBe('a.md last 7'))
+    expect(v.calls).not.toContain('dirty')
+    port.close()
+  })
+
+  it('the act that opened a file is none in its page: a draft is accepted only by one made after the page had the keys', async () => {
+    const heard: string[] = []
+    const file: PageFile = {
+      generation: 1,
+      name: 'a.md',
+      readOnly: false,
+      read: async () => ({ text: 'hi', at: 1 }),
+      open: () => ({ edited: () => {}, save: (asked, sure) => void heard.push(`${asked} ${sure}`), end: () => {} }),
+      drawn: () => {},
+    }
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    try {
+      // The Enter that opened the file still activates the window, and gave the page the keys.
+      const v = await mount({ file, activation: { userActivation: { isActive: true, hasBeenActive: true } } as unknown as Pick<Navigator, 'userActivation'> })
+      const port = await handshake(v.iframe()!)
+      const asks = async (says: string) => {
+        port.postMessage({ t: 'save', asked: true })
+        await vi.waitFor(() => expect(heard.splice(0)).toEqual([says]))
+      }
+      v.iframe()!.focus()
+      await asks('true false')
+      now += ACTIVE_MS
+      await asks('true false')
+      now += 1
+      await asks('true true')
+      // The keys went elsewhere, and came back by a click there.
+      elsewhere.focus()
+      v.iframe()!.focus()
+      await asks('true false')
+      now += ACTIVE_MS + 1
+      await asks('true true')
+      port.close()
+    } finally {
+      clock.mockRestore()
+      elsewhere.remove()
+    }
+  })
+
+  it('a page that read its file’s bytes is told when the disk has others, once for each', async () => {
+    let revision = 'r1'
+    const file: PageFile = { generation: 1, name: 'a.png', readOnly: true, revision, read: async () => ({ bytes: new ArrayBuffer(1), revision }), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const told: string[] = []
+    port.addEventListener('message', (e: MessageEvent) => void (['bytes', 'read', 'done'].includes(e.data.t) && told.push(e.data.t)))
+    port.start()
+    const disk = async (r: string) => {
+      v.rerender(<ViewFrame {...v.props} file={{ ...file, revision: r }} />)
+      await act(async () => void (await new Promise((done) => setTimeout(done, 10))))
+      return told.splice(0)
+    }
+    expect(await disk('r2')).toEqual([])
+    revision = 'r3'
+    port.postMessage({ t: 'read', id: 1, form: 'bytes' })
+    await vi.waitFor(() => expect(told.splice(0)).toEqual(['read']))
+    // The window hears of the version the page has already.
+    expect(await disk('r3')).toEqual([])
+    expect(await disk('r4')).toEqual(['bytes'])
+    expect(await disk('r4')).toEqual([])
+    expect(await disk('r5')).toEqual(['bytes'])
+    port.close()
+  })
+
+  it('a_page_is_opened_anew_when_its_file_can_be_changed_now', async () => {
+    const file: PageFile = { generation: 1, name: 'a.md', readOnly: true, read: async () => ({ text: 'hi' }), drawn: () => {} }
+    const v = await mount({ file })
+    const first = v.iframe()!
+    ;(await handshake(first)).close()
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, revision: 'r2' }} />)
+    await act(async () => {})
+    expect(v.iframe()).toBe(first)
+    v.rerender(<ViewFrame {...v.props} file={{ ...file, readOnly: false }} />)
+    await act(async () => {})
+    expect(v.calls).toContain('detach')
+    expect(v.iframe()).not.toBe(first)
+    const port = await handshake(v.iframe()!)
+    expect(await nextOn(port, 'init')).toMatchObject({ file: { name: 'a.md', readOnly: false } })
+    port.close()
+  })
+
+  it('a_page_is_asked_for_what_is_typed_in_it_and_never_waited_for_once_it_is_gone', async () => {
+    let side: PageSide | null = null
+    const file: PageFile = { generation: 1, name: 'a.md', readOnly: false, read: async () => ({ text: 'hi', at: 1 }), open: (p) => ((side = p), { edited: () => {}, save: () => {}, end: () => {} }), drawn: () => {} }
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const change = nextOn(port, 'change')
+    side!.change('new', 2)
+    expect(await change).toEqual({ t: 'change', text: 'new', at: 2 })
+    const flush = nextOn(port, 'flush')
+    const done = side!.flush()
+    port.postMessage({ t: 'flushed', id: (await flush).id })
+    await done
+    // Its pane closes: nothing more is typed in it, and the window has the keys.
+    const el = v.iframe()!
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    act(() => side!.hold(true))
+    expect(el.inert).toBe(true)
+    expect(document.activeElement).not.toBe(el)
+    act(() => side!.hold(false))
+    expect(el.inert).toBe(false)
+    const last = side!.flush()
+    v.unmount()
+    await last
+    await side!.flush()
+    port.close()
+  })
+
+  it('a view that is no file’s has none to read', async () => {
+    const v = await mount()
+    const port = await handshake(v.iframe()!)
+    expect(await nextOn(port, 'init')).not.toHaveProperty('file')
+    const answer = nextOn(port, 'read')
+    port.postMessage({ t: 'read', id: 1, form: 'text' })
+    expect(await answer).toMatchObject({ error: { code: 'unavailable' } })
     port.close()
   })
 

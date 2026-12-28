@@ -19,6 +19,15 @@ test('only the top frame of a project window at the daemon origin is answered', 
   assert.ok(!allowed(null, 'project', ORIGIN))
 })
 
+test('a file is named by its project and path, with whether a click is behind it', () => {
+  for (const verb of ['openInSystem', 'reveal']) {
+    for (const path of ['a.pdf', '-rf', `it's "a" file.pdf`, '/p/a.pdf']) assert.deepEqual(argsOf(verb, ['p1', path, true]), ['p1', path, true])
+    for (const bad of [[], ['p1'], ['p1', 'a.pdf'], ['p1', 'a.pdf', 1], ['../x', 'a.pdf', true], ['p1', '', true], ['p1', 'a\0b', true], ['p1', 'a'.repeat(4097), true], ['p1', ['a'], true], ['p1', 'a', true, 'x']]) {
+      assert.equal(argsOf(verb, bad), null, JSON.stringify(bad).slice(0, 60))
+    }
+  }
+})
+
 test('the first-run page is answered only at its scheme, in its own window', () => {
   const fr: Sender = { top: true, url: 'agentloft-app://first-run/index.html', kind: 'firstRun' }
   assert.ok(allowed(fr, 'firstRun', ORIGIN))
@@ -65,13 +74,18 @@ test('arguments must have the exact shape', () => {
   ] as const) {
     assert.equal(approveOf(bad), null, why)
   }
+  // A folder outside a project, for showing or also for changing: which of the two is always said.
+  const folder = { kind: 'folder', project: 'p1', folder: '/srv/notes', change: false }
+  for (const ok of [folder, { ...folder, change: true }]) assert.deepEqual(approveOf(ok), ok)
+  const { change: _, ...unsaid } = folder
+  for (const bad of [unsaid, { ...folder, change: 1 }, { ...folder, folder: 'srv' }, { ...folder, also: 1 }, { ...folder, kind: 'browserFolder' }]) assert.equal(approveOf(bad), null, JSON.stringify(bad))
   // A plugin's approvals: exactly their shape, ids as the daemon mints them.
   const install = { kind: 'install', stage: 'st_1', manifestHash: 'f'.repeat(64) }
   const grant = { kind: 'settingsGrant', plugin: 'dev.example.reviewer', key: 'lsp', value: '/usr/bin/gopls' }
   const vis = { kind: 'visibility', plugin: 'dev.example.reviewer', project: 'p1' }
   const argv = { ...grant, key: 'args', value: ['--stdio', '--log=info'] }
   // An install names what the page chose too: old data kept or deleted, the project it turns on in.
-  const chosen = [{ ...install, oldData: 'keep' }, { ...install, oldData: 'delete', enableIn: 'p1' }, { ...install, enableIn: 'p1' }]
+  const chosen = [{ ...install, oldData: 'keep' }, { ...install, oldData: 'delete', enableIn: 'p1' }, { ...install, enableIn: 'p1' }, { ...install, enableIn: 'p1', openTypes: false }]
   for (const ok of [install, ...chosen, grant, { ...grant, project: 'p1' }, vis, argv]) assert.deepEqual(approveOf(ok), ok, JSON.stringify(ok))
   for (const [why, bad] of [
     ['a short hash', { ...install, manifestHash: 'f'.repeat(63) }],
@@ -79,6 +93,7 @@ test('arguments must have the exact shape', () => {
     ['a stage with a slash', { ...install, stage: '../s' }],
     ['install with a plugin', { ...install, plugin: 'dev.example.reviewer' }],
     ['old data neither kept nor deleted', { ...install, oldData: 'maybe' }],
+    ['a yes to the files it opens, which goes without saying', { ...install, openTypes: true }],
     ['a bad project to turn on in', { ...install, enableIn: 'p 1' }],
     ['a plugin id without a dot', { ...vis, plugin: 'reviewer' }],
     ['an upper-case plugin id', { ...vis, plugin: 'Dev.Example' }],
@@ -149,7 +164,7 @@ test('the folder picker says what the folder is for, in the system dialog’s ow
 test('a window on another computer gets the smaller bridge, at its own origin only', () => {
   const far = (over: Partial<Sender> = {}): Sender => ({ top: true, url: 'https://example.com/p/p1', kind: 'project', remote: 'https://example.com', ...over })
   for (const v of VERBS) assert.equal(allowed(far(), 'project', ORIGIN, v), REMOTE_VERBS.includes(v), v)
-  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
+  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder', 'openInSystem', 'reveal'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
   assert.ok(!allowed(far(), 'project', ORIGIN), 'no verb named')
   for (const url of ['https://example.com:8443/', 'http://example.com/', 'https://u:p@example.com/', `${ORIGIN}/p/p1`]) assert.ok(!allowed(far({ url }), 'project', ORIGIN, 'windows'), url)
   assert.ok(!allowed(far({ top: false }), 'project', ORIGIN, 'windows'), 'an iframe')
@@ -178,6 +193,9 @@ test('network settings to approve are taken whole: what they replace and what th
 test('quit and the client’s settings carry whether a click is behind them', () => {
   assert.deepEqual(argsOf('quit', [false]), [false])
   assert.equal(argsOf('quit', []), null)
+  assert.deepEqual(argsOf('textSaved', [true]), [true])
+  assert.equal(argsOf('textSaved', []), null)
+  assert.equal(argsOf('textSaved', ['yes']), null)
   assert.deepEqual(argsOf('setClientSettings', [{ theme: 'x' }, true]), [{ theme: 'x' }, true])
   assert.equal(argsOf('setClientSettings', [{ theme: 'x' }]), null)
 })

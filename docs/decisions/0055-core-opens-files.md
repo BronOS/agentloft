@@ -29,3 +29,6 @@ the Files plugin, so only a click in its tree followed them.
 
 ## Consequences
 The layout, its guests' projection and its repair learn a new kind of pane. A guest sees that a file is open, no name.
+
+Amended 2026-12-27 (the owner's decision): a file opened in a terminal program is never shown to guests, whatever their
+scope; its terminal is left out for them as a panel's is.

@@ -270,69 +270,6 @@ impl Method for BrowserList {
     }
 }
 
-// ---- folders outside the project ---------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct BrowserAllowFolderParams {
-    pub project: ProjectId,
-    /// The folder `browser.load` asked about.
-    pub folder: String,
-    /// From `access.approve`: what a desktop window sends after the system's dialog.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub approval: Option<String>,
-}
-
-pub struct BrowserAllowFolder;
-
-impl Method for BrowserAllowFolder {
-    const NAME: &'static str = "browser.allowFolder";
-    const DOC: &'static str = "The person lets a project's pages show files from a folder outside it.";
-    const CAPABILITY: Capability = Capability::BrowserFolders;
-    type Params = BrowserAllowFolderParams;
-    type Result = Empty;
-    fn target(params: &BrowserAllowFolderParams) -> Target {
-        Target::Project(params.project.clone())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct BrowserForgetFolderParams {
-    pub project: ProjectId,
-    pub folder: String,
-}
-
-pub struct BrowserForgetFolder;
-
-impl Method for BrowserForgetFolder {
-    const NAME: &'static str = "browser.forgetFolder";
-    const DOC: &'static str = "Take back a folder a project's pages may show.";
-    const CAPABILITY: Capability = Capability::BrowserFolders;
-    type Params = BrowserForgetFolderParams;
-    type Result = Empty;
-    fn target(params: &BrowserForgetFolderParams) -> Target {
-        Target::Project(params.project.clone())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct BrowserFoldersResult {
-    pub folders: Vec<String>,
-}
-
-pub struct BrowserFolders;
-
-impl Method for BrowserFolders {
-    const NAME: &'static str = "browser.folders";
-    const DOC: &'static str = "The folders outside a project its pages may show.";
-    const CAPABILITY: Capability = Capability::BrowserFolders;
-    type Params = BrowserProjectParams;
-    type Result = BrowserFoldersResult;
-    fn target(params: &BrowserProjectParams) -> Target {
-        Target::Project(params.project.clone())
-    }
-}
-
 // ---- events ------------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

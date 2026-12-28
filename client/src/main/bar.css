@@ -53,6 +53,9 @@
 .tab:hover, .tab[aria-selected='true'] { background: none; color: var(--al-fg); }
 .tab[aria-selected='true'] { font-weight: 500; }
 .tab .lbl { overflow: hidden; text-overflow: ellipsis; }
+/* The preview of a file: the next one takes its place. */
+.tab.preview .lbl { font-style: italic; }
+.tab > .al-badge { flex: none; }
 .tab > svg.al-i { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
 /* An agent another agent opened: a small link after its marks, wherever a tab is listed (TabMarks.tsx). */
 .opened { flex: none; display: inline-flex; align-items: center; color: var(--al-fg-subtle); }

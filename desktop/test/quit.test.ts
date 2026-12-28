@@ -6,7 +6,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 const tab = (title: string, running: boolean): TabInfo =>
   ({ terminal: 1, project: 'p1', title, state: running ? { kind: 'running' } : { kind: 'stopped' } }) as TabInfo
 
-function deps(setting: 'keep' | 'stop', answer: boolean) {
+function deps(setting: 'keep' | 'stop', answer: boolean, saved = true) {
   const did: string[] = []
   return {
     did,
@@ -14,6 +14,7 @@ function deps(setting: 'keep' | 'stop', answer: boolean) {
       setting: () => setting,
       lines: () => ['api: claude'],
       ask: async () => (did.push('ask'), answer),
+      save: async () => (did.push('save'), saved),
       stop: async () => void did.push('stop'),
       exit: () => void did.push('exit'),
     },
@@ -25,19 +26,28 @@ test('within: a call that never answers ends at the deadline; a failure counts a
   await within(Promise.reject(new Error('gone')), 1000)
 })
 
-test('keep: quit exits and stops nothing', async () => {
+test('keep: quit saves what is typed, exits and stops nothing', async () => {
   const { did, d } = deps('keep', true)
   assert.equal(await quit(d), true)
-  assert.deepEqual(did, ['exit'])
+  assert.deepEqual(did, ['save', 'exit'])
 })
 
-test('stop: the dialog first; only yes stops, then exits', async () => {
+test('stop: the dialog first; only yes saves while the daemon is there, stops it, then exits', async () => {
   const yes = deps('stop', true)
   assert.equal(await quit(yes.d), true)
-  assert.deepEqual(yes.did, ['ask', 'stop', 'exit'])
+  assert.deepEqual(yes.did, ['ask', 'save', 'stop', 'exit'])
   const no = deps('stop', false)
   assert.equal(await quit(no.d), false)
   assert.deepEqual(no.did, ['ask'], 'Cancel: nothing stops, the app stays')
+})
+
+test('a text that would be lost, and the person goes back to it: nothing stops, and the app stays', async () => {
+  const keep = deps('keep', true, false)
+  assert.equal(await quit(keep.d), false)
+  assert.deepEqual(keep.did, ['save'])
+  const stop = deps('stop', true, false)
+  assert.equal(await quit(stop.d), false)
+  assert.deepEqual(stop.did, ['ask', 'save'])
 })
 
 test('the list is safe for a system dialog: a title or a name cannot forge lines', () => {

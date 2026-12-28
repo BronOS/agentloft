@@ -52,6 +52,13 @@ export class ClosedBeforeWelcome extends ProtocolError {
   }
 }
 
+/** A call that got no answer because there is no connection: it closed, or there is none yet. */
+export class ConnectionClosed extends ProtocolError {
+  constructor(message = 'connection closed') {
+    super('failed', message)
+  }
+}
+
 /** How a connection ended: the WebSocket close code and reason (1008 `outbox full` when this client fell too far
  * behind on responses; `BAD_FRAME` when this client closed it on a binary frame it could not decode). */
 export type Closed = { code: number; reason: string }
@@ -81,6 +88,8 @@ export const SNAPSHOT_TOPICS: ReadonlySet<string> = new Set([
   'browser.closed',
   'room.changed',
   'room.deleted',
+  'files.pane',
+  'files.closed',
 ])
 
 export class Client {
@@ -120,7 +129,7 @@ export class Client {
     this.closed = new Promise((resolve) => {
       ws.addEventListener('close', (event) => {
         this.#gone = true
-        this.#failAll(new ProtocolError('failed', 'connection closed'))
+        this.#failAll(new ConnectionClosed())
         resolve({ code: event.code, reason: event.reason })
       })
     })
@@ -170,7 +179,7 @@ export class Client {
 
   /** Calls a method. Every request is answered (foundations §6); a refusal rejects with code `refused`. */
   call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
-    if (this.#gone) return Promise.reject(new ProtocolError('failed', 'connection closed'))
+    if (this.#gone) return Promise.reject(new ConnectionClosed())
     const id = this.#nextId++
     const request: ClientMessage = { type: 'request', id, method, params }
     return new Promise((resolve, reject) => {

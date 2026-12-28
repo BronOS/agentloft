@@ -78,6 +78,8 @@ pub struct Call {
     pub outbox: Outbox,
     /// The pending call this request acts for (its `for`), when it named one.
     pub cause: Option<CallFrom>,
+    /// Which one that is.
+    pub cause_call: Option<CallId>,
     pub deadline: Instant,
     after: Arc<Mutex<Afters>>,
     by_ticket: bool,
@@ -110,6 +112,8 @@ pub struct Caller {
     after: Mutex<Afters>,
     /// The cause of the request being handled (its `for`), set for the handler's run only.
     cause: Mutex<Option<CallFrom>>,
+    /// Which call that is.
+    cause_call: Mutex<Option<CallId>>,
     /// This connection's deferred calls still waiting, by request id: `cancel` ends one.
     waiting: Mutex<HashMap<u32, AbortHandle>>,
 }
@@ -123,12 +127,14 @@ impl Caller {
             ticket: false,
             after: Mutex::new(Vec::new()),
             cause: Mutex::new(None),
+            cause_call: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
         }
     }
 
     /// The same caller, marked as signed in by a window ticket.
     pub fn by_ticket(self) -> Caller {
+        self.outbox.signed_in_by_ticket();
         Caller { ticket: true, ..self }
     }
 
@@ -168,6 +174,11 @@ impl Caller {
     /// The pending call the request being handled acts for, if it named one.
     pub fn cause(&self) -> Option<CallFrom> {
         self.cause.lock().expect("caller lock").clone()
+    }
+
+    /// Which pending call that is.
+    pub fn cause_call(&self) -> Option<CallId> {
+        *self.cause_call.lock().expect("caller lock")
     }
 
     /// Gives up one of this connection's waiting deferred calls: it is answered `cancelled`. False when no such call
@@ -328,7 +339,8 @@ fn admit<M: Method, S: Lookup>(
                 crate::access::Resolved::Project(p)
                 | crate::access::Resolved::Terminal { project: p, .. }
                 | crate::access::Resolved::Page { project: p, .. }
-                | crate::access::Resolved::Room { project: p, .. } => Some(p),
+                | crate::access::Resolved::Room { project: p, .. }
+                | crate::access::Resolved::File { project: p, .. } => Some(p),
                 crate::access::Resolved::View { project, .. } => project.as_ref(),
                 crate::access::Resolved::None | crate::access::Resolved::Plugin(_) => None,
             };
@@ -381,6 +393,7 @@ impl<S: Lookup + 'static> Router<S> {
                 serde_json::from_value(params).map_err(|e| wire(ErrorCode::BadParams, e.to_string()))?;
             let (target, cause) = admit::<M, S>(state, caller, ask, &params)?;
             *caller.cause.lock().expect("caller lock") = cause;
+            *caller.cause_call.lock().expect("caller lock") = ask.cause.map(CallId);
             // A handler that refuses on a rule of its own (a late check, a missing approval, the wrong connection) is
             // audited as the grant's refusal is.
             let result = handler(state, caller, params).map_err(|e| {
@@ -421,6 +434,7 @@ impl<S: Lookup + 'static> Router<S> {
                 connection: caller.connection,
                 outbox: caller.outbox.clone(),
                 cause,
+                cause_call: ask.cause.map(CallId),
                 deadline,
                 after: after.clone(),
                 by_ticket: caller.is_by_ticket(),
@@ -487,6 +501,7 @@ impl<S: Lookup + 'static> Router<S> {
                 connection,
                 outbox: caller.outbox.clone(),
                 cause,
+                cause_call: ask.cause.map(CallId),
                 deadline,
                 after: after.clone(),
                 by_ticket: caller.is_by_ticket(),
@@ -635,12 +650,29 @@ mod tests {
             | "daemon.stop"
             | "access.windowTicket" => json!({}),
             "browser.open" => json!({"project": "p1", "address": ""}),
-            "browser.list" | "browser.folders" => json!({"project": "p1"}),
+            "browser.list" | "folders.allowed" => json!({"project": "p1"}),
             "browser.go" => json!({"page": 1, "address": ""}),
             "browser.load" | "browser.reload" | "browser.close" => json!({"page": 1}),
             "browser.place" => json!({"page": 1, "place": "tab"}),
             "browser.report" => json!({"page": 1, "loads": 1}),
-            "browser.allowFolder" | "browser.forgetFolder" => json!({"project": "p1", "folder": "/usr/share"}),
+            "folders.allow" | "folders.forget" => json!({"project": "p1", "folder": "/usr/share"}),
+            "files.open" => json!({"project": "p1", "path": "a"}),
+            "files.read" | "files.view" | "files.openers" | "files.keep" | "files.close" => {
+                json!({"file": 1, "generation": 1})
+            }
+            "files.openWith" => json!({"file": 1, "generation": 1, "opener": {"kind": "card"}, "place": "tab"}),
+            "files.types" => json!({}),
+            "files.setType" => json!({"kind": ".sh"}),
+            "files.locate" | "files.download" => json!({"project": "p1", "path": "a"}),
+            "files.cancelDownload" => json!({"download": 1}),
+            "files.upload" => json!({"project": "p1", "folder": "", "files": []}),
+            "files.uploadFile" => json!({"upload": 1, "file": 0}),
+            "files.endUpload" => json!({"upload": 1}),
+            "files.copy" => json!({"project": "p1", "folder": "", "paths": []}),
+            "files.startCopy" => json!({"upload": 1, "skip": [], "replace": []}),
+            "trash.answer" => json!({"ask": 1, "trash": true}),
+            "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
+            "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
             | "room.hide" => json!({"room": 1}),
             "room.doc" => json!({"room": 1, "path": "shared/a"}),
@@ -677,12 +709,15 @@ mod tests {
             "agents.cancel" => json!({"send": "s1"}),
             "agents.clear" | "agents.queue" => json!({"terminal": 1}),
             "agent.hook" => json!({"event": "Stop"}),
+            "terminal.paths" => json!({"terminal": 1, "paths": ["a"]}),
             "terminal.close" | "terminal.foreground" | "terminal.restart" | "terminal.detach" | "terminal.fit" => {
                 json!({"terminal": 1})
             }
             "terminal.rename" => json!({"terminal": 1, "title": "x"}),
             "terminal.attach" | "terminal.viewport" => json!({"terminal": 1, "cols": 80, "rows": 24}),
             "terminal.input" => json!({"terminal": 1, "data": "x"}),
+            "terminal.drop" => json!({"terminal": 1, "files": []}),
+            "terminal.typeDrop" => json!({"terminal": 1, "upload": 1}),
             "client.appearance" => json!({"termFg": "#000000", "termBg": "#ffffff", "cursor": "#000000"}),
             "settings.set" => json!({"key": "switchToOpened", "value": false}),
             "access.invite" => json!({"project": "p1", "name": "x", "scope": "all", "tabs": [], "expires": "hour"}),
@@ -943,7 +978,7 @@ mod tests {
             })
             .map(|m| m.name)
             // A plugin's grant and guests' sight widen with an approval of their own.
-            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility", "browser.allowFolder"])
+            .chain(["plugin.approve", "plugin.settings.grant", "plugin.visibility", "folders.allow"])
             .collect();
         assert!(widening.contains(&"access.pairLink") && widening.contains(&"access.invite"), "{widening:?}");
         for method in widening {
@@ -1139,6 +1174,7 @@ mod tests {
                 agentloft_protocol::ProtocolRight::TerminalsOpen,
                 agentloft_protocol::ProtocolRight::TerminalsRead,
                 agentloft_protocol::ProtocolRight::LinksOpen,
+                agentloft_protocol::ProtocolRight::FilesOpen,
                 agentloft_protocol::ProtocolRight::TransfersOffer,
             ]
             .into(),
@@ -1385,12 +1421,18 @@ mod tests {
             ("host.files.write", json!({"root": root, "path": "x", "bytes": ""})),
             ("host.files.remove", json!({"root": root, "path": "x"})),
             ("host.files.rename", json!({"root": root, "from": "x", "to": "y"})),
+            ("host.files.makeFolder", json!({"root": root, "path": "x"})),
+            ("host.files.trash", json!({"root": root, "path": "x", "client": 1})),
+            ("host.files.open", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.openWith", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.reveal", json!({"project": "p1", "path": "x", "client": 1})),
+            ("host.files.showTypes", json!({"client": 1})),
             (
                 "host.oauth.authorize",
                 agentloft_protocol::plugin::examples::example_params("host.oauth.authorize").unwrap(),
             ),
             ("host.terminals.open", json!({"launch": {"kind": "shell"}, "project": "p1"})),
-            ("host.transfers.offer", json!({"path": "x", "project": "p1"})),
+            ("host.transfers.offer", json!({"path": "x", "project": "p1", "client": 1})),
             ("host.processes.spawn", json!({"argv": ["x"], "project": "p1"})),
             ("host.links.open", json!({"url": "https://example.dev", "client": 1})),
         ];

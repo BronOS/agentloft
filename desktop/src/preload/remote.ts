@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld('agentloft', {
   ...appWindow,
   report: (r: unknown) => call('report', r),
   onLeave: listen('agentloft:leave'),
+  onDownloadRefused: listen('agentloft:downloadRefused'),
 })

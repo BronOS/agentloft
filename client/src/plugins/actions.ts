@@ -29,6 +29,12 @@ export const CORE_ICON: Record<CoreIcon, IconName> = {
   trash: 'trash',
   info: 'info',
   bubble: 'bubble',
+  files: 'files',
+  filePlus: 'filePlus',
+  folderPlus: 'folderPlus',
+  eye: 'eye',
+  list: 'list',
+  gear: 'gear',
 }
 
 /** Two targets are one when they name the same thing (an overlay's data compared as JSON). */

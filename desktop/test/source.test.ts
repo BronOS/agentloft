@@ -42,3 +42,17 @@ test('no page gets Node, and no window turns the sandbox off', async () => {
     assert.doesNotMatch(s.text, /nodeIntegration:\s*true|sandbox:\s*false|contextIsolation:\s*false|webSecurity:\s*false/, s.path)
   }
 })
+
+test('each kind of session has one rule for downloads, and none is given a path or opened', async () => {
+  const all = await sources()
+  const count = (re: RegExp) => all.flatMap((s) => (s.text.match(re) ?? []).map(() => s.path)).sort()
+  assert.deepEqual(count(/\.on\('will-download'/g), ['src/main/downloads.ts', 'src/main/pages.ts'])
+  assert.deepEqual(count(/(?<!function )\bguardDownloads\(/g), ['src/main/main.ts', 'src/main/remotes.ts'])
+  assert.deepEqual(count(/\bsetSavePath\b|\bgetSavePath\b|\bdownloadURL\b/g), [])
+})
+
+test('a daemon’s storage is cleared in one place, after its pages were asked about their drafts too', async () => {
+  const hits = (await sources()).filter((s) => s.text.includes('clearStorageData'))
+  assert.deepEqual(hits.map((s) => s.path), ['src/main/remotes.ts'])
+  assert.match(hits[0]!.text, /if \(!\(await mayGoForGood\(windows, \(ids, gave\) => d\.mayGo\(ids, true, gave\)\)\)\) return\n[\s\S]*clearStorageData/)
+})

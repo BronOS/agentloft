@@ -10,7 +10,10 @@ import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { focus } from './focus.ts'
 import { createInput, KeyOwner, oneKey, type Input } from './input.ts'
-import { VisibleTerminal, type Target } from './visible.ts'
+import { notLoaded } from '../files/system.ts'
+import { toast } from '../ui/toast.tsx'
+import { takesFiles, type Dropped } from './takesFiles.ts'
+import { sameRun, VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
 import { commandLine } from '../main/argv.ts'
@@ -26,10 +29,16 @@ export const viewportHint = { cols: 100, rows: 30 }
  * that shows it takes the browser's focus as soon as it does. */
 export const focusTerminal = (terminal: number): void => focus.take(terminal)
 
+/** What gives each shown terminal's view the browser's focus, if it may have it. */
+const givers = new Map<number, () => void>()
+/** The browser's focus to the terminal with the keys now, not a frame later: for a dialog that just closed, whose opener
+ * may be gone. What is typed in that frame would reach nothing. */
+export const focusNow = (): void => {
+  if (focus.terminal !== null) givers.get(focus.terminal)?.()
+}
+
 /** Keys held for a terminal while it is being attached, at most (UTF-16 units): a paste fits; they go in pieces. */
 const HELD_MAX = 1_048_576
-
-const sameRun = (a: Target | null, b: Target | null) => a !== null && b !== null && a.terminal === b.terminal && a.run === b.run
 
 /** One input queue per terminal, shared by every pane of the session; a new connection starts them afresh. */
 const inputs = new WeakMap<Session, Input>()
@@ -189,6 +198,7 @@ export function TerminalView({
   hostName = 'The host',
   active,
   onClose,
+  onPath,
 }: {
   session: Session
   tab: TabInfo | null
@@ -200,6 +210,9 @@ export function TerminalView({
   active: boolean
   /** Closes a tab the way the tab list does; without it, the notice's Close tab closes it directly. */
   onClose?: (tab: TabInfo) => void
+  /** Opens a file the person clicked in the text, by its path as `files.open` takes it. Without it, and for a guest, the
+   * text has no links. */
+  onPath?: (path: string, line?: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -228,9 +241,13 @@ export function TerminalView({
   const project = tab?.project ?? null
   const projectRef = useRef(project)
   const activeRef = useRef(active)
+  const titleRef = useRef('')
+  const onPathRef = useRef(onPath)
   useEffect(() => {
     projectRef.current = project
     activeRef.current = active
+    titleRef.current = tab?.title ?? ''
+    onPathRef.current = onPath
   })
   const { termFont, termSize: base, cursorBlink } = useOwn()
   // The window's zoom step over the setting.
@@ -254,8 +271,6 @@ export function TerminalView({
       const m = xterm.measure()
       if (m) {
         last = m
-        // What sits over the terminal keeps clear of its last lines by this (the plugins' buttons).
-        pane.closest<HTMLElement>('.cpane')?.style.setProperty('--term-row', `${(pane.clientHeight / m.rows).toFixed(2)}px`)
         if (activeRef.current) Object.assign(viewportHint, m)
       }
       return m
@@ -348,6 +363,16 @@ export function TerminalView({
           const p = projectRef.current
           if (p !== null) zoom[c](p)
         },
+        ...(owner && onPathRef.current
+          ? {
+              paths: {
+                asks: session,
+                drawn: () => visible.drawn,
+                look: async (terminal, words) => (await session.call('terminal.paths', { terminal, paths: words })).files,
+                open: (path, line) => onPathRef.current?.(path, line),
+              },
+            }
+          : {}),
       })
       x.onKey((e) => {
         if (e.type === 'keydown') keys.down(focus.terminal, visible.target)
@@ -405,6 +430,24 @@ export function TerminalView({
       const terminal = visible.target?.terminal
       if (e.button === 0 && terminal !== undefined) focus.take(terminal)
     }
+    // Files dropped on it: their paths, typed for the program. Most windows never see one.
+    const dropped = (d: Dropped) => {
+      const terminal = visible.target?.terminal
+      if (terminal === undefined) return
+      focus.take(terminal)
+      const on = {
+        terminal,
+        title: titleRef.current,
+        here: () => xterm !== null && visible.target?.terminal === terminal && focus.terminal === terminal && document.visibilityState === 'visible',
+        paste: (text: string) => void (visible.target?.terminal === terminal && xterm?.paste(text)),
+        focus: () => focus.take(terminal),
+      }
+      import('./drops.tsx').then(
+        (m) => m.dropOn(session, on, d),
+        () => toast(notLoaded('upload'), { error: true }),
+      )
+    }
+    if (owner) offs.push(takesFiles(pane, () => visible.target !== null && live, dropped))
     pane.addEventListener('mousedown', click)
     offs.push(() => pane.removeEventListener('mousedown', click))
     offs.push(
@@ -459,18 +502,21 @@ export function TerminalView({
     const c = ctl.current
     // Nothing to give the keys to before the first view is made.
     if (!c || made === 0) return
+    // A field that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys),
+    // and so does a splitter.
+    const give = () => {
+      const x = c.xterm()
+      const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
+      if (ctl.current === c && x && focus.terminal === terminal && !field && !focus.onSplitter) x.focus()
+    }
     // Keys follow `focus`: this pane's view takes the browser's focus when its terminal has them, and gives it up
     // when they move elsewhere or go off.
     const apply = () => {
       const x = c.xterm()
       if (!x) return
       if (active && terminal !== null && focus.terminal === terminal) {
-        // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener. A field
-        // that took focus meanwhile keeps it (a double click on a tab renames it: its first click asked for the keys).
-        requestAnimationFrame(() => {
-          const field = document.activeElement?.matches('input, select, textarea:not(.xterm-helper-textarea), [contenteditable]')
-          if (ctl.current === c && c.xterm() === x && focus.terminal === terminal && !field) x.focus()
-        })
+        // After the click's own focus changes settle: a closing dialog or menu gives focus back to its opener.
+        requestAnimationFrame(() => c.xterm() === x && give())
       } else if (host.current?.contains(document.activeElement)) {
         // Not at once: the keys may have moved to the terminal this pane is about to show (a panel's program picked by its
         // key), and a blur now would leave them nowhere until it is drawn.
@@ -481,7 +527,12 @@ export function TerminalView({
       }
     }
     apply()
-    return focus.onChange(apply)
+    if (active && terminal !== null) givers.set(terminal, give)
+    const off = focus.onChange(apply)
+    return () => {
+      off()
+      if (terminal !== null && givers.get(terminal) === give) givers.delete(terminal)
+    }
   }, [terminal, active, made])
 
   useEffect(() => {

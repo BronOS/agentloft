@@ -3,10 +3,10 @@
 // with the group's own items (the same as at the end of its ▾ list). Every change goes through the window's actions;
 // the daemon's layout comes back and the row draws it.
 
-import { keyOf, pagesOf, panes, placements, roomsOf } from '@agentloft/sdk/layout.ts'
+import { filesOf, keyOf, pagesOf, panes, placements, roomsOf } from '@agentloft/sdk/layout.ts'
 import type { Docked, Item, Layout, LayoutItem, Leaf, MoveTo, NodeId, Overlay, PagePlace, TabInfo, Top, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
-import { useApp, useHere, useWin } from '../context.ts'
+import { useApp, useHere, useWin, why } from '../context.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon, Status } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
@@ -16,6 +16,8 @@ import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
 import { PLACES } from '../browser/PageFrame.tsx'
 import type { Pages } from '../browser/names.ts'
+import type { Files } from '../files/names.ts'
+import { download, REVEAL, reveal } from '../files/system.ts'
 import { seatOf, type Rooms } from '../rooms/names.ts'
 import { isLone, itemName, label, leafItem, leafOf, type Lone, type Views } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
@@ -30,6 +32,8 @@ export function itemOf(t: Top | Item): LayoutItem {
         ? { kind: 'page', page: t.page }
       : t.kind === 'room'
         ? { kind: 'room', room: t.room }
+      : t.kind === 'file'
+        ? { kind: 'file', file: t.file }
         : { kind: 'node', node: t.id }
 }
 
@@ -61,7 +65,7 @@ export function askGroup(a: GroupAsk): void {
 /** The dialogs `askGroup` opens; drawn once by the bar. */
 export function GroupDialogs(): ReactNode {
   const a = useSyncExternalStore(subscribe, () => asked)
-  const { layout, tabs, views, pages, rooms, actions, view, guest } = useWin()
+  const { layout, tabs, views, pages, rooms, files, actions, view, guest } = useWin()
   const top = a ? (layout.main.find((t) => (t.kind === 'group' || t.kind === 'split') && t.id === a.node) ?? null) : null
   const node = top && (top.kind === 'group' || top.kind === 'split') ? top : null
   const back = () => {
@@ -72,13 +76,13 @@ export function GroupDialogs(): ReactNode {
   return (
     <>
       <RenameNode
-        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs, views, pages, rooms) } : null}
+        node={a?.kind === 'rename' && node ? { id: node.id, kind: node.kind, name: node.name ?? itemName(node, tabs, views, pages, rooms, files) } : null}
         onClose={back}
       />
       <CloseGroup
         what={
           a?.kind === 'close' && node
-            ? { kind: node.kind, name: itemName(node, tabs, views, pages, rooms), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
+            ? { kind: node.kind, name: itemName(node, tabs, views, pages, rooms, files), tabs: panes(node).flatMap((t) => tabs.get(t) ?? []) }
             : null
         }
         onCancel={back}
@@ -100,13 +104,13 @@ export const DOCK_ICON = { bottom: 'panelB', right: 'panelR', left: 'panelL' } a
 
 // ── The items ──
 
-/** A lone tab's mark where a terminal has its status: a view's, a page's or a room's. */
+/** A lone tab's mark where a terminal has its status: a view's, a page's, a room's or a file's. */
 export function LeafMark({ leaf }: { leaf: Exclude<Leaf, number> }) {
   return 'view' in leaf ? (
     <ViewMark placement={leaf.view} />
   ) : (
     <span className="vic">
-      <Icon name={'page' in leaf ? 'browser' : 'room'} />
+      <Icon name={'page' in leaf ? 'browser' : 'room' in leaf ? 'room' : 'file'} />
     </span>
   )
 }
@@ -126,9 +130,9 @@ function ViewMark({ placement }: { placement: number }) {
 
 /** Split ›: a new shell beside the tab, or another tab brought beside it, a plugin view's included. */
 function SplitItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, views, pages, rooms, actions } = useWin()
+  const { layout, tabs, views, pages, rooms, files, actions } = useWin()
   const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
-  const otherViews = layout.main.flatMap((t) => (t.kind === 'view' || t.kind === 'page' || t.kind === 'room' ? [t] : []))
+  const otherViews = layout.main.flatMap((t) => (isLone(t) && t.kind !== 'pane' ? [t] : []))
   const bring = (x: TabInfo, side: 'right' | 'down') =>
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
   const bringView = (item: Item, side: 'right' | 'down') =>
@@ -162,7 +166,7 @@ function SplitItems({ terminal }: { terminal: number }) {
             )
           })}
           {otherViews.map((p) => {
-            const name = itemName(p, tabs, views, pages, rooms)
+            const name = itemName(p, tabs, views, pages, rooms, files)
             return (
               <div className="srow" role="none" key={keyOf(p)}>
                 <LeafMark leaf={leafOf(p) as Exclude<Leaf, number>} />
@@ -184,7 +188,7 @@ function SplitItems({ terminal }: { terminal: number }) {
 
 /** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
 function GroupItems({ terminal }: { terminal: number }) {
-  const { layout, tabs, views, pages, rooms, actions, project } = useWin()
+  const { layout, tabs, views, pages, rooms, files, actions, project } = useWin()
   const { pick } = useHere()
   const me: LayoutItem = { kind: 'terminal', terminal }
   const groups = layout.main.filter((t) => t.kind === 'group')
@@ -200,7 +204,7 @@ function GroupItems({ terminal }: { terminal: number }) {
       {groups.map((g) => (
         <MenuItem key={keyOf(g)} onSelect={() => void join(g)}>
           <Icon name="stack" />
-          <span className="al-lbl">{itemName(g, tabs, views, pages, rooms)}</span>
+          <span className="al-lbl">{itemName(g, tabs, views, pages, rooms, files)}</span>
           <span className="al-hint">{g.kind === 'group' ? `${g.members.length} tabs` : ''}</span>
         </MenuItem>
       ))}
@@ -210,7 +214,7 @@ function GroupItems({ terminal }: { terminal: number }) {
         return (
           <MenuItem key={keyOf(o)} onSelect={() => void actions.move(itemOf(o), { kind: 'into', target: me })}>
             {o.kind === 'split' ? <Icon name="split" /> : t ? <TabMarks tab={t} /> : null}
-            <span className="al-lbl">{itemName(o, tabs, views, pages, rooms)}</span>
+            <span className="al-lbl">{itemName(o, tabs, views, pages, rooms, files)}</span>
           </MenuItem>
         )
       })}
@@ -227,11 +231,13 @@ function GroupItems({ terminal }: { terminal: number }) {
 export function OwnItems({ terminal, top }: { terminal: number; top: Top }): ReactNode {
   const { session } = useApp()
   const w = useWin()
-  const { layout, actions, notice } = w
+  const { layout, tabs, actions, notice } = w
+  const t = tabs.get(terminal)
   const inBlock = top.kind !== 'pane'
   return (
     <>
       <ItsRoom terminal={terminal} />
+      {t?.file ? <FileActs project={t.project} path={t.file.path} ask={{ terminal }} /> : null}
       <MenuItem onSelect={() => w.ask({ kind: 'rename', item: { kind: 'terminal', terminal } })}>
         <Icon name="pen" />
         <span className="al-lbl">Rename…</span>
@@ -303,8 +309,8 @@ export function BlockItems({ top }: { top: Exclude<Top, Lone> }): ReactNode {
 }
 
 /** The caption naming a group or split in a menu. */
-export function blockCaption(top: Exclude<Top, Lone>, tabs: ReadonlyMap<number, TabInfo>, views: Views, pages: Pages, rooms: Rooms): string {
-  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs, views, pages, rooms)}”`
+export function blockCaption(top: Exclude<Top, Lone>, tabs: ReadonlyMap<number, TabInfo>, views: Views, pages: Pages, rooms: Rooms, files: Files): string {
+  return `${top.kind === 'group' ? '❐ Group' : '◫ Split'} “${itemName(top, tabs, views, pages, rooms, files)}”`
 }
 
 // ── Evening out a split: its sizes are this window's own (Centre keeps them) ──
@@ -320,18 +326,18 @@ export function onEqualize(cb: (node: NodeId) => void): () => void {
 
 /** The menu a right click on a tab of the row opens; `focused`: the member it is about (a split's or group's). */
 export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Leaf | null; at: MenuAt | null; onClose: () => void }) {
-  const { tabs, views, pages, rooms, guest } = useWin()
+  const { tabs, views, pages, rooms, files, guest } = useWin()
   if (guest) return null
   if (leaf !== null && typeof leaf !== 'number') {
-    const name = itemName(leafItem(leaf), tabs, views, pages, rooms)
+    const name = itemName(leafItem(leaf), tabs, views, pages, rooms, files)
     return (
-      <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room'}`} onClose={onClose}>
+      <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room' in leaf ? 'room' : 'file'}`} onClose={onClose}>
         <div className="al-menu-cap">{name}</div>
-        {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : <RoomItems room={leaf.room} />}
+        {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : 'room' in leaf ? <RoomItems room={leaf.room} /> : <FileItems file={leaf.file} />}
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages, rooms)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages, rooms, files)}</div>
             <BlockItems top={top} />
           </>
         ) : null}
@@ -341,7 +347,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
   const terminal = leaf
   const t = terminal !== null ? tabs.get(terminal) : undefined
   const name = t ? label(t) : ''
-  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs, views, pages, rooms)}`
+  const menuLabel = !top ? 'Tab' : top.kind === 'pane' ? `${name}: tab` : `${name} in ${itemName(top, tabs, views, pages, rooms, files)}`
   return (
     <ContextMenu at={top && terminal !== null ? at : null} label={menuLabel} onClose={onClose}>
       {top && terminal !== null ? (
@@ -352,7 +358,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
             <div className="al-menu-cap">{name}</div>
             <OwnItems terminal={terminal} top={top} />
             <hr />
-            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages, rooms)}</div>
+            <div className="al-menu-cap">{blockCaption(top, tabs, views, pages, rooms, files)}</div>
             <BlockItems top={top} />
           </>
         )
@@ -440,6 +446,71 @@ export function PageItems({ page }: { page: number }): ReactNode {
       <MenuItem danger onSelect={() => actions.closePage(page)}>
         <Icon name="close" />
         <span className="al-lbl">Close page</span>
+      </MenuItem>
+    </>
+  )
+}
+
+/** What can be done with the file a tab has: another opener for it, and its place in the system's own window. */
+function FileActs({ project, path, ask }: { project: string; path: string; ask: { id: number; generation: number } | { terminal: number } }): ReactNode {
+  const w = useWin()
+  const { session } = useApp()
+  return (
+    <>
+      <MenuItem onSelect={() => w.ask({ kind: 'openWith', file: ask })}>
+        <Icon name="list" />
+        <span className="al-lbl">Open with…</span>
+      </MenuItem>
+      {reveal ? (
+        <MenuItem onSelect={() => void reveal!(project, path).catch((e: unknown) => w.notice(why(e), { error: true }))}>
+          <Icon name="external" />
+          <span className="al-lbl">{REVEAL}</span>
+        </MenuItem>
+      ) : download ? (
+        <MenuItem onSelect={() => void download!(session, project, path)}>
+          <Icon name="download" />
+          <span className="al-lbl">Download</span>
+        </MenuItem>
+      ) : null}
+      <hr />
+    </>
+  )
+}
+
+/** An open file's own items: Open with…, keeping the preview, where its pane may go, and Close. */
+export function FileItems({ file }: { file: number }): ReactNode {
+  const { layout, files, actions } = useWin()
+  const block = layout.main.find((t) => !isLone(t) && filesOf(t).includes(file))
+  const f = files.get(file)
+  return (
+    <>
+      {f ? <FileActs project={f.project} path={f.path} ask={{ id: f.id, generation: f.generation }} /> : null}
+      {f?.preview ? (
+        <MenuItem onSelect={() => actions.keepFile(file)}>
+          <Icon name="pin" />
+          <span className="al-lbl">Keep this tab</span>
+        </MenuItem>
+      ) : null}
+      {block ? (
+        <MenuItem onSelect={() => void actions.move({ kind: 'file', file }, afterTop(layout, block))}>
+          <Icon name={PLACES.tab.icon} />
+          <span className="al-lbl">{PLACES.tab.label}</span>
+        </MenuItem>
+      ) : null}
+      <MenuItem onSelect={() => void actions.placeFile(file, 'overlay')}>
+        <Icon name={PLACES.overlay.icon} />
+        <span className="al-lbl">{PLACES.overlay.label}</span>
+      </MenuItem>
+      {DOCKS.map((where) => (
+        <MenuItem key={where} onSelect={() => void actions.dock(`f${file}`, where)}>
+          <Icon name={DOCK_ICON[where]} />
+          <span className="al-lbl">Move to the {where} panel</span>
+        </MenuItem>
+      ))}
+      <hr />
+      <MenuItem danger command="closeTab" onSelect={() => actions.closeFile(file)}>
+        <Icon name="close" />
+        <span className="al-lbl">Close file</span>
       </MenuItem>
     </>
   )

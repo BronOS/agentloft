@@ -6,3 +6,7 @@ members = ["protocol", "daemon", "bench", "aloft", "testkit/stand-in-agent"]
 edition = "2024"
 license = "MIT"
 publish = false
+
+# Hashing the pinned Deno (80 MB) before the first plugin starts takes seconds in a debug build without this.
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3

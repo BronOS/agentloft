@@ -27,12 +27,16 @@ export interface PluginSeen {
 /** The most permissions one install dialog lists; the rest are counted (the window's own dialog lists each). */
 export const MAX_PERMISSIONS = 12
 
+/** The most characters of a line about the files a plugin takes over: the daemon's are under 300. What it takes, and from
+ * whom, stands at its end, so a longer line is counted and not cut. */
+const MAX_TAKES = 400
+
 /** A permission's words on one line, its code parts in quotes. */
 export function permissionLine(p: Permission): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
 }
 
-function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browserFolder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
+function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
   if (what.kind === 'install') {
     const st = seen.staged
     // The approval binds to the manifest the daemon staged: a page naming another one gets nothing asked.
@@ -43,6 +47,7 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browser
     // gets nothing asked (the daemon would refuse it too).
     if ((st.oldData === undefined) !== (what.oldData === undefined)) return null
     if (what.enableIn !== undefined && !seen.project) return null
+    if (what.openTypes === false && !st.takes?.length) return null
     const where = (s: Staged['source']) =>
       s.kind === 'linked' || s.kind === 'bundled'
         ? `the folder ${clean(s.path, '?', 160)}`
@@ -60,10 +65,19 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'browser
         ? `It keeps the data and sign-ins ${name} left when installed from ${where(st.oldData.source)}: this code can read them.\n`
         : `It deletes the data ${name} left when installed from ${where(st.oldData.source)}.\n`
       : ''
+    // The kinds of file it takes over from what opens them today, unless the person said no.
+    const takes = st.takes ?? []
+    const shown = takes.map((t) => clean(t, '?', Infinity)).filter((t) => t.length <= MAX_TAKES).slice(0, MAX_PERMISSIONS)
+    const over = takes.length - shown.length
+    const opens = !takes.length
+      ? ''
+      : what.openTypes === false
+        ? 'Files open as before: it is only offered under “Open with…”.\n'
+        : `From now on it:\n${shown.map((t) => `• ${t}`).join('\n')}\n${over > 0 ? `…and ${over} more, listed in agentloft’s window.\n` : ''}`
     const on = what.enableIn !== undefined ? `It is turned on in ${clean(seen.project!)}.\n` : ''
     return {
       message: `Allow agentloft to ${verb}?`,
-      detail: `From ${from}.\n${may}${old}${on}Allow it only if you just chose to install it.`,
+      detail: `From ${from}.\n${may}${opens}${old}${on}Allow it only if you just chose to install it.`,
     }
   }
   if (!seen.name) return null
@@ -128,11 +142,17 @@ export function widenWords(what: Approve, project: ProjectSeen | null, plugin: P
         'projects, and type in your terminals. Allow it only if you just chose “Allow a client”.',
     }
   }
-  if (what.kind === 'browserFolder') {
+  if (what.kind === 'folder') {
     if (project === null) return null
+    if (what.change) {
+      return {
+        message: `Allow agentloft to change files in “${clean(what.folder, '?', 160)}”?`,
+        detail: `What you type in a file from this folder is saved there, in any file you open from it in ${clean(project.name)}. Allow it only if you just chose “Allow changes”.`,
+      }
+    }
     return {
       message: `Allow agentloft to show files from “${clean(what.folder, '?', 160)}” in ${clean(project.name)}?`,
-      detail: `Pages opened in ${clean(project.name)} can load any file in this folder. Allow it only if you just chose “Show this folder”.`,
+      detail: `Pages and files opened in ${clean(project.name)} can show any file in this folder, and change none. Allow it only if you just chose “Show this folder”.`,
     }
   }
   // A plugin's install, a granting setting and guests' sight of a plugin: worded from what main read from the daemon.

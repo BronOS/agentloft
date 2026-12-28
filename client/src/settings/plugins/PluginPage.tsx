@@ -105,6 +105,7 @@ export function PluginPage({
   const here = env.project
   const on = here ? p.on.includes(here.id) : false
   const others = env.projects.filter((x) => x.id !== here?.id)
+  const onIn = env.projects.filter((x) => p.on.includes(x.id)).length
   const enable = (project: ProjectId, v: boolean) => env.api.enable(p.id, project, v).catch(fail)
   const showGuests = async (v: boolean) => {
     if (!here) return
@@ -164,6 +165,20 @@ export function PluginPage({
       <ItsAgent plugin={p.id} />
       {here ? (
         <Group title="Where it runs">
+          {p.newProjects === undefined ? null : (
+            <Row label="Every project" help={everyWords(p.newProjects, onIn, env.projects.length)}>
+              {p.newProjects || p.on.length > 0 ? (
+                <button type="button" onClick={() => void env.api.enable(p.id, null, false).catch(fail)}>
+                  Turn off everywhere
+                </button>
+              ) : null}
+              {p.newProjects && onIn === env.projects.length ? null : (
+                <button type="button" onClick={() => void env.api.enable(p.id, null, true).catch(fail)}>
+                  Turn on everywhere
+                </button>
+              )}
+            </Row>
+          )}
           <Row id="plugin-on-here" label={`On in ${here.name}`} help={on ? 'Its views and buttons show in this project.' : 'Off here: no views, no buttons, no data from this project.'}>
             <Switch id="plugin-on-here" checked={on} onChange={(e) => void enable(here.id, e.target.checked)} />
           </Row>
@@ -187,11 +202,29 @@ export function PluginPage({
         <div className="al-set-head">
           <div>
             <h2>Permissions</h2>
-            <p>{`What you approved for ${p.version}, on ${new Date(p.approvedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. An update that asks for more asks again.`}</p>
+            <p>
+              {p.newProjects === undefined
+                ? `What you approved for ${p.version}, on ${new Date(p.approvedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. An update that asks for more asks again.`
+                : `It comes approved with agentloft, and an update of agentloft does not ask. ${
+                    p.permissions.some((x) => x.new) ? 'The last update lets it do what is marked New.' : 'This is what it may do.'
+                  }`}
+            </p>
           </div>
         </div>
         <div className="al-set-card perm-card">
           <PermList perms={p.permissions} compact />
+          {p.updateTypes?.length ? (
+            <p className="al-help">
+              An update added {p.updateTypes.length === 1 ? 'a file type' : 'file types'}:{' '}
+              {p.updateTypes.map((kind, i) => (
+                <Fragment key={kind}>
+                  {i ? ', ' : ''}
+                  <code>{kind}</code>
+                </Fragment>
+              ))}
+              . Such files open with {p.name} only if no other plugin and no choice of yours is for them. To change that, use “Open with…” on one.
+            </p>
+          ) : null}
           {grants.length ? (
             <p className="al-help">
               Also, from its settings:{' '}
@@ -210,6 +243,12 @@ export function PluginPage({
       {node}
     </>
   )
+}
+
+/** Where a plugin that comes with agentloft is on, and whether a project added later gets it. */
+function everyWords(fresh: boolean, on: number, of: number): string {
+  if (fresh) return on === of ? 'It comes with agentloft and is on in every project, new ones too.' : `On in ${on} of ${of} projects. A new project gets it too.`
+  return on === 0 ? 'Turned off everywhere: a new project does not get it.' : `On in ${on} of ${of} projects. A new project does not get it.`
 }
 
 /** The guests row's words. Marked visible but still hidden: guests see a plugin only with the linked plugins it uses

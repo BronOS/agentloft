@@ -3,12 +3,12 @@
 
 import { appWindow } from '@agentloft/sdk/bridge.ts'
 import type { ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
 import { projectColour } from '../main/entries.ts'
 import { selection } from '../main/tabs.ts'
 import { lastMainRoute, navigate } from '../router.ts'
-import { Icon } from '../ui/kit.tsx'
+import { Icon, Notice } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { Toasts } from '../ui/toast.tsx'
 import { AgentsSection, AgentsTail } from '../agents/AgentsSection.tsx'
@@ -23,6 +23,9 @@ import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
 import { Whose } from './parts.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
+
+/** A daemon stopped or updated meanwhile does not serve it. */
+const Files = lazy(() => import('./Files.tsx').catch(() => ({ default: FilesGone })))
 
 /** What a page is drawn with: its sub-page, and the project Settings was opened from. */
 type PageArgs = { sub: string | undefined; from: ProjectInfo | null }
@@ -75,7 +78,7 @@ export const DAEMON_PAGES: SettingsPage[] = [
     render: ({ from }) => <Access from={from} />,
     finds: ['Clients', 'Allow a client', 'Guests', 'Invite a guest'],
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Ask before closing a tab in a project'] },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Folders a project may show', 'Ask before closing a tab in a project'] },
   {
     id: 'new-tab',
     label: 'New tab menu',
@@ -97,6 +100,17 @@ export const DAEMON_PAGES: SettingsPage[] = [
     icon: 'room',
     render: () => <Rooms />,
     finds: ['Pause a room that runs without you', 'Deliveries before it pauses'],
+  },
+  {
+    id: 'files',
+    label: 'Files',
+    icon: 'file',
+    render: () => (
+      <Suspense fallback={null}>
+        <Files />
+      </Suspense>
+    ),
+    finds: ['File types', 'What opens a file', 'Every other file opens with', 'Open a file type with a command', 'System app for files', 'Default editor'],
   },
   {
     id: 'plugins',
@@ -252,5 +266,13 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
       </main>
       <Toasts />
     </div>
+  )
+}
+
+function FilesGone() {
+  return (
+    <Notice tone="warn" title="This page could not be loaded" actions={[{ label: 'Reload', primary: true, onClick: () => location.reload() }]}>
+      agentloft was updated or stopped while this page was open.
+    </Notice>
   )
 }

@@ -38,9 +38,14 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
   const parent = { postMessage: (m: unknown) => void parentPosts.push(m) }
   let onMessage: ((e: { source: unknown; data: unknown; ports: readonly PortLike[] }) => void) | null = null
   let onKey: ((e: KeyLike & KeyEventLike) => void) | null = null
+  let onLeave: (() => void) | null = null
+  let onKeys: ((here: boolean) => void) | null = null
+  let onPress: ((picks: boolean) => void) | null = null
+  let onDrag: (() => boolean) | null = null
   let onHeight: ((px: number) => void) | null = null
   const ownFrame = { nested: true }
   let active = false
+  let withKeys = false
   const attrs: Record<string, string> = {}
   const props: Record<string, string> = {}
   const fetched: Fetched[] = []
@@ -58,6 +63,11 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     watchContentHeight: (l) => void (onHeight = l),
     isOwnFrame: (source) => source === ownFrame,
     hasGesture: () => active,
+    onPress: (l) => void (onPress = l),
+    onDrag: (l) => void (onDrag = l),
+    onLeave: (l) => void (onLeave = l),
+    onKeys: (l) => void (onKeys = l),
+    hasKeys: () => withKeys,
   }
   const view = createView(env)
   const channel = new MessageChannel()
@@ -92,6 +102,19 @@ export function harness(hash = `#al=${NONCE}.hearth.dark`) {
     /** Whether a click of the person's is active in the page (or a frame inside it). */
     gesture(on: boolean) {
       active = on
+    },
+    /** The keys come to the page, or go. */
+    keys(here: boolean) {
+      withKeys = here
+      onKeys!(here)
+    },
+    /** The person presses something in the page, or, `picks`, what opens the system's dialog for files. */
+    press: (picks = false) => onPress!(picks),
+    /** Files from outside are held over the page; whether somebody takes them. */
+    drag: () => onDrag!(),
+    /** The keys leave the page, or it is hidden or goes. */
+    leave() {
+      onLeave!()
     },
     /** Whether the page asked to watch its content's height. */
     watchingHeight: () => onHeight !== null,

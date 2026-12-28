@@ -12,7 +12,7 @@ use super::{
     SubResult, project_target,
 };
 use crate::capability::Target;
-use crate::methods::{Empty, ProjectId};
+use crate::methods::{Empty, FilePlace, ProjectId};
 
 // ---- the link: ready, reply, cancel, holds, watches ---------------------------------------------------------------
 
@@ -552,23 +552,6 @@ method!(HostNotify, "host.notify", "Show a notice in the owner's clients (6 a mi
     project_target(&p.project)
 });
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct HostTransfersOfferParams {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub client: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-pub struct HostTransfersOfferResult {
-    pub offered: bool,
-}
-
-method!(HostTransfersOffer, "host.transfers.offer", "Offer a file to a client as a download (not built yet: `unavailable`).", TransfersOffer, HostTransfersOfferParams => HostTransfersOfferResult, |_p| {
-    Target::None
-});
-
 // ---- files, net, oauth, blobs --------------------------------------------------------------------------------------
 
 /// A folder the plugin was granted: its project's, or a `folder` setting's.
@@ -660,6 +643,10 @@ pub struct HostFilesListParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<u32>,
+    /// Say of each entry whether git ignores it.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub ignored: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -683,6 +670,10 @@ pub struct FileEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub link: Option<bool>,
+    /// Git's ignore files leave it out, when that was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ignored: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -698,6 +689,43 @@ pub struct HostFilesListResult {
 }
 
 method!(HostFilesList, "host.files.list", "List a folder under a granted folder, a page at a time.", FilesRead, HostFilesListParams => HostFilesListResult, |p| {
+    project_target(p.root.project())
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesSearchParams {
+    pub root: FileRoot,
+    /// Split at white space; a file is found when its path has every word, in any case.
+    pub words: String,
+    /// At most 200, which it is without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+    /// Look in what git ignores too.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub ignored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FoundFile {
+    pub path: String,
+    /// `link`: any link; none is followed.
+    pub kind: FileKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ignored: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesSearchResult {
+    /// The best ones first: a name that has the words before a folder that has them, then the shorter path.
+    pub files: Vec<FoundFile>,
+    /// There are more than these, or not everything was looked at.
+    pub more: bool,
+}
+
+method!(HostFilesSearch, "host.files.search", "Find files under a granted folder by the words in their paths; `.git` never.", FilesRead, HostFilesSearchParams => HostFilesSearchResult, |p| {
     project_target(p.root.project())
 });
 
@@ -745,6 +773,83 @@ pub struct HostFilesRenameParams {
 
 method!(HostFilesRename, "host.files.rename", "Rename within one granted folder; never overwrites.", FilesWrite, HostFilesRenameParams => Empty, |p| {
     project_target(p.root.project())
+});
+
+method!(HostFilesMakeFolder, "host.files.makeFolder", "Make a folder (its parents too); never one that is there.", FilesWrite, HostFilesPathParams => Empty, |p| {
+    project_target(p.root.project())
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesTrashParams {
+    pub root: FileRoot,
+    pub path: String,
+    /// The window of the owner's click behind the call: it asks the person.
+    pub client: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesTrashResult {
+    /// False: the person said no.
+    pub trashed: bool,
+}
+
+method!(HostFilesTrash, "host.files.trash", "Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog.", FilesWrite, HostFilesTrashParams => HostFilesTrashResult, |p| {
+    project_target(p.root.project())
+});
+
+/// A file of a project, for one window: the one of the owner's click behind the call.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesShowParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    /// Relative to the project.
+    pub path: String,
+    pub client: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesOpenParams {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub file: HostFilesShowParams,
+    /// From 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<FilePlace>,
+    /// It stays when the next file is looked at.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub keep: bool,
+}
+
+method!(HostFilesOpen, "host.files.open", "Open a file by the person's rules, in one window: one file for one click there.", HostFilesOpen, HostFilesOpenParams => Empty, |p| {
+    project_target(&p.file.project)
+});
+
+method!(HostFilesOpenWith, "host.files.openWith", "Ask the person what opens a file, in one window, after a click there.", HostFilesOpen, HostFilesShowParams => Empty, |p| {
+    project_target(&p.project)
+});
+
+/// One window: the one of the owner's click behind the call.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesShowTypesParams {
+    pub client: u32,
+}
+
+method!(HostFilesShowTypes, "host.files.showTypes", "Show Settings › Files in one window, after a click there: what opens which file is the person's to choose.", HostFilesOpen, HostFilesShowTypesParams => Empty, |_p| {
+    Target::None
+});
+
+method!(HostTransfersOffer, "host.transfers.offer", "Give one window a file as a download, or a folder as a .zip: at once after a click there, else the person is asked.", TransfersOffer, HostFilesShowParams => Empty, |p| {
+    project_target(&p.project)
+});
+
+method!(HostFilesReveal, "host.files.reveal", "Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here.", HostFilesOpen, HostFilesShowParams => Empty, |p| {
+    project_target(&p.project)
 });
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

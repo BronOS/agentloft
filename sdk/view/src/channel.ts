@@ -5,10 +5,12 @@
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import type { From } from '../../src/plugin.gen.ts'
-import type { BlobRef, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
+import type { BlobRef, Json, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
+import { fileSide, type FileOut } from './file.ts'
 import { find, type KeyLike } from './keys.ts'
+import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
 import { apply, applyNames, fragment, type Root } from './theme.ts'
 import type {
@@ -18,6 +20,10 @@ import type {
   PageFrom,
   RequestOptions,
   SendToAgentOptions,
+  UploadItem,
+  DropTarget,
+  UploadOptions,
+  UploadResult,
   View,
   ViewSize,
   ViewTheme,
@@ -51,6 +57,8 @@ const MAX_TIMEOUT = 60_000
 const ACT_TIMEOUT = 30 * 60_000
 /** Messages from the backend kept until the page's first `onMessage`. */
 const EARLY_MESSAGES = 256
+const S = { code: 'KeyS', alt: false, shift: false } as const
+const SAVE_KEYS: readonly Chord[] = [{ ...S, ctrl: true, meta: false }, { ...S, ctrl: false, meta: true }]
 /** The tallest content height a settings page reports, in CSS pixels; the window keeps the card far lower. */
 const MAX_HEIGHT = 100_000
 
@@ -68,8 +76,18 @@ export interface Env {
   watchContentHeight(listener: (px: number) => void): void
   /** Whether a message's source is one of the page's own nested frames (a mail's original), not another window. */
   isOwnFrame(source: unknown): boolean
+  /** The person pressed a key or a button of the mouse in the page, or (`picks`) that opens the system's dialog for files. */
+  onPress(listener: (picks: boolean) => void): void
   /** Whether a click of the person's is active in the page; a click in a nested frame activates the page too. */
   hasGesture(): boolean
+  /** Files from outside are held over the page, or let go there; `true` when somebody takes them. */
+  onDrag(listener: () => boolean): void
+  /** The keys left the page, it was hidden, or it goes away. */
+  onLeave(listener: () => void): void
+  /** The keys came to the page, or left it. */
+  onKeys(listener: (here: boolean) => void): void
+  /** Whether the page has the keys now. */
+  hasKeys(): boolean
 }
 
 export interface KeyEventLike {
@@ -96,6 +114,12 @@ interface Init {
   readonly keys: Keys
   readonly backend: BackendState
   readonly blob: string
+  /** The file of a view with the host `file`. */
+  readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean }
+  /** What showing a file in the system's file manager is called; absent where the window cannot. */
+  readonly reveal?: string
+  readonly upload?: true
+  readonly drop?: true
 }
 
 interface Keys {
@@ -109,12 +133,25 @@ type Outgoing =
   | { t: 'key'; chord: Chord }
   | { t: 'esc'; handled: boolean }
   | { t: 'dirty'; dirty: boolean }
+  | { t: 'here'; here: boolean }
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
+  /** Asks the window for the view's file; answered by a `read` with the same id. */
+  | { t: 'read'; id: number; form: 'text' | 'bytes' }
+  | FileOut
+  /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
+  | { t: 'acted' }
+  | { t: 'picks' }
+  /** Files from outside are held over the page. */
+  | { t: 'drag' }
+  /** The folder at the point the window asked about, by the number of its question. */
+  | { t: 'place'; n: number; folder: string | null }
+  /** Answered by `done` with its `paths`, and by `progress` before. */
+  | { t: 'upload'; id: number; folder: string; files: { path: string; file: File }[] }
   /**
-   * An act past its deadline: the window drops it (closes a Send to agent popover still open), so it never goes
-   * through after.
+   * An act past its deadline, or a read nobody waits for: the window drops it (closes a Send to agent popover still
+   * open), so it never goes through after.
    */
   | { t: 'cancel'; id: number }
 
@@ -123,35 +160,6 @@ type Act =
   | { kind: 'open'; url: string }
   | { kind: 'copy'; text: string }
   | { kind: 'sendToAgent'; text?: string; typed?: string; to?: number }
-
-class Listeners<T extends unknown[]> {
-  #all: ((...args: T) => unknown)[] = []
-  add(fn: (...args: T) => unknown): Registration {
-    this.#all.push(fn)
-    const dispose = () => {
-      this.#all = this.#all.filter((f) => f !== fn)
-    }
-    return { dispose, [Symbol.dispose]: dispose }
-  }
-  get size(): number {
-    return this.#all.length
-  }
-  /** Newest first. */
-  newest(): ((...args: T) => unknown)[] {
-    return this.#all.toReversed()
-  }
-  emit(...args: T): void {
-    for (const fn of [...this.#all]) {
-      try {
-        fn(...args)
-      } catch (e) {
-        queueMicrotask(() => {
-          throw e
-        })
-      }
-    }
-  }
-}
 
 /** The bytes of a message as JSON, or an error: not JSON, too big, or a `$` key (core's). */
 export function check(message: unknown, what: string): { text: string; bytes: number } {
@@ -203,6 +211,8 @@ export function createView(env: Env): View {
   // Effects and posts, both answered by `done` with their id (one counter for every id the page gives).
   const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
   const posts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
+  const reads = new Map<number, { resolve: (v: string | Uint8Array) => void; reject: (e: AgentloftError) => void }>()
+  const uploads = new Map<number, { resolve: (v: UploadResult) => void; reject: (e: AgentloftError) => void; heard: UploadOptions['onProgress'] }>()
   const messages = new Listeners<[Json]>()
   const resizes = new Listeners<[ViewSize]>()
   const themes = new Listeners<[ViewTheme]>()
@@ -210,6 +220,7 @@ export function createView(env: Env): View {
   const reconnects = new Listeners<[]>()
   const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
   const escapes = new Listeners<[]>()
+  let targets: DropTarget[] = []
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
 
@@ -259,7 +270,10 @@ export function createView(env: Env): View {
         theme = i.theme
         keys = i.keys
         backend = i.backend
+        side.begin(i.file?.line)
         if (env.root !== null) apply(env.root, i.theme)
+        // They may have come while the page loaded.
+        if (env.hasKeys()) send({ t: 'here', here: true })
         for (const q of queue.drain()) send(q)
         if (i.host === 'settings') env.watchContentHeight(reportHeight)
         ready()
@@ -322,9 +336,65 @@ export function createView(env: Env): View {
         send({ t: 'esc', handled: escape() })
         return
       }
+      case 'file': {
+        if (typeof m['line'] === 'number') side.line(m['line'])
+        return
+      }
+      case 'bytes':
+        side.bytesChanged()
+        return
+      case 'change': {
+        if (typeof m['text'] === 'string' && typeof m['at'] === 'number') side.change(m['text'], m['at'])
+        return
+      }
+      case 'flush': {
+        if (typeof m['id'] === 'number') side.flush(m['id'])
+        return
+      }
+      case 'read': {
+        const pending = typeof m['id'] === 'number' ? reads.get(m['id']) : undefined
+        if (pending === undefined) return
+        if (typeof m['text'] === 'string') {
+          if (typeof m['at'] === 'number') side.read(m['text'], m['at'])
+          pending.resolve(m['text'])
+        } else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m['bytes']))
+        else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
+        return
+      }
+      case 'drag': {
+        const { n, x, y } = m
+        const target = targets.at(-1)
+        if (typeof n !== 'number' || typeof x !== 'number' || typeof y !== 'number') {
+          target?.left()
+          return
+        }
+        let folder: unknown = null
+        try {
+          folder = target?.over(x, y)
+        } finally {
+          send({ t: 'place', n, folder: typeof folder === 'string' ? folder : null })
+        }
+        return
+      }
+      case 'dropped': {
+        const { paths, folder } = m
+        if (Array.isArray(paths) && typeof folder === 'string') targets.at(-1)?.dropped?.(paths as string[], folder)
+        return
+      }
+      case 'progress': {
+        const { id, sent, total } = m
+        if (typeof id === 'number' && typeof sent === 'number' && typeof total === 'number') uploads.get(id)?.heard?.({ sent, total })
+        return
+      }
       case 'done': {
         const id = m['id']
         if (typeof id !== 'number') return
+        const up = uploads.get(id)
+        if (up !== undefined) {
+          if (m['error'] !== undefined) up.reject(toError(m['error'] as WireError))
+          else up.resolve({ paths: (m['paths'] ?? []) as (string | null)[] })
+          return
+        }
         const table = acts.has(id) ? acts : posts
         const pending = table.get(id)
         if (pending === undefined) return
@@ -375,8 +445,28 @@ export function createView(env: Env): View {
       send({ t: 'key', chord: app })
       return
     }
+    // Ctrl or Cmd with S, whichever the person's system has: the window saves, the browser does not.
+    if (init.file !== undefined && find(SAVE_KEYS, e) !== undefined && side.save()) {
+      e.preventDefault()
+      return
+    }
     const declared = find(keys.declared, e)
     if (declared !== undefined) keyHandlers.emit(declared, e as unknown as KeyboardEvent)
+  })
+
+  env.onPress((picks) => {
+    // Only a page that can upload says so.
+    if (init?.upload === true) send({ t: picks ? 'picks' : 'acted' })
+  })
+  env.onDrag(() => {
+    if (init?.drop !== true || targets.length === 0) return false
+    send({ t: 'drag' })
+    return true
+  })
+  env.onLeave(() => side.leave())
+  // Not every browser's window can see for itself that the person went on from one page to another.
+  env.onKeys((here) => {
+    if (init !== null) send({ t: 'here', here })
   })
 
   /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
@@ -433,9 +523,22 @@ export function createView(env: Env): View {
     if (init !== null && backend === 'down') {
       return Promise.reject(new AgentloftError('unavailable', 'the plugin is not running; try again when it is back', { reason: 'backendDown' }))
     }
+    return pend(table, what, ms, options?.signal, (id) => wrap(JSON.parse(text) as Json, id), bytes)
+  }
+
+  /** Sends one message and waits for its answer in `table`, its deadline or its signal. */
+  function pend<T>(
+    table: Map<number, { resolve: (v: T) => void; reject: (e: AgentloftError) => void }>,
+    what: string,
+    ms: number,
+    signal: AbortSignal | undefined,
+    message: (id: number) => Outgoing,
+    bytes: number,
+    /** Told when the page stops waiting. */
+    dropped: (id: number) => void = () => {},
+  ): Promise<T> {
     const id = nextId++
     return new Promise<T>((resolve, reject) => {
-      const signal = options?.signal
       const end = () => {
         table.delete(id)
         clearTimeout(timer)
@@ -443,10 +546,12 @@ export function createView(env: Env): View {
       }
       const abort = () => {
         end()
+        dropped(id)
         reject(new AgentloftError('cancelled', `${what} was aborted`))
       }
       const timer = setTimeout(() => {
         end()
+        dropped(id)
         reject(new AgentloftError('timeout', `${what} had no answer in ${ms} ms`))
       }, ms)
       if (signal?.aborted) return abort()
@@ -461,12 +566,25 @@ export function createView(env: Env): View {
           reject(e)
         },
       })
-      out(wrap(JSON.parse(text) as Json, id), bytes).catch((e: unknown) => {
+      out(message(id), bytes).catch((e: unknown) => {
         end()
         reject(e)
       })
     })
   }
+
+  /** The window reads the file: the backend's state has no say in it. */
+  const read = <T extends string | Uint8Array>(form: 'text' | 'bytes', options: RequestOptions | undefined): Promise<T> => {
+    let ms: number
+    try {
+      ms = deadline(options)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+    const drop = (id: number) => void out({ t: 'cancel', id }, 0).catch(() => {})
+    return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: 'read', id, form }), 0, drop) as Promise<T>
+  }
+  const side = fileSide({ info: () => init!.file!, read, send: (m) => init !== null && send(m) })
 
   const view: View = {
     ready: readyPromise,
@@ -488,6 +606,12 @@ export function createView(env: Env): View {
     get backend() {
       return backend
     },
+    get reveal() {
+      return need(init ?? undefined, 'reveal').reveal
+    },
+    get file() {
+      return need(init ?? undefined, 'file').file === undefined ? undefined : side.file
+    },
     post(message, options) {
       return waitFor(posts, 'view.post', message, options, (data, id) => ({ t: 'msg', data, post: id })).then(() => {})
     },
@@ -508,6 +632,13 @@ export function createView(env: Env): View {
     },
     onKey: (h) => keyHandlers.add(h),
     onEscape: (h) => escapes.add(h),
+    takeDrops(target) {
+      targets.push(target)
+      const dispose = () => {
+        targets = targets.filter((t) => t !== target)
+      }
+      return { dispose, [Symbol.dispose]: dispose }
+    },
     openUrl(url) {
       let u: URL
       try {
@@ -561,6 +692,43 @@ export function createView(env: Env): View {
         ...(text === undefined ? {} : { text }),
         ...(typed === undefined ? {} : { typed }),
         ...(to === undefined ? {} : { to }),
+      })
+    },
+    get canUpload() {
+      return need(init ?? undefined, 'canUpload').upload === true
+    },
+    upload(files, options) {
+      const bad = (why: string) => Promise.reject(new AgentloftError('badParams', `upload: ${why}`))
+      if (typeof options?.folder !== 'string') return bad('folder is a folder of the project, or "" for its own')
+      const items: { path: string; file: File }[] = []
+      for (const f of files as Iterable<File | UploadItem>) {
+        const file = f instanceof File ? f : f?.file
+        if (!(file instanceof File)) return bad('files are those the person chose, each a File or { file, path }')
+        const path = f instanceof File ? f.webkitRelativePath || f.name : f.path
+        if (typeof path !== 'string' || path === '') return bad('a file has no path')
+        items.push({ path, file })
+      }
+      const { folder, onProgress: heard, signal } = options
+      const cancelled = () => new AgentloftError('cancelled', 'the upload was cancelled')
+      if (signal?.aborted) return Promise.reject(cancelled())
+      const id = nextId++
+      return new Promise<UploadResult>((resolve, reject) => {
+        const end = () => {
+          uploads.delete(id)
+          signal?.removeEventListener('abort', abort)
+        }
+        const abort = () => {
+          end()
+          out({ t: 'cancel', id }, 0).catch(() => {})
+          reject(cancelled())
+        }
+        const failed = (e: AgentloftError) => {
+          end()
+          reject(e)
+        }
+        signal?.addEventListener('abort', abort, { once: true })
+        uploads.set(id, { heard, reject: failed, resolve: (v) => (end(), resolve(v)) })
+        out({ t: 'upload', id, folder, files: items }, 0).catch(failed)
       })
     },
   }

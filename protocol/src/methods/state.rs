@@ -38,6 +38,9 @@ pub struct StateSnapshot {
     /// The projects' rooms, ended ones included; none for a guest.
     #[serde(default)]
     pub rooms: Vec<super::RoomInfo>,
+    /// The open files; a guest's say only that one is open.
+    #[serde(default)]
+    pub files: Vec<super::FileInfo>,
     /// Plugins' actions; `null` for a caller who gets none.
     #[serde(default)]
     pub actions: Option<Vec<crate::plugin::ActionInfo>>,

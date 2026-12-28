@@ -15,7 +15,7 @@ use crate::plugins::fake::{RecordingHosts, kind_of};
 use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
 use crate::ports::fake::{FixedClock, RecordingFanout};
-use crate::ports::{Layouts, Placements, Projects, Time};
+use crate::ports::{Layouts, Model as _, Placements, Projects, Time};
 use crate::router::ConnectionId;
 
 struct World {
@@ -59,8 +59,9 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
-        { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" }
-    ] });
+        { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" },
+        { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
+    ], "openers": [{ "id": "o", "title": "O", "view": "f", "files": [".md"], "write": true }] });
     r.manifest = Arc::new(serde_json::from_value(m).unwrap());
     d.set_plugin(Arc::new(r));
 }
@@ -692,6 +693,165 @@ async fn the_settings_view_is_one_standing_placement() {
     settle().await;
 }
 
+/// A file at `path`, opened by the person as a preview with plugin "a"'s opener.
+fn file(w: &World, path: &str) -> agentloft_protocol::FileInfo {
+    use crate::ports::FilePanes as _;
+    let new = crate::ports::NewFile {
+        project: w.p.clone(),
+        path: path.into(),
+        opener: agentloft_protocol::FileOpener::Plugin { plugin: a(), opener: "o".into() },
+        line: None,
+        place: agentloft_protocol::FilePlace::Tab,
+        preview: true,
+        opened_by: None,
+        typed: false,
+        by: agentloft_protocol::Opener::Shell,
+        asks: None,
+    };
+    w.d.open_file(new).unwrap()
+}
+
+/// A file's view is one placement for each generation of its pane, with no leaf of its own; what was made for the file
+/// before is nobody's from the moment the pane shows the next.
+#[tokio::test]
+async fn a_files_view_is_bound_to_its_pane_and_generation() {
+    let w = world();
+    let first = file(&w, "a.md");
+    let id = w.views.file_view(&first).unwrap();
+    assert_eq!(w.views.file_view(&first).unwrap(), id, "one for all windows");
+    assert!(crate::layout::placements(&w.d.layout(&w.p).unwrap().1).is_empty(), "no leaf");
+    let info = w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    assert_eq!((info.place, info.project.as_ref()), (ViewHost::File, Some(&w.p)));
+    let shows = info.file.unwrap();
+    assert_eq!((shows.file, shows.generation, shows.write), (first.id, first.generation, true));
+    let shown = w.views.attach(attacher(1, false), id).unwrap();
+    assert!(shown.url.contains("/a@1.0.0/views/f/index.html#al="), "{}", shown.url);
+    settle().await;
+    let connects = |c: &CallPayload| matches!(c, CallPayload::ViewConnect { host: ViewHost::File, .. });
+    assert!(calls(&w).iter().any(connects), "its backend hears of the page as of any other");
+    // It is not a view its plugin or a window closes, raises or moves.
+    assert!(w.views.close(id, "person").is_err() && w.views.raise(id).is_err());
+
+    let next = file(&w, "b.md");
+    assert_eq!((next.id, next.generation), (first.id, first.generation + 1));
+    assert!(w.d.resolve(&agentloft_protocol::Target::View(id)).is_none(), "at once, before anything is swept");
+    assert!(w.views.attach(attacher(2, false), id).is_err());
+    assert_eq!(w.views.file_view(&first).unwrap_err().reason.as_deref(), Some("changed"));
+    w.views.files_changed();
+    assert!(calls(&w).iter().any(|c| matches!(c, CallPayload::ViewDisconnect { .. })), "its page ended");
+    let then = w.views.file_view(&next).unwrap();
+    assert_ne!(then, id);
+    w.views.files_changed();
+    assert_eq!(w.views.file_view(&next).unwrap(), then, "the one of the file shown now stays");
+}
+
+/// Core's bar names who shows a file: as the manifest says, whatever the backend calls its view.
+#[tokio::test]
+async fn a_files_view_is_called_what_the_manifest_says() {
+    let w = world();
+    let id = w.views.file_view(&file(&w, "a.md")).unwrap();
+    let title = || w.views.infos().into_iter().find(|i| i.placement == id).unwrap().title;
+    let before = title();
+    let set = agentloft_protocol::HostViewsSetParams {
+        placement: id,
+        title: Some("Another plugin".into()),
+        badge: None,
+        meta: None,
+        send_to: None,
+    };
+    w.views.set(set).unwrap();
+    assert_eq!(title(), before);
+    assert_ne!(before, "Another plugin");
+}
+
+/// Off in the project, gone, or updated: the file's view closes, and is refused until the plugin opens files again.
+#[tokio::test]
+async fn a_files_view_goes_with_its_plugin() {
+    let w = world();
+    let f = file(&w, "a.md");
+    let before = w.views.file_view(&f).unwrap();
+    w.views.updated(&a());
+    assert!(w.d.placement(before).is_none());
+    let after = w.views.file_view(&f).unwrap();
+    assert_ne!(after, before, "the new code's view starts afresh");
+    record(&w.d, &[]);
+    w.views.removed(&a());
+    assert!(w.d.placement(after).is_none());
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+    // On again, without that opener.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    only_a_view(&mut r);
+    w.d.set_plugin(Arc::new(r));
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+    record(&w.d, &[&w.p]);
+    w.views.file_view(&f).unwrap();
+    // A plugin opens its views for files only through a file.
+    let mut p = open(&w, ViewHost::File, None);
+    p.view = "f".into();
+    assert_eq!(w.views.open(&key(), p).unwrap_err().code, ErrorCode::BadParams);
+}
+
+/// A linked plugin's manifest changes with no approval: an opener with another view, or none any more, leaves no page
+/// behind. The windows hear it go, and the file's view is asked for anew.
+#[tokio::test]
+async fn a_files_view_goes_when_its_opener_changes() {
+    let w = world();
+    let window = crate::outbox::Outbox::new(Identity::LocalShell, Arc::new(Over(w.d.clone())), Default::default());
+    w.fanout.add_connection(ConnectionId(1), Identity::LocalShell, window.clone());
+    let removed = || {
+        let told = window.queued_text();
+        let told = told.iter().map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap());
+        told.filter(|e| e["topic"] == "view.removed")
+            .map(|e| e["data"]["placement"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (tick, ticks) = tokio::sync::watch::channel(0);
+    w.views.follow_plugins(ticks);
+    let f = file(&w, "a.md");
+    let first = w.views.file_view(&f).unwrap();
+    w.views.attach(attacher(1, false), first).unwrap();
+    settle().await;
+
+    // A change that leaves the opener as it is closes nothing.
+    tick.send(1).unwrap();
+    settle().await;
+    assert_eq!((w.views.file_view(&f).unwrap(), removed()), (first, vec![]));
+
+    // The opener has another view.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "g", "page": "views/g/index.html", "hosts": ["file"], "title": "G" }
+    ], "openers": [{ "id": "o", "title": "O", "view": "g", "files": [".md"], "write": true }] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+    w.d.set_plugin(Arc::new(r));
+    tick.send(2).unwrap();
+    settle().await;
+    assert_eq!(removed(), vec![u64::from(first.0)]);
+    assert!(w.d.placement(first).is_none());
+    assert!(calls(&w).iter().any(|c| matches!(c, CallPayload::ViewDisconnect { .. })), "its page ended");
+    let next = w.views.file_view(&f).unwrap();
+    assert!(w.views.attach(attacher(1, false), next).unwrap().url.contains("/views/g/index.html"));
+
+    // The opener is gone: core shows the file.
+    let mut r = test_record("a", PluginScope::App, &[&w.p.0], Default::default());
+    only_a_view(&mut r);
+    w.d.set_plugin(Arc::new(r));
+    tick.send(3).unwrap();
+    settle().await;
+    assert_eq!(removed(), vec![u64::from(first.0), u64::from(next.0)]);
+    assert_eq!(w.views.file_view(&f).unwrap_err().code, ErrorCode::Refused);
+}
+
+/// Gives a record the view for files, and no opener.
+fn only_a_view(r: &mut crate::plugins::record::PluginRecord) {
+    let mut m = serde_json::to_value(&*r.manifest).unwrap();
+    m["contributes"] = serde_json::json!({ "views": [
+        { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
+    ] });
+    r.manifest = Arc::new(serde_json::from_value(m).unwrap());
+}
+
 #[tokio::test]
 async fn a_page_acts_only_in_its_own_owners_client() {
     let w = world();
@@ -768,7 +928,7 @@ fn post(
     placement: PlacementId,
     data: serde_json::Value,
 ) -> Result<(), agentloft_protocol::WireError> {
-    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, req: Some(4) };
+    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, act: None, req: Some(4) };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline))
         .expect("a scripted backend answers at once")
@@ -791,6 +951,7 @@ async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect()
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -806,6 +967,7 @@ async fn a_message_from_a_page_its_run_does_not_know_is_sent_after_its_connect()
         instance: mine.instance,
         data: serde_json::json!({"hi": 2}),
         gesture: false,
+        act: None,
         req: None,
     };
     w.views.post(ConnectionId(1), p, deadline).await.unwrap();
@@ -829,6 +991,7 @@ async fn a_message_waits_for_the_connect_on_its_way() {
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -862,6 +1025,7 @@ async fn a_cancelled_message_leaves_its_connect_running() {
         instance: mine.instance,
         data: serde_json::json!({"hi": 1}),
         gesture: false,
+        act: None,
         req: None,
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -904,6 +1068,35 @@ async fn a_post_reaches_the_backend_with_its_pages_from() {
         "each page's own From"
     );
     assert_eq!(*w.effects.0.lock().unwrap(), vec!["gesture 1".to_string(), "gesture 2".to_string()]);
+}
+
+/// However many messages the page posts for one act of the person's, they carry the one click; the window's next number is
+/// another. A message without one carries none.
+#[tokio::test]
+async fn one_act_is_one_click_in_all_its_messages() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let (mine, theirs) = (attacher(1, false), attacher(2, false));
+    let (mine, theirs) = (w.views.attach(mine, placement).unwrap(), w.views.attach(theirs, placement).unwrap());
+    settle().await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let say_as = |connection, instance, act: Option<u32>, gesture| {
+        let data = serde_json::json!(1);
+        let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture, act, req: None };
+        futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(connection), p, deadline)).unwrap().unwrap();
+        w.hosts.acts.lock().unwrap().last().cloned().unwrap()
+    };
+    let say = |connection, instance, act: Option<u32>| say_as(connection, instance, act, act.is_some());
+    assert!(say_as(1, mine.instance, Some(1), false).is_none(), "no act begins without the person");
+    let first = say(1, mine.instance, Some(1)).unwrap();
+    assert!(Arc::ptr_eq(&first, &say_as(1, mine.instance, Some(1), false).unwrap()));
+    for _ in 0..20 {
+        assert!(Arc::ptr_eq(&first, &say(1, mine.instance, Some(1)).unwrap()));
+    }
+    assert!(say(1, mine.instance, None).is_none());
+    assert!(!Arc::ptr_eq(&first, &say(2, theirs.instance, Some(1)).unwrap()), "each window counts its own");
+    assert!(!Arc::ptr_eq(&first, &say(1, mine.instance, Some(2)).unwrap()));
 }
 
 #[tokio::test]

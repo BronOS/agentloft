@@ -1,27 +1,34 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { Layout, ProjectId, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
+import type { Held } from '../files/FileBar.tsx'
+import { TrashQuestion } from '../files/Trash.tsx'
 import { CloseRoom } from '../rooms/CloseRoom.tsx'
-import { InviteDialog } from '../settings/InviteDialog.tsx'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
-import { topOfView } from '@agentloft/sdk/layout.ts'
+import { filesOf, topOfFile, topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
 import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
-import { programName } from './tabs.ts'
+import { isLone, programName } from './tabs.ts'
+
+const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
+const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
 
 let current: Ask | null = null
 const listeners = new Set<() => void>()
 const set = (a: Ask | null) => {
+  const was = current
   current = a
+  if (was?.kind === 'trash') was.answer(false)
   for (const l of listeners) l()
 }
 
@@ -38,6 +45,11 @@ export function endCloseQuestion(placement: number, ask: number): void {
   if (current?.kind === 'closeView' && current.placement === placement && current.ask === ask) done()
 }
 
+/** The same for a question about the Trash: the call that asked is over. */
+export function endTrashQuestion(ask: number): void {
+  if (current?.kind === 'trash' && current.ask.ask === ask) done()
+}
+
 const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => void listeners.delete(l)
@@ -46,7 +58,7 @@ const subscribe = (l: () => void) => {
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
   const { model, session } = useApp()
-  const { project, tabs, rooms, guest, actions, layout, notice } = useWin()
+  const { project, tabs, files, rooms, guest, actions, layout, notice } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
@@ -56,12 +68,22 @@ export function DialogHost() {
   }
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
-  const list = project ? (model.tabs[project.id] ?? []) : []
   const closingOne = closing.length === 1 ? closing[0]! : null
   const inShells = useInShells(closing)
+  /** The projects Share was asked for. Each has a dialog of its own, loaded when first asked for, then kept: a link still
+   * being made when it closes is there when it opens again, and never under another project's name. */
+  const [sharing, setSharing] = useState<readonly ProjectId[]>([])
+  if (asked?.kind === 'share' && project && !sharing.includes(project.id)) setSharing([...sharing, project.id])
   const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // Ended or deleted meanwhile, elsewhere: nothing left to ask.
   const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
+  const opening = asked?.kind === 'openWith' ? asked.file : null
+  // A preview that went on to another file takes the question away.
+  const pane = opening && 'id' in opening ? files.get(opening.id) : undefined
+  const ran = opening && 'terminal' in opening ? tabs.get(opening.terminal) : undefined
+  const trash = asked?.kind === 'trash' ? asked : null
+  const trashBy = model.plugins?.find((p) => p.id === trash?.ask.plugin)
+  const openWith = opening && 'path' in opening ? opening : opening && 'id' in opening ? (pane?.generation === opening.generation ? pane : null) : ran?.file ? { project: ran.project, path: ran.file.path } : null
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
   const closeAsked = asked?.kind === 'closeView' ? asked : null
   const unsaved = closeAsked ? model.views[closeAsked.placement]?.dirty === true : false
@@ -134,6 +156,20 @@ export function DialogHost() {
               else if (closingView) actions.closeView(closingView.placement, { asked: true })
             }}
           />
+          {openWith ? (
+            <Suspense fallback={null}>
+              <OpenWith key={JSON.stringify(opening)} f={openWith} held={pane ? heldIn(layout, pane.id) : 'tab'} onClose={done} />
+            </Suspense>
+          ) : null}
+          <TrashQuestion
+            ask={trash?.ask ?? null}
+            project={trash?.ask.project && trash.ask.project !== project?.id ? (model.projects.find((p) => p.id === trash.ask.project)?.name ?? '') : null}
+            by={trashBy?.source.kind === 'bundled' ? null : (trashBy?.name ?? trash?.ask.plugin ?? null)}
+            onAnswer={(yes) => {
+              trash?.answer(yes)
+              if (trash) endTrashQuestion(trash.ask.ask)
+            }}
+          />
           <CloseRoom
             room={closingRoom && !closingRoom.ended ? closingRoom : null}
             onCancel={done}
@@ -159,11 +195,24 @@ export function DialogHost() {
               )
             }}
           />
-          {project ? <InviteDialog project={project} tabs={list} open={asked?.kind === 'share'} onClose={done} /> : null}
+          {model.projects
+            .filter((p) => sharing.includes(p.id))
+            .map((p) => (
+              <Suspense key={p.id} fallback={null}>
+                <InviteDialog project={p} tabs={model.tabs[p.id] ?? []} open={asked?.kind === 'share' && p.id === project?.id} onClose={done} />
+              </Suspense>
+            ))}
         </>
       )}
     </>
   )
+}
+
+/** How the layout holds an open file. */
+function heldIn(l: Layout, file: number): Held {
+  const top = topOfFile(l, file)
+  if (top) return isLone(top) ? 'tab' : 'cell'
+  return l.overlays.some((o) => filesOf(o).includes(file)) ? 'over' : 'panel'
 }
 
 /** Asked before closing several tabs at once (a group or a split): every one is named, the running commands said so. */

@@ -39,7 +39,10 @@ pub(crate) fn home() -> Option<PathBuf> {
 fn add(state: &State, folder: &str, home: Option<&Path>) -> Result<ProjectInfo, HandlerError> {
     let folder = expand(folder, home)?;
     check(&folder)?;
-    Ok(state.project_store.add(folder)?.info())
+    let before = crate::handlers::plugin::manage::projects_before(state);
+    let record = state.project_store.add(folder)?;
+    crate::handlers::plugin::manage::project_added(state, &record.id, &before);
+    Ok(record.info())
 }
 
 fn expand(folder: &str, home: Option<&Path>) -> Result<PathBuf, HandlerError> {
@@ -101,7 +104,7 @@ fn finish_removal(
     stopped: crate::handlers::plugin::manage::RemovalStops,
 ) -> Result<(), HandlerError> {
     let folder = state.model.project(project).map(|p| p.folder);
-    let shown = state.pages.folders_of(project);
+    let shown = state.folders.folders_of(project).into_iter().map(|a| a.folder).collect();
     state.project_store.retire(project)?;
     // Before the delete, which takes the guests out of memory: after it nothing would close their connections. So a
     // delete that fails leaves them ended, which fails closed.
@@ -114,6 +117,9 @@ fn finish_removal(
     state.project_store.remove(project)?;
     // Its pages went with it, and so do their file servers.
     crate::handlers::browser::project_gone(state, folder, shown);
+    state.transfers.watching.sweep();
+    crate::handlers::files::end_downloads(state, project);
+    state.transfers.uploads.taken_back(project);
     // Only once the delete is committed: a failed one leaves every tab as it was.
     crate::ports::Terminals::close_project(state, project);
     Ok(())
@@ -231,7 +237,10 @@ mod tests {
             clock: Arc::new(crate::ports::SystemClock),
             layouts: d.clone(),
             pages: d.clone(),
+            folders: d.clone(),
             rooms: d.clone(),
+            file_panes: d.clone(),
+            save_temps: d.clone(),
             plugins: crate::plugins::Hub::fake(),
         };
         let grid: crate::state::GridFactory = Arc::new(|c, r| Box::new(ReplayGrid::new(c, r)));

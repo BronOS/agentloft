@@ -53,6 +53,23 @@ If the server has no agentloft, the app offers to install it, and offers an upda
 
 A browser or a phone cannot do this: they need a link, and an address they can reach.
 
+## Files from another computer
+
+From a browser, or from the desktop app connected to another computer, the Files panel can move files both ways:
+
+- **Download**: right click a file or a folder. A folder comes as one `.zip`, without its `.git` folder and without
+  links. At most 2 GB and 20,000 files.
+- **Upload**: "Upload files…" or "Upload a folder…" puts them into a folder of the project. At most 2,000 at once, 2 GB
+  each. If a name is taken, you choose to keep both, replace or skip.
+- **Drop on a terminal**: the files are copied to a temporary folder on the daemon's computer, kept for seven days, and
+  their paths are typed for you, without Enter.
+- **Drop** files or folders on the Files tree to put them into the folder under the pointer. In a browser, and in the
+  app's window on another computer, they are uploaded. In the app on the computer agentloft runs on they are copied.
+  This is built, but a real drag from Finder is not tried yet.
+
+In the desktop app on the daemon's own computer the files are already there, so it shows them in Finder or the file
+manager instead. Guests cannot see or move files.
+
 ## A proxy on the same computer
 
 Leave the listen address as it is and set the public URL only.

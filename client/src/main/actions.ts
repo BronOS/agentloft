@@ -5,6 +5,9 @@ import { appWindow, type AppWindow } from '@agentloft/sdk/bridge.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type {
   EntryId,
+  FileAt,
+  FileOpener,
+  FilePlace,
   Item,
   Launch,
   Layout,
@@ -19,13 +22,16 @@ import type {
   Top,
   Zone,
 } from '@agentloft/sdk/protocol.gen.ts'
-import { panes } from '@agentloft/sdk/layout.ts'
+import { panes, topOfFile } from '@agentloft/sdk/layout.ts'
 import { why, type Ask } from '../context.ts'
+import { held } from '../files/held.ts'
+import { parts } from '../files/names.ts'
+import { openInSystem } from '../files/system.ts'
 import { routePath } from '../session/routes.ts'
 import type { Model } from '../session/model.ts'
 import type { Status } from '../session/session.ts'
 import { roomName } from '../rooms/names.ts'
-import { focus } from '../terminal/focus.ts'
+import { focus, wentOn } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import type { PanelStore } from './panelStore.ts'
 import { itemOfKey, leafOfKey, sideOf } from './shown.ts'
@@ -56,6 +62,20 @@ export interface Actions {
   openPage(side?: Zone): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
+  /** Moves an open file to a tab of its own or an overlay; it is kept then. */
+  placeFile(file: number, place: FilePlace): Promise<void>
+  /** Opens a file of a project with what the person chose for it. `by`: a plugin whose page the person clicked in, which
+   * gains nothing by it. */
+  openFile(at: Methods['files.open']['params']): Promise<void>
+  /** Opens a file the person clicked in a terminal, over it when the terminal is an overlay itself. It stays open. */
+  openPath(project: string, path: string, line?: number, over?: boolean): void
+  /** Opens a file, a pane's or by its path, with another opener: its pane is kept then, and a command's terminal takes
+   * the pane's place. Whoever asked says why it could not. */
+  openFileWith(at: FileAt, how: { opener: FileOpener; place: FilePlace; always: boolean }): Promise<void>
+  /** Keeps the preview: the next file looked at does not take its place. */
+  keepFile(file: number): void
+  /** Closes a file's pane; the file itself stays. */
+  closeFile(file: number): void
   /** Shows a room where it is, or puts it there: the right panel when it is nowhere. */
   showRoom(room: number, place?: PagePlace): Promise<void>
   /** Hides a room's pane; the room goes on, and a notice says where to find it. */
@@ -96,12 +116,17 @@ export interface ActionDeps {
   panels(): PanelStore | null
   /** A terminal this window opened (the person's act): the window may switch to it. */
   opened(terminal: number): void
+  /** The terminal of the person's command for a file, new or there already: shown where it is, with the keys. */
+  openedCommand(terminal: number): void
   /** A page opened or moved here: shown where it is, with the keys. */
   openedPage(page: number): void
   /** A room shown or moved here: shown where it is, with the keys. */
   openedRoom(room: number): void
-  /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was. */
-  closed(terminal: number, next: number | null): void
+  /** The same for a file. */
+  openedFile(file: number, keys?: boolean): void
+  /** A close from here went through; `next`: the tab after it (else before it) in its project, as it was; `wentOn`: the
+   * person has gone on to another control since they asked. */
+  closed(terminal: number, next: number | null, wentOn: boolean): void
   /** Shows a project: in the desktop app in its own window, in a browser here; `newWindow`: one more window onto it. */
   openProject(id: ProjectId, newWindow: boolean): void
   showTab(project: ProjectId, terminal: number): void
@@ -112,8 +137,8 @@ const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [],
 /** The terminals a layout item holds: a pane's own, or every pane of a split or group. */
 function terminalsOf(l: Layout, item: LayoutItem): number[] {
   if (item.kind === 'terminal') return [item.terminal]
-  // A plugin view, a page or a room holds no terminal.
-  if (item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return []
+  // A plugin view, a page, a room or a file holds no terminal.
+  if (item.kind !== 'node') return []
   const find = (t: Top | Item): number[] | null => {
     if (isLone(t)) return null
     if (t.id === item.node) return panes(t)
@@ -131,12 +156,15 @@ function terminalsOf(l: Layout, item: LayoutItem): number[] {
 }
 
 /**
- * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only. The online guests of the
- * project whose scope covers any of them; null when nobody is watching.
+ * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only, and there no file opened in a
+ * terminal program. The online guests of the project whose scope covers any of them; null when nobody is watching.
  */
 export function lostSight(m: Model, project: ProjectId, terminals: readonly number[]): string | null {
+  const files = new Set((m.tabs[project] ?? []).filter((t) => t.file).map((t) => t.terminal))
+  const seen = terminals.filter((t) => !files.has(t))
+  if (seen.length === 0) return null
   const names = (m.access?.guests ?? [])
-    .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => terminals.includes(t))))
+    .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => seen.includes(t))))
     .map((g) => g.name)
   if (names.length === 0) return null
   if (names.length === 1) return `${names[0]} no longer sees it.`
@@ -248,7 +276,15 @@ export function downNotice(status: Status, guest: boolean): { title: string; tex
  * end then reads as closed here. A close that asks and is cancelled never gets here. */
 export const closesSent = new Set<number>()
 
+/** Open files this page sent a close for: the tab that takes the place of one gets the keys. */
+export const filesClosing = new Set<number>()
+
+/** A file asked for again within this many ms has already gone to the system's app. */
+const TWICE = 1000
+
 export function createActions(d: ActionDeps): Actions {
+  /** What went to the system's app last. */
+  let handed = { what: '', at: -Infinity }
   const fail = (what: string) => (e: unknown) => d.notice(`${what} ${refusalWords(e)}`, { error: true })
   const layout = () => {
     const p = d.project()
@@ -269,6 +305,12 @@ export function createActions(d: ActionDeps): Actions {
   }
   const looking = new Set<number>()
 
+  /** An open file as this window draws it now: what is meant for it is refused once its pane shows another. */
+  const pane = (file: number) => {
+    const f = d.model().files[file]
+    return f ? { file, generation: f.generation } : null
+  }
+
   /** A shell for the empty bottom panel is on its way. */
   let starting = false
 
@@ -285,9 +327,10 @@ export function createActions(d: ActionDeps): Actions {
     const at = list.findIndex((t) => t.terminal === terminal)
     const next = list[at + 1] ?? list[at - 1] ?? null
     const undo = focus.closing(terminal)
+    const moved = wentOn()
     closesSent.add(terminal)
     d.call('terminal.close', { terminal })
-      .then(() => d.closed(terminal, next?.terminal ?? null))
+      .then(() => d.closed(terminal, next?.terminal ?? null, moved()))
       .catch((e: unknown) => {
         undo()
         closesSent.delete(terminal)
@@ -342,7 +385,7 @@ export function createActions(d: ActionDeps): Actions {
     },
     async rename(item, name) {
       const p = d.project()
-      if (!p || item.kind === 'view' || item.kind === 'page' || item.kind === 'room') return
+      if (!p || (item.kind !== 'terminal' && item.kind !== 'node')) return
       const call =
         item.kind === 'terminal'
           ? d.call('terminal.rename', { terminal: item.terminal, title: name })
@@ -401,6 +444,62 @@ export function createActions(d: ActionDeps): Actions {
     },
     closePage(page) {
       d.call('browser.close', { page }).catch(fail('The page was not closed.'))
+    },
+    async placeFile(file, place) {
+      const at = pane(file)
+      if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
+    },
+    async openFile(at) {
+      const it = await d.call('files.open', at)
+      if (it.kind === 'terminal') return d.openedCommand(it.terminal)
+      // The daemon answers it only to the app's own window here.
+      if (it.kind === 'system') {
+        // A double click asks twice, and an app started twice may be two windows.
+        const what = `${at.project}\n${it.path}`
+        const now = performance.now()
+        const twice = handed.what === what && now - handed.at < TWICE
+        handed = { what, at: now }
+        return twice ? undefined : openInSystem?.(at.project, it.path)
+      }
+      // A plugin's page that only previews keeps the keys: the person goes on from file to file there.
+      if (d.project()?.id === at.project) return d.openedFile(it.file.id, at.by === undefined || at.keep !== false)
+      const { name } = parts(it.file.path)
+      d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === at.project)?.name ?? 'its project'}`)
+    },
+    openPath(project, path, line, over = false) {
+      this.openFile({ project, path, keep: true, ...(line ? { line } : {}), ...(over ? { place: 'overlay' as const } : {}) }).catch(fail('The file did not open.'))
+    },
+    async openFileWith(at, how) {
+      const it = await d.call('files.openWith', { ...at, ...how })
+      if (it.kind === 'file') d.openedFile(it.file.id)
+      else if (it.kind === 'terminal') d.openedCommand(it.terminal)
+    },
+    keepFile(file) {
+      const at = pane(file)
+      if (at) d.call('files.keep', at).catch(fail('The tab was not kept.'))
+    },
+    closeFile(file) {
+      const at = pane(file)
+      if (!at) return
+      const close = () => {
+        filesClosing.add(file)
+        // One pane of a split with the keys in it: once it is gone they are the shown terminal's. A file that is the tab
+        // on show has its successor instead (Main.tsx), and an overlay's keys are the stack's.
+        const shown = topOfFile(layout(), file) ? d.shown() : null
+        d.call('files.close', at).then(
+          () => {
+            if (shown !== null && focus.terminal === null) focus.take(shown)
+          },
+          (e: unknown) => {
+            filesClosing.delete(file)
+            fail('The file was not closed.')(e)
+          },
+        )
+      }
+      // What is typed in it is saved first. When it cannot be, the pane comes in sight and asks.
+      const saved = held.closing?.(at)
+      if (saved) void saved.then((yes) => (yes ? close() : d.openedFile(file)))
+      else close()
     },
     async showRoom(room, place) {
       await d.call('room.show', { room, ...(place ? { place } : {}) }).then(() => d.openedRoom(room), fail('The room did not open.'))

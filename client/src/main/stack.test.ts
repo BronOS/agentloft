@@ -1,7 +1,7 @@
 import type { Opener, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { Overlay } from '@agentloft/sdk/protocol.gen.ts'
 import { describe, expect, it } from 'vitest'
-import { EMPTY, act, hide, onLayout, outOfSight, pressEntry, pressKey, sizeOf, type Stack } from './stack.ts'
+import { EMPTY, act, hide, onLayout, outOfSight, overlayId, pageOfId, placementOf, pressEntry, pressKey, roomOfId, sizeOf, type Stack } from './stack.ts'
 
 const ME = 7
 const me = (opened: number[] = []) => ({ connection: ME, opened: new Set(opened) })
@@ -12,6 +12,18 @@ const agent: Opener = { kind: 'agent', terminal: 3 }
 const none = () => false
 const tab = (terminal: number) => ({ terminal }) as TabInfo
 const sixNeeds = (t: TabInfo) => t.terminal === 6
+
+describe('an overlay’s id', () => {
+  it('names one overlay of one kind, up to the last id there is', () => {
+    const opener: Opener = { kind: 'shell' }
+    const last = 2 ** 32 - 1
+    const ids = [1, last].flatMap((n): Overlay[] => [{ terminal: n, opener }, { placement: n, opener }, { page: n, opener }, { room: n, opener }, { file: n, opener }]).map(overlayId)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids.map(placementOf)).toEqual([null, 1, null, null, null, null, last, null, null, null])
+    expect(ids.map(pageOfId)).toEqual([null, null, 1, null, null, null, null, last, null, null])
+    expect(ids.map(roomOfId)).toEqual([null, null, null, 1, null, null, null, null, last, null])
+  })
+})
 
 describe('the overlay key', () => {
   it('opens the quick terminal, hides the stack, shows it again', () => {

@@ -1,10 +1,11 @@
-import type { ClientOptions, Transfers } from "../../../sdk/src/plugin/ctx.ts";
+import type { ShowFileOptions, Transfers } from "../../../sdk/src/plugin/ctx.ts";
+import { shown } from "./files.ts";
 import type { Host } from "./host.ts";
 
 export function transfers(host: Host): Transfers {
   return {
-    async offer(path: string, options?: ClientOptions): Promise<void> {
-      await host.call("host.transfers.offer", { path, client: options?.client ?? host.rpc.current()?.client }, options);
+    async offer(path: string, options?: ShowFileOptions): Promise<void> {
+      await host.call("host.transfers.offer", shown(host, path, options), options);
     },
   };
 }

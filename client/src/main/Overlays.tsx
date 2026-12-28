@@ -7,7 +7,7 @@ import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf } from '@agentloft/sdk/keymap.ts'
 import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
-import type { EntryId, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
+import type { EntryId, FileInfo, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { useApp, useHere, useWin, type Win } from '../context.ts'
 import { setWhere, where } from '../keys.ts'
@@ -15,6 +15,7 @@ import { useOwn } from '../own.ts'
 import { focus } from '../terminal/focus.ts'
 import {
   dropTypedBefore,
+  focusNow,
   focusTerminal,
   openedHere,
   TerminalView,
@@ -29,10 +30,14 @@ import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
 import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
-import { act, EMPTY, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, roomOfId, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
+import { act, EMPTY, fileOfId, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, roomOfId, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
 import { pageName, type Pages } from '../browser/names.ts'
 import { roomName, type Rooms } from '../rooms/names.ts'
+import { FilePane } from '../files/FilePane.tsx'
+import { focusFile } from '../files/keys.ts'
+import { fileName, type Files } from '../files/names.ts'
+import { viewsOfFiles } from '../files/views.ts'
 import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
@@ -99,6 +104,34 @@ export function hideOverlays(): void {
   hideStack(state.shown)
 }
 
+/** A file the person opened from the shell they type in: over the stack when it is an overlay itself. Else the stack goes
+ * out of its way, and this answers false: the file is in the tab row or a panel. */
+export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: readonly Overlay[]): boolean {
+  const o = overlays.find((x) => 'file' in x && x.file === f.id)
+  return raise(o && overlayId(o), (call) => call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }))
+}
+
+/** The same for the terminal of the person's command for a file, also when they opened it from this window. */
+export function raiseCommand(t: Pick<TabInfo, 'terminal' | 'project' | 'file'>, overlays: readonly Overlay[]): boolean {
+  const o = overlays.find((x) => 'terminal' in x && x.terminal === t.terminal)
+  // A file that is open in a command comes up there, whatever opens its kind now.
+  return raise(o && overlayId(o), (call) => call('files.open', { project: t.project, path: t.file?.path ?? '' }))
+}
+
+function raise(id: OverlayId | undefined, up: (call: Call) => Promise<unknown>): boolean {
+  if (id === undefined) {
+    if (state.stack.shown) hideStack(state.shown)
+    return false
+  }
+  if (state.stack.top === id) showStack()
+  else if (state.call) {
+    state.mine.add(id)
+    // Closed meanwhile, there is nothing to raise.
+    up(state.call).catch(() => state.mine.delete(id))
+  }
+  return true
+}
+
 /** Shows the top overlay again, with the keys: the overlay key, the mark. */
 function showStack(): void {
   const s = act(state.stack)
@@ -118,6 +151,11 @@ function giveKeys(id: OverlayId): void {
   if (room !== null) {
     focus.off()
     return focusRoom(room)
+  }
+  const file = fileOfId(id)
+  if (file !== null) {
+    focus.off()
+    return focusFile(file)
   }
   const p = placementOf(id)
   if (p === null) return focus.take(id)
@@ -268,8 +306,9 @@ function openerWords(o: Overlay, tabs: ReadonlyMap<number, TabInfo>): string {
 }
 
 /** The name of an overlay that is not a terminal's. */
-export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages, rooms: Rooms): string {
+export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: ReadonlyMap<number, ViewInfo>, pages: Pages, rooms: Rooms, files: Files): string {
   if ('room' in o) return roomName(rooms.get(o.room))
+  if ('file' in o) return fileName(files.get(o.file))
   return 'page' in o ? pageName(pages.get(o.page), o.page) : (views.get(o.placement)?.title ?? '')
 }
 
@@ -297,7 +336,7 @@ export function Overlays(): ReactNode {
   const { overlaySize } = useOwn()
   const w = useWin()
   const { tab: shownTab } = useHere()
-  const { project, layout, tabs, views, pages, rooms, guest } = w
+  const { project, layout, tabs, views, pages, rooms, files, guest } = w
   const stack = useStack()
   const dialog = useRef<HTMLDialogElement>(null)
   /** The dialog is being closed here (the stack hid, or its top went away), not by the browser. */
@@ -320,7 +359,9 @@ export function Overlays(): ReactNode {
     state.call = (method, params) => session.call(method, params)
     state.model = () => session.view.model
     state.connection = () => session.client?.connection ?? -1
-    state.shown = shownTab?.terminal ?? null
+    // With no terminal in the tab row the address falls back to any of the project's, which may be an overlay's own.
+    const over = layout.overlays.some((o) => 'terminal' in o && o.terminal === shownTab?.terminal)
+    state.shown = over ? null : (shownTab?.terminal ?? null)
   })
 
   // Another project: its own stack, hidden until a person shows it (its overlays are in the mark).
@@ -366,7 +407,7 @@ export function Overlays(): ReactNode {
       focus.onChange(() => {
         const s = state.stack
         // A view's page takes the keys by a click in it, not through the terminals' focus.
-        if (s.top !== null && (placementOf(s.top) !== null || pageOfId(s.top) !== null || roomOfId(s.top) !== null)) return
+        if (s.top !== null && (placementOf(s.top) !== null || pageOfId(s.top) !== null || roomOfId(s.top) !== null || fileOfId(s.top) !== null)) return
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
@@ -385,10 +426,18 @@ export function Overlays(): ReactNode {
   const topView = top && 'placement' in top ? top.placement : null
   const topPage = top && 'page' in top ? top.page : null
   const topRoom = top && 'room' in top ? top.room : null
-  const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null || topRoom !== null)
+  const topFile = top && 'file' in top ? top.file : null
+  const open = !guest && top !== null && (topTab !== null || topView !== null || topPage !== null || topRoom !== null || topFile !== null)
   /** The pages of the views in the stack, for Esc from core's own chrome. */
   const handles = useRef(new Map<number, FrameHandle>())
-  const overlayViews = useMemo(() => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : [])), [layout.overlays])
+  const overlayViews = useMemo(
+    () => layout.overlays.flatMap((o) => ('placement' in o ? [o.placement] : 'file' in o ? viewsOfFiles([o.file], files, views) : [])),
+    [layout.overlays, files, views],
+  )
+  const closeFile = (file: number) => {
+    if (stack.top !== null) state.closing.add(stack.top)
+    w.actions.closeFile(file)
+  }
 
   const overlayPages = useMemo(() => layout.overlays.flatMap(pagesOf), [layout.overlays])
 
@@ -402,7 +451,9 @@ export function Overlays(): ReactNode {
     if (open && !d.open) d.showModal()
     if (!open && d.open) {
       closingHere.current = true
+      // It gives the browser's focus back to what had it when it opened: gone by now (the mark), that is the page itself.
       d.close()
+      focusNow()
     }
     if (!open || stack.top === null) return
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
@@ -417,7 +468,7 @@ export function Overlays(): ReactNode {
   const size = top ? sizeOf(top, overlaySize) : 90
   const key = hideKey()
   const titleId = top ? `ovl-${overlayId(top)}-t` : undefined
-  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages, rooms)))
+  const below = layout.overlays.slice(0, -1).flatMap((o) => ('terminal' in o ? (tabs.get(o.terminal)?.title ?? []) : overlayName(o, views, pages, rooms, files)))
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a modal dialog: a click on its backdrop hides it, and Esc must not close it
     <dialog
@@ -438,6 +489,14 @@ export function Overlays(): ReactNode {
         if (e.key === 'Escape' && topRoom !== null && (e.target as Element).closest('dialog, [popover]') === e.currentTarget) {
           e.preventDefault()
           w.actions.hideRoom(topRoom)
+          return
+        }
+        // The same over a file, after its plugin's page, if one shows it: core's own text has no use for Esc.
+        if (e.key === 'Escape' && topFile !== null && (e.target as Element).closest('dialog, [popover]') === e.currentTarget) {
+          e.preventDefault()
+          const page = handles.current.get(viewsOfFiles([topFile], files, views)[0] ?? -1)
+          if (!page) closeFile(topFile)
+          else void page.escape().then((used) => !used && closeFile(topFile))
           return
         }
         if (e.target !== e.currentTarget) return
@@ -553,13 +612,41 @@ export function Overlays(): ReactNode {
           </div>
         </>
       ) : null}
+      {open && top && topFile !== null ? (
+        <>
+          {Array.from({ length: Math.min(under, 2) }, (_, i) => (
+            <span key={i} className="pile" aria-hidden="true" />
+          ))}
+          <FilePane
+            key={topFile}
+            file={topFile}
+            held="over"
+            titleId={titleId}
+            onClose={() => stack.top !== null && state.closing.add(stack.top)}
+            extra={
+              <>
+                {under > 0 ? <span className="al-sr">, {under} more under it</span> : null}
+                {stack.keys ? null : (
+                  <span className="nokeys" title="It opened without the keys, so your typing stayed where it was. Click it to give it the keys.">
+                    from {openerWords(top, tabs)} · click to use
+                  </span>
+                )}
+              </>
+            }
+          />
+        </>
+      ) : null}
       <PageLayer pages={overlayPages} under={UNDER_CORE_DIALOGS} className="ovl-layer" />
       <ViewLayer
         placements={overlayViews}
         under={UNDER_CORE_DIALOGS}
         className="ovl-layer"
         // An Esc the page did not use, with the keys in the page: the view closes, as on core's chrome.
-        onEscape={(p) => w.actions.closeView(p)}
+        onEscape={(p) => {
+          const file = views.get(p)?.file?.file
+          if (file === undefined) w.actions.closeView(p)
+          else closeFile(file)
+        }}
         handle={(p, h) => {
           if (h) handles.current.set(p, h)
           else handles.current.delete(p)
@@ -611,6 +698,7 @@ export function Overlays(): ReactNode {
               folder={project.folder ?? null}
               active
               onClose={(t) => w.actions.close([t.terminal])}
+              onPath={(path, line) => w.actions.openPath(topTab.project, path, line, true)}
             />
           </div>
         </>

@@ -80,6 +80,9 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                     left.await;
                 }
             }
+            if p.on {
+                place_panels(&s, &m, &p.plugin, &changed);
+            }
             changed_info(&s, &m, &p.plugin);
             crate::agents::detect::ask(&s, &p.plugin);
             Ok(Empty {})
@@ -195,6 +198,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                     package: None,
                     enable_in: None,
                     delete_old_data: false,
+                    open_types: true,
                 })),
             };
             stage(&m, &call.identity, &manifest, hash, source, approving).map_err(HandlerError)
@@ -305,6 +309,7 @@ fn stage(
 ) -> Result<Staged, WireError> {
     let judgment = m.judgment(manifest, &source)?;
     let (downgrade, old_data) = (judgment.downgrade, judgment.old_data.clone());
+    let takes = Some(m.takes(manifest)?).filter(|lines| !lines.is_empty());
     let installed = m.row(&manifest.id).filter(|r| r.state != RowState::Removed);
     let before = installed.as_ref().and_then(|r| r.manifest.as_ref().map(|(old, _)| (r, old.clone())));
     let (permissions, kept, installed) = match before {
@@ -334,6 +339,7 @@ fn stage(
         downgrade,
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         old_data: old_data.map(|source| OldData { source }),
+        takes,
     };
     let mut stages = m.stages.lock().expect("stages");
     let id = stages
@@ -447,6 +453,7 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
         package: Some(fetched),
         enable_in: None,
         delete_old_data: false,
+        open_types: true,
     };
     stage(&m, owner, &manifest, hash, source, Approving::Install(Box::new(install))).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -487,6 +494,7 @@ async fn approve(
         manifest_hash: staged.manifest_hash.clone(),
         old_data: p.old_data,
         enable_in: p.enable_in.clone(),
+        open_types: p.open_types,
     };
     super::settings::approved_as::<PluginApprove>(
         links,
@@ -534,6 +542,7 @@ async fn approve(
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
+            install.open_types = p.open_types;
             // Off the async workers, as all the registry's file work under its lock is (the package kept, old data
             // deleted).
             let (mm, judged) = (m.clone(), st.judged.clone());
@@ -855,6 +864,45 @@ impl RemovalStops {
     }
 }
 
+/// What [`project_added`] is told of: the projects there are before one is added.
+pub(crate) fn projects_before(s: &State) -> Vec<ProjectId> {
+    manager(s).map(|m| m.projects_now()).unwrap_or_default()
+}
+
+/// A project was added (called by `project.add`): the plugins on from the start come on in it. One that was there
+/// already stays as it is.
+pub(crate) fn project_added(s: &State, project: &ProjectId, before: &[ProjectId]) {
+    let Ok(m) = manager(s) else { return };
+    if before.contains(project) {
+        return;
+    }
+    for plugin in m.project_added(project) {
+        place_panels(s, &m, &plugin, std::slice::from_ref(project));
+        changed_info(s, &m, &plugin);
+    }
+}
+
+/// The daemon started: the plugins on from the start that this agentloft is the first to have get their panels in the
+/// projects there are. Later starts place nothing, so a panel the person moved or closed stays so.
+pub(crate) fn place_fresh(s: &State) {
+    let Ok(m) = manager(s) else { return };
+    for plugin in m.take_fresh() {
+        let on: Vec<ProjectId> = m.row(&plugin).map(|r| r.on.into_iter().collect()).unwrap_or_default();
+        place_panels(s, &m, &plugin, &on);
+    }
+}
+
+/// A plugin that is on from the start puts its panels where it comes on: nobody opened it by hand, and its backend does
+/// not run before a view of it is seen. Any other plugin opens its own.
+fn place_panels(s: &State, m: &Plugins, plugin: &PluginId, projects: &[ProjectId]) {
+    if m.row(plugin).is_none_or(|row| m.on_in_new_projects(&row).is_none()) {
+        return;
+    }
+    for project in projects {
+        s.plugins.views.place_panels(plugin, project);
+    }
+}
+
 /// A project is about to be removed (called by `project.remove` before it is retired, so the project is all still
 /// there): its views close while its layout is there, and the backends that served it start stopping, a project
 /// plugin's there and an app plugin's when it is on nowhere else, with a turn-off held for each (D77's order: a stop
@@ -967,6 +1015,11 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
             })
             .collect()
     });
+    let mut permissions = crate::plugins::words::permissions(manifest);
+    let widened = m.widened(row);
+    for p in permissions.iter_mut().filter(|p| widened.contains(&p.key)) {
+        p.new = Some(true);
+    }
     let data = DataInfo {
         bytes: m.storage.used(&row.id.0).unwrap_or(0) as f64,
         secrets: u32::try_from(m.secrets.count(&row.id.0).unwrap_or(0)).unwrap_or(u32::MAX),
@@ -984,6 +1037,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         approved_at: row.approved_at.map(|t| crate::ports::Time(t).rfc3339()).unwrap_or_default(),
         on: row.on.iter().cloned().collect(),
         guests: row.guests.iter().cloned().collect(),
+        new_projects: m.on_in_new_projects(row),
         guests_held_by: Some(m.guests_held_by(&row.id)).filter(|held| !held.is_empty()),
         state,
         revoked_reason: row.revoked_reason.clone(),
@@ -991,7 +1045,8 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         tag_moved: row.tag_moved.clone().map(|commit| TagMoved { commit }),
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         hosts,
-        permissions: crate::plugins::words::permissions(manifest),
+        permissions,
+        update_types: Some(m.brought(&row.id, manifest)).filter(|kinds| !kinds.is_empty()),
         grants,
         settings_view: match manifest.scope {
             PluginScope::App => s.plugins.views.settings_view(&row.id, None),

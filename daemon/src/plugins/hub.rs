@@ -44,6 +44,7 @@ pub struct Hub {
     pub fence: Arc<dyn Fence>,
     pub blobs: Arc<dyn Blobs>,
     pub effects: Arc<dyn Effects>,
+    pub trash: super::trash::Trash,
     pub views: Arc<dyn Views>,
     pub actions: Arc<dyn Actions>,
     pub secrets: Arc<dyn SecretStore>,
@@ -86,7 +87,7 @@ impl Hub {
         let hosts = super::supervisor::build(deps, registry.clone(), links.clone(), children.clone());
         let effects = super::effects::build(deps);
         Hub {
-            views: super::views::build(deps, hosts.clone(), effects.clone()),
+            views: super::views::build(deps, &registry, hosts.clone(), effects.clone()),
             actions: super::actions::build(deps, &registry, hosts.clone(), effects.clone()),
             work: super::work::Work::build(deps, registry.clone(), hosts.clone(), children),
             terminal_keys: Arc::default(),
@@ -97,6 +98,7 @@ impl Hub {
             fence: super::fence::build(deps),
             blobs: super::blobs::build(deps),
             effects,
+            trash: super::trash::Trash::build(deps),
             secrets: super::secret_store::build(deps),
             clock: deps.clock.clone(),
             knobs: deps.knobs.clone(),
@@ -113,6 +115,7 @@ impl Hub {
             fence: no.clone(),
             blobs: no.clone(),
             effects: no.clone(),
+            trash: super::trash::Trash::new(super::trash::Bin::None, no.clone()),
             views: no.clone(),
             actions: no.clone(),
             secrets: no,

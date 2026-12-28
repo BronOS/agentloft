@@ -18,6 +18,8 @@ export interface FrameLayerProps {
   onShown?: (placement: PlacementId, shown: boolean) => void
   /** What its frames are: plugin views, or the Browser's pages, numbered apart. */
   of?: 'placement' | 'page'
+  /** The open file a frame shows, if it shows one. */
+  fileOf?: (placement: PlacementId) => number | undefined
   /** The core dialogs this layer sits under: while one is open, every frame in it is inert. The window's layer sits
    * under every dialog, the overlay's under all but its own. */
   under?: string
@@ -67,7 +69,7 @@ function place(el: HTMLElement, host: HTMLElement | null): { width: number; heig
   return { width: Math.round(r.width), height: Math.round(r.height) }
 }
 
-export function FrameLayer({ hosts, placements, frame, onSize, onShown, under = UNDER_ANY_DIALOG, className, of = 'placement' }: FrameLayerProps): ReactNode {
+export function FrameLayer({ hosts, placements, frame, onSize, onShown, under = UNDER_ANY_DIALOG, className, of = 'placement', fileOf }: FrameLayerProps): ReactNode {
   // A page is never over core's own dialogs, and cannot reach the keys or the pointer under one.
   const covered = useCovered(under)
   // Which hosts have a place: changes when a tab is selected, a view is split, docked or moved.
@@ -138,6 +140,7 @@ export function FrameLayer({ hosts, placements, frame, onSize, onShown, under = 
           key={p}
           className="vframe"
           {...{ [`data-${of}`]: p }}
+          data-file={fileOf?.(p)}
           hidden
           ref={(el) => {
             if (el) els.current.set(p, el)

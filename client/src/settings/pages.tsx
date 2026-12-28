@@ -6,6 +6,7 @@ import { useId, useState, type CSSProperties } from 'react'
 import data from '../../theme/themes.json'
 import type { Themes } from '../../theme/theme-css.ts'
 import './keyboard.css'
+import { Folders } from '../browser/Folders.tsx'
 import { useApp, why } from '../context.ts'
 import { systemLook } from '../keys.ts'
 import { setOwn, useOwn } from '../own.ts'
@@ -221,6 +222,7 @@ export function Appearance() {
 function ProjectRow({ p, onRemove }: { p: ProjectInfo; onRemove: () => void }) {
   const { session } = useApp()
   const id = useId()
+  const [folders, setFolders] = useState(false)
   const update = (change: { name?: string; color?: ProjectColor; open?: boolean }) =>
     void session.call('project.update', { project: p.id, ...change }).catch((e: unknown) => toast(why(e), { error: true }))
   return (
@@ -259,9 +261,13 @@ function ProjectRow({ p, onRemove }: { p: ProjectInfo; onRemove: () => void }) {
           Open
         </button>
       )}
+      <button type="button" className="al-small" aria-haspopup="dialog" aria-label={`Folders ${p.name} may show`} title="Folders outside the project it may show files from" onClick={() => setFolders(true)}>
+        Folders…
+      </button>
       <button type="button" className="al-small al-danger" onClick={onRemove}>
         Remove
       </button>
+      {folders ? <Folders project={p} onClose={() => setFolders(false)} /> : null}
     </div>
   )
 }

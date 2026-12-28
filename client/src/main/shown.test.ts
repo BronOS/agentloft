@@ -135,6 +135,6 @@ describe('keys', () => {
   it('name what a layout holds: of the terminals, those the window knows', () => {
     const l: Layout = { main: [], left: [{ placement: 7 }], right: [{ page: 8 }, { room: 9 }], bottom: [{ terminal: 1 }, { terminal: 2 }], overlays: [], slots: [] }
     expect(listsOf(l, new Map([[2, {} as TabInfo]]))).toEqual({ left: ['v7'], right: ['w8', 'r9'], bottom: ['t2'] })
-    expect(['t1', 'v7', 'w8', 'r9'].map(itemOfKey)).toEqual([{ kind: 'terminal', terminal: 1 }, { kind: 'view', placement: 7 }, { kind: 'page', page: 8 }, { kind: 'room', room: 9 }])
+    expect(['t1', 'v7', 'w8', 'r9', 'f5'].map(itemOfKey)).toEqual([{ kind: 'terminal', terminal: 1 }, { kind: 'view', placement: 7 }, { kind: 'page', page: 8 }, { kind: 'room', room: 9 }, { kind: 'file', file: 5 }])
   })
 })

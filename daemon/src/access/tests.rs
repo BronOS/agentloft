@@ -15,12 +15,18 @@ fn project(id: &str) -> Resolved {
 }
 
 fn terminal(id: u32, project: &str) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener: Identity::LocalShell, place: Place::Main }
+    placed(id, project, Place::Main, Identity::LocalShell)
 }
 
 /// A terminal somewhere else than the main area, or opened by someone else than the local shell.
 fn placed(id: u32, project: &str, place: Place, opener: Identity) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place }
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place, file: false }
+}
+
+/// The person's program for a file, in a terminal in the main area.
+fn file_terminal(id: u32, project: &str) -> Resolved {
+    let opener = Identity::LocalShell;
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place: Place::Main, file: true }
 }
 
 /// An agent the owner started: it may reach out of its terminal.
@@ -62,6 +68,7 @@ fn all_rights() -> Rights {
             ProtocolRight::TerminalsOpen,
             ProtocolRight::TerminalsRead,
             ProtocolRight::FilesOutside,
+            ProtocolRight::FilesOpen,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
             ProtocolRight::AgentsRead,
@@ -99,6 +106,10 @@ fn view(placement: u32, plugin: &str, project: Option<&str>, place: Place) -> Re
 
 fn page(id: u32, project: &str, opener: Identity) -> Resolved {
     Resolved::Page { page: agentloft_protocol::PageId(id), project: p(project), opener }
+}
+
+fn file(id: u32, project: &str) -> Resolved {
+    Resolved::File { file: agentloft_protocol::FileId(id), project: p(project) }
 }
 
 fn by_plugin(id: &str) -> Identity {
@@ -157,6 +168,8 @@ fn every_target() -> Vec<Resolved> {
         placed(5, "p1", Place::Main, by_plugin("a")),
         placed(6, "p2", Place::Main, by_plugin("a")),
         placed(7, "p1", Place::Main, by_plugin("b")),
+        file_terminal(1, "p1"),
+        file_terminal(3, "p2"),
         Resolved::Plugin(pid("a")),
         Resolved::Plugin(pid("b")),
         view(1, "a", Some("p1"), Place::Main),
@@ -170,16 +183,19 @@ fn every_target() -> Vec<Resolved> {
         room(3, "p1", "b"),
         page(2, "p1", by_agent(1)),
         page(3, "p2", by_agent(1)),
+        file(1, "p1"),
+        file(2, "p2"),
     ]
 }
 
 /// The capabilities only a plugin's backend holds.
-const PLUGIN_ONLY: [Capability; 17] = [
+const PLUGIN_ONLY: [Capability; 18] = [
     Capability::PluginSelf,
     Capability::ProcessSpawn,
     Capability::FilesRead,
     Capability::FilesWrite,
     Capability::FilesOutside,
+    Capability::HostFilesOpen,
     Capability::NetPublic,
     Capability::OAuthSignIn,
     Capability::Notify,
@@ -198,9 +214,10 @@ const PLUGIN_ONLY: [Capability; 17] = [
 const AGENT_ONLY: [Capability; 2] = [Capability::AgentHook, Capability::RoomUse];
 
 /// The capabilities a plugin acting for a guest loses.
-const NOT_FOR_A_GUEST: [Capability; 10] = [
+const NOT_FOR_A_GUEST: [Capability; 11] = [
     Capability::ProcessSpawn,
     Capability::FilesWrite,
+    Capability::HostFilesOpen,
     Capability::OAuthSignIn,
     Capability::TransfersOffer,
     Capability::LinksOpen,
@@ -222,6 +239,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         View,
         Page,
         Room,
+        File,
     }
     let on = match target {
         Resolved::None => On::Nothing,
@@ -231,25 +249,32 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         Resolved::View { .. } => On::View,
         Resolved::Page { .. } => On::Page,
         Resolved::Room { .. } => On::Room,
+        Resolved::File { .. } => On::File,
     };
     let target_project = match target {
         Resolved::None | Resolved::Plugin(_) => None,
         Resolved::Project(p)
         | Resolved::Terminal { project: p, .. }
         | Resolved::Page { project: p, .. }
-        | Resolved::Room { project: p, .. } => Some(p),
+        | Resolved::Room { project: p, .. }
+        | Resolved::File { project: p, .. } => Some(p),
         Resolved::View { project, .. } => project.as_ref(),
     };
     let (id, place, opener) = match target {
         Resolved::Terminal { id, place, opener, .. } => (Some(*id), Some(*place), Some(opener)),
         Resolved::View { place, .. } => (None, Some(*place), None),
         Resolved::Page { opener, .. } => (None, None, Some(opener)),
-        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) | Resolved::Room { .. } => (None, None, None),
+        Resolved::None | Resolved::Project(_) | Resolved::Plugin(_) | Resolved::Room { .. } | Resolved::File { .. } => {
+            (None, None, None)
+        }
     };
     // Which targets each capability takes at all.
     let takes = match cap {
-        Capability::Connected => vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room],
-        Capability::BrowserOpen | Capability::BrowserFolders => vec![On::Project],
+        Capability::Connected => {
+            vec![On::Nothing, On::Project, On::Terminal, On::Plugin, On::View, On::Page, On::Room, On::File]
+        }
+        Capability::BrowserOpen | Capability::FoldersAllow | Capability::FileOpen => vec![On::Project],
+        Capability::FileUse => vec![On::Nothing, On::Project, On::File],
         Capability::BrowserEdit | Capability::BrowserUse => vec![On::Page],
         Capability::RoomRead => vec![On::Project, On::Room],
         Capability::RoomManage => vec![On::Room],
@@ -283,6 +308,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::FilesRead
         | Capability::FilesWrite
         | Capability::FilesOutside
+        | Capability::HostFilesOpen
         | Capability::NetPublic
         | Capability::OAuthSignIn
         | Capability::Notify
@@ -307,7 +333,11 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             Capability::Connected => true,
             Capability::ProjectRead => target_project == Some(project),
             Capability::TerminalRead => {
-                target_project == Some(project) && id.is_some_and(|id| scope.contains(id)) && place == Some(Place::Main)
+                let a_file_s = matches!(target, Resolved::Terminal { file: true, .. });
+                target_project == Some(project)
+                    && id.is_some_and(|id| scope.contains(id))
+                    && place == Some(Place::Main)
+                    && !a_file_s
             }
             Capability::ViewUse => match target {
                 Resolved::View { plugin, .. } => {
@@ -330,7 +360,9 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 // A guest's work runs commands as that guest; the command handler narrows it to the guest's closure.
                 Capability::CommandRun => unbound || matches!(origin, AgentOrigin::Guest { .. }),
                 Capability::RoomUse => unbound,
-                Capability::OverlayOpen | Capability::BrowserOpen => unbound && target_project == Some(project),
+                Capability::OverlayOpen | Capability::BrowserOpen | Capability::FileOpen => {
+                    unbound && target_project == Some(project)
+                }
                 Capability::BrowserEdit => {
                     unbound
                         && target_project == Some(project)
@@ -377,6 +409,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::HostTerminalsRead => right(ProtocolRight::TerminalsRead) && reach,
                 Capability::Notify => right(ProtocolRight::Notify) && reach,
                 Capability::FilesOutside => right(ProtocolRight::FilesOutside) && reach,
+                Capability::HostFilesOpen => right(ProtocolRight::FilesOpen) && reach,
                 Capability::LinksOpen => right(ProtocolRight::LinksOpen) && reach,
                 Capability::TransfersOffer => right(ProtocolRight::TransfersOffer) && reach,
                 Capability::ProcessSpawn => g.rights.run && reach,
@@ -433,6 +466,7 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::TerminalsOpen,
             ProtocolRight::TerminalsRead,
             ProtocolRight::FilesOutside,
+            ProtocolRight::FilesOpen,
             ProtocolRight::LinksOpen,
             ProtocolRight::TransfersOffer,
             ProtocolRight::AgentsRead,
@@ -440,7 +474,7 @@ fn any_rights() -> impl Strategy<Value = Rights> {
             ProtocolRight::AgentsSend,
             ProtocolRight::Rooms,
         ],
-        0..=10,
+        0..=11,
     );
     (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
         protocol: protocol.into_iter().collect(),
@@ -481,8 +515,15 @@ fn any_target() -> impl Strategy<Value = Resolved> {
     prop_oneof![
         Just(Resolved::None),
         prop_oneof![Just("p1"), Just("p2"), Just("p3")].prop_map(project),
-        (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener)
-            .prop_map(|(t, proj, place, opener)| placed(t, proj, place, opener)),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener, any::<bool>()).prop_map(
+            |(t, proj, place, opener, file)| Resolved::Terminal {
+                id: TerminalId(t),
+                project: p(proj),
+                opener,
+                place,
+                file
+            }
+        ),
         prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(|id| Resolved::Plugin(pid(id))),
         (
             1u32..6,
@@ -493,6 +534,7 @@ fn any_target() -> impl Strategy<Value = Resolved> {
             .prop_map(|(n, plugin, proj, place)| view(n, plugin, proj, place)),
         (1u32..6, prop_oneof![Just("p1"), Just("p2")], prop_oneof![Just("a"), Just("b")])
             .prop_map(|(n, proj, plugin)| room(n, proj, plugin)),
+        (1u32..6, prop_oneof![Just("p1"), Just("p2")]).prop_map(|(n, proj)| file(n, proj)),
     ]
 }
 
@@ -659,6 +701,23 @@ fn a_guest_watches_only_the_main_area() {
     }
 }
 
+/// A file opened in a terminal program is watched by no guest, whatever its scope: not as a stream, and not in
+/// `terminal.changed`. An ordinary terminal with the same number is.
+#[test]
+fn a_file_opened_in_a_terminal_program_is_never_a_guest_s() {
+    for scope in [Scope::All, only(&[1])] {
+        let who = guest("p1", scope);
+        assert!(allows(&who, Capability::TerminalRead, &terminal(1, "p1")));
+        assert!(!allows(&who, Capability::TerminalRead, &file_terminal(1, "p1")));
+        assert!(TerminalChanged::view(&who, &tab(1, "p1")).is_some());
+        assert_eq!(TerminalChanged::view(&who, &file_tab(1, "p1")), None);
+    }
+    assert!(allows(&Grant::Owner { trusted: false }, Capability::TerminalRead, &file_terminal(1, "p1")));
+    assert!(shown_to_guests(&terminal(1, "p1")), "what a plugin is told of for a guest: the same");
+    assert!(!shown_to_guests(&file_terminal(1, "p1")));
+    assert!(!shown_to_guests(&placed(1, "p1", Place::Panel, Identity::LocalShell)));
+}
+
 // ---- projections ------------------------------------------------------------------------------------------------
 
 const FOLDER: &str = "/Users/someone/secret-folder";
@@ -679,8 +738,15 @@ fn tab(id: u32, project: &str) -> TabInfo {
             by: agentloft_protocol::FrameBy::Shell,
         }),
         agent: None,
+        file: None,
         guest_title: format!("tab {id}"),
     }
+}
+
+/// A terminal with the person's program for a file.
+fn file_tab(id: u32, project: &str) -> TabInfo {
+    let file = agentloft_protocol::TabFile { path: format!("{FOLDER}/FILE-notes.md"), agent_opens: 1, typed_in: None };
+    TabInfo { file: Some(file), guest_title: "FILE-notes.md".into(), ..tab(id, project) }
 }
 
 fn layout(project: &str, ids: &[u32]) -> ProjectLayout {
@@ -694,6 +760,7 @@ fn a_guest_never_sees_a_program_s_title() {
     use crate::ports::{Launch, TerminalRecord, tab_info};
     let record = |title: Option<&str>| TerminalRecord {
         cwd: None,
+        file: None,
         id: TerminalId(1),
         project: p("p1"),
         launch: Launch::Shell,
@@ -774,9 +841,11 @@ fn full_snapshot() -> StateSnapshot {
             view_info(3, "b", Some("p1"), ViewHost::Tab),
             view_info(4, "a", Some("p2"), ViewHost::Tab),
             view_info(5, "a", None, ViewHost::Settings),
+            view_info(6, "a", Some("p1"), ViewHost::File),
         ],
         pages: vec![page_info(1, "p1")],
         rooms: vec![room_info(1, "p1")],
+        files: vec![file_info(1, "p1")],
         actions: Some(Vec::new()),
     }
 }
@@ -809,6 +878,23 @@ fn page_info(id: u32, project: &str) -> agentloft_protocol::PageInfo {
     }
 }
 
+/// A file outside the project, whose path names the owner's folder, with everything in it a guest must not learn.
+fn file_info(id: u32, project: &str) -> agentloft_protocol::FileInfo {
+    agentloft_protocol::FileInfo {
+        id: agentloft_protocol::FileId(id),
+        project: p(project),
+        path: format!("{FOLDER}/a.sh"),
+        opener: agentloft_protocol::FileOpener::Plugin { plugin: pid("FILE-PLUGIN"), opener: "FILE-OPENER".into() },
+        line: Some(42),
+        preview: true,
+        opened_by: Some(TerminalId(1)),
+        generation: 7,
+        agent_opens: 4,
+        typed_in: Some(TerminalId(1)),
+        asks: Some(FOLDER.into()),
+    }
+}
+
 fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHost) -> ViewInfo {
     ViewInfo {
         placement: PlacementId(placement),
@@ -833,6 +919,7 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         keys: Vec::new(),
         // Where the owner's notes go: never a guest's.
         send_to: Some(agentloft_protocol::SendTo::terminal(TerminalId(1))),
+        file: Some(agentloft_protocol::ViewFile { file: agentloft_protocol::FileId(1), generation: 7, write: true }),
     }
 }
 
@@ -875,12 +962,14 @@ fn layout_changed_is_projected_to_scope() {
 }
 
 /// Snapshots whose layouts hold docked and overlay terminals as well as tabs and splits, with a tab for every
-/// terminal in them, and some tabs no layout places.
+/// terminal in them (any of them a program for a file), and some tabs no layout places.
 fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
     let projects = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 0..=3);
     let layouts = proptest::collection::vec(any_full_layout(), 3);
     let stray = proptest::collection::vec((20u32..40, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..4);
-    (projects, layouts, stray, any::<u32>(), any::<bool>()).prop_map(|(projects, layouts, stray, seq, open)| {
+    let rest = (any::<u32>(), any::<bool>(), any::<u64>());
+    (projects, layouts, stray, rest).prop_map(|(projects, layouts, stray, (seq, open, for_files))| {
+        let tab = |id: u32, of: &str| if for_files >> (id % 64) & 1 == 1 { file_tab(id, of) } else { tab(id, of) };
         let mut full = full_snapshot();
         full.seq = seq;
         full.projects = projects.into_iter().map(|id| ProjectInfo { open, ..info(id) }).collect();
@@ -892,11 +981,32 @@ fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
             .collect();
         // In each project a page as a tab (10, 20, …) and one in a panel (11, 21, …).
         full.pages = Vec::new();
+        full.files = Vec::new();
         for (n, l) in (1u32..).zip(&mut full.layouts) {
             let (tab, docked) = (page_info(n * 10, &l.project.0), page_info(n * 10 + 1, &l.project.0));
             l.layout.main.push(agentloft_protocol::Top::Page { page: tab.id });
             l.layout.right.push(agentloft_protocol::Docked::Page { page: docked.id });
             full.pages.extend([tab, docked]);
+            // And a file in each kind of place: a tab (10, 20, ...), a split, a panel and the stack.
+            let files = [0, 1, 2, 3].map(|k| file_info(n * 10 + k, &l.project.0));
+            let [tab, split, docked, over] = [0, 1, 2, 3].map(|k| files[k].id);
+            l.layout.main.push(agentloft_protocol::Top::File { file: tab });
+            l.layout.main.push(agentloft_protocol::Top::Split(agentloft_protocol::Split {
+                id: agentloft_protocol::NodeId(format!("files{n}")),
+                name: None,
+                axis: agentloft_protocol::Axis::Row,
+                children: vec![
+                    agentloft_protocol::Item::File { file: split },
+                    agentloft_protocol::Item::Pane { terminal: TerminalId(100 + n) },
+                ],
+            }));
+            l.layout.right.push(agentloft_protocol::Docked::File { file: docked });
+            l.layout.overlays.push(agentloft_protocol::Overlay {
+                shows: agentloft_protocol::Docked::File { file: over },
+                size: None,
+                opener: agentloft_protocol::Opener::Shell,
+            });
+            full.files.extend(files);
         }
         full.tabs = full
             .layouts
@@ -937,9 +1047,12 @@ proptest! {
             .tabs
             .iter()
             .filter(|t| &t.project == project && scope.contains(t.terminal) && shown.contains(&t.terminal))
+            .filter(|t| t.file.is_none())
             .map(|t| t.terminal)
             .collect();
-        prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected);
+        prop_assert_eq!(seen.tabs.iter().map(|t| t.terminal).collect::<Vec<_>>(), expected.clone());
+        let placed: Vec<TerminalId> = seen.layouts.iter().flat_map(|l| crate::layout::terminals(&l.layout)).collect();
+        prop_assert_eq!(placed, expected, "and its layout holds the same");
         prop_assert!(seen.tabs.iter().all(|t| t.argv.is_none() && t.frame.is_none()));
         prop_assert!(seen.layouts.iter().all(|l| &l.project == project && l.rev == 0 && l.repaired.is_empty()));
         prop_assert_eq!(seen.layouts.len(), seen.projects.len());
@@ -959,6 +1072,7 @@ proptest! {
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
         prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.file.is_none()));
         // Pages: that its project's main-area ones are open, to a guest of every tab; nothing of what they show.
         let pages: Vec<_> = full
             .pages
@@ -968,6 +1082,28 @@ proptest! {
             .collect();
         prop_assert_eq!(seen.pages.iter().map(|p| p.id).collect::<Vec<_>>(), pages);
         prop_assert!(seen.pages.iter().all(|p| p.opened_by.is_none() && p.title.is_empty() && p.loads == 0));
+        // Files: the same, and each with nothing but its id and its project.
+        let files: Vec<_> = full
+            .files
+            .iter()
+            .filter(|f| &f.project == project && f.id.0 % 10 <= 1 && *scope == Scope::All)
+            .map(|f| agentloft_protocol::FileInfo {
+                id: f.id,
+                project: project.clone(),
+                path: String::new(),
+                opener: agentloft_protocol::FileOpener::Card,
+                line: None,
+                preview: false,
+                opened_by: None,
+                generation: 0,
+                agent_opens: 0,
+                typed_in: None,
+                asks: None,
+            })
+            .collect();
+        prop_assert_eq!(&seen.files, &files);
+        let text = serde_json::to_string(&seen).unwrap();
+        prop_assert!(!text.contains("FILE-"), "a file's opener in {}", text);
         prop_assert_eq!(seen.seq, full.seq, "the seq is the connection's, whoever asks");
         prop_assert!(!serde_json::to_string(&seen).unwrap().contains(FOLDER));
     }
@@ -978,6 +1114,39 @@ fn an_agent_snapshot_is_empty_and_an_owner_s_is_whole() {
     let agent = view_snapshot(&agent(1, "p1"), &full_snapshot());
     assert!(agent.projects.is_empty() && agent.tabs.is_empty() && agent.settings.is_none() && agent.recent.is_none());
     assert_eq!(view_snapshot(&Grant::Owner { trusted: false }, &full_snapshot()), full_snapshot());
+}
+
+/// Which file a pane shows, that it changed on the disk, and that it closed, is told to an owner alone.
+#[test]
+fn a_file_s_events_are_the_owner_s() {
+    let shown = agentloft_protocol::FilePaneData { file: file_info(1, "p1") };
+    let closed = agentloft_protocol::FileClosedData { project: p("p1"), file: agentloft_protocol::FileId(1) };
+    let file = agentloft_protocol::FileId(1);
+    let written = agentloft_protocol::FileChangedData { project: p("p1"), file, generation: 1, save: Some(3) };
+    let sent = agentloft_protocol::DownloadData {
+        download: 1,
+        state: agentloft_protocol::DownloadState::Running,
+        sent: 1.0,
+        total: 2.0,
+        left_out: 0,
+        error: None,
+    };
+    let copied =
+        agentloft_protocol::CopyData { upload: 1, sent: 1.0, total: 2.0, done: false, failed: Vec::new(), error: None };
+    for who in [Grant::Owner { trusted: false }, Grant::LocalShell] {
+        assert_eq!(agentloft_protocol::CopyProgress::view(&who, &copied), Some(copied.clone()));
+        assert_eq!(agentloft_protocol::DownloadProgress::view(&who, &sent), Some(sent.clone()));
+        assert_eq!(FilePaneChanged::view(&who, &shown), Some(shown.clone()));
+        assert_eq!(FileClosed::view(&who, &closed), Some(closed.clone()));
+        assert_eq!(FileChanged::view(&who, &written), Some(written.clone()));
+    }
+    for who in [guest("p1", Scope::All), guest("p1", only(&[1])), agent(1, "p1")] {
+        assert_eq!(agentloft_protocol::DownloadProgress::view(&who, &sent), None, "{who:?}");
+        assert_eq!(agentloft_protocol::CopyProgress::view(&who, &copied), None, "{who:?}");
+        assert_eq!(FilePaneChanged::view(&who, &shown), None, "{who:?}");
+        assert_eq!(FileClosed::view(&who, &closed), None, "{who:?}");
+        assert_eq!(FileChanged::view(&who, &written), None, "{who:?}");
+    }
 }
 
 /// Whatever a guest or an agent is shown, serialised, never contains a host folder or a command line.
@@ -1051,7 +1220,7 @@ fn a_guest_tab_has_no_frame() {
 /// terminals with entries, overlays with entries, sizes and openers. Every terminal once; ids from 1.
 fn any_full_layout() -> impl Strategy<Value = Layout> {
     use agentloft_protocol::{
-        Axis, Docked, EntryId, Group, Item, NodeId, Opener, Overlay, PlacementId, PluginId, Split, Top,
+        Axis, Docked, EntryId, FileId, Group, Item, NodeId, Opener, Overlay, PlacementId, PluginId, Split, Top,
     };
     let shape = (0u8..4, 1usize..4, any::<bool>());
     let panels = (0usize..3, 0usize..3, 0usize..3);
@@ -1061,6 +1230,11 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
         let mut view = || {
             views += 1;
             PlacementId(views)
+        };
+        let mut files = 0u32;
+        let mut file = || {
+            files += 1;
+            FileId(files)
         };
         let mut next = 0u32;
         let mut take = || {
@@ -1077,6 +1251,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
         for (kind, n, named) in tops {
             let name = |id: &NodeId| named.then(|| format!("NAME-{}", id.0));
             match kind {
+                0 if named && n == 1 => main.push(Top::File { file: file() }),
                 0 if named => main.push(Top::View { placement: view() }),
                 0 => main.push(Top::Pane { terminal: take() }),
                 1 => {
@@ -1104,6 +1279,7 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
                     let mut members: Vec<Item> = (0..n).map(|_| pane(take())).collect();
                     members.push(Item::Split(split));
                     members.push(Item::View { placement: view() });
+                    members.push(Item::File { file: file() });
                     main.push(Top::Group(Group { name: name(&id), id, members }));
                 }
             }
@@ -1121,6 +1297,8 @@ fn any_full_layout() -> impl Strategy<Value = Layout> {
             })
             .collect();
         left.push(Docked::View { placement: view() });
+        left.push(Docked::File { file: file() });
+        overlays.push(Overlay { shows: Docked::File { file: file() }, size: None, opener: Opener::Shell });
         overlays.push(Overlay {
             shows: Docked::View { placement: view() },
             size: None,
@@ -1147,7 +1325,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
             Item::Pane { terminal } => scope.contains(*terminal),
             // A view hidden from a guest of all tabs does not hide its node's name: a name that went when a view
             // joined would be a channel from the plugin to the guest. Guests of some tabs see no name at all.
-            Item::View { .. } | Item::Page { .. } | Item::Room { .. } => true,
+            Item::View { .. } | Item::Page { .. } | Item::Room { .. } | Item::File { .. } => true,
             Item::Split(s) => node(s.name.as_ref(), &s.children, scope, out),
         }
     }
@@ -1159,7 +1337,7 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for t in &full.main {
         match t {
-            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } => {}
+            Top::Pane { .. } | Top::View { .. } | Top::Page { .. } | Top::Room { .. } | Top::File { .. } => {}
             Top::Split(s) => {
                 node(s.name.as_ref(), &s.children, scope, &mut out);
             }
@@ -1171,9 +1349,15 @@ fn names(full: &Layout, scope: &Scope) -> Vec<(String, bool)> {
     out
 }
 
+/// A tab for every terminal of a layout of p1: those in `for_files` a program for a file, the others not.
+fn tabs_of(l: &Layout, for_files: &BTreeSet<u32>) -> Vec<TabInfo> {
+    let tab = |t: TerminalId| if for_files.contains(&t.0) { file_tab(t.0, "p1") } else { tab(t.0, "p1") };
+    crate::layout::terminals(l).into_iter().map(tab).collect()
+}
+
 proptest! {
-    /// Over any layout and scope: the guest's layout holds only main-area terminals of its scope (all of them), no
-    /// panel, overlay, entry, size or opener, no node name unless it was invited to all tabs, rev 0 and nothing
+    /// Over any layout and scope: the guest's layout holds only main-area terminals of its scope (all of them but
+    /// a file's program), no panel, overlay, entry, size or opener, no node name unless it was invited to all tabs, rev 0 and nothing
     /// repaired.
     /// Searched as the JSON text the guest would read.
     #[test]
@@ -1182,9 +1366,10 @@ proptest! {
         scope in any_scope(),
         rev in any::<u32>(),
         views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+        for_files in proptest::collection::btree_set(1u32..30, 0..12),
     ) {
         let project = ProjectLayout { project: p("p1"), rev, layout: full.clone(), repaired: vec![TerminalId(1)] };
-        let seen = guest_layout(&project, &scope, &views);
+        let seen = guest_layout(&project, &tabs_of(&full, &for_files), &scope, &views);
         prop_assert_eq!(seen.rev, 0);
         prop_assert!(seen.repaired.is_empty());
         prop_assert!(seen.layout.left.is_empty() && seen.layout.right.is_empty() && seen.layout.bottom.is_empty());
@@ -1197,8 +1382,17 @@ proptest! {
             .collect();
         prop_assert_eq!(crate::layout::placements(&seen.layout), shown.clone());
         let main_of_full: Vec<TerminalId> = crate::layout::terminals(&main_only);
-        let expected: Vec<TerminalId> = main_of_full.into_iter().filter(|t| scope.contains(*t)).collect();
+        let expected: Vec<TerminalId> = main_of_full
+            .into_iter()
+            .filter(|t| scope.contains(*t) && !for_files.contains(&t.0))
+            .collect();
         prop_assert_eq!(crate::layout::terminals(&seen.layout), expected);
+        // That a file is open in the main area, to a guest of every tab: its id alone.
+        let files = |l: &Layout| -> Vec<_> {
+            crate::layout::leaves(l).into_iter().filter(|f| matches!(f, agentloft_protocol::Leaf::File { .. })).collect()
+        };
+        let open = if scope == Scope::All { files(&main_only) } else { Vec::new() };
+        prop_assert_eq!(files(&seen.layout), open);
         prop_assert_eq!(&seen.layout, &crate::layout::normalize(seen.layout.clone()));
         let text = serde_json::to_string(&seen).unwrap();
         for word in ["ENTRY-x", "PLUGIN-x", "\"entry\"", "\"size\"", "\"opener\"", "\"repaired\":[1"] {
@@ -1219,20 +1413,25 @@ proptest! {
         }
     }
 
-    /// A view a guest cannot see changes nothing it is shown: the same projection with every such view taken out
-    /// first. No one-way channel from a plugin to a guest through where its views sit.
+    /// A view a guest cannot see, or a file opened in a terminal program, changes nothing it is shown: the same
+    /// projection with every such one taken out first. No one-way channel from a plugin to a guest through where its
+    /// views sit, and no sign of when such a file is opened.
     #[test]
     fn a_hidden_view_changes_nothing_a_guest_sees(
         full in any_full_layout(),
         scope in any_scope(),
         views in proptest::collection::btree_set((1u32..20).prop_map(agentloft_protocol::PlacementId), 0..10),
+        for_files in proptest::collection::btree_set(1u32..30, 0..12),
     ) {
+        let tabs = tabs_of(&full, &for_files);
         let without = crate::layout::placements(&full)
             .into_iter()
             .filter(|v| !views.contains(v) || scope != Scope::All)
             .fold(full.clone(), |l, view| crate::layout::remove(&l, agentloft_protocol::Leaf::View { view }));
+        let without = for_files.iter().fold(without, |l, t| crate::layout::remove(&l, TerminalId(*t)));
         let at = |layout: Layout| {
-            guest_layout(&ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] }, &scope, &views)
+            let full = ProjectLayout { project: p("p1"), rev: 0, layout, repaired: vec![] };
+            guest_layout(&full, &tabs, &scope, &views)
         };
         prop_assert_eq!(at(full), at(without));
     }
@@ -1507,5 +1706,22 @@ proptest! {
         let mut plain = tab(1, "p1");
         plain.agent = None;
         prop_assert!(guest_tab(&plain).agent.is_none());
+    }
+}
+
+/// A file is opened by an owner, or an agent of the project that is nobody else's; its pane is an owner's alone.
+#[test]
+fn a_file_is_opened_by_an_owner_or_an_unbound_agent_of_the_project() {
+    let (open, here) = (Capability::FileOpen, project("p1"));
+    assert!(allows(&agent(1, "p1"), open, &here));
+    assert!(!allows(&agent(1, "p2"), open, &here), "another project's");
+    let guests = a_guest_origin();
+    for (isolated, origin) in [(true, AgentOrigin::Owner), (false, guests)] {
+        assert!(!allows(&agent_from(1, "p1", isolated, origin.clone()), open, &here), "{isolated} {origin:?}");
+    }
+    assert!(!allows(&guest("p1", Scope::All), open, &here));
+    for who in [agent(1, "p1"), guest("p1", Scope::All)] {
+        assert!(!allows(&who, Capability::FileUse, &file(1, "p1")), "{who:?}");
+        assert!(!allows(&who, Capability::FileUse, &here), "{who:?}");
     }
 }

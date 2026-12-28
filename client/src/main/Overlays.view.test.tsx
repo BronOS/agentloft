@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import { setWhere } from '../keys.ts'
+import { focus } from '../terminal/focus.ts'
 import type { Actions } from './actions.ts'
 import { Overlays, showFromMark } from './Overlays.tsx'
 import { NO_PANEL_STATE } from './panelStore.ts'
@@ -32,6 +33,8 @@ async function padOnTop(): Promise<{ dialog: HTMLDialogElement; closed: number[]
     layout: LAYOUT,
     tabs: new Map(),
     rooms: new Map(),
+    files: new Map(),
+    news: new Set(),
     views: new Map([[7, pad]]),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
@@ -85,46 +88,62 @@ describe('a plugin view on top of the overlays', () => {
   })
 })
 
+const agent = {
+  terminal: 4,
+  project: 'p1',
+  title: 'webhooks',
+  kind: 'agent',
+  argv: null,
+  run: 1,
+  state: { kind: 'running' },
+  agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'busy', isolated: false, adapter: 'agentloft.claude', queued: 1, freshOffer: false },
+} satisfies TabInfo
+
+/** The overlays with the agent on top, shown. `tab`: what the window takes for the tab on show. */
+async function agentOnTop(tab: TabInfo | null) {
+  const win = {
+    project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
+    layout: { ...LAYOUT, overlays: [{ terminal: 4, opener: { kind: 'shell' } }] },
+    tabs: new Map([[4, agent]]),
+    rooms: new Map(),
+    files: new Map(),
+    news: new Set(),
+    views: new Map(),
+    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
+    guest: false,
+    panels: NO_PANEL_STATE,
+    panelStore: null,
+    actions: { close: () => {} } as unknown as Actions,
+    ask: () => {},
+    notice: () => {},
+  } as unknown as Win
+  const r = renderInApp(
+    <WinContext.Provider value={win}>
+      <HereContext.Provider value={{ tab, fresh: null, pick: () => {} }}>
+        <Overlays />
+      </HereContext.Provider>
+    </WinContext.Provider>,
+    {
+      tabs: [agent],
+      live: true,
+      answer: (m) => (m === 'agents.queue' ? { queued: [{ send: 's1', from: { kind: 'plugin', plugin: 'mail', name: 'Mail' }, preview: 'Deploy moved' }] } : undefined),
+    },
+  )
+  await act(async () => showFromMark())
+  return r
+}
+
 describe('an agent on top of the overlays', () => {
   it('gets its notices, as in the centre: texts waiting are listed with Don’t send it', async () => {
-    const agent = {
-      terminal: 4,
-      project: 'p1',
-      title: 'webhooks',
-      kind: 'agent',
-      argv: null,
-      run: 1,
-      state: { kind: 'running' },
-      agent: { agent: 'claude', label: 'Claude Code', mark: 'C', status: 'busy', isolated: false, adapter: 'agentloft.claude', queued: 1, freshOffer: false },
-    } satisfies TabInfo
-    const win = {
-      project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
-      layout: { ...LAYOUT, overlays: [{ terminal: 4, opener: { kind: 'shell' } }] },
-      tabs: new Map([[4, agent]]),
-      rooms: new Map(), views: new Map(),
-      view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
-      guest: false,
-      panels: NO_PANEL_STATE,
-    panelStore: null,
-      actions: { close: () => {} } as unknown as Actions,
-      ask: () => {},
-      notice: () => {},
-    } as unknown as Win
-    const r = renderInApp(
-      <WinContext.Provider value={win}>
-        <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
-          <Overlays />
-        </HereContext.Provider>
-      </WinContext.Provider>,
-      {
-        tabs: [agent],
-        live: true,
-        answer: (m) => (m === 'agents.queue' ? { queued: [{ send: 's1', from: { kind: 'plugin', plugin: 'mail', name: 'Mail' }, preview: 'Deploy moved' }] } : undefined),
-      },
-    )
-    await act(async () => showFromMark())
+    const r = await agentOnTop(null)
     expect(document.body.textContent).toContain('From Mail: “Deploy moved”')
     fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('dialog.ovl button')].find((b) => b.textContent === 'Don’t send it')!)
     expect(r.calls.at(-1)).toEqual({ method: 'agents.clear', params: { terminal: 4 } })
+  })
+
+  it('has the keys in a project with nothing in its tab row, where it is also what the address falls back to', async () => {
+    await agentOnTop(agent)
+    expect(document.querySelector('dialog.ovl')!.hasAttribute('open')).toBe(true)
+    expect(focus.terminal).toBe(4)
   })
 })

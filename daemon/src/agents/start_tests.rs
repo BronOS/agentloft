@@ -209,7 +209,10 @@ fn rig_as(
         clock: Arc::new(crate::ports::SystemClock),
         layouts: d.clone(),
         pages: d.clone(),
+        folders: d.clone(),
         rooms: d.clone(),
+        file_panes: d.clone(),
+        save_temps: d.clone(),
         plugins,
     };
     let backend = crate::terminal::fake::FakeBackend::new(script);
@@ -242,6 +245,7 @@ fn open_launch(p: &ProjectId, launch: Launch) -> Open {
         size: Some((80, 24)),
         colours: Default::default(),
         cwd: None,
+        file: None,
         name: None,
     }
 }

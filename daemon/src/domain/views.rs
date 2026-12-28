@@ -12,7 +12,10 @@ use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
 use crate::layout;
-use crate::ports::{DomainError, LayoutError, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements};
+use crate::plugins::views::live::opener_of;
+use crate::ports::{
+    DomainError, InFile, LayoutError, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements,
+};
 
 #[cfg(test)]
 #[path = "views_tests.rs"]
@@ -85,6 +88,7 @@ pub(super) fn load(c: &Connection) -> rusqlite::Result<BTreeMap<PlacementId, Pla
             meta,
             badge: None,
             settings: false,
+            file: None,
             overlay,
             send_to,
         };
@@ -103,7 +107,7 @@ pub(super) fn orphans(m: &Mem) -> Vec<PlacementId> {
     m.views
         .values()
         .filter(|r| match &r.project {
-            Some(_) if r.settings => false,
+            Some(_) if !r.kept() => false,
             Some(p) => {
                 let l = m.layouts.get(p).map(|k| &k.layout);
                 l.and_then(|l| layout::place_of(l, r.id)).is_none()
@@ -122,6 +126,11 @@ pub(super) fn delete(c: &Connection, ids: &[PlacementId]) -> rusqlite::Result<()
 }
 
 impl Mem {
+    /// Whether the pane still shows the file it showed then.
+    pub(super) fn shows(&self, at: &InFile) -> bool {
+        self.files.get(&at.file).is_some_and(|f| f.generation == at.generation)
+    }
+
     /// The hosts a placement's view lists in its plugin's manifest; none for an unknown placement or plugin.
     pub(super) fn view_hosts(&self, id: PlacementId) -> Option<Vec<ViewHost>> {
         let r = self.views.get(&id)?;
@@ -130,11 +139,51 @@ impl Mem {
     }
 }
 
+/// A placement with no row and no leaf; its id comes with [`SqlDomains::add_unkept`].
+fn unkept(plugin: &PluginId, project: Option<&ProjectId>, view: &str) -> PlacementRecord {
+    PlacementRecord {
+        id: PlacementId(0),
+        project: project.cloned(),
+        plugin: plugin.clone(),
+        view: view.to_string(),
+        key: None,
+        params: None,
+        title: None,
+        meta: None,
+        badge: None,
+        settings: false,
+        file: None,
+        overlay: None,
+        send_to: None,
+    }
+}
+
 fn words(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
 impl SqlDomains {
+    /// Adds a placement that is in memory only, under the next id. Its caller holds the emit mutex.
+    fn add_unkept(&self, record: PlacementRecord) -> Result<PlacementId, DomainError> {
+        let id = u32::try_from(self.read().next_placement)
+            .ok()
+            .filter(|id| *id > 0)
+            .map(PlacementId)
+            .ok_or_else(|| DomainError::Store("no placement ids left".into()))?;
+        // The counter is kept even for a placement with no row: an id is never reused, across a restart too.
+        self.store.transact(|tx| {
+            tx.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'next_placement_id'",
+                [(u64::from(id.0) + 1).to_string()],
+            )?;
+            Ok::<_, DomainError>(())
+        })?;
+        let mut m = self.write();
+        m.next_placement = u64::from(id.0) + 1;
+        m.views.insert(id, PlacementRecord { id, ..record });
+        Ok(id)
+    }
+
     /// Commits a project's new layout and the row deletes that go with it, swaps memory, emits `layout.changed`.
     /// Under the emit mutex.
     fn commit_views(&self, project: &ProjectId, after: &Layout, gone: &[PlacementId]) -> Result<u32, DomainError> {
@@ -218,6 +267,7 @@ impl Placements for SqlDomains {
                 meta: None,
                 badge: None,
                 settings: false,
+                file: None,
                 overlay,
                 send_to,
             };
@@ -233,7 +283,7 @@ impl Placements for SqlDomains {
         let _emit = self.emitting();
         let (record, before) = {
             let m = self.read();
-            let r = m.views.get(&id).filter(|r| !r.settings).cloned().ok_or(DomainError::NotFound)?;
+            let r = m.views.get(&id).filter(|r| r.kept()).cloned().ok_or(DomainError::NotFound)?;
             let project = r.project.clone().ok_or(DomainError::NotFound)?;
             let before = m.layouts.get(&project).map(|k| k.layout.clone()).unwrap_or_default();
             (r, before)
@@ -248,7 +298,7 @@ impl Placements for SqlDomains {
         let by_project: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = {
             let m = self.read();
             let mut out: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = BTreeMap::new();
-            for r in m.views.values().filter(|r| &r.plugin == plugin && !r.settings) {
+            for r in m.views.values().filter(|r| &r.plugin == plugin && r.kept()) {
                 let Some(p) = r.project.clone().filter(|p| !keep.contains(p)) else { continue };
                 let entry = out
                     .entry(p.clone())
@@ -257,13 +307,13 @@ impl Placements for SqlDomains {
             }
             out
         };
-        // A project plugin's settings placements where it is off now: memory only.
+        // Its settings and files placements where it is off now: memory only.
         let off: Vec<PlacementRecord> = {
             let mut m = self.write();
             let ids: Vec<PlacementId> = m
                 .views
                 .values()
-                .filter(|r| &r.plugin == plugin && r.settings && r.project.as_ref().is_some_and(|p| !keep.contains(p)))
+                .filter(|r| &r.plugin == plugin && !r.kept() && r.project.as_ref().is_some_and(|p| !keep.contains(p)))
                 .map(|r| r.id)
                 .collect();
             ids.iter().filter_map(|id| m.views.remove(id)).collect()
@@ -287,7 +337,7 @@ impl Placements for SqlDomains {
         view: &str,
     ) -> Result<PlacementId, DomainError> {
         let _emit = self.emitting();
-        let id = {
+        {
             let m = self.read();
             if let Some(p) = project {
                 m.project(p).ok_or(DomainError::NotFound)?;
@@ -298,38 +348,35 @@ impl Placements for SqlDomains {
             if let Some(r) = m.views.values().find(same) {
                 return Ok(r.id);
             }
-            u32::try_from(m.next_placement)
-                .ok()
-                .filter(|id| *id > 0)
-                .map(PlacementId)
-                .ok_or_else(|| DomainError::Store("no placement ids left".into()))?
+        }
+        self.add_unkept(PlacementRecord { settings: true, ..unkept(plugin, project, view) })
+    }
+
+    fn file_placement(&self, plugin: &PluginId, view: &str, at: InFile) -> Result<(PlacementId, bool), DomainError> {
+        let _emit = self.emitting();
+        let project = {
+            let m = self.read();
+            if !m.shows(&at) {
+                return Err(DomainError::NotFound);
+            }
+            let same = |r: &&PlacementRecord| r.file.as_ref() == Some(&at) && &r.plugin == plugin && r.view == view;
+            if let Some(r) = m.views.values().find(same) {
+                return Ok((r.id, false));
+            }
+            m.files[&at.file].project.clone()
         };
-        // The counter is kept even for a placement with no row: an id is never reused, across a restart too.
-        self.store.transact(|tx| {
-            tx.execute(
-                "UPDATE meta SET value = ?1 WHERE key = 'next_placement_id'",
-                [(u64::from(id.0) + 1).to_string()],
-            )?;
-            Ok::<_, DomainError>(())
-        })?;
+        let record = PlacementRecord { file: Some(at), ..unkept(plugin, Some(&project), view) };
+        Ok((self.add_unkept(record)?, true))
+    }
+
+    fn take_stale_files(&self) -> Vec<PlacementRecord> {
+        let _emit = self.emitting();
         let mut m = self.write();
-        m.next_placement = u64::from(id.0) + 1;
-        let record = PlacementRecord {
-            id,
-            project: project.cloned(),
-            plugin: plugin.clone(),
-            view: view.to_string(),
-            key: None,
-            params: None,
-            title: None,
-            meta: None,
-            badge: None,
-            settings: true,
-            overlay: None,
-            send_to: None,
-        };
-        m.views.insert(id, record);
-        Ok(id)
+        // A plugin that is gone or off has its views closed by itself (`close_plugin`).
+        let lost = |r: &PlacementRecord| m.plugins.get(&r.plugin).is_some_and(|p| opener_of(p, r).is_none());
+        let stale = |r: &PlacementRecord| r.file.as_ref().is_some_and(|f| !m.shows(f) || lost(r));
+        let ids: Vec<PlacementId> = m.views.values().filter(|r| stale(r)).map(|r| r.id).collect();
+        ids.iter().filter_map(|id| m.views.remove(id)).collect()
     }
 
     fn forget_settings(&self, plugin: &PluginId) -> Vec<PlacementRecord> {
@@ -356,7 +403,7 @@ impl Placements for SqlDomains {
         if let Some(to) = change.send_to {
             r.send_to = to;
         }
-        if kept && !r.settings {
+        if kept && r.kept() {
             let meta = r.meta.as_ref().map(|m| serde_json::to_string(m).expect("a string serializes"));
             let send_to = r.send_to.as_ref().map(|s| serde_json::to_string(s).expect("a send default serializes"));
             self.store.transact(|tx| {
@@ -375,12 +422,8 @@ impl Placements for SqlDomains {
         let _emit = self.emitting();
         let (project, before, rev) = {
             let m = self.read();
-            let project = m
-                .views
-                .get(&id)
-                .filter(|r| !r.settings)
-                .and_then(|r| r.project.clone())
-                .ok_or(DomainError::NotFound)?;
+            let project =
+                m.views.get(&id).filter(|r| r.kept()).and_then(|r| r.project.clone()).ok_or(DomainError::NotFound)?;
             let kept = m.layouts.get(&project).cloned().unwrap_or_default();
             (project, kept.layout, kept.rev)
         };

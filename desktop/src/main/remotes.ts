@@ -8,7 +8,9 @@ import type { BrowserWindow, Session } from 'electron'
 import type { DaemonReport, DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PROTOCOL_VERSION, type ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partition, webOrigin, type Known, type KnownList } from './daemons.ts'
+import { guardDownloads, type DownloadDeps } from './downloads.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
+import { mayGoForGood } from './leaving.ts'
 import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type SshSpec, type Wrong } from './ssh.ts'
 import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
@@ -26,10 +28,18 @@ export interface RemoteDeps {
   tunnels: Tunnels
   wins: () => Iterable<Win>
   open: (kind: Project) => BrowserWindow
+  /** Where a download goes, and how it is said that one does not. */
+  saving: Pick<DownloadDeps, 'folder' | 'say'>
   /** The local daemon's port: what a site framed there may not reach. */
   localPort: () => number | null
   /** Sets up the app's own scheme on a session (the "does not answer" page). */
   serveApp: (s: Session) => void
+  /** The page of this id saves, or keeps, what is typed in it; null when it has nothing, else whether it still has the only
+   * copy of a text. */
+  leaving: (page: number) => Promise<boolean> | null
+  /** The same for each of these, before their windows go. False: the person goes back to the text of one. `drafts`: what the
+   * pages stored goes too, so a text with a draft there is asked about as well. */
+  mayGo: (pages: number[], drafts?: boolean, gave?: (id: number) => void) => Promise<boolean>
   /** Something the list of daemons shows has changed. */
   changed: () => void
   newClient: (origin: string, daemon: string, client: { id: string; name: string }) => void
@@ -106,7 +116,7 @@ export function remotes(d: RemoteDeps) {
       const down = d.tunnels.state(origin) !== null && !d.tunnels.isUp(origin) && new URL(r.url).host === host
       cb({ cancel: down || !remoteRequestAllowed(r.url, r.resourceType === 'mainFrame', origin, d.localPort()) })
     })
-    s.on('will-download', (e) => e.preventDefault())
+    guardDownloads(s, { origin: () => origin, window: (wc) => seen(origin).find((w) => w.rec.window.webContents === wc)?.rec.window ?? null, elsewhere: true, ...d.saving })
     d.serveApp(s)
     return s
   }
@@ -270,7 +280,7 @@ export function remotes(d: RemoteDeps) {
       if (!('text' in r)) {
         const secret = URL.canParse(r.link ?? '') ? new URL(r.link!).hash : ''
         const said = secret.length > 1 ? await signIn(origin, `${origin}/open${secret}`, signal, { ssh: spec, install: r.install }) : `agentloft on ${hostOf(spec.to)} made no link.`
-        if (said !== null) wrong = signal.aborted ? CANCELLED : { text: said }
+        if (said !== null) wrong = signal.aborted || said === '' ? CANCELLED : { text: said }
       }
       if (wrong && !known) await d.tunnels.stop(origin)
       return wrong
@@ -313,11 +323,17 @@ export function remotes(d: RemoteDeps) {
     listen(origin, true)
     const kind = d.tunnels.state(origin)?.kind
     if (kind === 'lost' || kind === 'asks') away(origin)
-    for (const p of pages.values()) {
+    for (const [id, p] of pages) {
       if (p.origin !== origin) continue
       if (up) {
         if (p.shown()) p.again()
-      } else if (p.shown() || kind !== 'connecting') p.away('')
+      } else if (p.shown() || kind !== 'connecting') {
+        // Its page goes: what is typed there is kept as a draft first. The tunnel may be up again by then. One with the only
+        // copy of a text stays, and goes on by itself once the tunnel is up.
+        const kept = p.shown() ? null : d.leaving(id)
+        if (kept) void kept.then((only) => !only && pages.get(id) === p && !d.tunnels.isUp(origin) && p.away(''))
+        else p.away('')
+      }
     }
     d.changed()
   }
@@ -329,6 +345,7 @@ export function remotes(d: RemoteDeps) {
     const host = hostName({ origin, ...(ssh ? { ssh } : {}) })
     const kind: Project = { kind: 'project', port: 0, remote: origin, project: null, hidden: true, link: url }
     let timer: ReturnType<typeof setTimeout> | undefined
+    if (!(await d.mayGo(of(origin).map((w) => w.rec.window.webContents.id)))) return ''
     // What the old sign-in's pages say does not count, and they would keep its storage in use.
     for (const w of of(origin)) w.rec.window.destroy()
     const w = d.open(kind)
@@ -358,7 +375,8 @@ export function remotes(d: RemoteDeps) {
     return null
   }
 
-  /** Forgets a daemon: its page gives up this app's access there, when it can; then the app's storage for it goes. */
+  /** Forgets a daemon: its page gives up this app's access there, when it can; then the app's storage for it goes. Not when
+   * the person goes back to a text there. */
   async function forget(origin: string): Promise<void> {
     if (busy.size) throw new Error('something else is still under way')
     busy.add(origin)
@@ -371,6 +389,14 @@ export function remotes(d: RemoteDeps) {
   }
 
   async function leave(origin: string): Promise<void> {
+    // Saved there while the app still may: the drafts go with its storage. From then on the windows take no keys, for as long
+    // as signing out takes.
+    const windows = of(origin).map(({ rec: { window: w }, kind }) => ({
+      id: w.webContents.id,
+      hide: () => !w.isDestroyed() && w.hide(),
+      show: () => !w.isDestroyed() && !kind.hidden && w.show(),
+    }))
+    if (!(await mayGoForGood(windows, (ids, gave) => d.mayGo(ids, true, gave)))) return
     const page = of(origin)[0]
     if (page && states.get(origin)?.state === 'answering') {
       let timer: ReturnType<typeof setTimeout> | undefined

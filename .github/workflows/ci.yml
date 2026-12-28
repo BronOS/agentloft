@@ -29,16 +29,23 @@ jobs:
       # daemon built below embeds it.
       - run: npm install -g pnpm@12.29.0
       - run: pnpm install --frozen-lockfile
+      # From here on each step runs also after one that failed, unless it needs what that one makes: one run tells
+      # everything, and one flaky test is no reason to see nothing of the rest.
       - run: pnpm -C client typecheck
+        if: ${{ !cancelled() }}
       - run: pnpm -C client lint
+        if: ${{ !cancelled() }}
       # Builds dist/, then the unit tests, the 300 kB gzip budget of the main chunk and the no-inline-script check.
       - run: pnpm -C client test
+        if: ${{ !cancelled() }}
       - run: cargo fmt --all --check
+        if: ${{ !cancelled() }}
       - run: cargo clippy --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
       # The live service test (`aloft service`) needs a systemd user manager. It skips without one, so the switch
       # makes a missing manager a failure here instead. Starting `user@` is a no-op when lingering already started it.
       - name: a systemd user manager for the live service test
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           sudo loginctl enable-linger "$USER"
           uid=$(id -u)
@@ -49,15 +56,19 @@ jobs:
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
           echo "AGENTLOFT_REQUIRE_USER_MANAGER=1" >> "$GITHUB_ENV"
       # Two network tests make a network of their own, which Ubuntu's AppArmor keeps from ordinary programs.
-      - if: runner.os == 'Linux'
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The pinned Deno, checked against its pin: the daemon's plugin tests run backends on it, and the Deno suites
       # below run with it (never a deno from PATH).
       - run: scripts/fetch-deno
+        id: deno
+        if: ${{ !cancelled() }}
       - run: cargo test --locked --no-fail-fast
+        if: ${{ !cancelled() }}
       # What Deno runs for a backend, with the pinned Deno. Never without --no-config, where Deno would rewrite the
       # root package.json.
       - name: deno-host
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
         working-directory: deno-host
         run: |
           deno="$GITHUB_WORKSPACE/target/runtime/deno"
@@ -65,9 +76,10 @@ jobs:
           "$deno" fmt --check
           "$deno" lint
           "$deno" test --no-config --no-remote --no-npm --allow-read=. test/
-      # The bundled plugins' own tests, from each plugin's folder with the pinned Deno (and node for the reply's
-      # pages).
+      # The bundled plugins' own tests, from each plugin's folder with the pinned Deno (and node for what
+      # their pages and commands are made of).
       - name: bundled agentloft.claude and agentloft.codex
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
         run: |
           deno="$GITHUB_WORKSPACE/target/runtime/deno"
           for p in agentloft.claude agentloft.codex; do
@@ -80,12 +92,33 @@ jobs:
             )
           done
       - name: bundled agentloft.reply
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
         working-directory: bundled/agentloft.reply
         run: |
           node --test test/
           "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
             --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
-      # From here on also after a failed test above: one flaky test is no reason to see nothing of the rest.
+      - name: bundled agentloft.editor
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
+        working-directory: bundled/agentloft.editor
+        run: |
+          node --test test/
+          "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
+            --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
+      - name: bundled agentloft.files
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
+        working-directory: bundled/agentloft.files
+        run: |
+          node --test test/
+          "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
+            --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
+      - name: bundled agentloft.agents
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
+        working-directory: bundled/agentloft.agents
+        run: |
+          node --test test/
+          "$GITHUB_WORKSPACE/target/runtime/deno" test --no-config --no-remote --no-npm \
+            --import-map=deno-test/import_map.json --allow-read=.,../../sdk deno-test/
       - run: pnpm -C sdk typecheck
         if: ${{ !cancelled() }}
       - run: pnpm -C sdk test
@@ -98,7 +131,8 @@ jobs:
         if: ${{ !cancelled() }}
       - run: pnpm -C client e2e
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        # 919 tests: in 25 minutes Linux got through 608 of them and macOS through 528.
+        timeout-minutes: 60
       # A failed e2e keeps its traces and page snapshots for a few days, per system: the only way to read a failure that
       # happens on one runner's system and nowhere else.
       - name: keep the e2e results of a failed run
@@ -112,17 +146,22 @@ jobs:
       # The bench runs the release daemon. Memory and the echo ceiling are gates; ping under a flood is reported,
       # since shared runners are too noisy for it.
       - run: cargo build --release --locked -p agentloft-daemon -p agentloft-bench
+        id: release
+        if: ${{ !cancelled() }}
       - name: bench
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         run: target/release/agentloft-bench
         timeout-minutes: 10
       # Each gate is shown failing: an impossible budget must exit 1 (a failed gate), not 0 or 2 (could not run).
       - name: the memory gate can fail
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         run: |
           set +e
           target/release/agentloft-bench --only rss --rss-budget-mb 1
           test $? -eq 1
         timeout-minutes: 5
       - name: the echo gate can fail
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         run: |
           set +e
           target/release/agentloft-bench --only echo --echo-p99-ms 0

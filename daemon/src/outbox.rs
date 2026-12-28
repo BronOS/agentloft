@@ -93,6 +93,8 @@ struct Inner {
     limits: Limits,
     /// Its connection came from elsewhere, not from this computer.
     elsewhere: AtomicBool,
+    /// Signed in by a ticket of the desktop app on this computer.
+    by_ticket: AtomicBool,
     queue: Mutex<Queue>,
     /// Wakes the writer when a frame or a close is queued.
     wake: Notify,
@@ -143,6 +145,7 @@ impl Outbox {
                 lookup,
                 limits,
                 elsewhere: AtomicBool::new(false),
+                by_ticket: AtomicBool::new(false),
                 queue: Mutex::new(Queue::default()),
                 wake: Notify::new(),
                 level: watch::Sender::new(Level::default()),
@@ -159,6 +162,15 @@ impl Outbox {
 
     pub fn is_elsewhere(&self) -> bool {
         self.inner.elsewhere.load(Relaxed)
+    }
+
+    /// Marks its connection as a window of the desktop app here (`router::Caller::is_by_ticket`).
+    pub fn signed_in_by_ticket(&self) {
+        self.inner.by_ticket.store(true, Relaxed);
+    }
+
+    pub fn is_by_ticket(&self) -> bool {
+        self.inner.by_ticket.load(Relaxed)
     }
 
     pub fn limits(&self) -> Limits {
@@ -550,6 +562,7 @@ mod tests {
                     project: ProjectId("p1".into()),
                     opener: Identity::LocalShell,
                     place: crate::access::Place::Main,
+                    file: false,
                 }),
                 Target::None => Some(Resolved::None),
                 _ => None,
@@ -585,6 +598,7 @@ mod tests {
                         project: ProjectId("p1".into()),
                         opener: Identity::LocalShell,
                         place: crate::access::Place::Main,
+                        file: false,
                     }),
                     _ => None,
                 }
@@ -600,6 +614,7 @@ mod tests {
             state: TabState::Running,
             frame: None,
             agent: None,
+            file: None,
             guest_title: title.into(),
         };
         let list = |tabs: Vec<TabInfo>| {
@@ -1016,7 +1031,7 @@ mod tests {
                     _ => return None,
                 };
                 let place = crate::access::Place::Overlay;
-                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place })
+                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place, file: false })
             }
         }
         let outbox = |who: Identity| Outbox::new(who, Arc::new(Frames), Limits::default());
