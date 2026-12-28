@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Empty, TerminalId};
+use crate::FileId;
 use crate::capability::{Capability, Target};
 use crate::event::Event;
 use crate::method::Method;
@@ -344,13 +345,18 @@ pub struct AgentsSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub placement: Option<PlacementId>,
+    /// The open file whose notes these are, of the agent's own project (else bad params): not with `placement` or
+    /// `send`. No plugin hears the outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<FileId>,
     /// The id `agents.sendText` minted for this text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send: Option<SendId>,
     /// One line typed after the text, before its Enter: the owner's client's own words, set by the popover or a press
     /// (the view's line, as the person saw it). Only with
-    /// `placement` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
+    /// `placement` or `file` (else bad params); one line of at most 200 characters, no control or format character, no `@`,
     /// not starting with a space or a refused sign: else the send is refused, its text with it. With `send` it is the
     /// line `agents.sendText` gave under that id, or absent when it gave none: else bad params.
     #[serde(default, skip_serializing_if = "Option::is_none")]

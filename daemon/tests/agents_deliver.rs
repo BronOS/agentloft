@@ -193,6 +193,32 @@ async fn a_typed_line_goes_in_after_the_paste_before_the_enter() {
     d.stop();
 }
 
+/// The person's notes on an open file carry the window's own line, only for an open file and on no view's send.
+#[tokio::test]
+async fn notes_on_an_open_file_carry_a_typed_line() {
+    let folder = Folder::new("gate-notes");
+    let (mut d, mut owner, terminal, project) = waiting_agent(&folder).await;
+    let line = "Please go through each of my notes on this file.";
+    let send = |more: Value| {
+        let mut p = json!({"terminal": terminal, "text": "1. note", "typed": line});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    let none = owner.call("agents.send", send(json!({"file": 99}))).await;
+    assert_eq!(none["error"]["code"], "badParams", "{none}");
+    std::fs::write(folder.0.join("project/notes.txt"), "one\n").unwrap();
+    let opened = owner.call("files.open", json!({"project": project, "path": "notes.txt"})).await;
+    let file = opened["result"]["file"]["id"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let both = owner.call("agents.send", send(json!({"file": file, "placement": 1}))).await;
+    assert_eq!(both["error"]["code"], "badParams", "{both}");
+    let sent = owner.call("agents.send", send(json!({"file": file}))).await;
+    let id = sent["result"]["send"].as_str().unwrap_or_else(|| panic!("{sent}")).to_string();
+    assert_eq!(outcome_of(&d, &mut owner, terminal, &id).await, "delivered");
+    let submit = submitted(&folder, &format!("1. note\n\n{line}")).await;
+    assert_eq!(submit["busy"], false, "{submit}");
+    d.stop();
+}
+
 /// The person's own Enter starts a turn before the adapter's busy arrives (its hook is slow here): a text sent right
 /// after it waits for that turn to end, and is never pasted into it.
 #[tokio::test]

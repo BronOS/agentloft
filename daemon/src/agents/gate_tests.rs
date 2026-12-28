@@ -217,6 +217,7 @@ fn by_plugin(p: &str, text: &str) -> SendRequest {
         send: None,
         placement: None,
         typed: None,
+        notes: false,
     }
 }
 
@@ -228,6 +229,7 @@ fn by_person(text: &str) -> SendRequest {
         send: None,
         placement: None,
         typed: None,
+        notes: false,
     }
 }
 
@@ -781,7 +783,11 @@ fn a_typed_line_only_on_a_view_s_send() {
     let plugin = SendRequest { typed: Some("go".into()), ..by_plugin("a", "notes") };
     assert_eq!(gate.send(plugin, &anywhere), Err(BadSend::TypedWithoutView));
     assert_eq!(gate.send(from_view("notes", ""), &anywhere), Err(BadSend::BlankTyped));
+    let blank = SendRequest { typed: Some(String::new()), notes: true, ..by_person("notes") };
+    assert_eq!(gate.send(blank, &anywhere), Err(BadSend::BlankTyped));
     assert!(fake.outcomes().is_empty());
+    let on_a_file = SendRequest { typed: Some("go".into()), notes: true, ..by_person("notes") };
+    assert!(gate.send(on_a_file, &anywhere).is_ok());
 }
 
 /// The adapter's refusals as they are at delivery apply to the line too.
@@ -977,6 +983,7 @@ fn an_unsent_minted_id_is_dropped_and_its_plugin_told() {
         send: Some(id.clone()),
         placement: Some(PlacementId(5)),
         typed: None,
+        notes: false,
     };
 
     let by_person = gate.mint(ConnectionId(3), PlacementId(5));
@@ -1029,6 +1036,7 @@ fn a_text_in_a_tab_the_end_took_away_is_settled() {
         send: Some(id.clone()),
         placement: Some(placement),
         typed: None,
+        notes: false,
     };
     gate.send(s, &anywhere).unwrap();
     assert!(line.writes().is_empty(), "pasted into the next run");
@@ -1088,6 +1096,7 @@ fn a_view_s_send_tells_its_plugin_after_the_view_closed() {
         send: Some(id.clone()),
         placement: Some(placement),
         typed: None,
+        notes: false,
     };
     gate.send(s, &anywhere).unwrap();
     fake.views_closed.store(true, Ordering::SeqCst);
@@ -1306,6 +1315,7 @@ fn a_minted_id_is_used_once_by_its_own_connection() {
         send: Some(id.clone()),
         placement,
         typed: None,
+        notes: false,
     };
     assert_eq!(gate.send(with(4, Some(placement)), &anywhere), Err(BadSend::UnknownSend));
     assert_eq!(gate.send(with(3, None), &anywhere), Err(BadSend::UnknownSend));

@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use agentloft_protocol::plugin::{CallFrom, CallPayload, FromPrincipal, SEND_OUTCOME_MS};
 use agentloft_protocol::{
     AgentsCancel, AgentsClear, AgentsOutcome, AgentsOutcomeData, AgentsQueue, AgentsQueueResult, AgentsSend,
-    AgentsSendResult, AgentsSendText, AgentsSendTextParams, AgentsSendTextResult, Capability, DropReason, Empty,
-    ErrorCode, HostAgentsCancel, HostAgentsSend, Method, PlacementId, PluginId, PluginScope, ProjectId,
-    SendOutcomeData, SendPress, SendRefusal, Target, TerminalId, WireError,
+    AgentsSendParams, AgentsSendResult, AgentsSendText, AgentsSendTextParams, AgentsSendTextResult, Capability,
+    DropReason, Empty, ErrorCode, FileId, HostAgentsCancel, HostAgentsSend, Method, PlacementId, PluginId, PluginScope,
+    ProjectId, SendOutcomeData, SendPress, SendRefusal, Target, TerminalId, WireError,
 };
 use futures_util::FutureExt;
 
@@ -32,6 +32,9 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<AgentsSend>(|s, caller, p| {
         let origin = SendOrigin::Person { conn: caller.connection };
+        if let Some(file) = p.file {
+            notes_of(s, &p, file)?;
+        }
         let req = SendRequest {
             terminal: p.terminal,
             text: p.text,
@@ -39,6 +42,7 @@ pub fn register(r: &mut Router<State>) {
             send: p.send,
             placement: p.placement,
             typed: p.typed,
+            notes: p.file.is_some(),
         };
         // The owner reaches every project.
         let sent = send(s, caller, AgentsSend::NAME, AgentsSend::CAPABILITY, req, &|_| true)?;
@@ -72,6 +76,7 @@ pub fn register(r: &mut Router<State>) {
             send: None,
             placement: None,
             typed: None,
+            notes: false,
         };
         let sent = send(s, caller, HostAgentsSend::NAME, HostAgentsSend::CAPABILITY, req, &may)?;
         Ok(AgentsSendResult { send: sent.id })
@@ -81,6 +86,21 @@ pub fn register(r: &mut Router<State>) {
         s.gate.cancel(&p.send, Some(&key.plugin));
         Ok(Empty {})
     });
+}
+
+/// Notes on a file go to an agent of the project it is open in, and are no view's send.
+fn notes_of(s: &State, p: &AgentsSendParams, file: FileId) -> Result<(), HandlerError> {
+    let bad = |why: &str| Err(HandlerError(WireError::new(ErrorCode::BadParams, why)));
+    if p.placement.is_some() || p.send.is_some() {
+        return bad("a file's notes are no view's text");
+    }
+    let Some(open) = s.file_panes.file(file) else { return bad("no such open file") };
+    // An unknown terminal is the gate's to refuse.
+    let project = s.terminals.lock().expect("terminals lock").get(&p.terminal).map(|t| t.project.clone());
+    if project.is_some_and(|x| x != open.project) {
+        return bad("the file is open in another project");
+    }
+    Ok(())
 }
 
 /// A send through the gate, its ports set first. A refusal answers the id like any send; not an agent's is logged as a
@@ -101,7 +121,7 @@ fn send(
             match e {
                 BadSend::Blank => "the text is empty",
                 BadSend::UnknownSend => "no such send: its id comes from agents.sendText, once",
-                BadSend::TypedWithoutView => "a typed line goes only with a view's Send to agent",
+                BadSend::TypedWithoutView => "a typed line goes only with a view's Send to agent or a file's notes",
                 BadSend::BlankTyped => "the typed line is empty",
                 BadSend::TypedNotGiven => "the typed line is not the one the view gave with this send",
             },

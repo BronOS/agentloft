@@ -700,9 +700,9 @@ impl Gate {
         if is_blank(&s.text) {
             return Err(BadSend::Blank);
         }
-        match (&s.typed, s.placement) {
-            (Some(_), None) => return Err(BadSend::TypedWithoutView),
-            (Some(line), Some(_)) if line.is_empty() => return Err(BadSend::BlankTyped),
+        match (&s.typed, s.placement.is_some() || s.notes) {
+            (Some(_), false) => return Err(BadSend::TypedWithoutView),
+            (Some(line), true) if line.is_empty() => return Err(BadSend::BlankTyped),
             _ => {}
         }
         let Some(ports) = self.ports() else { return Err(BadSend::UnknownSend) };
@@ -710,7 +710,7 @@ impl Gate {
         let cap = ports.sends_per_minute();
         let agent = ports.agent(s.terminal);
         let run = agent.as_ref().map_or(0, |a| a.run);
-        let SendRequest { terminal, text, origin, send, placement, typed } = s;
+        let SendRequest { terminal, text, origin, send, placement, typed, notes: _ } = s;
         if send.is_some() {
             self.expire_minted(&ports, now);
         }
