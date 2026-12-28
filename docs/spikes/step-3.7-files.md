@@ -3,8 +3,8 @@
 Built from 2026-12-25 to 27 on the owner's Mac, on the branch `files`, by Claude sessions that worked through
 `docs/plans/completed/20261225-files.md`. The owner approved the brief and the mock-up on 2026-12-25. On 2026-12-26 they
 tried the editor and the tree in a browser and liked both; on 2026-12-27 drops, the Trash, Reveal and downloads, in
-Safari and the desktop app, and all worked after one fix. They have not tried paths in terminals, or a drop on the real
-agents.
+Safari and the desktop app, and all worked after one fix. On 2026-12-28, in the installed 0.3.0, a
+path in a Claude tab and a drop on it worked too; a drop on Codex is not tried.
 
 **This report is about what tests prove, and what they do not.** The last results, on the Mac and on GitHub's Linux, are
 in `docs/handoff.md` under 0.3.0.

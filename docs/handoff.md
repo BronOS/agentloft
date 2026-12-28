@@ -4,9 +4,9 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## Next
 
-1. The owner's try-out goes on in the installed 0.3.0. Not tried by them in files: clicking paths in terminals, and a
-   drop on the real agents. What they find is fixed first.
-2. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
+1. The owner runs 0.3.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
+   (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
+2. Next is the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
    it works.
 
 ## 0.3.0: files (Step 3.7)
