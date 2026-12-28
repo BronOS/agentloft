@@ -1,0 +1,222 @@
+# Inbox with Gmail: the first part of the Inbox family
+
+External review: sol / high
+
+## Overview
+
+The first try-out of the Inbox family: Gmail as a source that only gives a feed and draws one mail, and Inbox as the one
+screen that shows it, with Mark read, snooze, search, signing in, and notes sent to an agent. agentloft gets two additions
+for it: a click handed on from one plugin to another, and the notes of files on any plugin's page.
+
+**Read first, in this order:** `docs/design/022-inbox/design.md` (it wins over this plan where they differ) and the mock-up
+`docs/ux/screens/inbox.html` (approved: what it shows is what is built).
+
+**Not in this plan** (each gets its own after the owner's try-out): the model server and Secretary; Google Chat and Jira;
+Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on need Secretary: here the list is by source.
+
+## Context (from discovery)
+
+- **Service calls.** `call_service` (`daemon/src/handlers/plugin/services.rs`) makes the provider's `CallFrom` with the
+  principal `Plugin` and drops the owner's client. It uses `hosts.call`; `hosts.call_with` takes a click. The caller's
+  click is `Hosts::click_of(key, cause_call)`, as in `handlers/plugin/files.rs`.
+- **Who asks for the owner's client:** `owner_client` in `handlers/plugin/oauth.rs`, `cause_client` and `reveal` in
+  `links.rs`, and `HostViewsOpen` with `Focus::Take` in `host_views.rs`. `Open` and `Reveal` then look at the gestures by
+  connection and plugin (`plugins/effects.rs`), where the provider has none.
+- **Notes on files:** `client/src/files/notes/`. Tied to a file: `Where` and the storage key (`store.ts`), `deskOf`
+  (`desk.ts`), saving first and the targets (`sending.tsx`), the wording (`compose.ts`), overlay only (`Notes.tsx`,
+  `files/OwnersFile.tsx`). The page's side is `view.file.takeNotes` (`sdk/view/src/`, `client/src/plugins/channel.ts`).
+  A view's header is `ViewHeader` in `client/src/plugins/ViewHost.tsx`, also used in `Overlays.tsx` and `Panels.tsx`.
+- **Sending:** `agents.send` may carry a typed line with a `placement`; under a `send` id it must be the backend's line.
+- **Bundled plugins:** found by the `bundledRoots` knob. `agentloft.reply` is an app-scoped example; `agentloft.files`
+  opens its own panel view (`backend/main.ts:198`). Only plugins on from the start are placed by core.
+- **Limits:** a message 1 MiB; events 50 a second, never starting a backend; storage 1 MiB a value.
+- **To port** (CommonJS to ESM, `Buffer` and `node:` to Web APIs): from `~/Projects/cc-cockpit-gmail/dist/lib`, keep
+  `sanitize`, `css`, `entities`, `mime`, `limit`; adapt `client`, `http`, `poll`, `query`, `model`, `document`, `readstate`,
+  `readable`, `content`; drop the rest. From `~/Projects/cc-cockpit-inbox/dist/lib`, keep `search`; adapt `sources`,
+  `feed`, `state`. Bring their tests along.
+
+## Development Approach
+
+- **Testing approach**: regular (code, then tests in the same task); in task 1 the refusals' tests come first.
+- Branch `inbox`, a commit or more per task, no push. `main` stays releasable.
+- **Every task includes tests**, success and refusal, and ends with its suites green before the next one starts.
+- After a protocol change: `cargo run -p agentloft-protocol --bin gen`. After a plugin API change: `pnpm -C sdk api` and
+  `pnpm -C sdk release 1.0.0-dev`. Commit what they write. A new method needs its row in the sample tables of
+  `daemon/src/router.rs` and `daemon/tests/agent_grant.rs`.
+- Frontend tasks (2, 3, 4, 6, 8) use the `modern-web-guidance` and `frontend-design` skills first, and `docs/ux/README.md`.
+- **No test reaches Google or a real account.** Mails in tests are made up. Never open cc-cockpit's stored data.
+- Never run the real `claude` or `codex`; never touch the installed app's daemon (port 7433) or its data folder. From an
+  agentloft tab run tests with `env -u AGENTLOFT_TOKEN`. Heavy runs one at a time, under the `guard`.
+- No desktop e2e without the owner's word: it opens windows on his Mac.
+- Keep this file in step with what is done; new work gets ➕, a blocker ⚠️.
+
+## Testing Strategy
+
+- Rust: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`.
+- TS: `pnpm -C sdk typecheck`, `pnpm -C sdk test`, `pnpm -C client typecheck`, `lint`, `test`. The bundled plugins' own tests, from their folders
+  (CLAUDE.md, Commands).
+- End to end in Chromium and WebKit: each task runs the specs it adds or touches; the whole suite in task 9.
+- **Google's stand-in.** Everything Gmail's backend knows of the network is in one file, `backend/google.js`: the
+  addresses and the one `fetch`. A test copies the plugin to a temporary folder, puts its own `google.js` there (answers
+  from a JSON file beside it) and names the copy in `bundledRoots`. The sign-in, which the daemon makes, goes to a local
+  server through `netAllow`. The fence in `plugins/deno.rs` stays as it is.
+
+## Implementation Steps
+
+### Task 1: A click that is handed on [model: opus]
+
+**Files:**
+- Create: `docs/decisions/0063-a-click-may-be-handed-to-a-provider.md`
+- Modify: `protocol/src/plugin/{host,since}.rs`, `daemon/src/handlers/plugin/{services,oauth,links,host_views}.rs`,
+  `daemon/src/plugins/{click,effects,ports,supervisor}.rs`, `deno-host/src/ctx/services.ts`,
+  `sdk/src/plugin/services.ts`, `plugins/test.{runtime,provider}/`, `docs/plugins/guide.md`
+
+- [ ] tests of the refusals first: a guest's, an agent's, a shell's and a timer's cause; a click over 2 s old, used before,
+      or handed on a second time; a file, the Trash, a link and the clipboard on a handed click
+- [ ] `{ hand: true }` on a service call: takes the caller's click (it is used up) and gives the provider's call a handed
+      click with the owner's client and the first press's time; without a good click the call is refused, reason `noClick`
+- [ ] the provider's `from` stays the calling plugin; it can see that a click came along
+- [ ] a handed click counts in `oauth.authorize`, `views.open` with focus and `views.reveal`, once, and nowhere else; a
+      sign-in from a window on another computer stays refused, with a reason Inbox can show
+- [ ] the ADR, the guide, the generated files; suites green
+
+### Task 2: File notes on a general base [model: opus]
+
+**Files:**
+- Create: `client/src/notes/` (what is general, moved)
+- Modify: `client/src/files/notes/`, `client/src/files/{OwnersFile,FileBar,documents}.*`, `client/src/main/Overlays.tsx`
+
+- [ ] a "subject" stands for what the notes are on: its storage key, name, wording, targets, what to do before a send and
+      after it; a file is the first one
+- [ ] the store, the desk, the panel, the note box, Send and its picker work on a subject; what is a file's stays in
+      `client/src/files/notes/`
+- [ ] nothing changes for the person: notes kept by 0.4.0 are still there (same storage keys), and goal 33 and the unit tests
+      pass with no change to what they check
+- [ ] unit tests for a subject that is not a file; suites green
+
+### Task 3: Notes on a plugin's page [model: opus]
+
+**Files:**
+- Create: `docs/decisions/0064-notes-on-a-plugins-page.md`, `client/src/plugins/notes/`, `sdk/view/src/notes.ts`,
+  `client/e2e/view-notes.spec.ts`
+- Modify: `protocol/src/plugin/{manifest,view,since}.rs`, `protocol/src/plugin/validate/`, `daemon/src/plugins/views/live.rs`,
+  `daemon/src/handlers/agents/send.rs`, `client/src/plugins/{ViewHost,ViewFrame,channel}.*`,
+  `client/src/main/{Overlays,Panels}.tsx`, `sdk/view/src/{types,channel}.ts`, `sdk/src/plugin/ctx.ts`,
+  `plugins/test.runtime/`, `docs/plugins/guide.md`
+
+- [ ] a view's `notes: true` in the manifest, for the hosts `tab` and `overlay`; the window knows it from `ViewInfo`
+- [ ] `view.takeNotes` for any page: a selection is a quote and its place in the text, no line numbers; a helper in
+      `view.js` for a plain HTML page reports it and draws the marks
+- [ ] the backend says what the item is and gives its text: `ctx.views.onItem(view, …)` answers a key, a title and the
+      text; the notes are kept by plugin and key, so the same item has them in an overlay and in a tab
+- [ ] the header has Notes and Send as a file's has; Send without a note works. The text is the item between two marks with
+      a number new for each send, said to be other people's words, then the comment and the notes. An item over 40,000
+      characters is cut, and the text says so
+- [ ] the typed line is one of two fixed texts of core's (with notes, without), nothing from the item in it; the daemon
+      refuses any other line with such a view
+- [ ] the target: a new tab of the agent the view was opened with (`sendTo: { newTab }`, needing no right to send, since only
+      the person's press does), else as for a file; ▾ offers the others; after Send an overlay closes and a tab stays
+- [ ] tests: the fixed lines, an item that contains the end mark, no text of a note reaching the page, a guest seeing none
+      of it; the e2e in both engines; the ADR, the guide, the generated files; suites green
+
+### Task 4: Gmail: signing in and its settings page [model: opus]
+
+**Files:**
+- Create: `bundled/agentloft.gmail/` (`plugin.json`, `backend/{main.ts,google.js,http.js,account.js}`,
+  `views/settings/`, `test/`, `deno-test/`), `testkit/google/` (the stand-in `google.js`, its mails, the sign-in server),
+  `client/e2e/gmail.spec.ts`
+- Modify: `client/e2e/fixture.ts`
+
+- [ ] the manifest: scope app, `net` and `oauth` for Google's hosts only, `net: public` for pictures (task 6), settings:
+      client ID, secret, days (7), minutes between polls (2), full text for Secretary (on); off by default
+- [ ] the settings view: Sign in, who is signed in, Sign out, what is wrong in plain words (a wrong client, a box left
+      unticked at Google, a sign-in that ran out), and the steps for the Google app, "In production" among them
+- [ ] the token comes from `ctx.oauth` and is renewed there; it is in no log, no storage, no error text
+- [ ] `http.js` is the only way out: the origin fixed, GET, and one POST, `threads/{id}/modify`, with only `UNREAD`; a test
+      goes through every address it can call and fails on any other
+- [ ] the stand-in, and tests against it: sign-in, refusal, a sign-in that ends, sign-out; suites green
+
+### Task 5: Gmail: the feed [model: opus]
+
+**Files:**
+- Create: `docs/plugins/inbox-feed.md`, `testkit/inbox-feed/` (good and bad examples both sides are tested with),
+  `bundled/agentloft.gmail/backend/{poll,model,feed,readstate,mime,entities,limit}.js` with tests
+- Modify: `bundled/agentloft.gmail/{plugin.json,backend/main.ts}`
+
+- [ ] `inbox-feed` version 1 written down as a contract: methods, events, items, states, limits, as in the design
+- [ ] polling as before: history first, the whole list on a change, after a 404 and every tenth time; 429, `rateLimitExceeded`
+      and 5xx make it wait longer, and it honours `Retry-After`
+- [ ] the last list is kept in storage in parts, so it is there after a restart; signed out or in error, it stays and the
+      state says so
+- [ ] `setRead` marks at Gmail and tells the feed at once; when Gmail refuses, the item goes back and the caller hears why;
+      `content` gives a mail's text, and nothing when that is switched off
+- [ ] events go to each project where Gmail is on, only what changed
+- [ ] tests: paging of 1,000 items, a mail that changes while it is marked, two marks at once; suites green
+
+### Task 6: Gmail: showing one mail [model: opus]
+
+**Files:**
+- Create: `bundled/agentloft.gmail/backend/{sanitize,css,document,pictures}.js` with their old tests,
+  `bundled/agentloft.gmail/views/mail/`
+
+- [ ] the thread as in the mock-up, the newest message open; `notes: true`; an overlay or a tab, one view per thread
+- [ ] the mail's HTML is cleaned in the backend to a tree of allowed elements, and the page builds its elements from that
+      tree: no HTML text is ever put in the page
+- [ ] its own pictures show. Pictures on the web do not load until "Show pictures", then come through the daemon
+      (`fetchPublic`), for this mail only
+- [ ] a link shows where it goes and opens in the browser; attachments are listed by name and size, not opened
+- [ ] the header: Mark read or unread, Open in Gmail; Mark read closes the overlay
+- [ ] tests: the old cleaning cases, scripts, forms, styles that reach out, nothing asked of the web before the click; suites
+      green
+
+### Task 7: Inbox: its backend [model: opus]
+
+**Files:**
+- Create: `bundled/agentloft.inbox/` (`plugin.json`, `backend/{main.ts,sources,items,state,search}.js`, `test/`,
+  `deno-test/`)
+
+- [ ] collects `inbox-feed` from the sources on in the project; an event that comes while a list is being read is not lost; a
+      source that is gone, stopped or slow never holds up the others
+- [ ] every item is checked and cut as the contract says, bad ones counted on the source's line
+- [ ] snooze by item and `rev`: it comes back at its time, or sooner when something new happens; Undo for Mark read and for
+      snooze; search over what is loaded
+- [ ] no net capability at all; it sees no full text
+- [ ] tests with `testkit/inbox-feed/` and made-up sources: reconnect, a lying source, 1,000 items; suites green
+
+### Task 8: Inbox: the screen [model: opus]
+
+**Files:**
+- Create: `bundled/agentloft.inbox/views/{inbox,settings}/`, `client/e2e/goals/34-inbox.spec.ts`
+- Modify: `bundled/agentloft.inbox/{plugin.json,backend/main.ts}`
+
+- [ ] the panel as in the mock-up, by source and newest first; it opens itself once in a project when Inbox is switched on,
+      and stays closed when the person closed it
+- [ ] a click opens the item through the source, with the click handed on; the row's buttons are Mark read and snooze;
+      keys as in the mock-up
+- [ ] each state: nothing on yet, first run, a source signed out with **Sign in**, an error, an empty list; from another
+      computer the button is a line that says where to sign in
+- [ ] the badge counts unread items of the sources; it will count only the group Now once Secretary sorts
+- [ ] settings: where items open (overlay or tab), the agent a new tab of Send gets (Claude)
+- [ ] goal 34, with Google's stand-in, in both engines: sign in from Inbox, see mails, open one, note, Send to a stand-in
+      agent, Mark read, Undo, snooze, search, the sign-in runs out and is renewed; suites green
+
+### Task 9: Verify acceptance criteria [model: opus]
+
+- [ ] go through the design and the mock-up line by line for what this plan covers; write down each difference
+- [ ] every suite in Testing Strategy, the whole e2e in both engines, the bench (a flood of events beside the echo)
+- [ ] a release build has both plugins in it, off, without tests or the stand-in (`scripts/build-release`, `check-release`)
+- [ ] no secret and no mail text in stderr, `access.log` or the store beyond the kept list (`daemon/tests/no_secret_anywhere.rs`)
+- [ ] a try-out build on throwaway data with the stand-in, every step of it done once by the one who wrote it
+
+### Task 10: [Final] Update documentation [model: sonnet]
+
+- [ ] `CLAUDE.md` (state, layout, rules that are code), `docs/design/foundations.md`, `docs/handoff.md`
+- [ ] `docs/inbox.md` for people: setting up the Google app, signing in, what Gmail's plugin can and cannot do
+- [ ] the report `docs/spikes/step-4-inbox-gmail.md`, with what is not verified; backlog items for what was left
+
+## Post-Completion
+
+- The owner's try-out: first with the stand-in, then with his own Gmail, where he signs in himself.
+- What only his account shows: Google's real consent page, whether "In production" ends the seven-day sign-outs, real mails'
+  looks, speed with his number of mails.
+- Merging and releasing need his word. The plan stays in `docs/plans/` until then.

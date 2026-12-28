@@ -8,7 +8,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
 2. Whether files open in an overlay by default the owner decides later.
 3. Inbox with Gmail, Google Chat, Jira, Calendar and Secretary comes first (the owner, 2026-12-28), on the branch `inbox`:
-   the mock-up `docs/ux/screens/inbox.html` and the design `docs/design/022-inbox/design.md` are approved; the build plan is next.
+   the mock-up `docs/ux/screens/inbox.html` and the design `docs/design/022-inbox/design.md` are approved. The plan of the first part, Inbox with Gmail, is `docs/plans/20261228-inbox-gmail.md`.
 4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
    it works.
 

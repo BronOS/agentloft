@@ -33,13 +33,14 @@ A source provides it, Inbox and Secretary collect it.
 | Method | What it does |
 |---|---|
 | `describe()` | its name and what is in scope ("Inbox, last 7 days") |
-| `snapshot()` | the whole list from what it already has, never a call to the network |
+| `snapshot(after)` | the list from what it already has, in pages of 200, never a call to the network |
 | `open(id, where)` | shows the item in its own view, `overlay` or `tab` |
 | `setRead(ids, read)` | marks at the source; refused when the source has no such thing |
 | `content(id, rev)` | the item's full text in parts, for Secretary; the person can turn this off in the source's settings |
 | `signIn()` | starts the sign-in, on the person's click |
 
-Events: `item` (new or changed, always whole), `gone` (ids), `sync` (the whole list again, with its state).
+Events: `item` (new or changed, always whole), `gone` (ids), `sync` (its state; the reader takes the
+list again: 1,000 items do not fit in one message).
 
 - **State**: `ok`, `signedOut` or `error`, with one line of text and the time of the data. When it is not `ok` the last list
   stays, and Inbox says so above it.
@@ -123,9 +124,9 @@ may not. What `show` prints is fenced as other people's words.
 
 The owner tries the build after 2, 3 and 4.
 
-1. agentloft's three additions, with test plugins.
+1. Two of agentloft's additions: the handed click, and notes on a plugin's page.
 2. Inbox and Gmail, without Secretary: sign-in, list, open, notes and Send, Mark read, snooze, search.
-3. Secretary, in test mode.
+3. The model server's address, and Secretary in test mode.
 4. Google Chat and Jira.
 5. Calendar.
 6. The commands, marking read for real, the setup guide, the release.
