@@ -22,6 +22,7 @@ import { atStart, computerName, useNetwork } from './network.ts'
 import { Rooms } from './Rooms.tsx'
 import { Appearance, Projects } from './pages.tsx'
 import { Whose } from './parts.tsx'
+import { PluginsAsk } from './plugins/Asked.tsx'
 import { PluginNav, PluginSettings, PluginsPage, UpdatesBadge } from './plugins/Section.tsx'
 
 /** A daemon stopped or updated meanwhile does not serve it. */
@@ -264,7 +265,10 @@ export function Settings({ section, sub }: { section: string | undefined; sub?: 
           )}
         </div>
       </main>
-      <Toasts />
+      <div className="toast-stack">
+        <PluginsAsk />
+        <Toasts />
+      </div>
     </div>
   )
 }

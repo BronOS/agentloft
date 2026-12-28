@@ -28,8 +28,6 @@ export function tab(terminal: number, title: string, over: Partial<TabInfo> = {}
   return { terminal, project: 'p1', title, kind: 'shell', argv: null, run: 1, state: { kind: 'running' }, ...over }
 }
 
-/** A connected client in a test: its events never come. */
-const stub = () => ({ connection: 1, on: () => () => {} })
 
 export function renderInApp(
   ui: ReactNode,
@@ -38,7 +36,18 @@ export function renderInApp(
   const calls: Call[] = []
   // This client's own settings: the defaults, with the test's.
   setOwn({ ...clientDefaults(where().mac), ...opts.own })
-  // Offline unless `live`: a connected client is a stub whose events never come. `setClient` connects (or, with null,
+  /** A connected client in a test: its events come only from `emit`. */
+  const heard = new Set<{ topic: string; handler: (data: unknown) => void }>()
+  const stub = () => ({
+    connection: 1,
+    on: (topic: string, handler: (data: unknown) => void) => {
+      const h = { topic, handler }
+      heard.add(h)
+      return () => void heard.delete(h)
+    },
+  })
+  const emit = (topic: string, data: unknown) => act(() => [...heard].forEach((h) => h.topic === topic && h.handler(data)))
+  // Offline unless `live`: a connected client is a stub whose events come only from `emit`. `setClient` connects (or, with null,
   // drops) the session as a reconnect would.
   let client: unknown = opts.live ? stub() : null
   const listeners = new Set<(c: unknown) => void>()
@@ -76,5 +85,5 @@ export function renderInApp(
   )
   /** A new model, as an event would bring it. */
   const update = (f: (m: Model) => Model) => act(() => setModel(f(model)))
-  return { ...r, calls, model, session, setClient, update }
+  return { ...r, calls, model, session, setClient, update, emit }
 }

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
 import { currentRoute, navigate } from '../../router.ts'
 import { Settings } from '../Settings.tsx'
@@ -140,6 +140,26 @@ describe('Settings › Plugins', () => {
       await settle()
       expect(calls.map((c) => c.method)).not.toContain('plugin.list')
       expect(drawn()).not.toBeNull()
+    })
+
+    it('what it asks of the window: a link after a press opens, without one it asks, and a file is no matter of Settings', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null)
+      const { emit } = renderInApp(<Settings section="plugin" sub="reviewer" />, { live: true, plugins: [plugin({ scope: 'app', settingsView: 9 })], views: [{ ...rules, hosts: [...rules.hosts] }], answer: (m) => (m === 'view.attach' ? attach : answer(m)) })
+      await settle()
+      const url = 'https://accounts.example.com/sign-in'
+      const asked = (effect: object, click: boolean) => emit('client.effect', { placement: 9, plugin: 'reviewer', effect, click, handed: false })
+      asked({ kind: 'open', url }, true)
+      expect(open.mock.calls).toEqual([[url, '_blank', 'noopener,noreferrer']])
+      asked({ kind: 'openFile', project: 'p1', path: 'a.md' }, false)
+      expect(screen.queryByText(/Reviewer wants to/)).toBeNull()
+      asked({ kind: 'open', url }, false)
+      expect(open).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+      await settle()
+      expect(open).toHaveBeenCalledTimes(2)
+      emit('notice.show', { plugin: 'reviewer', text: 'Signed in', level: 'info' })
+      expect(screen.getByText('Reviewer: Signed in')).toBeTruthy()
+      open.mockRestore()
     })
 
     it('a project plugin with no project picked has none', async () => {
