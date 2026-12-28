@@ -178,7 +178,6 @@ pub fn opener_of<'a>(record: &'a PluginRecord, r: &PlacementRecord) -> Option<&'
     record.manifest.contributes.openers.iter().find(|o| o.id == at.opener && o.view == r.view)
 }
 
-/// The backend a placement's view talks to: the app host, or its project's.
 /// The send default a view's windows see: what its plugin may send to. A view with `notes` is sent by core, with core's
 /// own line, so a new tab needs no right and no line is ever declared.
 fn offered(to: Option<&SendTo>, notes: bool, may_send: bool) -> Option<SendTo> {
@@ -186,6 +185,7 @@ fn offered(to: Option<&SendTo>, notes: bool, may_send: bool) -> Option<SendTo> {
     Some(SendTo { target: to.target.clone(), typed: to.typed.clone().filter(|_| !notes) })
 }
 
+/// The backend a placement's view talks to: the app host, or its project's.
 fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
     let project = match record.scope() {
         PluginScope::App => None,

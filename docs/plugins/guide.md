@@ -665,7 +665,7 @@ A view of one item (a mail, a ticket, a conversation) can take the person's note
 does. Core draws Notes and Send in the view's header, keeps the notes and sends them. In the manifest:
 
 ```json
-{ "id": "mail", "title": "Mail", "entry": "view/mail.html", "hosts": ["overlay", "tab"], "notes": true }
+{ "id": "mail", "title": "Mail", "page": "view/mail.html", "hosts": ["overlay", "tab"], "notes": true }
 ```
 
 The backend names the item when it opens the view, and gives its text when the person sends it:
@@ -686,7 +686,7 @@ takeTextNotes(document.getElementById('mail'))
 ```
 
 - `notes` is for the hosts `tab` and `overlay` only. The view's `title` in the manifest is the word for the item in what
-  the person and the agent read ("On the whole mail"), so make it one noun.
+  the person reads ("On the whole mail"), so make it one noun. An agent gets it with the item, between the marks.
 - **`key`** is required, 1 to 200 characters. The person's notes are kept by it, so it must be the same wherever the item
   opens, and never another item's.
 - **`sendTo: { newTab }`** needs no right here, since only the person's press sends, and it takes no `typed`. A
