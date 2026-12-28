@@ -9,14 +9,14 @@ import { useOwn } from '../own.ts'
 import type { Session } from '../session/session.ts'
 import { Notice, type NoticeAction, type Tone } from '../ui/kit.tsx'
 import { focus } from './focus.ts'
-import { createInput, KeyOwner, oneKey, type Input } from './input.ts'
+import { byMouse, createInput, KeyOwner, oneKey, type Input } from './input.ts'
 import { notLoaded } from '../files/system.ts'
 import { toast } from '../ui/toast.tsx'
 import { takesFiles, type Dropped } from './takesFiles.ts'
 import { sameRun, VisibleTerminal, type Target } from './visible.ts'
 import { createXterm, type Xterm, type XtermLook } from './xterm.ts'
 import { zoom } from './zoom.ts'
-import { commandLine } from '../main/argv.ts'
+import { ranLine } from '../main/argv.ts'
 import { noteOffersFresh } from '../agents/AgentNotes.tsx'
 
 export { cutShort, INPUT_MAX, inputPieces, oneKey, PATIENCE_MS } from './input.ts'
@@ -118,7 +118,7 @@ const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The one notice the strip shows, most pressing first. */
 export function noticeFor(n: NoticeInput): NoticeProps | null {
   const { tab, owner } = n
-  const program = tab.argv ? commandLine(tab.argv) : 'the shell'
+  const program = tab.argv ? ranLine(tab.argv) : 'the shell'
   const runAgain: NoticeAction[] = owner
     ? [
         { label: 'Run again', primary: true, onClick: n.run },
@@ -324,6 +324,9 @@ export function TerminalView({
     })
     /** `owned`: input already known to be the shown terminal's (typed before its view had the focus). */
     const onInput = (data: string, owned = false) => {
+      // During a switch the terminal before is still drawn, and its program may take the mouse: a move over it is no input
+      // of the tab that comes, whose shell would show it as typed.
+      if (!owned && visible.ready === null && byMouse(data, keys.none)) return
       // The tab on screen, not the stream: during a switch's wait the old stream is still attached, and keys typed
       // then belong to the new tab. A key goes to the terminal that had the keys at keydown, or nowhere. Until the new
       // tab is attached, they wait (up to 1 Mi characters); leaving the tab first, or its attach failing, drops them.

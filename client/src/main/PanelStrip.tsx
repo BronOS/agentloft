@@ -10,6 +10,7 @@ import { focus } from '../terminal/focus.ts'
 import { HAS_HINTS } from '../ui/hints.ts'
 import { Icon, Status } from '../ui/kit.tsx'
 import { ContextMenu, menuUnder, openOnRelease, type MenuAt } from '../ui/menu.tsx'
+import { entryLaunch } from './entries.ts'
 import { PlusMenu } from './PlusMenu.tsx'
 import { inSight } from './panelStore.ts'
 import { leafOfKey } from './shown.ts'
@@ -191,7 +192,7 @@ export function PanelStrip({ side, onDrag, move }: { side: Zone; onDrag(key: str
                 <Icon name="plus" />
               </button>
             )}
-            onOpen={(e) => void actions.openIn('bottom', e.launch, e.launch.kind === 'shell' ? undefined : e.label)}
+            onOpen={(e) => void actions.openIn('bottom', entryLaunch(e), e.launch.kind === 'shell' ? undefined : e.label)}
             onLaunch={(launch, title) => void actions.openIn('bottom', launch, title)}
             onCommand={() => ask({ kind: 'command', side: 'bottom' })}
             onPage={() => void actions.openPage('bottom')}

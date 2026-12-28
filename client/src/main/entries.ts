@@ -21,7 +21,12 @@ export function launchHint(l: Launch, agents: readonly AgentInfo[] | null = null
     const hint = agentHint(l, agents)
     return hint === label ? '' : hint
   }
-  return l.kind === 'shell' ? 'login shell' : commandLine(l.argv)
+  return l.kind === 'shell' ? 'login shell' : l.kind === 'line' ? l.line : commandLine(l.argv)
+}
+
+/** What an entry starts: its command is a line of the person's, also one kept as words by an earlier version. */
+export function entryLaunch(e: MenuEntry): Launch {
+  return e.launch.kind === 'command' ? { kind: 'line', line: commandLine(e.launch.argv) } : e.launch
 }
 
 /** Where a page of the Browser opens, in a menu row's words. */

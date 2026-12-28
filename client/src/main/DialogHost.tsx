@@ -18,7 +18,8 @@ import { filesOf, topOfFile, topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
 import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
-import { isLone, programName } from './tabs.ts'
+import { lineName } from './argv.ts'
+import { isLone } from './tabs.ts'
 
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
 const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
@@ -133,10 +134,11 @@ export function DialogHost() {
           <CommandDialog
             open={asked?.kind === 'command'}
             onClose={done}
-            onRun={(argv) => {
+            onRun={(line) => {
+              const title = lineName(line)
               const side = asked?.kind === 'command' ? asked.side : undefined
-              if (side) void actions.openIn(side, { kind: 'command', argv }, programName(argv))
-              else void actions.open({ kind: 'command', argv }, { title: programName(argv) })
+              if (side) void actions.openIn(side, { kind: 'line', line }, title)
+              else void actions.open({ kind: 'line', line }, { title })
             }}
           />
           <RenameDialog tab={renaming} onClose={back} />

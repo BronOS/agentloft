@@ -22,7 +22,8 @@ Status: designed (brainstorm of 2026-12-15, `docs/brainstorm-2026-12-15.md`); th
   only what cannot.
 - **Fail closed.** Unknown, missing or unreadable means refuse or hide.
 - **Every wait is bounded.** Each request, hook and CLI call has a deadline.
-- **Exec is argv-only.** Never through a shell; untrusted text travels as one argument or on stdin.
+- **Exec is argv-only.** Never through a shell; untrusted text travels as one argument or on stdin. The one exception is
+  a line the person wrote for the + menu, which their own login shell runs (ADR 0062).
  Kept from v1 unchanged in spirit: the send gate (with a draft bit in place of the `typed` rule, ADR 0036), plugin data
 silos plus services, git-pinned installs, tests with fakes and temp dirs that never touch the person's real data,
 `~/.claude` or `~/.codex`.

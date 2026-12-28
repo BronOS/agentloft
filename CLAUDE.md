@@ -232,6 +232,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - The grant matrix is a property test (`daemon/src/access/tests.rs`): `allows` against an oracle for every grant,
   capability and target; a guest never holds write or manage.
 - A guest's view is one projection, property-tested: one project, no folder, no argv, no settings or access.
+- A command of the + menu is a line for the person's login shell, the only thing a shell ever reads (ADR 0062,
+  `daemon/src/shell_line.rs`); a guest sees at most its program's name (`a_line_s_name_is_its_program_and_no_more`).
+- The mouse over the tab before types nothing in the tab that comes (`client/e2e/terminal.spec.ts`).
 - An unknown or missing target is refused, even for the owner (`router.rs` tests); missing or ended is nobody.
 - No secret in stderr, `access.log` or the store (`daemon/tests/no_secret_anywhere.rs`).
 - A removed guest's socket gets only the 4403 close, even mid-flood (`daemon/tests/goals_wire.rs`).

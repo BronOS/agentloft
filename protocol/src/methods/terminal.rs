@@ -15,8 +15,14 @@ use crate::method::Method;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Launch {
     Shell,
+    /// A program with its arguments, started as given: no shell reads them.
     Command {
         argv: Vec<String>,
+    },
+    /// A line as the person would type it at their prompt: their login shell runs it, with their aliases and settings.
+    /// The tab is a command's.
+    Line {
+        line: String,
     },
     /// A coding agent, with a model and an effort from its `agents.list` entry (absent: the agent's own). The daemon
     /// builds the command from listed ids only; the tab then runs it as a command.

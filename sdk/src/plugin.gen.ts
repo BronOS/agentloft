@@ -17,7 +17,7 @@ export type PingParams = Record<symbol, never>;
 
 export type PingResult = { protocol: number, };
 
-export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
+export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "line", line: string, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
 
 export type Zone = "left" | "right" | "bottom";
 

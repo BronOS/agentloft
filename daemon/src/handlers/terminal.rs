@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use agentloft_protocol::{
-    Empty, EntryId, EntryPlace, ErrorCode, MenuScope, MoveTo, PATHS_MAX, Side, TerminalAttach, TerminalClose,
-    TerminalDetach, TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult, TerminalId,
-    TerminalInput, TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult, TerminalPaths,
-    TerminalPathsResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
+    Empty, EntryId, EntryPlace, ErrorCode, MenuEntry, MenuScope, MoveTo, PATHS_MAX, Side, TerminalAttach,
+    TerminalClose, TerminalDetach, TerminalFit, TerminalFitResult, TerminalForeground, TerminalForegroundResult,
+    TerminalId, TerminalInput, TerminalOpen, TerminalOpenEntry, TerminalOpenEntryResult, TerminalOpenResult,
+    TerminalPaths, TerminalPathsResult, TerminalRename, TerminalRestart, TerminalViewport, WireError, Zone,
 };
 
 use crate::access::Identity;
@@ -177,6 +177,8 @@ pub fn register(r: &mut Router<State>) {
                 })
                 .ok_or_else(|| HandlerError::failed("no such entry in this project's menu"))?;
             launch_ok(&entry.launch)?;
+            // What the person wrote in Settings is a line of theirs, also one stored as words.
+            let entry = MenuEntry { launch: crate::shell_line::of_entry(entry.launch), ..entry };
             // A tab or a split opens anew each time; a panel or an overlay entry runs once.
             let (at, once) = match entry.place {
                 EntryPlace::Tab => (At::Main(MoveTo::Tab { before: None }), false),

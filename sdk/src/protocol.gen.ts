@@ -230,7 +230,7 @@ export type ProjectRemoveParams = { project: ProjectId, };
 
 export type ProjectRemovedData = { project: ProjectId, };
 
-export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
+export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<string>, } | { "kind": "line", line: string, } | { "kind": "agent", agent: AgentId, model?: string, effort?: string, };
 
 export type TabKind = "shell" | "command" | "agent";
 

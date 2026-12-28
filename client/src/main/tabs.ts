@@ -103,12 +103,6 @@ export function guestSelection(m: Model, terminal: number | undefined, view?: nu
   return { project, tab: tabs.find((t) => t.terminal === terminal) ?? tabs[0] ?? null }
 }
 
-/** A command tab's title: its program's name alone ('/usr/bin/git log -p' is 'git'). The arguments stay out of it,
- * since a guest sees titles and never a command's arguments. */
-export function programName(argv: readonly string[]): string {
-  return argv[0]?.split('/').findLast((part) => part !== '') ?? 'command'
-}
-
 /** The tab needs its person: its agent asks something. The one source of a tab's `!` and ▲; components take it as an
  * argument that defaults to this, so a test can pass its own. */
 export function needsYou(tab: TabInfo): boolean {

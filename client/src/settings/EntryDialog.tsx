@@ -9,7 +9,7 @@ import { newId } from '../ui/id.ts'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
 import { useOwn } from '../own.ts'
-import { commandLine, splitArgv } from '../main/argv.ts'
+import { commandLine, lineOk } from '../main/argv.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { Notice } from '../ui/kit.tsx'
 import { navigate } from '../router.ts'
@@ -84,9 +84,9 @@ export function EntryDialog({
   const settings = model.settings
   const quick = entry?.id === QUICK
   const launch = entry?.launch
-  const [kind, setKind] = useState<Kind>(launch?.kind ?? 'command')
+  const [kind, setKind] = useState<Kind>(launch === undefined || launch.kind === 'line' ? 'command' : launch.kind)
   const [label, setLabel] = useState(entry?.label ?? '')
-  const [line, setLine] = useState(launch?.kind === 'command' ? commandLine(launch.argv) : '')
+  const [line, setLine] = useState(launch?.kind === 'line' ? launch.line : launch?.kind === 'command' ? commandLine(launch.argv) : '')
   const [agents, setAgents] = useState<AgentInfo[] | null>(null)
   const [agent, setAgent] = useState(launch?.kind === 'agent' ? launch.agent : 'claude')
   const [modelId, setModelId] = useState(launch?.kind === 'agent' ? (launch.model ?? DEFAULT) : DEFAULT)
@@ -130,13 +130,12 @@ export function EntryDialog({
     setReset(null)
   }
 
-  const split = splitArgv(line)
   const s: MenuScope = scope === 'all' ? 'all' : { project: scope }
   const w = whereFrom(settings, mine, current())
   const labelOf = (x: string) => settings.newTabMenu.find((e) => e.id === x)?.label ?? x
   const kept = entry?.shortcut !== undefined && shortcut === entry.shortcut
   const v = verdict(shortcut, w, { self: entry?.id ?? 'new', scope: s, labelOf, kept })
-  const ok = label.trim() !== '' && (kind !== 'command' || split.ok) && (kind !== 'agent' || agents !== null) && !v.block
+  const ok = label.trim() !== '' && (kind !== 'command' || lineOk(line)) && (kind !== 'agent' || agents !== null) && !v.block
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!ok) return
@@ -145,7 +144,7 @@ export function EntryDialog({
         ? { kind: 'shell' }
         : kind === 'agent'
           ? { kind: 'agent', agent, ...(modelId === DEFAULT ? {} : { model: modelId }), ...(effort === DEFAULT ? {} : { effort }) }
-          : { kind: 'command', argv: split.ok ? split.argv : [] }
+          : { kind: 'line', line: line.trim() }
     const { size: _size, shortcut: _shortcut, ...rest } = entry ?? ({} as Partial<MenuEntry>)
     void _size
     void _shortcut
@@ -284,23 +283,12 @@ export function EntryDialog({
                 onChange={(e) => setLine(e.target.value)}
                 aria-describedby={`${id}-ch`}
               />
+              <span className="al-help" id={`${id}-ch`}>
+                Your login shell runs it, with your aliases and settings.
+              </span>
             </div>
           ) : null}
         </div>
-        {kind === 'command' ? (
-          <div className="al-field">
-            <span className="al-help" id={`${id}-ch`}>
-              {line.trim() === '' ? 'Run directly, not through a shell.' : split.ok ? 'It starts as:' : split.error}
-            </span>
-            {split.ok ? (
-              <div className="argv">
-                {split.argv.map((x, i) => (
-                  <code key={i}>{x === '' ? '""' : x}</code>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
         <div className="al-field">
           <span className="al-label">Opens in</span>
           <fieldset className="places">

@@ -84,7 +84,7 @@ describe('the New tab menu entries', () => {
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Add' })))
     const sent = calls.find((c) => c.method === 'settings.set')!.params as { key: string; value: Settings['newTabMenu'] }
     expect(sent.key).toBe('newTabMenu')
-    expect(sent.value.at(-1)).toMatchObject({ label: 'tests', launch: { kind: 'command', argv: ['pnpm', 'test'] }, scope: 'all', place: 'tab' })
+    expect(sent.value.at(-1)).toMatchObject({ label: 'tests', launch: { kind: 'line', line: 'pnpm test' }, scope: 'all', place: 'tab' })
   })
 
   it('the Shell entry has no command and no Remove; it stays a shell', async () => {

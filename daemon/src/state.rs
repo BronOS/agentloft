@@ -554,6 +554,13 @@ impl State {
         if let Launch::Agent { agent, .. } = &launch {
             return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
         }
+        // From here on it is a command as any other, and stays the same one for Run again.
+        let launch = match launch {
+            Launch::Line { line } => Launch::Command {
+                argv: crate::shell_line::argv(&crate::terminal::pty::login_shell(&(self.spawner.env)()), &line),
+            },
+            other => other,
+        };
         let agent = None;
         let folder = self.model.project(&project).ok_or("no such project")?.folder;
         let dir = cwd.clone().unwrap_or(folder);
@@ -762,12 +769,13 @@ impl State {
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
     ) -> Result<Arc<Live>, String> {
-        // Never through a shell: a command's argv reaches the program as given.
+        // Never through a shell but the person's own for their own line (ADR 0062): the argv reaches the program as given.
         let argv = match &tab.launch {
             Launch::Shell => None,
             Launch::Command { argv } => Some(argv.clone()),
             // An agent's command line comes from its adapter at each start (`crate::agents::start`).
             Launch::Agent { .. } => return Err("an agent starts through its adapter".into()),
+            Launch::Line { .. } => return Err("a line is a command by the time it starts".into()),
         };
         let mut extra = Vec::new();
         // The person's command for a file runs in every project: no project's folder may supply its program.

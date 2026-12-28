@@ -1,20 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Layout, TabAgent, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { tab } from '../../test/app.tsx'
-import { itemName, needsYou, programName, rowItem, successorOf, tabStatus } from './tabs.ts'
-
-describe('programName', () => {
-  it('is the last part of the program path, without the arguments', () => {
-    expect(programName(['/usr/bin/git', 'log', '-p'])).toBe('git')
-    expect(programName(['git', 'log'])).toBe('git')
-    expect(programName(['./scripts/run.sh', '--token', 'x'])).toBe('run.sh')
-    expect(programName(['/opt/tool/'])).toBe('tool')
-  })
-  it('falls back to "command" when there is no program', () => {
-    expect(programName([])).toBe('command')
-    expect(programName(['/'])).toBe('command')
-  })
-})
+import { itemName, needsYou, rowItem, successorOf, tabStatus } from './tabs.ts'
 
 const pane = (terminal: number) => ({ kind: 'pane' as const, terminal })
 const layoutOf = (...main: Layout['main']): Layout => ({ main, left: [], right: [], bottom: [], overlays: [], slots: [] })

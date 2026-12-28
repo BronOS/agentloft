@@ -25,6 +25,9 @@ impl SqlDomains {
                 }
                 Some(serde_json::to_string(argv).map_err(|e| DomainError::Invalid(e.to_string()))?)
             }
+            Launch::Line { .. } => {
+                return Err(DomainError::Invalid("a line is a command once it is opened".into()).into());
+            }
             // Its record says what to start; the adapter's command line is never kept.
             Launch::Agent { agent, .. } if row.as_ref().is_some_and(|r| &r.agent == agent) => None,
             Launch::Agent { .. } => {

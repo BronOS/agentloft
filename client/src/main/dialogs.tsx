@@ -8,7 +8,7 @@ import { useApp, useWin, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { label, mayRunUnseen, runningSomething, tabStatus } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
-import { splitArgv } from './argv.ts'
+import { lineOk, ranLine } from './argv.ts'
 import { projectColour } from './entries.ts'
 import './dialogs.css'
 import { FolderField, type FolderList } from './FolderField.tsx'
@@ -25,7 +25,7 @@ export function findTabs(hits: readonly Hit[], query: string): Hit[] {
 
 /** What a search reads: the tab's title, project and command, and an agent's name and model. */
 function haystack(project: ProjectInfo, tab: TabInfo): string {
-  return [tab.title, project.name, tab.argv?.join(' '), tab.agent?.label, tab.agent?.model].filter(Boolean).join(' ')
+  return [tab.title, project.name, tab.argv ? ranLine(tab.argv) : undefined, tab.agent?.label, tab.agent?.model].filter(Boolean).join(' ')
 }
 
 /** One found tab: its marks as the tab row draws them, its title (and an agent's model), its project. */
@@ -220,17 +220,17 @@ export function CommandDialog({
 }: {
   open: boolean
   onClose: () => void
-  onRun: (argv: string[]) => void
+  onRun: (line: string) => void
 }) {
   const [line, setLine] = useState('')
   const id = useId()
-  const split = splitArgv(line)
+  const ok = lineOk(line)
   const run = (e: FormEvent) => {
     e.preventDefault()
-    if (!split.ok) return
+    if (!ok) return
     setLine('')
     onClose()
-    onRun(split.argv)
+    onRun(line.trim())
   }
   return (
     <Dialog
@@ -243,7 +243,7 @@ export function CommandDialog({
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form={`${id}-f`} className="al-primary" disabled={!split.ok}>
+          <button type="submit" form={`${id}-f`} className="al-primary" disabled={!ok}>
             Start
           </button>
         </>
@@ -262,19 +262,8 @@ export function CommandDialog({
           style={{ fontFamily: 'var(--al-font-mono)' }}
         />
         <span className="al-help" id={`${id}-h`}>
-          {line.trim() === ''
-            ? 'Run directly, not through a shell: quotes group words, nothing is expanded.'
-            : split.ok
-              ? 'It starts as:'
-              : split.error}
+          Your login shell runs it, with your aliases and settings.
         </span>
-        {split.ok ? (
-          <div className="argv" aria-label="The command, word by word">
-            {split.argv.map((w, i) => (
-              <code key={i}>{w === '' ? '""' : w}</code>
-            ))}
-          </div>
-        ) : null}
       </form>
     </Dialog>
   )

@@ -56,6 +56,16 @@ impl PtyBackend for PortablePtyBackend {
     }
 }
 
+/// The person's login shell, as a shell tab starts it: the environment's SHELL, else the user database's.
+pub fn login_shell(env: &[(String, String)]) -> String {
+    let mut cmd = CommandBuilder::new_default_prog();
+    cmd.env_clear();
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.get_shell()
+}
+
 struct NativeProcess {
     master: Box<dyn MasterPty + Send>,
     child: Option<Box<dyn Child + Send + Sync>>,

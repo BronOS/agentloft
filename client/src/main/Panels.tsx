@@ -26,7 +26,7 @@ import { TerminalView } from '../terminal/TerminalView.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
-import { entriesFor, launchHint } from './entries.ts'
+import { entriesFor, entryLaunch, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { inSight, isSeen } from './panelStore.ts'
 import { PanelStrip } from './PanelStrip.tsx'
@@ -503,7 +503,7 @@ function Empty({ side }: { side: Zone }) {
           <MenuItem
             key={e.id}
             onSelect={() =>
-              void actions.openIn(side, e.launch, e.launch.kind === 'shell' ? undefined : e.label)
+              void actions.openIn(side, entryLaunch(e), e.launch.kind === 'shell' ? undefined : e.label)
             }
           >
             {e.launch.kind === 'agent' ? <AgentMark glyph={agentGlyph(e.launch, agents)} /> : <KindMark kind={e.launch.kind} />}
