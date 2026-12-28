@@ -1,6 +1,6 @@
 # Design: Inbox, its sources and Secretary
 
-Status: for the owner's approval. The screens are approved (2026-12-28): `docs/ux/screens/inbox.html`.
+Status: approved by the owner on 2026-12-28, as are the screens: `docs/ux/screens/inbox.html`.
 
 ## What was asked
 
