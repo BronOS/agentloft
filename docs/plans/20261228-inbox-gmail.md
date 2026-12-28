@@ -156,7 +156,7 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
       the person's press. Such a view has no send of its own (`onSendText`, `sendToAgent`)
 - [x] tests: the fixed lines, an item in Cyrillic at the limit, a view without `notes` still refused without the right, an item that contains the end mark, no text of a note reaching the page, a guest seeing none
       of it; the e2e in both engines; the ADR, the guide, the generated files
-- [ ] suites green
+- [x] suites green
 
 ### Task 5: Gmail: signing in and its settings page [model: opus]
 
