@@ -1,13 +1,13 @@
 # Step 3.7: files, what was built and how it was checked
 
 Built from 2026-12-25 to 27 on the owner's Mac, on the branch `files`, by Claude sessions that worked through
-`docs/plans/20261225-files.md`. The owner approved the brief and the mock-up on 2026-12-25. On
-2026-12-26 they tried the editor and the tree in a browser and liked both. They have not tried paths in terminals,
-downloads, uploads, drops, or the desktop app.
+`docs/plans/completed/20261225-files.md`. The owner approved the brief and the mock-up on 2026-12-25. On 2026-12-26 they
+tried the editor and the tree in a browser and liked both; on 2026-12-27 drops, the Trash, Reveal and downloads, in
+Safari and the desktop app, and all worked after one fix. They have not tried paths in terminals, or a drop on the real
+agents.
 
-**This report is about what tests prove, and what they do not.** Every suite but Playwright's, and the bench, passed at
-`7e3f8785`; the whole Playwright suite at `0c0a29da`. CI has not run and nothing
-ran on Linux. The desktop app ran only in its end-to-end tests, never in a person's hands.
+**This report is about what tests prove, and what they do not.** The last results, on the Mac and on GitHub's Linux, are
+in `docs/handoff.md` under 0.3.0.
 
 ## What was built
 

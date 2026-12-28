@@ -1,24 +1,26 @@
-# Handoff: what is next (2026-12-27, files built on the branch `files`)
+# Handoff: what is next (2026-12-28, files are in `main`, version 0.3.0)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
-## Next: the owner tries the rest of Step 3.7, files
+## Next
 
-Built on the branch `files`: design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md`.
-Nothing is merged or released. The owner tried the editor and the tree in a browser on 2026-12-26 and liked both. On
-2026-12-27 they tried drops, the Trash, Reveal and a download in Safari and the desktop app: all worked, after one fix for
-Safari. Not tried by them: clicking paths in terminals, and a drop on the real agents.
+1. The owner's try-out goes on in the installed 0.3.0. Not tried by them in files: clicking paths in terminals, and a
+   drop on the real agents. What they find is fixed first.
+2. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
+   it works.
 
-1. Before that: CI on Linux (it needs a push of the branch, which is the owner's word). Every suite passed on the Mac at
-   `0c0a29da`, but for three desktop tests that need an unlocked screen. The report's "Not verified yet" lists what only
-   a person or Linux can check. The owner decided that the tree starts 260 px wide (done), so that an agent's page has
-   room beside the terminal.
-2. The rest of the owner's try-out, then their findings fixed in the same step. Merge into `main` and a release only
-   on their word.
-3. Dropping files onto the Files tree is built, and the owner's real drag from Finder works, in Safari and in the app. The
-   steps not tried yet are in the report's "Not verified yet".
-4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it
-   works.
+## 0.3.0: files (Step 3.7)
+
+Design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md` with what is not verified.
+The owner tried the editor, the tree, drops, the Trash, Reveal and downloads on 2026-12-26 and 27, and left the merge
+and the release to Claude on 2026-12-27.
+
+The suites on the night of the merge:
+- on the Mac: every suite but Playwright's passed (`cargo test` 2,114); Playwright: WebKit 374 passed, Chromium 529
+  passed and 1 failed (`panels.spec.ts:631`, in the backlog); the desktop app 63 passed and 3 failed, the three that
+  need an unlocked screen: they passed that evening, before the last two fixes of clicks in the tree;
+- on GitHub's Linux (run 52207465197): 901 browser tests passed, 1 failed (a page that never loaded, in the backlog),
+  all else passed; its Mac never ran: GitHub had none free.
 
 ## 0.2.0, released on 2026-12-25
 
