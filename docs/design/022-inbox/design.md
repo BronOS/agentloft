@@ -34,12 +34,12 @@ A source provides it, Inbox and Secretary collect it.
 |---|---|
 | `describe()` | its name and what is in scope ("Inbox, last 7 days") |
 | `snapshot(after)` | the list from what it already has, in pages of 200, never a call to the network |
-| `open(id, where)` | shows the item in its own view, `overlay` or `tab` |
+| `open(id, where, agent)` | shows the item in its own view, `overlay` or `tab`; Send goes to a new tab of `agent` |
 | `setRead(ids, read)` | marks at the source; refused when the source has no such thing |
 | `content(id, rev)` | the item's full text in parts, for Secretary; the person can turn this off in the source's settings |
-| `signIn()` | starts the sign-in, on the person's click |
+| `signIn()` | starts the sign-in, on the person's click, and answers at once; `sync` says how it ended |
 
-Events: `item` (new or changed, always whole), `gone` (ids), `sync` (its state; the reader takes the
+Events: `items` (new or changed, always whole), `gone` (ids), `sync` (its state; the reader takes the
 list again: 1,000 items do not fit in one message).
 
 - **State**: `ok`, `signedOut` or `error`, with one line of text and the time of the data. When it is not `ok` the last list
@@ -73,7 +73,7 @@ the group, never shown), a line, a reason, a deadline as the sender wrote it, an
 
 ## What agentloft itself needs
 
-Three additions, each with its own ADR.
+Four additions, each with its own ADR.
 
 **1. A click that is handed on.** Today a call from one plugin to another arrives as the calling plugin's, without the
 person's click (`handlers/plugin/services.rs`), so Gmail could neither start a sign-in nor bring its view to the front when
@@ -97,6 +97,10 @@ text.
 - It goes to a new Claude tab, or to what the person chose in Inbox's settings; ▾ offers the others.
 - The item goes in between two marks, said to be other people's words. The line typed after it is core's own fixed
   text and holds nothing from the item, not even its title (ADR 0040).
+
+**4. Plugins that keep running.** A plugin's backend starts when it is called and stops when idle. Inbox and the sources say
+`keepRunning` in the manifest, so mail is fetched and the badge is right with every panel closed; the approval says so. And a
+plugin that collects a service can call one provider by name, not only the project's pick.
 
 ## Signing in
 
@@ -124,7 +128,7 @@ may not. What `show` prints is fenced as other people's words.
 
 The owner tries the build after 2, 3 and 4.
 
-1. Two of agentloft's additions: the handed click, and notes on a plugin's page.
+1. agentloft's additions but the model server's: the handed click, plugins that keep running, notes on a plugin's page.
 2. Inbox and Gmail, without Secretary: sign-in, list, open, notes and Send, Mark read, snooze, search.
 3. The model server's address, and Secretary in test mode.
 4. Google Chat and Jira.
