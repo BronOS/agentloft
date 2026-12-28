@@ -21,6 +21,9 @@ the release.
 Not verified: any of it with the real Claude Code, and `buu`, the owner's own alias, which upgrades his Homebrew packages.
 The desktop app's window tests were not run for it: nothing in `desktop/` changed but the version.
 
+The suites on the Mac before the merge, all green: `cargo test` 2,122; the client 1,235; the SDK and the desktop's own;
+Playwright: Chromium 544, WebKit 386.
+
 ## 0.3.0: files (Step 3.7)
 
 Design `docs/design/020-files/`, ADRs 0055 to 0060, report `docs/spikes/step-3.7-files.md` with what is not verified.
