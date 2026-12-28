@@ -104,17 +104,17 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
   `daemon/src/plugins/{supervisor,registry,words}.rs`, `daemon/src/handlers/plugin/manage.rs`, `plugins/test.provider/`,
   `docs/plugins/guide.md`
 
-- [ ] `keepRunning: true` in the manifest of an app-scoped plugin: its backend starts with the daemon and when it is switched
+- [x] `keepRunning: true` in the manifest of an app-scoped plugin: its backend starts with the daemon and when it is switched
       on in a first project, has no idle stop, and stops when it is on nowhere. Refused for a project-scoped one
-- [ ] the approval says it: "Runs all the time while it is on"; a plugin that gains it in an update is asked about again
-- [ ] a crash is handled as for any backend with a hold; the daemon's start does not wait for it
-- [ ] tests: start, switching on and off, two projects, a crash, the words, a plugin without it still stopping when idle
-- [ ] ➕ left from task 1, each with a test: `clickEnds` (`client/src/plugins/ViewHost.tsx`) is false for a plugin with
+- [x] the approval says it: "Runs all the time while it is on"; a plugin that gains it in an update is asked about again
+- [x] a crash is handled as for any backend with a hold; the daemon's start does not wait for it
+- [x] tests: start, switching on and off, two projects, a crash, the words, a plugin without it still stopping when idle
+- [x] ➕ left from task 1, each with a test: `clickEnds` (`client/src/plugins/ViewHost.tsx`) is false for a plugin with
       `oauth` too, whose own sign-in page a browser would block; when a handed click leads to nothing (`elsewhere`, `busy`),
       the window hears that it was used, so the person's next press is a new one; a page that hands its click on cannot
       also use the same press for `view.openUrl`
-- [ ] the ADR, the guide, the generated files
-- [ ] suites green
+- [x] the ADR, the guide, the generated files
+- [x] suites green
 
 ### Task 3: File notes on a general base [model: opus]
 
