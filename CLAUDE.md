@@ -108,13 +108,17 @@ design system, the v1 findings), and every Step 3 screen follows it.
   sender `test.sender` and `test.rooms`), written only against the public API and driven through their commands (`probe`,
   `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
 - `bundled/`: the plugins that ship with the daemon (`agentloft.editor` and `agentloft.files`, the text editor and the
-  tree of files, both on from the start: ADR 0059; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+  tree of files, both on from the start: ADR 0059; `agentloft.gmail`, so far its sign-in at Google with the person's own
+  Google app and its settings page: `backend/http.js` is its only way to Gmail; `agentloft.claude`, `agentloft.codex`,
+  `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
   under test knobs sees only the `bundledRoots` a test names.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
   the tests, so no test runs a real CLI; see its README.
+- `testkit/google/`: Google for the tests of `agentloft.gmail`: the sign-in and token server, and the file that takes the
+  place of the plugin's `backend/google.js`. No test reaches Google or uses a real account (`client/e2e/google.ts`).
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
@@ -190,7 +194,10 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `deno fmt --line-width=120 --check backend test && deno lint backend test`; `bundled/agentloft.reply`,
   `bundled/agentloft.agents` and `bundled/agentloft.files`: `node --test test/` and
   `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
-  --allow-read=.,../../sdk deno-test/`.
+  --allow-read=.,../../sdk deno-test/`; `bundled/agentloft.gmail`: `node --test test/`,
+  `deno check --no-config --no-remote --no-npm --import-map=deno-test/import_map.json backend/main.ts`,
+  `deno lint backend deno-test` and `deno test --no-config --no-remote --no-npm --import-map=deno-test/import_map.json
+  --allow-read=.,../../sdk,../../testkit/google deno-test/`.
   The stand-in's own: `cargo test -p stand-in-agent`.
 - `scripts/check-agent-clis [--only claude|codex] [--out DIR]`: checks, against the real `claude` and `codex`, every
   fact the bundled adapters rest on (flags, hook events and payloads, resume, the Codex home and its trust hash),

@@ -166,15 +166,18 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
   `client/e2e/gmail.spec.ts`
 - Modify: `client/e2e/fixture.ts`
 
-- [ ] the manifest: scope app, `keepRunning`, `net` and `oauth` for Google's hosts only, `net: public` for pictures and links to open (task 7), settings:
+- [x] the manifest: scope app, `keepRunning`, `net` and `oauth` for Google's hosts only, `net: public` for pictures and links to open (task 7), settings:
       client ID, secret, days (7), minutes between polls (2), full text for Secretary (on); off by default
-- [ ] the settings view: Sign in, who is signed in, Sign out, what is wrong in plain words (a wrong client, a box left
+- [x] the settings view: Sign in, who is signed in, Sign out, what is wrong in plain words (a wrong client, a box left
       unticked at Google, a sign-in that ran out), and the steps for the Google app, "In production" among them
-- [ ] the token comes from `ctx.oauth` and is renewed there; it is in no log, no storage, no error text
-- [ ] `http.js` is the only way out: the origin fixed, GET, and one POST, `threads/{id}/modify`, with only `UNREAD`; a test
+- [x] the token comes from `ctx.oauth` and is renewed there; it is in no log, no storage, no error text
+- [x] `http.js` is the only way out: the origin fixed, GET, and one POST, `threads/{id}/modify`, with only `UNREAD`; a test
       goes through every address it can call and fails on any other
-- [ ] the stand-in, and tests against it: sign-in, refusal, a sign-in that ends, sign-out
-- [ ] suites green
+- [x] the stand-in, and tests against it: sign-in, refusal, a sign-in that ends, sign-out
+- [x] ➕ the daemon tells a wrong client apart: `invalidClient`, beside `invalidGrant` (protocol, daemon, SDK)
+- [x] ➕ Settings does what a plugin asks of the window, a link, a copy or a notice: only the main window did, so no sign-in
+      opened from a settings page (`client/src/settings/plugins/Asked.tsx`)
+- [x] suites green
 
 ### Task 6: Gmail: the feed [model: opus]
 
