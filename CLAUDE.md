@@ -280,6 +280,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
   only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,
   `daemon/tests/agents_deliver.rs`).
+- With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
+  its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
+  `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
 - A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click

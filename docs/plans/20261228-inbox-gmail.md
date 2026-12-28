@@ -141,20 +141,20 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
   `client/src/main/{Overlays,Panels}.tsx`, `sdk/view/src/{types,channel}.ts`, `sdk/src/plugin/ctx.ts`,
   `plugins/test.runtime/`, `docs/plugins/guide.md`
 
-- [ ] a view's `notes: true` in the manifest, for the hosts `tab` and `overlay`; the window knows it from `ViewInfo`
-- [ ] `view.takeNotes` for any page: a selection is a quote and its place in the text, no line numbers; a helper in
+- [x] a view's `notes: true` in the manifest, for the hosts `tab` and `overlay`; the window knows it from `ViewInfo`
+- [x] `view.takeNotes` for any page: a selection is a quote and its place in the text, no line numbers; a helper in
       `view.js` for a plain HTML page reports it and draws the marks
-- [ ] the backend names the item when it opens the view (a key and a title), and gives its text only when it is sent:
+- [x] the backend names the item when it opens the view (a key and a title), and gives its text only when it is sent:
       `ctx.views.onItemText(view, …)`. The notes are kept by plugin and key, so an item has them in an overlay and in a tab
-- [ ] the header has Notes and Send as a file's has; Send without a note works. The text is the item between two marks with
+- [x] the header has Notes and Send as a file's has; Send without a note works. The text is the item between two marks with
       a number new for each send, said to be other people's words, then the comment and the notes. An item over 40 KiB
       of UTF-8 is cut between two characters, and the text says so; notes that still do not fit are refused, as for a file
-- [ ] the typed line is one of two fixed texts of core's (with notes, without), nothing from the item in it; the daemon
+- [x] the typed line is one of two fixed texts of core's (with notes, without), nothing from the item in it; the daemon
       refuses any other line with such a view
-- [ ] the target: a new tab of the agent the view was opened with (`sendTo: { newTab }`), else as for a file; ▾ offers the others; after Send an overlay closes and a tab stays
-- [ ] only a `notes: true` view may name `newTab` without the right `agents.send`, and with no `typed`: core sends there, by
+- [x] the target: a new tab of the agent the view was opened with (`sendTo: { newTab }`), else as for a file; ▾ offers the others; after Send an overlay closes and a tab stays
+- [x] only a `notes: true` view may name `newTab` without the right `agents.send`, and with no `typed`: core sends there, by
       the person's press. Such a view has no send of its own (`onSendText`, `sendToAgent`)
-- [ ] tests: the fixed lines, an item in Cyrillic at the limit, a view without `notes` still refused without the right, an item that contains the end mark, no text of a note reaching the page, a guest seeing none
+- [x] tests: the fixed lines, an item in Cyrillic at the limit, a view without `notes` still refused without the right, an item that contains the end mark, no text of a note reaching the page, a guest seeing none
       of it; the e2e in both engines; the ADR, the guide, the generated files
 - [ ] suites green
 

@@ -659,6 +659,50 @@ await view.setSendTo(null) // no default: the button goes
   part, so the gate never refuses the text for one, and so are spaces at line ends and blank lines around a part. It
   refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
 
+### Notes on what a view shows
+
+A view of one item (a mail, a ticket, a conversation) can take the person's notes and go to an agent with them, as a file
+does. Core draws Notes and Send in the view's header, keeps the notes and sends them. In the manifest:
+
+```json
+{ "id": "mail", "title": "Mail", "entry": "view/mail.html", "hosts": ["overlay", "tab"], "notes": true }
+```
+
+The backend names the item when it opens the view, and gives its text when the person sends it:
+
+```ts
+await ctx.views.open({ view: 'mail', host: 'overlay', key: thread.id, title: thread.subject, params: { thread: thread.id }, sendTo: { newTab: { agent: 'claude' } } })
+ctx.views.onItemText('mail', async ({ key }) => plainText(await threadOf(key)))
+```
+
+The page puts the item in as text or as elements it built itself, and hands over the element that holds it:
+
+```ts
+import { takeTextNotes, view } from '/sdk/1/view.js'
+
+await view.ready
+await draw()
+takeTextNotes(document.getElementById('mail'))
+```
+
+- `notes` is for the hosts `tab` and `overlay` only. The view's `title` in the manifest is the word for the item in what
+  the person and the agent read ("On the whole mail"), so make it one noun.
+- **`key`** is required, 1 to 200 characters. The person's notes are kept by it, so it must be the same wherever the item
+  opens, and never another item's.
+- **`sendTo: { newTab }`** needs no right here, since only the person's press sends, and it takes no `typed`. A
+  `terminal` needs `agents.send`. Without `sendTo` the person picks. An agent that is not offered is refused: open the
+  view again without it.
+- **`onItemText`** answers with plain text within 10 s; anything else, or a throw, sends nothing and tells the person. Over
+  40 KiB of UTF-8 only the beginning goes. Core puts the item and its title between two marks, says that other people
+  wrote them, and types a line of its own after it. No plugin can change that line.
+- Such a view has no `onSendText` and no `view.sendToAgent` (`refused`), and hears nothing of the notes or of the send.
+- **`takeTextNotes(element)`** reports the selection, marks the noted text and draws the numbers in the element's
+  own left padding: give it 36 px or more. It changes none of your elements, and finds the text again when you draw it anew. Colours
+  and underlines come with it. Call `dispose()` on what it returns to stop. Text you fold away keeps its notes.
+- A page that draws its text another way (a canvas, a PDF) uses `view.takeNotes(page)`, as `view.file.takeNotes` but with
+  places as `{ start, end, quote }`, counted in the page's own text.
+- A guest who sees the view sees no notes, and your page gets none there.
+
 ## Writing an adapter
 
 An adapter is an app-scoped plugin that tells agentloft how to start one coding agent's CLI and what its hooks mean.

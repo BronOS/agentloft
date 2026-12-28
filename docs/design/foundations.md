@@ -213,10 +213,12 @@ bundled plugins on the public API. Guests see that a file is open, never its nam
 **Notes on a file (ADR 0061, `docs/design/021-file-notes/`).** A file in an overlay can be discussed with an agent: notes on
 passages and one on the whole file go to it through the send gate as the person's own request, and the overlay closes. The
 notes, their panel and Send are core's; the page that shows the file only says what is selected and marks the text. They
-stay in the browser until they are sent.
+stay in the browser until they are sent. A plugin's page that shows an item (a mail) can have the same, in an overlay or a tab
+(ADR 0065): the item goes between two marks as other people's words, and the line typed after it is one of two texts of
+core's, which the daemon holds it to.
 
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
-through the send gate (§4). Notes on anything but a file, Ask and the Reviewer's extras are plugin features of later runs.
+through the send gate (§4). Ask and the Reviewer's extras are plugin features of later runs.
 
 **The Browser (ADRs 0002, 0041):** a page is a pane of the layout. While every client is on the daemon's machine, web
 sites and `localhost` ports load at their own address; the proxy for ports comes with remote access (Step 3.6). The

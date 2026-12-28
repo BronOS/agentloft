@@ -89,7 +89,7 @@ manifest may declare a `server` setting. The person types one address, and agent
 ("Secretary may talk to http://studio.local:8080"). The daemon makes the requests, to exactly that host and port, follows no redirect,
 and never reaches agentloft's own ports. Everything else private stays refused, and Deno's own rules do not change.
 
-**3. Notes on a plugin's page.** The notes of ADR 0061, for any view whose manifest says `notes: true`: core keeps the
+**3. Notes on a plugin's page (ADR 0065).** The notes of ADR 0061, for any view whose manifest says `notes: true`: core keeps the
 notes, draws their panel and sends them; the page reports what is selected and draws the marks; the backend gives the item's
 text.
 - They work in an overlay and in a tab. A file stays as it is, in an overlay only.
