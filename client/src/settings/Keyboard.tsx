@@ -45,6 +45,7 @@ const ROWS: TableRow[] = [
   one('bottomPanel'),
   one('rightPanel'),
   one('overlays'),
+  one('fileNotes'),
   one('settings'),
   one('openProject'),
   one('palette'),

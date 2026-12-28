@@ -28,7 +28,8 @@ export interface Editor {
 }
 /**
  * An editor on `element`, which should have a height, for the page's file: read, shown in the person's colours, and
- * handed to the window as they type. Find and replace, go to line, undo and the colours of common languages are in it.
+ * handed to the window as they type. Find and replace, go to line, undo, the colours of common languages and the marks of
+ * the person's notes are in it.
  */
 export declare function createEditor(element: HTMLElement, options: EditorOptions): Editor;
 export * as autocomplete from './editor/types/autocomplete.js';

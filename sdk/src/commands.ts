@@ -22,7 +22,7 @@ export type TabCommand =
   | 'focusUp'
   | 'focusDown'
 export type PanelCommand = 'leftPanel' | 'bottomPanel' | 'rightPanel'
-export type OverlayCommand = 'overlays'
+export type OverlayCommand = 'overlays' | 'fileNotes'
 export type AppCommand = 'settings' | 'openProject' | 'palette' | 'pluginButtons'
 /** Acted on by the focused terminal itself, never by the window. */
 export type TerminalCommand = 'copy' | 'paste' | 'clear' | 'bigger' | 'smaller' | 'normal'
@@ -141,6 +141,13 @@ export const COMMANDS: Record<CommandId, Command> = {
     note: 'The quick terminal’s key. A click outside hides them too; Esc stays with the program.',
     // Its key is the quick terminal entry's (keymap.ts), whatever the person set there.
     keys: all(null),
+  },
+  // Only over a file: everywhere else its keys are the program's (keymap.ts).
+  fileNotes: {
+    area: 'Panels and overlays',
+    label: 'Note on a file in an overlay',
+    note: 'On the text you selected, or else on the whole file',
+    keys: three('Alt+Meta+KeyM', 'Ctrl+Alt+KeyM', 'Ctrl+Alt+KeyM'),
   },
   settings: { area: 'App', label: 'Settings', keys: three('Meta+Comma', 'Ctrl+Comma', 'Ctrl+Shift+Comma') },
   openProject: { area: 'App', label: 'Open a project', keys: three('Meta+KeyO', 'Ctrl+KeyO', 'Ctrl+Shift+KeyO') },

@@ -12,6 +12,7 @@ import type { OpenFile } from '../../view/src/types.ts'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from './breaks.ts'
 import { changesTo, indentOf } from './text.ts'
 import { languageOf } from './languages.ts'
+import { takeNotes } from './notes.ts'
 import { find } from './search.ts'
 import { carets, theme } from './theme.ts'
 
@@ -71,7 +72,8 @@ const tab: Command = (v) => {
 
 /**
  * An editor on `element`, which should have a height, for the page's file: read, shown in the person's colours, and
- * handed to the window as they type. Find and replace, go to line, undo and the colours of common languages are in it.
+ * handed to the window as they type. Find and replace, go to line, undo, the colours of common languages and the marks of
+ * the person's notes are in it.
  */
 export function createEditor(element: HTMLElement, options: EditorOptions): Editor {
   const { file } = options
@@ -83,6 +85,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const caret = new Compartment()
   const language = new Compartment()
   const indent = new Compartment()
+  const noted = new Compartment()
   const isDark = () => EditorView.darkTheme.of(root.getAttribute('data-scheme') === 'dark')
   // A phone's own keyboard stays down over a text that cannot be changed; the caret still walks through it.
   const lock = (on: boolean) => (on ? [EditorState.readOnly.of(true), EditorView.contentAttributes.of({ inputmode: 'none' })] : [])
@@ -110,6 +113,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
         lineBreaks,
         tooLong,
         history(),
+        noted.of([]),
         lineNumbers(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
@@ -183,6 +187,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: v.scrollDOM.clientHeight / 3 }) })
   }
 
+  const notes = takeNotes(v, file, (e) => v.dispatch({ effects: noted.reconfigure(e) }))
+
   /** The page has the keys, and nothing on it does: they are the text's. */
   const takeKeys = () => {
     if (document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) v.focus()
@@ -206,6 +212,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     const first = v.state.doc.line(1).text
     v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
     if (file.line !== undefined) goToLine(file.line)
+    notes.ready()
     takeKeys()
     // Hidden until now, the text may not get them yet in WebKit: once more when it has been drawn.
     requestAnimationFrame(() => requestAnimationFrame(() => signal.aborted || takeKeys()))
@@ -272,6 +279,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
       lost(new Error('the editor was closed'))
       for (const r of [changes, lines, escape]) r.dispose()
       looks.disconnect()
+      notes.dispose()
       v.destroy()
     },
   }

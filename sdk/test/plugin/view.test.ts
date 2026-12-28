@@ -188,6 +188,45 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('a_page_that_takes_notes_marks_them_and_tells_where_they_are', async () => {
+    const { h, file } = await editing()
+    const at = { line: 2, column: 0, endLine: 2, endColumn: 3, quote: 'two' }
+    const shown: unknown[] = []
+    const revealed: number[] = []
+    // Notes that were there before the page took them.
+    h.send({ t: 'notes', notes: [{ id: 4, number: 1, ...at }] })
+    await settle()
+    const notes = file.takeNotes({ show: (n) => shown.push(n), reveal: (id) => revealed.push(id) })
+    assert.deepEqual(await h.next(), { t: 'takesNotes', on: true })
+    assert.deepEqual(shown, [[{ id: 4, number: 1, ...at }]])
+    h.send({ t: 'toNote', id: 4 })
+    await settle()
+    assert.deepEqual(revealed, [4])
+
+    notes.selected({ ...at, quote: 'x'.repeat(5000) }, { left: 1, top: 2, bottom: 3 })
+    const said = await h.next()
+    assert.deepEqual({ ...said, passage: (said['passage'] as { quote: string }).quote.length }, { t: 'selected', passage: 4000, at: { left: 1, top: 2, bottom: 3 } })
+    notes.selected(null)
+    assert.deepEqual(await h.next(), { t: 'selected', passage: null })
+    notes.moved([{ id: 4, ...at, line: 3, endLine: 3 }])
+    notes.moved([{ id: 4, gone: true }])
+    notes.pressed(4)
+    assert.deepEqual(await h.next(), { t: 'pressed', id: 4 })
+    h.send({ t: 'flush', id: 9 })
+    assert.deepEqual(await h.next(), { t: 'moved', notes: [{ id: 4, gone: true }] }, 'the last one, before the window is answered')
+    assert.deepEqual(await h.next(), { t: 'flushed', id: 9 })
+
+    // Out of its overlay nothing is told.
+    h.send({ t: 'notes', notes: null })
+    await settle()
+    assert.equal(shown.at(-1), null)
+    notes.selected(at)
+    notes.moved([{ id: 4, gone: true }])
+    notes.dispose()
+    assert.deepEqual(await h.next(), { t: 'takesNotes', on: false })
+    h.close()
+  })
+
   it('a_new_text_is_told_and_one_that_crosses_an_edit_never_replaces_what_is_typed', async () => {
     const { h, file } = await editing()
     h.send({ t: 'change', text: 'nobody listens', at: 2 })

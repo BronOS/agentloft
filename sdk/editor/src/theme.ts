@@ -31,6 +31,16 @@ const look = EditorView.theme({
   '.cm-searchMatch': { backgroundColor: tint('status-needs-you', 25) },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: tint('status-needs-you', 25), outline: `2px solid ${v('focus')}` },
   '.cm-searchMatch, .cm-searchMatch *': { color: `${v('term-fg')} !important` },
+  // A noted passage: a tint, a line under it, and its number beside the line.
+  '.al-note': { backgroundColor: tint('accent', 24), borderBottom: `2px solid ${v('accent')}` },
+  '.al-note.al-writing': { borderBottomStyle: 'dashed' },
+  '.al-note.al-flash': { outline: `2px solid ${v('focus')}`, outlineOffset: '1px' },
+  '.al-notes': { minWidth: '24px' },
+  '.al-notes .cm-gutterElement > span': { display: 'flex', alignItems: 'center', gap: '1px', height: '100%', paddingLeft: '5px' },
+  '.al-num': {
+    display: 'inline-grid', placeItems: 'center', minWidth: '17px', height: '17px', margin: '0', padding: '0 4px', border: '0', borderRadius: '9px',
+    font: '700 10.5px/1 var(--al-font-ui, system-ui, sans-serif)', color: 'var(--al-accent-fg, #fff)', backgroundColor: v('accent'), cursor: 'pointer',
+  },
   '.cm-specialChar': { color: v('term-red') },
   // Not in sight and out of reach of the keys: a click then leaves them with the page, which gives them to the text.
   '&[data-waiting] > .cm-scroller': { visibility: 'hidden' },
@@ -74,6 +84,7 @@ const look = EditorView.theme({
   // The system's colours: a tint is gone there, so what it told is drawn as a line.
   [FORCED]: {
     '.cm-activeLineGutter': { textDecoration: 'underline' },
+    '.al-num': { border: '1px solid ButtonText' },
     '.cm-searchMatch': { outline: '1px solid CanvasText' },
     '.cm-searchMatch.cm-searchMatch-selected': { outline: '3px solid Highlight' },
     '.cm-panels button[aria-pressed=true]': { borderColor: 'Highlight', outline: '2px solid Highlight' },

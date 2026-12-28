@@ -22,6 +22,7 @@ import type {
   SendToAgentOptions,
   UploadItem,
   DropTarget,
+  FileNote,
   UploadOptions,
   UploadResult,
   View,
@@ -349,6 +350,15 @@ export function createView(env: Env): View {
       }
       case 'flush': {
         if (typeof m['id'] === 'number') side.flush(m['id'])
+        return
+      }
+      case 'notes': {
+        const { notes } = m
+        side.notes(Array.isArray(notes) ? (notes as FileNote[]) : null)
+        return
+      }
+      case 'toNote': {
+        if (typeof m['id'] === 'number') side.reveal(m['id'])
         return
       }
       case 'read': {

@@ -145,6 +145,7 @@ const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
   'bottomPanel',
   'rightPanel',
   'overlays',
+  'fileNotes',
   'settings',
   'openProject',
   'palette',
@@ -155,7 +156,8 @@ const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
  * An app chord a plugin page forwarded: it acts as the same keys pressed here would, if it is one a page may pass on
  * (`FORWARDED`). Only from the frame that has the focus, right after the person's key press (the caller checks), so it
  * is the person's own key, handed on; it is the client's key table that decides what it does, never the page. The
- * keys typed into the window for `FORWARD_HOLD_MS` after it are dropped.
+ * keys typed into the window for `FORWARD_HOLD_MS` after it are dropped, but for a note's: those go into its own field,
+ * which runs nothing.
  */
 export function forwardedChord(s: Shortcut): Hit | null {
   if (!active || !activeEntry) return null
@@ -163,7 +165,7 @@ export function forwardedChord(s: Shortcut): Hit | null {
   const hit = resolve(key, current)
   if (hit?.kind !== 'command' || !FORWARDED.has(hit.id)) return null
   const press = { isTrusted: true, isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }
-  typingHeldUntil = Date.now() + FORWARD_HOLD_MS
+  if (hit.id !== 'fileNotes') typingHeldUntil = Date.now() + FORWARD_HOLD_MS
   return handle(press, hit, active, activeEntry)
 }
 

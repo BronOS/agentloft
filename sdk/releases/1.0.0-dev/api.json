@@ -6791,6 +6791,66 @@
       ],
       "open": false
     },
+    "FileNote": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FilePassage"
+      ],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "number": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "FilePassage": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "column": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "endColumn": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "endLine": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "line": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "quote": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
     "Json": {
       "kind": "type",
       "typeParams": "",
@@ -6822,6 +6882,120 @@
           "optional": false,
           "readonly": true,
           "type": "number"
+        }
+      }
+    },
+    "NoteReports": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "Registration"
+      ],
+      "input": false,
+      "members": {
+        "moved": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "notes: readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
+                  "type": "readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "pressed": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "id: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "selected": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "passage: FilePassage | null",
+                  "type": "FilePassage | null",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "at?: PageBox",
+                  "type": "PageBox",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        }
+      }
+    },
+    "NoteTaker": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "reveal": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "id: number",
+                  "type": "number",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "show": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "notes: readonly FileNote[] | null",
+                  "type": "readonly FileNote[] | null",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
         }
       }
     },
@@ -6939,6 +7113,24 @@
           "readonly": true,
           "type": "boolean"
         },
+        "takeNotes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "page: NoteTaker",
+                  "type": "NoteTaker",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "NoteReports"
+            }
+          ]
+        },
         "text": {
           "kind": "method",
           "optional": false,
@@ -6988,6 +7180,32 @@
               "returns": "Promise<BlobRef>"
             }
           ]
+        }
+      }
+    },
+    "PageBox": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "bottom": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "left": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "top": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
         }
       }
     },
