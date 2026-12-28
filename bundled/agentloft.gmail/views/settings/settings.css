@@ -1,0 +1,57 @@
+/* The card's border is core's: this fills it with rows as Settings has them. */
+body {
+  background: var(--al-surface-1);
+}
+main {
+  display: flow-root;
+}
+.problem:has(#problem:not([hidden])) {
+  padding: 12px 14px 2px;
+}
+.off {
+  margin: 0;
+  padding: 14px;
+  color: var(--al-fg-muted);
+}
+#who {
+  overflow-wrap: anywhere;
+}
+details {
+  border-top: 1px solid var(--al-border);
+  padding: 0 14px;
+}
+/* Closed, a browser still lays the content out, and the card would keep the height of it. */
+details:not([open]) > :not(summary) {
+  display: none;
+}
+summary {
+  padding: 14px 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+details p,
+details ol {
+  max-width: 68ch;
+  margin: 0 0 14px;
+  color: var(--al-fg-muted);
+  line-height: 1.5;
+}
+details ol {
+  padding-left: 22px;
+}
+li + li {
+  margin-top: 10px;
+}
+li::marker {
+  color: var(--al-fg-subtle);
+}
+li b {
+  color: var(--al-fg);
+  font-weight: 600;
+}
+/* A step's page at Google, on a line of its own. */
+li a {
+  display: block;
+  width: fit-content;
+  margin-top: 2px;
+}

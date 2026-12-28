@@ -1,0 +1,58 @@
+{
+  "api": 2,
+  "id": "agentloft.gmail",
+  "name": "Gmail",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "keepRunning": true,
+  "main": "backend/main.ts",
+  "description": "Gives your unread mail to Inbox and shows a mail when you open it. It can mark mail read or unread, and does nothing else to it.",
+  "author": "agentloft",
+  "capabilities": {
+    "net": ["gmail.googleapis.com", "accounts.google.com", "oauth2.googleapis.com", "public"],
+    "oauth": ["accounts.google.com"]
+  },
+  "contributes": {
+    "views": [{ "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] }],
+    "settings": {
+      "fields": [
+        {
+          "key": "clientId",
+          "type": "string",
+          "label": "Your Google app",
+          "description": "The client ID of the app you made in Google’s console. The steps are under Account.",
+          "maxLength": 200
+        },
+        { "key": "clientSecret", "type": "secret", "label": "Its secret", "description": "Kept sealed on this computer." },
+        {
+          "key": "days",
+          "type": "choice",
+          "label": "How far back",
+          "options": [
+            { "id": "3", "label": "3 days" },
+            { "id": "7", "label": "7 days" },
+            { "id": "30", "label": "30 days" }
+          ],
+          "default": "7"
+        },
+        {
+          "key": "minutes",
+          "type": "integer",
+          "label": "Look for new mail every",
+          "description": "In minutes, from 1 to 60.",
+          "min": 1,
+          "max": 60,
+          "default": 2
+        },
+        {
+          "key": "fullText",
+          "type": "boolean",
+          "label": "Secretary may read whole mails",
+          "description": "Off: it sorts by the title and the first lines.",
+          "default": true
+        }
+      ]
+    }
+  }
+}

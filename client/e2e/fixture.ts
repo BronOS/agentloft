@@ -204,6 +204,8 @@ export type PluginKnobs = {
   stopGraceMs?: number
   timerMinSeconds?: number
   netAllow?: string[]
+  /** Names (`name:80` or `name:443`) this daemon connects to an address of `netAllow` instead, never looked up. */
+  netNames?: Record<string, string>
   indexUrl?: string
   denoPath?: string
   heapMb?: number

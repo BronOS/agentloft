@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Account</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="settings.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body>
+    <main id="account" hidden>
+      <div class="problem" role="alert">
+        <div class="al-notice" id="problem" hidden>
+          <div class="al-notice-text">
+            <b id="problem-title"></b>
+            <span id="problem-text"></span>
+            <div class="al-notice-actions">
+              <button type="button" class="al-small" id="problem-sign-in">Sign in</button>
+              <button type="button" class="al-small" id="problem-again">Check again</button>
+              <button type="button" class="al-small" id="problem-page"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="al-set-row">
+        <div class="al-set-text" role="status">
+          <span class="al-set-label" id="who"></span>
+          <small id="what"></small>
+        </div>
+        <div class="al-set-control">
+          <button type="button" id="sign-in">Sign in</button>
+          <button type="button" id="cancel" hidden>Cancel</button>
+          <button type="button" id="sign-out" hidden>Sign out</button>
+        </div>
+      </div>
+      <!-- The names on Google's pages, as of December 2026: https://support.google.com/cloud/answer/15544987 (the app),
+           .../15549945 (audience, "Testing" and "In production"), .../15549257 (the client and its secret),
+           .../13464323 (no verification for an app of fewer than 100 people), and
+           https://developers.google.com/nest/device-access/authorize (the way past the warning). -->
+      <details id="steps">
+        <summary>How to make your Google app</summary>
+        <p>
+          Google lets a program into your mail only through an app that is registered there. This one is yours alone: agentloft
+          has none of its own, and nobody else gets your mail.
+        </p>
+        <ol>
+          <li>
+            <b>Make a project.</b> Any name will do.
+            <a href="https://console.cloud.google.com/projectcreate">New project</a>
+          </li>
+          <li>
+            <b>Turn on the Gmail API.</b> Check that your new project is the one picked at the top, then press Enable.
+            <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail API</a>
+          </li>
+          <li>
+            <b>Register the app.</b> Press Get started. Give it a name without “Google” or “Gmail” in it, and your email address.
+            As the audience choose External.
+            <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>
+          </li>
+          <li>
+            <b>Set it to “In production”.</b> Press Publish app. While it says “Testing”, Google ends every sign-in after 7 days.
+            You need no verification for an app that only you use.
+            <a href="https://console.cloud.google.com/auth/audience">Audience</a>
+          </li>
+          <li>
+            <b>Make the client.</b> Press Create client and choose the type Desktop app. Copy its client ID and its secret into
+            Settings, above on this page, and save each. Google shows the secret only this once.
+            <a href="https://console.cloud.google.com/auth/clients">Clients</a>
+          </li>
+          <li>
+            <b>Sign in</b>, here. Google warns that it has not verified the app. It is your own, so choose Advanced, then “Go to”
+            and its name. Then allow it to use Gmail.
+          </li>
+        </ol>
+        <p>
+          With a work or school account you can choose Internal in step 3, if Google offers it: then there is no step 4 and no
+          warning.
+        </p>
+        <p>
+          Google also has a <a href="https://console.cloud.google.com/auth/overview/personal">Personal mode</a>, for an app that
+          only the Google account that made it can use. It takes the place of steps 1, 3, 4 and 5, with no 7 days and no warning:
+          choose Desktop app there, copy the client ID and the secret, and turn on the Gmail API in its project.
+        </p>
+      </details>
+    </main>
+    <p id="off" class="off" hidden></p>
+  </body>
+</html>

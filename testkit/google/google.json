@@ -1,0 +1,150 @@
+{
+  "email": "sam@harbor.example",
+  "threads": [
+    {
+      "id": "18f0a1",
+      "historyId": "1000",
+      "messages": [
+        {
+          "id": "18f0a1",
+          "threadId": "18f0a1",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "The deploy is off until Monday.",
+          "historyId": "1000",
+          "internalDate": "1798106400000",
+          "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Mira <mira@harbor.example>"
+              },
+              {
+                "name": "To",
+                "value": "Sam <sam@harbor.example>"
+              },
+              {
+                "name": "Subject",
+                "value": "The deploy is off until Monday"
+              }
+            ],
+            "body": {
+              "size": 86,
+              "data": "VGhlIGRlcGxveSBpcyBvZmYgdW50aWwgTW9uZGF5LgpDYW4geW91IGxvb2sgYXQgdGhlIHJldHJ5IG9mIHRoZSBwYXltZW50cyBiZWZvcmUgdGhlbj8"
+            }
+          }
+        },
+        {
+          "id": "18f0a2",
+          "threadId": "18f0a1",
+          "labelIds": [
+            "INBOX",
+            "UNREAD"
+          ],
+          "snippet": "One more thing: the logs are in the usual folder.",
+          "historyId": "1000",
+          "internalDate": "1798279200000",
+          "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Mira <mira@harbor.example>"
+              },
+              {
+                "name": "To",
+                "value": "Sam <sam@harbor.example>"
+              },
+              {
+                "name": "Subject",
+                "value": "Re: The deploy is off until Monday"
+              }
+            ],
+            "body": {
+              "size": 49,
+              "data": "T25lIG1vcmUgdGhpbmc6IHRoZSBsb2dzIGFyZSBpbiB0aGUgdXN1YWwgZm9sZGVyLg"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "18f0b1",
+      "historyId": "1000",
+      "messages": [
+        {
+          "id": "18f0b1",
+          "threadId": "18f0b1",
+          "labelIds": [
+            "INBOX",
+            "UNREAD",
+            "CATEGORY_UPDATES"
+          ],
+          "snippet": "Your invoice for December is ready.",
+          "historyId": "1000",
+          "internalDate": "1798365600000",
+          "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Harbor Billing <billing@harbor.example>"
+              },
+              {
+                "name": "To",
+                "value": "Sam <sam@harbor.example>"
+              },
+              {
+                "name": "Subject",
+                "value": "Your invoice for December"
+              }
+            ],
+            "body": {
+              "size": 35,
+              "data": "WW91ciBpbnZvaWNlIGZvciBEZWNlbWJlciBpcyByZWFkeS4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "18f0c1",
+      "historyId": "1000",
+      "messages": [
+        {
+          "id": "18f0c1",
+          "threadId": "18f0c1",
+          "labelIds": [
+            "INBOX"
+          ],
+          "snippet": "Lunch on Thursday?",
+          "historyId": "1000",
+          "internalDate": "1798192800000",
+          "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+              {
+                "name": "From",
+                "value": "Tom <tom@harbor.example>"
+              },
+              {
+                "name": "To",
+                "value": "Sam <sam@harbor.example>"
+              },
+              {
+                "name": "Subject",
+                "value": "Lunch"
+              }
+            ],
+            "body": {
+              "size": 18,
+              "data": "THVuY2ggb24gVGh1cnNkYXk_"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
