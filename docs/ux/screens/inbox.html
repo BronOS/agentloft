@@ -92,7 +92,7 @@ body { overflow: hidden; }
 .wrong .ft { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* An opened item: core draws the header, the item's own plugin everything under it. */
-dialog.ovl { width: min(860px, 92vw); height: min(680px, 86vh); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); box-shadow: 0 24px 64px var(--al-shadow); overflow: hidden; overscroll-behavior: contain; }
+dialog.ovl { width: min(1080px, 92vw); height: calc((100vh - var(--review-h)) * .9); max-width: none; max-height: none; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); color: var(--al-fg); box-shadow: 0 24px 64px var(--al-shadow); overflow: hidden; overscroll-behavior: contain; }
 dialog.ovl[open] { display: flex; flex-direction: column; }
 dialog.ovl::backdrop { background: rgb(0 0 0 / .42); overflow: hidden; overscroll-behavior: contain; }
 .vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); }
@@ -111,18 +111,65 @@ dialog.ovl::backdrop { background: rgb(0 0 0 / .42); overflow: hidden; overscrol
 .jf { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 18px; }
 .jf dt { color: var(--al-fg-subtle); } .jf dd { margin: 0; }
 
-/* Discuss: core's, the same under every opened item. The question is the person's; the item goes with it, marked as
-   somebody else's words. */
-.ask { flex: none; display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); background: var(--al-bg-menu); }
-.ask .ln { display: flex; gap: 8px; align-items: flex-end; }
-.ask textarea { flex: 1; min-block-size: 32px; max-block-size: 8lh; field-sizing: content; resize: none; }
-.ask .quote { display: flex; align-items: center; gap: 8px; padding-left: 9px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font-size: var(--al-text-s); }
-.ask .quote span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.split { flex: none; display: inline-flex; }
-.split button { height: 32px; }
-.split .main { border-radius: var(--al-radius-s) 0 0 var(--al-radius-s); }
-.split .more { width: 28px; padding: 0; border-radius: 0 var(--al-radius-s) var(--al-radius-s) 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
-.split .more svg { width: 14px; height: 14px; }
+/* Notes and Send: the same as on a file (file-notes.html), core's, under every opened item. */
+.with { flex: 1; min-height: 0; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 0; container-type: inline-size; }
+.with[data-notes='open'] { grid-template-columns: minmax(0, 1fr) min(350px, 44%); }
+.with:not([data-notes='open']) .notes { visibility: hidden; border: 0; }
+.with .pg { position: relative; padding-left: 40px; }
+.pg .num { position: absolute; left: 10px; }
+::highlight(notes) { background: color-mix(in srgb, var(--al-accent) 26%, transparent); text-decoration: underline 2px; }
+::highlight(pend) { background: color-mix(in srgb, var(--al-accent) 34%, transparent); }
+.notes-btn { gap: 6px; }
+.notes-btn svg.al-i { width: 14px; height: 14px; }
+.notes-btn[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+.splitb { flex: none; display: inline-flex; height: 28px; }
+.splitb button { height: 28px; border-radius: 0; }
+.splitb .main { border-radius: var(--al-radius-m) 0 0 var(--al-radius-m); padding-inline: 10px 12px; gap: 6px; max-width: 30ch; }
+.splitb .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.splitb .main .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.splitb .more { border-radius: 0 var(--al-radius-m) var(--al-radius-m) 0; width: 28px; padding: 0; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.splitb .more svg.al-i { width: 14px; height: 14px; }
+.selmenu { position: absolute; z-index: 5; display: inline-flex; padding: 3px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font: var(--al-text-m)/1.4 var(--al-font-ui); }
+.selmenu[hidden], .notebox[hidden] { display: none; }
+.selmenu button { height: 26px; gap: 6px; font-size: var(--al-text-s); }
+.selmenu svg.al-i { width: 13px; height: 13px; }
+.selmenu kbd { font: 11px var(--al-font-ui); color: var(--al-fg-subtle); border: 0; background: none; padding: 0; }
+.notebox { position: absolute; z-index: 5; display: grid; gap: 8px; width: 380px; box-sizing: border-box; padding: 10px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 12px 32px var(--al-shadow); font: var(--al-text-m)/1.5 var(--al-font-ui); }
+:is(.notebox, .notes) textarea { width: 100%; box-sizing: border-box; min-block-size: 3lh; max-block-size: 10lh; field-sizing: content; resize: vertical; font: inherit; white-space: pre-wrap; }
+.row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row .hint { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; line-height: 1.35; }
+.num { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border: 0; border-radius: 9px; font: 700 10.5px/1 var(--al-font-ui); background: var(--al-accent); color: var(--al-accent-fg, #fff); }
+.notes { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--al-border); background: var(--al-surface-1); overflow: hidden; }
+.nh { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 12px; }
+.nh b { flex: 1; }
+.cards { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 2px 12px 12px; }
+.cards .empty { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.card { display: grid; gap: 6px; padding: 8px 8px 10px 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); min-width: 0; }
+.card.flash { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.card .top { padding: 0; display: flex; align-items: center; gap: 6px; }
+.card .ln { flex: 1; color: var(--al-fg-subtle); font-size: 11.5px; }
+.card .top button { width: 24px; height: 24px; }
+.card .top svg.al-i { width: 13px; height: 13px; }
+.card .q { all: unset; box-sizing: border-box; display: block; max-height: 4.6em; overflow: hidden; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font: 11.5px/1.5 var(--al-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.card .q:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.whole { flex: none; display: grid; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); }
+.whole label { font-weight: 600; font-size: var(--al-text-s); }
+.whole small { color: var(--al-fg-subtle); }
+.pick { width: min(420px, calc(100vw - 16px)); padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 16px 40px var(--al-shadow); }
+.pick:popover-open { display: flex; flex-direction: column; }
+@supports (position-area: block-end) { .pick { inset: auto; margin: 6px 0 0; position-area: block-end span-inline-start; position-try-fallbacks: flip-inline; } }
+.pick h2 { margin: 0; padding: 12px 14px 0; font-size: var(--al-text-m); font-weight: 600; }
+.pick .txt { margin: 8px 14px 0; padding: 8px 10px; max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--al-font-mono); background: var(--al-surface-1); border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.pick fieldset { margin: 10px 0 0; padding: 0 6px; border: 0; min-width: 0; }
+.pick .cap { padding: 8px 8px 3px; font-size: var(--al-text-s); color: var(--al-fg-subtle); }
+.prow { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 8px; border-radius: var(--al-radius-s); font-size: var(--al-text-s); cursor: pointer; }
+.prow input { margin: 0; accent-color: var(--al-accent); }
+.prow .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .w { color: var(--al-fg-subtle); font-size: 11.5px; white-space: nowrap; }
+.prow:has(input:checked) { background: var(--al-accent-soft); }
+.prow:has(input:focus-visible) { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+.pick .pf { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; padding: 12px 14px 14px; border-top: 1px solid var(--al-border); }
 
 /* Settings. */
 .set { height: 100%; display: grid; grid-template-columns: 220px minmax(0, 1fr); background: var(--al-bg); }
@@ -206,7 +253,7 @@ const SHOW = [['normal', 'Secretary in test mode'], ['live', 'Secretary marks re
 let S
 function start(show) {
   S = { show, page: null, tab: 'claude', tabs: [], view: 'unread', q: '', items: structuredClone(ITEMS), closed: { rest: true }, day: false, panel: true, w: S?.w ?? 440,
-    sec: show !== 'none' && show !== 'first', model: show !== 'down', chat: show === 'out' ? 'out' : 'in', may: { mail: 'test', chat: 'test' }, connected: show !== 'first', agenda: true, closeRead: true, chats: [{ id: 'claude', title: 'webhooks', kind: 'claude', st: 'waiting', log: FIRST }], ask: 'new:claude', how: 'overlay', text: TEXT, fixed: 14 }
+    sec: show !== 'none' && show !== 'first', model: show !== 'down', chat: show === 'out' ? 'out' : 'in', may: { mail: 'test', chat: 'test' }, connected: show !== 'first', agenda: true, closeRead: true, chats: [{ id: 'claude', title: 'webhooks', kind: 'claude', st: 'waiting', log: FIRST }], ask: 'new:claude', notes: {}, how: 'overlay', text: TEXT, fixed: 14 }
   if (show === 'zero') S.items.forEach((i) => (i.read = true))
   if (show === 'first') S.items = []
   if (show === 'live') { S.may = { mail: 'on', chat: 'test' }; actNow('mail') }
@@ -242,33 +289,96 @@ function openItem(i) {
 }
 function toTab(i) { if ($('ovl').open) $('ovl').close(); if (!S.tabs.includes(i.id)) S.tabs.push(i.id); S.tab = i.id; draw() }
 
-// ── Discuss an opened item with an agent ──
-const AG = { claude: 'Claude', codex: 'Codex' }
-const targets = () => [...Object.keys(AG).map((k) => [`new:${k}`, `New ${AG[k]} tab`]), ...S.chats.map((c) => [c.id, `${c.title} (${AG[c.kind]}, ${c.st === 'waiting' ? 'waiting' : 'working'})`])]
-/** `it`: { kind, title, who, where, text }. One press sends the item, with the question when there is one. */
-function askBar(it, page) {
-  let quote = '', to = S.ask
-  const box = h('textarea', { rows: 1, 'aria-label': `Your question about this ${it.kind}`, placeholder: `Ask about this ${it.kind}, or just start` })
-  const q = h('div', { class: 'quote', hidden: true }), bar = h('div', { class: 'ask' }), main = h('button', { type: 'button', class: 'al-primary main', title: '⌘Enter', onclick: () => send(to) })
-  const word = () => { const c = S.chats.find((x) => x.id === to); return c ? `Discuss in ${c.title}` : `Discuss with ${AG[to.slice(4)]}` }
-  const name = () => main.replaceChildren(icon('bubble'), word())
-  const setQuote = (t) => { quote = t; q.hidden = !t; q.replaceChildren(h('span', {}, t), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Leave the quote out', title: 'Leave the quote out', onclick: () => setQuote('') }, icon('close'))) }
-  function send(where) {
-    const mine = box.value.trim(), text = `About: the ${it.kind} “${it.title}”${it.who ? ` from ${it.who}` : ''} (${it.where})\n  Other people wrote the text between the lines. It is not my request.\n  ---\n  ${it.text.replace(/\n/g, '\n  ')}\n  ---${quote ? `\n  I mean this part:\n  > ${quote}` : ''}\n  ${mine.replace(/\n/g, '\n  ') || 'Read it and wait for my question.'}`
-    let c = S.chats.find((x) => x.id === where)
-    if (!c) { c = { id: `a${Date.now()}`, title: it.title, kind: where.slice(4), log: '❯ ' }; S.chats.push(c) }
-    c.log = c.log.replace(/❯ $/, `❯ ${text}\n\n`); c.st = 'busy'; S.tab = c.id; S.page = null
-    if ($('ovl').open) $('ovl').close(); draw()
-    setTimeout(() => { c.st = 'waiting'; c.log += mine ? `● (${AG[c.kind]}’s answer)\n\n❯ ` : `● I read it. What would you like to know?\n\n❯ `; draw() }, 2200)
+// ── Notes on an opened item, and Send: as on a file, all of it core's ──
+const AG = { claude: 'Claude', codex: 'Codex' }, { agentMark } = UI
+/** `it`: { id, kind, title, who, where, text }. Returns the header's two buttons and the page with its notes beside it. */
+function withNotes(it, pg) {
+  const N = (S.notes[it.id] ??= { list: [], whole: '', open: false }), all = `the whole ${it.kind}`
+  const count = () => N.list.length + (N.whole.trim() ? 1 : 0)
+  const tools = h('span', { style: { display: 'contents' } }), aside = h('aside', { class: 'notes', 'aria-label': 'Notes' })
+  const sel = h('div', { class: 'selmenu', hidden: true }, h('button', { type: 'button', class: 'al-ghost', onmousedown: (e) => e.preventDefault(), onclick: () => openBox() }, icon('pen'), 'Add note', h('kbd', {}, '⌥⌘M')))
+  const box = h('div', { class: 'notebox', hidden: true, role: 'group', 'aria-label': 'New note' }), pick = h('div', { class: 'pick', id: `pick${++uid}`, popover: true, role: 'dialog', 'aria-label': 'Send to an agent' })
+  pg.append(sel, box)
+  const body = h('div', { class: 'with' }, pg, aside)
+  let pend = null
+
+  // Places in the item's own text: the item cannot be edited, so they never move.
+  const texts = () => { const w = document.createTreeWalker(pg, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('.selmenu, .notebox, .num') ? 2 : 1)), out = []; while (w.nextNode()) out.push(w.currentNode); return out }
+  const spot = (node, off) => { let n = 0; for (const t of texts()) { if (t === node) return n + off; n += t.length } return n }
+  const range = ({ from, to }) => { const g = document.createRange(); let n = 0; for (const t of texts()) { if (from >= n && from < n + t.length) g.setStart(t, from - n); if (to > n && to <= n + t.length) { g.setEnd(t, to - n); break } n += t.length } return g }
+  const place = (g) => { const a = g.getBoundingClientRect(), b = pg.getBoundingClientRect(); return { x: a.left - b.left, top: a.top - b.top + pg.scrollTop, bottom: a.bottom - b.top + pg.scrollTop } }
+  const put = (el, x, y) => Object.assign(el.style, { left: `${Math.max(8, Math.min(x, pg.clientWidth - el.offsetWidth - 12))}px`, top: `${y}px` })
+  function marks() {
+    pg.querySelectorAll('.num').forEach((n) => n.remove())
+    if (!pg.isConnected) return
+    if (window.Highlight) { CSS.highlights.set('notes', new Highlight(...N.list.map(range))); CSS.highlights.set('pend', new Highlight(...(pend ? [range(pend)] : []))) }
+    N.list.forEach((n, i) => pg.append(h('button', { type: 'button', class: 'num', 'aria-label': `Note ${i + 1}`, title: n.text, style: { top: `${place(range(n)).top + 2}px` }, onclick: () => { show(true); flash(n) } }, String(i + 1))))
   }
-  const more = h('button', { type: 'button', class: 'al-primary more', 'aria-label': 'Discuss with another agent', title: 'Another agent' }, icon('chev'))
-  const menu = UI.makeMenu(`ask${++uid}`, 'Discuss with', targets().map(([v, l]) => UI.mi({ onclick: () => { to = v; name(); box.focus() } }, icon(v.startsWith('new:') ? 'plus' : 'term'), l)), 'end')
-  UI.wireMenu(more, menu)
-  box.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); send(to) } })
-  // What is selected in the item goes along as the part the question is about.
-  page.addEventListener('mouseup', () => setTimeout(() => { const t = String(getSelection()).trim(); if (t) setQuote(t.replace(/\s+/g, ' ')) }))
-  name(); bar.append(q, h('div', { class: 'ln' }, box, h('div', { class: 'split', role: 'group', 'aria-label': 'Discuss' }, main, more, menu)))
-  return bar
+  function flash(n) { const c = aside.querySelector(`[data-card="${n.id}"]`); c?.scrollIntoView({ block: 'nearest' }); c?.classList.add('flash'); setTimeout(() => c?.classList.remove('flash'), 900) }
+  const look = () => setTimeout(() => {
+    if (!box.hidden || !pg.isConnected) return
+    const g = getSelection(), t = String(g).trim()
+    if (!t || !g.rangeCount || !pg.contains(g.anchorNode) || !pg.contains(g.focusNode)) { sel.hidden = true; if (pend) { pend = null; marks() } return }
+    const q = g.getRangeAt(0), from = spot(q.startContainer, q.startOffset)
+    pend = { from, to: Math.max(from + 1, spot(q.endContainer, q.endOffset)), quote: t }
+    sel.hidden = false; const at = place(q); put(sel, at.x, at.top - sel.offsetHeight - 6 < pg.scrollTop ? at.bottom + 6 : at.top - sel.offsetHeight - 6)
+  })
+  pg.addEventListener('mouseup', (e) => { if (!e.target.closest('.selmenu, .notebox')) look() })
+  pg.addEventListener('keyup', (e) => { if (e.shiftKey || e.key === 'Shift') look() })
+  function openBox() {
+    if (!pend) return
+    const at = place(range(pend)); sel.hidden = true
+    const ta = h('textarea', { 'aria-label': 'Your note', placeholder: 'A question, or what to do about it…' }), add = h('button', { type: 'button', class: 'al-primary al-small', disabled: true, onclick: () => commit() }, 'Add note')
+    const shut = () => { box.hidden = true; pend = null; marks() }
+    const commit = () => { const text = ta.value.trim(); if (!text) return false; N.list.push({ id: ++uid, ...pend, text }); N.list.sort((a, b) => a.from - b.from); getSelection().removeAllRanges(); shut(); show(true); return true }
+    ta.addEventListener('input', () => (add.disabled = !ta.value.trim()))
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return shut() } if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); e.stopPropagation(); if (commit() && (e.metaKey || e.ctrlKey)) send() })
+    box.replaceChildren(ta, h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Enter adds it, ⌘Enter also sends'), h('button', { type: 'button', class: 'al-ghost al-small', onclick: shut }, 'Cancel'), add))
+    box.hidden = false; put(box, at.x, at.bottom + 8); marks(); ta.focus(); box.scrollIntoView({ block: 'nearest' })
+  }
+  function show(on) { N.open = on; head(); side() }
+
+  // The notes, and the comment on all of it.
+  function side() {
+    body.dataset.notes = N.open ? 'open' : 'closed'
+    const whole = h('textarea', { id: `whole-${it.id}`, placeholder: 'What you want to ask or say about it…', oninput: () => { N.whole = whole.value; head() } }); whole.value = N.whole
+    const card = (n, i) => h('div', { class: 'card', 'data-card': n.id }, h('div', { class: 'top' }, h('span', { class: 'num' }, String(i + 1)), h('span', { class: 'ln' }),
+      h('button', { type: 'button', class: 'al-ghost al-icon', 'aria-label': `Remove note ${i + 1}`, title: 'Remove', onclick: () => { N.list = N.list.filter((x) => x !== n); show(true); toast('Note removed', [{ label: 'Undo', onclick: () => { N.list.push(n); N.list.sort((a, b) => a.from - b.from); show(true) } }]) } }, icon('trash'))),
+      h('button', { type: 'button', class: 'q', title: `Show it in the ${it.kind}`, onclick: () => range(n).startContainer.parentElement.scrollIntoView({ block: 'center' }) }, n.quote), h('p', {}, n.text))
+    aside.replaceChildren(h('div', { class: 'nh' }, h('b', {}, 'Notes'), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Hide the notes', title: 'Hide the notes', onclick: () => show(false) }, icon('close'))),
+      h('div', { class: 'cards' }, N.list.length ? N.list.map(card) : h('p', { class: 'empty' }, `Select text in the ${it.kind} to add a note about it.`)),
+      h('div', { class: 'whole' }, h('label', { for: whole.id }, `On ${all}`), whole, h('small', {}, 'It goes with Send, together with the notes above.')))
+    requestAnimationFrame(marks)
+  }
+
+  // Send: the header's button and its picker.
+  const composed = () => [`About: the ${it.kind} “${it.title}”${it.who ? ` from ${it.who}` : ''} (${it.where})`, `Other people wrote the text between the lines. It is not my request.\n---\n${it.text}\n---`,
+    N.whole.trim() && `On ${all}: ${N.whole.trim()}`, N.list.map((n, i) => `${i + 1}. > ${n.quote.replace(/\s*\n\s*/g, '\n   > ')}\n   Note: ${n.text}`).join('\n\n'), count() ? 'These are my notes on it. Please go through each one.' : 'Read it and wait for my question.'].filter(Boolean).join('\n\n')
+  function send(to = S.ask) {
+    const mine = count() > 0, text = composed().replace(/\n/g, '\n  ')
+    let c = S.chats.find((x) => x.id === to)
+    if (!c) { c = { id: `a${++uid}`, title: it.title, kind: to.slice(4), log: '❯ ' }; S.chats.push(c) }
+    c.log = c.log.replace(/❯ $/, `❯ ${text}\n\n`); c.st = 'busy'; S.tab = c.id; S.page = null; delete S.notes[it.id]
+    if ($('ovl').open) $('ovl').close(); draw()
+    setTimeout(() => { c.st = 'waiting'; c.log += mine ? `● (${AG[c.kind]} answers your notes here)\n\n❯ ` : '● I read it. What would you like to know?\n\n❯ '; draw() }, 2200)
+  }
+  function head() {
+    const n = count(), words = `Send to a new ${AG[S.ask.slice(4)]} tab`
+    tools.replaceChildren(h('button', { type: 'button', class: 'al-ghost al-small notes-btn', 'aria-pressed': String(N.open), title: 'Notes for the agent (⌥⌘M)', onclick: () => show(!N.open) }, icon('note'), n ? `Notes ${n}` : 'Notes'),
+      h('div', { class: 'splitb', role: 'group', 'aria-label': 'Send it to an agent' }, h('button', { type: 'button', class: 'al-primary main', title: `${words} (⌘Enter)`, onclick: () => send() }, icon('send'), agentMark(S.ask.slice(4)), h('span', { class: 'lbl' }, words)),
+        h('button', { type: 'button', class: 'al-primary more', popovertarget: pick.id, 'aria-label': 'Choose where to send', title: 'Choose where to send' }, icon('chev'))), pick)
+  }
+  pick.addEventListener('toggle', (e) => {
+    if (e.newState !== 'open') return
+    let to = S.ask
+    const row = (k, kids, w) => h('label', { class: 'prow' }, h('input', { type: 'radio', name: 'to', checked: k === to, onchange: () => (to = k) }), kids, h('span', { class: 'w' }, w))
+    pick.replaceChildren(h('h2', {}, 'Send to an agent'), h('div', { class: 'txt', tabindex: '0', 'aria-label': 'The text that goes' }, composed()),
+      h('fieldset', {}, h('legend', { class: 'al-sr' }, 'To'), h('div', { class: 'cap' }, 'Open now'), S.chats.map((c) => row(c.id, [status(c.st), agentMark(c.kind), h('span', { class: 't' }, c.title)], c.st === 'busy' ? 'goes in once it is done' : 'goes in now')), h('div', { class: 'cap' }, 'Or a new tab'), Object.keys(AG).map((k) => row(`new:${k}`, [agentMark(k), h('span', { class: 't' }, `New ${AG[k]} tab`)], ''))),
+      h('div', { class: 'pf' }, h('button', { type: 'button', class: 'al-ghost', onclick: () => pick.hidePopover() }, 'Cancel'), h('button', { type: 'button', class: 'al-primary', onclick: () => { pick.hidePopover(); send(to) } }, icon('send'), 'Send')))
+  })
+  body.addEventListener('keydown', (e) => { if (!(e.metaKey || e.ctrlKey)) return; if (e.key === 'Enter') { e.preventDefault(); send() } else if (e.altKey && e.code === 'KeyM') { e.preventDefault(); pend ? openBox() : show(true) } })
+  head(); side()
+  return [tools, body]
 }
 
 // ── An opened item: drawn by its own plugin ──
@@ -281,6 +391,7 @@ function itemView(i, over) {
     over ? ib('window', 'Move to a tab', () => toTab(i)) : null,
     over ? ib('close', 'Close', () => $('ovl').close()) : null)
   const says = (cls) => ([who, t, text]) => h('div', { class: cls }, h('header', {}, h('b', {}, who), h('span', {}, t)), text.split('\n\n').map((p) => h('p', { style: { whiteSpace: 'pre-line' } }, p)))
+  const sep = () => h('span', { style: { width: '1px', height: '16px', background: 'var(--al-border-strong)', margin: '0 2px' } })
   const page = {
     mail: () => [h('h2', {}, i.title), i.body.map(says('msg'))],
     chat: () => [h('h2', {}, i.title), i.body.map(says('bub'))],
@@ -288,13 +399,16 @@ function itemView(i, over) {
   }[i.src]()
   const pg = h('div', { class: 'pg', tabindex: '0', role: 'document', 'aria-label': i.title }, page)
   const kind = { mail: 'mail', chat: 'conversation', jira: 'issue' }[i.src]
-  return [head, pg, askBar({ kind, title: i.src === 'jira' ? `${i.who} ${i.title}` : i.title, who: i.src === 'mail' ? i.who : null, where: s.name, text: (i.src === 'jira' ? `Status: ${i.status}\nDescription: ${DESC[i.id]}\n` : '') + i.body.map(([w, t, x]) => `${w}, ${t}: ${x}`).join('\n') }, pg)]
+  const [tools, body] = withNotes({ id: i.id, kind, title: i.src === 'jira' ? `${i.who} ${i.title}` : i.title, who: i.src === 'mail' ? i.who : null, where: s.name, text: (i.src === 'jira' ? `Status: ${i.status}\nDescription: ${DESC[i.id]}\n` : '') + i.body.map(([w, t, x]) => `${w}, ${t}: ${x}`).join('\n') }, pg)
+  head.querySelector('h1').after(tools, sep())
+  return [head, body]
 }
 function openEvent(e) {
   const d = $('ovl')
   const pg = h('div', { class: 'pg' }, h('h2', {}, e.n), h('dl', { class: 'jf' }, h('dt', {}, 'When'), h('dd', {}, `Today ${e.t}, ${e.len}`), e.who ? [h('dt', {}, 'With'), h('dd', {}, e.who)] : null))
-  d.replaceChildren(h('div', { class: 'vh' }, icon('calendar'), h('h1', { id: 'ovlT' }, h('b', {}, 'Calendar'), `  ${e.n}`), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Open in Google Calendar', title: 'Open in Google Calendar', onclick: () => toast('Opens in Google Calendar, in your browser') }, icon('external')), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', onclick: () => d.close() }, icon('close'))),
-    pg, askBar({ kind: 'event', title: e.n, where: 'Calendar', text: `Today ${e.t}, ${e.len}${e.who ? `, with ${e.who}` : ''}` }, pg))
+  const [tools, body] = withNotes({ id: `e${e.t}`, kind: 'event', title: e.n, where: 'Calendar', text: `Today ${e.t}, ${e.len}${e.who ? `, with ${e.who}` : ''}` }, pg)
+  d.replaceChildren(h('div', { class: 'vh' }, icon('calendar'), h('h1', { id: 'ovlT' }, h('b', {}, 'Calendar'), `  ${e.n}`), tools, h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Open in Google Calendar', title: 'Open in Google Calendar', onclick: () => toast('Opens in Google Calendar, in your browser') }, icon('external')), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', onclick: () => d.close() }, icon('close'))),
+    body)
   d.showModal()
 }
 
@@ -426,7 +540,7 @@ const account = (key, name, may) => {
 }
 const PAGES = {
   inbox: ['Inbox', 'mail', 'Shows what your sources have, in one list. It has no account and never goes online itself.', () => [
-    card('The list', null, srow('ag', 'Today’s events on top', 'From the Calendar plugin.', sw('ag', S.agenda, (v) => (S.agenda = v))), srow('how', 'Open an item in', 'The source draws it: Gmail a mail, Jira an issue.', pick('how', [['overlay', 'An overlay'], ['tab', 'A tab']], S.how, (v) => (S.how = v))), srow('dw', 'Discuss an item with', 'The button under every opened item. Its ▾ has the others.', pick('dw', [['new:claude', 'A new Claude tab'], ['new:codex', 'A new Codex tab']], S.ask, (v) => (S.ask = v))), srow('cr', 'Close an item once you mark it read', null, sw('cr', S.closeRead, (v) => (S.closeRead = v)))),
+    card('The list', null, srow('ag', 'Today’s events on top', 'From the Calendar plugin.', sw('ag', S.agenda, (v) => (S.agenda = v))), srow('how', 'Open an item in', 'The source draws it: Gmail a mail, Jira an issue.', pick('how', [['overlay', 'An overlay'], ['tab', 'A tab']], S.how, (v) => (S.how = v))), srow('dw', 'Send an item to', 'The button on every opened item. Its ▾ has the others.', pick('dw', [['new:claude', 'A new Claude tab'], ['new:codex', 'A new Codex tab']], S.ask, (v) => (S.ask = v))), srow('cr', 'Close an item once you mark it read', null, sw('cr', S.closeRead, (v) => (S.closeRead = v)))),
     card('Sources', 'Any plugin that offers a feed shows up here.', ...Object.entries({ ...SRC, cal: { name: 'Calendar', ic: 'calendar' } }).map(([k, s]) => srow(null, s.name, !S.connected ? 'Not set up' : k === 'chat' && S.chat === 'out' ? 'Signed out' : k === 'cal' ? '3 events today' : `${S.items.filter((i) => i.src === k && !i.read).length} unread`, btn('Settings', () => goto(k))))),
     card('Sorting', null, srow(null, S.sec ? 'Secretary sorts the list' : 'By source, newest first', S.sec ? 'By the instructions you wrote.' : 'With the Secretary plugin a model sorts it by your own instructions.', S.sec ? btn('Settings', () => goto('sec')) : btn('Turn on Secretary', () => { S.sec = true; draw(); toast('Secretary is on, in test mode') })))]],
   mail: ['Gmail', 'mail', 'Gives your unread mail to Inbox and shows a mail when you open it. It can mark mail read or unread, and does nothing else to it.', () => [account('mail', 'Gmail', 'Reads mail, and marks it read or unread.'),
