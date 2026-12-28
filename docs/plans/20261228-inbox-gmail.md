@@ -190,6 +190,9 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
       each field, so that a page of 200 of the largest items fits in one message. A page names the list's generation: a list
       that changed is read again from the start. `open` takes where and the agent for Send; `signIn` answers at once, and how
       it ended comes as `sync`
+- [ ] ➕ the setting **From**, as in the approved mock-up (`docs/ux/screens/inbox.html`, Gmail's settings, "Which mail"): Inbox
+      (the default), Inbox with Primary only, or a label by its name; a label that is not there is said in plain words, and
+      `describe()` names what is taken. Left out of task 5 because the plan did not name it
 - [ ] polling as before: history first, the whole list on a change, after a 404 and every tenth time; 429, `rateLimitExceeded`
       and 5xx make it wait longer, and it honours `Retry-After`
 - [ ] the last list is kept in storage in parts, so it is there after a restart; signed out or in error, it stays and the
