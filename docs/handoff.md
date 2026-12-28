@@ -4,7 +4,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## Next
 
-1. The owner runs 0.3.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
+1. The owner runs 0.4.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
    (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
 2. Whether files open in an overlay by default the owner decides later.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
@@ -18,7 +18,7 @@ the release.
 - A command of the + menu is a line for the person's login shell, with their aliases: ADR 0062.
 - The mouse moved while an agent's tab gives way to a new shell typed `35;1;10M` there. It types nothing now.
 
-Not verified: any of it with the real Claude Code, and `buu`, the owner's own alias, which upgrades his Homebrew packages.
+The owner checked all three in the installed 0.4.0 the same day, with the real Claude Code and his own alias `buu`: all work.
 The desktop app's window tests were not run for it: nothing in `desktop/` changed but the version.
 
 The suites on the Mac before the merge, all green: `cargo test` 2,122; the client 1,235; the SDK and the desktop's own;
