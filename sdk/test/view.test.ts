@@ -349,4 +349,43 @@ describe('plugin views in a layout', () => {
     for (const cb of listeners) cb()
     assert.equal(state(view).selected, 'g')
   })
+
+  it('the terminal on show: the one chosen last of those the tab draws, also while a panel or another pane is chosen', () => {
+    const r = (room: number) => ({ kind: 'room', room }) as const
+    const split: FullItem = { kind: 'split', id: 's', axis: 'row', children: [p(1), p(2), r(7)] }
+    const src = { layout: full([split, fullGroup('g', p(3), p(4)), r(8), p(5)], { right: [{ terminal: 9 }] }) }
+    const listeners = new Set<() => void>()
+    const set = (l: typeof src.layout) => {
+      src.layout = l
+      for (const cb of listeners) cb()
+    }
+    const view = createView({ layout: () => src.layout, onLayout: (cb) => (listeners.add(cb), () => listeners.delete(cb)), start: null, moved: () => {} })
+    const told: (number | null)[] = []
+    view.onChange(() => told.at(-1) !== view.shownTab && told.push(view.shownTab))
+    assert.equal(view.shownTab, 1)
+    view.show(2)
+    // The keys go to a panel, then to the room beside it: the split still shows what was chosen last.
+    view.show(9)
+    assert.deepEqual([view.focused, view.shownTab], [9, 2])
+    view.showRoom(7)
+    assert.deepEqual([view.focused, view.shownTab], [null, 2])
+    // A group draws one member.
+    view.show(4)
+    assert.equal(view.shownTab, 4)
+    view.show(3)
+    // A tab with no terminal, and back to the split by its room.
+    view.showRoom(8)
+    assert.equal(view.shownTab, null)
+    view.showRoom(7)
+    assert.equal(view.shownTab, 2)
+    // It closes: the other one the tab draws.
+    set(full([{ kind: 'split', id: 's', axis: 'row', children: [p(1), r(7)] }, p(5)], { right: [{ terminal: 9 }] }))
+    assert.deepEqual([view.focused, view.shownTab], [null, 1])
+    view.showRoom(7)
+    set(full([p(5), r(7), { kind: 'split', id: 's', axis: 'row', children: [p(1), r(8)] }], { right: [{ terminal: 9 }] }))
+    view.showRoom(7)
+    assert.equal(view.shownTab, null)
+    view.show(5)
+    assert.deepEqual(told, [2, 4, 3, null, 2, 1, null, 5])
+  })
 })

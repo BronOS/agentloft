@@ -128,6 +128,8 @@ room: …`. It takes the place of a line about messages, comes at the turn's end
 "Deliver automatically" off. It is kept in memory only. (Oleg's try-out: a lead waited for agents that were gone.)
 - **On each member's tab:** the room sign, with the number of unread messages. A click opens the room.
 - **A member's row** goes to its tab on a click, as asked in the try-out; a room shown as an overlay steps aside for it.
+  The row of the member whose tab this window shows is marked: a line at its start, its name in bold and the accent's soft
+  colour, with `aria-current`. In a split it is the member chosen last (Oleg, 2026-12-29; ADR 0073 has the rule).
 - **On a group's or a split's tab:** one sign for each room its members are in, with their unread messages together.
 - **In the project's menu:** Rooms lists them, the ended ones too, so a room
   whose pane was closed is never out of reach.

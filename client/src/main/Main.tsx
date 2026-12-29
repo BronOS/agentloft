@@ -444,13 +444,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const routePage = tab ? undefined : route.web
   const routeRoom = tab ? undefined : route.room
   const routeFile = tab ? undefined : route.file
-  useEffect(() => {
-    if (tab) viewed.view.show(tab.terminal)
-    else if (routePage !== undefined) viewed.view.showPage(routePage)
-    else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
-    else if (routeFile !== undefined) viewed.view.showFile(routeFile)
-    else if (routeView !== undefined) viewed.view.showView(routeView)
-  }, [viewed, tab, routeView, routePage, routeRoom, routeFile])
 
   // The file on show left the tab row (closed here or elsewhere, moved out of it): the next tab takes its place, as a
   // terminal's does, with the keys only when this window's person closed it.
@@ -471,6 +464,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     else navigate({ page: 'main', project: projectId, room: next.room })
   })
 
+  // After those that go on from a tab that closed: the address names another one by then, and the next drawing shows that. The
+  // tab drawn in between is nobody's pick, and what marks the tab on show would hear of it.
+  const address = currentRoute()
+  useEffect(() => {
+    if (currentRoute() !== address) return
+    if (tab) viewed.view.show(tab.terminal)
+    else if (routePage !== undefined) viewed.view.showPage(routePage)
+    else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
+    else if (routeFile !== undefined) viewed.view.showFile(routeFile)
+    else if (routeView !== undefined) viewed.view.showView(routeView)
+  }, [viewed, address, tab, routeView, routePage, routeRoom, routeFile])
 
   const handlers = useRef<CommandHandlers>(NONE)
   const byKey = useRef<(entry: string) => void>(() => {})
