@@ -116,6 +116,50 @@ test('the command palette lists the plugin row and runs it', async ({ page }) =>
   for (const v of await viewsOf(owner)) if (v.plugin === RUNTIME && v.placement !== zone) await owner.call('view.close', { project, placement: v.placement })
 })
 
+test('the selected command of a plugin takes its row, with "Add a key" beside it', async ({ page }, info) => {
+  await page.getByRole('tabpanel').locator('.xterm').click()
+  await page.keyboard.press('Control+Alt+Shift+KeyP')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  const field = palette.getByRole('combobox', { name: 'Command' })
+  const list = palette.getByRole('listbox')
+  // By widths: a click by role passes on a sliver too.
+  const whole = async (name: string) => {
+    const option = palette.getByRole('option', { selected: true })
+    await expect(option).toHaveCount(1)
+    const row = option.locator('xpath=..')
+    const add = row.getByRole('button', { name: /^Add a key/ })
+    await expect(add).toBeVisible()
+    const [o, a, r] = [(await option.boundingBox())!, (await add.boundingBox())!, (await row.boundingBox())!]
+    expect(o.width, name).toBeGreaterThan(r.width * 0.7)
+    expect(a.x, name).toBeGreaterThanOrEqual(o.x + o.width)
+    expect(a.x + a.width, name).toBeLessThanOrEqual(r.x + r.width + 0.5)
+    expect(a.height, name).toBeLessThanOrEqual(r.height)
+    expect(await list.evaluate((l) => l.scrollWidth - l.clientWidth), name).toBe(0)
+    await info.attach(name, { body: await palette.screenshot(), contentType: 'image/png' })
+  }
+  await field.fill('probe panel')
+  await expect(palette.getByRole('option')).toHaveCount(1)
+  await whole('the only result')
+
+  // Among others: it is the last of them, and nothing moves as it is selected.
+  await field.fill('open')
+  const all = palette.getByRole('option')
+  const mine = palette.getByRole('option', { name: /Test runtime › Open the probe panel/ })
+  await expect(mine).toHaveAttribute('aria-selected', 'false')
+  const [count, still] = [await all.count(), await mine.boundingBox()]
+  for (let i = 1; i < count; i++) await page.keyboard.press('ArrowDown')
+  await expect(mine).toHaveAttribute('aria-selected', 'true')
+  await whole('by the arrow key')
+  expect((await mine.boundingBox())!.y).toBe(still!.y)
+  await all.first().hover()
+  await expect(mine).toHaveAttribute('aria-selected', 'false')
+  await mine.hover()
+  await expect(mine).toHaveAttribute('aria-selected', 'true')
+  await whole('by the mouse')
+  expect((await mine.boundingBox())!.y).toBe(still!.y)
+  await page.keyboard.press('Escape')
+})
+
 test("a typed overlay's toolbar carries the plugin's button for that type", async ({ page }) => {
   const file = JSON.stringify({ type: 'file', data: { path: 'README.md' } })
   // The runtime's `file` view shows the core type `file`.
