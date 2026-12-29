@@ -9,12 +9,13 @@ import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Group, Head, Row, Switch } from '../parts.tsx'
-import { PluginIcon, SourceLine } from './Approve.tsx'
+import { SourceLine } from './Approve.tsx'
 import { Fields } from './Fields.tsx'
 import { useFlows, type FlowEnv } from './flows.tsx'
 import { PluginNotices } from './Installed.tsx'
 import { Log } from './Log.tsx'
 import { PermList } from './Permissions.tsx'
+import { PluginCard, Screenshot } from './Pictures.tsx'
 import type { PluginInfo } from './shapes.ts'
 import './plugins.css'
 import { ItsAgent } from '../../agents/ItsAgent.tsx'
@@ -122,11 +123,12 @@ export function PluginPage({
   return (
     <>
       <Head
+        card={<PluginCard id={p.id} icon={p.icon} picture={p.pictures?.card} api={env.api} />}
         title={p.name}
         sub={`${p.author ? `${p.author}, ` : ''}version ${p.version}, ${p.scope === 'app' ? 'the same in every project' : 'can differ per project'}`}
+        about={p.description}
         right={
           <>
-            <PluginIcon icon={p.icon} plugin={p.id} />
             {p.source.kind === 'bundled' ? (
               <span className="al-chip" title="It comes with agentloft: turn it off instead">
                 Bundled: cannot be removed
@@ -162,6 +164,7 @@ export function PluginPage({
         ) : null}
       </div>
       <Setup p={p} env={env} />
+      {p.pictures?.screenshot ? <Screenshot id={p.id} name={p.name} picture={p.pictures.screenshot} api={env.api} /> : null}
       <ItsAgent plugin={p.id} />
       {here ? (
         <Group title="Where it runs">

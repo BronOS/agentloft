@@ -8,16 +8,19 @@ import { toast } from '../ui/toast.tsx'
 /** Whose settings a page holds, said beside its title: "daemon on studio", "this browser". */
 export const Whose = createContext<string | null>(null)
 
-export function Head({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
+/** `card` and `about`: a plugin's page's picture, before its name, and what it is for, under it. */
+export function Head({ title, sub, right, card, about }: { title: string; sub?: string; right?: ReactNode; card?: ReactNode; about?: string | undefined }) {
   const whose = useContext(Whose)
   return (
-    <div className="phead">
+    <div className={card ? 'phead carded' : 'phead'}>
+      {card}
       <div>
         <div className="ttl">
           <h1>{title}</h1>
           {whose ? <span className="of">{whose}</span> : null}
         </div>
         {sub ? <div className="sub">{sub}</div> : null}
+        {about ? <p className="about">{about}</p> : null}
       </div>
       {right ? <div className="right">{right}</div> : null}
     </div>

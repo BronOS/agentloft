@@ -10,8 +10,8 @@ import { plugin } from './fixtures.ts'
 const settle = () => act(async () => {})
 /** A plugin's settings view's place, on its page. */
 const drawn = () => document.querySelector('.al-set-card.sv .vplace')
-/** The agent's mark drawn as a plugin's icon in `el`, or null. */
-const mark = (el: HTMLElement) => el.querySelector('.pl-am')?.textContent ?? null
+/** The agent's mark drawn as a plugin's icon in the nav, or on its card in the list, or null. */
+const mark = (el: HTMLElement) => el.querySelector('.pl-am, .card-pic b')?.textContent ?? null
 /** The daemon's answers a plugin's page reads on its own. */
 const answer = (m: string) =>
   m === 'plugin.settings.get' ? { fields: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
@@ -44,10 +44,11 @@ describe('Settings › Plugins', () => {
     renderInApp(<Settings section="plugins" />, { plugins: [codex], settings: {} as never, live: true, answer: (m) => (m === 'agents.list' ? { agents: [agent] } : answer(m)) })
     await settle()
     const link = within(screen.getByLabelText('Settings')).getByRole('link', { name: /Codex/ })
-    for (const el of [link, document.querySelector<HTMLElement>('.pl-row')!]) {
-      expect(mark(el)).toBeNull()
-      expect(el.querySelector('.picon path')!.getAttribute('d')).toBe(ICONS.term)
-    }
+    expect(mark(link)).toBeNull()
+    expect(link.querySelector('.picon path')!.getAttribute('d')).toBe(ICONS.term)
+    const row = document.querySelector<HTMLElement>('.pl-row')!
+    expect(mark(row)).toBeNull()
+    expect(row.querySelector('.card-pic path')!.getAttribute('d')).toBe(ICONS.term)
   })
 
   it('an adapter plugin without an icon is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
@@ -64,7 +65,7 @@ describe('Settings › Plugins', () => {
     const rows = [...document.querySelectorAll<HTMLElement>('.pl-row')]
     const row = (name: string) => rows.find((r) => r.textContent?.includes(name))!
     expect(mark(row('Codex'))).toBe('X')
-    expect(row('Codex').querySelector('.picon')).toBeNull()
+    expect(row('Codex').querySelector('svg.al-i path')?.getAttribute('d')).not.toBe(ICONS.puzzle)
     expect(mark(row('Latest reply'))).toBeNull()
   })
 

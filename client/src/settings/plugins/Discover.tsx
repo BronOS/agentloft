@@ -6,10 +6,10 @@ import { why } from '../../context.ts'
 import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
 import { Head } from '../parts.tsx'
-import { PluginIcon } from './Approve.tsx'
 import { stageThen, useFlows, type FlowEnv } from './flows.tsx'
 import { IndexDialog } from './IndexDialog.tsx'
 import { PluginTabs } from './Installed.tsx'
+import { PluginCard } from './Pictures.tsx'
 import type { IndexEntry, PluginApi, PluginInfo } from './shapes.ts'
 import './plugins.css'
 
@@ -95,13 +95,10 @@ export function Discover({ plugins, env, saved = '' }: { plugins: readonly Plugi
         <div className="cards">
           {avail.map((e) => (
             <button key={e.id} type="button" className="pcard" onClick={() => navigate({ page: 'settings', section: 'plugin', sub: e.id })}>
-              <div className="top">
-                <PluginIcon icon={e.icon} />
-                <div>
-                  <b>{e.name}</b>
-                  <div className="meta">{`${e.author ? `${e.author}, ` : ''}version ${e.version}`}</div>
-                </div>
-              </div>
+              {/* The index has no pictures: this one is made from the entry's icon. */}
+              <PluginCard id={e.id} icon={e.icon} api={env.api} />
+              <b>{e.name}</b>
+              <span className="meta">{`${e.author ? `${e.author}, ` : ''}version ${e.version}`}</span>
               <p>{e.description}</p>
             </button>
           ))}
@@ -158,18 +155,18 @@ export function DiscoverDetail({ id, env }: { id: string; env: FlowEnv }): React
   return (
     <>
       {back}
-      <div className="detail-head">
-        <PluginIcon icon={e.icon} />
-        <div className="t">
-          <h1>{e.name}</h1>
-          <div className="al-subtle">{`${e.author ? `${e.author}, ` : ''}version ${e.version}`}</div>
-          <p>{e.description}</p>
-        </div>
-        <button type="button" className="al-primary" onClick={() => stageThen(env.api, open, { kind: 'index', id: e.id }, why)}>
-          <Icon name="download" />
-          Install
-        </button>
-      </div>
+      <Head
+        card={<PluginCard id={e.id} icon={e.icon} api={env.api} />}
+        title={e.name}
+        sub={`${e.author ? `${e.author}, ` : ''}version ${e.version}`}
+        about={e.description}
+        right={
+          <button type="button" className="al-primary" onClick={() => stageThen(env.api, open, { kind: 'index', id: e.id }, why)}>
+            <Icon name="download" />
+            Install
+          </button>
+        }
+      />
       <p className="hidden-note">
         <Icon name="info" />
         Install fetches it first, then shows what it asks to do, from its own files, before anything runs.

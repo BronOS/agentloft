@@ -196,9 +196,9 @@ test('an adapter plugin is drawn with its agent’s mark in the Plugins list and
   await page.goto(`${daemon.url}/settings/plugins`)
   const row = (name: string) => page.locator('.pl-row').filter({ hasText: name })
   // The first list of agents waits for the adapters to answer once.
-  await expect(row('Test agent').locator('.pl-am')).toHaveText('Q', { timeout: 15_000 })
-  await expect(row('Send page').locator('.pl-am')).toHaveCount(0)
-  await expect(row('Send page').locator('.picon svg')).toBeVisible()
+  await expect(row('Test agent').locator('.card-pic b')).toHaveText('Q', { timeout: 15_000 })
+  await expect(row('Send page').locator('.card-pic b')).toHaveCount(0)
+  await expect(row('Send page').locator('.card-pic svg')).toBeVisible()
   const nav = page.getByRole('complementary', { name: 'Settings' })
   await expect(nav.getByRole('link', { name: /Test agent/ }).locator('.pl-am')).toHaveText('Q')
   await expect(nav.getByRole('link', { name: /Send page/ }).locator('.pl-am')).toHaveCount(0)

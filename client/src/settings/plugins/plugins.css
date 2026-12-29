@@ -8,19 +8,31 @@
 .scope button { height: 20px; padding: 0 6px; font-size: var(--al-text-s); }
 .scope .al-chip { height: 18px; }
 
-.pl-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; }
+/* A plugin's card: 16:10, as wide as its place says. Its ground is there before the picture is. */
+.card-pic { display: grid; place-items: center; flex: none; width: 96px; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 8px; background: var(--al-surface-3); position: relative; }
+.card-pic::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+.card-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.card-pic.made { container-type: size; background: linear-gradient(135deg, var(--light), var(--dark)); color: #fff; }
+.card-pic.made svg.al-i { width: auto; height: 56cqh; }
+.card-pic.made b { font-size: 52cqh; font-weight: 650; line-height: 1; }
+.shot { margin: 0 0 22px; overflow: hidden; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-surface-3); }
+.shot img { display: block; width: 100%; height: 100%; }
+
+.pl-list { container-type: inline-size; }
+.pl-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 12px 14px; }
 .pl-row + .pl-row { border-top: 1px solid var(--al-border); }
 .pl-row .t { display: grid; gap: 2px; min-width: 0; }
 .pl-row .t small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .pl-row .t .src { margin-top: 2px; }
 .pl-row .here { display: flex; align-items: center; gap: 8px; font-size: var(--al-text-s); color: var(--al-fg-muted); }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.pcard { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.pcard { display: grid; gap: 2px; align-content: start; justify-items: start; padding: 0 0 14px; overflow: hidden; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-surface-1); text-align: left; height: auto; font-weight: 400; }
 .pcard:hover { border-color: var(--al-border-strong); background: var(--al-surface-1); box-shadow: 0 2px 8px var(--al-shadow); }
-.pcard .top { display: flex; align-items: center; gap: 10px; }
-.pcard b { font-weight: 600; }
-.pcard p { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); line-height: 1.45; }
+.pcard .card-pic { width: 100%; margin-bottom: 10px; border-radius: 0; }
+.pcard > :not(.card-pic) { padding: 0 14px; }
+.pcard > b { font-weight: 600; }
+.pcard p { margin: 6px 0 0; color: var(--al-fg-muted); font-size: var(--al-text-s); line-height: 1.45; }
 .pcard .meta { font-size: var(--al-text-s); color: var(--al-fg-subtle); }
 .plug-tabs { margin-bottom: 18px; }
 .idx { margin: -6px 0 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -91,12 +103,23 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .plug-tabs a[aria-current='page']::after { content: ''; position: absolute; inset: auto 8px -1px; border-bottom: 2px solid var(--al-accent); }
 .pl-update { margin-bottom: 10px; }
 .pl-item + .pl-item { border-top: 1px solid var(--al-border); }
-.pl-item > .al-notice { margin: 0 14px 12px 60px; }
+.pl-item > .al-notice { margin: 0 14px 12px 124px; }
+/* A phone, or a narrow window beside the nav: the switch and the buttons go under the words. */
+@container (max-width: 540px) {
+  .pl-row { grid-template-columns: 72px minmax(0, 1fr) auto; row-gap: 8px; }
+  .pl-row .card-pic { width: 72px; align-self: start; }
+  .pl-row .t { grid-column: 2 / -1; }
+  .pl-row .t + * { grid-column: 2; }
+  .pl-item > .al-notice { margin-left: 14px; }
+}
 .disc-search { width: 100%; margin-bottom: 16px; }
 /* A failed refresh over an index already read: the notice stands apart from the search under it. */
 .al-notice + .disc-search { margin-top: 12px; }
 .back-link { margin-bottom: 16px; }
-.detail-head h1 { margin: 0; font-size: var(--al-text-xl); }
+.phead.carded { flex-wrap: wrap; gap: 12px 16px; }
+.phead.carded .card-pic { width: 128px; }
+.phead.carded .card-pic + div { flex: 1 1 170px; min-width: 0; }
+.phead .about { margin: 4px 0 0; color: var(--al-fg-muted); }
 .page-src { margin: -10px 0 16px; }
 .page-notes { display: grid; gap: 10px; margin-bottom: 18px; }
 .page-notes:empty { display: none; }

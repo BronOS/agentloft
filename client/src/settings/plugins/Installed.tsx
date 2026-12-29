@@ -9,8 +9,9 @@ import { Icon, Notice } from '../../ui/kit.tsx'
 import { Menu, MenuItem } from '../../ui/menu.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Head, Switch } from '../parts.tsx'
-import { PluginIcon, SourceLine } from './Approve.tsx'
+import { SourceLine } from './Approve.tsx'
 import { stageThen, useFlows, type FlowEnv } from './flows.tsx'
+import { PluginCard } from './Pictures.tsx'
 import type { PluginInfo } from './shapes.ts'
 import './plugins.css'
 
@@ -168,11 +169,11 @@ export function Installed({
           <span>Find one in Discover, or add one from git or a folder.</span>
         </div>
       ) : (
-        <div className="al-set-card">
+        <div className="al-set-card pl-list">
           {plugins.map((p) => (
             <div key={p.id} className="pl-item">
               <div className="pl-row">
-                <PluginIcon icon={p.icon} plugin={p.id} />
+                <PluginCard id={p.id} icon={p.icon} picture={p.pictures?.card} api={env.api} />
                 <div className="t">
                   <b>
                     {p.name}
@@ -215,7 +216,7 @@ export function Installed({
           {waiting.map((b) => (
             <div key={b.id} className="pl-item">
               <div className="pl-row">
-                <PluginIcon icon={b.icon} plugin={b.id} />
+                <PluginCard id={b.id} icon={b.icon} picture={b.pictures?.card} api={env.api} />
                 <div className="t">
                   <b>
                     {b.name}
