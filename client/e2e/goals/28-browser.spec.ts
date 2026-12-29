@@ -142,6 +142,18 @@ test('a page that keeps taking the keyboard is paused, and the keys stay in the 
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
   await page.waitForTimeout(100)
   await terminal.click()
+  // Chrome since 159 gives it none after that either: the window used up what was left of the person's click in it (ADR 0067). Where a
+  // page may always take them, it is paused.
+  const refused = await page.evaluate(() => {
+    const d = document as unknown as Partial<Record<'permissionsPolicy' | 'featurePolicy', { features(): string[] }>>
+    return (d.permissionsPolicy ?? d.featurePolicy)?.features().includes('focus-without-user-activation') ?? false
+  })
+  if (refused) {
+    await page.keyboard.type('still-here', { delay: 100 })
+    await expect.poll(() => fileText(`${daemon.home}/keys`)).toMatch(/still-here$/)
+    await expect(page.getByText('grab.html was paused')).toHaveCount(0)
+    return
+  }
   await expect(page.getByText('grab.html was paused')).toBeVisible()
   await expect(box(page, id).locator('iframe')).toHaveCount(0)
   await page.keyboard.type('still-here')
