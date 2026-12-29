@@ -18,12 +18,13 @@ plugins: he never used their own panels. His decisions (2026-12-28):
 
 | Plugin | Does | Never |
 |---|---|---|
-| `agentloft.gmail`, `.chat`, `.jira`, `.calendar` | sign in, fetch, answer with a feed, draw one item, mark read | sort, hide, rank, write anything else |
-| `agentloft.inbox` | the list, search, snooze, the day's events, passes clicks on | go online, talk to a model |
-| `agentloft.secretary` | reads items, gives each a group, a line, a reason and a deadline; asks a source to mark read | draw the list, reach Google or Jira |
+| `bronos.gmail`, `.chat`, `.jira`, `.calendar` | sign in, fetch, answer with a feed, draw one item, mark read | sort, hide, rank, write anything else |
+| `bronos.inbox` | the list, search, snooze, the day's events, passes clicks on | go online, talk to a model |
+| `bronos.secretary` | reads items, gives each a group, a line, a reason and a deadline; asks a source to mark read | draw the list, reach Google or Jira |
 
-All six are in `bundled/`, off until the person turns them on, with `scope: app` (one backend, ADR 0004): while the plugin
-API is not frozen they change together with it. Inbox in a project shows the sources that are on in that project. No guest
+None of the six ships with agentloft (the owner, 2026-12-29): each is a plugin of its own, in a repository of its own, installed
+like anyone's (ADR 0030) and with what the public API gives. Each has `scope: app` (one backend, ADR 0004). While the plugin API
+is not frozen they change together with it. Inbox in a project shows the sources that are on in that project. No guest
 sees any of them.
 
 ## The feed (`inbox-feed`, version 1)

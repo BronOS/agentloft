@@ -42,6 +42,7 @@
     "openers": [{ "id": "probe", "title": "Probe", "view": "opened", "files": [".probe", "Probefile"] }],
     "actions": [
       { "id": "ping", "label": "Ping", "place": "viewFrame", "view": "panel" },
+      { "id": "item-tool", "label": "Probe this mail", "place": "viewFrame", "view": "item", "icon": "check" },
       { "id": "hover", "label": "Probe this terminal", "place": "terminalHover" },
       { "id": "file-tool", "label": "Probe this file", "place": "overlayToolbar", "overlayType": "file" },
       { "id": "open-panel", "label": "Open the probe panel", "place": "palette" },

@@ -2,6 +2,11 @@
 
 External review: sol / high
 
+**Corrected by the owner on 2026-12-29:** the Inbox family does not ship with agentloft. Each is a plugin of its own, installed like
+anyone's. Gmail, built here in `bundled/agentloft.gmail`, is now the repository `agentloft-gmail` beside this one, as `bronos.gmail`, with
+Google's stand-in (`testkit/google/`) and its specs (`e2e/`); its paths below are there. Inbox becomes one too (`bronos.inbox`):
+tasks 8 and 9 name the folder it is being built in.
+
 ## Overview
 
 The first try-out of the Inbox family: Gmail as a source that only gives a feed and draws one mail, and Inbox as the one
@@ -58,11 +63,11 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 
 - Rust: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`.
 - TS: `pnpm -C sdk typecheck`, `pnpm -C sdk test`, `pnpm -C client typecheck`, `lint`, `test`. The bundled plugins' own tests, from their folders
-  (CLAUDE.md, Commands).
+  (CLAUDE.md, Commands); Gmail's from its repository, `node scripts/test.mjs`.
 - End to end in Chromium and WebKit: each task runs the specs it adds or touches; the whole suite in task 10.
 - **Google's stand-in.** Everything Gmail's backend knows of the network is in one file, `backend/google.js`: the
   addresses and the one `fetch`. A test copies the plugin to a temporary folder, puts its own `google.js` there (answers
-  from a JSON file beside it) and names the copy in `bundledRoots`. The sign-in, which the daemon makes, goes to a local
+  from a JSON file beside it) and links the copy. The sign-in, which the daemon makes, goes to a local
   server through `netNames` and `netAllow`; the browser of a spec gets the consent page's address by `context.route`, so it
   never leaves for the real name. The fence in `plugins/deno.rs` stays as it is.
 
@@ -161,9 +166,9 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 ### Task 5: Gmail: signing in and its settings page [model: opus]
 
 **Files:**
-- Create: `bundled/agentloft.gmail/` (`plugin.json`, `backend/{main.ts,google.js,http.js,account.js}`,
-  `views/settings/`, `test/`, `deno-test/`), `testkit/google/` (the stand-in `google.js`, its mails, the sign-in server),
-  `client/e2e/gmail.spec.ts`
+- Create: `agentloft-gmail/` (`plugin.json`, `backend/{main.ts,google.js,http.js,account.js}`,
+  `views/settings/`, `test/`, `deno-test/`), `agentloft-gmail/testkit/google/` (the stand-in `google.js`, its mails, the sign-in server),
+  `agentloft-gmail/e2e/gmail.spec.ts`
 - Modify: `client/e2e/fixture.ts`
 
 - [x] the manifest: scope app, `keepRunning`, `net` and `oauth` for Google's hosts only, `net: public` for pictures and links to open (task 7), settings:
@@ -186,8 +191,8 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 
 **Files:**
 - Create: `docs/plugins/inbox-feed.md`, `testkit/inbox-feed/` (good and bad examples both sides are tested with),
-  `bundled/agentloft.gmail/backend/{poll,model,feed,readstate,mime,entities,limit}.js` with tests
-- Modify: `bundled/agentloft.gmail/{plugin.json,backend/main.ts}`
+  `agentloft-gmail/backend/{poll,model,feed,readstate,mime,entities,limit}.js` with tests
+- Modify: `agentloft-gmail/{plugin.json,backend/main.ts}`
 
 - [x] `inbox-feed` version 1 written down as a contract: methods, events, items and states as in the design, and a limit for
       each field, so that a page of 200 of the largest items fits in one message. A page names the list's generation: a list
@@ -215,8 +220,8 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 ### Task 7: Gmail: showing one mail [model: opus]
 
 **Files:**
-- Create: `bundled/agentloft.gmail/backend/{sanitize,css,document,pictures}.js` with their old tests,
-  `bundled/agentloft.gmail/views/mail/`
+- Create: `agentloft-gmail/backend/{sanitize,css,document,pictures}.js` with their old tests,
+  `agentloft-gmail/views/mail/`
 
 - [x] the thread as in the mock-up, the newest message open; `notes: true`; an overlay or a tab, one view per thread
 - [x] the mail's HTML is cleaned in the backend to a tree of allowed elements, and the page builds its elements from that
@@ -227,7 +232,7 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - [x] the header: Mark read or unread, Open in Gmail; Mark read closes the overlay
 - [x] tests: the old cleaning cases, scripts, forms, styles that reach out, nothing asked of the web before the click
 - [x] ➕ after its review: an agent gets nothing the person had no way to see, unmarked. Sizes, colours and places are decided in
-      `sanitize.js` alone, bounded over nesting and along a row; a mail wider than the page says so; `client/e2e/gmail-seen.spec.ts`
+      `sanitize.js` alone, bounded over nesting and along a row; a mail wider than the page says so; `agentloft-gmail/e2e/gmail-seen.spec.ts`
       draws random hostile mails and compares each word (`SEED=1 SEEDS=5000` for more by hand)
 - [x] ➕ no loop over a mail grows faster than the mail, and one limit on the work of a whole mail (`work.js`): past it the mail is its
       words alone, and says so
@@ -279,7 +284,7 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 
 - [ ] go through the design and the mock-up line by line for what this plan covers; write down each difference
 - [ ] every suite in Testing Strategy, the whole e2e in both engines, the bench (a flood of events beside the echo)
-- [ ] a release build has both plugins in it, off, without tests or the stand-in (`scripts/build-release`, `check-release`)
+- [ ] a release build has neither plugin in it (`scripts/build-release`, `check-release`); each installs from a git tag
 - [ ] no secret and no mail text in stderr, `access.log` or the store beyond the kept list (`daemon/tests/no_secret_anywhere.rs`)
 - [ ] a try-out build on throwaway data with the stand-in, every step of it done once by the one who wrote it
 

@@ -1,6 +1,6 @@
 ---
 worth: later
-where: bundled/agentloft.gmail/backend/http.js
+where: backend/http.js of the Gmail plugin (its own repository, agentloft-gmail)
 added: 2026-12-28
 ---
 # Google wants AI tools to read Workspace data through its own MCP servers from 2027-02-01

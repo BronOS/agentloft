@@ -360,11 +360,19 @@ for (const colorScheme of ['light', 'dark'] as const)
     await shot(page, `narrow-${colorScheme}`)
     await page.setViewportSize({ width: 390, height: 780 })
     await shot(page, `phone-${colorScheme}`)
-    // Core's buttons stay in reach however narrow it is.
-    for (const name of [/^Notes 2$/, 'Send to a new Claude Code tab', 'Choose where to send', 'Move to a tab', /^Close /]) {
+    // Core's buttons and the plugin's own stay in reach however narrow it is, and none is on another.
+    const boxes: { x: number; width: number }[] = []
+    for (const name of [/^Notes 2$/, 'Send to a new Claude Code tab', 'Choose where to send', 'Probe this mail', 'Move to a tab', /^Close /]) {
       const b = (await over(page).getByRole('button', { name }).boundingBox())!
       expect([b.x >= 0, b.x + b.width <= 390], String(name)).toEqual([true, true])
+      boxes.push(b)
     }
+    boxes.sort((x, y) => x.x - y.x)
+    for (const [i, b] of boxes.entries()) if (i) expect(b.x, `button ${i}`).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 1)
+    // Send is its sign and the agent's mark there; its words, as the plugin's, are for whoever hears them.
+    for (const sign of ['svg.al-i', '.al-am']) expect((await send(page).locator(sign).boundingBox())!.width, sign).toBeGreaterThan(8)
+    expect((await send(page).locator('.lbl').boundingBox())!.width).toBeLessThanOrEqual(1)
+    expect((await over(page).getByRole('button', { name: 'Probe this mail' }).locator('.al-lbl').boundingBox())!.width).toBeLessThanOrEqual(1)
     await context.close()
   })
 

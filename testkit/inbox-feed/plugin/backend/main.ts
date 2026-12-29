@@ -11,7 +11,7 @@ export default definePlugin({
       return { stdout: '{"ok":true}\n', code: 0 }
     })
     ctx.views.onMessage('list', async (message: Json) => {
-      const { method, args, hand, to = 'agentloft.gmail' } = message as { method: string; args?: Json; hand?: boolean; to?: string }
+      const { method, args, hand, to = 'bronos.gmail' } = message as { method: string; args?: Json; hand?: boolean; to?: string }
       try {
         const feed = ctx.services.use('inbox-feed', { project: ctx.project?.id, to: to as PluginId })
         return { ok: (await feed[method]!(args ?? {}, hand ? { hand } : {})) as Json }

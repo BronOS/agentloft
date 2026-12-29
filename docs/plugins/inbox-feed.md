@@ -20,7 +20,7 @@ closed. In the backend, `ctx.services.provide('inbox-feed', { describe, snapshot
 
 - `testkit/inbox-feed/examples.json` has items, events and states, good and bad, each with what a reader makes of it.
 - `testkit/inbox-feed/reader.js` is a small reader that follows a list by the rules below. Test a source against it.
-- `bundled/agentloft.gmail` is a source: `backend/feed.js` is the list with its numbers and events, and knows nothing of Gmail.
+- The Gmail plugin (`bronos.gmail`, a repository of its own, `agentloft-gmail`) is a source: its `backend/feed.js` is the list with its numbers and events, and knows nothing of Gmail.
 
 ## Methods
 
