@@ -20,6 +20,14 @@
   .fh.vh[data-notes] .splitb .main { flex: 0 1 auto; min-width: 0; }
   .fh.vh[data-notes] .splitb .main .lbl { min-width: 4ch; }
   .fh.vh[data-notes] .splitb .more { flex: none; }
+  /* The plugin's own buttons are their icons, as in a panel; the word stays for whoever hears it. */
+  .fh.vh[data-notes] > .pgrp { flex: none; }
+  .fh.vh[data-notes] > .pgrp button:has(> svg.al-i) { position: relative; padding-inline: 6px; }
+  .fh.vh[data-notes] > .pgrp svg.al-i + .al-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* A phone's: with those buttons there is no room for Send's sign. The agent's mark says enough. */
+@container (max-width: 420px) {
+  .fh.vh[data-notes]:has(> .pgrp) .splitb .main > svg.al-i { display: none; }
 }
 .item { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 dialog.ovl > .item { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
