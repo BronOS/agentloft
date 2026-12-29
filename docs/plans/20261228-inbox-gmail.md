@@ -218,15 +218,15 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - Create: `bundled/agentloft.gmail/backend/{sanitize,css,document,pictures}.js` with their old tests,
   `bundled/agentloft.gmail/views/mail/`
 
-- [ ] the thread as in the mock-up, the newest message open; `notes: true`; an overlay or a tab, one view per thread
-- [ ] the mail's HTML is cleaned in the backend to a tree of allowed elements, and the page builds its elements from that
+- [x] the thread as in the mock-up, the newest message open; `notes: true`; an overlay or a tab, one view per thread
+- [x] the mail's HTML is cleaned in the backend to a tree of allowed elements, and the page builds its elements from that
       tree: no HTML text is ever put in the page
-- [ ] its own pictures show. Pictures on the web do not load until "Show pictures", then come through the daemon
+- [x] its own pictures show. Pictures on the web do not load until "Show pictures", then come through the daemon
       (`fetchPublic`), for this mail only
-- [ ] a link shows where it goes and opens in the browser; attachments are listed by name and size, not opened
-- [ ] the header: Mark read or unread, Open in Gmail; Mark read closes the overlay
-- [ ] tests: the old cleaning cases, scripts, forms, styles that reach out, nothing asked of the web before the click
-- [ ] suites green
+- [x] a link shows where it goes and opens in the browser; attachments are listed by name and size, not opened
+- [x] the header: Mark read or unread, Open in Gmail; Mark read closes the overlay
+- [x] tests: the old cleaning cases, scripts, forms, styles that reach out, nothing asked of the web before the click
+- [x] suites green
 
 ### Task 8: Inbox: its backend [model: opus]
 

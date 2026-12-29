@@ -108,9 +108,11 @@ design system, the v1 findings), and every Step 3 screen follows it.
   sender `test.sender` and `test.rooms`), written only against the public API and driven through their commands (`probe`,
   `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
 - `bundled/`: the plugins that ship with the daemon (`agentloft.editor` and `agentloft.files`, the text editor and the
-  tree of files, both on from the start: ADR 0059; `agentloft.gmail`, so far its sign-in at Google with the person's own
-  Google app, its settings page and its feed for Inbox: `backend/http.js` is its only way to Gmail, `source.js` looks and
-  answers, `feed.js` numbers the list and tells what changed; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
+  tree of files, both on from the start: ADR 0059; `agentloft.gmail`, a source for Inbox: its sign-in at Google with the person's own
+  Google app, its settings page, its feed and the view of one conversation, with core's notes on it. `backend/http.js` is its only way
+  to Gmail, `source.js` looks and answers, `feed.js` numbers the list and tells what changed; `mails.js` has what is open,
+  `sanitize.js` makes a mail's HTML a tree of allowed elements, which `views/mail/draw.js` builds one by one (no mail's HTML is ever
+  in a page), and pictures on the web come only at the person's press, through the daemon; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
@@ -118,9 +120,11 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
   the tests, so no test runs a real CLI; see its README.
 - `testkit/google/`: Google for the tests of `agentloft.gmail`: the sign-in and token server, the file that takes the
-  place of the plugin's `backend/google.js`, and `mailbox.js`, a mailbox that answers as Gmail's reference says. No test reaches Google or uses a real account (`client/e2e/google.ts`).
+  place of the plugin's `backend/google.js`, and `mailbox.js`, a mailbox that answers as Gmail's reference says; `pictures.ts` plays
+  the servers a mail's pictures are on. No test reaches Google or uses a real account (`client/e2e/google.ts`).
 - `testkit/inbox-feed/`: the contract `inbox-feed` (`docs/plugins/inbox-feed.md`) for the tests of both sides: good and bad
-  examples, and a small reader that follows a source's list.
+  examples, and a small reader that follows a source's list. `plugin/` is the least that opens an item as Inbox
+  does (`client/e2e/gmail-mail.spec.ts`).
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
@@ -289,6 +293,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
   only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,
   `daemon/tests/agents_deliver.rs`).
+- A mail reaches its page only as a tree with listed elements, attributes and values, whatever a sender writes
+  (`soup of hostile pieces is always clean`, `bundled/agentloft.gmail/test/sanitize.test.mjs`), and nothing is asked of the web before
+  "Show pictures", nor of a private address after it (`client/e2e/gmail-mail.spec.ts`).
 - With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
   its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
   `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
