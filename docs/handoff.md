@@ -24,6 +24,10 @@ The owner gave his yes to the release on 2026-12-29, before the last tests ended
 The suites on the Mac, all green: `cargo test` 2,179; the client 1,287; the SDK 294; the desktop's own 148 and 66 of its windows;
 Playwright: Chromium 583, plugin pages in a process of their own 62, WebKit in the 1,065 of both engines that the Team session
 counted on the same code before its merge. The tests of Gmail, Inbox, Team and Vault pass on it in Chromium.
+
+Released on 2026-12-29, on GitHub and Homebrew. The release job built and checked the three packages; GitHub had no free Mac for the app
+again, so the Mac's package and the app were built on the owner's Mac at the tag (`scripts/build-release`, `scripts/build-app`) and the
+app checked from its `.dmg`. The job's real install and update (`--service`) was not run for 0.5.0.
 Not verified: dragging the window by its title row by hand, web pages while a panel opens in the desktop app, a real phone.
 
 ## 0.4.0: notes on a file, and two fixes in terminals
