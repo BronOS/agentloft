@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-29, 0.6.0: plugins' panels, pictures and own files)
+# Handoff: what is next (2026-12-29, 0.7.0: a plugin's command that goes on as the caller's own)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -11,6 +11,22 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.7.0: a plugin's command goes on as the caller's own
+
+Oleg asked for it on 2026-12-29, for Vault: an agent runs `gh` with a token that it is not handed.
+- The answer of a plugin's command may let the caller's own command after `--` run, with variables that the caller named, and hide texts from
+  what it prints (ADR 0075). It is no protection against an agent that wants the secret. Codex in its default sandbox does not reach
+  agentloft's socket, so it does not work there. Vault's half is the branch `run-commands` of `../agentloft-vault`, not built yet.
+- Settings scrolls with the wheel over a plugin's page.
+- Discover has Check now, and says when what is searched is installed.
+- The red buttons (Uninstall) have dark words on the dark themes: white was at 2.9:1. It was so before; a test could not see it.
+- Found, not fixed: a project plugin's own part of Settings never opens (`docs/backlog/a-project-plugin-s-part-of-settings-never-opens.md`).
+
+By Oleg's decision only the tests around these changes ran, not the full suites:
+the client's unit tests 1,323; the protocol's and `aloft`'s; the daemon's plugin tests, `no_secret_anywhere` and `agent_grant`; the
+plugin SDK's 114; `deno-host` 59; and of Playwright the specs around plugins' pages, Settings, notes, overlays and accessibility, in
+Chromium and WebKit. Not run for it: the desktop app's own tests, the rest of Playwright, the bench, a review by another model.
 
 ## 0.6.0: plugins' panels, pictures and own files
 

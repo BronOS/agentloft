@@ -123,17 +123,17 @@ pub async fn run(
             }
         };
         tokio::select! {
-            n = some(&mut stdout, &mut a) => if let Some(n) = n {
+            n = some(&mut stdout, &mut a) => {
                 // Nobody reads it any more (`| head`): the command hears that as it would without `aloft`.
-                if out.write_all(&hide_out.push(&a[..n])).and_then(|()| out.flush()).is_err() {
+                if let Some(n) = n && out.write_all(&hide_out.push(&a[..n])).and_then(|()| out.flush()).is_err() {
                     stdout = None;
                 }
-            },
-            n = some(&mut stderr, &mut b) => if let Some(n) = n {
-                if err.write_all(&hide_err.push(&b[..n])).and_then(|()| err.flush()).is_err() {
+            }
+            n = some(&mut stderr, &mut b) => {
+                if let Some(n) = n && err.write_all(&hide_err.push(&b[..n])).and_then(|()| err.flush()).is_err() {
                     stderr = None;
                 }
-            },
+            }
             status = child.wait(), if ended.is_none() => {
                 let status = status.map_err(|e| format!("waiting for {program}: {e}"))?;
                 ended = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
