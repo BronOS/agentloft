@@ -26,6 +26,7 @@ export function rig({ kept = null, marks = new Map(), clientId = ID, secret = SE
     /** What was kept and forgotten, in order. */
     did: [],
     waited: [],
+    owners: 0,
     said: [],
     /** What a renewal and a call to Gmail answer. */
     refresh: async () => r.token('AT-2'),
@@ -74,9 +75,10 @@ export function rig({ kept = null, marks = new Map(), clientId = ID, secret = SE
       refresh: (grant, { signal }) => ((r.refreshSignal = signal), r.refreshed.push(grant), r.refresh(grant)),
       forget: (grant) => (r.toForget.push(grant), store(() => (r.did.push(`forget ${grant}`), void r.forgotten.push(grant)))()),
     },
-    changed: () => r.said.push(r.account.status()),
-    call: (name, args, o) => (r.called.push({ name, args, token: o.token }), r.gmail(o.token, name, o.signal)),
+    changed: () => (r.said.push(r.account.status()), r.changed?.()),
+    call: (name, args, o) => (r.called.push({ name, args, token: o.token }), r.gmail(o.token, name, o.signal, args, o)),
     now: () => r.now,
+    mark: () => `O-${++r.owners}`,
     wait: async (ms) => void r.waited.push(ms),
   })
   r.status = () => r.account.status()

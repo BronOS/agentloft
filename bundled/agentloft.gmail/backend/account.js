@@ -69,7 +69,10 @@ const emailOf = (profile) => {
 const accessOf = (token) => ({ token: token.accessToken, until: Date.parse(token.expiresAt) })
 
 export class Account {
-  /** { clientId, grant?, email?, ended? }: as kept in the secret store. */
+  /**
+   * { clientId, grant?, email?, owner?, ended? }: as kept in the secret store. `owner` is a mark of its own for whose list of
+   * mail is kept (keep.js): the same one for as long as the person signs in to one address, and without a meaning elsewhere.
+   */
   #record = null
   /** Aborted when `#record` is no longer the account. */
   #over = new AbortController()
@@ -94,10 +97,23 @@ export class Account {
 
   /**
    * @param {{ oauth: object, secrets: object, storage: object, settings: object, changed: () => void, call?: typeof call,
-   *   now?: () => number, wait?: (ms: number) => Promise<void> }} o
+   *   now?: () => number, wait?: (ms: number) => Promise<void>, mark?: () => string }} o
    */
   constructor(o) {
-    this.#o = { call, now: Date.now, wait: (ms) => new Promise((go) => setTimeout(go, ms)), ...o }
+    this.#o = { call, now: Date.now, mark: () => crypto.randomUUID(), wait: (ms) => new Promise((go) => setTimeout(go, ms)), ...o }
+  }
+
+  /** Whether there is a sign-in to call Gmail with, also while the person makes another. */
+  get signedIn() {
+    return Boolean(this.#record?.grant)
+  }
+
+  /**
+   * Whose list of mail may be shown: a mark, which stays when Google ends the sign-in; `null` after Sign out; `undefined` when
+   * nobody knows yet, for the store was never read.
+   */
+  get owner() {
+    return this.#unread && !this.#leaving ? undefined : (this.#record?.owner ?? null)
   }
 
   /** What the settings page and Inbox show. */
@@ -128,7 +144,14 @@ export class Account {
       try {
         if (this.#unread) this.#leaving ||= Boolean(await storage.get(LEFT))
         if (this.#leaving) await this.#leave()
-        else if (this.#unread) this.#become(recordOf(await secrets.get(RECORD)))
+        else if (this.#unread) {
+          const record = recordOf(await secrets.get(RECORD))
+          if (record?.grant && !record.owner) {
+            record.owner = this.#o.mark()
+            await secrets.set(RECORD, JSON.stringify(record))
+          }
+          this.#become(record)
+        }
         else if (this.#unsaved && !(await this.#write())) throw new Error('not written')
         this.#unread = false
         if (this.#problem === 'locked' || this.#problem === 'leaving') this.#problem = null
@@ -190,7 +213,8 @@ export class Account {
     this.#tried = null
     if (this.#problem === 'badId' || this.#problem === 'wrongClient') this.#problem = null
     if (ended) {
-      this.#become(null)
+      const { ended: _, ...rest } = this.#record
+      this.#become(rest)
       void this.#inLine(() => this.#write())
     }
   }
@@ -280,6 +304,7 @@ export class Account {
     const kept = await this.#inLine(async () => {
       if (turn !== this.#turn) return false
       earlier = this.#record
+      record.owner = earlier?.owner && record.email && earlier.email === record.email ? earlier.owner : this.#o.mark()
       try {
         await secrets.set(RECORD, JSON.stringify(record))
       } catch {
@@ -324,6 +349,8 @@ export class Account {
     this.#problem = null
     this.#leaving = true
     this.#become(null)
+    // Before the store is done with it: nothing of the account shows from here on.
+    this.#o.changed()
     await this.#open()
     this.#o.changed()
   }
@@ -363,9 +390,10 @@ export class Account {
   /**
    * Calls Gmail (http.js) with a live token, once more with a new one when Gmail does not take it. A failure the person
    * should know of becomes the account's problem, and is thrown all the same; an answer ends the problem. When the account
-   * changes meanwhile it fails as `cancelled`: nothing is sent with the new one's token.
+   * changes meanwhile it fails as `cancelled`: nothing is sent with the new one's token. `alone` is for a call about one mail:
+   * an answer nobody can use is then that mail's problem.
    */
-  async call(name, args, options = {}) {
+  async call(name, args, { alone = false, ...options } = {}) {
     const account = { record: this.#record, signal: this.#over.signal }
     try {
       const answer = await this.#ask(account, name, args, options)
@@ -377,7 +405,7 @@ export class Account {
       return answer
     } catch (e) {
       stillThere(account.signal)
-      const why = e instanceof AccountError ? e.why : AT_GMAIL[e?.kind]
+      const why = e instanceof AccountError ? e.why : alone && e?.kind === 'bad' ? null : AT_GMAIL[e?.kind]
       if (why && account.record?.grant) {
         if (ENDS.has(why)) await this.#end(why)
         else this.#fail(why)
@@ -427,8 +455,8 @@ export class Account {
 
   /** Google, or the store, no longer has the sign-in: only why is kept, for after a restart too. */
   async #end(why) {
-    const { grant, clientId } = this.#record
-    this.#become({ clientId, ended: why })
+    const { grant, ended: _, ...rest } = this.#record
+    this.#become({ ...rest, ended: why })
     this.#problem = null
     this.#o.changed()
     await Promise.all([this.#forget(grant), this.#inLine(() => this.#write())])

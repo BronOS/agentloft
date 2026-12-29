@@ -25,7 +25,7 @@ test('a sign-in: what Google is asked for, who it is, and what is kept', limit, 
   await settle()
   assert.deepEqual(r.status(), { state: 'signedIn', email: 'sam@harbor.example', hasClient: true, problem: null })
   assert.deepEqual(r.called, [{ name: 'profile', args: {}, token: 'AT-1' }])
-  assert.deepEqual(JSON.parse(r.kept), { clientId: ID, grant: 'G-1', email: 'sam@harbor.example' })
+  assert.deepEqual(JSON.parse(r.kept), { clientId: ID, grant: 'G-1', email: 'sam@harbor.example', owner: 'O-1' })
   assert.doesNotMatch(JSON.stringify([r.kept, r.said]), /AT-|SECRET/)
 })
 
@@ -104,7 +104,7 @@ test('a sign-in that ran out is forgotten, and why is kept over a restart', limi
     }
     await r.begin()
     assert.deepEqual([r.status().state, r.status().email, why(r), r.forgotten], ['signedOut', null, want, ['G-1']])
-    assert.deepEqual(JSON.parse(r.kept), { clientId: ID, ended: want })
+    assert.deepEqual(JSON.parse(r.kept), { clientId: ID, email: 'sam@harbor.example', owner: 'O-1', ended: want })
     const later = rig({ kept: JSON.parse(r.kept) })
     await later.begin()
     assert.deepEqual([why(later), later.refreshed], [want, []])
@@ -457,7 +457,7 @@ test('a client Google did not take is told of until the person changes its ID or
   await same.account.look()
   assert.equal(why(same), 'wrongClient')
   await change(same, ID, 'GOCSPX-NEW')
-  assert.deepEqual([why(same), same.kept], [null, null])
+  assert.deepEqual([why(same), JSON.parse(same.kept)], [null, { clientId: ID, owner: 'O-1' }])
 
   const other = await refused()
   await change(other, `9${ID}`, SECRET)
@@ -489,4 +489,59 @@ test('every problem has words that say what to do, and leads only to Google’s 
   for (const p of Object.values(PAGES)) assert.equal(new URL(p.url).origin, 'https://console.cloud.google.com')
   assert.equal(say(null), null)
   assert.equal(say('never heard of').title, say('failed').title)
+})
+
+test('whose list of mail it is: one mark for an address, over what Google ends; none after Sign out', limit, async () => {
+  const r = rig()
+  assert.equal(r.account.owner, undefined, 'nobody knows yet')
+  await r.begin()
+  assert.equal(r.account.owner, null)
+  await r.signIn()
+  assert.deepEqual([r.account.owner, r.account.signedIn], ['O-1', true])
+  r.refresh = async () => {
+    throw refusal('invalidGrant')
+  }
+  r.now += 3_600_000
+  await r.account.check()
+  assert.deepEqual([r.account.owner, r.account.signedIn, why(r)], ['O-1', false, 'ended'])
+  const later = r.again()
+  await later.begin()
+  assert.equal(later.account.owner, 'O-1')
+  await later.signIn({ grant: 'G-2' })
+  assert.equal(later.account.owner, 'O-1', 'the same address')
+
+  later.gmail = async () => ({ emailAddress: 'mira@harbor.example' })
+  later.owners = 1
+  await later.signIn({ grant: 'G-3' })
+  assert.equal(later.account.owner, 'O-2', 'another one')
+  // Gone at the press, not only once the store has let go of it.
+  later.changed = () => (later.seen ??= later.account.owner)
+  await later.account.signOut()
+  assert.deepEqual([later.seen, later.account.owner], [null, null])
+
+  const shut = rig({ kept: { clientId: ID, grant: 'G-1' } })
+  shut.locked = true
+  await shut.begin()
+  assert.equal(shut.account.owner, undefined)
+
+  // An address nobody could ask for is not the same one.
+  const unknown = rig({ kept: { clientId: ID, grant: 'G-0', email: 'sam@harbor.example', owner: 'O-9' } })
+  await unknown.begin()
+  unknown.gmail = async () => {
+    throw new GmailError('network', 'no')
+  }
+  await unknown.signIn()
+  assert.equal(unknown.account.owner, 'O-1')
+})
+
+test('an answer nobody can use about one mail is no problem of the account', limit, async () => {
+  const r = rig({ kept: { clientId: ID, grant: 'G-1' } })
+  await r.begin()
+  r.gmail = async () => {
+    throw new GmailError('bad', 'no')
+  }
+  await assert.rejects(r.account.call('thread', { thread: 'a' }, { alone: true }), { kind: 'bad' })
+  assert.equal(why(r), null)
+  await assert.rejects(r.account.call('threads', {}), { kind: 'bad' })
+  assert.equal(why(r), 'odd')
 })
