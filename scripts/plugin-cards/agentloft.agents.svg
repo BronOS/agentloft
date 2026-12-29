@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" width="1280" height="800">
+  <title>One terminal that starts two others.</title>
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#2e8a9e"/>
+      <stop offset="1" stop-color="#1c5f70"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="100" fill="url(#ground)"/>
+  <path d="M68 50h14M94 30H88a6 6 0 0 0-6 6v28a6 6 0 0 0 6 6h6" fill="none" stroke="#fff" stroke-width="2.6" opacity=".6"/>
+  <rect x="20" y="31" width="48" height="38" rx="5" fill="#fff"/>
+  <path d="M30 43l8 7-8 7" fill="none" stroke="#1c5f70" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M44 57h12" fill="none" stroke="#1c5f70" stroke-width="4" stroke-linecap="round"/>
+  <rect x="94" y="16" width="46" height="28" rx="5" fill="#fff" opacity="0.28"/>
+  <path d="M103 25l6 5-6 5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="116" y="32" width="14" height="4" rx="2" fill="#fff" opacity="0.8"/>
+  <rect x="94" y="56" width="46" height="28" rx="5" fill="#fff" opacity="0.28"/>
+  <path d="M103 65l6 5-6 5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="116" y="72" width="14" height="4" rx="2" fill="#fff" opacity="0.8"/>
+</svg>

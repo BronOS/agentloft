@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" width="1280" height="800">
+  <title>A terminal with a prompt.</title>
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#4a525e"/>
+      <stop offset="1" stop-color="#262b33"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="100" fill="url(#ground)"/>
+  <rect x="28" y="20" width="104" height="60" rx="6" fill="#fff" opacity="0.14"/>
+  <path d="M40 34l12 9-12 9" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="60" y="49" width="26" height="5" rx="2" fill="#fff"/>
+  <rect x="40" y="64" width="70" height="5" rx="2" fill="#fff" opacity="0.5"/>
+</svg>
