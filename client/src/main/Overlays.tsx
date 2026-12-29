@@ -25,7 +25,9 @@ import {
 import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
 import { closesSent, refusalWords } from './actions.ts'
+import { uncovered } from './covered.ts'
 import { FrameButtons } from './Frame.tsx'
+import type { PanelStore } from './panelStore.ts'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
@@ -60,8 +62,9 @@ const state = {
    * the end and the tab's removal at once, so the tabs it had before may never show the end. */
   exits: new Map<number, boolean>(),
   call: null as Call | null,
-  /** The tab on show behind the stack: it gets the keys back when the stack hides. */
+  /** The tab on show behind the stack: it gets the keys back when the stack hides, unless a panel covers it. */
   shown: null as number | null,
+  panels: null as PanelStore | null,
   connection: () => -1,
   /** The model as the last change left it: a docked entry is shown once it reads as placed. */
   model: () => null as Pick<Model, 'layouts'> | null,
@@ -93,10 +96,15 @@ function hideKey(): string | null {
   return keyOf('overlays', where())
 }
 
-/** Hides every overlay (they keep running); the keys go back to the tab on show, as a person's act. */
+/** The terminal in sight behind the stack. */
+const behind = (): number | null => uncovered(state.panels, state.shown)
+
+/** Hides every overlay (they keep running); the keys go back to what is on show, as a person's act. */
 function hideStack(shown: number | null): void {
   set(hide(state.stack))
-  if (shown !== null) focusTerminal(shown)
+  const to = uncovered(state.panels, shown)
+  if (to !== null) focusTerminal(to)
+  else focus.off()
 }
 
 /** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
@@ -395,6 +403,7 @@ export function Overlays(): ReactNode {
     // With no terminal in the tab row the address falls back to any of the project's, which may be an overlay's own.
     const over = layout.overlays.some((o) => 'terminal' in o && o.terminal === shownTab?.terminal)
     state.shown = over ? null : (shownTab?.terminal ?? null)
+    state.panels = w.panelStore
   })
 
   // Another project: its own stack, hidden until a person shows it (its overlays are in the mark).
@@ -427,9 +436,10 @@ export function Overlays(): ReactNode {
       if (next.keys) giveKeys(next.top)
       else if (next.top !== s.top || !s.shown) focus.off()
     } else if (s.shown && s.top !== null && next.top === null) {
-      // The last one closed: the tab on show gets the keys back if this window held them and its person or the
+      // The last one closed: what is on show gets the keys back if this window held them and its person or the
       // program ended it; otherwise they stay off until a click.
-      if (s.keys && (ended === 'here' || ended === 'itself') && shownTab) focus.take(shownTab.terminal)
+      const to = uncovered(state.panels, shownTab?.terminal ?? null)
+      if (s.keys && (ended === 'here' || ended === 'itself') && to !== null) focus.take(to)
       else focus.off()
     }
   }, [id, layout.overlays, tabs, shownTab])
@@ -444,7 +454,7 @@ export function Overlays(): ReactNode {
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
-        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === state.shown) focus.take(s.top)
+        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === behind()) focus.take(s.top)
         else if (s.shown && s.keys && focus.terminal !== s.top) set({ ...s, keys: false })
       }),
     [],

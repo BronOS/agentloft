@@ -2,7 +2,8 @@
 // what they type must never go to a terminal there (ADR 0066). A tab that comes in front by itself leaves the panel.
 
 import { focus } from '../terminal/focus.ts'
-import { coversAll, type PanelStore } from './panelStore.ts'
+import { coversAll, overCentre, type PanelStore } from './panelStore.ts'
+import { leafOfKey } from './shown.ts'
 
 type Store = PanelStore | null | undefined
 
@@ -24,4 +25,12 @@ export function uncover(store: Store): boolean {
 export function giveBack(store: Store, terminal: number | null): void {
   const to = store && coversAll(store.state) ? focus.terminal : terminal
   if (to !== null) focus.take(to)
+}
+
+/** The terminal in sight once the overlays are out of it, which gets the keys then: the one of the tab on show, or, while a
+ * panel covers that, the one the panel shows. Null: what is in sight is no terminal, so nobody has them. */
+export function uncovered(store: Store, terminal: number | null): number | null {
+  if (!store || !coversAll(store.state)) return terminal
+  const [leaf] = overCentre(store.state).map(leafOfKey)
+  return typeof leaf === 'number' ? leaf : null
 }

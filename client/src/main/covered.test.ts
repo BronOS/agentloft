@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { focus } from '../terminal/focus.ts'
-import { giveBack, uncover } from './covered.ts'
+import { giveBack, uncover, uncovered } from './covered.ts'
 import { createPanelStore } from './panelStore.ts'
 
 const least = { on: true, width: 720, height: 300 }
@@ -38,5 +38,16 @@ describe('a tab of the row, with a panel over the centre', () => {
     focus.take(7)
     giveBack(window(900), 1)
     expect(focus.terminal).toBe(1)
+  })
+
+  it('once the overlays are out of sight, the terminal in sight is the panel’s on a phone, and none if it shows no terminal', () => {
+    const phone = window(390)
+    expect(uncovered(phone, 1)).toBe(7)
+    phone.settle({ left: [], bottom: [], right: ['t7', 'w3'] }, 2)
+    phone.show('w3')
+    expect(uncovered(phone, 1)).toBeNull()
+    phone.putAway()
+    expect([uncovered(phone, 1), uncovered(phone, null)]).toEqual([1, null])
+    expect([uncovered(window(900), 1), uncovered(null, 1)], 'in a wide window the tab is in sight').toEqual([1, 1])
   })
 })

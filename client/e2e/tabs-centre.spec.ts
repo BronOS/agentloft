@@ -296,6 +296,42 @@ test.describe('on a phone, with a panel over all of the centre', () => {
     await types(page, page.locator(`.cpane[data-terminal="${two}"]`), 'two', 'x')
   })
 
+  test('an overlay that goes out of sight, or ends, gives the keys to what is on show: the panel’s terminal, never the one under it', async ({ page }) => {
+    const stack = page.locator('dialog.ovl[open]')
+    await owner.call('overlay.open', { project, launch: catTo(typed('top')), title: 'top', cols: 80, rows: 24 })
+    await open(page, PHONE, `t/${one}`)
+    const raise = async () => {
+      await page.getByRole('button', { name: /overlays? running out of sight/ }).click()
+      await expect(input(stack)).toBeFocused()
+    }
+    await cover(page)
+    // By its key, and by a press on the dim around it.
+    for (const hide of [() => page.keyboard.press('Control+Backquote'), () => page.mouse.click(3, 400)]) {
+      await raise()
+      await hide()
+      await expect(stack).toHaveCount(0)
+      await expect(over(page)).toBeVisible()
+      await types(page, over(page), 'side', 'a')
+    }
+    // A page has no terminal's keys: nobody has them.
+    await inStrip(page, 'right', 'beside.html').click()
+    await expect(over(page)).toBeFocused()
+    await raise()
+    await page.keyboard.press('Control+Backquote')
+    await expect(stack).toHaveCount(0)
+    await page.keyboard.type('b')
+    // It ends: the same.
+    await cover(page)
+    await raise()
+    await stack.getByRole('button', { name: /^Close top/ }).click()
+    await page.getByRole('dialog', { name: /^Close top/ }).getByRole('button', { name: 'Close tab' }).click()
+    await expect(stack).toHaveCount(0)
+    await expect(over(page)).toBeVisible()
+    await types(page, over(page), 'side', 'c')
+    expect(written('side')).toBe('aac')
+    expect(written('one') + written('two')).toBe('')
+  })
+
   test('a tab that comes in front by itself leaves the panel, with the keys', async ({ page }) => {
     const ends = await program('ends')
     await open(page, PHONE, `t/${ends}`)
