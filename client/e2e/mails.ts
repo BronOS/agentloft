@@ -116,6 +116,15 @@ export const WIDE = thread('19f0', {
   html: `<p>All weeks of the quarter, the last column is the one that matters.</p><table border="1" cellpadding="6" style="border-collapse:collapse"><tr><th>Item</th>${Array.from({ length: 18 }, (_, n) => `<th style="white-space:nowrap">Week ${n + 35}</th>`).join('')}<th>Decision</th></tr>${['Blanket', 'Lamp', 'Kettle'].map((item, i) => `<tr><td>${item}</td>${Array.from({ length: 18 }, (_, n) => `<td>${300 - 11 * n - 7 * i}</td>`).join('')}<td style="white-space:nowrap">${['Order 200', 'Wait', 'Stop'][i]}</td></tr>`).join('')}</table>`,
 })
 
+/** Pictures that fill more than a window before the next words. */
+export const TALL = thread('19f1', {
+  id: '19f1',
+  from: 'Lumen <news@lumen.example>',
+  subject: 'Autumn lamps are here',
+  ago: 25,
+  html: `<body style="background:#f3f3f7"><table role="presentation" width="600" align="center" bgcolor="#ffffff"><tr><td style="padding:24px 32px"><h1>Autumn lamps</h1><p>Five new ones, made in Porto.</p></td></tr>${[900, 1100].map((h) => `<tr><td><img src="${WEB}/lamp-600x${h}.png" width="600" height="${h}" alt=""></td></tr>`).join('')}<tr><td style="padding:24px 32px"><ol><li>Free delivery until Friday</li><li>Thirty days to return</li></ol></td></tr></table></body>`,
+})
+
 /** What a stranger may try. `inside`: an address on the person's own network. */
 export const hostile = (inside: string) =>
   thread('19d0', {

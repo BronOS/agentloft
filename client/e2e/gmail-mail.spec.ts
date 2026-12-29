@@ -14,7 +14,7 @@ import { said } from './goals/files-helpers.ts'
 import { expect, test } from './goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject, topTab } from './goals/layout-helpers.ts'
 import { linkAndApprove, probe, ROOT, signInTrusted, untilHosts } from './goals/plugin-helpers.ts'
-import { ATTACHMENTS, FORWARDED, hostile, NEWSLETTER, PLAIN, SEVERAL, thread, WIDE } from './mails.ts'
+import { ATTACHMENTS, FORWARDED, hostile, NEWSLETTER, PLAIN, SEVERAL, TALL, thread, WIDE } from './mails.ts'
 
 // No pictures in a trace on a Mac, as in playwright.config.ts, which this replaces.
 test.use({ trace: { mode: 'retain-on-failure', snapshots: false, screenshots: process.platform !== 'darwin' } })
@@ -23,7 +23,7 @@ test.describe.configure({ timeout: 120_000 })
 const INBOX = 'test.inbox' as PluginId
 let g: GoogleDaemon
 let client: Client
-const mails = () => ({ threads: [PLAIN, NEWSLETTER, SEVERAL, FORWARDED, WIDE, hostile(g.pictures.inside)], attachments: ATTACHMENTS })
+const mails = () => ({ threads: [PLAIN, NEWSLETTER, SEVERAL, FORWARDED, WIDE, TALL, hostile(g.pictures.inside)], attachments: ATTACHMENTS })
 /** The newest message's, as in the list. */
 const SPRING = 'Re: Prices for the spring list'
 let signedInYet = false
@@ -343,6 +343,10 @@ test('a link’s address is copied by its menu and by the keys', async ({ contex
   await link.hover()
   await page.keyboard.press('ControlOrMeta+c')
   if (browserName === 'chromium') await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('the repair of the pier lamp')
+  // The menu is the link's, whatever else is selected. Safari lets go of that when the menu gets the keys.
+  await link.dispatchEvent('contextmenu', { button: 2 })
+  await expect(menu).toBeVisible()
+  if (browserName === 'chromium') expect(await f.evaluate(() => document.getSelection()!.toString())).toBe('the repair of the pier lamp')
 })
 
 test('a mail wider than its page says so, and scrolls in its own frame', async ({ context, page }) => {
@@ -362,6 +366,24 @@ test('a mail wider than its page says so, and scrolls in its own frame', async (
   await over(page).getByRole('button', { name: /^Close / }).click()
   await open(page, 'The deploy is off until Monday')
   await expect(wide).toHaveCount(0)
+})
+
+test('where pictures fill the window before the next words, the page says that the mail goes on', async ({ context, page }) => {
+  await signedIn(context, page)
+  // A tab: with one more overlay these tests would be over what a plugin may open in a minute.
+  await open(page, 'Autumn lamps are here', 'tab')
+  // Before the pictures are asked for they take little room.
+  const on = mail(page).getByRole('button', { name: 'The mail goes on below' })
+  await expect(on).toHaveCount(0)
+  await mail(page).getByRole('button', { name: 'Show pictures' }).click()
+  await expect(on).toHaveCount(2)
+  await on.first().scrollIntoViewIfNeeded()
+  await shots(page, '12-goes-on')
+  const { violations } = await new AxeBuilder({ page }).include('.pane.view').analyze()
+  expect(violations).toEqual([])
+  await on.first().click()
+  await expect(mail(page).getByText('Free delivery until Friday')).toBeInViewport()
+  await expect(mail(page).locator('li').first()).toHaveAttribute('data-sign', '1.')
 })
 
 test('a hostile mail does nothing: no program, no address, nothing over the page, and nobody is led inside', async ({ context, page }) => {

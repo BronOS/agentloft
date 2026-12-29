@@ -237,6 +237,9 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
       link's address can be copied; pictures on the web come only for the person's press, also when the first ones are too old
 - [x] ➕ the daemon deletes blobs past their hour by a timer, and all of them at a stop. A plugin cannot delete one itself:
       `docs/backlog/blobs-a-plugin-can-delete.md`
+- [x] ➕ after its second review: a list's numbers and dots are made by us, the same for the page and an agent; only what surely draws
+      something ends the count of nothing, a picture never; the page itself looks for cells that do not hold their words and sets
+      them one below the other, and says where a mail goes on below pictures (`views/mail/fit.js`)
 - [x] suites green
 
 ### Task 8: Inbox: its backend [model: opus]
