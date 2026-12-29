@@ -121,6 +121,22 @@ pub enum CallPayload {
     /// An adapter with `replies`: a session's latest reply. Answered with `LatestReply` or `null` (5 s).
     #[serde(rename = "agent.reply")]
     AgentReply(ReplyInput),
+    /// What a file is that the plugin itself keeps. Answered with `OwnFile` (10 s); refused with `notFound` when it is gone.
+    #[serde(rename = "ownFile.stat")]
+    OwnFileStat { key: String },
+    /// A part of it: `length` bytes from `at`. Answered with `OwnFilePart` (10 s); refused with `stale` when it is not
+    /// `revision` any more.
+    #[serde(rename = "ownFile.read")]
+    OwnFileRead { key: String, revision: String, at: u32, length: u32 },
+    /// The person changed it: the whole new content, over `revision` and no other (else `stale`). Answered with `OwnFile`
+    /// (10 s), once it is kept.
+    #[serde(rename = "ownFile.write")]
+    OwnFileWrite {
+        key: String,
+        revision: String,
+        /// Base64.
+        bytes: String,
+    },
     /// The backend is being stopped. Answered (5 s), then its group is ended.
     #[serde(rename = "stop")]
     Stop { reason: StopReason },
@@ -130,6 +146,32 @@ pub enum CallPayload {
     /// A watch's change, or a handle's outcome. Unanswered.
     #[serde(rename = "signal")]
     Signal { sub: SubId, data: serde_json::Value },
+}
+
+/// The most bytes of one [`CallPayload::OwnFileRead`], and of a file that is changed.
+pub const OWN_FILE_PART: u32 = 512 * 1024;
+
+/// A file a plugin keeps itself, as its backend says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OwnFile {
+    /// Its name with its ending, which the person's rules go by.
+    pub name: String,
+    /// Where it is, in the plugin's own words, for the person: the record it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub within: Option<String>,
+    /// In bytes, 16 MiB at most.
+    pub size: u32,
+    /// Any change to the content changes it.
+    pub revision: String,
+    /// The person may change it.
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OwnFilePart {
+    /// Base64.
+    pub bytes: String,
 }
 
 impl CallPayload {

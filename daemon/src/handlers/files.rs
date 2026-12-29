@@ -13,6 +13,7 @@ use crate::access::Identity;
 use crate::domain::files::MAX_FILES;
 use crate::files::allowed::{self, Found, Lost, Rule, Spot};
 use crate::files::openers::Offer;
+use crate::files::own::{self, Own};
 use crate::files::rules::{By, May, With};
 use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
 use crate::plugins::fence::Refusal;
@@ -22,6 +23,7 @@ use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectReco
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::{Open, State};
 use crate::transfers::download;
+use crate::transfers::own::{Kept, OwnWriting};
 use crate::transfers::read::Reading;
 use crate::transfers::write::Writing;
 
@@ -99,8 +101,12 @@ async fn find(s: &Arc<State>, project: &ProjectRecord, typed: String, outside: O
     .await
 }
 
-/// Where the pane's file is; refused while the person has not allowed its folder.
+/// Where the pane's file is; refused while the person has not allowed its folder, and for one that a plugin keeps itself:
+/// it is nowhere on the disk, whatever has its name there.
 fn spot(s: &State, file: &FileInfo) -> Result<Spot, HandlerError> {
+    if Own::of(&file.path).is_some() {
+        return Err(refused(Refusal::NotFound).into());
+    }
     let folder = project(s, &file.project)?.folder;
     let spot = allowed::spot(&folder, &s.folders.folders_of(&file.project), &file.path);
     Ok(spot.filter(|_| file.asks.is_none()).ok_or_else(allowed::not_allowed)?)
@@ -115,6 +121,9 @@ async fn found(s: &State, file: &FileInfo, spot: Spot) -> Result<Found, HandlerE
 /// The folder an open file is in was allowed or taken back: its pane asks, or shows the file with what opens such files.
 /// A pane that moved on meanwhile is left alone.
 pub(super) async fn repick(s: &Arc<State>, file: FileInfo) {
+    if Own::of(&file.path).is_some() {
+        return;
+    }
     let allowed = s.folders.folders_of(&file.project);
     let asks = allowed::asks(&allowed, &file.path);
     let opener = match (&asks, &file.asks) {
@@ -137,6 +146,11 @@ pub(super) async fn repick(s: &Arc<State>, file: FileInfo) {
 /// the system's app only in a window of the desktop app here, which signs in by a ticket.
 fn may<'a>(call: &Call, offers: &'a [Offer]) -> May<'a> {
     May { offers, command: true, system: call.is_by_ticket() }
+}
+
+/// [`may`], for this file: one that a plugin keeps itself opens in views alone.
+fn may_for<'a>(call: &Call, offers: &'a [Offer], file: &Found) -> May<'a> {
+    if Own::of(&file.path).is_some() { May::plugins(offers) } else { may(call, offers) }
 }
 
 /// What a click in a plugin's page may do with a file, so that the plugin gains nothing by it (design 020, section 4).
@@ -281,6 +295,9 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     if agent.is_some() && (p.place.is_some() || p.keep || p.pane || p.by.is_some()) {
         return Err(HandlerError::bad_params("an agent names a path and a line; where it opens is the person's"));
     }
+    if let Some(own) = Own::of(&p.path) {
+        return open_own(&s, &call, own, p).await;
+    }
     let by = p.by.as_ref().map(|plugin| Ok::<_, HandlerError>((plugin, ByPlugin::of(&s, &p.project, plugin)?)));
     let by = by.transpose()?;
     let starts = by.as_ref().is_none_or(|(_, by)| by.starts);
@@ -339,11 +356,86 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     Ok(FilesOpened::File { file })
 }
 
+/// A file a plugin keeps itself is for a window of the person's alone, signed in as one. Not the local shell: a program an
+/// agent started outside its terminal is one, and it must never read what the plugin would not give it.
+fn windows_only(call: &Call) -> Result<(), WireError> {
+    match call.identity {
+        Identity::Owner { .. } => Ok(()),
+        _ => Err(WireError::new(ErrorCode::Refused, "what a plugin keeps itself opens only in a window of agentloft")),
+    }
+}
+
+/// `files.open` of a file a plugin keeps itself (ADR 0070): always in a pane, for a program would need it on the disk. Only
+/// after a click in that plugin, or for the person's own window.
+async fn open_own(s: &Arc<State>, call: &Call, own: Own, p: FilesOpenParams) -> Result<FilesOpened, HandlerError> {
+    windows_only(call)?;
+    if p.by.as_ref().is_some_and(|by| *by != own.plugin) {
+        return Err(HandlerError(WireError::new(ErrorCode::Refused, "that file is another plugin's own")));
+    }
+    let is = own::stat(s, &p.project, &own).await?;
+    let text = own::is_text(s, &p.project, &own, &is).await;
+    // Its name may have changed since it was opened: it is the same file by its key.
+    let open = s.file_panes.files_of(&p.project).into_iter().find(|f| Own::of(&f.path).as_ref() == Some(&own));
+    let path = open.map_or_else(|| own.path(&is), |f| f.path);
+    let offers = openers::offers(&s.plugins, &p.project);
+    let (with, place) = rules::pick(&s.file_panes.rules()?, May::plugins(&offers), &path, text);
+    let new = NewFile {
+        project: p.project,
+        path,
+        opener: with,
+        line: p.line,
+        place: p.place.unwrap_or(place),
+        preview: !p.keep,
+        opened_by: None,
+        typed: false,
+        by: opener(&call.identity, call.connection),
+        asks: None,
+    };
+    let file = s.file_panes.open_file(new).map_err(layout_refused)?;
+    panes_changed(s);
+    Ok(FilesOpened::File { file })
+}
+
+/// `files.read` of one.
+async fn read_own(
+    s: &State,
+    call: &Call,
+    file: FileInfo,
+    own: &Own,
+    form: Option<FileForm>,
+) -> Result<FilesReadResult, HandlerError> {
+    windows_only(call)?;
+    let got = own::read(s, &file.project, own).await?;
+    if form == Some(FileForm::Text) && got.text.is_none() {
+        return Err(WireError::new(ErrorCode::Failed, "that file is not text").because("notText").into());
+    }
+    let (read_only, length) = (got.read_only(), got.is.size);
+    let bytes = form.map(|_| {
+        let token = s.transfers.offer_own(call.connection, &call.outbox, &file, Kept(got.bytes.into()))?;
+        Ok::<_, WireError>(FileBytes { token, length, cut: false })
+    });
+    Ok(FilesReadResult {
+        size: length.into(),
+        revision: got.is.revision,
+        text: got.text,
+        read_only,
+        show_only: None,
+        bytes: bytes.transpose()?,
+    })
+}
+
 /// The file "Open with..." is about, and its pane if it has one.
 async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
     match at {
         FileAt::Pane { file, generation } => {
             let file = pane(s, file, generation)?;
+            if let Some(own) = Own::of(&file.path) {
+                let is = own::stat(s, &file.project, &own).await?;
+                let text = own::is_text(s, &file.project, &own, &is).await;
+                // No program gets it: it is not on the disk.
+                let found = Found { path: file.path.clone(), whole: None, text, asks: None };
+                return Ok((file.project.clone(), found, Some(file)));
+            }
             let spot = spot(s, &file)?;
             // One that is gone, or a link out of its folder by now, can still be shown by another opener, which says so.
             // No program gets it.
@@ -362,7 +454,7 @@ async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<F
 async fn offered(s: Arc<State>, call: Call, p: FilesOpenersParams) -> Result<FilesOpenersResult, HandlerError> {
     let (project, file, _) = asked(&s, p.at).await?;
     let (list, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &project));
-    let may = may(&call, &offers);
+    let may = may_for(&call, &offers, &file);
     let name = |plugin: &PluginId| s.plugins.registry.record(plugin).map(|r| r.manifest.name.clone());
     let kind = |with: With<'_>| rules::choice_kind(&list, may, with, &file.path, file.text);
     let of_plugins = rules::candidates(&offers, &file.path, file.text).into_iter().map(With::Offer);
@@ -389,7 +481,7 @@ async fn offered(s: Arc<State>, call: Call, p: FilesOpenersParams) -> Result<Fil
 async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FilesOpened, HandlerError> {
     let (project, file, pane) = asked(&s, p.at).await?;
     let offers = openers::offers(&s.plugins, &project);
-    let may = may(&call, &offers);
+    let may = may_for(&call, &offers, &file);
     if let FileOpener::Command { argv } = &p.opener {
         command::check(argv).map_err(HandlerError::bad_params)?;
     }
@@ -489,6 +581,22 @@ async fn locate(s: Arc<State>, call: Call, p: FilesLocateParams) -> Result<Files
 
 /// `files.download`: looks at what is asked for, a folder by all its files, and only then gives a token for it.
 async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<FilesDownloadResult, HandlerError> {
+    if let Some(own) = Own::of(&p.path) {
+        windows_only(&call)?;
+        let got = own::read(&s, &p.project, &own).await?;
+        let name = download::said(got.is.name.as_ref());
+        let wanted = download::Wanted {
+            spot: Spot::inside(&project(&s, &p.project)?.folder, &p.path),
+            project: p.project,
+            path: p.path.clone(),
+            name: name.clone(),
+            folder: false,
+            size: got.bytes.len() as u64,
+            own: Some(Kept(got.bytes.into())),
+        };
+        let (download, token) = s.transfers.downloads.begin(call.connection, &call.outbox, wanted, Instant::now())?;
+        return Ok(FilesDownloadResult { download, token, name, path: p.path });
+    }
     let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
     let allowed = s.folders.folders_of(&p.project);
     let stop = Stop::at(call.deadline.into_std());
@@ -515,7 +623,7 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
         let name = if folder { format!("{leaf}.zip") } else { leaf };
         let kept = if outside { spot.folder.join(&path).display().to_string() } else { path.clone() };
         spot.path = path;
-        Ok(download::Wanted { project: p.project, path: kept, spot, name, folder, size })
+        Ok(download::Wanted { project: p.project, path: kept, spot, name, folder, size, own: None })
     })
     .await?;
     let (project, name, path) = (wanted.project.clone(), wanted.name.clone(), wanted.path.clone());
@@ -601,6 +709,9 @@ fn wanted(look: &Look, form: FileForm) -> Result<u64, WireError> {
 
 async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesReadResult, HandlerError> {
     let file = pane(&s, p.file, p.generation)?;
+    if let Some(own) = Own::of(&file.path) {
+        return read_own(&s, &call, file, &own, p.form).await;
+    }
     let spot = spot(&s, &file)?;
     let (fence, at) = (s.transfers.fence.clone(), spot.clone());
     let foreign = openers::foreign(&file.opener);
@@ -650,14 +761,40 @@ pub(crate) fn panes_changed(s: &State) {
     s.transfers.watching.sweep();
 }
 
+/// `files.save` of a file a plugin keeps itself.
+async fn save_own(
+    s: &Arc<State>,
+    call: &Call,
+    file: FileInfo,
+    own: Own,
+    base: Option<String>,
+) -> Result<FilesSaveResult, HandlerError> {
+    windows_only(call)?;
+    // Told now when it is plain already; the write itself looks again.
+    let is = own::stat(s, &file.project, &own).await?;
+    if base.as_ref() != Some(&is.revision) {
+        return Err(HandlerError(crate::transfers::write::refused(files::save::Refused::Changed)));
+    }
+    let save = s.transfers.next_save();
+    let file = if file.preview { s.file_panes.keep_file(file.id, file.generation)? } else { file };
+    let writing = OwnWriting { file, own, base, save, state: Arc::downgrade(s) };
+    let token = s.transfers.expect_own(call.connection, &call.outbox, writing)?;
+    Ok(FilesSaveResult { token, max: EDIT_MAX as u32, save })
+}
+
 async fn save(s: Arc<State>, call: Call, p: FilesSaveParams) -> Result<FilesSaveResult, HandlerError> {
     let file = pane(&s, p.file, p.generation)?;
-    let spot = spot(&s, &file)?;
+    let own = Own::of(&file.path);
+    let spot = if own.is_some() { None } else { Some(spot(&s, &file)?) };
     // The windows see to it that a page without `write` saves nothing; this is the same rule, whatever they do.
     if !openers::writes(&s.plugins, &file.opener) {
         let e = WireError::new(ErrorCode::Refused, "what opens this file here only shows it").because("viewOnly");
         return Err(e.into());
     }
+    let Some(spot) = spot else {
+        let own = own.expect("one without a spot is a plugin's own");
+        return save_own(&s, &call, file, own, p.revision).await;
+    };
     if spot.show_only().is_some() {
         let e = WireError::new(ErrorCode::Refused, "the person allowed files there to be shown, not changed");
         return Err(e.because("showOnly").into());

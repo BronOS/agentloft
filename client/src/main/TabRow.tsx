@@ -9,6 +9,7 @@ import type { FileInfo, TabInfo, Top } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { useApp, useHere, useWin } from '../context.ts'
+import { whereIs } from '../files/names.ts'
 import { navigate } from '../router.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Icon } from '../ui/kit.tsx'
@@ -241,7 +242,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
                   aria-controls="centre-panel"
                   tabIndex={selected ? 0 : -1}
                   data-terminal={lone?.terminal}
-                  title={tooltip(top, r, lone, guest, views, tabs, file)}
+                  title={tooltip(top, r, lone, guest, views, tabs, file, file && whereIs(file.path, model.plugins).whole)}
                   {...(r.kind === 'split' || r.kind === 'group' ? { 'aria-description': description(top, r) } : file?.preview ? { 'aria-description': PREVIEW } : {})}
                   onClick={(e) => {
                     // Enter on a tab is no drag's release (`detail` 0): not every release makes a click.
@@ -356,14 +357,14 @@ function description(top: Top, r: RowItem): string {
   return `${what} “${r.text}”, ${many}.${needs}`
 }
 
-function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views, tabs: ReadonlyMap<number, TabInfo>, file?: FileInfo): string {
+function tooltip(top: Top, r: RowItem, lone: TabInfo | undefined, guest: boolean, views: Views, tabs: ReadonlyMap<number, TabInfo>, file?: FileInfo, where?: string): string {
   const more = guest ? '' : ' Right-click for more.'
   if (top.kind === 'view') return `${r.text}, a view from ${views.get(top.placement)?.pluginName ?? 'a plugin'}.${more}`
   if (top.kind === 'page') return `${r.text}, a page.${more}`
   if (top.kind === 'room') return `${r.text}, a room.${more}`
   if (top.kind === 'file') {
     const by = file?.openedBy == null ? undefined : tabs.get(file.openedBy)?.title
-    return `${file?.path ?? r.text}, a file.${by ? ` Opened by ${by}.` : ''}${file?.preview ? ` ${PREVIEW}` : ''}${more}`
+    return `${where || r.text}, a file.${by ? ` Opened by ${by}.` : ''}${file?.preview ? ` ${PREVIEW}` : ''}${more}`
   }
   if (top.kind !== 'pane') return `${description(top, r)}${more}`
   // The owner sees a command's whole line; a guest never gets the arguments, only what kind of tab it is.

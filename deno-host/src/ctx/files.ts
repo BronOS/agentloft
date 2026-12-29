@@ -15,6 +15,9 @@ import type {
   FileWritten,
   ListOptions,
   OpenFileOptions,
+  OpenOwnOptions,
+  OwnFile,
+  OwnFiles,
   ReadOptions,
   ReadOutsideOptions,
   SearchOptions,
@@ -22,8 +25,21 @@ import type {
   TrashOptions,
   WriteOptions,
 } from "../../../sdk/src/plugin/ctx.ts";
+import { AgentloftError } from "../../../sdk/src/plugin/errors.ts";
 import type { ProjectId, Revision } from "../../../sdk/src/plugin/from.ts";
-import { bad, bytesOf, type Host, logError, MAX_AUTHORIZE, sendBytes, signal, utf8 } from "./host.ts";
+import {
+  bad,
+  bytesOf,
+  decode,
+  encode,
+  type Host,
+  logError,
+  MAX_AUTHORIZE,
+  type Router,
+  sendBytes,
+  signal,
+  utf8,
+} from "./host.ts";
 
 export const MAX_READ = 64 * 1024 * 1024;
 export const MAX_OUTSIDE = 16 * 1024 * 1024;
@@ -80,7 +96,45 @@ export function shown(host: Host, p: string, options?: ShowFileOptions) {
   return { path: path(p), client: windowOf(host, options), ...(project === undefined ? {} : { project }) };
 }
 
-export function files(host: Host): Files {
+/** What a plugin says of its own file, with nothing else it may have put there. */
+function ownFile(f: OwnFile): OwnFile {
+  if (typeof f?.name !== "string" || typeof f.revision !== "string" || !Number.isSafeInteger(f.size)) {
+    throw bad("a file of your own has a name, a size and a revision");
+  }
+  const { name, within, size, revision, write } = f;
+  return { name, ...(within === undefined ? {} : { within }), size, revision, write: write === true };
+}
+
+function ownKey(key: string): string {
+  if (typeof key !== "string" || !/^[\w.-]{1,100}$/.test(key)) {
+    throw bad("a file's key is 1 to 100 letters, digits, dots, dashes or underscores");
+  }
+  return key;
+}
+
+export function files(host: Host, router: Router): Files {
+  let own: OwnFiles | null = null;
+  const provided = (): OwnFiles => {
+    if (own === null) {
+      throw new AgentloftError("unavailable", "the plugin provides no files of its own", { reason: "noHandler" });
+    }
+    return own;
+  };
+  const stat = async (of: OwnFiles, key: string) => {
+    const is = ownFile(await of.stat(key));
+    return { ...is, write: is.write && of.write !== undefined };
+  };
+  router.all("ownFile.stat", (p) => stat(provided(), String(p["key"])));
+  router.all("ownFile.read", async (p) => {
+    const part = { at: Number(p["at"]), length: Number(p["length"]), revision: String(p["revision"]) };
+    return { bytes: encode(await provided().read(String(p["key"]), part)) };
+  });
+  router.all("ownFile.write", async (p) => {
+    const of = provided();
+    if (of.write === undefined) throw new AgentloftError("refused", "the plugin's own files are read only");
+    return ownFile(await of.write(String(p["key"]), decode(String(p["bytes"])), { revision: String(p["revision"]) }));
+  });
+
   async function listAll(root: WireRoot, at: string): Promise<FileEntry[]> {
     const out: FileEntry[] = [];
     let after: string | undefined;
@@ -259,6 +313,24 @@ export function files(host: Host): Files {
     },
     async showTypes(options?: ClientOptions): Promise<void> {
       await host.call("host.files.showTypes", { client: windowOf(host, options) }, options);
+    },
+    provideOwn(of: OwnFiles): Registration {
+      if (typeof of?.stat !== "function" || typeof of.read !== "function") {
+        throw bad("your own files need stat and read");
+      }
+      if (own !== null) throw bad("your own files are provided already: dispose that first");
+      own = of;
+      return host.register(() => {
+        if (own === of) own = null;
+      });
+    },
+    async openOwn(key: string, options?: OpenOwnOptions): Promise<void> {
+      const { place, keep } = options ?? {};
+      const at = { project: host.project(options?.project), client: windowOf(host, options) };
+      await host.call("host.files.openOwn", { ...at, key: ownKey(key), place, keep }, options);
+    },
+    async ownChanged(key: string): Promise<void> {
+      await host.call("host.files.ownChanged", { key: ownKey(key) });
     },
     async readOutside(p: string, options?: ReadOutsideOptions): Promise<FileRead> {
       const max = cap(options?.maxBytes, MAX_OUTSIDE);

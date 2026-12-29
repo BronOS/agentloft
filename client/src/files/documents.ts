@@ -16,7 +16,7 @@ import type { FileAnswer, PageEdits, PageSide } from '../plugins/pageFile.ts'
 import type { LiveClient, Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileRead } from './bytes.ts'
-import { openDrafts, type Draft, type Drafts } from './drafts.ts'
+import { exceptOwn, openDrafts, type Draft, type Drafts } from './drafts.ts'
 import { notesFollow } from './notes/desk.ts'
 import { held } from './held.ts'
 import { parts } from './names.ts'
@@ -157,7 +157,7 @@ export class Documents {
   constructor(session: Session, d: DocumentsDeps = {}) {
     this.#session = session
     this.#d = d
-    this.#drafts = d.drafts ?? openDrafts()
+    this.#drafts = exceptOwn(d.drafts ?? openDrafts())
     let off = nothing
     const live = (c: LiveClient | null) => {
       off()

@@ -10,12 +10,12 @@ use std::sync::{Arc, LazyLock};
 
 use agentloft_protocol::{
     CallId, Effect, Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult,
-    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
-    HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult, HostFilesRemove, HostFilesRename,
-    HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams, HostFilesSearchResult,
-    HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
-    HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId, RevisionResult, StreamId,
-    SubId, SubResult, TrashAnswer, TrashAskData, WireError,
+    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenOwn, HostFilesOpenWith, HostFilesOwnChanged, HostFilesPathParams,
+    HostFilesRead, HostFilesReadOutside, HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult,
+    HostFilesRemove, HostFilesRename, HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams,
+    HostFilesSearchResult, HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash,
+    HostFilesTrashParams, HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId,
+    RevisionResult, StreamId, SubId, SubResult, TrashAnswer, TrashAskData, WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -23,6 +23,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::links::cause_client;
 use crate::access::Identity;
+use crate::files::own::{self, Own};
 use crate::plugins::click::{Click, Use};
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
@@ -93,6 +94,34 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<HostFilesOpenWith>(|s, caller, p| {
         show(s, caller, p, |project, path| Effect::OpenFileWith { project, path })
+    });
+    r.add::<HostFilesOpenOwn>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        if !own::is_key(&p.key) {
+            return Err(HandlerError::bad_params(
+                "a file's key is 1 to 100 letters, digits, dots, dashes or underscores",
+            ));
+        }
+        let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
+        let project = p.project.or(key.project).ok_or_else(|| {
+            HandlerError(WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject"))
+        })?;
+        let path = Own { plugin: key.plugin.clone(), key: p.key }.address();
+        let act = click_of(s, &caller.identity, caller.cause_call());
+        let effect = Effect::OpenFile { project, path, line: None, place: p.place, keep: p.keep };
+        s.plugins.effects.send_once(ConnectionId(client), effect, &key.plugin, act.as_deref()).map_err(HandlerError)?;
+        Ok(Empty {})
+    });
+    r.add::<HostFilesOwnChanged>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        let own = Own { plugin: key.plugin, key: p.key };
+        for file in s.file_panes.every_file() {
+            let its = key.project.as_ref().is_none_or(|project| *project == file.project);
+            if its && Own::of(&file.path).as_ref() == Some(&own) {
+                s.transfers.watching.says(&file, None);
+            }
+        }
+        Ok(Empty {})
     });
     r.add::<HostFilesReveal>(|s, caller, p| show(s, caller, p, |project, path| Effect::RevealFile { project, path }));
     r.add::<HostFilesShowTypes>(|s, caller, p| {

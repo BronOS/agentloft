@@ -80,7 +80,7 @@ export function createContext(rpc: Rpc, info: HostInfo): Context {
     timers: timers(host, router),
     transfers: transfers(host),
     projects: projects(host),
-    files: files(host),
+    files: files(host, router),
     net: net(host),
     links: links(host),
     blobs: blobs(host),

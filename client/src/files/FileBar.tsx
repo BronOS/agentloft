@@ -3,10 +3,10 @@
 
 import type { FileInfo, FilesReadResult } from '@agentloft/sdk/protocol.gen.ts'
 import type { ReactNode } from 'react'
-import { useWin } from '../context.ts'
+import { useApp, useWin } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
-import { parts, sizeWords } from './names.ts'
+import { ownOf, sizeWords, whereIs } from './names.ts'
 
 /** How the pane is held. `over`: an overlay, whose header the bar is; `cell`: a pane of a split, with no tab of its own;
  * `panel`: a side panel, which has a head of its own. */
@@ -17,7 +17,9 @@ export type Held = 'tab' | 'cell' | 'panel' | 'over'
  * an overlay; `onLeave`: the person closes it or moves it to a tab here. */
 export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, extra, onDownload, onOpenWith, onClose, notes, onLeave }: { f: FileInfo; state: string; aloud: boolean; is: FilesReadResult | null; cut: string | null; by: string | null; cannot: boolean; held: Held; titleId?: string | undefined; extra?: ReactNode; onDownload?: (() => void) | undefined; onOpenWith?: () => void; onClose?: (() => void) | undefined; notes?: ReactNode; onLeave?: (how: 'closed' | 'tab') => void }): ReactNode {
   const { actions } = useWin()
-  const { dir, name } = parts(f.path)
+  const { model } = useApp()
+  const { dir, name, whole } = whereIs(f.path, model.plugins)
+  const own = ownOf(f.path) !== null
   const toTab = () => {
     onLeave?.('tab')
     void actions.placeFile(f.id, 'tab')
@@ -30,8 +32,8 @@ export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, e
   ].join('. ')
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a header line of buttons, not a form's fieldset
-    <div className="fbar" data-notes={notes ? '' : undefined} role="group" aria-label={titleId ? undefined : f.path} aria-labelledby={titleId}>
-      <span className="where" id={titleId} title={f.path}>
+    <div className="fbar" data-notes={notes ? '' : undefined} role="group" aria-label={titleId ? undefined : whole} aria-labelledby={titleId}>
+      <span className="where" id={titleId} title={whole}>
         {dir ? <span className="dir">{dir}</span> : null}
         <b>{name}</b>
       </span>
@@ -47,7 +49,7 @@ export function FileBar({ f, state, aloud, is, cut, by, cannot, held, titleId, e
       {extra}
       {by && !cannot ? <span className="by">{by}</span> : null}
       {onDownload ? (
-        <button type="button" className="al-ghost al-icon al-small" aria-label={`Download ${name}`} title="Download" onClick={onDownload}>
+        <button type="button" className="al-ghost al-icon al-small" aria-label={own ? `Save a copy of ${name}` : `Download ${name}`} title={own ? 'Save a copy…' : 'Download'} onClick={onDownload}>
           <Icon name="download" />
         </button>
       ) : null}

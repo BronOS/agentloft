@@ -80,6 +80,8 @@ pub fn plugin_typescript() -> String {
         "CommandReply",
         "SendTextReply",
         "ItemTextReply",
+        "OwnFile",
+        "OwnFilePart",
         "OAuthReason",
         // What an adapter answers the daemon's `agent.*` calls with.
         "Detected",

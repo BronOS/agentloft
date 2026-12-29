@@ -846,6 +846,36 @@ method!(HostFilesOpenWith, "host.files.openWith", "Ask the person what opens a f
     project_target(&p.project)
 });
 
+/// A file the plugin itself keeps, by its own key for it: 1 to 100 letters, digits, `.`, `_` or `-`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesOpenOwnParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    pub key: String,
+    pub client: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<FilePlace>,
+    /// It stays when the next file is looked at.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub keep: bool,
+}
+
+method!(HostFilesOpenOwn, "host.files.openOwn", "Open a file the plugin itself keeps, by the person's rules, in one window: one file for one click there.", PluginSelf, HostFilesOpenOwnParams => Empty, |p| {
+    project_target(&p.project)
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesOwnChangedParams {
+    pub key: String,
+}
+
+method!(HostFilesOwnChanged, "host.files.ownChanged", "Say that a file the plugin itself keeps has other content now, or is gone: windows that show it read it again.", PluginSelf, HostFilesOwnChangedParams => Empty, |_p| {
+    Target::None
+});
+
 /// One window: the one of the owner's click behind the call.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostFilesShowTypesParams {

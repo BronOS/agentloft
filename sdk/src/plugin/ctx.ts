@@ -804,6 +804,48 @@ export interface FileChange {
   readonly entry?: FileEntry
 }
 
+/** A file your plugin keeps itself, as the person sees it while it is open. */
+export interface OwnFile {
+  /** With its ending: what the person chose for its kind opens it. */
+  readonly name: string
+  /** Where it is, in your own words: the record or the message it belongs to. The bar says it after your plugin's name. */
+  readonly within?: string
+  /** In bytes; at most 16 MiB opens. */
+  readonly size: number
+  /** Any change to the content changes it. */
+  readonly revision: string
+  /** The person may change it. Texts up to 512 KiB can be. */
+  readonly write: boolean
+}
+
+export interface OwnFilePart {
+  readonly at: number
+  /** At most 512 KiB; give exactly these. */
+  readonly length: number
+  /** The one `stat` gave. */
+  readonly revision: string
+}
+
+/**
+ * What agentloft asks for the files your plugin keeps itself. Refuse with a reason: `notFound` for one that is gone, `stale`
+ * for a revision that is no longer the file's, `noSpace` when a change cannot be kept. Your own words are not shown.
+ */
+export interface OwnFiles {
+  stat(key: string): OwnFile | Promise<OwnFile>
+  read(key: string, part: OwnFilePart): Uint8Array | Promise<Uint8Array>
+  /**
+   * The person changed it: keep these bytes in place of the ones at `revision`, and of no other. agentloft saves as the
+   * person types, so this comes often. Without it, nothing is written.
+   */
+  write?(key: string, bytes: Uint8Array, over: { readonly revision: string }): OwnFile | Promise<OwnFile>
+}
+
+export interface OpenOwnOptions extends ProjectOptions, ClientOptions {
+  readonly place?: OpenPlace
+  /** Its tab stays when the next file is looked at, as after a double click. */
+  readonly keep?: boolean
+}
+
 /**
  * Files in the project and in folders the person picked, read and written by the daemon. A link that leaves the
  * folder is refused; `.git/` and other tool folders are read-only unless the manifest declares them.
@@ -855,6 +897,17 @@ export interface Files {
   reveal(path: string, options?: ShowFileOptions): Promise<void>
   /** Shows Settings › Files, where the person chooses what opens which file. Only in answer to their click. */
   showTypes(options?: ClientOptions): Promise<void>
+  /**
+   * Gives agentloft the files your plugin keeps itself, by keys of your own (1 to 100 letters, digits, `.`, `_` or `-`), so
+   * that `openOwn` can open them. Once, when your plugin starts: a tab with such a file outlives a restart. Their content
+   * passes through agentloft's memory: it is in no file, log or draft of agentloft's, and no agent, guest or command of the
+   * person's gets it. The plugin that opens it does.
+   */
+  provideOwn(files: OwnFiles): Registration
+  /** Opens one of them, as `open` does a file of the project. Needs no right: it shows what is yours. */
+  openOwn(key: string, options?: OpenOwnOptions): Promise<void>
+  /** Says that one has other content now, or is gone, by another way than `write`: tabs that show it read it again. */
+  ownChanged(key: string): Promise<void>
   /** Reads a file outside the grants under core's one rule for that, read-only, 16 MiB. Needs `files.outside`. */
   readOutside(path: string, options?: ReadOutsideOptions): Promise<FileRead>
 }

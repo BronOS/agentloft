@@ -16,8 +16,8 @@ import { refusalWords } from './actions.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
 import { PLACES } from '../browser/PageFrame.tsx'
 import type { Pages } from '../browser/names.ts'
-import type { Files } from '../files/names.ts'
-import { download, REVEAL, reveal } from '../files/system.ts'
+import { ownOf, type Files } from '../files/names.ts'
+import { download, REVEAL, reveal, saveCopy } from '../files/system.ts'
 import { seatOf, type Rooms } from '../rooms/names.ts'
 import { isLone, itemName, label, leafItem, leafOf, type Lone, type Views } from './tabs.ts'
 import { TabMarks } from './TabMarks.tsx'
@@ -455,13 +455,19 @@ export function PageItems({ page }: { page: number }): ReactNode {
 function FileActs({ project, path, ask }: { project: string; path: string; ask: { id: number; generation: number } | { terminal: number } }): ReactNode {
   const w = useWin()
   const { session } = useApp()
+  const own = ownOf(path) !== null
   return (
     <>
       <MenuItem onSelect={() => w.ask({ kind: 'openWith', file: ask })}>
         <Icon name="list" />
         <span className="al-lbl">Open with…</span>
       </MenuItem>
-      {reveal ? (
+      {own ? (
+        <MenuItem onSelect={() => void saveCopy(session, project, path)}>
+          <Icon name="download" />
+          <span className="al-lbl">Save a copy…</span>
+        </MenuItem>
+      ) : reveal ? (
         <MenuItem onSelect={() => void reveal!(project, path).catch((e: unknown) => w.notice(why(e), { error: true }))}>
           <Icon name="external" />
           <span className="al-lbl">{REVEAL}</span>

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use agentloft_protocol::{FileId, FileInfo};
 
 use super::allowed::{self, Allowed};
+use super::own::Own;
 use crate::plugins::fence::{Refusal, RelPath, Root, fold};
 use crate::plugins::files::{self, Moving};
 use crate::state::State;
@@ -23,7 +24,8 @@ struct Open {
 /// Every open file, of every project: one folder can be in two of them.
 fn open(s: &State) -> Vec<Open> {
     let mut all: Vec<Open> = Vec::new();
-    for file in s.file_panes.every_file() {
+    // What a plugin keeps itself is in no folder.
+    for file in s.file_panes.every_file().into_iter().filter(|f| Own::of(&f.path).is_none()) {
         let known = all.iter().find(|o| o.file.project == file.project).map(|o| (o.folder.clone(), o.allowed.clone()));
         let folder = known.or_else(|| {
             let folder = s.model.project(&file.project)?.folder.canonicalize().ok()?;

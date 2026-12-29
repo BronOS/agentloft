@@ -321,6 +321,11 @@ impl Watching {
         }))
     }
 
+    /// Tells the windows of a change that is not the disk's: a plugin keeps the file itself.
+    pub fn says(&self, file: &FileInfo, save: Option<u32>) {
+        self.0.tell(file, save);
+    }
+
     /// A window has read `file`, which is at `spot`, with this mark, or found no such file. From here on it hears
     /// of every other one, also of one that came before the folder was watched. On the daemon's runtime.
     pub fn read(&self, file: &FileInfo, spot: &Spot, mark: Option<&Mark>) {

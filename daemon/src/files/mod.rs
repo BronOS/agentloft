@@ -20,9 +20,10 @@ mod away;
 pub mod command;
 pub mod moved;
 pub mod openers;
+pub mod own;
 pub mod rules;
 pub mod save;
-mod text;
+pub(crate) mod text;
 pub mod watch;
 
 /// The largest text that is edited.

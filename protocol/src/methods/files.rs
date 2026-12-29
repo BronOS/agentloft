@@ -36,6 +36,10 @@ pub enum FileOpener {
     System,
 }
 
+/// How the address of a file begins that a plugin keeps itself (ADR 0070): `plugin://<plugin>/<its key>/<within>/<name>`,
+/// without `<within>/` when it is nowhere. No path in a project begins like it, and nothing there is on the disk.
+pub const PLUGIN_FILE: &str = "plugin://";
+
 /// What stands for the file's path in a command: a word of its own.
 pub const FILE_WORD: &str = "{file}";
 
@@ -45,7 +49,8 @@ pub const FILE_WORD: &str = "{file}";
 pub struct FileInfo {
     pub id: FileId,
     pub project: ProjectId,
-    /// Relative to the project when the file is in it, else absolute.
+    /// Relative to the project when the file is in it, else absolute. One a plugin keeps itself has an address instead
+    /// ([`PLUGIN_FILE`]).
     pub path: String,
     pub opener: FileOpener,
     /// The line it was opened at, from 1.
