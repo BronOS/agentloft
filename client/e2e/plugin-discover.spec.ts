@@ -48,6 +48,6 @@ test('Check now lists what the index has by now; when it cannot be read, the lis
 
   await search.fill('provider')
   await expect(page.getByText('No plugin matches')).toHaveCount(0)
-  await page.getByRole('link', { name: 'Test provider' }).click()
+  await page.locator('.have-note').getByRole('link', { name: 'Test provider' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Test provider' })).toBeVisible()
 })

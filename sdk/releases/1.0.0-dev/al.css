@@ -161,8 +161,9 @@
   .al-danger {
     color: var(--al-status-exited);
   }
+  /* The red is text on the window's background in every theme (contrast.test.ts), so the background is text on it. */
   .al-danger.al-primary {
-    color: #fff;
+    color: var(--al-bg);
     background: var(--al-status-exited);
     border-color: var(--al-status-exited);
   }
