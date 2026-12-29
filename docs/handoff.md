@@ -12,6 +12,13 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
+## Pictures of plugins, on the branch `plugin-previews`
+
+Settings › Plugins shows each plugin's card, and its page a screenshot (ADR 0074; the owner approved the look, B in
+`docs/ux/screens/plugin-previews.html`, on 2026-12-29; he has not seen the built screens). The six bundled plugins have cards, and Editor,
+Files and Latest reply screenshots. Made and waiting for their own repositories: cards of Gmail, Inbox, Team and Vault, screenshots of
+Inbox and Gmail. Discover makes its cards from the icons (`docs/backlog/pictures-in-the-plugin-index.md`).
+
 ## 0.5.0: what the plugins of Step 4 need
 
 The owner gave his yes to the release on 2026-12-29, before the last tests ended, and before he had tried Inbox.
