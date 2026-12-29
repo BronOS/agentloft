@@ -1,6 +1,6 @@
 ---
 worth: later
-where: bundled/agentloft.inbox/backend/state.js (bronos.inbox, soon in its own repository)
+where: agentloft-inbox, backend/state.js (bronos.inbox, a repository of its own beside this one)
 added: 2026-12-29
 ---
 

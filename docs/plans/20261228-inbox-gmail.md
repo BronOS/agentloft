@@ -4,8 +4,9 @@ External review: sol / high
 
 **Corrected by the owner on 2026-12-29:** the Inbox family does not ship with agentloft. Each is a plugin of its own, installed like
 anyone's. Gmail, built here in `bundled/agentloft.gmail`, is now the repository `agentloft-gmail` beside this one, as `bronos.gmail`, with
-Google's stand-in (`testkit/google/`) and its specs (`e2e/`); its paths below are there. Inbox becomes one too (`bronos.inbox`):
-tasks 8 and 9 name the folder it is being built in.
+Google's stand-in (`testkit/google/`) and its specs (`e2e/`); its paths below are there. Inbox, first built in
+`bundled/agentloft.inbox`, is one too: the repository `agentloft-inbox`, as `bronos.inbox`; tasks 8 and 9 name its paths. The contract
+between them stays here (`docs/plugins/inbox-feed.md`, `testkit/inbox-feed/`).
 
 ## Overview
 
@@ -250,7 +251,7 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 ### Task 8: Inbox: its backend [model: opus]
 
 **Files:**
-- Create: `bundled/agentloft.inbox/` (`plugin.json`, `backend/{main.ts,sources,items,state,search}.js`, `test/`,
+- Create: `agentloft-inbox/` (`plugin.json`, `backend/{main.ts,sources,items,state,search}.js`, `test/`,
   `deno-test/`)
 
 - [ ] collects `inbox-feed` from the sources on in the project; an event that comes while a list is being read is not lost; a
@@ -265,8 +266,8 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 ### Task 9: Inbox: the screen [model: opus]
 
 **Files:**
-- Create: `bundled/agentloft.inbox/views/{inbox,settings}/`, `client/e2e/goals/34-inbox.spec.ts`
-- Modify: `bundled/agentloft.inbox/{plugin.json,backend/main.ts}`
+- Create: `agentloft-inbox/views/inbox/`, `agentloft-inbox/e2e/inbox.spec.ts` (goal 34)
+- Modify: `agentloft-inbox/{plugin.json,backend/main.ts}`
 
 - [ ] the panel as in the mock-up, by source and newest first, and its second list, Snoozed and Read; it opens itself once in a project when Inbox is switched on,
       and stays closed when the person closed it
