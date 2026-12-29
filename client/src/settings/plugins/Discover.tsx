@@ -1,7 +1,7 @@
 // Settings › Plugins › Discover: what the plugin index lists and is not installed. The index's words are only a
 // listing: Install fetches the plugin and the approval reads its own manifest at that commit.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
 import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
@@ -15,10 +15,12 @@ import './plugins.css'
 
 type Index = Awaited<ReturnType<PluginApi['indexList']>>
 
-/** The index as the daemon read it; `round` > 0 asks it to fetch again (after the address changed). */
-function useIndex(api: PluginApi, round = 0): { index: Index | null; error: string | null } {
+/** The index as the daemon read it; `round` > 0 asks it to fetch again (after the address changed, or by Check now). When that
+ * fails, the one that was there stays, with the error. `busy` until the answer to this round is here. */
+function useIndex(api: PluginApi, round = 0): { index: Index | null; error: string | null; busy: boolean } {
   const [index, setIndex] = useState<Index | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(-1)
   useEffect(() => {
     let gone = false
     const read = round > 0 ? api.indexList(true) : api.indexList()
@@ -27,27 +29,34 @@ function useIndex(api: PluginApi, round = 0): { index: Index | null; error: stri
         if (gone) return
         setIndex(i)
         setError(null)
+        setDone(round)
       },
-      (e: unknown) => !gone && setError(why(e)),
+      (e: unknown) => {
+        if (gone) return
+        setError(why(e))
+        setDone(round)
+      },
     )
     return () => {
       gone = true
     }
   }, [api, round])
-  return { index, error }
+  return { index, error, busy: done !== round }
 }
 
 /** `saved`: the index address in the settings, which Change… starts from when no index was read to name one. */
 export function Discover({ plugins, env, saved = '' }: { plugins: readonly PluginInfo[]; env: FlowEnv; saved?: string }): ReactNode {
   const [round, setRound] = useState(0)
   const [changing, setChanging] = useState(false)
-  const { index, error } = useIndex(env.api, round)
+  const { index, error, busy } = useIndex(env.api, round)
   const [query, setQuery] = useState('')
   const installed = new Set(plugins.map((p) => p.id))
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const avail = (index?.entries ?? []).filter(
-    (e) => !installed.has(e.id) && words.every((w) => `${e.name} ${e.description} ${e.author ?? ''}`.toLowerCase().includes(w)),
-  )
+  const matches = (p: { name: string; description?: string; author?: string }) =>
+    words.every((w) => `${p.name} ${p.description ?? ''} ${p.author ?? ''}`.toLowerCase().includes(w))
+  const avail = (index?.entries ?? []).filter((e) => !installed.has(e.id) && matches(e))
+  // A linked folder counts, and one the index does not list.
+  const have = words.length ? plugins.filter(matches) : []
   const hidden = index?.hidden ?? []
   const change = (
     <button type="button" className="al-small al-ghost" onClick={() => setChanging(true)}>
@@ -63,9 +72,17 @@ export function Discover({ plugins, env, saved = '' }: { plugins: readonly Plugi
           <Icon name="git" />
           From the index at <code>{index.source.replace(/^https:\/\//, '')}</code>
           {index.fetched ? `, checked ${new Date(index.fetched).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.` : ', not fetched yet.'}
+          {/* Not `disabled` while it checks: that would take the keyboard's place away. */}
+          <button type="button" className="al-small al-ghost" aria-disabled={busy} onClick={() => !busy && setRound((r) => r + 1)}>
+            {busy ? 'Checking…' : 'Check now'}
+          </button>
           {change}
         </p>
       ) : null}
+      {/* What Check now does, for who does not see it. A failure is said by its notice. */}
+      <output className="al-sr">
+        {round === 0 ? '' : busy ? 'Checking the plugin index' : error ? '' : `The plugin index is checked. ${avail.length === 1 ? '1 plugin is' : `${avail.length} plugins are`} listed.`}
+      </output>
       {changing ? (
         <IndexDialog
           api={env.api}
@@ -78,16 +95,38 @@ export function Discover({ plugins, env, saved = '' }: { plugins: readonly Plugi
         />
       ) : null}
       {error ? (
-        <Notice tone="error" title="Can’t read the plugin index" actions={[{ label: 'Change the index…', onClick: () => setChanging(true) }]}>
-          {error}
+        <Notice tone="error" title={index ? 'Can’t check the plugin index' : 'Can’t read the plugin index'} actions={[{ label: 'Change the index…', onClick: () => setChanging(true) }]}>
+          {index ? `${error} The list below is the one from before.` : error}
         </Notice>
       ) : null}
       {/* Nothing to search until the index is read. */}
       {index ? (
         <input type="search" className="disc-search" placeholder="Search plugins" aria-label="Search plugins" value={query} onChange={(e) => setQuery(e.target.value)} />
       ) : null}
+      {index && have.length ? (
+        <p className="have-note">
+          <Icon name="check" />
+          <span>
+            {have.map((p, i) => (
+              <Fragment key={p.id}>
+                {i === 0 ? '' : i === have.length - 1 ? ' and ' : ', '}
+                <a
+                  href={`/settings/plugin/${p.id}`}
+                  onClick={(ev) => {
+                    ev.preventDefault()
+                    navigate({ page: 'settings', section: 'plugin', sub: p.id })
+                  }}
+                >
+                  {p.name}
+                </a>
+              </Fragment>
+            ))}
+            {have.length === 1 ? ' is installed.' : ' are installed.'}
+          </span>
+        </p>
+      ) : null}
       {index && avail.length === 0 ? (
-        <div className="al-empty">
+        have.length ? null : <div className="al-empty">
           <b>{words.length ? 'No plugin matches' : 'Nothing more to install'}</b>
           <span>{words.length ? 'Try other words.' : 'Everything the index lists is installed.'}</span>
         </div>

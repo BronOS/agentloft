@@ -134,6 +134,55 @@ describe('the plugin index', () => {
     expect(screen.getByLabelText('Git repository')).toBeTruthy()
   })
 
+  it('Check now fetches it again, once at a time, and what was typed stays', async () => {
+    const f = fakeApi()
+    const first = f.api.indexList
+    let answer!: (i: Awaited<ReturnType<PluginApi['indexList']>>) => void
+    let asked = 0
+    const api = { ...f.api, indexList: (again?: boolean) => (again ? (asked++, new Promise<Awaited<ReturnType<PluginApi['indexList']>>>((r) => (answer = r))) : first()) }
+    render(<Discover plugins={[]} env={envOf(api)} />)
+    await settle()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'notes' } })
+    const button = screen.getByRole('button', { name: 'Check now' })
+    button.focus()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(asked).toBe(1)
+    expect(button.textContent).toBe('Checking…')
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('status').textContent).toBe('Checking the plugin index')
+    const was = await first()
+    answer({ ...was, entries: [...was.entries, { ...was.entries[0]!, id: 'more' as never, name: 'More notes' }] })
+    await settle()
+    expect(screen.getByRole('button', { name: /More notes/ })).toBeTruthy()
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('notes')
+    expect(screen.getByRole('status').textContent).toContain('is checked')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Check now' }))
+  })
+
+  it('a check that fails keeps the list and says why', async () => {
+    const f = fakeApi()
+    const first = f.api.indexList
+    render(<Discover plugins={[]} env={envOf({ ...f.api, indexList: (again?: boolean) => (again ? Promise.reject(new Error('It did not answer in time.')) : first()) })} />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain('It did not answer in time. The list below is the one from before.')
+    expect(screen.getByRole('button', { name: /Field notes/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check now' }).getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('a search for an installed plugin says so, with the way to its page', async () => {
+    render(<Discover plugins={[plugin({ id: 'team', name: 'Team' })]} env={envOf(fakeApi().api)} />)
+    await settle()
+    expect(screen.queryByRole('link', { name: 'Team' })).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team' } })
+    expect(screen.getByText(/is installed\./)).toBeTruthy()
+    expect(screen.queryByText('No plugin matches')).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: 'Team' }))
+    expect(currentRoute()).toMatchObject({ page: 'settings', section: 'plugin', sub: 'team' })
+  })
+
   it('an index that cannot be read can still be changed', async () => {
     const f = fakeApi({ indexList: async () => Promise.reject(new Error('the index could not be fetched')) })
     render(<Discover plugins={[]} env={envOf(f.api)} saved="https://example.org/plugins.git" />)

@@ -37,6 +37,8 @@
 .plug-tabs { margin-bottom: 18px; }
 .idx { margin: -6px 0 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .idx svg.al-i { width: 14px; height: 14px; }
+.have-note { margin: 0 0 16px; color: var(--al-fg-muted); display: flex; gap: 6px; align-items: baseline; }
+.have-note svg.al-i { flex: none; width: 14px; height: 14px; translate: 0 2px; }
 .hidden-note { margin-top: 14px; font-size: var(--al-text-s); color: var(--al-fg-subtle); display: flex; gap: 6px; align-items: center; }
 
 .steps { display: grid; gap: 10px; margin-bottom: 18px; }
