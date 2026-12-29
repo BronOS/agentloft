@@ -48,7 +48,6 @@ import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
 import { loadRestore, type Restore } from './sizes.ts'
-import { openSwitcher } from './Switcher.tsx'
 import { useViewState } from './TabRow.tsx'
 import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
 import { giveBack, uncover } from './covered.ts'
@@ -486,20 +485,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     [],
   )
   useEffect(() => setWhere({ project: project?.id ?? null }), [project?.id])
-
-  // The key a browser's column of the table has not: ⌃Tab opens the switcher there too.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
-      if (e.ctrlKey && e.key === 'Tab') {
-        e.preventDefault()
-        openSwitcher({ ask: askDialog }, e.shiftKey)
-      }
-    }
-    // Before the terminal, which takes every key it sees.
-    addEventListener('keydown', onKey, { capture: true })
-    return () => removeEventListener('keydown', onKey, { capture: true })
-  })
 
   const openFile = tab || route.file === undefined ? undefined : model.files[route.file]
   const shownName = tab?.title ?? (openFile ? fileName(openFile) : undefined)

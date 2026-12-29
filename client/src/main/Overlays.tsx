@@ -5,7 +5,7 @@
 
 import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
-import { keyOf } from '@agentloft/sdk/keymap.ts'
+import { keyOf, terminalKey } from '@agentloft/sdk/keymap.ts'
 import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
 import type { EntryId, FileInfo, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
@@ -346,8 +346,8 @@ export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: Re
 }
 
 /** A key typed before the overlay's view has the focus, as the terminal reads it: text, Enter, Backspace, Tab, Esc and
- * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took, or one with Alt or ⌘, arrows and the
- * like: those wait for the view. */
+ * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took or the terminal acts on itself (copy is no
+ * Ctrl+C), or one with Alt or ⌘, arrows and the like: those wait for the view. */
 function typedEarly(e: {
   key: string
   code: string
@@ -355,9 +355,9 @@ function typedEarly(e: {
   altKey: boolean
   metaKey: boolean
   defaultPrevented: boolean
-  nativeEvent: { isComposing: boolean }
+  nativeEvent: KeyboardEvent
 }): string | null {
-  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing) return null
+  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing || terminalKey(e.nativeEvent, where()) !== null) return null
   if (e.ctrlKey) return /^Key[A-Z]$/.test(e.code) ? String.fromCharCode(e.code.charCodeAt(3) - 64) : null
   if ([...e.key].length === 1) return e.key
   return EARLY_KEYS[e.key] ?? null

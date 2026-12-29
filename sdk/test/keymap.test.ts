@@ -164,6 +164,26 @@ describe('the command table', () => {
     }
   })
 
+  it('both pairs that switch tabs are the app’s everywhere, and no key of the app is a program’s', () => {
+    for (const preset of PRESETS) {
+      for (const mac of [true, false]) {
+        for (const desktop of [true, false]) {
+          const w = where({ preset, mac, desktop })
+          const what = `${preset} mac=${mac} desktop=${desktop}`
+          for (const [k, id] of [['Ctrl+Tab', 'nextTab'], ['Ctrl+Shift+Tab', 'previousTab'], ['Ctrl+Shift+BracketRight', 'nextTab'], ['Ctrl+Shift+BracketLeft', 'previousTab']] as const) {
+            assert.deepEqual(resolve(press(k), w), cmd(id), `${k} ${what}`)
+          }
+          const keys = appKeys({ ...w, notes: true }).map(write)
+          assert.ok(keys.includes('Ctrl+Tab') && keys.includes('Ctrl+Shift+Tab'), what)
+          for (const k of keys) assert.equal(terminalKey(press(k), { ...w, notes: true }), 'app', `${k} ${what}`)
+          // A browser shows the pair it lets through; over an overlay they are its program's.
+          assert.equal(keyOf('nextTab', w), show(desktop ? 'Ctrl+Tab' : 'Ctrl+Shift+BracketRight', w))
+          assert.equal(terminalKey(press('Ctrl+Tab'), { ...w, overlay: 'keys' }), null)
+        }
+      }
+    }
+  })
+
   it('the keys a shell needs are free', () => {
     for (const preset of PRESETS) {
       for (const mac of [true, false]) {

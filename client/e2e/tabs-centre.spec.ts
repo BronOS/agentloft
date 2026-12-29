@@ -237,8 +237,7 @@ test.describe('on a phone, with a panel over all of the centre', () => {
       await expect(over(page), name).toHaveCount(0)
       await expect(topTab(page, name)).toHaveAttribute('aria-selected', 'true')
       await types(page, card(page), name, name)
-      // ⌃Tab in a browser types a Tab where the keys were, a fault of its own; nothing else came there.
-      expect(written('side').replaceAll('\t', '')).toBe('')
+      expect(written('side')).toBe('')
     }
     await cover(page)
     await topTab(page, 'two').click()

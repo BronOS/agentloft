@@ -97,14 +97,11 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
   const c = COMMANDS[id]
   const app = c.keys[preset]
   const browser = (mac ? c.browserMac?.[preset] : undefined) ?? c.browser?.[preset]
-  const chords: Chord[] = []
-  if (desktop) {
-    chords.push(app)
-    // The browser's pair for switching tabs works in the app too, so one habit serves both.
-    if ((id === 'nextTab' || id === 'previousTab') && browser) chords.push(browser)
-  } else {
-    chords.push(browser !== undefined ? browser : app)
-  }
+  const own = desktop || browser === undefined ? app : browser
+  const chords: Chord[] = [own]
+  // Both pairs for switching tabs work in the app and in a browser, so one habit serves both; the first is the one shown.
+  // A browser that keeps Ctrl+Tab for its own tabs never lets the page see it.
+  if ((id === 'nextTab' || id === 'previousTab') && browser !== undefined) chords.push(own === app ? browser : app)
   return chords.filter((x): x is string => x !== null).map(parse)
 }
 
