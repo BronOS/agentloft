@@ -52,7 +52,8 @@ export function eventFrom(v) {
 export function stateFrom(v) {
   const o = isObject(v) ? v : {}
   const state = ['ok', 'signedOut', 'error'].includes(o.state) ? o.state : 'error'
-  return { state, text: line(o.text, LIMITS.text), at: isTime(o.at) ? o.at : null, ...(isId(o.why, 40) ? { why: o.why } : {}) }
+  const until = state === 'error' && isTime(o.until) ? { until: o.until } : {}
+  return { state, text: line(o.text, LIMITS.text), at: isTime(o.at) ? o.at : null, ...until, ...(isId(o.why, 40) ? { why: o.why } : {}) }
 }
 
 /** Follows a source's list: `call(method, args)` asks it, `event(name, data)` is what it sends. */

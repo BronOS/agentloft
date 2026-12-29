@@ -16,7 +16,7 @@ nothing at the service it reads but a read mark. Inbox and Secretary, the **read
 ```
 
 `scope: app` is one backend for all projects, so one list and one sign-in. `keepRunning` lets it look for news with every page
-closed.
+closed. In the backend, `ctx.services.provide('inbox-feed', { describe, snapshot, … })` takes a function for each method below.
 
 - `testkit/inbox-feed/examples.json` has items, events and states, good and bad, each with what a reader makes of it.
 - `testkit/inbox-feed/reader.js` is a small reader that follows a list by the rules below. Test a source against it.
@@ -25,7 +25,8 @@ closed.
 ## Methods
 
 Each takes one object. Refuse a call that a guest is behind (`from.guest`, or a principal of the kind `guest`) with the code
-`refused`: the list is the owner's. Arguments that make no sense are `badParams`.
+`refused`: the list is the owner's. Arguments that make no sense are `badParams`. Any method but `snapshot` and `describe` may fail as
+`limited`, with `retryMs`: nothing was done, call it again after that.
 
 | Method | Takes | Answers |
 |---|---|---|
@@ -36,9 +37,13 @@ Each takes one object. Refuse a call that a guest is behind (`from.guest`, or a 
 | `content` | `{ id, rev }` | `{ rev, parts, cut? }` or `null` |
 | `signIn` | nothing | `{ started, state }`, at once |
 
+**How long to wait.** A call ends after 10 s, or after the caller's `timeoutMs`, 60 s at most. For `setRead` and `content` a reader gives
+60 s: the source may have to wait for a place in the service's quota. For the others 10 s are enough.
+
 **`describe`**: `name` is the source's ("Gmail"), `scope` what it takes, in the person's words ("Inbox, last 7 days"; both at most
 200 characters). `gives` is `items` or `events`. `can` names the methods it has besides `describe` and `snapshot`; a reader shows
-no button for one that is missing. All of it may change with the source's settings: a `sync` follows, and the reader asks again.
+no button for one that is missing. A source whose sign-in is a token typed in its settings has no `signIn`, and its state says where to
+type it. All of it may change with the source's settings: a `sync` follows, and the reader asks again.
 
 **`snapshot`** answers
 
@@ -51,10 +56,11 @@ no button for one that is missing. All of it may change with the source's settin
 - `next` is there when there is more: give it back as `after`. It is the source's own, at most 100 characters.
 - **When the list changed since `next` was given, the answer is the first page of the new list.** A reader sees another `list`
   than on the page before, drops what it has, and goes on from there. So pages of two lists are never mixed.
-- A list has 1,000 items at most, the newest first. What is left out is said in the state's text.
+- A list has 1,000 items at most, the newest first by `time`. What is left out is said in the state's text.
 
 **`open`** shows the item in the source's own view. `where` is `overlay` or `tab`. `agent` is the adapter that Send in that view goes
-to when the person picks no other (`"agentloft.claude"`), or `null`. Call it with `{ hand: true }` from the person's click, so that
+to when the person picks no other (`"agentloft.claude"`), or `null`: the source passes it on as `sendTo: { newTab: { agent } }`, in a view with
+[`notes: true`](guide.md#notes-on-what-a-view-shows). Call it with `{ hand: true }` from the person's click, so that
 the view may come to the front. `notFound` when the item is gone.
 
 **`setRead`** marks up to 100 items at the service, and shows it in the list at once, before the service has answered.
@@ -68,6 +74,8 @@ the view may come to the front. `notFound` when the item is gone.
   is one line for the person.
 - Two marks on one item go to the service in the order they were made; the last one stands.
 - A call that ran out of time is not undone: the mark may still arrive. The events say what became of it.
+- A service that has no read state: the source keeps the marks itself, in its storage, and an item with a new `rev` is unread again. Or it
+  says `read: null` and leaves `setRead` out of `can`.
 - With Gmail an item is a whole conversation, and so is its mark: a mail that arrives in it at the same moment can be marked too.
 
 **`content`** is the full text, for a program that sorts. The person can switch it off in the source's settings; then `can` does not
@@ -91,13 +99,15 @@ comes as a `sync`. `started` is false when nothing was started, and the state sa
 ## The state
 
 ```js
-{ state: 'signedOut', text: 'Google ended the sign-in', at: '2026-12-28T10:40:00.000Z', why: 'ended' }
+{ state: 'error', text: 'Gmail asks to wait', at: '2026-12-28T10:40:00.000Z', until: '2026-12-28T11:40:00.000Z', why: 'wait' }
 ```
 
 - `state`: `ok`, `signedOut` or `error`.
 - `text`: one line for the person, at most 200 characters, or empty. With `ok` it is something worth knowing: that the first list is
   still being read, or that only the newest 1,000 are here.
 - `at`: when the service last said that the list is right, or `null` for never. A new `at` alone sends no event.
+- `until`: with `error`, when the source looks again by itself. A reader shows it in the person's own time. Optional. **A source that asks
+  the service for nothing just now, because it was told to wait or because it failed, is never `ok`.**
 - `why`: the source's own word for it, at most 40 characters, for a reader that knows the source. Optional.
 
 **When it is not `ok`, the last list stays**, over a restart too. It goes when the person signs out, or signs in to another account:
@@ -119,8 +129,15 @@ then at once, from the storage too.
 | `place` | | 120 | where it is: a label, a space, a project |
 | `labels` | | 8 of 40 | what the service says about it |
 
-Limits are in UTF-16 units, JavaScript's `length`. A page of 200 of the largest items is about 1.01 MB, which fits agentloft's limit
-of 1 MiB for one message.
+Limits are in UTF-16 units, JavaScript's `length`. **A source sends clean text**: no control characters (line ends and tabs among them)
+and no halves of characters, in items, events of the day and the state. In JSON one of those takes 6 bytes in place of 3. Of clean text a
+page of 200 of the largest items is about 1.01 MB, which fits agentloft's limit of 1 MiB for one message; with others in it, the whole page
+may be refused.
+
+**`from.name` is whatever the sender wrote; rules are made of `from.address`.** A name can be somebody else's address
+(`"ceo@corp.example" <x@evil.example>`), so a reader shows the address
+beside a name that looks like one, or says that there is none. A source takes the address only from where the service has it, never
+from a name or a comment, and leaves it out when in doubt. No address is proof of who sent a mail.
 
 **All text was written by strangers.** It is plain text: a title `<img …>` is those characters, and nobody makes HTML of it. A reader
 checks everything again:
@@ -134,14 +151,20 @@ One bad item never costs the list, and a source sees to the same: a mail it cann
 
 ### Events of the day
 
-A calendar says `gives: 'events'`, and its `items` are these. Everything else on this page is the same.
+A calendar says `gives: 'events'`, and its `items` are these, in the list and in the event `items`.
 
 | Field | | Limit | |
 |---|---|---|---|
-| `id` | needed | 200 | as above |
-| `title` | needed | 300 | |
-| `start`, `end` | needed | | both a time in UTC, or both a date (`2026-12-28`) for whole days, `end` the day after the last |
+| `id` | needed | 200 | as above. Each day of an event that repeats has its own |
+| `title` | needed | 300 | one line; for one without a title the source writes something |
+| `start`, `end` | needed | | both a time in UTC, or both a date (`2026-12-28`) for whole days, `end` the day after the last. `end` is not before `start` |
 | `people` | | 20 of 60 | names |
+
+- **Which**: all that touch today or tomorrow by the clock of the computer agentloft runs on, also those that are over. More days may
+  follow. The reader picks what it shows, so it has the new day at midnight. One that was called off is not in the list.
+- **Order**: the earliest `start` first, and a date before the times of its day.
+- There is no `rev`, so there is no `setRead` and no `content`: `can` has neither. What more there is to an event, `open` shows.
+- Pages, numbers, events, the state and the check by the reader are as for items. One with an end before its start is left out.
 
 ## Events
 
